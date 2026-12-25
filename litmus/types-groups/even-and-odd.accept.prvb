@@ -3,12 +3,12 @@
 //~ rfc: 0127
 
 #[decreases(n)]
-logic fn even(n: Nat) -> Bool {
+logic fn even(n: Nat) -> bool {
     if decide!(n === 0) { true } else { odd(n - 1) }
 }
 
 #[decreases(n)]
-logic fn odd(n: Nat) -> Bool {
+logic fn odd(n: Nat) -> bool {
     if decide!(n === 0) { false } else { even(n - 1) }
 }
 

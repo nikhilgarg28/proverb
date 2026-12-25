@@ -106,6 +106,11 @@ variable {X : Type} {Y : Type} {R : X → Sort u} {S : Y → Sort v}
   (F : (x : X) → ((x' : X) → m x' < m x → R x') → ((y : Y) → n y < m x → S y) → R x)
   (G : (y : Y) → ((x : X) → m x < n y → R x) → ((y' : Y) → n y' < n y → S y') → S y)
 
+-- What the compiler proves of a body, by congruence: it gives equal values for
+-- recursions that agree at every call. No function extensionality.
+def AgreeF : Prop := ∀ x r r' s s', (∀ x' l, r x' l = r' x' l) → (∀ y l, s y l = s' y l) → F x r s = F x r' s'
+def AgreeG : Prop := ∀ y r r' s s', (∀ x l, r x l = r' x l) → (∀ y' l, s y' l = s' y' l) → G y r s = G y r' s'
+
 -- one recursion on fuel, giving a pair
 def fuel : (k : Nat) → PProd ((x : X) → m x < k → R x) ((y : Y) → n y < k → S y) :=
   fun k => Nat.rec
@@ -120,7 +125,7 @@ def f (x : X) : R x := (fuel m n F G (m x + 1)).1 x (Nat.lt_succ_self _)
 def g (y : Y) : S y := (fuel m n F G (n y + 1)).2 y (Nat.lt_succ_self _)
 
 -- any two amounts of fuel that are enough agree
-theorem irrel (k : Nat) : ∀ k',
+theorem irrel (hF : AgreeF m n F) (hG : AgreeG m n G) (k : Nat) : ∀ k',
     (∀ x h h', (fuel m n F G k).1 x h = (fuel m n F G k').1 x h') ∧
     (∀ y h h', (fuel m n F G k).2 y h = (fuel m n F G k').2 y h') := by
   induction k with
@@ -132,39 +137,42 @@ theorem irrel (k : Nat) : ∀ k',
     | succ k' =>
       constructor
       · intro x h h'
-        show F x _ _ = F x _ _
-        congr 1
-        · funext x' l; exact (ih k').1 _ _ _
-        · funext y l; exact (ih k').2 _ _ _
+        exact hF x _ _ _ _ (fun _ _ => (ih k').1 _ _ _) (fun _ _ => (ih k').2 _ _ _)
       · intro y h h'
-        show G y _ _ = G y _ _
-        congr 1
-        · funext x' l; exact (ih k').1 _ _ _
-        · funext y l; exact (ih k').2 _ _ _
+        exact hG y _ _ _ _ (fun _ _ => (ih k').1 _ _ _) (fun _ _ => (ih k').2 _ _ _)
 
 -- the equations that `unfold!` gives
-theorem f_unfold (x : X) :
+theorem f_unfold (hF : AgreeF m n F) (hG : AgreeG m n G) (x : X) :
     f m n F G x = F x (fun x' _ => f m n F G x') (fun y _ => g m n F G y) := by
-  show F x _ _ = F x _ _
-  congr 1
-  · funext x' l; exact (irrel m n F G _ _).1 _ _ _
-  · funext y l; exact (irrel m n F G _ _).2 _ _ _
-theorem g_unfold (y : Y) :
+  exact hF x _ _ _ _ (fun _ _ => (irrel m n F G hF hG _ _).1 _ _ _)
+    (fun _ _ => (irrel m n F G hF hG _ _).2 _ _ _)
+theorem g_unfold (hF : AgreeF m n F) (hG : AgreeG m n G) (y : Y) :
     g m n F G y = G y (fun x _ => f m n F G x) (fun y' _ => g m n F G y') := by
-  show G y _ _ = G y _ _
-  congr 1
-  · funext x' l; exact (irrel m n F G _ _).1 _ _ _
-  · funext y l; exact (irrel m n F G _ _).2 _ _ _
+  exact hG y _ _ _ _ (fun _ _ => (irrel m n F G hF hG _ _).1 _ _ _)
+    (fun _ _ => (irrel m n F G hF hG _ _).2 _ _ _)
 end
 #print axioms f_unfold
 
 -- It computes: `even` and `odd`, each by the other
+def evenBody : (x : Nat) → ((y : Nat) → y < x → Bool) → Bool
+  | 0, _ => true
+  | x + 1, odd => odd x (Nat.lt_succ_self x)
+def oddBody : (y : Nat) → ((x : Nat) → x < y → Bool) → Bool
+  | 0, _ => false
+  | y + 1, even => even y (Nat.lt_succ_self y)
 def even : Nat → Bool := f id id
   (R := fun _ => Bool) (S := fun _ => Bool)
-  (fun x _ s => if h : x = 0 then true else s (x - 1) (by show x - 1 < x; omega))
-  (fun y r _ => if h : y = 0 then false else r (y - 1) (by show y - 1 < y; omega))
+  (fun x _ s => evenBody x s)
+  (fun y r _ => oddBody y r)
 example : even 10 = true := by decide
 example : even 7 = false := by decide
+theorem evenAgrees : AgreeF (X := Nat) (Y := Nat) (R := fun _ => Bool) (S := fun _ => Bool) id id
+    (fun x _ s => evenBody x s) := by
+  intro x _ _ _ _ _ hs
+  cases x with
+  | zero => rfl
+  | succ x => exact hs x _
+#print axioms evenAgrees
 
 -- One size for each member, from the group's recursors, and what a reader
 -- of a box needs to recurse from one member into the other
@@ -186,3 +194,8 @@ theorem size_eq_run {A a} (s : Box (GStmt A a) stmtL globalId) :
 example {A a} (s : Box (GStmt A a) stmtL globalId) : s.value.size < (GExpr.run s).size := by
   have := size_eq_run s; have := Box.smaller GStmt.size s; omega
 #print axioms size_eq_run
+
+-- A type held in a member of a generic group: the whole group of the
+-- container joins the block, in its own order, at the first mention of one.
+inductive Dir2 | mk (tag : Nat) (of : Box (GStmt Dir2 exprL) stmtL globalId)
+#check @Dir2.rec

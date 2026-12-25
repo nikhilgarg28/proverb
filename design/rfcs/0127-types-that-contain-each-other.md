@@ -1,6 +1,6 @@
 # RFC 0127: Types that contain each other
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/types-that-contain-each-other.md
 - **Supersedes:** none
 
@@ -51,7 +51,7 @@ fn empty(line: u32) -> (s: Stmt) gives(@(s.line === line), @(s.value === None)) 
 The members may be in different modules and files, in any order (Q1). RFC
 0108's conditions hold for the group as they do for one type. A container
 between two members may only store them, and a proof field may not be about
-parts that contain a member. When one member breaks a condition, no member has
+values that contain the struct it stands in. When one member breaks a condition, no member has
 a value in proofs, because each one's value contains the others'. The message
 names the member and the field.
 
@@ -67,6 +67,10 @@ enum Stmt<A: Logical, L: Logical> { Skip(L), Let(Expr<A>) }
 
 A pair of an `Expr` and a `Stmt` in a field is no problem: `(Expr, Stmt)` and
 `Option<Box<Stmt>>` use members as arguments, and are not members.
+
+A runtime struct may have logical fields, so a logical type and a runtime type
+could contain each other. That stays an error. A logical type that contains
+itself may not hold runtime values under RFC 0031, and a group is no different.
 
 ### Functions that call each other
 
@@ -124,7 +128,8 @@ logic fn half_le(n: Nat) -> @(half(n) <= n) { _ }     // error
 ```
 
 The statement of `half_le` is about `half`, which is not defined yet when its
-own body uses the lemma. Such a function returns its value with the proof, or
+own body uses the lemma. Hiding `half` in another logic fn that the statement
+names does not help. Such a function returns its value with the proof, or
 the lemma takes what it needs as a parameter.
 
 Functions of a trait are not covered. An implementation's logic fns reach each
@@ -141,7 +146,7 @@ several.
 
 **Order.** The elaborator declares each type after those it uses. It finds the
 cycles first, and declares each as one unit. The members are ordered by path, so
-moving a declaration changes nothing.
+their order in a file does not matter.
 
 **Functions.** The kernels need nothing new. A logic fn with a measure is
 recursion on a number that bounds the measure, the *fuel*
@@ -153,33 +158,45 @@ fuel : (k : Nat) -> ((e : Expr) -> size e < k -> Nat) × ((s : Stmt) -> size s <
 ```
 
 `literals` is the first part at `size e + 1`, and `literals_in` the second.
-`unfold!` has the same equation as today, with calls to both.
+`unfold!` gives the same kind of equation as today, with calls to both.
+
+**Matches.** Today a `match` in logic is written with the type's induction
+principle, and elaboration refuses one on a type that has a copy of a container
+in its block. RFC 0108 needs such matches, and here they become large: the
+induction principle takes one argument for each type of the block and each
+constructor. This RFC gives each type a constant for case analysis alone,
+`T.cases`, which knows only the constructors of `T` (Q5). RFC 0108's build
+should use it from the start.
 
 ### Large groups
 
-The core cost needs care. A block has a type for each member, and one for each
-type inside each container that holds a member. A member held through
-`Box`, `Option` and `Vec` adds six or seven. The copies of `Box` alone include
-the claim on its memory and the full cell in it.
+A block has the members, and a copy of each type inside each container that holds
+a member. `Box` adds 4, `Option` 1 and `Vec` 7. So a member that the others hold
+in all three brings 13 types to the block.
 
-| Types written | Types in the block | Lean's kernel |
-|---|---|---|
-| 1 | 13 | 17 ms |
-| 5 | 37 | 174 ms |
-| 10 | 74 | 780 ms |
+| Types written | Types in the block | Lean's kernel | Rust kernel, admission |
+|---|---|---|---|
+| 1 | 13 | 22 ms | not run |
+| 5 | 65 | 0.7 s | 0.4 ms (75 types) |
+| 7 | 91 | 1.3 s | |
+| 20 | 260 | not run | 1.5 ms |
+| 60 | 780 | not run | 6.4 ms |
 
-The Rust kernel allows 64 copies today, so ten such types would be refused. A
-compiler's syntax tree has 50 to 100. Three things keep this in hand:
+The syntax tree of a real language has 50 to 100 types, so the last row is the
+one that counts. The Rust column is from a type with that many copies, each of a
+container of its own with two fields, and with the limit raised. The kernel allows
+64 copies today, which six such types pass.
 
-1. A `match` in the core uses `T.cases`, which lists the constructors of `T`
-   only. The full recursor of ten types takes 74 motives and 108 cases at every
-   use. RFC 0108 already needs this for a single type with a `Box` in it.
-2. The Rust kernel makes a recursor's type only when a term uses it. Sizes are
-   the only definitions that do.
-3. The build raises the limit and first measures a generated group of 60
-   types with `Box`, `Option` and `Vec` in the Rust kernel. The target is under
-   50 ms, once per change to the group. If it is not met, the design of the
-   block comes back to the owner before the rest is built.
+Admission is cheap. Every use of the induction principle is not: checking one
+that has all 780 types takes 20 ms. With `T.cases` only the sizes use it, one
+for each member. So 60 sizes would take about a second, once for each change to
+the group. The build makes a size only when a program names it, and looks for a
+form that shares the work between the members. Its target is a group of 60 types,
+sizes included, in 100 ms. If it misses that, the owner hears of it before the
+rest is built.
+
+Lean's kernel is too slow for such groups. It is the reference and not part of a
+build. The comparison programs have at most 5 types in a group.
 
 ### Why it is sound
 
@@ -187,22 +204,27 @@ No assumption is added. Each group is a declaration that the kernels check, and
 they refuse the bad cases themselves. Each set of functions is reduced to a
 recursion that the kernels check. The rules above only give better messages.
 
+The Rust kernel is trusted code, and two parts of it change. Its check of
+inductive declarations takes several types. It also learns to reduce `T.cases`,
+which is its rule for the induction principle without the hypotheses.
+
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `types.group` | `litmus/types-groups/expr-and-stmt.accept.prvb`, `litmus/types-groups/across-files.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb` |
+| `types.group` | `litmus/types-groups/expr-and-stmt.accept.prvb`, `litmus/types-groups/across-files.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb`, `litmus/types-groups/logical-through-list.accept.prvb`, `litmus/types-groups/through-associated-type.accept.prvb` |
 | `types.group.params` | `litmus/types-groups/generic-group.accept.prvb`, `litmus/types-groups/other-parameters.reject.prvb`, `litmus/types-groups/other-arguments.reject.prvb` |
-| `types.group.snapshot` | `litmus/types-groups/expr-and-stmt.accept.prvb`, `litmus/types-groups/generic-group.accept.prvb`, `litmus/types-groups/proof-about-other-member.reject.prvb`, `litmus/types-groups/other-arguments.reject.prvb` |
-| `types.group.logical` | `litmus/types-groups/logical-group.accept.prvb` |
+| `types.group.snapshot` | `litmus/types-groups/expr-and-stmt.accept.prvb`, `litmus/types-groups/generic-group.accept.prvb`, `litmus/types-groups/held-in-a-group.accept.prvb`, `litmus/types-groups/through-associated-type.accept.prvb`, `litmus/types-groups/proof-about-other-member.reject.prvb`, `litmus/types-groups/proof-names-other-member.reject.prvb`, `litmus/types-groups/other-arguments.reject.prvb` |
+| `types.group.logical` | `litmus/types-groups/logical-group.accept.prvb`, `litmus/types-groups/logical-through-list.accept.prvb`, `litmus/types-groups/logical-proof-about-other.reject.prvb`, `litmus/types-groups/logical-function-of-other.reject.prvb`, `litmus/types-groups/runtime-and-logical.reject.prvb` |
 | `types.group.size` | `litmus/types-groups/literals-of-syntax.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb` |
-| `logic.fn.total.group` | `litmus/types-groups/even-and-odd.accept.prvb`, `litmus/types-groups/literals-of-syntax.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb`, `litmus/types-groups/calls-without-measure.reject.prvb`, `litmus/types-groups/calls-not-smaller.reject.prvb`, `litmus/types-groups/signature-names-member.reject.prvb` |
-| `core.decl.inductive.group` | `litmus/types-groups/expr-and-stmt.accept.prvb`; what a kernel must refuse is in its own corpus |
+| `logic.fn.total.group` | `litmus/types-groups/even-and-odd.accept.prvb`, `litmus/types-groups/literals-of-syntax.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb`, `litmus/types-groups/calls-without-measure.reject.prvb`, `litmus/types-groups/calls-not-smaller.reject.prvb`, `litmus/types-groups/calls-at-other-type.reject.prvb`, `litmus/types-groups/member-as-value.reject.prvb`, `litmus/types-groups/signature-names-member.reject.prvb`, `litmus/types-groups/signature-reaches-member.reject.prvb` |
+| `core.decl.inductive.group` | `litmus/types-groups/expr-and-stmt.accept.prvb`, `litmus/types-groups/held-in-a-group.accept.prvb` |
+| `core.decl.inductive.cases` | `litmus/types-groups/literals-of-syntax.accept.prvb` |
 
-`types.group` only says what a group is, so it has no rejected example. What
-`types.group.logical` still refuses is in
-`litmus/types-logical/recursive-through-logic-fn.reject.prvb`, and what a kernel
-refuses is tested on the kernels' own programs, as for RFC 0108.
+`types.group` only says what a group is, and `types.group.size` what a size is,
+so they have no rejected example. No program can make the compiler write a
+declaration that breaks the two `core` rules. What the kernels refuse is tested
+on their own programs in `litmus-chapter13`, as for RFC 0108.
 
 One decided example changes its outcome when this is built:
 `litmus/types-logical/recursive-mutual.reject.prvb` (`Even` and `Odd`, each with
@@ -219,8 +241,8 @@ build PR changes it, and needs the `expectation-change` label.
 | Erasure and runtime behavior | None. Runtime types may already contain each other, and runtime functions may already call each other. |
 | Modules, compilation and caching | A group is admitted as one unit, within one package. Changing a field of one member admits the group again. Two logic fns in a cycle are elaborated together. |
 | C interoperability | None. |
-| Diagnostics | P0239, P0291 and P0312 gain messages that name both declarations. No new code. |
-| Trust model and Lean model | No new assumption. The Rust kernel's check of inductive declarations takes several types, which is trusted code. The Lean model hands the block to Lean's kernel, and corpus programs compare the two. |
+| Diagnostics | P0239, P0291, P0312 and P0326 gain messages that name both declarations. Today every cycle of logic fns is P0326; it stays the code for the ones that remain errors, and says what is missing. No new code. |
+| Trust model and Lean model | No new assumption. The Rust kernel admits several types at once and gains `T.cases`, which is trusted code. The Lean model hands the block to Lean's kernel, and corpus programs compare the two. |
 
 ## Alternatives
 
@@ -251,6 +273,11 @@ over them needs the previous alternative first. One proposition with an index
 does the same work today
 (`litmus-packages/inductive-propositions/single-family-parity.accept.json`).
 
+**`T.cases` as a definition** by the induction principle, as Lean has it (Q5 b).
+The Rust kernel would not learn a rule. But each of 60 types would have a
+definition that lists all 780 types, for propositions and for values, and
+checking them would take seconds.
+
 ## Prior art
 
 Lean 4 declares such types in a `mutual` block, with the same parameters in
@@ -271,21 +298,35 @@ has the options for each.
 | Q2 | May types in one group have different type parameters? | No |
 | Q3 | How do logic fns that call each other show that they end? | A measure on each |
 | Q4 | May declared propositions name each other too? | Later |
+| Q5 | Where does case analysis on a type come from in the Rust kernel? | A rule of its own |
 
 Order of work, once accepted, after RFC 0108 is built:
 
-1. The Rust kernel takes a declaration with several types, with corpus programs
-   compared with Lean, good ones and bad ones. The time of a group of 60 is
-   measured here.
+1. The Rust kernel takes a declaration with several types and has `T.cases`,
+   with corpus programs compared with Lean, good ones and bad ones. The time of a
+   group of 60 is measured here.
 2. The type checker finds the groups and checks the conditions. The elaborator
    declares each group as one unit, and `size` follows.
-3. Logic fns that call each other, first over `Nat` as `even` and `odd`.
+3. Logic fns that call each other, first over `Nat` as `even` and `odd`. A
+   `match` on the measured value has to work first
+   ([measure-on-matched-value](../../issues/measure-on-matched-value.md)), which
+   RFC 0108's list example needs too. The
+   proof of the equation that `unfold!` gives has to go through `T.cases` and
+   through more than one recursion. Today it knows neither.
 
 RFC 0108's build writes its declarations as groups of one from the start, so
-that step 1 does not change their form again. A measured logic fn with type
+that step 1 does not change their form again, and uses `T.cases`. A measured logic fn with type
 parameters, and one with an `Int` measure, are not built yet either.
 
-What was run: [spikes/mutual-snapshots](../../spikes/mutual-snapshots/README.md),
-Lean 4.36 on copies of `Box` and `Vec` written by hand. It admits the groups,
-refuses four bad ones, and has the two functions with their equations. The
-examples in this RFC have not run, and the Rust kernel was not tried.
+What was run: [spikes/mutual-snapshots](../../spikes/mutual-snapshots/README.md).
+Lean 4.36, on copies of `Box` and `Vec` written by hand, admits the groups and
+refuses four bad ones. It has the two functions as one recursion on fuel, and
+proves their equations without an axiom. The Rust kernel was timed on large blocks
+and not changed to take several types. The examples in this RFC
+have not run. Two of their proofs were tried on today's compiler without the
+cycle, on `half` and on the last step for a type with two parts, and pass.
+
+A fresh review of the first draft found no way to prove anything false. It found
+that the rules missed cycles through proof fields, associated types and
+statements, and mixed groups, and that the draft gave half the size of a block.
+This second draft answers its findings and has not been reviewed again.

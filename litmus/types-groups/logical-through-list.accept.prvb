@@ -1,0 +1,17 @@
+//~ question: May logical types contain each other through a list?
+//~ spec: types.group, types.group.logical
+//~ rfc: 0127
+
+use std::logical::List;
+
+#[derive(Logical)]
+enum Expr { Lit(Nat), Block(List<Stmt>) }
+
+#[derive(Logical)]
+enum Stmt { Skip, Let(Expr) }
+
+logic fn small() -> Expr {
+    Expr::Block(List::Cons(Stmt::Let(Expr::Lit(1)), List::Cons(Stmt::Skip, List::Nil)))
+}
+
+fn main() {}

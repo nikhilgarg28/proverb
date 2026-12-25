@@ -1,5 +1,5 @@
 //~ question: Can two logic fns that call each other describe a syntax tree, and a function promise what they give?
-//~ spec: logic.fn.total.group, types.group.size, types.group.snapshot
+//~ spec: logic.fn.total.group, types.group.size, types.group.snapshot, core.decl.inductive.cases
 //~ rfc: 0127
 
 use std::boxed::Box;

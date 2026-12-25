@@ -2,6 +2,8 @@
 //~ spec: logic.fn.total.group
 //~ rfc: 0127
 
+use std::proof::Goal;
+
 #[decreases(n)]
 logic fn half(n: Nat) -> Nat {
     if decide!(n <= 1) {
@@ -13,6 +15,13 @@ logic fn half(n: Nat) -> Nat {
 }
 
 #[decreases(n)]
-logic fn half_le(n: Nat) -> @(half(n) <= n) { _ } //~ error[P0312]: `half` calls `half_le`, so the statement of `half_le` cannot mention `half`
+logic fn half_le(n: Nat) -> @(half(n) <= n) { //~ error[P0326]: `half` calls `half_le`, so the statement of `half_le` cannot depend on `half`
+    if decide!(n <= 1) {
+        prove!(_) by |g: Goal| g.open(names!(half)).simplify(names!()).check()
+    } else {
+        let before = half_le(n - 2);
+        prove!(_) by |g: Goal| g.open(names!(half)).simplify(names!()).check()
+    }
+}
 
 fn main() {}

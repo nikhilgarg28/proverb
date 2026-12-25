@@ -7,42 +7,53 @@ accepts them, the `types.*` rules move to chapter 2, `logic.*` to chapter 5 and
 `core.*` to chapter 13.
 
 r[types.group]
-A struct, enum or union *mentions* the structs, enums and unions named in the
-declared types of its fields, at any depth, except in a proof field, a logical
-index, `typeid`, a size or an alignment, and as the target of a `Ptr`. Two
-declarations are in one *group* when each reaches the other by mentions. A
-declaration that no other reaches back is a group of its own. A program does
-not write groups down: the members may stand in any order, module and file of
-a package.
+A struct, enum or union *contains* the structs, enums and unions that stand in
+the declared types of its fields other than proof fields, at any depth, as the
+type itself or as an argument. A type is read there with each associated type
+and each model type that is known written out. An argument of a generic
+declaration brings with it the associated types and model types of that argument
+that the declaration's snapshot type keeps. The target of a `Ptr`, a type whose
+size or alignment is asked, an argument of `typeid` and a logical index are not
+contained. Two declarations that reach each other by containing are in one
+*group*. Any other declaration is a group of its own. A program does not write
+groups down: the members may stand in any order, module and file of a package.
 
 r[types.group.params]
-The members of a group with more than one member have the same generic
-parameters: as many, of the same kinds in the same order, with the same
-bounds. Their names may differ. A mention of a member in a member's field
-applies it to the parameters of the declaration it stands in, in order and
-unchanged. For logical types a violation is P0239 at each member it is about.
-Runtime types that violate this compile and run, and have no snapshot
+The members of a group of more than one have the same type parameters: as many,
+in the same order. They also have the same of those other parameters, logical
+ones and constants, that the snapshot type of any member keeps. Names may
+differ, and so may lifetimes and other parameters that no snapshot type keeps.
+Where a member stands in a member's field, it is applied to those parameters of
+the declaration it stands in, in order and unchanged. For logical types a
+violation is P0239 at each member it is about. Runtime types that violate this
+compile and run, and have no snapshot
 ([types.group.snapshot](127-proposed-types-in-groups.md)).
 
 r[types.group.snapshot]
-[types.snapshot.recursive](108-proposed-recursive-types-in-proofs.md) and its
-conditions apply to a group as to one type: "contains itself" is said of each
-member of a group with more than one member, and where a condition speaks of
-the type `T` in its own fields, it speaks of every member. The members have
-snapshots when each of them meets the conditions and
-[types.group.params](127-proposed-types-in-groups.md). If one does not, none of
-them has a snapshot, and P0291 names the member and the field in the way. A
-proof field of a member that mentions a field whose type mentions any member is
-P0291 at that proof field.
+[types.snapshot.recursive](108-proposed-recursive-types-in-proofs.md) and the
+rules under it apply to a group of runtime types as to one type. Every member of
+a group of more than one counts as containing itself, and what those rules say of
+`T`, of `Snap<T>` and of a field whose type mentions `T` they say of every
+member. The members have snapshots when each meets the conditions and
+[types.group.params](127-proposed-types-in-groups.md); if one does not, none has
+one, and P0291 names the member and the field in the way. The proposition
+of a proof field, and a logical index in a field's type, may not depend on the
+declaration they stand in, in the sense of
+[logic.fn.total.group](127-proposed-types-in-groups.md): the snapshot type would
+be needed before it is declared. For a proof field that is P0291 at the field.
+For an index it is P0291 at a fact about a value of the type.
 
 r[types.group.logical]
-Logical structs and enums may form a group. A mention of a member in a member's
+Logical structs and enums may form a group. A member that stands in a member's
 field is a self-reference in the sense of
-[types.logical.recursive](33-proposed-recursive-logical-types.md) and
-[types.logical.recursive.nested](33-proposed-recursive-logical-types.md), and
-is allowed where those allow one. A cycle that passes through a logic fn, a
-declared proposition, a logical constant, an implementation, a proof field or
-an index stays P0239 at each of its declarations.
+[types.logical.recursive](33-proposed-recursive-logical-types.md) and the rules
+under it, and is allowed where those allow one. What
+`types.logical.recursive.contents` says of the declaration's type it says of
+every member. A cycle that passes through a logic fn, a declared proposition, a
+logical constant, an implementation, a proof field or an index stays P0239 at
+each of its declarations. A group does not mix runtime and logical types: a
+logical type that contains the snapshot of a runtime type that contains it is
+P0239, at the logical type.
 
 r[types.group.size]
 Each member has `size_by`, `size` and their equations as
@@ -51,40 +62,56 @@ Each member has `size_by`, `size` and their equations as
 size of a field whose type is another member is that member's size.
 
 r[logic.fn.total.group]
-Logic fns may call each other. The logic fns whose bodies reach each other by
-mentions, more than one, are a *cycle*, and are accepted when:
+A logic fn *depends on* every declaration named in its signature, its measure
+or its body, and on what each of those depends on: a type on the declarations
+in its fields, a proposition on those in its arms, a constant on those in its
+value, an implementation on those in its members. Two or more logic fns that
+depend on each other form a *cycle*. A cycle is accepted when every way from one
+of them back to itself goes only from the body of one of them to a call of
+another or of itself, and:
 
 1. each has `#[decreases(e)]`, all of them a `Nat` or all of them an `Int`;
-2. each mention of one in the body of one is a call with all its arguments, and
-   the callee's measure at those arguments is smaller than the caller's own,
+2. where the body of one names one of them, it is a call with all its arguments,
+   and the callee's measure at those arguments is smaller than the caller's own,
    and non-negative for an `Int`; both are proof obligations where the call
    stands;
-3. they have the same type parameters with the same bounds, and each such call
-   passes the caller's on in order and unchanged;
-4. no signature and no measure of one mentions one of them;
-5. each is a free function or an associated function of an implementation
+3. they have the same number of type parameters, and each such call passes the
+   caller's on in order and unchanged;
+4. each is a free function or an associated function of an implementation
    without a trait.
 
-A violation is P0312 at the function or the call it is about. A call of one by
-code outside the cycle, `unfold!` and `g.open` work as for any other logic fn.
-A cycle through a trait's logic members stays as
-[gen.trait.default](07-traits.md) and `core.check.generic-logic` have it.
+So no signature and no measure of one depends on one of them, also not through
+another declaration, and `names!` of a member is not a call. A measure that is
+not shown to be smaller is P0312 at the call. Any other violation is P0326, as
+each cycle is today, at the function or the mention it is about. A call of one by code outside the cycle, `unfold!` and `g.open` work as
+for any other logic fn. A cycle through a declared proposition stays
+[logic.prop.decl.mutual](70-proposed-inductive-propositions.md)'s, and one
+through a trait's logic members stays `core.check.generic-logic`'s.
 
 r[core.decl.inductive.group]
-An inductive declaration of [core.decl.inductive](33-proposed-recursive-logical-types.md)
-names one or more types `T1, .., Tn`, all in `Type` and with the same
-parameters, and their constructors. A group of logical types, or of snapshot
-types ([core.check.snapshot.inductive](108-proposed-recursive-types-in-proofs.md)),
-is one declaration, its members in the order of their full paths. The
-parameters of the snapshot types of a group are those that any member needs. The
-kernel admits it by Lean 4's rules for a mutual block: strict positivity of
-every `Ti` in every constructor, and auxiliary types for nested occurrences
-after `Tn`, in order of first occurrence. Admission adds each type, its
-constructors and `Ti.rec`, and `T1.rec_1` .. for the auxiliaries. Each recursor
-has one motive per type of the block and one minor premise per constructor of
-the block, in block order. A `cases` on a value of `Ti` is `Ti.cases`, a
-definition by `Ti.rec` with one motive and only the constructors of `Ti`. A
+An inductive declaration of
+[core.decl.inductive](33-proposed-recursive-logical-types.md) names one or more
+types `T1, .., Tn`, all in `Type` and with the same parameters, and their
+constructors. A group of logical types, or of snapshot types
+([core.check.snapshot.inductive](108-proposed-recursive-types-in-proofs.md)), is
+one declaration, its members in the order of their full paths. The parameters of
+the snapshot types of a group are those that any member needs. The kernel admits
+it by Lean 4's rules for a mutual block: strict positivity of every `Ti` in every
+constructor, and auxiliary types for nested occurrences after `Tn`. They come in
+the order in which Lean makes them: at the first occurrence of a container at
+given arguments, the container's whole group at those arguments, in that group's
+own order. Admission adds each type, its constructors and `Ti.rec`, and
+`T1.rec_1` .. for the auxiliaries. Each recursor has one motive per type of the
+block and one minor premise per constructor of the block, in block order. A
 declaration with one type means what it means today.
+
+r[core.decl.inductive.cases]
+Admission of a type also adds `T.cases`: the parameters, one motive, one minor
+premise per constructor of `T` without induction hypotheses, and the value. It
+is universe-polymorphic in the motive, and applied to a constructor it gives that
+constructor's minor premise at the fields. Lean defines the same constant by
+`T.rec`. A `cases` and a `match` that uses no induction hypothesis are written
+with it.
 
 ## Existing rules this chapter would revise
 
@@ -93,12 +120,16 @@ owner decides the RFC.
 
 | Rule | Revision |
 |---|---|
-| `types.logical.recursive.mutual` | Its first sentence excepts mentions between the members of a group (`types.group.logical`). A cycle of any other kind stays P0239. |
+| `types.logical.recursive.mutual` | Its first sentence excepts containment between the members of a group (`types.group.logical`). A cycle of any other kind stays P0239. |
 | `types.logical.recursive.uniform` | Speaks of a group of one. `types.group.params` says the same of a larger one. |
-| `types.snapshot.recursive.held` | Drops "and no other type that `T` mentions contains `T` in its declaration" (`types.group.snapshot`). |
+| `types.logical.recursive.contents` | "The declaration's type" becomes "the type of any member of its group". |
+| `types.snapshot.recursive`, `types.snapshot.recursive.proof` | Speak of every member of a group (`types.group.snapshot`). |
+| `types.snapshot.recursive.held` | Drops "and no other type that `T` mentions contains `T` in its declaration". |
+| `core.check.snapshot.inductive` | "The snapshot type of each runtime struct, enum and union is an inductive declaration" becomes "of each group". Its parameters are those that a constructor argument of any member mentions. |
 | `types.logical.model.structural` | The row that RFC 0108 adds covers a member of a group: without a `Model` of its own, its model is its snapshot. |
 | `logic.fn.total` | "There is no mutual recursion for now" becomes a reference to `logic.fn.total.group`. |
 | `core.decl.inductive` | "Each logical struct and enum of a program is an inductive declaration" becomes "Each group" (`core.decl.inductive.group`). |
+| Chapter 14, "Recursion with a measure" | The three definitions of a logic fn with a measure become, for a cycle, one functional for each, one recursion on fuel that gives a pair, and each fn as a part of it. |
 
 `logic.prop.decl.mutual` does not change: declared propositions still do not
 name each other.

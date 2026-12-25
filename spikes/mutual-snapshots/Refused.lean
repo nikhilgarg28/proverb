@@ -1,4 +1,4 @@
--- Groups that Lean's kernel refuses. Each has its reason.
+-- Groups that Lean refuses. Each has its reason.
 structure Bx (T : Type) where v : T
 
 -- different parameters

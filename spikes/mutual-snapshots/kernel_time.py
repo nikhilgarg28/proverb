@@ -1,4 +1,4 @@
-# Writes `<out>/k<n>.lean`: a group of <n> enums that hold each other through
+# Writes `<out>/k<n>.lean`: a group of <n> enums, each held by others through
 # `Box`, `Option<Box<_>>` and `Vec`. Lean prints how long its kernel alone
 # takes to admit the group, without the helpers Lean makes for each type.
 #   python3 kernel_time.py 5 /tmp && lean /tmp/k5.lean
@@ -38,7 +38,7 @@ mutual
 """
 body = ""
 for i in range(n):
-    a, b, c = (i + 1) % n, (i * 3 + 1) % n, (i * 5 + 2) % n
+    a, b, c = (i + 1) % n, (i + 2) % n, (i + 3) % n
     body += (
         f"inductive T{i} | a (n : Nat) | b (x : Box T{a} l globalId) "
         f"(y : Opt (Box T{b} l globalId)) | c (v : Vec T{c} l globalId)\n"

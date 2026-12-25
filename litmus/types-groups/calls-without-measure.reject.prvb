@@ -2,12 +2,12 @@
 //~ spec: logic.fn.total.group
 //~ rfc: 0127
 
-logic fn even(n: Nat) -> Bool { //~ error[P0312]: `even` and `odd` call each other, and `even` has no `#[decreases(..)]`
+logic fn even(n: Nat) -> bool { //~ error[P0326]: `even` and `odd` call each other, and `even` has no `#[decreases(..)]`
     if decide!(n === 0) { true } else { odd(n - 1) }
 }
 
 #[decreases(n)]
-logic fn odd(n: Nat) -> Bool {
+logic fn odd(n: Nat) -> bool {
     if decide!(n === 0) { false } else { even(n - 1) }
 }
 

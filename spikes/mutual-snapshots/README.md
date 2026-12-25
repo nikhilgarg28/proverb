@@ -12,25 +12,36 @@ does a large group cost?
 - `Group.lean` is admitted: a group of two enums with all the fields of `Box`
   and `Vec`, and a generic group. Two measured functions `f` and `g` are
   written as one recursion on fuel that gives a pair. Both have the equation
-  that `unfold!` needs. The proof uses function extensionality
-  (`Quot.sound`), which today's single equation avoids by congruence.
-  `even` and `odd` made this way compute. The sizes of a group need no axiom.
+  that `unfold!` needs, from what the compiler proves of each body by congruence.
+  No axiom is used. `even` and `odd` made this way compute. The sizes of a group
+  need no axiom.
 - `Refused.lean` has four groups that Lean refuses: different parameters,
   changed arguments, a member left of an arrow in the other, and a proof field
   about the other member.
-- `kernel_time.py` writes a group of `n` enums, each with a `Box`, an
-  `Option<Box<_>>` and a `Vec` of others. Lean's kernel alone, on a busy
-  machine with 4 cores, one run each:
+- `kernel_time.py` writes a group of `n` enums, each held by others in a `Box`,
+  an `Option<Box<_>>` and a `Vec`. Lean's kernel alone, one run each:
 
 | Types written | Types in the block | Constructors in the block | Kernel |
 |---|---|---|---|
-| 1 | 13 | 18 | 17 ms |
-| 5 | 37 | 54 | 174 ms |
-| 10 | 74 | 108 | 780 ms |
+| 1 | 13 | 18 | 22 ms |
+| 3 | 39 | 54 | 181 ms |
+| 5 | 65 | 90 | 696 ms |
+| 7 | 91 | 126 | 1,336 ms |
 
-**Answer.** Yes to both, with nothing new to trust. The cost is in the block:
-each type that is held through `Box` and `Vec` adds the snapshot types inside
-them, and Lean's time grows with about the square of the block's size.
-The Rust kernel makes a recursor's type only when it is asked for, and was not
-timed. It allows 64 added types in a block today (`MAX_AUX`), which ten such
-types pass.
+- `rust-kernel-time.patch` adds a test to the Rust kernel and raises its limit on
+  copies (`MAX_AUX`, 64). The Rust kernel takes one declared type, so the test uses
+  one enum held in `n` different containers, each with two fields. Release build:
+
+| Types in the block | Admission | One size, by the recursor |
+|---|---|---|
+| 75 | 0.4 ms | 1.4 ms |
+| 261 | 1.5 ms | 5.0 ms |
+| 781 | 6.4 ms | 20.5 ms |
+
+**Answer.** Yes to both, with no assumption added. A type that others hold in all
+three containers brings 13 types to the block: itself, 4 for `Box`, 1 for `Option`
+and 7 for `Vec`. The Rust kernel admits a block for 60 such types in a few
+milliseconds. A term that uses the recursor costs far more, so a `match` must
+not use it. Lean's kernel is too slow for large groups.
+
+All times are from a machine with 4 cores that was also running tests.
