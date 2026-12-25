@@ -298,7 +298,8 @@ fn check(
     check_scope(plans, k, st, l, a, failure)
 }
 
-/// [`check`] in a scope whose large proofs are set aside.
+/// [`check`] in a scope whose large proofs are set aside, with every model
+/// written in one way ([`models_by_name`]).
 fn check_scope(
     plans: Option<&super::linear::Plans>,
     k: &c::kernel::Kernel<'_>,
@@ -307,8 +308,26 @@ fn check_scope(
     a: &c::LogicalTy,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
+    let scope: Vec<_> = l
+        .iter()
+        .map(|(x, b)| (x.clone(), models_named_in(k, st, l, b)))
+        .collect();
+    let (l, a) = (&scope[..], &models_named_in(k, st, l, a));
     solve_whole(k, st, l, a, plans, failure)
         .or_else(|| read_known_facts(k, st, l, prop_of(a)?, plans))
+}
+
+/// [`models_by_name`] of what a proposition states; another type as it is.
+fn models_named_in(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> c::LogicalTy {
+    match a {
+        c::LogicalTy::Ty { r#type } => prop(models_by_name(k, st, l, *r#type)),
+        _ => a.clone(),
+    }
 }
 
 pub(super) const END_FACT: &str = "$end.";
@@ -2843,6 +2862,41 @@ fn respelled(
     t
 }
 
+/// `t` with the model of each value written by its name, `M[v]`, where a
+/// generic call's contract writes it as the cases that map the payload of `v`.
+/// The two are one term to the kernel, and search compares terms as written.
+fn models_by_name(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    mut t: Tm,
+) -> Tm {
+    let mut mapped: Vec<(Tm, Tm)> = vec![];
+    any(st, t, &mut |u| {
+        if let View::Cases { t: v, r, .. } = st.tm_view(u)
+            && let View::Lam { body, .. } = st.tm_view(r)
+            && !is_const(st, body, "Bool")
+            && !has_loose(st, u)
+            && !matches!(st.tm_view(v), View::Variant { .. })
+            && !mapped.iter().any(|m| m.0 == u)
+        {
+            mapped.push((u, body));
+        }
+        false
+    });
+    for (u, body) in mapped {
+        let View::Cases { t: v, .. } = st.tm_view(u) else {
+            continue;
+        };
+        let ty = instantiate(st, body, v);
+        let named = mk::model(st, v, ty);
+        if same(k, st, l, u, named) {
+            t = rewrite_term(st, t, u, named).unwrap_or(t);
+        }
+    }
+    t
+}
+
 /// The run-time value whose model `t` is: `v` of `M[v]`, written as a
 /// model or as the cases that map its payload.
 fn modeled(st: &Store, t: Tm) -> Option<Tm> {
@@ -3720,11 +3774,16 @@ fn rewrite_within(
         let Along { ty, t, v, .. } = *e;
         // A proof of P === Q is an ordinary proof value. Only a
         // written rewrite may transport a proof along it (logic.eq.use).
-        if st.tm_view(ty) == (View::Sort { u: 0 })
-            || closed(st, t)
-            || occurs(st, t, v)
-            || !occurs(st, t, goal)
-        {
+        if st.tm_view(ty) == (View::Sort { u: 0 }) || closed(st, t) || occurs(st, t, v) {
+            continue;
+        }
+        // the model of a value, which a generic call's `gives` writes in
+        // another way than the goal
+        let goal = match occurs(st, t, goal) {
+            true => goal,
+            false => respelled(k, st, l, goal, t),
+        };
+        if !occurs(st, t, goal) {
             continue;
         }
         // Case analysis can expose a constructor. An equation between
