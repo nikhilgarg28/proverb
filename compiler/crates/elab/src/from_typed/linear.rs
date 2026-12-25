@@ -878,11 +878,18 @@ fn search(
 }
 
 /// The comparisons a fact states, over `Nat`: `s <= t` facts (with their
-/// proofs) and `!(s = t)`.
+/// proofs) and `!(s = t)`. A range (`uW.fits s`) states one too.
 fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
     let mut out = vec![];
     let refuted = term::negation(st, prop);
     let no = refuted.is_some();
+    // a range the prelude names: that a const parameter fits `usize`
+    if !no
+        && let View::App { f, a } = st.tm_view(prop)
+        && let Some(bound) = unsigned_range_bound(st, f)
+    {
+        return vec![Fact::Le(a, bound, h)];
+    }
     let Some((head, args)) = spine(st, refuted.unwrap_or(prop)) else {
         return out;
     };
@@ -1330,7 +1337,8 @@ impl<'a, 'k> Scope<'a, 'k> {
         Some(self.normal(st, value))
     }
 
-    /// A `Nat` atom's own facts: an integer snapshot's bound, what the
+    /// A `Nat` atom's own facts: an integer snapshot's bound and that of a
+    /// const parameter, what the
     /// natural of an `Int` is ([`to_nat_facts`]), and the model of a defined
     /// variable (`core.ctx`) equal to that of its value, one definition at a
     /// time (`Eq.refl`: the kernel unfolds the definition).
@@ -1341,6 +1349,15 @@ impl<'a, 'k> Scope<'a, 'k> {
         };
         if let Some(value) = self.definition(st, a) {
             same(st, value, taken);
+        }
+        if let View::Var { x } = st.tm_view(a) {
+            let name = st.name(x).to_owned();
+            if let Some((fits, range)) = self.k.const_param_fits(st, &name)
+                && let Some(bound) = unsigned_range_bound(st, range)
+            {
+                taken.push(Fact::Le(a, bound, fits));
+            }
+            return;
         }
         let Some((head, args)) = spine(st, a) else {
             return;

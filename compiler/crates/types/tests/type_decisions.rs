@@ -462,14 +462,14 @@ fn array_calls_infer_one_length_per_const_binder() {
             tree.unwrap();
         }
     }
-    for call in [
-        "pair(&a, &b)",
-        "pair<u32, 3>(&a, &a)",
-        "pair<u32, -2>(&a, &a)",
-        "pair<u32, true>(&a, &a)",
+    for (call, code) in [
+        ("pair(&a, &b)", "P0200"),
+        ("pair<u32, 3>(&a, &a)", "P0200"),
+        ("pair<u32, -2>(&a, &a)", "P0207"),
+        ("pair<u32, true>(&a, &a)", "P0200"),
     ] {
         let src = format!("{decl} fn bad(a: &[u32; 2], b: &[u32; 3]) {{ let _x = &{call}; }}");
-        assert!(errors(&src).contains("P0200"), "{src}");
+        assert!(errors(&src).contains(code), "{src}");
     }
 }
 

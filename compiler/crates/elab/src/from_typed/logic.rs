@@ -3565,19 +3565,7 @@ impl Types<'_> {
                     "an implementation not known to meet its trait's supertraits",
                 );
             };
-            args.push(match r {
-                t::ImplRef::Impl {
-                    path, args, impls, ..
-                } => {
-                    let path = self.d.path_of(*path);
-                    self.witness_selected(node, path, &[i.self_ty], args, impls, None)?
-                        .0
-                }
-                t::ImplRef::Bound(by, ty) => self.bound_witness(node, by, *ty, None)?.1,
-                _ => {
-                    return unsupported(node, "a supertrait met by a built-in implementation");
-                }
-            });
+            args.push(self.met_by(node, i.self_ty, r)?);
         }
         let mut fields = vec![];
         for (m, _) in &iface.members {
@@ -3785,13 +3773,17 @@ impl Types<'_> {
 
     /// The associated types that a bound on the trait `tr`, which has no
     /// interface, leaves open: it fixes `fixed`. A generic logic fn takes
-    /// each as it takes those of a trait with one.
+    /// each as it takes those of a trait with one. `Model` leaves none: every
+    /// type has a model, which the parameter itself brings.
     fn open_assocs<'b>(
         &'b self,
         tr: &str,
         fixed: &'b [String],
     ) -> impl Iterator<Item = &'b String> + 'b {
-        let all = self.env.trait_assocs.get(tr).map_or(&[][..], |ns| ns);
+        let all = match tr {
+            super::MODEL => &[][..],
+            _ => self.env.trait_assocs.get(tr).map_or(&[][..], |ns| ns),
+        };
         all.iter().filter(move |n| !fixed.contains(n))
     }
 
@@ -3909,9 +3901,29 @@ impl Types<'_> {
         let Some((w, assocs)) = self.env.witnesses.get(path) else {
             return unsupported(node, "an implementation whose logical members do not lower");
         };
+        let terms: Vec<&c::TmTree> = std::iter::once(w).chain(assocs).collect();
+        let mut out = self.at_selected(node, path, at, args, impls, interface, &terms)?;
+        let assocs = out.split_off(1);
+        Ok((out.remove(0), assocs))
+    }
+
+    /// `terms`, over the parameters and indices of the implementation `path`
+    /// at the types `at`, for the types `args` with their bounds met by
+    /// `impls`.
+    #[expect(clippy::too_many_arguments)]
+    fn at_selected(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        at: &[t::TyId],
+        args: &[t::TyId],
+        impls: &[t::ImplRef],
+        interface: Option<&str>,
+        terms: &[&c::TmTree],
+    ) -> R<Vec<c::TmTree>> {
         let indices = self.impl_index_terms(node, path, at)?;
         if args.is_empty() && indices.is_empty() {
-            return Ok((w.clone(), assocs.clone()));
+            return Ok(terms.iter().map(|u| (*u).clone()).collect());
         }
         let callee = t::Callee {
             outputs: vec![],
@@ -3926,9 +3938,96 @@ impl Types<'_> {
         if vars.len() != vals.len() {
             return unsupported(node, "a generic implementation at these arguments");
         }
-        let inst: Vec<(String, c::TmTree)> = vars.into_iter().zip(vals).chain(indices).collect();
-        let sub = |u: &c::TmTree| super::holes::subst_under(u, &inst);
-        Ok((sub(w), assocs.iter().map(sub).collect()))
+        let mut inst: Vec<(String, c::TmTree)> =
+            vars.into_iter().zip(vals).chain(indices).collect();
+        // A bound also gives its trait's supertraits, whose dictionaries are
+        // no binders of the implementation unless it writes them.
+        let mut supplied = impls.iter();
+        let generics = self.env.logic_generics.get(path).into_iter().flatten();
+        for (g, u) in generics.zip(args) {
+            for (tr, _) in &g.bounds {
+                let Some(r) = supplied.next() else {
+                    return unsupported(node, "a missing bound on a generic implementation");
+                };
+                for s in self.env.supers_of(tr) {
+                    let x = k::dict_name(&g.name, &self.core_name(s));
+                    if self.env.interfaces.contains_key(s)
+                        && !inst.iter().any(|(y, _)| *y == x)
+                        && terms.iter().any(|t| t.any_var(&|v| v == x))
+                    {
+                        inst.push((x, self.super_witness(node, r, *u, s)?));
+                    }
+                }
+            }
+        }
+        let sub = |u: &&c::TmTree| super::holes::subst_under(u, &inst);
+        Ok(terms.iter().map(sub).collect())
+    }
+
+    /// The witness of the supertrait `s` that `r`, what meets a bound of
+    /// `at` on a subtrait of it, gives with it.
+    fn super_witness(&self, node: t::NodeId, r: &t::ImplRef, at: t::TyId, s: &str) -> R<c::TmTree> {
+        match r {
+            t::ImplRef::Impl {
+                path, args, impls, ..
+            } => {
+                let path = self.d.path_of(*path);
+                let met = self.env.super_witnesses.get(path);
+                let Some((_, w)) = met.and_then(|met| met.iter().find(|(p, _)| p == s)) else {
+                    return unsupported(
+                        node,
+                        "an implementation not known to meet its trait's supertraits",
+                    );
+                };
+                let mut out = self.at_selected(node, path, &[at], args, impls, None, &[w])?;
+                Ok(out.remove(0))
+            }
+            t::ImplRef::Bound(by, ty)
+                if self.direct_bound(node, *ty, self.d.path_of(by.r#trait))? =>
+            {
+                let a = self.bound_param(*ty).expect("the parameter of a bound");
+                Ok(c::TmTree::Var {
+                    x: k::dict_name(a, &self.core_name(s)),
+                })
+            }
+            _ => unsupported(node, "a supertrait of an indirect bound"),
+        }
+    }
+
+    /// What meets the supertraits with interfaces of the trait that `i`
+    /// implements, those known so far, and whether that is all of them.
+    pub(super) fn super_witnesses(
+        &self,
+        node: t::NodeId,
+        i: &t::ImplDecl,
+    ) -> (Vec<(String, c::TmTree)>, bool) {
+        let mut met = vec![];
+        let mut all = true;
+        for (p, r) in &i.super_impls {
+            let s = self.d.path_of(*p);
+            if !self.env.interfaces.contains_key(s) {
+                continue;
+            }
+            match self.met_by(node, i.self_ty, r) {
+                Ok(w) => met.push((s.to_string(), w)),
+                Err(_) => all = false,
+            }
+        }
+        (met, all)
+    }
+
+    /// The witness of what meets a supertrait of the trait implemented for
+    /// `at`.
+    fn met_by(&self, node: t::NodeId, at: t::TyId, r: &t::ImplRef) -> R<c::TmTree> {
+        match r {
+            t::ImplRef::Impl {
+                path, args, impls, ..
+            } => Ok(self
+                .witness_selected(node, self.d.path_of(*path), &[at], args, impls, None)?
+                .0),
+            t::ImplRef::Bound(by, ty) => Ok(self.bound_witness(node, by, *ty, None)?.1),
+            _ => unsupported(node, "a supertrait met by a built-in implementation"),
+        }
     }
 
     /// The four terms of the associated type `n` of the implementation

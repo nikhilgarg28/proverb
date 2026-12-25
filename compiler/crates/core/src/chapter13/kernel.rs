@@ -4320,6 +4320,15 @@ impl<'p> Kernel<'p> {
         self.scope.iter().any(|q| q.name == name && !q.r#const)
     }
 
+    /// The proof that the variable `name` fits `usize`, and the range it is
+    /// of, where `name` is a const parameter this kernel is under
+    /// (`core.check.const`).
+    pub fn const_param_fits(&self, st: &mut Store, name: &str) -> Option<(Tm, Tm)> {
+        let q = self.scope.iter().find(|q| q.name == name && q.r#const)?;
+        let range = c(st, &fits_name(self.usize(), false), &[]);
+        Some((mk::var(st, &fits_var(&q.name)), range))
+    }
+
     /// Why the program's logical declarations are not admitted, and the
     /// declaration that is not (`core.syntax.decls`).
     pub fn admission_error(&self) -> Option<Unadmitted> {
