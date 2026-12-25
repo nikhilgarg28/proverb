@@ -168,6 +168,7 @@ machine/heap-claim-for-nothing.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
+mod-method/primitive-private-trait.reject.prvb: P0204
 mod-method/two-traits-still-clash.reject.prvb: P0219
 mod-vis/field-other-file.reject.prvb: P0204
 mod-vis/private-trait-through-receiver.reject.prvb: P0204

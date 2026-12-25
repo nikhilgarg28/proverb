@@ -339,7 +339,8 @@ def visibility (f : SFile) (n : Nat) : Nat :=
   | none => 0
   | some v =>
     let words := (f.children v).map f.text
-    if words.contains "mod" then 1 else if words.contains "pkg" then 2 else 3
+    if words.contains "mod" then 1
+    else if words.contains "pkg" || words.contains "crate" then 2 else 3
 
 structure Field where
   vis : Nat
