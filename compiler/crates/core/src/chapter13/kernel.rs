@@ -1887,7 +1887,11 @@ impl LibraryKernel {
     /// two declarations is refused. So a program that adds one which cannot
     /// come after the library's, or that reserves more names, is admitted
     /// afresh.
-    fn extended(&self, st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    pub(super) fn extended(
+        &self,
+        st: &mut Store,
+        program: &Program,
+    ) -> Result<CheckedLogicEnv, Unadmitted> {
         let nd = self.prefix.definitions.len();
         let ni = self.prefix.inductives.len();
         if program.reserved.len() != self.prefix.reserved.len() {
