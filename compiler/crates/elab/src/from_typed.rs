@@ -34,9 +34,14 @@ mod arrays;
 mod binding;
 mod by_form;
 mod common;
+mod computes;
 mod conditions;
 mod deciders;
+mod deciding;
+mod decision;
 mod decisions;
+mod declared;
+mod derived;
 mod embedded;
 mod equations;
 
@@ -228,6 +233,11 @@ pub struct Env {
     /// (`elab.accessor-extent`).
     #[serde(default)]
     pub accessors: LayeredSet<String>,
+    /// The logic fns marked `#[decidable]`, by path: a call of one is decided
+    /// by the decider written from its body (`logic.decide.fn`).
+    decidable: LayeredSet<String>,
+    /// The proof that `#[decidable(p)]` names for each other marked one.
+    decided_by: LayeredMap<String, String>,
     #[serde(default)]
     element_projections: LayeredSet<String>,
     /// The accessors that yield a tuple of places (`fn.accessor.one`): a
@@ -242,6 +252,8 @@ pub struct Env {
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
+    /// The trait `DecidableEq` (language item `logic.decidable_eq`).
+    decidable_eq: Option<String>,
     /// Logical indexing of an array or slice model uses the same element
     /// snapshot as an indexed place.
     #[serde(default)]
@@ -612,13 +624,15 @@ impl Env {
     /// that only elaborating the library's own bodies needs, like the
     /// stored library.
     pub fn freeze(&mut self) {
-        // a library read back holds neither, and to change an entry copies
+        // a library read back holds none of these, and to change an entry copies
         // the whole map
-        let kept = |d: &LogicDef| d.proof_sites.is_some() || d.adapter.is_some();
+        let kept =
+            |d: &LogicDef| d.proof_sites.is_some() || d.adapter.is_some() || d.derived.is_some();
         if self.logic_fns.values().any(kept) {
             for def in self.logic_fns.values_mut() {
                 def.proof_sites = None;
                 def.adapter = None;
+                def.derived = None;
             }
         }
         self.share();
@@ -641,6 +655,7 @@ impl Env {
         self.logic_types.freeze();
         self.gives.freeze();
         self.accessors.freeze();
+        self.decidable.freeze();
         self.element_projections.freeze();
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
@@ -1223,6 +1238,13 @@ impl Env {
         // authorize reduction of its body (logic.fn.opaque).
         for d in decls {
             let d = d.borrow();
+            // the decider written from a body is proved through it
+            if let t::DeclKind::LogicFn(f) = &d.kind
+                && f.decidable == Some(t::Decidable::Body)
+                && let Some(requested) = self.source_logic.get_mut(d.path_of(d.path))
+            {
+                *requested = true;
+            }
             for &path in &d.opened_bodies {
                 if let Some(requested) = self.source_logic.get_mut(d.path_of(path)) {
                     *requested = true;
@@ -1265,11 +1287,14 @@ impl Env {
             prelude_fns: LayeredMap::new(),
             gives: LayeredMap::new(),
             accessors: LayeredSet::new(),
+            decidable: LayeredSet::new(),
+            decided_by: LayeredMap::new(),
             element_projections: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
             statics: LayeredMap::new(),
             pow_fn: None,
+            decidable_eq: None,
             list_get: None,
             funext_fn: None,
             memory_bound: None,
@@ -1474,6 +1499,16 @@ impl Env {
                     } else if f.attrs.lang.as_deref() == Some("funext") {
                         env.funext_fn = Some(path.clone());
                     }
+                    match &f.decidable {
+                        Some(t::Decidable::Body) => {
+                            env.decidable.insert(path.clone());
+                        }
+                        Some(t::Decidable::By { proof, .. }) => {
+                            let proof = d.path_of(*proof).to_string();
+                            env.decided_by.insert(path.clone(), proof);
+                        }
+                        None => {}
+                    }
                     let generics = logic_generics(d, &f.type_params);
                     env.logic_generics.insert(path.clone(), generics);
                     let runtime = runtime_type_params(&f.type_params);
@@ -1531,6 +1566,9 @@ impl Env {
                         _ => {}
                     }
                     traits.push((d, tr));
+                    if d.lang.as_deref() == Some(declared::DECIDABLE_EQ) {
+                        env.decidable_eq = Some(path.to_string());
+                    }
                     env.trait_assocs.insert(path.to_string(), tr.assocs.clone());
                     let indexed: Vec<String> = (tr.assoc_decls.iter())
                         .filter(|a| !a.indices.is_empty())
@@ -2205,6 +2243,42 @@ impl Env {
     }
 }
 
+impl deciding::Declarations for Env {
+    fn constructors(&self, name: &str) -> Option<decision::Constructors> {
+        if name == "Bool" {
+            return Some(decision::Constructors::bool());
+        }
+        let adt = opening::adt(self, name)?;
+        let own = |ty: &c::TmTree| match opening::spine(ty) {
+            Some((head, _, _)) if head == name => Some(true),
+            // a type inside another type of its own fields has more than one
+            // motive
+            _ if holes::constants(ty).contains(name) => None,
+            _ => Some(false),
+        };
+        Some(decision::Constructors {
+            params: adt.params.len(),
+            fields: adt
+                .ctors
+                .iter()
+                .map(|(_, fields)| fields.iter().map(|(_, ty)| own(ty)).collect())
+                .collect::<Option<_>>()?,
+        })
+    }
+
+    fn decidable(&self, name: &str) -> bool {
+        self.decidable.contains(name)
+    }
+
+    fn decided_by(&self, name: &str) -> Option<&str> {
+        self.decided_by.get(name).map(String::as_str)
+    }
+
+    fn logic_fn(&self, name: &str) -> bool {
+        self.logic_decls.contains(name)
+    }
+}
+
 impl<'a> DeclarationIndex<'a> {
     fn logic_fn(&self, path: &str) -> Option<(&'a t::TypedDecl, &'a t::FnDecl)> {
         Some(self.functions[*self.logic.get(path)?])
@@ -2261,6 +2335,15 @@ pub struct LogicDef {
     proof_sites: ProofSites,
     #[serde(skip)]
     adapter: Option<Box<(c::TmTree, c::TmTree)>>,
+    /// A generated member of a `DecidableEq` implementation, whose value is
+    /// written here and not in its body (`gen.derive.decidable-eq`).
+    #[serde(skip)]
+    derived: Option<Box<derived::Derived>>,
+    /// For a fn that returns a `Prop`, `value` with the marks that a decider
+    /// reads ([`deciding`]), where it needs them: in one marked
+    /// `#[decidable]`, whose decider is written from it, and where the body
+    /// has an equation that an implementation decides.
+    marked: Option<Box<c::TmTree>>,
     /// A fn with a measure: `value` is its functional, `f.body`
     /// (`logic.fn.total`).
     pub fuel: Option<fuel::Fuel>,
@@ -2280,6 +2363,31 @@ pub struct LogicDef {
     /// recursive calls. Its evidence needs the equality of functions.
     recursive: bool,
     level: u32,
+}
+
+impl LogicDef {
+    /// `d`, this fn's definition, closed, with its equation (`logic.unfold`).
+    fn with_equation(
+        &self,
+        env: &Env,
+        d: &proverb_core::proof_kernel::Definition,
+    ) -> Result<Vec<proverb_core::proof_kernel::Definition>, String> {
+        let (result, arity) = if self.recursive {
+            (self.level, 0)
+        } else if self.level == 0 {
+            (0, self.parameters.len())
+        } else {
+            let mut result = &self.ty;
+            for _ in 0..self.parameters.len() {
+                let c::TmTree::Pi { body, .. } = result else {
+                    break;
+                };
+                result = body;
+            }
+            (env.level_of(result), self.parameters.len())
+        };
+        proverb_core::proof_kernel::unfold::definition(d, self.level, result, arity)
+    }
 }
 
 /// A form of the source this stage does not elaborate yet.
@@ -2491,7 +2599,13 @@ pub enum Elaborated {
     Enum(c::EnumDecl),
     /// A trait, its members' signatures still to be filled from their
     /// declarations (`core.syntax.decls`).
-    Trait(c::TraitDecl, Option<proverb_core::proof_kernel::Inductive>),
+    /// With its interface come the definitions of the decider it declares
+    /// (`gen.std.decidable-eq`).
+    Trait(
+        c::TraitDecl,
+        Option<proverb_core::proof_kernel::Inductive>,
+        Vec<proverb_core::proof_kernel::Definition>,
+    ),
     /// An implementation of a trait.
     Impl(c::Impl),
     /// A logical definition with its checked equation when requested, and
@@ -2531,7 +2645,7 @@ impl Elaborated {
             Elaborated::Static(s) => s.ids(m),
             Elaborated::Struct(s) => s.ids(m),
             Elaborated::Enum(e) => e.ids(m),
-            Elaborated::Trait(t, _) => t.ids(m),
+            Elaborated::Trait(t, ..) => t.ids(m),
             Elaborated::Impl(i) => i.ids(m),
             Elaborated::Bound(bs) => {
                 for (_, b) in bs {
@@ -2557,6 +2671,116 @@ pub struct Pending {
     /// The declaration, where an error with no hole of its own is shown.
     pub node: t::NodeId,
     pub def: LogicDef,
+}
+
+/// The decider of a logic fn marked `#[decidable]` (`logic.decide.fn`),
+/// written once the definitions it uses are admitted.
+struct PendingDecider {
+    name: String,
+    /// The fn, and its declaration.
+    of: String,
+    file: u32,
+    node: t::NodeId,
+    /// The proof that states it, where the attribute names one, and how many
+    /// parameters it has apart from its types and their evidence.
+    by: Option<(String, t::NodeId, usize)>,
+}
+
+impl PendingDecider {
+    fn of(d: &t::TypedDecl, f: &t::FnDecl) -> Option<PendingDecider> {
+        let of = d.path_of(d.path).to_string();
+        Some(PendingDecider {
+            name: deciding::decider_name(&of),
+            of,
+            file: d.file,
+            node: d.node,
+            by: match f.decidable.as_ref()? {
+                t::Decidable::Body => None,
+                t::Decidable::By { proof, node } => Some((
+                    d.path_of(*proof).to_string(),
+                    *node,
+                    f.generic.len() + f.params.len(),
+                )),
+            },
+        })
+    }
+
+    /// The definitions it is written with.
+    fn uses(&self, env: &Env) -> BTreeSet<String> {
+        let mut uses = BTreeSet::from([self.of.clone()]);
+        let by = self.by.as_ref().map(|(p, ..)| p);
+        let Some(def) = env.logic_fns.get(by.unwrap_or(&self.of)) else {
+            return uses;
+        };
+        let read = match by {
+            Some(p) => {
+                uses.insert(p.clone());
+                &def.ty
+            }
+            None => def.marked.as_deref().unwrap_or(&def.value),
+        };
+        for name in holes::constants(read) {
+            // a call is decided by the decider of its fn
+            if by.is_none() && env.decidable.contains(name) {
+                uses.insert(deciding::decider_name(name));
+            }
+            uses.insert(name.to_string());
+        }
+        uses
+    }
+
+    /// Its definitions, with `value` the fn's own as filled.
+    fn write(&self, env: &Env, value: Option<&c::TmTree>) -> R<declared::Decides> {
+        let missing = |what: &'static str| Unsupported {
+            node: self.node,
+            construct: what.into(),
+            diagnostic: None,
+            internal: false,
+            file: Some(self.file),
+        };
+        let error = |node: t::NodeId, error: SourceError| Unsupported {
+            node,
+            construct: "a decider".into(),
+            diagnostic: Some(error),
+            internal: false,
+            file: Some(self.file),
+        };
+        let def = env.logic_fns.get(&self.of);
+        let def = def.ok_or_else(|| missing("the decider of this logic fn"))?;
+        if let Some((p, node, own)) = &self.by {
+            let proof = env.logic_fns.get(p);
+            let proof = proof.ok_or_else(|| missing("a decider by this proof"))?;
+            let made = declared::stated(env, &self.of, def.opaque, p, &proof.ty, *own);
+            return made.ok_or_else(|| {
+                let short = |path: &str| path.rsplit("::").next().unwrap_or(path).to_string();
+                let first = proof.parameters.len().saturating_sub(*own);
+                let xs = proof.parameters[first..].join(", ");
+                let (p, f) = (short(p), short(&self.of));
+                error(
+                    *node,
+                    SourceError {
+                        file: self.file,
+                        code: 200,
+                        message: SourceMessage::Text(
+                            format!("`{p}` does not state `d({xs}) === true <==> {f}({xs})`").into(),
+                        ),
+                        help: format!(
+                            "The proof of a decider is a logic fn whose result is that proposition, for a logic fn `d` that returns a `bool` and the parameters of `{f}` in order."
+                        ),
+                    },
+                )
+            });
+        }
+        let f = declared::Opened {
+            name: &self.of,
+            closed: def.opaque,
+            whole: def.recursive.then_some(def.level),
+        };
+        let value = value.ok_or_else(|| missing("the decider of this logic fn"))?;
+        declared::of_body(env, &f, &def.ty, value, def.fuel.as_ref())
+            .map_err(|e| error(e.node.unwrap_or(self.node), e.why.error(self.file)))?
+            .ok_or_else(|| missing("the decider of a logic fn with this body"))
+    }
 }
 
 /// An elaborated function: its Core signature and body, and where each
@@ -2784,50 +3008,42 @@ fn elaborate_with_reads(
             };
             let signature = mem::take(&mut def.signature);
             let mut pending: Vec<_> = signature.into_iter().map(later).collect();
-            if !def.holes.is_empty() || def.fuel.is_some() {
+            // a decider written from the body reads it with its proofs found
+            let decided = f.decidable == Some(t::Decidable::Body);
+            if !def.holes.is_empty() || def.fuel.is_some() || decided {
                 pending.push(later((name, def)));
                 return Ok(Elaborated::Definitions(vec![], pending));
             }
-            let LogicDef {
-                ty, value, opaque, ..
-            } = def;
+            let (opaque, derived) = (def.opaque, &def.derived);
             let lower = |t: &c::TmTree| {
                 c::tree::lower_closed_at(env.type_decls(), t).or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
                 })
             };
-            let value = lower(&value)?;
-            if constants(&value).contains(name.as_str()) {
-                return unsupported(d.node, "a recursive logic fn");
-            }
+            let value = lower(&def.value)?;
             let definition = proverb_core::proof_kernel::Definition {
-                r#type: lower(&ty)?,
+                r#type: lower(&def.ty)?,
                 name,
                 value: value.into(),
                 opaque_body: opaque,
             };
+            if let Some(derived) = derived {
+                let mut out = vec![];
+                for (name, ty, value) in &derived.parts {
+                    out.push(proverb_core::proof_kernel::Definition {
+                        name: name.clone(),
+                        r#type: lower(ty)?,
+                        value: lower(value)?.into(),
+                        opaque_body: false,
+                    });
+                }
+                out.push(definition);
+                return Ok(Elaborated::Definitions(out, pending));
+            }
             if opaque && env.source_logic.get(&definition.name) == Some(&true) {
-                let (result, arity) = if def.recursive {
-                    (def.level, 0)
-                } else if def.level == 0 {
-                    (0, def.parameters.len())
-                } else {
-                    let mut result = &ty;
-                    for _ in 0..def.parameters.len() {
-                        let c::TmTree::Pi { body, .. } = result else {
-                            break;
-                        };
-                        result = body;
-                    }
-                    (env.level_of(result), def.parameters.len())
-                };
-                let ds = proverb_core::proof_kernel::unfold::definition(
-                    &definition,
-                    def.level,
-                    result,
-                    arity,
-                )
-                .or_else(|_| unsupported(d.node, "the equation of this logic fn"))?;
+                let ds = def
+                    .with_equation(env, &definition)
+                    .or_else(|_| unsupported(d.node, "the equation of this logic fn"))?;
                 return Ok(Elaborated::Definitions(ds, pending));
             }
             Ok(Elaborated::Definitions(vec![definition], pending))
@@ -3105,7 +3321,30 @@ fn elaborate_with_reads(
                 entries.extend(inductive.map(|d| (d.name.clone(), c::BoundDecl::Inductive { d })));
                 return Ok(Elaborated::Bound(entries));
             }
-            Ok(Elaborated::Trait(trait_decl, inductive))
+            let mut deciders = Vec::new();
+            if d.lang.as_deref() == Some(declared::DECIDABLE_EQ) {
+                let lower = |t: &c::TmTree| {
+                    c::tree::lower_closed(t).or_else(|_| {
+                        unsupported(
+                            d.node,
+                            "an equality decider the proof checker does not represent",
+                        )
+                    })
+                };
+                let path = d.path_of(d.path);
+                let Some(made) = iface.and_then(|i| declared::equality(env, path, i)) else {
+                    return unsupported(d.node, "a `DecidableEq` with other members");
+                };
+                for (name, ty, value) in made {
+                    deciders.push(proverb_core::proof_kernel::Definition {
+                        name,
+                        r#type: lower(&ty)?,
+                        value: lower(&value)?.into(),
+                        opaque_body: false,
+                    });
+                }
+            }
+            Ok(Elaborated::Trait(trait_decl, inductive, deciders))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {
@@ -3135,6 +3374,35 @@ fn elaborate_with_reads(
                 (Some(iface), None) => tys.witness(d.node, iface, i, tr)?,
                 (None, _) => (c::tree::c("PUnit.unit", &[1]), vec![]),
             };
+            // Core selects an implementation by the types it is at, and a
+            // generic logical type is one term there, which shows none of
+            // its arguments. Logic passes the witness itself, so for a
+            // trait with logical members alone the witness is all there is
+            // to check.
+            let carrier = tys.impl_carrier(st, d.node, i.self_ty, tr.r#trait)?;
+            if let Some(iface) = env.interfaces.get(path)
+                && i.members
+                    .iter()
+                    .all(|(_, f)| env.logic_decls.contains(d.path_of(*f)))
+                && hides_a_parameter(&tys, st, d.node, i, tr, &carrier)?
+            {
+                let (ty, value) = tys.witness_definition(d.node, iface, i, witness)?;
+                let lower = |t: &c::TmTree| {
+                    c::tree::lower_closed(t).or_else(|_| {
+                        unsupported(
+                            d.node,
+                            "an implementation the proof checker does not represent",
+                        )
+                    })
+                };
+                let witness = proverb_core::proof_kernel::Definition {
+                    name: format!("{name}.witness"),
+                    r#type: lower(&ty)?,
+                    value: lower(&value)?.into(),
+                    opaque_body: false,
+                };
+                return Ok(Elaborated::Definitions(vec![witness], vec![]));
+            }
             let mut r#trait = r#trait;
             if let Some((_, _, args)) = opening::spine(&witness)
                 && env.semantic_traits.contains(path)
@@ -3357,6 +3625,27 @@ fn elaborate_with_reads(
 }
 
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
+
+/// Whether a type parameter of the implementation `i` of `tr` for `carrier`
+/// is in no type that Core selects it by.
+fn hides_a_parameter(
+    tys: &Types<'_>,
+    st: &mut Store,
+    node: t::NodeId,
+    i: &t::ImplDecl,
+    tr: &t::TraitRef,
+    carrier: &c::Ty,
+) -> R<bool> {
+    if i.type_params.is_empty() {
+        return Ok(false);
+    }
+    let mut shown = vec![];
+    c::kernel::ty_params_of(carrier, &mut shown);
+    for a in &tr.args {
+        c::kernel::ty_params_of(&tys.ty(st, node, *a)?, &mut shown);
+    }
+    Ok(i.type_params.iter().any(|q| !shown.contains(&q.name)))
+}
 
 /// The interface's hidden associated type for the snapshot type of the
 /// trait's type parameter `i`, where a member names `Snap<T>`: like
@@ -4394,6 +4683,8 @@ pub(crate) fn elaborate_program_over(
     // over `Self` and the trait's parameters (`core.check.trait`).
     let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
+    let mut deciders: Vec<PendingDecider> = vec![];
+    let mut computes = computes::Computes::new(env);
     let mut propositions: Vec<props::PendingProp> = vec![];
     let mut sigs: Vec<PendingSig> = vec![];
     // Where each ready definition was declared, for errors found when
@@ -4433,6 +4724,7 @@ pub(crate) fn elaborate_program_over(
         } else if let t::DeclKind::LogicFn(f) = &d.kind
             && let Some(def) = env.logic_fns.get(&path)
         {
+            deciders.extend(PendingDecider::of(d, f));
             if let Some(adapter) = &def.adapter {
                 let lower = |term| {
                     c::tree::lower_closed(term)
@@ -4536,15 +4828,23 @@ pub(crate) fn elaborate_program_over(
                 p.structs.push(s)
             }
             Elaborated::Enum(e) => p.enums.push(e),
-            Elaborated::Trait(t, interface) => {
+            Elaborated::Trait(t, interface, deciders) => {
                 if env.semantic_traits.contains(d.path_of(d.path)) {
                     candidates.push((d, t.clone()));
                 }
                 trait_sources.push(d);
                 p.traits.push(t);
                 p.inductives.extend(interface);
+                p.definitions.extend(deciders);
             }
-            Elaborated::Impl(i) => p.impls.push(i),
+            Elaborated::Impl(i) => {
+                if let Some(same) = written_equality(env, d)
+                    && let Some(way) = computes.classical(&same.value)
+                {
+                    return Err(does_not_compute((d.file, d.node), "same", &way));
+                }
+                p.impls.push(i)
+            }
             Elaborated::Definitions(ds, later) => {
                 pending.extend(later);
                 for def in &ds {
@@ -4580,10 +4880,10 @@ pub(crate) fn elaborate_program_over(
     p.inductives
         .extend(env.model_inductives.layers().1.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
-    logical_cycles(st, &p, &pending, &propositions, &sites)?;
-    let late = late_inductives(&p, &pending, &propositions, base);
+    logical_cycles(st, env, &p, &pending, &deciders, &propositions, &sites)?;
+    let late = late_inductives(&p, &pending, &deciders, &propositions, base);
     let mut logic = None;
-    if !pending.is_empty() || !sigs.is_empty() || !propositions.is_empty() {
+    if !pending.is_empty() || !deciders.is_empty() || !sigs.is_empty() || !propositions.is_empty() {
         let sources = Sources {
             sites: &sites,
             origins: &origins,
@@ -4592,6 +4892,7 @@ pub(crate) fn elaborate_program_over(
             st,
             &mut p,
             pending,
+            deciders,
             propositions,
             sigs,
             base,
@@ -4887,6 +5188,7 @@ fn owned<'a, S: std::borrow::Borrow<str> + Ord>(
 fn late_inductives(
     p: &c::Program,
     pending: &[Pending],
+    deciders: &[PendingDecider],
     propositions: &[props::PendingProp],
     library: &c::Program,
 ) -> BTreeSet<String> {
@@ -4894,6 +5196,7 @@ fn late_inductives(
     let declared: Vec<String> = propositions.iter().flat_map(|d| d.names()).collect();
     defined.extend(declared.iter().map(String::as_str));
     defined.extend(pending.iter().map(|d| d.name.as_str()));
+    defined.extend(deciders.iter().map(|d| d.name.as_str()));
     defined.extend(library.definitions.iter().map(|d| d.name.as_str()));
     let library_late: BTreeSet<&str> = library
         .inductives
@@ -4940,6 +5243,7 @@ fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
     pending: Vec<Pending>,
+    deciders: Vec<PendingDecider>,
     propositions: Vec<props::PendingProp>,
     sigs: Vec<PendingSig>,
     base: &c::Program,
@@ -4987,12 +5291,14 @@ fn fill_definitions(
     let names = ready
         .iter()
         .map(|d| d.name.as_str())
-        .chain(pending.iter().map(|d| d.name.as_str()));
+        .chain(pending.iter().map(|d| d.name.as_str()))
+        .chain(deciders.iter().map(|d| d.name.as_str()));
     let names_of: Vec<Vec<String>> = propositions.iter().map(|d| d.names()).collect();
     let names = names
         .chain(names_of.iter().flatten().map(String::as_str))
         .chain(waiting.iter().map(|i| i.name.as_str()));
     let mut order = order::AdmissionOrder::new(names, ready.len());
+    let mut computes = computes::Computes::new(env);
     let entry = |name: &str, used: BTreeSet<&str>| {
         (
             name.to_owned(),
@@ -5019,6 +5325,14 @@ fn fill_definitions(
     for (_, used) in &uses {
         order.push(owned(used.iter().map(String::as_str).collect(), &owners));
     }
+    for d in &deciders {
+        let uses = d.uses(env);
+        order.push(owned(uses.iter().map(String::as_str).collect(), &owners));
+    }
+    // the filled body of each fn whose decider is written from it
+    let mut bodies: BTreeMap<String, c::TmTree> = BTreeMap::new();
+    let first_decider = ready.len() + pending.len();
+    let first_declared = first_decider + deciders.len();
     for d in &propositions {
         order.push(owned(d.uses(), &owners));
     }
@@ -5031,7 +5345,6 @@ fn fill_definitions(
     let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
     let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
     let mut published = 0;
-    let first_declared = ready.len() + pending.len();
     loop {
         for i in published..p.definitions.len() {
             order.resolve(&p.definitions[i].name);
@@ -5082,6 +5395,20 @@ fn fill_definitions(
             }
             continue;
         }
+        if i >= first_decider {
+            let d = &deciders[i - first_decider];
+            admit_decider(
+                st,
+                p,
+                &mut k,
+                env,
+                sources,
+                d,
+                bodies.get(&d.of),
+                &mut computes,
+            )?;
+            continue;
+        }
         let Pending {
             name,
             file,
@@ -5089,8 +5416,15 @@ fn fill_definitions(
             def,
         } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
-        let value = c::tree::id(st, &def.value);
-        let value = holes::fill(k.view(), st, value, &def.parameters).map_err(|e| {
+        // the marks go with the proofs found, for the fn's decider
+        let decided = env.decidable.contains(&name).then_some(());
+        let marked = decided.and(def.marked.as_deref());
+        let value = c::tree::id(st, marked.unwrap_or(&def.value));
+        let filled = match marked {
+            Some(_) => holes::fill_marked(k.view(), st, value, &def.parameters),
+            None => holes::fill(k.view(), st, value, &def.parameters),
+        };
+        let value = filled.map_err(|e| {
             if let holes::Unfilled::Unproved { l, .. } = &e
                 && let Some(failed) = holes::misstated(k.view(), st, env.type_decls(), l)
                 && let Some(error) = sources.failed_annotation(&name, &failed)
@@ -5100,57 +5434,29 @@ fn fill_definitions(
             let form = "a logic fn whose proofs stand under this form";
             unfilled(e, file, node, &def.holes, form)
         })?;
-        let value = c::tree::tree(st, value);
+        let mut value = c::tree::tree(st, value);
+        if marked.is_some() {
+            let plain = deciding::plain(&value);
+            bodies.insert(name.clone(), std::mem::replace(&mut value, plain));
+        }
         let lower = |t: &c::TmTree| {
             c::tree::lower_closed_at(env.type_decls(), t)
                 .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
         };
         if let Some(shape) = &def.fuel {
-            // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
-            // (`logic.fn.total`).
             let functional = lower(&value)?;
-            let mut defs = vec![proverb_core::proof_kernel::Definition {
-                name: fuel::body_name(&name),
-                r#type: lower(&fuel::body_type(shape))?,
-                value: functional.clone().into(),
-                opaque_body: false,
-            }];
-            for f in fuel::definitions(&name, shape) {
-                defs.push(proverb_core::proof_kernel::Definition {
-                    name: f.name,
-                    r#type: lower(&f.ty)?,
-                    value: lower(&f.value)?.into(),
-                    opaque_body: false,
-                });
-            }
-            for d in defs {
-                k.admit_definition_located(st, d.clone())
-                    .map_err(|error| sources.not_admitted(&name, error, Some((file, decl))))?;
-                p.definitions.push(d);
-            }
+            let equation = admit_measured(
+                st,
+                p,
+                &mut k,
+                env,
+                sources,
+                (file, decl),
+                &name,
+                shape,
+                functional,
+            )?;
             if shape.level == 1 {
-                let functional = c::tree::embed(&functional);
-                // A body congruence does not pass leaves the fn without its
-                // equation: `unfold!` of it then finds no proof.
-                let mut equation = false;
-                if let Ok(theorems) =
-                    fuel::equation(k.view(), st, &p.inductives, &name, shape, &functional)
-                {
-                    equation = true;
-                    for t in theorems {
-                        let d = proverb_core::proof_kernel::Definition {
-                            name: t.name,
-                            r#type: lower(&t.ty)?,
-                            value: lower(&t.value)?.into(),
-                            opaque_body: false,
-                        };
-                        if k.admit_definition(st, d.clone()).is_err() {
-                            equation = false;
-                            break;
-                        }
-                        p.definitions.push(d);
-                    }
-                }
                 // The standard library's power (language item
                 // `logic.pow`): its recursion equations, from its equation,
                 // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
@@ -5195,9 +5501,18 @@ fn fill_definitions(
             name,
             opaque_body: def.opaque,
         };
-        k.admit_definition_located(st, d.clone())
-            .map_err(|error| sources.not_admitted(&d.name, error, Some((file, decl))))?;
-        p.definitions.push(d);
+        // a decider is proved by the equation of its fn
+        let ds = match def.opaque && env.source_logic.get(&d.name) == Some(&true) {
+            true => def
+                .with_equation(env, &d)
+                .or_else(|_| unsupported(decl, "the equation of this logic fn"))?,
+            false => vec![d],
+        };
+        for d in ds {
+            k.admit_definition_located(st, d.clone())
+                .map_err(|error| sources.not_admitted(&d.name, error, Some((file, decl))))?;
+            p.definitions.push(d);
+        }
     }
     // Then the contracts, with every definition admitted.
     let logic = k.logic();
@@ -5212,6 +5527,182 @@ fn fill_definitions(
         })?;
     }
     Ok(logic)
+}
+
+/// Admits the logic fn `name` with a measure (`logic.fn.total`), whose
+/// functional is `functional`: `f.body`, `f.fuel`, `f`, then the equation
+/// `f.unfold`. Gives whether it has that equation: a fn whose body a
+/// congruence does not pass is left without, and `unfold!` of it then finds no
+/// proof.
+#[allow(clippy::too_many_arguments)]
+fn admit_measured(
+    st: &mut Store,
+    p: &mut c::Program,
+    k: &mut c::kernel::Admission<'_>,
+    env: &Env,
+    sources: &Sources,
+    at: (u32, t::NodeId),
+    name: &str,
+    shape: &fuel::Fuel,
+    functional: proverb_core::proof_kernel::Term,
+) -> R<bool> {
+    let lower = |t: &c::TmTree| {
+        c::tree::lower_closed_at(env.type_decls(), t)
+            .or_else(|_| unsupported(at.1, "a logic fn the proof checker does not represent"))
+    };
+    let mut defs = vec![proverb_core::proof_kernel::Definition {
+        name: fuel::body_name(name),
+        r#type: lower(&fuel::body_type(shape))?,
+        value: functional.clone().into(),
+        opaque_body: false,
+    }];
+    for f in fuel::definitions(name, shape) {
+        defs.push(proverb_core::proof_kernel::Definition {
+            name: f.name,
+            r#type: lower(&f.ty)?,
+            value: lower(&f.value)?.into(),
+            opaque_body: false,
+        });
+    }
+    for d in defs {
+        k.admit_definition_located(st, d.clone())
+            .map_err(|error| sources.not_admitted(name, error, Some(at)))?;
+        p.definitions.push(d);
+    }
+    if shape.level != 1 {
+        return Ok(false);
+    }
+    let functional = c::tree::embed(&functional);
+    let theorems = fuel::equation(k.view(), st, &p.inductives, name, shape, &functional);
+    let Ok(theorems) = theorems else {
+        return Ok(false);
+    };
+    for t in theorems {
+        let d = proverb_core::proof_kernel::Definition {
+            name: t.name,
+            r#type: lower(&t.ty)?,
+            value: lower(&t.value)?.into(),
+            opaque_body: false,
+        };
+        if k.admit_definition(st, d.clone()).is_err() {
+            return Ok(false);
+        }
+        p.definitions.push(d);
+    }
+    Ok(true)
+}
+
+/// Admits the decider `d` of a logic fn, and the lemmas by which the search
+/// reads it (`logic.decide.fn`). `body` is the fn's own as filled.
+#[allow(clippy::too_many_arguments)]
+fn admit_decider(
+    st: &mut Store,
+    p: &mut c::Program,
+    k: &mut c::kernel::Admission<'_>,
+    env: &Env,
+    sources: &Sources,
+    d: &PendingDecider,
+    body: Option<&c::TmTree>,
+    computes: &mut computes::Computes<'_>,
+) -> R<()> {
+    let at = (d.file, d.node);
+    let equation = "the decider of a logic fn with this body";
+    let lower = |t: &c::TmTree| {
+        c::tree::lower_closed_at(env.type_decls(), t)
+            .or_else(|_| unsupported(d.node, "a decider the proof checker does not represent"))
+    };
+    let definition = |(name, ty, value): &declared::Definition, opaque_body: bool| {
+        Ok(proverb_core::proof_kernel::Definition {
+            name: name.clone(),
+            r#type: lower(ty)?,
+            value: lower(value)?.into(),
+            opaque_body,
+        })
+    };
+    let made = d.write(env, body)?;
+    if let Some(way) = computes.classical(made.bool()) {
+        // what a proof states is a call of the decider, the first on the way
+        let (node, name, way) = match (&d.by, way.as_slice()) {
+            (Some((_, node, _)), [called, way @ ..]) => (*node, called, way),
+            _ => (d.node, &d.name, way.as_slice()),
+        };
+        return Err(does_not_compute((d.file, node), name, way));
+    }
+    let (mut ds, proved) = match made {
+        declared::Decides::Plain { decider, proved } => {
+            let of = &env.logic_fns[&d.of];
+            let decider = definition(&decider, of.opaque)?;
+            let whole = (d.by.is_none() && of.recursive).then_some(of.level);
+            let ds = match of.opaque {
+                true => declared::with_equation(&decider, whole)
+                    .or_else(|_| unsupported(d.node, equation))?,
+                false => vec![decider],
+            };
+            (ds, proved)
+        }
+        declared::Decides::Measured {
+            decider,
+            ok,
+            proved,
+        } => {
+            let ((name, shape, functional), (ok, ok_shape, proof)) = (*decider, *ok);
+            let functional = lower(&functional)?;
+            if !admit_measured(st, p, k, env, sources, at, &name, &shape, functional)? {
+                return unsupported(d.node, equation);
+            }
+            admit_measured(st, p, k, env, sources, at, &ok, &ok_shape, lower(&proof)?)?;
+            (vec![], proved)
+        }
+    };
+    for lemma in &proved {
+        ds.push(definition(lemma, false)?);
+    }
+    for d in ds {
+        k.admit_definition_located(st, d.clone())
+            .map_err(|error| sources.not_admitted(&d.name, error, Some(at)))?;
+        p.definitions.push(d);
+    }
+    Ok(())
+}
+
+/// `same` of the implementation of `DecidableEq` that `d` is, where it is
+/// written by hand: one that a derive writes calls only those of its fields.
+fn written_equality<'e>(env: &'e Env, d: &t::TypedDecl) -> Option<&'e LogicDef> {
+    let t::DeclKind::Impl(i) = &d.kind else {
+        return None;
+    };
+    let path = d.path_of(i.r#trait.as_ref()?.r#trait);
+    if env.decidable_eq.as_deref() != Some(path) {
+        return None;
+    }
+    let (_, same) = i.members.iter().find(|(name, _)| name == "same")?;
+    let def = env.logic_fns.get(d.path_of(*same))?;
+    def.derived.is_none().then_some(def)
+}
+
+/// The error at a decider whose `bool` uses `classical!` by way of the logic
+/// fns `way` (`logic.decide.computes`).
+fn does_not_compute((file, node): (u32, t::NodeId), decider: &str, way: &[String]) -> Unsupported {
+    let short = |path: &str| deciding::shown(path.rsplit("::").next().unwrap_or(path));
+    let decider = short(decider);
+    let calls: String = way
+        .iter()
+        .map(|f| format!("calls `{}`, which ", short(f)))
+        .collect();
+    Unsupported {
+        node,
+        construct: "a decider".into(),
+        internal: false,
+        file: Some(file),
+        diagnostic: Some(SourceError {
+            file,
+            code: crate::codes::NO_DECIDER.0,
+            message: SourceMessage::Text(
+                format!("`{decider}` does not compute: it {calls}uses `classical!`").into(),
+            ),
+            help: "Evaluation finds the value of a decider, so it and the logic fns it calls use `decide!` alone. The proof that it decides its proposition may use `classical!`.".into(),
+        }),
+    }
 }
 
 /// The error for a definition or contract with `holes`, one of them not
@@ -5536,12 +6027,14 @@ type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>, BTreeSet<&'a str>);
 /// that same implementation, can never be admitted. Reported at the first
 /// such definition written, with the chain of definitions it uses until
 /// it comes back. A definition whose own strategy names or runs it is one
-/// (`logic.strategy.names`); any other that uses itself is left to its own
-/// check.
+/// (`logic.strategy.names`), and so is one that uses itself otherwise than by
+/// recursion.
 fn logical_cycles(
     st: &Store,
+    env: &Env,
     p: &c::Program,
     pending: &[Pending],
+    deciders: &[PendingDecider],
     propositions: &[props::PendingProp],
     sites: &BTreeMap<String, (u32, t::NodeId)>,
 ) -> R<()> {
@@ -5555,6 +6048,11 @@ fn logical_cycles(
     for d in pending {
         let mut used = holes::constants(&d.def.ty);
         used.extend(holes::constants(&d.def.value));
+        defs.push((d.name.as_str(), Some((d.file, d.node)), used));
+    }
+    let uses: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
+    for (d, uses) in deciders.iter().zip(&uses) {
+        let used = uses.iter().map(String::as_str).collect();
         defs.push((d.name.as_str(), Some((d.file, d.node)), used));
     }
     let first_proposition = defs.len();
@@ -5575,19 +6073,19 @@ fn logical_cycles(
     index.extend(brought.iter().map(|(x, i)| (x.as_str(), *i)));
     let mut edges: Vec<Vec<usize>> = defs
         .iter()
-        .map(|(name, _, used)| {
-            used.iter()
-                .filter(|u| *u != name)
-                .filter_map(|u| index.get(u).copied())
-                .collect()
-        })
+        .map(|(_, _, used)| used.iter().filter_map(|u| index.get(u).copied()).collect())
         .collect();
-    for (i, d) in pending.iter().enumerate() {
-        let mut parts = [&d.def.ty, &d.def.value].into_iter();
-        if parts.any(|t| holes::requested(t).contains(d.name.as_str())) {
-            let i = p.definitions.len() + i;
-            edges[i].push(i);
-        }
+    // the definitions of this batch that the strategies in one name or run
+    let asked = |i: usize| -> Vec<usize> {
+        let d = i.checked_sub(p.definitions.len());
+        let d = d.and_then(|i| pending.get(i)).into_iter();
+        d.flat_map(|d| [&d.def.ty, &d.def.value])
+            .flat_map(holes::requested)
+            .filter_map(|x| index.get(x).copied())
+            .collect()
+    };
+    for (i, uses) in edges.iter_mut().enumerate() {
+        uses.extend(asked(i).into_iter().filter(|&used| used == i));
     }
     // the shortest way back to `from`, by breadth-first search
     let back_to = |from: usize| -> Option<Vec<usize>> {
@@ -5622,20 +6120,27 @@ fn logical_cycles(
             on_cycle.push((*file, *node, path));
         }
     }
-    let Some((file, node, path)) = on_cycle.into_iter().min_by_key(|(f, n, _)| (*f, n.0)) else {
+    let Some((file, node, mut path)) = on_cycle.into_iter().min_by_key(|(f, n, _)| (*f, n.0))
+    else {
         return Ok(());
     };
     let declared = path.iter().any(|&i| i >= first_proposition);
-    // a proof in a signature is part of what the signature is of
-    let mut path: Vec<&str> = path
+    let by_strategy = path
         .iter()
-        .map(|&i| holes::signature_of(defs[i].0))
-        .collect();
-    path.dedup();
-    if path.len() > 1 && path.first() == path.last() {
+        .any(|&i| asked(i).iter().any(|i| path.contains(i)));
+    // a fn, its equation and the proofs in its signature are written at one
+    // place: one step of the chain
+    let place = |i: usize| defs[i].1.ok_or(defs[i].0);
+    let start = path.iter().position(|&i| !defs[i].0.starts_with('$'));
+    path.rotate_left(start.unwrap_or(0));
+    path.dedup_by_key(|i| place(*i));
+    if path.len() > 1 && path.last().map(|&i| place(i)) == Some(place(path[0])) {
         path.pop();
     }
-    let names: Vec<String> = path.iter().map(|name| readable(st, p, name)).collect();
+    let names: Vec<String> = path
+        .iter()
+        .map(|&i| readable(st, p, holes::signature_of(defs[i].0)))
+        .collect();
     // A declared proposition is declared from what its conditions use
     // (`logic.prop.decl.mutual`).
     if declared && names.len() > 1 {
@@ -5669,13 +6174,31 @@ fn logical_cycles(
         .skip(2)
         .map(|n| format!(", which uses `{n}`"))
         .collect::<String>();
-    let (message, help) = match names.as_slice() {
-        [x] => (
-            SourceMessage::Text(format!("`{x}` depends on itself").into()),
-            format!(
-                "The strategy of a proof in `{x}` names `{x}` or runs it, and `{x}` is checked only once its proofs are found. Name what the proof needs in its place, or call `{x}` in the proof if it is recursive."
-            ),
-        ),
+    let (message, help) = match path.as_slice() {
+        [i] => {
+            let path = holes::signature_of(defs[*i].0);
+            let name = path.rsplit("::").next().unwrap_or(path);
+            let help = if by_strategy {
+                format!(
+                    "The strategy of a proof in `{name}` names `{name}` or runs it, and `{name}` is checked only once its proofs are found. Name what the proof needs in its place, or call `{name}` in the proof if it is recursive."
+                )
+            } else {
+                let mut result = env.logic_fns.get(path).map(|d| &d.ty);
+                while let Some(c::TmTree::Pi { body, .. }) = result {
+                    result = Some(body);
+                }
+                // only a `bool` decides anything (`logic.decide.itself`)
+                let decides = match result == Some(&c::tree::bool_ty()) {
+                    true => format!(" `decide!` of what `{name}` decides is a use of `{name}`."),
+                    false => String::new(),
+                };
+                format!(
+                    "`{name}` can use itself only by a call on a smaller part of a parameter, or with a smaller measure.{decides}"
+                )
+            };
+            let message = format!("`{name}` depends on itself");
+            (SourceMessage::Text(message.into()), help)
+        }
         _ => (
             SourceMessage::Plain(
                 "this logical definition depends on itself through the definitions it uses",
@@ -5714,9 +6237,7 @@ fn readable(st: &Store, p: &c::Program, name: &str) -> String {
             return format!("<{ty} as {}>::{member}", short(&i.r#trait));
         }
     }
-    name.split_once("::")
-        .map_or(name, |(_, rest)| rest)
-        .to_string()
+    deciding::shown(name.split_once("::").map_or(name, |(_, rest)| rest))
 }
 
 /// Each `a::b::C` in `text` as `C`.
@@ -9663,14 +10184,8 @@ impl<'a> Body<'a> {
     /// The logical type of a name bound to the snapshot of a value of `ty`.
     fn snapshot_binding(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::LogicalTy> {
         let snap = self.tys.snapshot_type(node, ty)?;
-        Ok(match snap {
-            c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
-                s: c::tree::shape_id(self.st, &s),
-            },
-            _ => c::LogicalTy::Ty {
-                r#type: self.id(&snap),
-            },
-        })
+        let snap = self.id(&snap);
+        Ok(search::entry(self.st, snap))
     }
 
     /// The current proofs of the kept bindings loop `i` carries, its
@@ -13157,7 +13672,11 @@ impl<'a> Body<'a> {
                         self.kept.remove(local);
                     }
                 } else {
-                    self.fact(x, e, Some(*written))?;
+                    // a `let mut` states its template for its uses
+                    let restated = self.locals[local.0 as usize].mutable || *written != e.ty;
+                    if restated || !self.name_held_proof(&x, e)? {
+                        self.fact(x, e, Some(*written))?;
+                    }
                     self.declared_by_proof(*local)?;
                     self.keep(*local);
                 }
@@ -16692,6 +17211,29 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// Binds `x` to `e`, a proof held by name or that proof applied to
+    /// arguments, whose written proposition reads places. The proof is
+    /// about the values those places had when it was made
+    /// (`logic.version`), and the proposition read here would be about the
+    /// values they have now, so the checker says what it proves. False,
+    /// with nothing bound, for any other proof.
+    fn name_held_proof(&mut self, x: &str, e: &t::Expr) -> R<bool> {
+        let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
+            return Ok(false);
+        };
+        if !of_named_proof(e)
+            || matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+            || !reads_now(&self.stated_prop(*p)?)
+        {
+            return Ok(false);
+        }
+        let value = self.logic_term(e)?;
+        let prop = c::TmTree::Hole { id: self.next_id };
+        self.next_id += 1;
+        self.let_fact(x.to_string(), &prop, &value);
+        Ok(true)
+    }
+
     /// The type of the run-time value of the call `e`, as the call names its
     /// logical results: its result without those, which Core binds apart
     /// (`core.check.logical-results`), and without a proof part, which it
@@ -19932,14 +20474,8 @@ impl<'a> Body<'a> {
     fn capture(&mut self, id: u32, l: t::LocalId, at: t::NodeId) -> R<String> {
         // the snapshot of the local's type, a shape's as a shape
         let snap = self.tys.snapshot_type(at, self.f_local_ty(l))?;
-        let ty = match snap {
-            c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
-                s: c::tree::shape_id(self.st, &s),
-            },
-            snap => c::LogicalTy::Ty {
-                r#type: c::tree::id(self.st, &snap),
-            },
-        };
+        let snap = self.id(&snap);
+        let ty = search::entry(self.st, snap);
         let v = self.fresh("captured");
         let value = self.id(&c::TmTree::Now {
             id,
@@ -20653,6 +21189,14 @@ fn named_in(st: &mut Store, ty: c::Ty) -> (c::Ty, BTreeSet<String>) {
         t
     });
     (ty, named.into_inner())
+}
+
+/// Whether `e` is a proof's name, or that proof applied to arguments.
+fn of_named_proof(e: &t::Expr) -> bool {
+    match &e.kind {
+        t::ExprKind::ApplyProof { proof, .. } => of_named_proof(proof),
+        _ => logic::named_local(e).is_some(),
+    }
 }
 
 /// Whether a term reads a current value (`Now`).

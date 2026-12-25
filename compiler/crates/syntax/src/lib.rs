@@ -200,15 +200,14 @@ pub fn const_mark(path: Node<'_>) -> Option<Node<'_>> {
     path.children().next().filter(|t| t.kind() == Kind::Const)
 }
 
-/// The measure of `#[decreases(e)]` (`logic.fn.total`): the one attribute
-/// whose argument is an expression, so the only `Attr` with one among its
-/// children.
+/// The measure of `#[decreases(e)]` (`logic.fn.total`), an expression.
+/// Other attributes hold tokens alone, a `Decidable` or a `ReprAlign`.
 pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
     if attr.kind() != Kind::Attr {
         return None;
     }
     attr.children()
-        .find(|c| !c.is_token() && c.kind() != Kind::ReprAlign)
+        .find(|c| !c.is_token() && !matches!(c.kind(), Kind::Decidable | Kind::ReprAlign))
 }
 
 /// The alignment that a declaration asks for with `#[repr(align(e))]`
@@ -217,4 +216,18 @@ pub fn declared_align(decl: Node<'_>) -> Option<Node<'_>> {
     let mut attrs = decl.children().filter(|c| c.kind() == Kind::Attr);
     let align = attrs.find_map(|a| a.child(Kind::ReprAlign))?;
     align.children().find(|c| !c.is_token())
+}
+
+/// The `#[decidable]` of a function (`logic.decide.fn`).
+pub fn decidable(function: Node<'_>) -> Option<Node<'_>> {
+    function
+        .children()
+        .filter(|c| c.kind() == Kind::Attr)
+        .find_map(|attr| attr.child(Kind::Decidable))
+}
+
+/// The proof that `#[decidable(p)]` names (`logic.decide.fn.proof`), of
+/// the attribute's `Decidable`.
+pub fn decidable_proof(decidable: Node<'_>) -> Option<Node<'_>> {
+    decidable.children().find(|c| !c.is_token())
 }

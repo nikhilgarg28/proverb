@@ -1,0 +1,6 @@
+// The proof is of another statement.
+fn elements(out: &[usize], all: @(forall |j: Nat| j < out.len() ==> out[j] === 7)) {
+    let _p = prove!(forall |j: Nat| j < out.len() ==> out[j] === 8) by all;
+}
+
+fn main() -> i32 { 0i32 }
