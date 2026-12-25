@@ -30,8 +30,11 @@ questioned both on 2026-12-25, and this text has neither. A second
 fresh review read the result and found one hole: a `MemBlock` of 0 bytes was
 said to be aligned to `ALIGN`, though a type of size 0 has alignment 1. It also
 found nine gaps. A third fresh review read only the answers. It found the rule
-for empty blocks sound and seven smaller gaps, which this text closes. The owner then asked for a
-simpler `acquire`, and a cell now holds its own pointer.
+for empty blocks sound and seven smaller gaps, which this text closes. The owner
+then asked for a simpler `acquire`, and a cell now holds its own pointer. A
+fourth fresh review read that change and found no hole. It corrected two
+examples and three sentences. In the type check a cell kept its location in a
+field of its own, since the compiler cannot yet read it off a stored pointer.
 
 A `MemBlock` without its proof was tried in std: std checks, and the two arena
 programs that start on one give the same results. The refusal to build one of 0
@@ -191,8 +194,9 @@ belong to a value and go back to no allocator, and no C declaration takes
 them (`env.fresh`). An arena and the Heap give a page back at the location
 they got it, so its holder can release the static. A `StaticCell` made from
 the bytes that a `using` block lends is released to no static, since nothing
-shows that its location is one's. It goes back by `into_raw`, and the `using`
-block takes its bytes at its end.
+shows that its location is one's. It goes back by `into_raw`, which names the
+location anew. The proof that both names are one place turns the `Fresh` into
+the one that the `using` block takes at its end (`logic.transport`).
 
 A static's alignment comes from the program loader, and old loaders align to
 a page at most. So a static of any kind is aligned to at most 4096
@@ -270,7 +274,7 @@ is accepted, a static can use it, and nothing here changes.
 | `static.mut.init` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/unset.accept.prvb`, `litmus/static-mut-cell/initializer-calls.reject.prvb`, `litmus/static-mut-cell/linear.reject.prvb` |
 | `static.align` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/aligned-past-the-limit.reject.prvb`, `litmus/static-mut-cell/static-past-the-limit.reject.prvb` |
 | `mem.block.uninit` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-lent.accept.prvb`, `litmus/static-mut-cell/page-positive.accept.prvb`, `litmus/static-mut-cell/page-empty.reject.prvb`, `litmus/static-mut-cell/page-empty-lent.reject.prvb`, `litmus/static-mut-cell/page-empty-unused.reject.prvb` |
-| `mem.block.raw` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-aligned.accept.prvb`, `litmus/static-mut-cell/page-unaligned.reject.prvb`, `litmus/static-mut-cell/page-size.reject.prvb`, `litmus/static-mut-cell/page-padded.reject.prvb` |
+| `mem.block.raw` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-aligned.accept.prvb`, `litmus/static-mut-cell/page-inside-using.accept.prvb`, `litmus/static-mut-cell/page-unaligned.reject.prvb`, `litmus/static-mut-cell/page-size.reject.prvb`, `litmus/static-mut-cell/page-padded.reject.prvb` |
 
 ## Rules revised when built
 

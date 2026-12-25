@@ -12,7 +12,7 @@ static mut WINDOW: Option<Range> = None;
 fn main() -> u32 needs(Globals, Abort) {
     let Some(mut cell) = WINDOW.acquire() else { abort() };
     cell.get_mut() = Some(Range { from: 0, to: 42, order: _ });
-    let to = match cell.get() {
+    let to = match &cell.get() {
         Some(r) => r.to,
         None => 0,
     };
