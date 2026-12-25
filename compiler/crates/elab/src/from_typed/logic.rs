@@ -24,6 +24,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::layout;
 use proverb_core::chapter13::tree as t_;
+use proverb_core::shared::SharedTm;
 use proverb_typed as t;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -3643,7 +3644,8 @@ impl Types<'_> {
             return unsupported(node, "a logical member with `gives`");
         }
         let names = super::local_names(f);
-        Ok(self.logic_fn_parts(f, &names, false, Some(r#trait))?.ty)
+        let def = self.logic_fn_parts(f, &names, false, Some(r#trait))?;
+        Ok((*def.ty).clone())
     }
 
     /// An implementation's witness (`core.check.trait`): its trait's
@@ -10040,7 +10042,8 @@ impl Types<'_> {
         f: &t::FnDecl,
         names: &[String],
     ) -> R<super::LogicSignature> {
-        let ty = self.logic_fn_parts(f, names, false, None)?.ty;
+        let def = self.logic_fn_parts(f, names, false, None)?;
+        let ty = (*def.ty).clone();
         let (concrete, symbolic) =
             if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) && ty.any_var(&|x| x == super::PRED) {
                 let pred = t_::nat(u128::from(self.env.pointer_width - 1));
@@ -10565,8 +10568,8 @@ impl Types<'_> {
                 adapter: None,
                 derived: None,
                 marked: None,
-                ty: p.ty,
-                value: p.value.into(),
+                ty: SharedTm::packed(p.ty),
+                value: SharedTm::packed(p.value),
                 holes: vec![p.hole],
                 signature: vec![],
                 fuel: None,
@@ -10584,8 +10587,8 @@ impl Types<'_> {
             adapter,
             derived: derived.map(Box::new),
             marked: marked.map(Box::new),
-            ty,
-            value: value.into(),
+            ty: SharedTm::packed(ty),
+            value: SharedTm::packed(value),
             holes,
             signature: found.into_iter().map(proof).collect(),
             fuel,
@@ -12213,7 +12216,7 @@ mod specialization_tests {
             env.logic_fns.insert(
                 name.into(),
                 LogicDef {
-                    ty: pi(var("type"), var("proposition")),
+                    ty: pi(var("type"), var("proposition")).into(),
                     value: lam(var("type"), body).into(),
                     holes: requests,
                     proof_sites: None,
@@ -12241,7 +12244,7 @@ mod specialization_tests {
                 .unwrap();
             let slot = &scope.holes.as_ref().unwrap()[i as usize];
             assert_eq!((slot.id, slot.node), (i, node));
-            assert!(!holes::constants(&call).contains("inner"));
+            assert!(!call.constants().contains("inner"));
         }
     }
 
