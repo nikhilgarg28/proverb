@@ -1,0 +1,8 @@
+//~ question: Is a trait's method found on a tuple type that no implementation covers?
+//~ spec: mod.method.outside
+
+trait Wide { fn wide(&self) -> u32; }
+impl<T, U> Wide for (T, U) { fn wide(&self) -> u32 { 2 } }
+impl Wide for (u8, u8, u8) { fn wide(&self) -> u32 { 3 } }
+
+fn other(d: (u8, u8, bool)) -> u32 { d.wide() } //~ error[P0203]: `(u8, u8, bool)` has no method `wide`
