@@ -247,7 +247,7 @@ written in some branch" reads "At a merge after an `if` or `match`, or at
 the end of a labeled block (`ops.block.label`), each place written on some
 path that arrives there", and "assigned in some branch" and "known in only
 one branch" read "assigned on some such path" and "known on only one
-path". Which writes count is said by RFC 0132, proposed.
+path". Which writes count is said by RFC 0132, accepted.
 `elab.join.value` stays about `if` alone. The table
 of chapter 14 gains the row "`'a: { body }` followed by more code | A join
 point that the end of `body` and each `break 'a` jump to".

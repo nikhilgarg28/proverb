@@ -11,7 +11,7 @@ are of: `'rows: while .. { .. break 'rows; .. }`. A labeled `break` proves
 the `gives` of the loop it names, and a labeled `continue` proves that
 loop's kept bindings again. RFC 0040 left labels out and said a labeled
 `break` would do the first. A plain block may be named too, and `break`
-with its label leaves it early. RFC 0132, proposed, says which facts
+with its label leaves it early. RFC 0132, accepted, says which facts
 a loop forgets, which a labeled `continue` needs in practice.
 
 A label is a point in the code, and a loop or block is a construct with an
@@ -199,7 +199,7 @@ better in three cases:
 
 A labeled `continue` has to advance the outer counter first, `i = i + 1;
 continue 'rows;`. Today that makes the inner loop forget `i < n`, though the
-path never comes back to its top. `return` meets the same. RFC 0132, proposed,
+path never comes back to its top. `return` meets the same. RFC 0132, accepted,
 counts only the writes on a path back to the top, and a `continue` of an outer
 loop is a path that leaves. This RFC was to hold that rule, and needs it to be
 of use.

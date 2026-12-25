@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn f() {\n    let mut m = 0u32;\n    let mut i = 0u32;\n    while i < 3 {\n        small(m);\n        if false { m = 9; }\n        i = i + 1;\n    }\n}\n"
+    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\nfn f() {\n    let mut m = 0u32;\n    let mut i = 0u32;\n    while i < 3 {\n        small(m);\n        if false { m = 9; }\n        i = i + 1;\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

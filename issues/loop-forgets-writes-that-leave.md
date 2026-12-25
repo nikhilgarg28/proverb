@@ -1,8 +1,9 @@
 # Which writes make a loop forget a fact?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** RFC 0132
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-25, accepting RFC 0132 ([loop-forgets-only-what-comes-back](../design/decisions/loop-forgets-only-what-comes-back.md))
+- **Blocks:** the build of RFC 0132
 - **Rules:** `elab.loop.writes`, `elab.join`
 
 ## Question

@@ -1,6 +1,6 @@
 # RFC 0132: A loop forgets only what a path back to its top writes
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/loop-forgets-writes-that-leave.md
 - **Supersedes:** none
 
@@ -79,11 +79,11 @@ rule can speak of the top alone.
 
 | Rule | Examples |
 |---|---|
-| `elab.loop.writes` | `litmus-packages/loop-writes/break-after-write.accept.json`, `litmus-packages/loop-writes/break-exit.reject.json`, `litmus-packages/loop-writes/condition-writes.reject.json`, `litmus-packages/loop-writes/continue-after-write.reject.json`, `litmus-packages/loop-writes/else-after-write.accept.json`, `litmus-packages/loop-writes/else-writes.reject.json`, `litmus-packages/loop-writes/false-branch.reject.json`, `litmus-packages/loop-writes/for-head-writes.reject.json`, `litmus-packages/loop-writes/for-return.accept.json`, `litmus-packages/loop-writes/inner-loop-writes.reject.json`, `litmus-packages/loop-writes/kept-binding-on-leaving-path.reject.json`, `litmus-packages/loop-writes/leave-inside-if.accept.json`, `litmus-packages/loop-writes/leave-inside-match.accept.json`, `litmus-packages/loop-writes/loan-in-loop.reject.json`, `litmus-packages/loop-writes/never-repeats.accept.json`, `litmus-packages/loop-writes/repeat-after-write.reject.json`, `litmus-packages/loop-writes/return-after-write.accept.json` |
-| `elab.join` | `litmus-packages/loop-writes/leave-inside-if.accept.json`, `litmus-packages/loop-writes/leave-inside-match.accept.json`, `litmus-packages/loop-writes/false-branch.reject.json` |
+| `elab.loop.writes` | `litmus-packages/loop-writes/break-after-write.accept.json`, `litmus-packages/loop-labels/write-then-break.reject.json`, `litmus-packages/loop-writes/condition-writes.reject.json`, `litmus-packages/loop-writes/continue-after-write.reject.json`, `litmus-packages/loop-labels/write-then-leave-else.accept.json`, `litmus-packages/loop-writes/else-writes.reject.json`, `litmus-packages/loop-labels/write-in-false-branch.reject.json`, `litmus-packages/loop-writes/for-head-writes.reject.json`, `litmus-packages/loop-writes/for-return.accept.json`, `litmus-packages/loop-writes/inner-loop-writes.reject.json`, `litmus-packages/loop-writes/kept-binding-on-leaving-path.reject.json`, `litmus-packages/loop-writes/leave-inside-if.accept.json`, `litmus-packages/loop-writes/leave-inside-match.accept.json`, `litmus-packages/loop-writes/loan-in-loop.reject.json`, `litmus-packages/loop-writes/never-repeats.accept.json`, `litmus-packages/loop-labels/write-then-repeat.reject.json`, `litmus-packages/loop-labels/write-then-return.accept.json` |
+| `elab.join` | `litmus-packages/loop-writes/leave-inside-if.accept.json`, `litmus-packages/loop-writes/leave-inside-match.accept.json`, `litmus-packages/loop-labels/write-in-false-branch.reject.json` |
 
 Chapter 132 also states how `ops.loop.gives`, `elab.join` and
-`logic.facts.loop-exit` read. Their text is changed when this RFC is accepted.
+`logic.facts.loop-exit` read. Their text is changed by the build.
 
 ## Interactions
 
@@ -119,11 +119,10 @@ treat such a path was not looked up.
 
 ## Unresolved questions
 
-Whether to take the rule at all is on
-[loop-forgets-writes-that-leave](../../issues/loop-forgets-writes-that-leave.md),
-which recommends it, and blocks the build.
+None. The owner accepted the rule on 2026-12-25
+([loop-forgets-writes-that-leave](../../issues/loop-forgets-writes-that-leave.md)).
 
-Implementation, after acceptance and after the build of RFC 0125 (pull request
+Implementation, after the build of RFC 0125 (pull request
 665): the written sets in elaboration, in one build PR. Verification: the
 cases above as tests of the package, a run test of a loop that writes and
 returns, the comparisons with the Lean model, which checks the same core

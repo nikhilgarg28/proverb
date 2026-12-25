@@ -1,8 +1,8 @@
 # 132. Proposed: which facts a loop forgets (RFC 0132)
 
-**The rule in this chapter is proposed by
-[RFC 0132](../design/rfcs/0132-loop-writes.md). It is not accepted or
-implemented.** If it is accepted, it moves to chapter 14.
+**The rule in this chapter was accepted on 2026-12-25 with
+[RFC 0132](../design/rfcs/0132-loop-writes.md). It is not implemented yet.**
+The build moves it to chapter 14.
 
 r[elab.loop.writes]
 The *top* of a loop is the point where each pass starts: before the

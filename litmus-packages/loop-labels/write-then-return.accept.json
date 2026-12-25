@@ -1,5 +1,5 @@
 {
-  "question": "Does a loop keep a fact about a place that only a path ending in `return` writes?",
+  "question": "The same for a `return`, with no label?",
   "spec": [
     "elab.loop.writes"
   ],
