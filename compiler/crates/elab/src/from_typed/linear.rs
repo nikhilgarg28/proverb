@@ -1962,26 +1962,54 @@ impl Case {
     }
 
     fn proof(&self, st: &mut Store, fresh: &mut usize, compact: bool) -> Result<Tm, GaveUp> {
-        *fresh += 1;
-        let env_name = format!("$lin.env{fresh}");
-        let prefix = format!("$lin.{fresh}.");
-        let env = mk::var(st, &env_name);
-        let mut p = Proof::new(st, env, &self.atoms, &prefix);
-        let body = if compact && let Some(terms) = self.plan.weights(&self.last) {
-            let sum = p.balanced(st, &self.inputs, &terms);
-            p.farkas(st, sum)
-        } else {
-            p.canonical_proof(st, &self.inputs, &self.plan, &self.last)
-                .ok_or(GaveUp::NotImplied)?
+        let Some(weights) = self.plan.weights(&self.last).filter(|_| compact) else {
+            return certificate(st, fresh, &self.atoms, |st, p| {
+                p.canonical_proof(st, &self.inputs, &self.plan, &self.last)
+            });
         };
-        let entries: Vec<(usize, Tm)> = self.atoms.terms.iter().copied().enumerate().collect();
-        let zero = num(st, 0);
-        let value = table(st, &entries, zero);
-        let ty = tm!(st, [pi["Nat"]["Nat"]]);
-        let body = bind_var(st, body, &env_name).ok_or(GaveUp::NotImplied)?;
-        let body = mk::let_e(st, ty, value, body);
-        share::share(st, body, &self.atoms).ok_or(GaveUp::NotImplied)
+        // Only the facts that count, over the atoms that they name: the
+        // kernel computes a coefficient for each atom of the certificate.
+        let (mut atoms, mut inputs, mut terms) = (Atoms::default(), vec![], vec![]);
+        for (i, weight) in weights {
+            let Input {
+                lhs, rhs, proof, ..
+            } = self.inputs[i];
+            terms.push((inputs.len(), weight));
+            inputs.push(Input {
+                left: atoms.read(st, lhs)?,
+                right: atoms.read(st, rhs)?,
+                lhs,
+                rhs,
+                proof,
+            });
+        }
+        certificate(st, fresh, &atoms, |st, mut p| {
+            let sum = p.balanced(st, &inputs, &terms);
+            Some(p.farkas(st, sum))
+        })
     }
+}
+
+/// The proof of `False` that `body` writes over the table of `atoms`.
+fn certificate(
+    st: &mut Store,
+    fresh: &mut usize,
+    atoms: &Atoms,
+    body: impl FnOnce(&mut Store, Proof<'_>) -> Option<Tm>,
+) -> Result<Tm, GaveUp> {
+    *fresh += 1;
+    let env_name = format!("$lin.env{fresh}");
+    let prefix = format!("$lin.{fresh}.");
+    let env = mk::var(st, &env_name);
+    let p = Proof::new(st, env, atoms, &prefix);
+    let body = body(st, p).ok_or(GaveUp::NotImplied)?;
+    let entries: Vec<(usize, Tm)> = atoms.terms.iter().copied().enumerate().collect();
+    let zero = num(st, 0);
+    let value = table(st, &entries, zero);
+    let ty = tm!(st, [pi["Nat"]["Nat"]]);
+    let body = bind_var(st, body, &env_name).ok_or(GaveUp::NotImplied)?;
+    let body = mk::let_e(st, ty, value, body);
+    share::share(st, body, atoms).ok_or(GaveUp::NotImplied)
 }
 
 /// The value of each power of two `pow2(e)` (the prelude's, which Core
