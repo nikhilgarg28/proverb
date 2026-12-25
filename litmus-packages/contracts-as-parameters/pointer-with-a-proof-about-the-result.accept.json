@@ -1,12 +1,17 @@
 {
-  "question": "May a pointer's result state what `gives` says about the result?",
+  "question": "May a pointer type say what the function gives about its result?",
   "spec": [
+    "fn.pointer",
     "fn.pointer.from"
   ],
   "rfc": "0135",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn digit(n: u32) -> (r: u32) gives(@(r < 10)) { n % 10 }\nfn f() -> u32 {\n    let p: fn(u32) -> (r: u32, @(r < 10)) = digit;\n    let (r, _h) = p(12);\n    r\n}\n"
-  }
+    "app/src/lib.prvb": "fn digit(n: u32) -> (r: u32) gives(@(r < 10)) { n % 10 }\nfn f() -> (r: u32) gives(@(r < 10)) {\n    let p: fn(u32) -> (r: u32) gives(@(r < 10)) = digit;\n    p(12)\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "A pointer type has no contract in the parser yet (RFC 0135); this is paper source."
+  },
+  "issue": "issues/contracts-differ-from-parameters.md"
 }

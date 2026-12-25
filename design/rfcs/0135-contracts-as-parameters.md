@@ -14,7 +14,7 @@ same day, and this RFC gives the rules for the answers:
 1. A block, an `if` and a `match` hand on what their last call gives.
 2. `final!` is allowed in the type of a result.
 3. A result list may hold places and owned values together.
-4. A function with entries has a function pointer, whose type lists them as parameters and results.
+4. A function with entries has a function pointer, whose type has the same `needs` and `gives`.
 5. An entry has no condition.
 6. `main` stays the exception: it takes the root permissions only in `needs`, because it is where many of
    them originate.
@@ -80,12 +80,15 @@ and about 45 lines of the compiler, in 15 files. Most only pass the component on
 are the return of an accessor, which also moves one operand out, and the hold of its call, which also
 declares one local. Both exist for owned results. Nothing new is trusted.
 
-**Function pointers (`fn.pointer.from`).** Parameters are already passed in this order, but the core's
-address is of a function with no contract, and a pointer's result is one flat list. So the compiler makes a
-small function that calls the named one, and may leave it out where the two have the same machine code.
-Pointers are not compared, so no program can tell. A proof about a parameter, `needs(@(x < 10))`, still
-leaves a function without a pointer: the pointer type cannot say it. A proof about the result can be said,
-as a part of the pointer's result.
+**Function pointers (`fn.pointer`).** A pointer type gets the two blocks that a signature has, and a call
+through it is written as the call of the function: `t(1) # (&a)`. The owner chose this over a pointer type that
+lists the entries as parameters, called `t(1, &a)`, so that pointers are no special case
+([decision](../decisions/pointer-types-have-contracts.md)). In the core nothing is
+new. The entries are the last parameters and results of the core's pointer type, and since the core's address is of
+a function with no contract, the compiler makes a small function that calls the named one. It may leave it
+out where the two have the same machine code. Pointers are not compared, so no program can tell. A proof
+about a parameter, `needs(@(x < 10))`, still leaves a function without a pointer, because the parameters of a
+pointer type have no names.
 
 **`main` (`fn.contract.sugar`).** Nothing changes. `fn main(a: Abort)` stays refused when the program is
 built (P0902), and `fn main() needs(a: Abort)` is the way to write it.
@@ -111,7 +114,11 @@ it, and a `match` on the `Option` tells the caller which case it has.
 | `fn.accessor.yield` | `litmus-packages/contracts-as-parameters/proof-beside-a-place.accept.json`, `litmus-packages/contracts-as-parameters/final-of-a-place-early.reject.json` |
 | `fn.accessor.one` | `litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json`, `litmus-packages/contracts-as-parameters/mixed-kept-whole.reject.json` |
 | `fn.accessor.mixed` | `litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json`, `litmus-packages/contracts-as-parameters/proof-beside-a-place.accept.json`, `litmus-packages/contracts-as-parameters/mixed-kept-whole.reject.json`, `litmus-packages/contracts-as-parameters/owned-part-from-a-parent.reject.json`, `litmus-packages/contracts-as-parameters/parent-written-while-held.reject.json`, `litmus-packages/contracts-as-parameters/part-picked-loses-a-linear-part.reject.json` |
-| `fn.pointer.from` | `litmus-packages/contracts-as-parameters/pointer-to-entries.accept.json`, `litmus-packages/contracts-as-parameters/pointer-without-the-entry.reject.json`, `litmus-packages/contracts-as-parameters/pointer-entry-about-a-parameter.reject.json`, `litmus-packages/contracts-as-parameters/pointer-with-a-proof-about-the-result.accept.json` |
+| `fn.pointer` | `litmus-packages/contracts-as-parameters/pointer-to-entries.accept.json`, `litmus-packages/contracts-as-parameters/pointer-with-a-proof-about-the-result.accept.json`, `litmus-packages/contracts-as-parameters/pointer-entry-as-parameter.reject.json` |
+| `fn.pointer.from` | `litmus-packages/contracts-as-parameters/pointer-to-entries.accept.json`, `litmus-packages/contracts-as-parameters/pointer-with-a-proof-about-the-result.accept.json`, `litmus-packages/contracts-as-parameters/pointer-without-the-entry.reject.json`, `litmus-packages/contracts-as-parameters/pointer-entry-as-parameter.reject.json`, `litmus-packages/contracts-as-parameters/pointer-entry-about-a-parameter.reject.json` |
+| `fn.pointer.call` | `litmus-packages/contracts-as-parameters/pointer-to-entries.accept.json`, `litmus-packages/contracts-as-parameters/pointer-entry-passed-as-argument.reject.json` |
+| `fn.pointer.closure` | `litmus-packages/contracts-as-parameters/pointer-as-closure.accept.json`, `litmus-packages/contracts-as-parameters/pointer-with-a-contract-as-closure.reject.json` |
+| `syntax.type` | `litmus-packages/contracts-as-parameters/contract-after-a-pointer-result.reject.json`, `litmus-packages/contracts-as-parameters/pointer-to-entries.accept.json`, `litmus-packages/contracts-as-parameters/pointer-contract-in-a-result.accept.json` |
 | `syntax.fn` | `litmus-packages/contracts-as-parameters/same-meaning.accept.json`, `litmus-packages/contracts-as-parameters/entry-with-a-condition.reject.json` |
 | `core.syntax.functions` | `litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json`, `litmus-packages/contracts-as-parameters/owned-part-from-a-parent.reject.json` |
 | `core.syntax.statements` | `litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json`, `litmus-packages/contracts-as-parameters/owned-part-from-a-parent.reject.json` |
@@ -141,16 +148,16 @@ Two decided examples change, in the builds that change the compiler:
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | More functions have a pointer type. An implementation still repeats its trait's signature as it is written. |
+| Types and interfaces | More functions have a pointer type, and a pointer type may have a contract. An implementation still repeats its trait's signature as it is written. |
 | Contracts, logic and proofs | A proof about `final!` may be a result. Facts of branches that differ stay as they are today. |
 | Ownership and permissions | A given linear value may cross the end of a block. An entry of `gives` may be a borrow. |
 | Erasure and runtime behavior | A mixed result is returned as the addresses of its places and its owned value. A given value with a `Drop` may be dropped later than today. |
 | Modules, compilation and caching | None. Whether an `if` hands entries on is known from the types of its last calls. |
 | C interoperability | None. An `extern fn` still returns one value. |
-| Diagnostics | P0201 on `let r # h = if ..` names the branch that differs. P0211 on a mixed result goes, and is given for keeping one whole. Where branches differ and a permission stays inside, a later error about the missing permission points at the `if`. P0226 names the entry that the pointer type leaves out. |
+| Diagnostics | P0201 on `let r # h = if ..` names the branch that differs. P0211 on a mixed result goes, and is given for keeping one whole. Where branches differ and a permission stays inside, a later error about the missing permission points at the `if`. P0226 names the entry in which the function and the pointer type differ. |
 | Trust model and Lean model | No new trust. The core's result, `return places` and `hold` change in the Lean model first. |
 | `using` blocks | An entry whose type names the key stays in the block, and an empty place of the block takes its permission first. |
-| Closures (RFCs 0123 and 0133) | None. A closure's type still has no contract, and a function with one is not passed as a closure. |
+| Closures (RFCs 0123 and 0133) | None. A closure's type still has no contract, and a function or a pointer with one is not passed as a closure. |
 | Register results (RFC 0129) | A mixed result is a tuple of addresses and values, and follows its rules. |
 
 ## Alternatives
@@ -162,8 +169,11 @@ Two decided examples change, in the builds that change the compiler:
 - **Require branches to agree.** This is what the types of returned tuples do. It would refuse programs whose
   branches give different facts, and those that drop a permission in one branch on purpose. The owner chose
   to drop it ([decision](../decisions/differing-branches-drop-permissions.md)).
-- **Contracts on pointer and closure types.** They would be sugar as well, and can be added later. A
-  pointer could then also state a proof about its parameters, which needs a richer pointer type.
+- **List the entries of a pointer type as parameters and results.** This needs no new syntax. A
+  function with `needs` would then be called in one way by its name and in another through a pointer.
+- **Names for the parameters of a pointer type.** A pointer could then state a proof about a parameter.
+  This can be added later.
+- **Contracts on closure types.** Not part of this RFC. RFC 0123 has a closure list what it uses.
 - **Return a place and a value through two functions,** as P0211 suggests today. The two calls then
   have to prove again that they speak of the same thing.
 

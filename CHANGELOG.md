@@ -13,7 +13,8 @@ only the current rules; the history lives here.
 - RFC 0135 (proposed, not built) makes five of the rules that differ behave as they do
   for parameters and results: what a call gives leaves a block, an `if` and a `match`;
   `final!` is allowed in a result's type; a result list may hold places and values; a
-  function with entries has a function pointer; and an entry has no condition. `main`
+  function with entries has a function pointer, whose type has the same `needs` and
+  `gives`; and an entry has no condition. `main`
   keeps taking the root permissions only through `needs`.
 
 ### Labels in asm code (RFC 0130, accepted, not built)

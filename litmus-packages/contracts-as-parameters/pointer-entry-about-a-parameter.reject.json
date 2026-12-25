@@ -7,10 +7,14 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn half(x: u32) -> u32 needs(@(x < 10)) { x / 2 }\nfn f() { let _t: fn(u32, @(0 < 10)) -> u32 = half; }\n"
+    "app/src/lib.prvb": "fn half(x: u32) -> u32 needs(@(x < 10)) { x / 2 }\nfn f() { let _t: fn(u32) -> u32 needs(@(0 < 10)) = half; }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "mentions the parameter `x`"
-  }
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "A pointer type has no contract in the parser yet (RFC 0135); this is paper source."
+  },
+  "issue": "issues/contracts-differ-from-parameters.md"
 }

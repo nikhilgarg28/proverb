@@ -16,7 +16,9 @@ The owner answered on 2026-12-25: D1 to D5 change as recommended, and D6 stays
 as an exception
 ([decision](../design/decisions/needs-gives-differences-settled.md)).
 [RFC 0135](../design/rfcs/0135-contracts-as-parameters.md) has the rules for D1
-to D5. The issue stays open until the owner accepts that text.
+to D5. For D4 the owner chose later that day that a pointer type has its own `needs`
+and `gives`, option b without the closure types
+([decision](../design/decisions/pointer-types-have-contracts.md)). The issue stays open until the owner accepts that text.
 
 Every program here was run through `proverb check` of the compiler at
 `3265657fe`, unless it says otherwise. `L` is a `Fungible` type that is

@@ -165,43 +165,69 @@ return, whatever is written later.
 | `fn.accessor.origin` | Said of the parts that are places. |
 | `fn.accessor.one` | "Every component has its signature's mode" is said of the places. The last clause, that mixed forms are not admitted, goes. |
 | `values.alias.tuple` | An owned part of a mixed result is bound as a value ([fn.accessor.mixed](#results-that-hold-places)). |
-| `fn.pointer.from` | See below. |
+| `fn.pointer`, `fn.pointer.from`, `fn.pointer.call`, `fn.pointer.closure`, `syntax.type` | See below. |
 | `syntax.fn` | ``contract = `..` \| (`mut`? name `:`)? type``. An entry has no condition, and a named entry may be `mut`, as a parameter may. A function that may or may not hand something back returns an `Option`. |
 | `core.syntax.functions`, `core.syntax.statements`, `core.check.accessor`, `core.check.accessor-def`, `core.check.accessor.pass`, `core.check.return`, `core.check.release` | The forms and checks under [The core](#the-core). |
 | `core.check.call` | "and an accessor has none", said of logical results, goes. |
-| `core.check.fn-address` | "`g` has no `needs` and no `gives` block" stays. Where the function has one, elaboration takes the address of a function that it makes, which has none and calls `g`. |
+| `core.check.fn-address` | "`g` has no `needs` and no `gives` block" stays. A pointer type with a contract is, in the core, the type with the entries as its last parameters and results. Where the function has a contract, elaboration takes the address of a function that it makes, which has none and calls `g`. |
 | `elab.table`, `elab.join` | An entry that leaves a block or a merge is a parameter of the join point, as a value of its type assigned in every branch is. |
 | `elab.accessor-extent` | The owned part of a mixed result is bound before the statement that uses the place, and is no part of the extent. |
+
+`fn.pointer` gets:
+
+> A function pointer type may end in a contract, `needs` and `gives` as a
+> function's signature writes them: `fn(u32) -> u32 needs(&Abort)`. An entry of
+> it has a mode and a type and no name. A `needs` entry mentions no parameter and
+> no other entry, because these have no names here. The result may be a
+> parenthesized list with names, as a function's is, and a `gives` entry may
+> mention those. Two pointer types that differ in their contract are different
+> types, also where one lists as a parameter what the other needs. An
+> `extern fn` pointer type has no contract.
 
 `fn.pointer.from` becomes:
 
 > Where a function pointer type is expected, the name of a function gives its
-> address if the function's signature is that type, it returns no place, and
-> it has no type, const or logical parameter left open. The signature
-> includes the contract ([fn.contract.sugar](#what-a-contract-means)): the
-> parameters are followed by the entries of `needs`, and the results by those
-> of `gives`. A result written as a parenthesized list, with or without names,
-> counts as its parts. Any other result is one part, and a function with no
-> result has none. One part alone is that type and not a tuple. A `needs` entry
-> whose type mentions a parameter or another entry, and a `gives` entry whose
-> type mentions a parameter, cannot be said in a pointer type, and the function
-> then has no pointer. A `gives` entry may mention an earlier result, as a part of a
-> tuple type may. The address may be that of a function that the compiler
-> makes, which calls this one. A `move` closure that captures nothing gives
-> an address likewise.
+> address if the function has that signature, contract included, returns no
+> place, and has no type, const or logical parameter left open. The entries are
+> the same ones in the same order. The names of entries are no part of the
+> signature. A function with a `needs` entry whose type mentions a parameter or
+> another entry, or a `gives` entry whose type mentions a parameter or an entry,
+> has no pointer, because the pointer type cannot say it. A
+> `move` closure that captures nothing gives an address likewise, of a type with
+> no contract.
 
-`fn.pointer.closure` does not change: a function with a contract is not
-passed where a closure is expected.
+`fn.pointer.call` gets:
+
+> A call through a pointer passes and binds the entries of the pointer's type as a
+> call of a function does ([fn.contract.explicit](04-functions.md)): `f(a1, .., an) # (e1, ..)`,
+> and an entry left out is found
+> ([fn.contract.find](18-proposed-fungible-contracts.md)).
+
+`fn.pointer.closure`: a function or a pointer with a contract is not passed where
+a closure is expected. The paragraph after it, which says that a pointer type
+states no contract, goes.
+
+In `syntax.type`, a function pointer is written
+``| `fn` `(` list(type) `)` (`->` result)? contracts?``, with the `result` and the
+`needs` and `gives` blocks of [syntax.fn](30-proposed-surface-grammar.md), or
+``| `extern` `fn` `(` list(type) `)` (`->` type)?``. A contract
+that follows the result type of a function or of another pointer type belongs to the outer
+one, as it does today. A pointer type with a contract stands in parentheses
+there: `fn pick() -> (fn(u32) -> u32 needs(&Abort)) { tick }`.
 
 ```
 fn tick(n: u32) -> u32 needs(&Abort) { n }
 fn pass(n: u32) -> u32 needs(a: Abort) gives(Abort) { n # (a) }
 
-let t: fn(u32, &Abort) -> u32 = tick;
-let p: fn(u32, Abort) -> (u32, Abort) = pass;
+let t: fn(u32) -> u32 needs(&Abort) = tick;
+t(1) # (&a);                                              // or t(1), which finds `a`
+let p: fn(u32) -> u32 needs(Abort) gives(Abort) = pass;
+let n # b = p(2) # (a);
 
 fn digit(n: u32) -> (r: u32) gives(@(r < 10)) { n % 10 }
-let d: fn(u32) -> (r: u32, @(r < 10)) = digit;
+let d: fn(u32) -> (r: u32) gives(@(r < 10)) = digit;
+
+let t: fn(u32, &Abort) -> u32 = tick;                     // reject: `tick` needs it as an entry
 ```
 
 The example of `static.mut` in chapter 3 has an entry with a condition.

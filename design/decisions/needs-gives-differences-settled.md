@@ -6,4 +6,4 @@
 - **Source:** the owner, in the project chat, on the six recommendations D1 to D6: "I like all of these actually. For (6), maybe we can keep it syntactically the way it is since main is the origin of many of these"
 - **Serves:** P10
 - **Recorded in:** [issue contracts-differ-from-parameters](../../issues/contracts-differ-from-parameters.md), RFC 0135 (proposed)
-- **Audit:** —
+- **Audit:** the form of a pointer type was settled later: [pointer-types-have-contracts](pointer-types-have-contracts.md)
