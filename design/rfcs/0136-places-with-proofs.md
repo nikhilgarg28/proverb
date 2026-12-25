@@ -41,11 +41,11 @@ The fact is about `xs`, and `xs` arrives in the tuple. So the proof has to
 arrive in the tuple too, with a type that names the component beside it:
 
 ```proverb-loose
-type Shared = (xs: [u32], @(n < xs.len()));
+type Shared = (xs: [u32], i: usize, @(i < xs.len()));
 ```
 
-Here `n` is a logical parameter of the closure's struct, whose field `i` comes
-with a proof that it equals `n`. Such structs work today.
+The fact is about `i` too, which the closure owns. Its value stays in a local
+beside the closure and travels as a place, so that the proof can name it.
 
 A function can take a tuple of this type today, and `(&xs, &i)` can be passed
 for a tuple without proofs. What does not work is the two together:
