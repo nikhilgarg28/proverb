@@ -1,0 +1,25 @@
+// A constructor's arguments are read at the type its value has to have, as
+// a logic fn's arguments are read at its parameters.
+#[derive(Logical)]
+enum Shift { By(Int), None }
+
+#[derive(Logical)]
+struct Offset { by: Int }
+
+logic fn before(r: Nat, h: @(r >= 1)) -> Option<Nat> { Some(r - 1) }
+
+logic fn nested(r: Nat, h: @(r >= 1)) -> Option<Option<Nat>> { Some(Some(r - 1)) }
+
+// a `Nat` where an `Int` is due
+logic fn signed(r: Nat) -> Option<Int> { Some(r) }
+logic fn shift(r: Nat) -> Shift { Shift::By(r) }
+logic fn offset(r: Nat) -> Offset { Offset { by: r } }
+
+// a run-time value where its model is due
+logic fn is_three(r: Option<Nat>) -> Prop { match r { None => 1 === 2, Some(j) => j === 3 } }
+
+fn given(j: usize) needs(@(is_three(Some(j)))) {
+    let _p: @(is_three(Some(j))) = _;
+}
+
+fn main() -> i32 { 0i32 }

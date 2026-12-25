@@ -3409,13 +3409,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The arguments of a struct or enum `id` built or matched where `ty`
     /// is expected: those of its structural model or snapshot if `ty` is
-    /// one, with the view; fresh ones otherwise.
+    /// one, with the view; those of `ty` itself if it is that type and
+    /// they are known; fresh ones otherwise. An argument has to be checked
+    /// against its type in the logic, not only inferred: `r - 1` is an
+    /// `Int`, and a `Nat` with a proof where a `Nat` is expected.
     fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, Option<View>) {
         if let Some(ty) = ty
             && let Some((of, l, view)) = self.model_view(ty)
             && of == id
         {
             return (self.tys.list(l).to_vec(), Some(view));
+        }
+        if let Some(ty) = ty
+            && let Kind::Adt(of, l) = self.kind(self.shallow(ty))
+            && of == id
+        {
+            return (self.tys.list(l).to_vec(), None);
         }
         let n = self.cx.sigs.adts[&id].generics.len();
         (self.fresh_args(n), None)
@@ -6499,7 +6508,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
             self.model_expected = match exp {
-                Some(e) if self.logic && self.model_view(e.ty).is_some() => Some(e.ty),
+                Some(e)
+                    if self.logic
+                        && (self.model_view(e.ty).is_some()
+                            || matches!(self.kind(self.shallow(e.ty)), Kind::Adt(..))) =>
+                {
+                    Some(e.ty)
+                }
                 _ => None,
             };
         }

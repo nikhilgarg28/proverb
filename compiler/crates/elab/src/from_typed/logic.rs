@@ -1102,6 +1102,45 @@ impl Types<'_> {
         ))
     }
 
+    /// The fields written for the constructor `ctor` of the value `e`, each
+    /// at its declared type, as a logic fn's arguments are at its
+    /// parameters: a run-time place is its model (`logic.capture`), and a
+    /// `Nat` where the field is an `Int` is that `Int`.
+    fn ctor_fields(
+        &self,
+        e: &t::Expr,
+        ctor: &str,
+        fields: &[&t::Expr],
+        s: &mut Scope,
+    ) -> R<Vec<c::TmTree>> {
+        let (_, adt, args) = self.adt_at(e.node, e.ty)?;
+        let Some((_, decl)) = adt.ctors.iter().find(|(c, _)| c == ctor) else {
+            return unsupported(e.node, "this constructor in logic");
+        };
+        let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args).collect();
+        let int = t_::c("Int", &[]);
+        fields
+            .iter()
+            .zip(decl)
+            .map(|(v, (_, ty))| {
+                let value = match &v.kind {
+                    t::ExprKind::Use { place, .. }
+                        if !self.logical_value(v.ty) && !self.rooted_in_binder(place, s) =>
+                    {
+                        self.model(v, s)?
+                    }
+                    _ => self.term(v, s)?,
+                };
+                Ok(
+                    match ty.subst(&inst) == int && self.sort(v.node, v.ty)? == Sort::Nat {
+                        true => t_::int_of_nat(value),
+                        false => value,
+                    },
+                )
+            })
+            .collect()
+    }
+
     /// A `match` in logic on a logical struct or enum (`core.decl.inductive`):
     /// its recursor, with one minor premise per constructor, in declaration
     /// order, from the first arm that covers it. The motive does not depend
@@ -3761,8 +3800,9 @@ impl Types<'_> {
                     let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
                         return unsupported(e.node, "a logical struct missing a field");
                     };
-                    values.push(self.term(v, s)?);
+                    values.push(v);
                 }
+                let values = self.ctor_fields(e, ctor, &values, s)?;
                 self.construct(e, ctor, values)
             }
             K::Tuple(es) if es.is_empty() => Ok(t_::c("PUnit.unit", &[1])),
@@ -3790,10 +3830,8 @@ impl Types<'_> {
                 Ok(c::TmTree::Record { s: shape, values })
             }
             K::Variant { variant, fields } => {
-                let values = fields
-                    .iter()
-                    .map(|v| self.term(v, s))
-                    .collect::<R<Vec<_>>>()?;
+                let fields: Vec<&t::Expr> = fields.iter().collect();
+                let values = self.ctor_fields(e, variant, &fields, s)?;
                 self.construct(e, variant, values)
             }
             K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, goal, s),
