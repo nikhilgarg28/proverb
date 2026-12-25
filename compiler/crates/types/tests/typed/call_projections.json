@@ -82,9 +82,9 @@
     "call_projections::impl#0c75aebe1a8892fce2e3a364e0e6369a98d515b27e74b378e32a61180a65828f",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step",
+    "call_projections::impl#0c75aebe1a8892fce2e3a364e0e6369a98d515b27e74b378e32a61180a65828f::step",
     "foundation::perm::Fungible",
-    "foundation::perm::impl#694a99552487211e64ff204732283091605e8b04bafdc17a046695d274680460"
+    "foundation::perm::impl#93e504622fdbfb8c80781499b8970d44b58f54fd754d43bf4833bc590aabc728"
   ],
   "file": 59,
   "module": "call_projections",
