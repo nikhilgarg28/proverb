@@ -14760,15 +14760,14 @@ impl<'a> Body<'a> {
             if !self.tys.value_entry(*ty) {
                 continue;
             }
-            // With none free, take one that a borrow or an accessor's call
-            // holds: the checker says that it is held.
+            // With none free, take one that is only borrowed: the checker
+            // says what holds it.
             let found = match self.find_value(node, q, written[slot], &used)? {
                 None => {
-                    let any = Reserved {
-                        entries: used.entries[held..].to_vec(),
-                        places: vec![],
-                    };
-                    self.find_value(node, q, written[slot], &any)?
+                    let places = std::mem::take(&mut used.places);
+                    let found = self.find_value(node, q, written[slot], &used)?;
+                    used.places = places;
+                    found
                 }
                 found => found,
             };
