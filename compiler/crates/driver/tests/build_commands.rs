@@ -10302,6 +10302,45 @@ fn main() -> u32 needs(Abort) {
     }
 }
 
+/// `assert!` in a closure needs the permission `Abort`, not the function
+/// `abort` that it calls.
+#[test]
+fn a_closure_that_asserts_borrows_abort() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"closure_asserts\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-asserts.prvb"),
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// The key of a `using` block, a number and a logical parameter in the type
+/// of what a closure takes or holds.
+#[test]
+fn closures_take_values_of_types_with_logical_arguments() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"indexed_input\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-indexed-parameter.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 #[test]
 fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
     let w = Workspace::new();
