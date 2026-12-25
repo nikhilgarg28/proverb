@@ -227,9 +227,13 @@ fn diagnose(
             } else {
                 ("lend", "handle", "&handle.deref()")
             };
-            let help = format!(
-                "lend `{name}` while the closure is in use, with `using {name}.{lend}() as handle {{ .. }}`. Capture `[{capture}]`, and begin the body with `let {name} = {open};`."
-            );
+            let help = if entry.declaration.is_some() {
+                format!(
+                    "lend `{name}` while the closure is in use, with `using {name}.{lend}() as handle {{ .. }}`. Capture `[{capture}]`, and begin the body with `let {name} = {open};`."
+                )
+            } else {
+                "Use the value in a `for` loop around this step, or pass the closure to a function that calls it and does not keep it.".to_owned()
+            };
             return error(
                 codes::BORROW_AS_VALUE,
                 entry.token,
