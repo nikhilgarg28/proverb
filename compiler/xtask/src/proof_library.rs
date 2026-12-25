@@ -233,7 +233,7 @@ impl Output {
         for (name, proof) in [("wrong.True", "True.intro"), ("wrong.last", &last.name)] {
             wrong.push(self.definition(&Definition {
                 name: name.into(),
-                r#type: constant("False"),
+                r#type: constant("False").into(),
                 value: constant(proof).into(),
                 opaque_body: true,
             })?);
