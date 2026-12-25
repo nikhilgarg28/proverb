@@ -31,7 +31,7 @@ fn argument(mut x: u32, a: Abort) -> u32 { take(x) # (grow(&mut x, a)) }
 // a place that a `let` borrows by `&mut`
 fn borrowed(mut a: Abort, b: Abort) -> u32 {
     let h = &mut a;
-    let n = write(1) # (&mut h) | write(1);
+    let n = write(1) # (&mut h);
     h = b;
     n
 }

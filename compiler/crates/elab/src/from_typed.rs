@@ -8298,6 +8298,9 @@ struct Reserved {
     entries: Vec<(t::LocalId, t::Mode)>,
     /// The roots of the places lent by a borrow or an ordinary argument.
     places: Vec<(String, t::Mode)>,
+    /// Whether the call writes the local it passes, so that nothing is
+    /// looked up.
+    written: bool,
 }
 
 /// The roots of the places a call's argument lends.
@@ -14779,6 +14782,7 @@ impl<'a> Body<'a> {
         let mut used = Reserved {
             entries: self.hold_entries.values().flatten().copied().collect(),
             places: self.lent_places(args),
+            written: false,
         };
         let held = used.entries.len();
         let mut given = args.split_off(args.len() - passed(needs).len()).into_iter();
@@ -14790,6 +14794,10 @@ impl<'a> Body<'a> {
         // each written argument is checked where the call stands, before
         // any is passed: a place written twice is moved twice (P0310, D23)
         let mut written = vec![false; needs.len()];
+        let alone = Reserved {
+            written: true,
+            ..Reserved::default()
+        };
         for (slot, q) in needs.iter().enumerate() {
             let t::Entry::Perm {
                 ty,
@@ -14808,9 +14816,7 @@ impl<'a> Body<'a> {
                 .as_deref()
                 .and_then(|p| p.first())
                 .map_or(*ty, |p| p.0);
-            written[slot] = self
-                .eligible_entries(node, root, *m, &Reserved::default())?
-                .contains(x);
+            written[slot] = self.eligible_entries(node, root, *m, &alone)?.contains(x);
         }
         for (slot, q) in ordered_entries(needs) {
             let t::Entry::Perm {
@@ -14833,7 +14839,7 @@ impl<'a> Body<'a> {
                     let from = if *m == t::Mode::Val { 0 } else { held };
                     let any = Reserved {
                         entries: used.entries[from..].to_vec(),
-                        places: vec![],
+                        ..Reserved::default()
                     };
                     self.find_value(node, q, written[slot], &any)?
                 }
@@ -15200,12 +15206,12 @@ impl<'a> Body<'a> {
                 };
                 // a name of a part of another local stands while that local
                 // is in scope. It is only shared, as the `Alive` a `using`
-                // reads under is (`core.check.enter.pinned`), but where a
-                // `let` names it by `&mut`
+                // reads under is (`core.check.enter.pinned`), but where the
+                // call writes a name that a `let` borrows by `&mut`
                 let present = match self.aliases.get(&local) {
                     Some(p) => {
                         // a `let` that borrows names its borrow
-                        (mode == t::Mode::Shr || mode == t::Mode::Mut && l.mutable)
+                        (mode == t::Mode::Shr || mode == t::Mode::Mut && l.mutable && used.written)
                             && root(p).is_some_and(|base| {
                                 self.seg.flow.scope.iter().any(|y| y == base)
                                     || self.alias_holds.iter().any(|(_, h)| h == base)
