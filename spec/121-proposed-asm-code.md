@@ -930,9 +930,8 @@ Accepting the RFC changes these rules in their own chapters:
 - `logic.hole.fact`: `Has(F)` is known where the build's target has `F`. `logic.hole.goal`: the
   table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
   `logic.hole.linear.facts`: the facts of addresses and offsets (`asm.mem.address`), those of reads
-  and of numbers that stand for others (`asm.reg.facts`), that the length of a slice is one number
-  in every version of it (`types.slice`), and its limits rise from 64 to 96 facts and atoms.
-  `logic.hole.linear.method`: from 256 to 4096 inequalities.
+  and of numbers that stand for others (`asm.reg.facts`), and that the length of a slice is one
+  number in every version of it (`types.slice`). Its limits stay.
 - `ops.no-reinterpret`: the reads of `asm.reg.read` and the loads and stores of `asm.mem.right`
   join what may.
 - `types.ptr`, `mem.model`, and `bytes.class` of chapter 111, on pointers and integers: "In asm code

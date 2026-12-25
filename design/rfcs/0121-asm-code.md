@@ -573,18 +573,16 @@ exist then.
 
 - Each instruction adds the facts of its contract, flags included. When this was tried, the search
   stopped at 32 facts and 32 unknowns, which a loop of 13 instructions reached. It has 64 of each
-  today. The RFC raises both to 96, and the inequalities that it may keep from 256 to 4096. Checking
-  an empty program with `std` took the same time with either limit. In straight-line code with the
-  higher limits, 50 pairs of a load and an addition from one slice took 0.6 seconds, 100 took 2 and
-  200 took 8.
+  today. Since then none of the 102 programs written for this RFC reaches a limit, so it asks for no
+  higher one. Long straight-line code is slow for another reason: 200 pairs of a load and an
+  addition from one slice took 8 seconds, against 0.6 for 50.
 - After a loop's round, today's search has forgotten facts about parts of a struct that the round
   never wrote. Every struct has this, and with one place for each register most asm code would.
 - A conditional jump gives an implication about the flags, so a proof that needs the compared
   numbers later may take a line of its own.
 - Where a path to a label writes a register, the label has to ask that it is `Set`, even where every
   path writes it. Today's compiler does the same after an `if`.
-- After a store into a slice, today's search has forgotten that its length is the same. A routine
-  that stores twice into one slice needs that, in ordinary code too.
+- The search did forget, after a store into a slice, that its length is the same. That is fixed.
 - Bit operations have no laws that a hole uses, so the contracts of `and` and of the instructions
   that gather bits have to state bounds.
 
