@@ -1,7 +1,7 @@
 {
   "question": "Is a fact kept at the top of a loop when only a path that leaves the loop writes its place?",
   "spec": [
-    "elab.loop.writes"
+    "ops.loop.label.continue"
   ],
   "rfc": "0097",
   "issue": "issues/loop-labels.md",
