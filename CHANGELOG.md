@@ -39,6 +39,12 @@ only the current rules; the history lives here.
   nothing about the union.
 - The core writes an asm block as two statements, and its labels as a group of join points.
 
+### Memory operands of asm code in the core (RFC 0142, accepted, not built)
+
+- The core writes an instruction's operand in memory as a kind of argument of its own, for places in
+  the function's own frame ([chapter 142](spec/142-proposed-asm-memory-operands.md)). Nothing changes
+  in what a source program means.
+
 ### Labels in asm code (RFC 0130, accepted, not built)
 
 - Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
@@ -67,6 +73,12 @@ only the current rules; the history lives here.
   contract could contain it.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
+
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
 
 ### Small values travel in registers (RFC 0129, accepted, not built)
 
