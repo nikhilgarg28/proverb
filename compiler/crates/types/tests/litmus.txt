@@ -67,6 +67,8 @@ gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-member/qualified-unknown-trait-step.reject.prvb: P0203 P0203
 gen-param/field-of-parameter.reject.prvb: P0203
+gen-recursion/declared-type-grows.reject.prvb: P0237
+gen-recursion/nested-closures.accept.prvb: P0201 P0206 P0201 P0206
 gen-trait/bound-equality-contract-variant-2.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 gen-trait/bound-equality-contract-variant-3.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 gen-trait/bound-equality-contract.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
