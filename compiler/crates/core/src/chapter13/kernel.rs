@@ -2045,6 +2045,14 @@ impl Known {
     }
 }
 
+/// An enum type with the shape of its snapshots, if it has one, which names
+/// the types of all its variants: a `case` builds it once for its arms.
+#[derive(Clone, Copy)]
+pub struct EnumAt<'t> {
+    ty: &'t Ty,
+    shape: Option<Shape>,
+}
+
 /// The snapshots of the scalar constants met so far, each built once in the
 /// store numbered `store`. An integer or a `char` carries the proof that it
 /// is in range, which is large next to the constant it is for, and the same
@@ -6596,8 +6604,14 @@ impl<'p> Kernel<'p> {
             .filter(|s| matches!(st.shape_view(*s), ShapeView::Enum { .. }))
     }
 
-    pub fn variant(&self, st: &mut Store, t: &Ty, v: &str, ys: Vec<Tm>) -> Tm {
-        if let Ty::Bool = t {
+    /// The enum type `ty` for the values its variants make.
+    pub fn enum_at<'t>(&self, st: &mut Store, ty: &'t Ty) -> EnumAt<'t> {
+        let shape = self.enum_shape_of(st, ty);
+        EnumAt { ty, shape }
+    }
+
+    pub fn variant(&self, st: &mut Store, e: EnumAt, v: &str, ys: Vec<Tm>) -> Tm {
+        if let Ty::Bool = e.ty {
             return c(
                 st,
                 if v == "true" {
@@ -6608,18 +6622,18 @@ impl<'p> Kernel<'p> {
                 &[],
             );
         }
-        match self.enum_shape_of(st, t) {
+        match e.shape {
             Some(s) => mk::variant(st, s, v, &ys),
             None => mk::unrepresented(st, "an enum value"),
         }
     }
 
     /// `@(t === V(y..))` (`Logic.variantEq`).
-    pub fn variant_eq(&self, st: &mut Store, ty: &Ty, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
-        if let Ty::Bool = ty {
-            return self.is_variant(st, ty, t, v);
+    pub fn variant_eq(&self, st: &mut Store, e: EnumAt, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
+        if let Ty::Bool = e.ty {
+            return self.is_variant(st, e.ty, t, v);
         }
-        match self.enum_shape_of(st, ty) {
+        match e.shape {
             Some(s) => {
                 let a = mk::shape_ty(st, s);
                 let w = mk::variant(st, s, v, &ys);
@@ -7223,6 +7237,70 @@ fn fields_bound(st: &mut Store, d: &StructDecl) -> StructDecl {
         out.fields[j].1.ids(&mut Bind { st, names });
     }
     out
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::chapter13::{Ev, Evidence};
+
+    fn named(name: &str, args: Vec<Ty>, evidence: Evidence) -> Ty {
+        Ty::Named {
+            name: name.into(),
+            args,
+            indices: vec![],
+            evidence,
+        }
+    }
+
+    /// `struct Two<T> { a: T, b: T }`, 40 deep: read once for each field, the
+    /// innermost type would be read 2^40 times.
+    #[test]
+    fn a_nested_type_is_read_once_per_level() {
+        let mut program = crate::chapter13::prelude().clone();
+        let two = serde_json::json!({
+            "name": "Two",
+            "typeParams": [{ "name": "T", "bounds": [] }],
+            "indices": [],
+            "fields": [
+                ["a", { "param": { "name": "T" } }],
+                ["b", { "param": { "name": "T" } }],
+            ],
+            "plain": true,
+        });
+        program.structs.push(serde_json::from_value(two).unwrap());
+        let st = &mut crate::chapter13::new_store();
+        let k = Kernel::new(st, &program);
+        let nested = (0..40).fold(Ty::Bool, |t, _| named("Two", vec![t], Evidence::default()));
+        assert!(k.shape_of_ty(st, &nested).is_some());
+    }
+
+    /// Types that differ only in their evidence are equal, and still have an
+    /// image each.
+    #[test]
+    fn an_image_is_kept_for_the_evidence_it_was_made_with() {
+        let with = |by: &str| {
+            let e = Ev::Impl {
+                name: by.into(),
+                types: vec![],
+                indices: vec![],
+                reqs: vec![],
+            };
+            named("Two", vec![Ty::Bool], Evidence(vec![e]))
+        };
+        let (one, other) = (with("one"), with("other"));
+        assert_eq!(one, other);
+        let program = crate::chapter13::prelude().clone();
+        let st = &mut crate::chapter13::new_store();
+        let k = Kernel::new(st, &program);
+        let [a, b, c] = [1, 2, 3].map(|n| Some(mk::nat(st, n)));
+        let mut once = |fuel, t, found| k.once(st, |k| &mut k.models, fuel, t, |_| found);
+        assert_eq!(once(1, &one, a), a);
+        assert_eq!(once(1, &other, b), b);
+        assert_eq!(once(1, &one, None), a);
+        assert_eq!(once(1, &other, None), b);
+        assert_eq!(once(2, &one, c), c);
+    }
 }
 
 #[cfg(test)]

@@ -31,7 +31,6 @@ impl SessionBodies {
 }
 
 pub struct TargetCache {
-    pub(crate) project_library: bool,
     pub(crate) component_builder: Option<crate::restart::Plan>,
     pub(crate) pending_components: Option<(Digest, Digest, Vec<u8>)>,
     prior: Option<proverb_types::replay::ResidentBodies>,
@@ -189,10 +188,10 @@ impl TargetCache {
         }
     }
 
-    pub(crate) fn publish_components(&self, _closed_library: bool) -> Option<String> {
+    pub(crate) fn publish_components(&self) -> Option<String> {
         #[cfg(feature = "kv")]
         if let (Some((key, id, payload)), Some(db)) = (&self.pending_components, self.db) {
-            let puts = crate::restart::archive::pack(*key, payload, *id, _closed_library)
+            let puts = crate::restart::archive::pack(*key, payload, *id)
                 .into_iter()
                 .map(|(id, bytes)| (id, bytes.into()))
                 .collect();
@@ -308,7 +307,6 @@ impl TargetCache {
         Some(Self {
             prior: None,
             pending_components: None,
-            project_library: false,
             component_builder: None,
             #[cfg(feature = "kv")]
             db: crate::kv::database(),

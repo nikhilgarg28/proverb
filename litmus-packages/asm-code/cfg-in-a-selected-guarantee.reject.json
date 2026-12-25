@@ -1,0 +1,17 @@
+{
+  "question": "May a guarantee use `if cfg!(..)`, of which only one branch would be left?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(a: u32) -> (r: u32)\n    gives(@(if cfg!(debug_assertions) { r === a } else { true }))\n{\n    a\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration cannot change a signature"
+  }
+}

@@ -33,14 +33,6 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<
         e.function = Some(inst.name.to_string());
         e
     })?;
-    if item
-        .slots
-        .callees
-        .iter()
-        .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
-    {
-        return Err(unbounded(&inst.name));
-    }
     let slots = &mut item.slots;
     slots.receivers = (slots.tables.iter())
         .map(|(_, t, _)| cx.rty(t))
@@ -79,10 +71,21 @@ pub(super) fn link_roots(
     .map(|(program, _)| program)
 }
 
+/// How many functions of the program are this library's.
+pub(super) fn prebuilt(
+    st: &proverb_store::terms::Store,
+    p: &c::Program,
+    library: Option<&c::kernel::LibraryKernel>,
+) -> usize {
+    let library = library.and_then(|library| library.prefix(st, p));
+    library.map_or(0, |library| library.fns.len())
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
+    /// Every function that can start a program, but for those of a library
+    /// that was translated when it was made.
     All(Option<&'a super::Foreign>),
-    Client(usize),
     Selected(&'a [Instance]),
 }
 
@@ -350,12 +353,8 @@ pub(super) fn link_with<M: Send>(
             jobs.extend(linker.job(root));
         }
     } else {
-        let start = match roots {
-            Roots::Client(n) => n,
-            _ => 0,
-        };
         // Skip before indexing. Iterating through a mapped prefix decodes every signature.
-        for i in start..cx.p.fns.len() {
+        for i in cx.prebuilt..cx.p.fns.len() {
             let (name, sig) = &cx.p.fns[i];
             let Some(root) = Instance::root(name, sig) else {
                 continue;
@@ -1118,43 +1117,5 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
         c::Mode::Val => Mode::Value,
         c::Mode::Shr => Mode::Shared,
         c::Mode::Mut => Mode::Mutable,
-    }
-}
-
-/// How deeply a type nests: 1 for a type with no type in it.
-fn ty_depth(t: &Ty) -> usize {
-    1 + match t {
-        Ty::Ptr { target } => ty_depth(target),
-        Ty::Any { body, .. } => ty_depth(body),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => ty_depth(elem),
-        Ty::Tuple { elems, .. } => elems.iter().map(ty_depth).max().unwrap_or(0),
-        Ty::Named { args, .. } | Ty::Assoc { args, .. } => {
-            args.iter().map(ty_depth).max().unwrap_or(0)
-        }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => params
-            .iter()
-            .chain(std::iter::once(&**ret))
-            .map(ty_depth)
-            .max()
-            .unwrap_or(0),
-        _ => 0,
-    }
-}
-
-/// The deepest type argument an instance may take. A generic function that
-/// calls itself at ever larger types would ask for instances without end,
-/// so compiling it once per argument stops here.
-const INSTANCE_DEPTH: usize = 64;
-
-/// The error of an instance whose function asks for instances at ever
-/// larger types.
-fn unbounded(f: &str) -> crate::Error {
-    crate::Error {
-        kind: crate::ErrorKind::Unsupported,
-        function: None,
-        message: format!(
-            "{f} is called at ever larger types, so it cannot be compiled once per type"
-        ),
-        path: vec![],
     }
 }
