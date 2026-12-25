@@ -4,7 +4,7 @@
 [RFC 0097](../design/rfcs/0097-loop-labels.md). None is accepted or
 implemented, and the build is put off.** If it is accepted, `syntax.lex.label` and
 `syntax.loop.label` move to chapter 30, the `ops.loop.label` rules and
-`ops.block.label` to chapter 6 and `elab.loop.writes` to chapter 14.
+`ops.block.label` to chapter 6.
 
 ## Syntax
 
@@ -209,39 +209,6 @@ while i < n {
 }
 ```
 
-## Which facts a loop forgets
-
-r[elab.loop.writes]
-A *path back* of a loop starts at the top of the loop's body, stays in the
-loop, and ends at the end of the body or at a `continue` of this loop.
-Paths follow the written control flow, as in `ops.reachable`: no condition
-is evaluated, so a write under `if false` is on one.
-
-At the top of a loop's body, a fact from before the loop is known if no
-path back writes a place that it reads. A write on a path that leaves the
-loop, by `return`, `?`, or a `break` or `continue` of a loop or block
-around it, changes nothing at the top, also where the loop is later entered
-again. At an exit of the loop, and in its `else` block, a fact from before
-the loop is known if neither a path back nor the way from the top to that
-exit writes a place that it reads. The code after the loop knows it if
-every exit does.
-
-What counts as a written place, where only a part of it is written, is
-said by `core.check.loop`. The rule is about places alone: a kept binding
-that the loop assigns, on whichever path, is still proved on entry
-(`logic.kept.loop`).
-
-```
-'rows: while i < 10 {
-    let mut j = 0;
-    while j < 5 {
-        if v[i] == j { i = i + 1; continue 'rows; }   // i < 10 is still known in v[i]
-        j = j + 1;
-    }
-    i = i + 1;
-}
-```
-
 ## Revised rules
 
 `syntax.expr`, revised: the rows of `break` and `continue` and the loops
@@ -261,12 +228,8 @@ of", and "a `while` or `for` whose `else` block cannot finish and that no
 
 `ops.loop.gives`, revised: "each `break` that leaves this loop" reads
 "each `break` of this loop (`ops.loop.label`)", and "a `break` that leaves
-only an inner loop" reads "a `break` of another loop or of a block". What
-the condition-false exit knows of facts from before the loop, for `while`
-and for `for`, is what `elab.loop.writes` says, in place of "the facts
-about places the loop does not write (`core.check.loop`); facts from
-before the loop about a place the loop writes are not known there". Beside
-the kept bindings it knows the entries of the `needs` of its label, for
+only an inner loop" reads "a `break` of another loop or of a block". Beside
+the kept bindings the condition-false exit knows the entries of the `needs` of its label, for
 `while` and for `for`.
 
 `logic.kept.loop`, revised: "on every path back to the top" gains "a
@@ -284,10 +247,8 @@ written in some branch" reads "At a merge after an `if` or `match`, or at
 the end of a labeled block (`ops.block.label`), each place written on some
 path that arrives there", and "assigned in some branch" and "known in only
 one branch" read "assigned on some such path" and "known on only one
-path". RFC 0125, proposed, adds "A loop lists in the same way each place
-that its body writes"; with both accepted, "that its body writes" reads
-"that a path back or a way to one of its exits writes
-(`elab.loop.writes`)". `elab.join.value` stays about `if` alone. The table
+path". Which writes count is said by RFC 0132, accepted.
+`elab.join.value` stays about `if` alone. The table
 of chapter 14 gains the row "`'a: { body }` followed by more code | A join
 point that the end of `body` and each `break 'a` jump to".
 

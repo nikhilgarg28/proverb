@@ -1,0 +1,14 @@
+{
+  "question": "Does a loop accept a write inside an `if` arm on a path that returns, where the arm may also go on?",
+  "spec": [
+    "elab.loop.writes",
+    "elab.join"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn f(a: bool, b: bool) {\n    let mut m = 0u32;\n    loop {\n        small(m);\n        if a {\n            if b { m = 9; let _x = m; return; }\n        }\n    }\n}\n"
+  }
+}
