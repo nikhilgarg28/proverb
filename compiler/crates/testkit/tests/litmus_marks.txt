@@ -472,6 +472,7 @@ logic-facts/shared-proofs-join-condition.reject.prvb:4 P0312: reported
 logic-facts/shared-return-arm-proofs-variant-2.reject.prvb:9 P0312: reported
 logic-facts/surviving-guard-original-capture-variant-2.reject.prvb:4 P0312: reported
 logic-facts/terminal-branch-proofs-variant-2.reject.prvb:11 P0312: reported
+logic-facts/unwritten-field.reject.prvb:16 P0312: reported
 logic-fn/bodyless-logical-definitions.reject.prvb:4 P0115: reported
 logic-fn/create-is-not-a-term.reject.prvb:8 P0230: reported
 logic-fn/final-semicolon-no-result-variant-2.reject.prvb:4 P0200: reported

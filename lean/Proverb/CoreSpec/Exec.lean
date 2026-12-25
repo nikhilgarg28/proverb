@@ -574,7 +574,8 @@ def tyHere (S : State Tm LT) (A : LT) : M Tm LT LT := do
 
 /-- A join point's or loop's parameters, their current values read where
 it is declared; a listed place's current value is its listed variable,
-which each arrival binds to the place's content there (`core.check.join`). -/
+which each arrival binds to the place's content there (`core.check.join`),
+and that of a local with listed fields has them at their variables. -/
 def paramsHere (S : State Tm LT) (listed : List (Listed Tm))
     (ps : List (String × LT)) : M Tm LT (List (String × LT)) :=
   ps.mapM fun (x, A) => do
@@ -584,9 +585,16 @@ def paramsHere (S : State Tm LT) (listed : List (Listed Tm))
       match h.2 with
       | some y => filling && listed.any (·.place == y)
       | none => false
-    let mine := (hs.filter isListed).filterMap fun
-      | (i, some y) => (listed.find? (·.place == y)).bind fun xv => (O.var xv.var).map ((i, ·))
-      | _ => none
+    let mine ← (hs.filter isListed).filterMapM fun
+      | (i, some y) =>
+        match listed.find? fun xv => xv.place == y && xv.fields.isEmpty with
+        | some xv => pure ((O.var xv.var).map ((i, ·)))
+        | none => do
+          let at_ ← writesAll K D O S (listed.map fun xv => (xv.resolved, K.var xv.var))
+          match at_.lookup y with
+          | some { content := .whole t, .. } => pure (some (i, t))
+          | _ => pure none
+      | _ => pure none
     modify fun g => { g with fills := g.fills ++ mine }
     let vs ← nowsHere K S (hs.filter (! isListed ·))
     pure (x, O.fillTy (mine ++ vs) A)
@@ -922,16 +930,42 @@ def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (Stri
   | _, _, _ => throw (err "core.check.join" "the arguments do not match the logical parameters")
 
 /-- `ListedWhole`. -/
-def listedWhole (S : State Tm LT) : List (Listed Tm) → Inst Tm LT → Chk (Inst Tm LT)
+def listedWhole (S : State Tm LT) : List (Listed Tm) → Inst Tm LT → M Tm LT (Inst Tm LT)
   | [], σ => pure σ
-  | { place := x, var := v, value := d } :: rest, σ =>
-    match S.lookup x with
-    | some { content := .whole t, .. } => do
-      if let some u := d then
+  | xv :: rest, σ => do
+    match ← place K D O S xv.at with
+    | (_, _, .whole t) => do
+      if let some u := xv.value then
         need (O.same S.logic t u)
-          (err "core.check.join" s!"the content of {x} is not the value its variable is defined as")
-      listedWhole S rest (σ.bind v t)
-    | _ => throw (err "core.check.join" s!"the place {x} is not whole")
+          (err "core.check.join" s!"the content of {xv.shown} is not the value its variable is defined as")
+      listedWhole S rest (σ.bind xv.var t)
+    | _ => throw (err "core.check.join" s!"the place {xv.shown} is not whole")
+
+/-- `AgreeBut`, by the fields down to the deepest one listed. -/
+def agreeBut (L : List (String × LT)) :
+    Nat → List (List String) → CTy Tm LT → Content Tm LT → Content Tm LT → Bool
+  | depth, ps, T, c, d =>
+    ps.contains [] || c == d ||
+    match depth, c, d with
+    | 0, .whole t, .whole u => O.same L t u
+    | depth + 1, .whole t, .whole u =>
+      if ps.isEmpty then O.same L t u else
+      match D.fieldsOf T with
+      | some fs => fs.all fun e => agreeBut L depth (below e.1 ps) e.2
+          (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))
+      | none => false
+    | _, _, _ => false
+
+/-- `ListedAgree`. -/
+def listedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Chk Unit := do
+  for x in (listed.map (·.place)).eraseDups do
+    let (some l, some b) := (S.lookup x, base.lookup x)
+      | throw (err "core.check.join" s!"no local {x}")
+    need (l.ty == b.ty && l.access == b.access)
+      (err "core.check.join" "a listed local's type differs from that at the join point")
+    let ps := Listed.fieldsOf x listed
+    need (agreeBut K D O S.logic ((ps.map List.length).foldl max 0) ps l.ty b.content l.content)
+      (err "core.check.join" s!"{x} differs from its state at the join point in a field that is not listed")
 
 /-- `Mergeable`. -/
 def mergeable (S : State Tm LT) (x : String) : Bool :=
@@ -991,8 +1025,9 @@ that differs from the join point's must be one that may merge as
 unavailable, and is recorded for the join point `j`. -/
 def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LArg Tm LT)) :
     M Tm LT Unit := do
-  let σ ← listedWhole O S sig.listed {}
+  let σ ← listedWhole K D O S sig.listed {}
   jumpArgs K O S σ as sig.params
+  listedAgree K D O S sig.listed sig.base
   let d ← differing sig.listed S sig.base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
   let partly := (S.locals.filter fun e => d.contains e.1 && e.2.content.partlyMoved).map
@@ -1005,7 +1040,7 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
 /-- `Enters`. -/
 def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
-    Chk (State Tm LT) := do
+    M Tm LT (State Tm LT) := do
   let leafName := fun (x : String) (p : List String) => x ++ "." ++ ".".intercalate p
   let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (leafName e.1 p)) [])
   let shapeVars := shaped.flatMap fun e =>
@@ -1016,33 +1051,31 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
   let names := listed.map (·.var) ++ shapeVars.map Prod.fst ++ params.map Prod.fst
   need (decide names.Nodup) (err "core.check.join" "a variable or parameter of the join point is repeated")
   need (names.all fun v => decide (v ∉ base.names)) (err "core.check.join" "a variable of the join point is not fresh")
-  let typed ← listed.mapM fun xv =>
-    match base.lookup xv.place, xv.value with
-    | some l, none => pure (xv.var, K.snap l.ty)
-    | some l, some t => do
-      need (O.hasType base.logic t (K.snap l.ty))
-        (err "core.check.join" s!"the value defining {xv.var} is not of the type of {xv.place} at the join point")
-      pure (xv.var, K.defined (K.snap l.ty) t)
-    | none, _ => throw (err "core.check.join" s!"no local {xv.place}")
+  let typed ← listed.mapM fun xv => do
+    let (_, T, _) ← place K D O base xv.at
+    match xv.value with
+    | none => pure (xv.var, K.snap T)
+    | some t => do
+      need (O.hasType base.logic t (K.snap T))
+        (err "core.check.join" s!"the value defining {xv.var} is not of the type of {xv.shown} at the join point")
+      pure (xv.var, K.defined (K.snap T) t)
   need (unavailable.all fun x => (mergeable O base x || moved.contains x) && x ∉ listed.map (·.place))
     (err "core.check.join" "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path")
+  let at_ ← writesAll K D O base (listed.map fun xv => (xv.resolved, K.var xv.var))
   pure
-    { locals := base.locals.map (fun e =>
-        match listed.find? (·.place == e.1) with
-        | some xv => (e.1, { e.2 with content := .whole (K.var xv.var) })
-        | none =>
-          match shaped.lookup e.1 with
-          | some c => (e.1, { e.2 with content := c })
-          | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
+    { locals := at_.locals.map (fun e =>
+        match shaped.lookup e.1 with
+        | some c => (e.1, { e.2 with content := c })
+        | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
       holds := base.holds
       logic := base.logic ++ typed ++ shapeVars ++ params
-      known := base.known.filter fun e =>
+      known := at_.known.filter fun e =>
         match e.1.root with
-        | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
+        | .loc x => x ∉ shaped.map Prod.fst
         | .stat _ => true
-      payloads := base.payloads.filter fun e =>
+      payloads := at_.payloads.filter fun e =>
         match e.1.root with
-        | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
+        | .loc x => x ∉ shaped.map Prod.fst
         | .stat _ => true
       opened := base.opened
       openParams := base.openParams
@@ -1522,7 +1555,7 @@ def logicalResults (S : State Tm LT) :
 (`core.check.return`). -/
 def leaves (sig : FnSig Tm LT) (S : State Tm LT) (σ0 : Inst Tm LT) (gs : List (LArg Tm LT)) :
     M Tm LT Unit := do
-  let σ ← listedWhole O S (mutParams sig) {}
+  let σ ← listedWhole K D O S (mutParams sig) {}
   jumpArgs K O S { σ with terms := σ0.terms ++ σ.terms } gs sig.gives
 
 /-- Check the rest of a statement's chain, locating its errors
@@ -1737,23 +1770,23 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J (armState K S S1 T t h v (some xs) Us) s
   | .join j listed params body rest => do
     let outer ← takeJumps j
-    let params ← paramsHere K O S listed params
+    let params ← paramsHere K D O S listed params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
     let (U, moved, shaped) ← takeDiffs j
     putJumps j outer
-    let Sb ← enters K O S listed params U moved shaped
+    let Sb ← enters K D O S listed params U moved shaped
     inChild 0 <| checkStmt sig J Sb body
   | .jump j as => do
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")
-    arrives K O S j js as
+    arrives K D O S j js as
   | .loop l listed params inits exitListed exitParams body rest => do
-    let params ← paramsHere K O S listed params
-    let exitParams ← paramsHere K O S exitListed exitParams
+    let params ← paramsHere K D O S listed params
+    let exitParams ← paramsHere K D O S exitListed exitParams
     let head : JoinSig Tm LT := { listed, params, base := S }
     let exit : JoinSig Tm LT := { listed := exitListed, params := exitParams, base := S }
     let outerHead ← takeJumps l
     let outerExit ← takeJumps (l ++ ".exit")
-    arrives K O S l head inits
+    arrives K D O S l head inits
     let _ ← takeDiffs l
     let saved ← get
     let mut U : List String := []
@@ -1763,7 +1796,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         modify fun g => { g with diffs := saved.diffs }
         -- Entering, every local is as at the loop: none is moved-out on
         -- every arrival at the head that is not moved-out before it.
-        let Sb ← enters K O S listed params U []
+        let Sb ← enters K D O S listed params U []
         inChild 0 <| checkStmt sig ((l, head) :: (l ++ ".exit", exit) :: J) Sb body
         -- the head takes no shapes either: a partly moved local merges as
         -- unavailable there (`core.check.loop`)
@@ -1777,14 +1810,14 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let Ue := Ue0 ++ shapedE.map Prod.fst
     putJumps l outerHead
     putJumps (l ++ ".exit") outerExit
-    let Sa ← enters K O S exitListed exitParams Ue movedE
+    let Sa ← enters K D O S exitListed exitParams Ue movedE
     inChild 1 <| checkStmt sig J Sa rest
   | .continue l as => do
     let some js := J.lookup l | throw (err "core.check.loop" s!"no loop {l}")
-    arrives K O S l js as
+    arrives K D O S l js as
   | .break l as => do
     let some js := J.lookup (l ++ ".exit") | throw (err "core.check.loop" s!"no loop {l}")
-    arrives K O S (l ++ ".exit") js as
+    arrives K D O S (l ++ ".exit") js as
   | .ret o gs => do
     let .owned R := sig.ret | throw (err "core.check.return" "an accessor returns places")
     let (T, t, S1) ← operand K D O S o
@@ -1803,7 +1836,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need S1.holds.isEmpty (err "core.check.hold.exit" "a hold is in force at a return")
     need (closedGives K S1 sig.closed gs sig.gives)
       (err "core.any.witness" "the term returned for a Closed result is not closed")
-    leaves K O sig S1 { terms := [(sig.result, t)] } gs
+    leaves K D O sig S1 { terms := [(sig.result, t)] } gs
   | .retPlaces ps gs => do
     let .places cs := sig.ret | throw (err "core.check.return" "return places is only for an accessor")
     let (ts, rps, hs) ← yields K D O sig S ps cs
@@ -1822,7 +1855,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       (err "core.any.exit" "a trait value left open at a return is not whole when the returned holds are released")
     need (closedGives K S2 sig.closed gs sig.gives)
       (err "core.any.witness" "the term returned for a Closed result is not closed")
-    leaves K O sig S2
+    leaves K D O sig S2
       { terms := [(finalName sig.result,
           resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)),
           (sig.result, resultTerm K (.tuple (cs.map (·.2))) ts)] } gs
