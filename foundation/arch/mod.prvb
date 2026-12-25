@@ -4,7 +4,11 @@
 
 // 1 for `true` and 0 for `false`, for contracts that count with a flag.
 pub logic fn num(b: bool) -> Nat {
-    if b { 1 } else { 0 }
+    if b {
+        1
+    } else {
+        0
+    }
 }
 
 pub mod x86_64;

@@ -6,18 +6,25 @@
 // One empty struct for each register, so each has a type of its own.
 pub mod names {
     pub struct Rax {}
+
     pub struct Rcx {}
+
     pub struct Rdx {}
+
     pub struct Carry {}
 }
 
 // The structs that name a general register, and those that name a flag.
 pub trait General {}
+
 pub trait Status {}
 
 impl General for names::Rax {}
+
 impl General for names::Rcx {}
+
 impl General for names::Rdx {}
+
 impl Status for names::Carry {}
 
 #[derive(Copy)]
@@ -33,13 +40,17 @@ pub union Flag<R: Status> {
 }
 
 pub type Rax = Gpr<names::Rax>;
+
 pub type Rcx = Gpr<names::Rcx>;
+
 pub type Rdx = Gpr<names::Rdx>;
+
 pub type Carry = Flag<names::Carry>;
 
-pub trusted "Intel SDM, MOV" fn mov<D: General>(d: &mut Gpr<D>, s: u64)
-    gives(@(final!(d) === Gpr::Set(s)));
+pub trusted "Intel SDM, MOV"
+fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
 
-pub trusted "Intel SDM, ADC" fn adc<D: General>(d: &mut Gpr<D>, s: u64, c: &mut Carry)
+pub trusted "Intel SDM, ADC"
+fn adc<D: General>(d: &mut Gpr<D>, s: u64, c: &mut Carry)
     needs(@(matches!(d, Gpr::Set(_))), @(matches!(c, Flag::Set(_))))
     gives(@(matches!(final!(d), Gpr::Set(_))), @(matches!(final!(c), Flag::Set(_))));
