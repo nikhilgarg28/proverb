@@ -97,34 +97,33 @@ partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr :=
   modify fun s => { s with terms := s.terms.insert id e }
   return e
 
-/-- `e` with every `let` replaced by its body at its value. -/
-partial def inlineLetsM (e : Expr) : StateM (Std.HashMap Expr Expr) Expr := do
-  if let some r := (← get).get? e then return r
+structure Inlined where
+  /-- What each term so far became. -/
+  terms : Std.HashMap Expr Expr := {}
+  binders : Nat := 0
+
+/-- `e`, which has no loose variable, with every `let` replaced by its body
+at its value. Each binder is a free variable on the way, so a value has no
+loose variable either and its copies stay one shared term. Otherwise each
+copy under another number of binders is a term of its own, and in a chain of
+`let`s they multiply. -/
+partial def inlineLetsM (e : Expr) : StateM Inlined Expr := do
+  if e.isAtomic then return e
+  if let some r := (← get).terms.get? e then return r
+  let under (b : Expr) : StateM Inlined Expr := do
+    let x := Expr.fvar ⟨.num `x (← get).binders⟩
+    modify fun s => { s with binders := s.binders + 1 }
+    return (← inlineLetsM (b.instantiate1 x)).abstract #[x]
   let r ← match e with
     | .app f a => pure (.app (← inlineLetsM f) (← inlineLetsM a))
-    | .lam x t b i => pure (.lam x (← inlineLetsM t) (← inlineLetsM b) i)
-    | .forallE x t b i => pure (.forallE x (← inlineLetsM t) (← inlineLetsM b) i)
-    | .letE _ _ v b _ => pure ((← inlineLetsM b).instantiate1 (← inlineLetsM v))
+    | .lam x t b i => pure (.lam x (← inlineLetsM t) (← under b) i)
+    | .forallE x t b i => pure (.forallE x (← inlineLetsM t) (← under b) i)
+    | .letE _ _ v b _ => inlineLetsM (b.instantiate1 (← inlineLetsM v))
     | e => pure e
-  modify (·.insert e r)
+  modify fun s => { s with terms := (s.terms.insert e r).insert r r }
   return r
 
-/-- `e` with every `let` inlined. The ones it starts with, between the
-binders it starts with, are inlined from the outside in, with a free variable
-for each binder: a value then has no loose variable, so its copies stay one
-shared term. In a chain of sums each value names the one before several
-times, and copies would double with each. -/
-partial def inlineLets (e : Expr) : Expr := go 0 e
-where
-  go (depth : Nat) : Expr → Expr
-    | .lam x t b i => .lam x (every t) (under depth b) i
-    | .forallE x t b i => .forallE x (every t) (under depth b) i
-    | .letE _ _ v b _ => go depth (b.instantiate1 (every v))
-    | e => every e
-  under (depth : Nat) (b : Expr) : Expr :=
-    let x := Expr.fvar ⟨.num `x depth⟩
-    (go (depth + 1) (b.instantiate1 x)).abstract #[x]
-  every (e : Expr) : Expr := (inlineLetsM e).run' {}
+def inlineLets (e : Expr) : Expr := (inlineLetsM e).run' {}
 
 /-- One more than the height of anything `value` names: Lean's own order for
 unfolding, without which it unfolds the wrong side of a comparison first. -/
@@ -141,10 +140,12 @@ definition of std takes. -/
 def limit : USize := 2000000
 
 /-- `A.define`, limited, as a task. The heartbeats of a thread add up, so
-each check has its own thread. -/
-def limited (A : Admitted) (name : String) (opaqueBody : Bool) (type value : Expr) :
+each check has its own thread. `inline` checks the terms with their `let`s
+inlined. -/
+def limited (A : Admitted) (name : String) (opaqueBody inline : Bool) (type value : Expr) :
     Task (Except String Admitted) :=
   Task.spawn (prio := .dedicated) fun _ =>
+    let (type, value) := if inline then (inlineLets type, inlineLets value) else (type, value)
     A.define name type value opaqueBody (.regular (height A.env value)) limit
 
 /-- Adds a definition. Lean's kernel compares two numerals at once only where
@@ -154,10 +155,10 @@ its `let`s inlined, which is the same proof. -/
 def define (s : Store) (A : Admitted) (d : Definition) : Translate Admitted := do
   let type ← expression s A.names d.type
   let value ← expression s A.names d.value
-  let B ← match (limited A d.name d.opaqueBody type value).get with
+  let B ← match (limited A d.name d.opaqueBody false type value).get with
     | .error e =>
       if e != outOfTime then throw e
-      (limited A d.name d.opaqueBody (inlineLets type) (inlineLets value)).get
+      (limited A d.name d.opaqueBody true type value).get
     | .ok B => pure B
   unless d.opaqueBody do
     let e ← B.names.constant d.name []
@@ -178,7 +179,7 @@ def judge (s : Store) (A : Admitted) (js : Array Judgement) : Translate (List St
     let tasks ← here.mapM fun j => do
       let type ← expression s A.names j.type
       let term ← expression s A.names j.term
-      return (j.at, limited A "judgement" true (inlineLets type) (inlineLets term))
+      return (j.at, limited A "judgement" true true type term)
     for (at_, task) in tasks do
       if let .error e := task.get then
         if e != outOfTime then throw s!"a judgement of `{at_}`: {e}"
