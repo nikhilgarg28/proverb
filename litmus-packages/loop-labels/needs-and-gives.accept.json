@@ -1,0 +1,17 @@
+{
+  "question": "Does a loop with a `needs` on its label and a `gives` prove the one at its top and the other where it ends?",
+  "spec": [
+    "ops.label.needs",
+    "ops.loop.gives"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32) -> (r: u32) gives(@(r <= n)) {\n    let mut i = 0u32;\n    'next: needs(@(i <= n))\n    while i < n gives(@(i <= n)) { i = i + 1; }\n    i\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

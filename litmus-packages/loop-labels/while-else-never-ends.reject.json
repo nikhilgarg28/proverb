@@ -1,0 +1,17 @@
+{
+  "question": "Does a `while` not finish when its `else` cannot and no `break` is of it?",
+  "spec": [
+    "ops.reachable"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) -> u32 {\n    while c { } else { return 3; }\n    4\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this statement is never reached"
+  }
+}
