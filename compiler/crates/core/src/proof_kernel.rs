@@ -2251,6 +2251,13 @@ impl NotAdmitted<'_> {
     }
 }
 
+/// Every declaration of an environment ([`CheckedLogicEnv::declarations`]).
+pub struct Declarations<'a> {
+    pub inductives: &'a [Inductive],
+    pub definitions: &'a [Arc<Definition>],
+    pub reserved: &'a [String],
+}
+
 /// A certificate tied to the exact admitted environment and owned immutable
 /// term/type. Returning a successful boolean does not certify later mutations
 /// of the caller's original request.
@@ -2678,6 +2685,16 @@ impl CheckedLogicEnv {
         self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
+    }
+    /// What is admitted here, for the comparison with Lean's kernel: the
+    /// inductive declarations and the definitions, each in order and with its
+    /// proof, and the reserved names.
+    pub fn declarations(&self) -> Declarations<'_> {
+        Declarations {
+            inductives: &self.inductives,
+            definitions: &self.definitions,
+            reserved: &self.reserved,
+        }
     }
     /// Whether `ty`, a closed type, is a proposition: a proof of it is
     /// never unfolded.
