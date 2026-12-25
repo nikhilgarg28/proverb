@@ -1,7 +1,8 @@
 # Accept a recursive call where a `match` refines the measured value
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the build PR of 2026-12-25
 - **Rules:** `logic.fn.total`
 
 ## Goal
@@ -47,3 +48,17 @@ and a lemma of each are accepted. A call at the whole `xs` stays refused.
 Found while correcting the statement a recursive call has in such a lemma.
 A `match` on a value the measure does not mention works, and so does
 structural recursion, without a measure.
+
+### 2026-12-25, done
+
+Each arm of such a `match` now takes the bound, "the measure here is at most the
+measure at the fn's own parameters", and the fn's proofs that mention the value,
+all stated at the arm's constructor. A call in the arm is shown to be below the
+measure there. A `match` inside another one's arm carries both on, also when it is
+on a part of the first value.
+
+The equation of `unfold!` was missing for any measured fn that matches on a
+`List`, whatever its measure. It is proved now.
+
+Not covered: a `match` whose arms have nested patterns, and a `let` of a proof
+before the `match`, which keeps the statement it was given.
