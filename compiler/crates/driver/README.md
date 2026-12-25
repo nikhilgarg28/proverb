@@ -85,8 +85,15 @@ A daemon belongs to one compiler and one set of `PROVERB_*` variables. A
 command from another compiler, or with other settings, replaces it. It leaves
 after three hours without a command. `PROVERB_DAEMON_IDLE` sets another number
 of seconds. With 0 it leaves after each command, as tests and measurements
-want it, and the command ends when its results are on disk. The socket of a
-daemon, and a log with its last words, are in `/tmp/proverb-<user id>`.
+want it, and the command ends when its results are on disk.
+
+On Linux it also leaves after a command that left it with more than half of
+the machine's memory, or of what its container may use.
+`PROVERB_DAEMON_MEMORY` sets another limit in MB. The next command starts a
+new daemon, which holds only what the program has then.
+
+The socket of a daemon, and a log with its last words, are in
+`/tmp/proverb-<user id>`.
 
 ## Artifacts and profiles
 

@@ -109,6 +109,23 @@ fn one_daemon_serves_a_workspace_until_it_is_stopped() {
 }
 
 #[test]
+fn a_daemon_that_holds_too_much_leaves_after_its_command() {
+    let w = Workspace::new("fn main() {}");
+    let limited = |mb: &str| {
+        let mut command = w.command(&["check"]);
+        success(&command.env("PROVERB_DAEMON_MEMORY", mb).output().unwrap());
+    };
+    limited("100000");
+    let first = w.daemon().expect("one within its limit stays");
+    limited("100000");
+    assert_eq!(w.daemon(), Some(first));
+    for _ in 0..2 {
+        limited("1");
+        eventually(|| w.status().starts_with("no daemon runs for ").then_some(()));
+    }
+}
+
+#[test]
 fn a_command_that_compiles_nothing_starts_the_daemon_for_the_next() {
     let w = Workspace::new("fn main() {}\n");
     success(&w.run(&["fmt", "--check"]));

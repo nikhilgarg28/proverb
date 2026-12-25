@@ -45,6 +45,17 @@ pub(super) fn idle_limit() -> Duration {
     Duration::from_secs(seconds)
 }
 
+/// How much memory a daemon may hold after a command, in bytes: the MB that
+/// `PROVERB_DAEMON_MEMORY` says, or half of what there is.
+fn memory_limit() -> usize {
+    let given = std::env::var("PROVERB_DAEMON_MEMORY").ok();
+    let given = given.and_then(|mb| mb.parse::<usize>().ok());
+    given.map_or_else(
+        || machine_memory().map_or(usize::MAX, |all| all / 2),
+        |mb| mb.saturating_mul(1 << 20),
+    )
+}
+
 /// Start a daemon that is no child of the command: the command may go on as
 /// the user's program, which would have it to wait for.
 pub fn detach(socket: &str) -> ExitCode {
@@ -84,6 +95,7 @@ struct Daemon {
     place: super::Place,
     identity: Identity,
     idle: Duration,
+    memory: usize,
     /// Its own streams, between commands.
     own: [OwnedFd; 3],
     since: Instant,
@@ -113,6 +125,7 @@ impl Daemon {
             place: super::Place { socket },
             identity: Identity::of(&environment)?,
             idle: idle_limit(),
+            memory: memory_limit(),
             own: [null.into(), above(io::stdout())?, above(io::stderr())?],
             since: Instant::now(),
             served: AtomicUsize::new(0),
@@ -217,6 +230,11 @@ impl Daemon {
                         Some(outcome) => {
                             let _ = Reply::Ended(outcome).send(&command);
                             crate::kv::save();
+                            // The next command starts one that holds only
+                            // what the program has now.
+                            if memory().is_some_and(|held| held > self.memory) {
+                                return Ok(None);
+                            }
                             continue;
                         }
                         // As a process ends that panics. Its message went
@@ -389,7 +407,23 @@ fn memory() -> Option<usize> {
     Some(resident * rustix::param::page_size())
 }
 
+/// What the machine has, or the container if it may use less.
+#[cfg(target_os = "linux")]
+fn machine_memory() -> Option<usize> {
+    let machine = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let total = machine.strip_prefix("MemTotal:")?;
+    let total: usize = total.split_whitespace().next()?.parse().ok()?;
+    let container = std::fs::read_to_string("/sys/fs/cgroup/memory.max").ok();
+    let container = container.and_then(|limit| limit.trim().parse().ok());
+    Some((total << 10).min(container.unwrap_or(usize::MAX)))
+}
+
 #[cfg(not(target_os = "linux"))]
 fn memory() -> Option<usize> {
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn machine_memory() -> Option<usize> {
     None
 }
