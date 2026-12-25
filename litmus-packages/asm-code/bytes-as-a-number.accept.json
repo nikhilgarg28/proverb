@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::mov;\nfn word(xs: &[u8]) -> u64\n    needs(@(8 <= xs.len()))\n{\n    asm x86_64 [rdi = xs.ptr()] {\n        mov(&mut rax, rdi.mem(&xs[0..8]));\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov;\nfn word(xs: &[u8]) -> u64\n    needs(@(8 <= xs.len()))\n{\n    asm x86_64 [rdi = xs.ptr()] {\n        mov(&mut rax, rdi.mem(&xs[0..8]));\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

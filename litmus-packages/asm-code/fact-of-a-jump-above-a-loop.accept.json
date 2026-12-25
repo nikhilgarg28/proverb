@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{cmp, dec, je, jne};\nfn f(x: u64) {\n    asm x86_64 [rax = x, rcx = x] {\n        cmp(rax, 0);\n        je('end);\n    'next: needs(@(matches!(rcx, Set(_))))\n        prove!(0 < x);\n        dec(&mut rcx);\n        jne('next);\n    'end:\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{cmp, dec, je, jne};\nfn f(x: u64) {\n    asm x86_64 [rax = x, rcx = x] {\n        cmp(rax, 0);\n        je('end);\n    'next: needs(@(matches!(rcx, Set(_))))\n        prove!(0 < x);\n        dec(&mut rcx);\n        jne('next);\n    'end:\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

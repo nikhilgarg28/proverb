@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{add, je, jmp, jne, mov, sub};\nfn count(x: u64, y: u64) -> u64 {\n    asm x86_64 [rcx = x] {\n        mov(&mut rax, 0);\n    'outer: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))))\n        mov(&mut rsi, y);\n    'inner: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))), @(matches!(rsi, Set(_))))\n        add(&mut rax, 1);\n        sub(&mut rcx, 1);\n        je('all);\n        sub(&mut rsi, 1);\n        jne('inner);\n        jmp('outer);\n    'all:\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{add, je, jmp, jne, mov, sub};\nfn count(x: u64, y: u64) -> u64 {\n    asm x86_64 [rcx = x] {\n        mov(&mut rax, 0);\n    'outer: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))))\n        mov(&mut rsi, y);\n    'inner: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))), @(matches!(rsi, Set(_))))\n        add(&mut rax, 1);\n        sub(&mut rcx, 1);\n        je('all);\n        sub(&mut rsi, 1);\n        jne('inner);\n        jmp('outer);\n    'all:\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

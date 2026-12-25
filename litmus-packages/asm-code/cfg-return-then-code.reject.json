@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Gpr, mov};\nasm x86_64 fn f(d: &mut Gpr) {\n    if cfg!(target_arch = \"x86_64\") {\n        mov(&mut d, 0);\n        return;\n    }\n    mov(&mut d, 1);\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Gpr, mov};\nasm x86_64 fn f(d: &mut Gpr) {\n    if cfg!(target_arch = \"x86_64\") {\n        mov(&mut d, 0);\n        return;\n    }\n    mov(&mut d, 1);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

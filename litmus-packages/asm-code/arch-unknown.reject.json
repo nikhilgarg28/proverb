@@ -1,5 +1,5 @@
 {
-  "question": "May asm code name an architecture that `std::arch` lacks?",
+  "question": "May asm code name an architecture that `foundation::arch` lacks?",
   "spec": [
     "asm.arch"
   ],

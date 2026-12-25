@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Flags, Gpr, add};\nasm x86_64 fn f(d: &mut Gpr)\n    needs(g: &mut Flags, @(matches!(d, Set(_))))\n{\n    return;\n    add(&mut d, 1);\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Flags, Gpr, add};\nasm x86_64 fn f(d: &mut Gpr)\n    needs(g: &mut Flags, @(matches!(d, Set(_))))\n{\n    return;\n    add(&mut d, 1);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

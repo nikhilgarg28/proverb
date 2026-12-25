@@ -8,9 +8,9 @@
 
 ```
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::mul;
+use foundation::arch::x86_64::mul;
 #[cfg(target_arch = "aarch64")]
-use std::arch::aarch64::{mul, umulh};
+use foundation::arch::aarch64::{mul, umulh};
 
 fn wide(x: u64, y: u64) -> (lo: u64, hi: u64)
     gives(@(lo + hi * 2^64 === x * y))
@@ -47,9 +47,9 @@ on that.
 operator. The listings below leave out their `use`.)
 
 Accepting this RFC authorizes [chapter 121](../../spec/121-proposed-asm-code.md): the syntactic
-forms, the module `std::arch` with trusted instructions for x86-64 and aarch64, and the revisions
-of existing rules listed at that chapter's end. One of these concerns all code: an `if cfg!(..)`
-leaves out the branch that is not selected. It also narrows one recorded decision, "no
+forms, the module `foundation::arch` with trusted instructions for x86-64 and aarch64, and the
+revisions of existing rules listed at that chapter's end. One of these concerns all code: an `if
+cfg!(..)` leaves out the branch that is not selected. It also narrows one recorded decision, "no
 pointer-integer casts": asm code may read a pointer's address as a number, and a number becomes a
 pointer again only where the program names that pointer and proves that the number is its address.
 
@@ -106,8 +106,8 @@ In an `asm` block `rax` is a place, like a local variable. It is borrowed and na
 `&mut rax` lends it to an instruction, and `let acc = &mut rax;` gives it a name. There is one
 `rax`, so ordinary borrowing already says that two values cannot be in it at once.
 
-Its type is `Rax`, which `std::arch` declares as it would any type, with a union for each class of
-registers and a name for each register:
+Its type is `Rax`, which `foundation::arch` declares as it would any type, with a union for each
+class of registers and a name for each register:
 
 ```
 #[derive(Copy)] pub union Gpr<R: General> { Unset, Set(u64) }
@@ -261,8 +261,8 @@ as if each variable and each borrow had a second, logical variable for it, and a
 along. So it is no function of the value: two equal values have addresses of their own. Proofs and
 contracts may name it anywhere. Only asm code may compute it at run time.
 
-A function with vector code asks its caller for an aligned buffer with an ordinary logic fn of
-`std`, over the pointer:
+A function with vector code asks its caller for an aligned buffer with an ordinary logic fn,
+`std::mem::aligned`, over the pointer. `foundation` declares it and `std` re-exports it:
 
 ```
 logic fn aligned<T>(p: Ptr<T>, n: Nat) -> Prop { p.addr() % n === 0 }
@@ -355,7 +355,9 @@ other than the value, such as a variable that the block stored, reaches the code
 
 Asm code says which architecture it is for: `asm x86_64 { .. }`, and `asm x86_64 fn` for a function.
 So a reader sees it where the code is. The registers of that architecture are there by name. Its
-instructions and register types are items of `std::arch::x86_64`, and are imported as any others.
+instructions and register types are items of `foundation::arch::x86_64`, and are imported as any
+others. They are in `foundation`, the crate below `std`, so that `std` can be written with asm code
+too.
 
 The name selects nothing. Which code goes into which build is what `cfg` is for, and asm code for
 another architecture than the build's is an error unless `cfg` leaves it out. `#[cfg(target_arch =
@@ -384,7 +386,7 @@ still name a constant or a type that differs, as before.
 A feature that only some CPUs have is a test at run time:
 
 ```
-use std::arch::x86_64::has_avx2;                // under the same `cfg` where a file is for several
+use foundation::arch::x86_64::has_avx2;         // under the same `cfg` where a file is for several
 
 fn sum(xs: &[u32]) -> (r: u32) gives(@(r === total(xs))) {
     if has_avx2() { asm x86_64 { .. } } else { asm x86_64 { .. } }
@@ -413,10 +415,11 @@ get it from the program, which is an error to forget.
 
 ### The instructions that the examples use
 
-These are the declarations in `std::arch::x86_64` that the examples rely on, without the text for
-the assembler. `W` stands for 18446744073709551616. *Flags* stands for an entry `&mut Flag<..>` in
-`needs` for each flag that the instruction writes and, in `gives`, that each one it leaves defined
-is `Set`. That `d` is `Set` afterwards is left out too, where `===` with a `Set` does not say it.
+These are the declarations in `foundation::arch::x86_64` that the examples rely on, without the text
+for the assembler. `W` stands for 18446744073709551616. *Flags* stands for an entry `&mut Flag<..>`
+in `needs` for each flag that the instruction writes and, in `gives`, that each one it leaves
+defined is `Set`. That `d` is `Set` afterwards is left out too, where `===` with a `Set` does not
+say it.
 
 | Instruction | `needs` | `gives` |
 |---|---|---|
@@ -458,14 +461,14 @@ line that restates what a flag said.
 
 ### Trust
 
-The contract of each instruction in `std::arch` is assumed. So are the CPU's features, what is said
-of addresses, and that the backend places the code as `asm.exact` says and passes a pointer where a
-signature has `.ptr()` of a parameter. Accepting the RFC adds these rows to [the trust
+The contract of each instruction in `foundation::arch` is assumed. So are the CPU's features, what
+is said of addresses, and that the backend places the code as `asm.exact` says and passes a pointer
+where a signature has `.ptr()` of a parameter. Accepting the RFC adds these rows to [the trust
 model](../TRUST.md):
 
 | ID | What it asserts | What would detect a violation |
 |---|---|---|
-| `trusted.instructions` | Each instruction of `std::arch` does what its contract says on every CPU with the features it needs, changes nothing that its signature does not name and that another declared instruction reads, never faults under its `needs`, and its text assembles to that instruction | Contracts generated from vendors' formal models where these exist (Arm publishes one); each contract run against the CPU on random and edge inputs |
+| `trusted.instructions` | Each instruction of `foundation::arch` does what its contract says on every CPU with the features it needs, changes nothing that its signature does not name and that another declared instruction reads, never faults under its `needs`, and its text assembles to that instruction | Contracts generated from vendors' formal models where these exist (Arm publishes one); each contract run against the CPU on random and edge inputs |
 | `trusted.addresses` | Every place, also one without bytes, has an address that is not 0, stays the same for as long as the variable or the loan lasts, and ends at least 4096 bytes before the end of the address space. One with bytes is aligned for its type and starts at address 4096 or later | Run-time checks in a test build; the target's memory map |
 | `trusted.cpu-features` | `has_f()` answers for every CPU that the program may run on, and a target's features are there | Comparison with the operating system's own report |
 
@@ -683,11 +686,11 @@ places, have none.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | The registers' types are ordinary unions and structs of `std::arch`. Outside logical code they stand only in signatures of `asm fn`s, and a value of one is never stored. An `asm fn` is an item with visibility and generics, not a value, and not a trait member. A block has an ordinary type. |
+| Types and interfaces | The registers' types are ordinary unions and structs of `foundation::arch`. Outside logical code they stand only in signatures of `asm fn`s, and a value of one is never stored. An `asm fn` is an item with visibility and generics, not a value, and not a trait member. A block has an ordinary type. |
 | Contracts, logic and proofs | Asm code is proved by ordinary means. `needs` finds a register by which one it is. `p.ptr()` is a pointer that goes with the name of a place and may stand in any proof or contract, but not of a parameter of a logic function, which is a value. `operand!(p)` says how an operand is written, and stands only in asm code and in signatures of `asm fn`s. |
 | Ownership and permissions | Registers borrow as local variables do. Memory is reached only through a borrow or a permission. Values that are not plain cannot enter a register. Where a signature has `.ptr()` of a parameter, a variable or a part of one is lent to it by a pointer and never as a copy. |
 | Erasure and runtime behavior | Logical code, rights, and the choice between `Set` and `Unset` erase. The rest is emitted as written. |
-| Modules, compilation and caching | A body is checked once, at its declaration, and so is the code after each label. As with a generic function, the copies of an `asm fn` and the code that has it `inline` are compiled again when its body changes, and nothing is checked again. Checking depends on the target's architecture and features. `std` is prebuilt for one target today and needs a prebuilt copy for each target first. |
+| Modules, compilation and caching | A body is checked once, at its declaration, and so is the code after each label. As with a generic function, the copies of an `asm fn` and the code that has it `inline` are compiled again when its body changes, and nothing is checked again. Checking depends on the target's architecture and features. `foundation` and `std` are prebuilt for one target today and need a prebuilt copy for each target first. |
 | Configuration | `if cfg!(..)` leaves out the branch that is not selected, in all code (RFC 0006 has both checked), and `cfg!` is an error in a signature (RFC 0050 refuses only `cfg` there). When it is built, the case `litmus-packages/code-organization/cfg-helpers.reject.json` is accepted, and moves. |
 | Constants | None. A constant's initializer calls no function (`const.expr`). An RFC that allows calls there has to refuse those that reach asm code. |
 | C interoperability | None. A C call stands between two blocks. A block may stand in an exported function. |
@@ -784,10 +787,13 @@ places, have none.
   help when a program is changed. It can be added without changing these rules.
 - **Reads that drop bits without a word**, as the CPU does. `cmp32(rdi, 16)` would then compare
   the low half of a length, which is a well-known kind of bug in C.
+- **The instructions in `std`, or a second path to them through `std`.** `std` depends on
+  `foundation`, and code there could then not use them. Two paths to one item would be two ways to
+  write it.
 - **`addr!(p)`, a form for the address of a place as a number.** Earlier versions had it. It is
   `p.ptr().addr()`, so it was a second way to write one thing.
 - **`aligned!(xs, 32)`, a form that `_` sees through.** It saves the line that opens `aligned`, and
-  is one more thing built in. The owner prefers an ordinary function of `std`.
+  is one more thing built in. The owner prefers an ordinary function of the library.
 - **`aligned(xs, 32)` as a logic fn.** Its parameter would be the value of `xs`, which has no
   address. So `aligned` takes the pointer.
 - **Stores with `=`, `y = rax.get();`**, as earlier versions had. The compiler would choose an
@@ -820,30 +826,30 @@ None is open. The owner's answers, and the defaults that hold unless the owner o
 
 Implementation, each step a PR of its own after acceptance:
 
-1. The Lean model: register places, operands, expansion, and labels. 2. One prebuilt `std` for each
-target, and `std::arch` with its register types. 3. Parser, resolution and types, with their
-reference models. 4. Core and elaboration, and the proof search work named above. The search work
-helps ordinary code too and can come first. 5. The LLVM backend. A block whose registers are all
-named is one opaque inline assembly statement, with the lists taken from the checked code, so no
-assembler of our own is needed. Plain operands do for most blocks. A block that names the frame
-pointer, as 15% of the scanned x86-64 functions do, or nearly every register, has to bring its own
-frame: LLVM addresses its operands through the frame pointer even after the block has changed it,
-without a warning, and the program crashes. We saw that with clang 18. A version that saves the
-frame pointer, copies its inputs to a small frame of its own and addresses it from the stack pointer
-passed 28 combinations of frames and registers at three settings. That frame lies below the 128
-bytes that the platform lets a function use without moving the stack pointer. Labels and tables need
-a new name in each copy, the lists have to be compared with what LLVM accepted, and the assembled
-bytes with the source: LLVM cut an address constant that was too large without a word, and swaps the
-operands of instructions such as `vaddps` for a shorter encoding, which changes which NaN comes out.
-Writing `{vex3}` before them stops that. All three backends give an empty slice the address 0 today,
-and the slots of locals too small an alignment, which `trusted.addresses` rules out. Then the C
-backend in the same way. The development backend has no assembler and may use LLVM for functions
-with asm code. A function whose asm code has a call is built without the red zone, and so is every
-function that it is inlined into: LLVM's inliner forgets the attribute. With a red zone clang kept a
-local below the stack pointer, and the call overwrote it. The function also has to keep the stack
-pointer aligned at the call, which clang did not do in one without calls of its own. 6. Instructions
-in order of use. On x86-64 the first 300 mnemonics cover 71% of the scanned functions, on aarch64
-the first 200 cover 83%.
+1. The Lean model: register places, operands, expansion, and labels. 2. One prebuilt `foundation`
+and `std` for each target, and `foundation::arch` with its register types. 3. Parser, resolution and
+types, with their reference models. 4. Core and elaboration, and the proof search work named above.
+The search work helps ordinary code too and can come first. 5. The LLVM backend. A block whose
+registers are all named is one opaque inline assembly statement, with the lists taken from the
+checked code, so no assembler of our own is needed. Plain operands do for most blocks. A block that
+names the frame pointer, as 15% of the scanned x86-64 functions do, or nearly every register, has to
+bring its own frame: LLVM addresses its operands through the frame pointer even after the block has
+changed it, without a warning, and the program crashes. We saw that with clang 18. A version that
+saves the frame pointer, copies its inputs to a small frame of its own and addresses it from the
+stack pointer passed 28 combinations of frames and registers at three settings. That frame lies
+below the 128 bytes that the platform lets a function use without moving the stack pointer. Labels
+and tables need a new name in each copy, the lists have to be compared with what LLVM accepted, and
+the assembled bytes with the source: LLVM cut an address constant that was too large without a word,
+and swaps the operands of instructions such as `vaddps` for a shorter encoding, which changes which
+NaN comes out. Writing `{vex3}` before them stops that. All three backends give an empty slice the
+address 0 today, and the slots of locals too small an alignment, which `trusted.addresses` rules
+out. Then the C backend in the same way. The development backend has no assembler and may use LLVM
+for functions with asm code. A function whose asm code has a call is built without the red zone, and
+so is every function that it is inlined into: LLVM's inliner forgets the attribute. With a red zone
+clang kept a local below the stack pointer, and the call overwrote it. The function also has to keep
+the stack pointer aligned at the call, which clang did not do in one without calls of its own. 6.
+Instructions in order of use. On x86-64 the first 300 mnemonics cover 71% of the scanned functions,
+on aarch64 the first 200 cover 83%.
 
 Verification: the cases above once they parse, the Lean and Rust checkers compared on random asm
 code, every instruction's contract run against hardware, the shipped routines above compiled and

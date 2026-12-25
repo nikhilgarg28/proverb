@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Gpr, Mem, mov_mem};\nasm x86_64 fn put(d: &mut Mem<u64>, v: &Gpr)\n    gives(@(final!(d) === Set(v.get())))\n{\n    mov_mem(&mut d, v);\n}\nasm x86_64 fn hand_on(d: &mut Mem<u64>, v: &Gpr)\n    gives(@(final!(d) === Set(v.get())))\n{\n    put(&mut d, &v);\n}\nfn f(x: u64) -> u64 {\n    asm x86_64 [rcx = x] {\n        let mut s: u64;\n        inline hand_on(&mut s, &rcx);\n        s\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Gpr, Mem, mov_mem};\nasm x86_64 fn put(d: &mut Mem<u64>, v: &Gpr)\n    gives(@(final!(d) === Set(v.get())))\n{\n    mov_mem(&mut d, v);\n}\nasm x86_64 fn hand_on(d: &mut Mem<u64>, v: &Gpr)\n    gives(@(final!(d) === Set(v.get())))\n{\n    put(&mut d, &v);\n}\nfn f(x: u64) -> u64 {\n    asm x86_64 [rcx = x] {\n        let mut s: u64;\n        inline hand_on(&mut s, &rcx);\n        s\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

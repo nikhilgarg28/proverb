@@ -11,11 +11,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Rax, Rdx};\n#[instruction(\"rdtsc\")]\ntrusted \"Intel SDM, RDTSC\" asm x86_64 fn rdtsc()\n    needs(a: &mut Rax, d: &mut Rdx)\n    gives(@(matches!(final!(a), Set(_))), @(matches!(final!(d), Set(_))));\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Rax, Rdx};\n#[instruction(\"rdtsc\")]\ntrusted \"Intel SDM, RDTSC\" asm x86_64 fn rdtsc()\n    needs(a: &mut Rax, d: &mut Rdx)\n    gives(@(matches!(final!(a), Set(_))), @(matches!(final!(d), Set(_))));\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "only `std::arch` declares instructions"
+    "contains": "only `foundation::arch` declares instructions"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

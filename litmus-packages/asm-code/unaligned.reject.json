@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{movq, pxor, zero_xmm};\nfn f(xs: &[u8]) -> u64\n    needs(@(xs.len() === 16))\n{\n    asm x86_64 [rdi = xs.ptr()] {\n        zero_xmm(&mut xmm0);\n        pxor(&mut xmm0, rdi.mem(&xs[0..16]));\n        movq(&mut rax, xmm0);\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{movq, pxor, zero_xmm};\nfn f(xs: &[u8]) -> u64\n    needs(@(xs.len() === 16))\n{\n    asm x86_64 [rdi = xs.ptr()] {\n        zero_xmm(&mut xmm0);\n        pxor(&mut xmm0, rdi.mem(&xs[0..16]));\n        movq(&mut rax, xmm0);\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

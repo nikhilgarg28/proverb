@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{adc, add, zero};\nfn add128(a: u64, b: u64, c: u64, d: u64) -> (lo: u64, hi: u64)\n    needs(@(a + c >= 18446744073709551616), @(b + d + 1 < 18446744073709551616))\n    gives(@(hi === b + d + 1))\n{\n    asm x86_64 [rax = a, rdx = b] {\n        add(&mut rax, c);\n        zero(&mut rcx);\n        adc(&mut rdx, d);\n        (rax.get(), rdx.get())\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{adc, add, zero};\nfn add128(a: u64, b: u64, c: u64, d: u64) -> (lo: u64, hi: u64)\n    needs(@(a + c >= 18446744073709551616), @(b + d + 1 < 18446744073709551616))\n    gives(@(hi === b + d + 1))\n{\n    asm x86_64 [rax = a, rdx = b] {\n        add(&mut rax, c);\n        zero(&mut rcx);\n        adc(&mut rdx, d);\n        (rax.get(), rdx.get())\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

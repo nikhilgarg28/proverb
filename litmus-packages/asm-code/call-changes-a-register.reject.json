@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Gpr, dec, jne, mov};\nasm x86_64 fn clear(d: &mut Gpr)\n    gives(@(final!(d) === Set(0)))\n{\n    mov(&mut d, 0);\n}\nfn f(n: u64) {\n    asm x86_64 [rax = 1, rcx = n] {\n    'next: needs(@(matches!(rcx, Set(_))))\n        prove!(rax === Set(1));\n        clear(&mut rax);\n        dec(&mut rcx);\n        jne('next);\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Gpr, dec, jne, mov};\nasm x86_64 fn clear(d: &mut Gpr)\n    gives(@(final!(d) === Set(0)))\n{\n    mov(&mut d, 0);\n}\nfn f(n: u64) {\n    asm x86_64 [rax = 1, rcx = n] {\n    'next: needs(@(matches!(rcx, Set(_))))\n        prove!(rax === Set(1));\n        clear(&mut rax);\n        dec(&mut rcx);\n        jne('next);\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

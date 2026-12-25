@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Flags, Gpr, add, jne, sub};\nasm x86_64 fn step(a: &mut Gpr, t: &mut Gpr)\n    needs(f: &mut Flags, @(matches!(a, Set(_))), @(matches!(t, Set(_))))\n    gives(@(matches!(final!(a), Set(_))))\n{\n    add(&mut a, t);\n}\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x, rdx = x, rcx = x] {\n    'next: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))))\n        step(&mut rax, &mut rdx);\n        sub(&mut rcx, 1);\n        jne('next);\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Flags, Gpr, add, jne, sub};\nasm x86_64 fn step(a: &mut Gpr, t: &mut Gpr)\n    needs(f: &mut Flags, @(matches!(a, Set(_))), @(matches!(t, Set(_))))\n    gives(@(matches!(final!(a), Set(_))))\n{\n    add(&mut a, t);\n}\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x, rdx = x, rcx = x] {\n    'next: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))))\n        step(&mut rax, &mut rdx);\n        sub(&mut rcx, 1);\n        jne('next);\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

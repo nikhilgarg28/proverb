@@ -34,7 +34,7 @@ How does a program say exactly which instructions run, and still prove what it d
   With operators, `mem(rdi + rcx * 8 + 16, &xs[i])`, `+` would have a second meaning, since the
   CPU's sum wraps round;
 - a contract of any function may speak of an address (choice A7). It asks for an aligned buffer with
-  a logic fn of `std`, `aligned(xs.ptr(), 32)`;
+  an ordinary logic fn, `aligned(xs.ptr(), 32)`;
 - in asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place;
 - a block's inputs stand in brackets before it, `asm x86_64 [rax = x, rdi = xs.ptr()] { .. }`, and
   are ordinary expressions. Between the braces only instructions run that the program writes. So a
@@ -46,18 +46,22 @@ How does a program say exactly which instructions run, and still prove what it d
   modes (choice A8);
 - ordinary code has labels on loops and on plain blocks, for `break` and `continue` without
   arguments (choice A9). A guaranteed tail call is for a later RFC, with
-  [call-qualifiers](call-qualifiers.md).
+  [call-qualifiers](call-qualifiers.md);
+- only `foundation::arch` declares instructions for now, and all that asm code is made of is in
+  `foundation`, so that `std` can use it (choice A5). An instruction's text could hide a jump or a
+  change of the stack. The cost is waiting for `foundation`: with the 300 most used instructions,
+  29% of the scanned x86-64 functions still lack one. Any package could declare them once the
+  compiler checks that the text is one harmless instruction.
 
-No choice is open. Four defaults follow from what the owner has said, or are easy to change later,
+No choice is open. Three defaults follow from what the owner has said, or are easy to change later,
 and hold unless the owner objects.
 
 ## Defaults
 
 | # | Default | Why | Later |
 |---|---|---|---|
-| A5 | Only `std::arch` declares instructions | An instruction's text could hide a jump or a change of the stack. The cost is waiting for `std`: with the 300 most used, 29% of the scanned x86-64 functions still lack one | Any package could, once the compiler checks that the text is one harmless instruction |
 | A6 | A load stays inside what it was lent, even where reading past the end cannot crash | A pointer gives no right to memory. By their names, 148 of 247 x86-64 string functions of glibc may read past the end, and those need another form | The first thing to add, as a load of its own form |
-| A8 | Atomics are left out too, for an RFC with threads | Proverb's memory model has one thread. An atomic instruction needs a model of several, a type for shared places and a way to state what the shared value means | Then they are more instructions in `std::arch` |
+| A8 | Atomics are left out too, for an RFC with threads | Proverb's memory model has one thread. An atomic instruction needs a model of several, a type for shared places and a way to state what the shared value means | Then they are more instructions in `foundation::arch` |
 | A13 | A label asks for `Set` where a path to it writes a register, `needs(@(matches!(rax, Set(_))))` | It is the rule for every other fact, and one for registers alone would be an exception | Can be added for all facts at once, or for `Set` alone |
 
 A10 of earlier versions, about proofs of products, is gone: a register copied with `mov` is now
@@ -224,3 +228,9 @@ only, and code after an `if cfg!` that returns. They are fixed, with four more e
 
 The seventeenth review, by a third reviewer, read the rules for labels and these last fixes and
 found nothing serious.
+
+Asked whether only `std` declares instructions at first (A5), the owner said: "Yes except let's move
+all intrinsics to foundation not std? So all asm stuff is in foundation which means std can also use
+it". So the module is `foundation::arch`, with no second path through `std`. `aligned` is for
+ordinary code too, so it is in `foundation::mem`, and `std::mem` re-exports it as it does the other
+basics.

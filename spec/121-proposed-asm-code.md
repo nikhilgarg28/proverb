@@ -7,7 +7,7 @@ awaits the owner. None is accepted or implemented.** It uses the bytes of a valu
 chapters. The open choices are on [asm-code](../issues/asm-code.md).
 
 *Asm code* is the inside of an `asm` block and the body of an `asm fn`. An
-*instruction* is an `asm fn` that `std::arch` declares for one machine
+*instruction* is an `asm fn` that `foundation::arch` declares for one machine
 instruction.
 
 ## Syntax
@@ -71,10 +71,12 @@ value.
 ## The architecture
 
 r[asm.arch]
-`std::arch` has one module for each architecture that asm code can be written for: `x86_64`, and
-`aarch64` for little-endian targets. It declares the registers and their types, the instructions,
-and the logic fns that their contracts use. Its general registers are 8 bytes wide, as `usize` is.
-The module exists only in a build for that architecture whose `usize` has 8 bytes.
+`foundation`, the crate below `std` (RFC 0082), has all that asm code is made of, so `std` uses asm
+code as any package does. `foundation::arch` has one module for each architecture that asm code can
+be written for: `x86_64`, and `aarch64` for little-endian targets. It declares the registers and
+their types, the instructions, and the logic fns that their contracts use. Its general registers are
+8 bytes wide, as `usize` is. The module exists only in a build for that architecture whose `usize`
+has 8 bytes.
 
 The name after `asm` is that of one of these modules, and says which architecture the code is for.
 It selects nothing. In a build for another architecture the code is an error, reported at the name,
@@ -95,12 +97,12 @@ if cfg!(target_arch = "x86_64") {
 ```
 
 The items of such a module are imported as any others, by a `use` or with a path, and so are the
-register types: `use std::arch::x86_64::{Gpr, add, mov};`. A file with code for several
+register types: `use foundation::arch::x86_64::{Gpr, add, mov};`. A file with code for several
 architectures has a `use` for each, under its `#[cfg]`. What does not depend on the architecture,
 `Mem`, `Address`, `Label`, `Operand` with the logic fns over it, and `num`, is declared in
-`std::arch`, and each of the modules re-exports it. Only the registers, and `Set` and `Unset`, need
-no import in asm code (`asm.reg`). The error for a name that is not in scope there says which module
-has it.
+`foundation::arch`, and each of the modules re-exports it. Only the registers, and `Set` and
+`Unset`, need no import in asm code (`asm.reg`). The error for a name that is not in scope there
+says which module has it.
 
 ```
 fn f(x: u64) -> u64 {
@@ -131,7 +133,7 @@ itself, and picks no version.
 
 ```
 fn sum(xs: &[u32]) -> (r: u32) {
-    if cfg!(target_arch = "x86_64") && std::arch::x86_64::has_avx2() {
+    if cfg!(target_arch = "x86_64") && foundation::arch::x86_64::has_avx2() {
         sum_avx2(&xs)                           // `sum_avx2` needs(@Has(Avx2)) for its asm code
     } else {
         sum_plain(&xs)
@@ -157,8 +159,8 @@ pub type Carry = Flag<names::Carry>;
 
 The members of `names` are empty structs, one for each register, so each register has a type of its
 own. `General`, `Wide`, `Opmask` and `Status` are the traits of those structs. The four unions and
-`Flags` are the *register types*. `std` declares them and their methods, the reads (`asm.reg.read`),
-as it declares any type. The language adds only what this section says.
+`Flags` are the *register types*. `foundation::arch` declares them and their methods, the reads
+(`asm.reg.read`), as any package declares a type. The language adds only what this section says.
 
 `Set(x)` says that the register holds the bits `x`, and `Unset` that the program may not count on
 what it holds. Neither exists at run time (`types.union`). In asm code and in the signature of an
@@ -544,7 +546,8 @@ An instruction with a form for a register and one for memory is two functions, `
 
 r[asm.operand.form]
 `operand!(s)`, for a register, an input or a `Mem` `s`, in asm code and in the signature of an `asm
-fn`, says how it stands in the instruction. It is a logical value of the enum `std::arch::Operand`:
+fn`, says how it stands in the instruction. It is a logical value of the enum
+`foundation::arch::Operand`:
 
 | Value | For |
 |---|---|
@@ -553,7 +556,7 @@ fn`, says how it stands in the instruction. It is a logical value of the enum `s
 | `Constant(c)` | a constant whose value is `c` |
 
 Where an instruction cannot encode every operand that its types allow, or faults on some, its
-`needs` says so, with a logic fn of `std::arch` over these values:
+`needs` says so, with a logic fn of `foundation::arch` over these values:
 
 - `imm32(operand!(s))`: a constant `s` is a 32-bit number after sign extension to 64 bits. Only
   instructions on 8 bytes ask for it;
@@ -647,8 +650,8 @@ where it depends on a parameter of the function.
 The 4096 bytes at each end of memory let a pointer step past an end without wrapping round.
 
 A logic fn takes a value, so it can ask for a pointer but not for the address of a parameter.
-`std::mem` has one for alignment, and slices have a method that tests it at run time, on every
-target:
+`foundation::mem` has one for alignment, which `std::mem` re-exports, and slices have a method that
+tests it at run time, on every target:
 
 ```
 logic fn aligned<T>(p: Ptr<T>, n: Nat) -> Prop { p.addr() % n === 0 }
@@ -899,7 +902,7 @@ program has among blocks, calls of foreign functions and aborts. This holds too
 where its value is not used.
 
 r[asm.instr]
-An instruction is a trusted declaration of `std::arch` with an `#[instruction(..)]`
+An instruction is a trusted declaration of `foundation::arch` with an `#[instruction(..)]`
 attribute, which gives its text for the assembler:
 
 ```
@@ -915,7 +918,7 @@ trusted "Intel SDM, ADC" asm x86_64 fn adc(d: &mut Gpr, s: u64)
           @(!final!(z).get() ==> 0 < final!(d).get()), ..);
 ```
 
-(`num(b)`, of `std::arch`, is 1 for `true` and 0 for `false`.)
+(`num(b)`, of `foundation::arch`, is 1 for `true` and 0 for `false`.)
 
 - The signature names every register, flag and place in memory that the instruction reads, and every
   one that it writes and another declared instruction reads. It names each flag singly.
@@ -945,7 +948,7 @@ No instruction is declared that
 - uses thread or segment registers, or needs a privilege;
 - orders memory between threads, or stores outside that order, as non-temporal stores do.
 
-`#[instruction(..)]` outside `std::arch` is an error.
+`#[instruction(..)]` outside `foundation::arch` is an error.
 
 ## Revised rules
 
@@ -1018,9 +1021,10 @@ Accepting the RFC changes these rules in their own chapters:
 - `mach.value`: "No proof sees the order or the offsets" gains "but that a field is aligned for its
   type and lies within the value (`asm.mem.address`)".
 - `mem.no-local-ptr`: "`p.ptr()` is a pointer without a permission (`asm.mem.address`)."
-- `mod.std.trusted` and `trust.base`: the instructions of `std::arch`, its `has_f()` functions,
-  `is_aligned` on a target without asm code, and the facts that `asm.mem.address` states about every
-  address join what is trusted.
+- `mod.std.trusted` and `trust.base`: a function of `foundation` may be a trusted declaration as one
+  of `std` may. The instructions of `foundation::arch`, its `has_f()` functions, `is_aligned` on a
+  target without asm code, and the facts that `asm.mem.address` states about every address join what
+  is trusted.
 - `ops.reachable`: in asm code a statement that no path reaches, by jumps and from line to line, is
   an error, and a label is what makes one reached after a jump that always jumps.
 - `fn.erase`: the body of an erased function has no `asm` block, and an `asm fn` is never erased.

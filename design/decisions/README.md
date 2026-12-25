@@ -23,6 +23,7 @@ when it is out of date.
 | [The registers that an asm block starts with stand in brackets before it](asm-inputs-stand-in-brackets.md) | 2026-12-24 22:20Z | `syntax.asm`, `asm.input` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
 | [The asm RFC leaves atomics to an RFC with threads, and leaves out other rare instructions](asm-leaves-out-atomics.md) | 2026-12-24 23:37Z | `asm.instr` (proposed); threads | — |
+| [All that asm code is made of is in `foundation`, not `std`, and only `foundation` declares instructions for now](asm-library-in-foundation.md) | 2026-12-25 00:10Z | `asm.arch`, `asm.instr` (proposed); `mod.std.trusted` | — |
 | [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
 | [Asm code names its architecture, and `cfg` selects it](asm-names-its-architecture.md) | 2026-12-24 19:32Z | `syntax.asm`, `asm.arch` (proposed) | — |
 | [`asm` is a keyword, and running assembly code needs no permission](asm-needs-no-permission.md) | 2026-12-23 23:05Z | `syntax.asm` (proposed) | — |
