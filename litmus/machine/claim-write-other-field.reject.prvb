@@ -49,7 +49,8 @@ impl<T: ?Discard> Value<T> {
     {
         let ok: @(reads<Heap, T>(Self::stake(self, a), a, now, copyable<T>())) = {
             let known = Self::stake_is(self, a, now, at);
-            cell_reads<T>(a, now)
+            let there = cell_reads<T>(a, now);
+            prove!(_) by |g: Goal| g.substitute().check()
         };
         may_read_of<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now, ok)
     }
@@ -59,7 +60,8 @@ impl<T: ?Discard> Value<T> {
     {
         let known = Self::stake_is(self, a, old, at);
         let known2 = Self::stake_is(next, a, v, to);
-        cell_writes<T>(a, old, v)
+        let there = cell_writes<T>(a, old, v);
+        prove!(_) by |g: Goal| g.substitute().check()
     }
 
     logic fn writes(self: Snap<Self>, a: Loc, old: Snap<T>, at: @(self.now === old))
