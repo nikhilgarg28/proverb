@@ -507,79 +507,155 @@ pub trait Try {
     fn from_residual(x: Self::Residual) -> (r: Self) gives(@(Self::made(Branch::Break(x), r)));
 }
 
-// Shared calling conventions for closure-typed parameters.
+// Shared calling conventions for closure-typed parameters. A closure is
+// called with the places that it borrows: `Shared` holds those it borrows by
+// `&`, and `Excl` those by `&mut`.
 pub trait Invoke<R> {
-    fn invoke(&mut self) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl) -> R;
 }
 
 pub trait InvokeV<A, R> {
-    fn invoke(&mut self, x: A) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A) -> R;
 }
 
 pub trait InvokeS<A, R> {
-    fn invoke(&mut self, x: &A) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A) -> R;
 }
 
 pub trait InvokeM<A, R> {
-    fn invoke(&mut self, x: &mut A) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A) -> R;
 }
 
 pub trait InvokeVV<A, B, R> {
-    fn invoke(&mut self, x: A, y: B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: B) -> R;
 }
 
 pub trait InvokeSS<A, B, R> {
-    fn invoke(&mut self, x: &A, y: &B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: &B) -> R;
 }
 
 pub trait InvokeVS<A, B, R> {
-    fn invoke(&mut self, x: A, y: &B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: &B) -> R;
 }
 
 pub trait InvokeSV<A, B, R> {
-    fn invoke(&mut self, x: &A, y: B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: B) -> R;
 }
 
 pub trait InvokeMV<A, B, R> {
-    fn invoke(&mut self, x: &mut A, y: B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: B) -> R;
 }
 
 pub trait InvokeVM<A, B, R> {
-    fn invoke(&mut self, x: A, y: &mut B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: &mut B) -> R;
 }
 
 pub trait InvokeSM<A, B, R> {
-    fn invoke(&mut self, x: &A, y: &mut B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A, y: &mut B) -> R;
 }
 
 pub trait InvokeMS<A, B, R> {
-    fn invoke(&mut self, x: &mut A, y: &B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: &B) -> R;
 }
 
 pub trait InvokeMM<A, B, R> {
-    fn invoke(&mut self, x: &mut A, y: &mut B) -> R;
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &mut A, y: &mut B) -> R;
 }
 
 pub trait InvokeVOutput<A> {
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
     type Output;
 
-    fn invoke(&mut self, x: A) -> Self::Output;
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A) -> Self::Output;
 }
 
 pub trait InvokeVVOutput<A, B> {
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
     type Output;
 
-    fn invoke(&mut self, x: A, y: B) -> Self::Output;
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: A, y: B) -> Self::Output;
 }
 
 pub trait InvokeSOutput<A> {
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
     type Output;
 
-    fn invoke(&mut self, x: &A) -> Self::Output;
+    fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl, x: &A) -> Self::Output;
 }
 
 pub trait InvokeSSOutput<A, B> {
+    type Shared: ?Discard;
+
+    type Excl: ?Discard;
+
     type Output;
 
-    fn invoke(&mut self, x: &A, y: &B) -> Self::Output;
+    fn invoke(
+        &mut self,
+        shared: &Self::Shared,
+        excl: &mut Self::Excl,
+        x: &A,
+        y: &B,
+    ) -> Self::Output;
 }

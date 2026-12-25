@@ -34,6 +34,13 @@ error[P0200]: expected `u32`, found `bool`
 20 |         twice([&self, by] |x| add(self.n, x == by), by)
    |                                           ^^^^^^^ this is `bool`
 
+warning[W0003]: `limit` is never used
+  --> src/main.prvb:31:26
+   |
+31 |     let _b = twice([&k, &limit] |x| x.wrapping_add(k), 'x');
+   |                          ^^^^^ unused name
+help: begin the name with `_`, or remove it
+
 error[P0200]: expected `u32`, found `char`
   --> src/main.prvb:31:56
    |
@@ -43,4 +50,4 @@ error[P0200]: expected `u32`, found `char`
 31 |     let _b = twice([&k, &limit] |x| x.wrapping_add(k), 'x');
    |                                                        ^^^ this is `char`
 
-1 warning
+2 warnings

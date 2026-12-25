@@ -730,9 +730,13 @@ impl World {
                             .all()
                             .filter(|n| n.kind() == K::FnItem && n.child(K::Logic).is_none())
                             .filter_map(|n| {
-                                expansion::closure_parameter(&syntax.tree, n, &input, |a, b| {
-                                    a.text(&text) == b.text(&text)
-                                })
+                                expansion::closure_parameter(
+                                    &syntax.tree,
+                                    n,
+                                    &input,
+                                    None,
+                                    |a, b| a.text(&text) == b.text(&text),
+                                )
                             })
                             .collect();
                         let remap = |_: &[u32], _: &dyn Fn(u32) -> u32| {};
@@ -825,12 +829,14 @@ impl World {
         self.lang.get(name).copied()
     }
 
-    /// The logical comparison trait identified by a standard library declaration.
+    /// The logical comparison trait identified by a standard library
+    /// declaration: one that a type can implement for its own model.
     pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
         [
             "logic.partial_equiv",
             "logic.equiv",
             "logic.exact_equiv",
+            "logic.decidable_eq",
             "logic.total_order",
         ]
         .into_iter()

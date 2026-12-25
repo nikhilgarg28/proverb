@@ -6,14 +6,10 @@ use proverb_resolve::{
     captures::{self, Error, Mode},
 };
 use proverb_syntax::Diagnostic;
-use proverb_types::{Body, FnId, FnSig, codes};
+use proverb_types::{Body, FnId, FnSig, codes, takes_closure};
 
-/// What is wrong with the callbacks of the functions that a round is about,
-/// and how those with borrowed captures expand.
-pub(crate) fn validate(
-    round: super::Round<'_>,
-    first: usize,
-) -> (Vec<(FileId, Diagnostic)>, Vec<super::immediate::Expansion>) {
+/// What is wrong with the callbacks of the functions that a round is about.
+pub(crate) fn validate(round: super::Round<'_>) -> Vec<(FileId, Diagnostic)> {
     let sigs = &round.checked.sigs;
     let functions = round.scope.functions.iter();
     let functions = functions.map(|&id| (id, signature(sigs, id)));
@@ -22,26 +18,18 @@ pub(crate) fn validate(
         .collect::<Vec<_>>();
     let found = proverb_resolve::in_parallel(functions.len(), round.scope.threads, |i| {
         let (id, f) = functions[i];
-        validate_function(round, id, f, first)
+        validate_function(round, id, f)
     });
-    let (mut reports, mut expansions) = (Vec::new(), Vec::new());
-    for ((_, f), (diags, found)) in functions.iter().zip(found) {
-        reports.extend(diags.into_iter().map(|d| (f.file, d)));
-        expansions.extend(found);
-    }
-    (reports, expansions)
+    let found = functions.iter().zip(found);
+    let found = found.flat_map(|((_, f), diags)| diags.into_iter().map(|d| (f.file, d)));
+    found.collect()
 }
 
-fn validate_function(
-    round: super::Round<'_>,
-    id: FnId,
-    f: &FnSig,
-    first: usize,
-) -> (Vec<Diagnostic>, Vec<super::immediate::Expansion>) {
+fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagnostic> {
     let super::Round {
         resolved, checked, ..
     } = round;
-    let (mut diags, mut expansions) = (Vec::new(), Vec::new());
+    let mut diags = Vec::new();
     if f.restates.is_some() {
         diags.extend(proverb_types::closure_restatement(
             resolved,
@@ -55,9 +43,9 @@ fn validate_function(
     {
         let tree = &resolved.world.file(f.file).parsed.tree;
         for (pos, p) in f.params.iter().enumerate() {
-            if (super::immediate::declared(resolved, f, pos)
-                || super::immediate::immediate(checked, f, pos))
-                && !super::immediate::valid_body(resolved, checked, f, body, pos)
+            if (super::parameters::declared(resolved, f, pos)
+                || takes_closure(&checked.sigs, f, pos))
+                && !super::parameters::valid_body(resolved, checked, f, body, pos)
             {
                 diags.push(Diagnostic::new(
                     codes::BORROW_AS_VALUE,
@@ -77,24 +65,13 @@ fn validate_function(
                 continue;
             }
             for c in args.children().filter(|n| n.kind() == K::ClosureExpr) {
-                let stored = super::immediate::has_loans(c)
+                let stored = super::parameters::has_loans(c)
                     && call.callback_inputs.iter().any(|(pos, lit, _)| {
-                        if *lit != c.index() || !super::immediate::fits(checked, call, *pos, c) {
-                            return false;
-                        }
-                        let Some(found) = super::immediate::expand(round, id, body, at, call, *pos)
-                        else {
-                            return true;
-                        };
-                        // A dispatch family can span several source files.
-                        // One that reaches the library cannot be extended.
-                        if (found.edits.iter()).any(|(file, _)| (file.0 as usize) < first) {
-                            return true;
-                        }
-                        expansions.push(found);
-                        false
+                        *lit == c.index()
+                            && super::parameters::fits(checked, call, *pos, c)
+                            && !takes_closure(&checked.sigs, target, *pos)
                     });
-                literals.push((c, stored));
+                literals.push((c, stored.then_some(Some(target.name.as_str()))));
             }
         }
         let owner = tree.node(f.node);
@@ -123,7 +100,7 @@ fn validate_function(
                     );
                 }
                 if !literals.iter().any(|(lit, _)| lit.index() == i) {
-                    literals.push((n, false));
+                    literals.push((n, None));
                 }
             }
             if n.kind() == K::LetStmt
@@ -132,26 +109,41 @@ fn validate_function(
                     .and_then(|p| p.child(K::Ident))
                     .is_some_and(|id| body.locals.contains_key(&id.index()))
             {
-                let stored = super::immediate::has_loans(c)
+                let stored = super::parameters::has_loans(c)
                     && super::local::sites(resolved, checked, f, body, n)
                         .is_some_and(|s| s.escapes);
-                literals.push((c, stored));
+                literals.push((c, stored.then_some(None)));
             }
         }
+        // A proof or a function of the logic has no value at run time, so it
+        // stores nothing and may name every local (`logic.prop.forall`).
+        literals.retain(|(n, _)| {
+            !body.exprs.get(&n.index()).is_some_and(|&ty| {
+                matches!(
+                    (proverb_types::View {
+                        global: &checked.sigs.interner,
+                        local: &body.local
+                    })
+                    .kind(ty),
+                    proverb_types::Kind::Proof | proverb_types::Kind::Arrow(..)
+                )
+            })
+        });
         literals.sort_by_key(|(n, _)| n.index());
         for (literal, stored) in literals {
             diags.extend(diagnose(resolved, f.file, body, literal, stored));
         }
     }
-    (diags, expansions)
+    diags
 }
 
+/// `stored` tells of a closure that is kept, and by which function.
 fn diagnose(
     r: &Resolved,
     file: FileId,
     body: &Body,
     literal: Node<'_>,
-    stored: bool,
+    stored: Option<Option<&str>>,
 ) -> Option<Diagnostic> {
     let source = r.world.file(file);
     let tree = &source.parsed.tree;
@@ -231,13 +223,28 @@ fn diagnose(
         Ok(entries) => entries,
     };
     for entry in entries {
-        if stored && matches!(entry.mode, Mode::Shared | Mode::Exclusive) {
+        if let Some(keeper) = stored
+            && matches!(entry.mode, Mode::Shared | Mode::Exclusive)
+        {
+            let msg = match keeper {
+                Some(name) => format!("`{name}` cannot keep a closure with a borrowed capture of"),
+                None => "a stored closure cannot have a borrowed capture of".to_owned(),
+            };
+            let name = tree.node(entry.token).text(src);
+            let (lend, capture, open) = if entry.mode == Mode::Exclusive {
+                ("lend_mut", "mut handle", "&mut handle.deref_mut()")
+            } else {
+                ("lend", "handle", "&handle.deref()")
+            };
+            let help = format!(
+                "lend `{name}` while the closure is in use, with `using {name}.{lend}() as handle {{ .. }}`. Capture `[{capture}]`, and begin the body with `let {name} = {open};`."
+            );
             return error(
                 codes::BORROW_AS_VALUE,
                 entry.token,
-                "this callback cannot keep a borrowed capture of",
-                "this loan cannot become a field",
-                "Use an owned capture or pass the literal to a closure-typed parameter for an immediate call.",
+                &msg,
+                "a borrow cannot be stored",
+                &help,
             );
         }
         if !matches!(entry.mode, Mode::Owned | Mode::Shared) {

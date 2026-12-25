@@ -575,7 +575,6 @@ pub(super) fn expand_callbacks(
                     files: &files,
                     functions: &callbacks::functions(sigs, start),
                     left: &[],
-                    written: None,
                     threads: options.threads,
                 };
                 callbacks::readers(&provisional, scope, sigs)
@@ -585,7 +584,6 @@ pub(super) fn expand_callbacks(
             files: &files,
             functions: &callbacks::functions(&checked.sigs, start),
             left: &[],
-            written: None,
             threads: options.threads,
         };
         let files = &mut Arc::make_mut(&mut inputs.files).as_mut_slice()[first..];
@@ -620,10 +618,9 @@ fn round(
         checked,
         names: &callbacks::Names::new(resolved, scope, &checked.sigs),
     };
-    let first = resolved.world.files.len() - files.len();
-    let (reports, immediate) = callbacks::diagnostics::validate(round, first);
+    let reports = callbacks::diagnostics::validate(round);
     if !reports.is_empty() {
         return Err(reports);
     }
-    Ok(callbacks::lower(round, files, wrappers, immediate, trace))
+    Ok(callbacks::lower(round, files, wrappers, trace))
 }

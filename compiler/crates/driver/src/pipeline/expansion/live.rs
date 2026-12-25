@@ -4,7 +4,6 @@
 //! of the package stays expanded, so that each round resolves and checks
 //! little more than these functions.
 use super::*;
-use proverb_resolve::BodyRevision;
 use proverb_types::replay::SourceCache;
 
 /// What is kept of the stages that expansion reads. Each round is one more
@@ -33,23 +32,9 @@ impl Live<'_> {
 struct Whole {
     /// Those whose sources write what looks like a generated name.
     crowded: Vec<usize>,
-    /// Those that the last round rewrote, and the revision that it read.
-    /// None before the first one, which is about every file.
-    last: Option<(Vec<usize>, BodyRevision)>,
-}
-
-impl Whole {
-    /// The functions that the last round wrote.
-    fn written(&self, resolved: &Resolved) -> Option<HashSet<(FileId, u32)>> {
-        let (_, last) = self.last.as_ref()?;
-        let revision = resolved.body_revision()?;
-        if let Some(bodies) = revision.changes_since(last) {
-            return Some(bodies.iter().copied().collect());
-        }
-        let edit = revision.declarations_since(last)?;
-        let written = edit.added.iter().chain(&edit.changed).chain(&edit.bodies);
-        Some(written.copied().collect())
-    }
+    /// Those that the last round rewrote. None before the first one, which is
+    /// about every file.
+    last: Option<Vec<usize>>,
 }
 
 /// The last revision of an expansion.
@@ -331,20 +316,14 @@ impl Expansion {
         let Some(whole) = whole else {
             return open;
         };
-        // A function with a closure-typed parameter changes together with
-        // its callers, which can be anywhere.
-        let typed = |slot: &usize| {
-            let mut callbacks = self.to.files[*slot].parsed.tree.root().callbacks();
-            callbacks.any(|n| n.kind() == Kind::ClosureType)
-        };
         match &whole.last {
-            Some((written, _)) if !open.iter().any(typed) => {
+            Some(written) => {
                 open.extend(written.iter().chain(&whole.crowded));
                 open.sort_unstable();
                 open.dedup();
                 open
             }
-            _ => (0..self.to.files.len()).collect(),
+            None => (0..self.to.files.len()).collect(),
         }
     }
 
@@ -363,8 +342,6 @@ impl Expansion {
         let first = resolved.world.files.len() - self.to.files.len();
         let open = self.open(rounds.whole.as_ref()).into_iter();
         let files: Vec<_> = open.map(|slot| FileId((first + slot) as u32)).collect();
-        let whole = rounds.whole.as_ref();
-        let written = whole.and_then(|whole| whole.written(resolved));
         let left = self.trace.left.clone();
         let left = left.iter().enumerate();
         let left = left.filter_map(|(slot, left)| {
@@ -374,7 +351,6 @@ impl Expansion {
             files: &files,
             functions: &live.bodies.functions(resolved, &files).expect(KNOWN),
             left: &left.collect::<Vec<_>>(),
-            written: written.as_ref(),
             threads,
         };
         let sigs = live.bodies.signatures(resolved).expect(KNOWN);
@@ -390,8 +366,7 @@ impl Expansion {
         if let Some(whole) = &mut rounds.whole {
             let slots = before.iter().zip(&*self.to.files).enumerate();
             let written = slots.filter(|(_, (old, new))| !Arc::ptr_eq(old, new));
-            let written = written.map(|(slot, _)| slot).collect();
-            whole.last = resolved.body_revision().map(|r| (written, r.clone()));
+            whole.last = Some(written.map(|(slot, _)| slot).collect());
         }
         Ok(changed)
     }

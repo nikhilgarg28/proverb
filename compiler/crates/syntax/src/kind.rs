@@ -188,6 +188,8 @@ kinds! {
 
         // items
         Attr,
+        // `decidable(p)` of `#[decidable(p)]`
+        Decidable,
         CfgExpr,
         AttributedForm,
         AbortExpr,
@@ -331,6 +333,7 @@ kinds! {
         UnfoldExpr,
         AssumeExpr,
         DecideExpr,
+        ClassicalExpr,
         // `names!(f, ..)`: what a strategy may use
         NamesExpr,
         ModelExpr,

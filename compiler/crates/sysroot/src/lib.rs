@@ -390,12 +390,24 @@ pub fn dir() -> Option<PathBuf> {
         return Some(PathBuf::from(d));
     }
     let exe = std::env::current_exe().ok()?;
-    let mut beside = exe.parent()?;
-    // a test executable: the compiler of its profile is one level up
-    if beside.file_name().is_some_and(|n| n == "deps") {
-        beside = beside.parent()?;
+    Some(beside(&exe)?.join("proverb-sysroot"))
+}
+
+/// The directory of the compiler that `exe` belongs to: its own or, for a
+/// test executable, that of its profile, so that every test shares one copy.
+/// Cargo keeps a test executable in the profile's `deps` or, since Rust
+/// 1.101, in `build/<package>/<hash>/out`.
+fn beside(exe: &Path) -> Option<&Path> {
+    let own = exe.parent()?;
+    let named = |d: &Path, name: &str| d.file_name().is_some_and(|n| n == name);
+    if named(own, "deps") {
+        return own.parent();
     }
-    Some(beside.join("proverb-sysroot"))
+    let build = own.ancestors().nth(3);
+    match build.filter(|build| named(own, "out") && named(build, "build")) {
+        Some(build) => build.parent(),
+        None => Some(own),
+    }
 }
 
 fn file(dir: &Path, target: Target) -> PathBuf {
@@ -681,6 +693,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_executable_of_a_profile_finds_the_same_directory() {
+        for exe in [
+            "target/debug/proverb",
+            "target/debug/deps/chapter13-0123",
+            "target/debug/build/proverb-testkit/0123/out/chapter13-0123",
+        ] {
+            assert_eq!(
+                beside(Path::new(exe)),
+                Some(Path::new("target/debug")),
+                "{exe}"
+            );
+        }
+        // a directory that is only called `out` holds a compiler of its own
+        for exe in ["out/proverb", "a/b/c/out/proverb"] {
+            assert_eq!(beside(Path::new(exe)), Path::new(exe).parent(), "{exe}");
+        }
+    }
+
+    #[test]
     fn building_with_the_prefix_keeps_every_standard_library_body() {
         for target in TARGETS {
             let (resolved, checked) = checked_source(target).unwrap();
@@ -795,15 +826,8 @@ mod tests {
         // Sharing decisions consult exact calls and address requests even
         // when the enclosing body has not been materialized.
         let calls = |bodies: &c::Bodies, i| {
-            use proverb_core::generics::instances::InstanceUse;
             let mut result = Vec::new();
-            bodies.uses(i).visit(|u| {
-                result.push(match u {
-                    InstanceUse::Call(t) => Ok(t.clone()),
-                    InstanceUse::Address(n, ts) => Err((Ok(n.to_owned()), ts.to_vec())),
-                    InstanceUse::TraitValue(t, ts) => Err((Err(t.clone()), ts.to_vec())),
-                })
-            });
+            bodies.uses(i).visit(|u| result.push(format!("{u:?}")));
             result
         };
         for i in 0..clone.bodies.len() {

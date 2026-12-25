@@ -14,7 +14,7 @@ use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
 use proverb_syntax::hash::{FastMap, FastSet};
-use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
+use proverb_syntax::{Diagnostic, Kind, Node, Source, Span, diag::Invented};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -2900,7 +2900,12 @@ impl<'w> R<'w> {
                     defaulted = Some(p);
                 }
                 None => {
-                    if let Some(first) = defaulted {
+                    // No list of arguments writes the type of a closure.
+                    let id = p.child(Kind::Ident);
+                    let closure = id.is_some_and(|n| {
+                        proverb_syntax::expansion::is_closure_generic(n.text(&self.f.text))
+                    });
+                    if let Some(first) = defaulted.filter(|_| !closure) {
                         let earlier = first.child(Kind::Ident).map_or("", |n| self.text(n));
                         self.error(
                             Diagnostic::new(
@@ -3198,7 +3203,13 @@ impl<'w> R<'w> {
                         self.walk(m);
                     }
                 }
-                Kind::Attr if proverb_syntax::decreases_measure(c).is_some() => {}
+                Kind::Attr => {
+                    // the fn `#[decidable(p)]` names (`logic.decide.fn.proof`)
+                    let decidable = c.child(Kind::Decidable);
+                    if let Some(p) = decidable.and_then(proverb_syntax::decidable_proof) {
+                        self.walk(p);
+                    }
+                }
                 Kind::Ret => {
                     if let Some(named) = c.child(Kind::NamedRet) {
                         let scope = self.locals.len();
@@ -3681,8 +3692,17 @@ impl<'w> R<'w> {
                     } else {
                         None
                     };
+                    // No source names the record of a closure, so nothing
+                    // outside its file reaches what it implements.
+                    let closure = match types.get(1) {
+                        Some((_, Def::Item(id))) if implements => {
+                            Invented::spelled(&self.w.item(*id).name)
+                        }
+                        _ => false,
+                    };
+                    let implemented = iface.filter(|_| !closure);
                     self.member_visibility =
-                        inherited.or_else(|| iface.map(|id| self.w.item(id).vis));
+                        inherited.or_else(|| implemented.map(|id| self.w.item(id).vis));
                     let declared: Vec<_> = iface
                         .into_iter()
                         .flat_map(|id| {

@@ -2308,6 +2308,74 @@ pub(crate) fn snap_of<S: ty::Store>(
     }
 }
 
+/// Whether a parameter has the anonymous type of a closure parameter. The
+/// two parameters after it take the places that the closure borrows
+/// (`proverb_syntax::expansion::closure_parameter`).
+pub fn takes_closure(sigs: &Sigs, f: &FnSig, position: usize) -> bool {
+    let Some(param) = f.params.get(position) else {
+        return false;
+    };
+    let Kind::Param(i) = sigs.interner.global_kind(param.ty) else {
+        return false;
+    };
+    (f.generics.get(i as usize))
+        .is_some_and(|g| proverb_syntax::expansion::is_closure_generic(&g.name))
+}
+
+/// The parameters of `f` that a call with these arguments, without the
+/// receiver, leaves out: the places that a closure borrows, while the call
+/// still has to be expanded.
+pub fn implied_places(
+    sigs: &Sigs,
+    f: &FnSig,
+    args: &[proverb_syntax::Node<'_>],
+    text: &proverb_syntax::SourceText,
+) -> Vec<usize> {
+    let mut implied = Vec::new();
+    let mut position = 0;
+    for (i, &arg) in args.iter().enumerate() {
+        let closure = takes_closure(sigs, f, position);
+        position += 1;
+        if closure
+            && !args
+                .get(i + 1)
+                .is_some_and(|&next| is_added(text, arg, next))
+        {
+            implied.extend([position, position + 1]);
+            position += 2;
+        }
+    }
+    implied
+}
+
+/// Whether expansion has added an argument, such as the places that a
+/// closure borrows. It has no place of its own in the program: it stands
+/// inside the argument before it.
+pub(crate) fn is_added(
+    text: &proverb_syntax::SourceText,
+    before: proverb_syntax::Node<'_>,
+    arg: proverb_syntax::Node<'_>,
+) -> bool {
+    text.map()
+        .is_some_and(|map| map.shown(arg.span()).start < map.shown(before.span()).end)
+}
+
+/// What a callback passed at `position` of `f` is called with by `method`,
+/// the one method of its interface, without the places that it borrows.
+pub fn closure_inputs<'a>(
+    sigs: &Sigs,
+    f: &FnSig,
+    position: usize,
+    method: &'a FnSig,
+) -> &'a [items::ParamSig] {
+    let places = if takes_closure(sigs, f, position) {
+        2
+    } else {
+        0
+    };
+    method.params.get(places..).unwrap_or_default()
+}
+
 /// Whether values of a type may be used by value any number of times.
 /// `None`: not known here.
 pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
