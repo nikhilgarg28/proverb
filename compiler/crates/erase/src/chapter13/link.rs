@@ -415,6 +415,7 @@ impl<'a, 'p> Types<'a, 'p> {
             copy: false,
             discard: false,
             has_erased_fields: false,
+            foreign: false,
             fields: vec![],
         });
         let mut fields = vec![];
@@ -526,6 +527,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     copy: true,
                     discard: true,
                     has_erased_fields: false,
+                    foreign: false,
                     fields: vec![],
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
@@ -569,6 +571,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     copy: true,
                     discard: true,
                     has_erased_fields: false,
+                    foreign: false,
                     fields: vec![],
                 });
                 let mut fields = vec![];
@@ -599,6 +602,7 @@ impl<'a, 'p> Types<'a, 'p> {
             RTy::Named { name, .. } => {
                 let ty = to_ty(t);
                 if let Some(decl) = self.cx.structs.get(name.as_str()) {
+                    let foreign = decl.foreign;
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
                     self.program.structs.push(Struct {
@@ -613,8 +617,23 @@ impl<'a, 'p> Types<'a, 'p> {
                         copy: decl.copy,
                         discard: decl.plain,
                         has_erased_fields: false,
+                        foreign,
                         fields: vec![],
                     });
+                    if foreign {
+                        let byte = self.id(&RTy::Int {
+                            bits: 8,
+                            signed: false,
+                        })?;
+                        self.program.structs[s].fields = byte
+                            .map(|ty| Field {
+                                name: "byte".into(),
+                                ty,
+                            })
+                            .into_iter()
+                            .collect();
+                        return Ok(Some(id));
+                    }
                     let decl_fields = self.cx.struct_fields(&ty)?;
                     let mut fields = vec![];
                     for (f, ft) in &decl_fields {

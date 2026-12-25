@@ -618,44 +618,38 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     }
 }
 
-// Visit in model order and retain only types with work for admission.
-// In particular, a body with many ordinary locals needs no temporary list.
-fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec<&'t Ty>) {
-    for ty in types {
-        admission_nodes(ty, out);
-    }
-}
-
-fn target_tys<'t>(f: &'t Target, out: &mut Vec<&'t Ty>) {
-    collect(&f.types, out);
+// Visitors, not lists: a body with many ordinary locals needs no temporary
+// list.
+fn target_tys<'t>(f: &'t Target, out: &mut dyn FnMut(&'t Ty)) {
+    f.types.iter().for_each(&mut *out);
     if let super::Callee::Member { args, .. } = &f.callee {
-        collect(args, out);
+        args.iter().for_each(&mut *out);
     }
 }
 
-fn rval_tys<'t>(r: &'t RVal, out: &mut Vec<&'t Ty>) {
+fn rval_tys<'t>(r: &'t RVal, out: &mut dyn FnMut(&'t Ty)) {
     match r {
         RVal::Use {
             o: Operand::FnAddr { types, .. },
-        } => collect(types, out),
+        } => types.iter().for_each(&mut *out),
         RVal::Call { f, .. } => target_tys(f, out),
         RVal::Struct { ty, .. } | RVal::Variant { ty, .. } | RVal::Array { elem: ty, .. } => {
-            admission_nodes(ty, out)
+            out(ty)
         }
         RVal::AnyMk { ty, witnesses, .. } => {
-            admission_nodes(ty, out);
-            collect(witnesses, out)
+            out(ty);
+            witnesses.iter().for_each(&mut *out)
         }
         _ => {}
     }
 }
 
 /// The types a body writes (`stmtTys`).
-fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
+pub(super) fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut dyn FnMut(&'t Ty)) {
     loop {
         s = match s {
             Stmt::Var { ty, rest, .. } => {
-                admission_nodes(ty, out);
+                out(ty);
                 rest
             }
             Stmt::Assign { r, rest, .. } => {
@@ -690,7 +684,7 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
                 rest
             }
             Stmt::OpenAny { ty, body, .. } => {
-                admission_nodes(ty, out);
+                out(ty);
                 body
             }
             Stmt::Jump { .. }
@@ -745,6 +739,9 @@ pub(super) fn prepare_types<'p>(
     p: &'p Program,
 ) -> super::check::Chk<Cow<'p, Program>> {
     let mut nodes = vec![];
+    fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, nodes: &mut Vec<&'t Ty>) {
+        types.into_iter().for_each(|t| admission_nodes(t, nodes));
+    }
     for (_, sig) in functions.signatures() {
         collect(sig.signature_types(), &mut nodes);
     }
@@ -762,7 +759,7 @@ pub(super) fn prepare_types<'p>(
     collect(p.impls.iter().map(|i| &i.ty), &mut nodes);
     collect(p.statics.iter().map(|d| &d.ty), &mut nodes);
     for body in functions.bodies() {
-        stmt_tys(body, &mut nodes);
+        stmt_tys(body, &mut |t| admission_nodes(t, &mut nodes));
     }
     // Check the structural part even when there is no constructor. The
     // literal checks the propositions after instantiating earlier fields.

@@ -1992,6 +1992,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 fields: (0..entries)
                     .map(|i| Field {
                         name: format!("get{i}"),
@@ -2192,6 +2193,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 fields,
             });
             // Start at the pointer so localization must reuse the nominal

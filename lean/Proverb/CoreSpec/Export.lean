@@ -316,6 +316,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
+      let kvs := if s.foreign then kvs else kvs.erase "foreign"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -325,6 +326,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
+      let kvs := if kvs.contains "foreign" then kvs else kvs.insert "foreign" (.bool false)
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j

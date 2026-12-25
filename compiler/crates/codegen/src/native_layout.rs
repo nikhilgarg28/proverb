@@ -172,6 +172,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 fields: vec![
                     Field {
                         name: "flag".into(),
@@ -229,6 +230,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 fields: [0, 2, 1, 3]
                     .into_iter()
                     .enumerate()

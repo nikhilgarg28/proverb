@@ -4660,12 +4660,55 @@ pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
     );
 }
 
+/// `main.prvb`, linked with `c.c`, returns 42 on every backend and profile.
+fn runs_with_c(w: &Workspace) {
+    use std::os::unix::fs::PermissionsExt;
+    success(
+        Command::new("cc")
+            .args(["-c", "c.c", "-o", "c.o"])
+            .current_dir(&w.0)
+            .output()
+            .unwrap(),
+    );
+    // the C compiler, with the object added where it links
+    let object = w.0.join("c.o");
+    w.write(
+        "cc",
+        format!(
+            "#!/bin/sh\nfor a; do case \"$a\" in -c|-fsyntax-only) exec cc \"$@\";; esac; done\nexec cc \"$@\" '{}'\n",
+            object.display()
+        ),
+    );
+    fs::set_permissions(w.0.join("cc"), fs::Permissions::from_mode(0o755)).unwrap();
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let run = w
+                .command(&[
+                    "run",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ])
+                .env("CC", w.0.join("cc"))
+                .output()
+                .unwrap();
+            assert_eq!(
+                run.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&run)
+            );
+        }
+    }
+}
+
 /// A borrow reaches a C function as an address, and a slice as an address and a
 /// length (`foreign.borrow`). C never sees a null for an empty one
 /// (`foreign.borrow.empty`), and a borrowed result is a pointer.
 #[test]
 fn borrows_reach_c_functions() {
-    use std::os::unix::fs::PermissionsExt;
     let w = Workspace::new();
     w.write(
         "c.h",
@@ -4726,44 +4769,84 @@ fn main() -> u32 {
 }
 "#,
     );
-    success(
-        Command::new("cc")
-            .args(["-c", "c.c", "-o", "c.o"])
-            .current_dir(&w.0)
-            .output()
-            .unwrap(),
-    );
-    // the C compiler, with the object added where it links
-    let object = w.0.join("c.o");
+    runs_with_c(&w);
+}
+
+/// Proverb lends and borrows an object that C makes, and proves with the
+/// logical fields of its declaration (`foreign.object.foreign`,
+/// `foreign.object.fields`).
+#[test]
+fn objects_of_c_are_borrowed() {
+    let w = Workspace::new();
     w.write(
-        "cc",
+        "list.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct list;
+struct list *list_of(uint32_t *key);
+const struct list *list_shared(void);
+void list_push(struct list *v, int32_t x);
+size_t list_len(const struct list *v);
+const int32_t *list_at(const struct list *v, size_t i);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "list.h"
+struct list { size_t n; int32_t x[8]; };
+static struct list one;
+struct list *list_of(uint32_t *key) { (void)key; return &one; }
+const struct list *list_shared(void) { return &one; }
+void list_push(struct list *v, int32_t x) { v->x[v->n++] = x; }
+size_t list_len(const struct list *v) { return v->n; }
+const int32_t *list_at(const struct list *v, size_t i) { return &v->x[i]; }
+"#,
+    );
+    let declarations = r#"
+import c "list.h" {
+    pub struct list { pub len: Nat }
+
+    trusted "the one list" fn list_of(key: &mut u32) -> &mut list;
+    trusted "the one list" fn list_shared() -> &list;
+    trusted "adds x" fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
+    trusted "the count" fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));
+    trusted "one item" fn list_at(v: &list, i: usize) -> &i32 needs(@(i < v.len));
+}
+"#;
+    w.write(
+        "main.prvb",
         format!(
-            "#!/bin/sh\nfor a; do case \"$a\" in -c|-fsyntax-only) exec cc \"$@\";; esac; done\nexec cc \"$@\" '{}'\n",
-            object.display()
+            r#"{declarations}
+fn fill(v: &mut list) -> i32 gives(@(final!(v).len === v.len + 2)) {{
+    list_push(&mut v, 40);
+    list_push(&mut v, 2);
+    list_at(&v, 1)
+}}
+fn length(v: &list) -> (n: usize) gives(@(n === v.len)) {{ list_len(&v) }}
+fn main() -> u32 {{
+    let mut key = 0u32;
+    let second = {{ let v = &mut list_of(&mut key); fill(&mut v) }};
+    if second == 2 && length(&list_shared()) == 2 {{ 42 }} else {{ 1 }}
+}}
+"#
         ),
     );
-    fs::set_permissions(w.0.join("cc"), fs::Permissions::from_mode(0o755)).unwrap();
-    for backend in backends() {
-        for profile in ["dev", "release"] {
-            let run = w
-                .command(&[
-                    "run",
-                    "main.prvb",
-                    "--backend",
-                    backend,
-                    "--profile",
-                    profile,
-                ])
-                .env("CC", w.0.join("cc"))
-                .output()
-                .unwrap();
-            assert_eq!(
-                run.status.code(),
-                Some(42),
-                "{backend} {profile}: {}",
-                text(&run)
-            );
-        }
+    runs_with_c(&w);
+    // equal fields do not make equal objects: C knows more than they say
+    for (body, proves) in [
+        ("needs(@(v === w)) gives(@(w === v)) {}", true),
+        ("needs(@(v.len === w.len)) gives(@(v === w)) {}", false),
+        ("gives(@(v === w)) {}", false),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}fn f(v: &list, w: &list) {body}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert_eq!(check.status.success(), proves, "{body}\n{}", text(&check));
+        assert!(proves || text(&check).contains("P0312"), "{}", text(&check));
     }
 }
 
@@ -4796,18 +4879,6 @@ fn a_borrow_is_checked_against_its_header() {
          trusted \"t\" fn bytes(p: &[u8], q: &mut [u8]);\n\
          trusted \"t\" fn items(p: &[i32]);",
     ));
-    // a C object is no struct without bytes (`foreign.object`)
-    w.write("o.h", "struct list;\nvoid list_sort(struct list *v);\n");
-    w.write(
-        "main.prvb",
-        "import c \"o.h\" {\nstruct list;\ntrusted \"t\" fn list_sort(v: &mut list);\n}\nfn main() -> u32 { 42 }\n",
-    );
-    let object = w.run(&["check", "main.prvb"]);
-    assert!(
-        !object.status.success() && text(&object).contains("P0300"),
-        "{}",
-        text(&object)
-    );
     for (declaration, expected) in [
         (
             "one(p: &u32) -> i32",
@@ -10827,14 +10898,10 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // `Box` in a signature, foreign objects and `Own`
+    // `Box` in a signature, and `Own`
     let objects = [
         "box-after-it-was-given.reject.json",
         "box-may-be-null.accept.json",
-        "foreign-field-holds-a-function.reject.json",
-        "foreign-field-holds-a-proof.reject.json",
-        "foreign-fields-mixed.reject.json",
-        "foreign-object-built.reject.json",
         "imported-struct-with-an-array.accept.json",
         "own-in-generic-code.reject.json",
         "own-of-a-proverb-object.reject.json",
@@ -10911,6 +10978,6 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        37
+        41
     );
 }

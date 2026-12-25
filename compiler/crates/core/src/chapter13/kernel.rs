@@ -1843,6 +1843,8 @@ use super::functions::Functions;
 struct Declarations<'p> {
     functions: Functions<'p>,
     immutable: crate::intern::FxMap<&'p str, usize>,
+    /// The objects that foreign code makes (`foreign.object.foreign`).
+    foreign: Vec<&'p str>,
 }
 
 /// What a checking worker read of the environment since it was last asked.
@@ -3963,6 +3965,10 @@ impl<'p> Kernel<'p> {
         let mut declarations = Declarations {
             functions,
             immutable: Default::default(),
+            foreign: (program.structs.iter())
+                .filter(|d| d.foreign)
+                .map(|d| d.name.as_str())
+                .collect(),
         };
         for (i, item) in program.statics.iter().enumerate() {
             if !item.mutable {
@@ -5392,7 +5398,10 @@ impl<'p> Kernel<'p> {
                 indices,
                 evidence,
             } => {
-                let d = self.program.structs.iter().find(|d| &d.name == name)?;
+                // nothing builds a foreign object, takes it apart or
+                // reaches a part of it (`foreign.object.foreign`)
+                let structs = &self.program.structs;
+                let d = structs.iter().find(|d| &d.name == name && !d.foreign)?;
                 self.fields_at(
                     st,
                     ArgImages {
@@ -6759,6 +6768,7 @@ impl<'p> Kernel<'p> {
                     // A type with a `Drop` implementation is `Discard` whatever
                     // its fields are (`values.drop.discharges`).
                     !d.linear
+                        && !d.foreign
                         && (d.drop.is_some()
                             || d.fields.iter().all(|f| discard(&f.1.subst_types(&s))))
                 } else if let Some(d) = self.program.enums.iter().find(|d| d.name == name) {
@@ -6786,6 +6796,15 @@ impl<'p> Kernel<'p> {
             }
             _ => true,
         }
+    }
+
+    /// A place of the type is only ever borrowed (`Kernel.isUnsized`): a
+    /// slice, text, or an object that foreign code made.
+    pub fn is_unsized(&self, st: &mut Store, t: &Ty) -> bool {
+        let foreign = &self.declarations.foreign;
+        t.unsized_()
+            || !foreign.is_empty()
+                && matches!(self.norm_ty(st, t), Ty::Named { name, .. } if foreign.contains(&name.as_str()))
     }
 
     /// The fields of a struct type, or the components of a tuple by position.

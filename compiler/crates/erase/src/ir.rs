@@ -106,6 +106,12 @@ pub struct Struct {
     pub discard: bool,
     /// The backend must not qualify a layout by silently losing logical fields.
     pub has_erased_fields: bool,
+    /// An object that foreign code makes (`foreign.object.foreign`). Its one
+    /// field gives it an address like any other place. Nothing here reads or
+    /// writes that byte, and a backend promises nothing about it: foreign
+    /// code may change the object while it is borrowed.
+    #[serde(default)]
+    pub foreign: bool,
     pub fields: Vec<Field>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -737,6 +743,11 @@ impl Stmt {
 }
 
 impl Program {
+    /// Whether a place of the type is an object that foreign code makes.
+    pub fn is_foreign_object(&self, t: TypeId) -> bool {
+        matches!(self.types[t.0], Type::Struct(s) if self.structs[s].foreign)
+    }
+
     /// Whether a function makes or frees slots of the slot stack.
     pub fn uses_slot_stack(&self) -> bool {
         self.functions.iter().any(|f| {

@@ -26,6 +26,7 @@ pub(crate) struct Values<'a> {
     sigs: &'a Sigs,
     // Visiting (None), or the cached first obstruction for the type.
     seen: FastMap<ItemId, Option<Result<(), String>>>,
+    objects: bool,
 }
 impl<'a> Values<'a> {
     pub(crate) fn new(reader: Reader<'a>, sigs: &'a Sigs) -> Self {
@@ -33,6 +34,7 @@ impl<'a> Values<'a> {
             reader,
             sigs,
             seen: FastMap::default(),
+            objects: sigs.adts.values().any(|d| d.foreign_object),
         };
         // Analyze requested extern layouts and their dependencies once before
         // parallel body checking. Ordinary types need no eager error allocation.
@@ -52,6 +54,12 @@ impl<'a> Values<'a> {
     /// (`Dep::Derived(2)`).
     pub(crate) fn layouts(&self) -> impl Iterator<Item = (ItemId, Option<&Result<(), String>>)> {
         self.seen.iter().map(|(id, r)| (*id, r.as_ref()))
+    }
+    /// Whether the program declares a foreign object (`foreign.object`). A
+    /// body that has one names its declaration, and depends on that: so this
+    /// answer, which only saves work, is not recorded.
+    pub(crate) fn objects(&self) -> bool {
+        self.objects
     }
     fn cached_adt(&self, id: ItemId) -> Result<(), String> {
         // worked out before any body, over every extern type's fields
@@ -238,7 +246,7 @@ fn object(d: &AdtSig) -> bool {
         && !d.logical
         && !d.phantom
         && d.generics.is_empty()
-        && d.indices.is_empty()
+        && (d.foreign_object || d.indices.is_empty())
 }
 /// The root permissions (`perm.root`) that the program's `std` declares.
 fn roots<'a>(

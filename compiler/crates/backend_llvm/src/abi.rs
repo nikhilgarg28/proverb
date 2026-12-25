@@ -128,7 +128,7 @@ impl Abi {
             .iter()
             .map(|&(mode, t)| match mode {
                 Mode::Value => extension(t).to_string(),
-                _ if foreign => String::new(),
+                _ if foreign || p.is_foreign_object(t) => String::new(),
                 Mode::Shared if borrowed_slice(mode, t) => "noalias readonly".into(),
                 Mode::Mutable if borrowed_slice(mode, t) => "noalias".into(),
                 Mode::Shared => {

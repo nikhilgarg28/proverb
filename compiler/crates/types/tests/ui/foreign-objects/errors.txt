@@ -1,0 +1,154 @@
+error[P0333]: a struct with logical fields has no others in an `import`
+ --> app/main.prvb:4:30
+  |
+4 |     struct mixed { len: Nat, head: i32 }
+  |                    --- `len` is logical
+  |                              ^^^^ `head` is a field in C
+  |
+  = logical fields describe an object that Proverb does not look inside, and the others say what is inside
+help: declare the fields that C has, or only logical ones
+
+error[P0333]: a logical field of a foreign object holds plain data
+ --> app/main.prvb:5:31
+  |
+5 |     struct claims { len: Nat, small: @(len < 3) }
+  |                               ^^^^^ `@(..)` is not data
+  |
+  = a field with a proof or a function would claim something that no trusted declaration says
+help: say it in what a trusted function `gives`
+
+error[P0333]: a logical field of a foreign object holds plain data
+ --> app/main.prvb:6:19
+  |
+6 |     struct maps { at: Nat -> Nat }
+  |                   ^^ `Nat -> Nat` is not data
+  |
+  = a field with a proof or a function would claim something that no trusted declaration says
+help: say it in what a trusted function `gives`
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:10:50
+   |
+10 |     trusted "by value" fn list_copy(v: &list) -> list;
+   |                                                  ^^^^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:13:17
+   |
+13 | struct Holder { l: list }
+   |                 ^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:16:16
+   |
+16 | impl Named for list { fn name(&self) -> u32 { 1 } }
+   |                ^^^^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:21:14
+   |
+21 | fn taken(_a: list) {}
+   |              ^^^^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:22:21
+   |
+22 | fn in_an_option(_a: &Option<list>) {}
+   |                     ^^^^^^^^^^^^^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `file` has no known size
+  --> app/main.prvb:23:19
+   |
+23 | fn in_a_slice(_a: &[file]) {}
+   |                   ^^^^^^^ a value is needed here
+   |
+   = foreign code makes each `file`, and Proverb knows only where one is
+help: use `&file`, `&mut file` or `Ptr<file>`
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:24:22
+   |
+24 | fn in_a_function(_f: fn(list) -> u32) {}
+   |                      ^^^^^^^^^^^^^^^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0333]: only foreign code makes a `list`
+  --> app/main.prvb:26:23
+   |
+26 | fn built() { let _l = list { len: 0 }; }
+   |                       ^^^^^^^^^^^^^^^ built here
+   |
+   = `list` is an object of foreign code, and its declaration says only what contracts may speak of
+help: call a foreign function that gives one
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:27:30
+   |
+27 | fn moved(a: &mut list) { let _b = a; }
+   |                              ^^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:28:43
+   |
+28 | fn assigned(a: &mut list, b: &mut list) { a = b; }
+   |                                           ^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `list` has no known size
+  --> app/main.prvb:29:44
+   |
+29 | fn exchanged(a: &mut list, b: &mut list) { swap(&mut a, &mut b); }
+   |                                            ^^^^^^^^^^^^^^^^^^^^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `file` has no known size
+  --> app/main.prvb:31:32
+   |
+31 | fn wrapped(a: &mut file) { let _b = Some(a); }
+   |                                ^^ a value is needed here
+   |
+   = foreign code makes each `file`, and Proverb knows only where one is
+help: use `&file`, `&mut file` or `Ptr<file>`
+
+error[P0333]: only foreign code changes `len`
+  --> app/main.prvb:32:28
+   |
+32 | fn changed(a: &mut list) { a.len = 3; }
+   |                            ^^^^^ a logical field
+   |
+   = `list` is an object of foreign code, and its declaration says only what contracts may speak of
+help: call a foreign function that changes the object
+
+error[P0333]: no pattern takes `list` apart
+  --> app/main.prvb:33:33
+   |
+33 | fn opened(a: &list) { match a { list { .. } => {} } }
+   |                                 ^^^^^^^^^^^ taken apart here
+   |
+   = `list` is an object of foreign code, and its declaration says only what contracts may speak of
+help: read a field in a contract with `.`
+

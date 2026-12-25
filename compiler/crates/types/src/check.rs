@@ -4062,6 +4062,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
+            if !callee.logic && !arguments.iter().all(|t| self.require_size(*t, span)) {
+                continue;
+            }
             for &projection in &callee.projected_copy {
                 let ty = self.tys.subst(projection, arguments);
                 let ty = self.resolved_type(ty);
@@ -4326,6 +4329,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 calls.push((node, proof, arguments));
                 call_impls.push(Some(impls));
                 call_contracts.push(Vec::new());
+            }
+        }
+        if self.cx.foreign.objects() && !self.f.logic {
+            let mut owned: Vec<_> = self
+                .locals
+                .values()
+                .filter(|l| l.mode == Mode::Val && l.origin == Origin::Let)
+                .map(|l| (l.span, l.ty))
+                .collect();
+            owned.sort_by_key(|(span, _)| span.start);
+            for (span, ty) in owned {
+                let ty = self.final_type(ty);
+                self.require_size(ty, span);
             }
         }
         let callees = calls.iter().map(|(node, f, _)| (*node, *f)).collect();
@@ -6317,6 +6333,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         loop {
             let selected = self.reference_fields.iter().find(|(n, _)| *n == e.index());
             if let Some((_, id)) = selected.copied() {
+                let adt = &self.cx.sigs.adts[&id];
+                if adt.foreign_object {
+                    let field = e.child(K::Ident).map_or("", |f| f.text(self.text));
+                    self.report(
+                        crate::objects::only_foreign(
+                            format!("only foreign code changes `{field}`"),
+                            place.span(),
+                            "a logical field",
+                            &adt.name,
+                        )
+                        .help("call a foreign function that changes the object"),
+                    );
+                    return true;
+                }
                 return self.require_projection(id, place.span(), Some(doing));
             }
             match first_expr(e) {
@@ -6340,6 +6370,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `id` is a reference here.
     fn require_projection(&mut self, id: ItemId, at: Span, changed: Option<&str>) -> bool {
         let reader = self.cx.reader;
+        if self.cx.sigs.adts[&id].foreign_object {
+            return false;
+        }
         if !self.is_reference(id) {
             return false;
         }
@@ -6375,6 +6408,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .help("select the part with a `Part`, `PartMut` or `Split`, and call one of them"),
         );
         true
+    }
+
+    /// `foreign.object.foreign`: a value stands here, so its size is known.
+    /// Reports and returns false for a foreign object.
+    fn require_size(&mut self, t: Ty, at: Span) -> bool {
+        if !self.cx.foreign.objects() || self.logic {
+            return true;
+        }
+        let t = self.resolved_type(t);
+        let Some(id) = crate::objects::held(self.cx.sigs, &self.tys, t, false) else {
+            return true;
+        };
+        let name = &self.cx.sigs.adts[&id].name;
+        self.report(crate::objects::unsized_value(name, at));
+        false
     }
 
     /// `values.local`: a place that is assigned or borrowed by `&mut` is
@@ -11196,7 +11244,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         // the fields are private to the file that declares
                         // them, so no other file has a selection to keep
-                        if adt.file == self.file && self.is_reference(id) {
+                        if adt.foreign_object || adt.file == self.file && self.is_reference(id) {
                             self.reference_fields.push((n.index(), id));
                         }
                         // `mod.spec.closed`: a field the spec does not list
@@ -12278,6 +12326,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.not_assigned(l, r);
         }
         self.require_mutable(l, "assigned");
+        self.require_size(lt, l.span());
         if op == "=" {
             let exp = Exp {
                 ty: lt,
@@ -12413,6 +12462,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 ),
             ));
+            for i in &inits {
+                self.field_init(*i, None);
+            }
+            return self.error_ty();
+        }
+        if adt.foreign_object {
+            let name = adt.name.clone();
+            let a = crate::objects::article(&name);
+            self.report(
+                crate::objects::only_foreign(
+                    format!("only foreign code makes {a} `{name}`"),
+                    n.span(),
+                    "built here",
+                    &name,
+                )
+                .help("call a foreign function that gives one"),
+            );
             for i in &inits {
                 self.field_init(*i, None);
             }
@@ -14630,6 +14696,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         };
+        if adt.foreign_object {
+            let name = adt.name.clone();
+            self.report(
+                crate::objects::only_foreign(
+                    format!("no pattern takes `{name}` apart"),
+                    p.span(),
+                    "taken apart here",
+                    &name,
+                )
+                .help("read a field in a contract with `.`"),
+            );
+            for f in fields {
+                let u = self.error_ty();
+                self.field_pattern(f, u, mode);
+            }
+            return;
+        }
         if mode == Mode::Mut {
             self.require_projection(adt.item, p.span(), Some("borrowed by `&mut`"));
         }

@@ -1,7 +1,8 @@
 # An imported struct with no fields can be built and moved
 
 - **Kind:** soundness
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the build of `foreign.object.foreign` (RFC 0115): P0263 and P0333
 - **Blocks:** `foreign.object` of RFC 0115, which rests on no expression building such a type
 - **Rules:** `trust.import.struct`
 
@@ -33,3 +34,10 @@ example.
 ### 2026-12-23, project thread "Migrate large C++ codebases gradually"
 
 Found while drafting RFC 0115, with `proverb check` on main at `c8698cc59`.
+
+### 2026-12-25, project thread "Migrate large C++ codebases gradually"
+
+Closed on the build branch of RFC 0115. The first program is P0333, the others
+are P0263. Core has the same rule (`Program.foreignOk` in the model), so
+elaboration cannot let one through. The examples are in
+`compiler/crates/types/tests/ui/foreign-objects`.

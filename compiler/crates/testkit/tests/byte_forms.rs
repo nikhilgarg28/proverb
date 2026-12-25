@@ -36,6 +36,7 @@ fn program() -> Program {
         copy: true,
         discard: true,
         has_erased_fields: false,
+        foreign: false,
         fields: vec![
             Field {
                 name: "a".into(),
@@ -189,6 +190,7 @@ fn a_static_table_of_function_addresses() {
         copy: true,
         discard: true,
         has_erased_fields: false,
+        foreign: false,
         fields: vec![
             Field {
                 name: "f".into(),

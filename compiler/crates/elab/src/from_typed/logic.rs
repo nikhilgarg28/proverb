@@ -8800,16 +8800,22 @@ impl Types<'_> {
                 .collect(),
             _ => return None,
         };
+        let foreign = matches!(&self.d.kind, t::DeclKind::Struct(s) if s.foreign_object);
         let node = self.d.node;
         Some(
             ctors
                 .into_iter()
-                .map(|(c, fs)| {
-                    let fields = fs
+                .map(|(ctor, fs)| {
+                    let mut fields = fs
                         .iter()
                         .map(|f| Ok((f.name.clone(), self.model_type(node, f.ty)?)))
                         .collect::<R<Vec<_>>>()?;
-                    Ok((c.to_string(), fields))
+                    // what the declaration of a foreign object leaves out
+                    // is a part of its model too
+                    if foreign {
+                        fields.push((c::FOREIGN_REST.to_string(), t_::c("Nat", &[])));
+                    }
+                    Ok((ctor.to_string(), fields))
                 })
                 .collect(),
         )

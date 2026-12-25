@@ -2627,7 +2627,7 @@ fn elaborate_with_reads(
                     let i = id.0 as usize;
                     i < s.indices.len() || env.logical(d, s.locals[i].ty)
                 });
-            let fields = s
+            let mut fields = s
                 .fields
                 .iter()
                 .map(|f| {
@@ -2657,6 +2657,16 @@ fn elaborate_with_reads(
                     ))
                 })
                 .collect::<R<Vec<_>>>()?;
+            if s.foreign_object {
+                fields.push((
+                    c::FOREIGN_REST.to_string(),
+                    c::Ty::Logical {
+                        ty: c::LogicalTy::Ty {
+                            r#type: c::terms::mk::c(st, "Nat", &[]),
+                        },
+                    },
+                ));
+            }
             let model = env.models.get(&name).map(|m| m.name.clone());
             let own = env.own_models.get(&name).map(|o| c::OwnModel {
                 ty: c::tree::id(st, &o.ty),
@@ -2669,7 +2679,8 @@ fn elaborate_with_reads(
                 name,
                 type_params: tys.ty_params(st, d.node, &s.type_params)?,
                 indices: s.indices.iter().map(|i| i.name.clone()).collect(),
-                plain: !s.linear && !s.drops,
+                foreign: s.foreign_object,
+                plain: !s.linear && !s.drops && !s.foreign_object,
                 linear: s.linear,
                 copy: s.copy,
                 fields,
@@ -2681,7 +2692,8 @@ fn elaborate_with_reads(
                     .collect(),
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
                 phantom: s.phantom,
-                sealed: s.sealed.clone(),
+                // no module builds one or opens it
+                sealed: s.sealed.clone().filter(|_| !s.foreign_object),
             }))
         }
         t::DeclKind::Enum(e) => {

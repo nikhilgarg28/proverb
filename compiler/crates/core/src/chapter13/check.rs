@@ -1689,7 +1689,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(k.copy(self.st, &t), Rule::CheckCopy, "the type is not Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.is_unsized(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not copied"
                 );
@@ -1707,7 +1707,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
-                    !t.unsized_(),
+                    !k.is_unsized(self.st, &t),
                     Rule::CtxUnsized,
                     "an unsized place is not moved"
                 );
@@ -3309,7 +3309,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         &c,
                     ));
                 };
-                need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
+                need!(
+                    !k.is_unsized(self.st, &t),
+                    Rule::CheckReplace,
+                    "the place is unsized"
+                );
                 need!(
                     !t.is_logical(),
                     Rule::CheckReplace,
@@ -3947,7 +3951,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the name {x} is not fresh"
                 );
                 need!(
-                    !ty.unsized_(),
+                    !k.is_unsized(self.st, ty),
                     Rule::CtxUnsized,
                     "a local of an unsized type"
                 );
@@ -8007,14 +8011,15 @@ fn foreign_object(p: &Program, t: &Ty) -> bool {
         return false;
     };
     args.is_empty()
-        && indices.is_empty()
         && match p.structs.iter().find(|s| &s.name == name) {
-            Some(s) => s.type_params.is_empty() && s.indices.is_empty() && !s.phantom,
-            None => p
-                .enums
-                .iter()
-                .find(|e| &e.name == name)
-                .is_some_and(|e| e.type_params.is_empty() && !e.union && !e.phantom),
+            Some(s) => s.foreign || s.type_params.is_empty() && s.indices.is_empty() && !s.phantom,
+            None => {
+                indices.is_empty()
+                    && p.enums
+                        .iter()
+                        .find(|e| &e.name == name)
+                        .is_some_and(|e| e.type_params.is_empty() && !e.union && !e.phantom)
+            }
         }
 }
 
@@ -8309,6 +8314,7 @@ fn check_program_bodies(
     } = function_bodies(p, base)?;
     super::names::none_reserved(&functions, p)?;
     let p = &*super::any::prepare_types(&functions, st, p)?;
+    super::foreign::check(st, p, &functions)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session

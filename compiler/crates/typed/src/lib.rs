@@ -355,6 +355,11 @@ pub struct FieldDecl {
 pub struct StructDecl {
     #[serde(default)]
     pub c_abi: bool,
+    /// The type of an object that foreign code makes
+    /// (`foreign.object.foreign`): its fields are logical, and are not all
+    /// there is to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub foreign_object: bool,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,

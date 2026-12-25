@@ -17,6 +17,7 @@ fn program() -> Program {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            foreign: false,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),

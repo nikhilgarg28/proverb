@@ -118,6 +118,86 @@ def exclusiveResultError (w : World) (s : FnSig) : Option Nat := do
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
   return ret.getD s.node
 
+/-- The object of foreign code that a type holds where a value stands
+(`foreign.object.foreign`): itself or a part. A place of a type may be
+borrowed, so `borrowed` asks for a part alone. -/
+partial def heldObject (w : World) (borrowed : Bool) : Ty → Option String
+  | .adt key args => match w.adts[key]? with
+    | some a =>
+      if a.foreignObject then if borrowed then none else some key
+      else if hasClass w a.file a.node "Logical" then none
+      else args.findSome? (heldObject w false)
+    | none => args.findSome? (heldObject w false)
+  | .ptr t | .lent t _ => heldObject w true t
+  | .tuple ts => ts.findSome? (heldObject w false)
+  | .array t _ | .slice t | .any _ t => heldObject w false t
+  | .fnPtr ps r _ => (ps.findSome? (heldObject w false)).orElse fun _ => heldObject w false r
+  | _ => none
+
+/-- A value whose snapshot is data (`foreign.object.fields`). -/
+partial def isPlain (w : World) : Ty → Bool
+  | .int _ | .float _ | .bool | .char | .ptr _ => true
+  | .tuple ts => ts.all (isPlain w)
+  | .array t _ => isPlain w t
+  | .adt key _ => (w.adts[key]?).any fun a => w.files[a.file]!.src.has a.node "Extern"
+  | _ => false
+
+/-- What a field of an object of foreign code may hold
+(`foreign.object.fields`): numbers, snapshots of plain values, and logical
+structs, enums and tuples of these. A type inside itself is data when its
+other parts are. -/
+partial def isData (w : World) (seen : List Ty) (t : Ty) : Bool :=
+  if seen.contains t then true else
+  let all := fun (ts : List Ty) => ts.all (isData w (t :: seen))
+  match t with
+  | .nat | .logicInt | .bool | .char | .int _ | .error | .param _ => true
+  | .snap u => isPlain w u
+  | .tuple ts => all ts
+  | .adt key args => (w.adts[key]?).any fun a =>
+      hasClass w a.file a.node "Logical" && (a.kind != "EnumItem" || !a.variants.isEmpty) &&
+      all args && all (a.fields.toList.map (·.ty)) && a.variants.all (all ·.2)
+  | _ => false
+
+/-- Declarations that say more of an object than data for contracts
+(`foreign.object.fields`, P0333), and those that need a value of one
+(`foreign.object.foreign`, P0263). -/
+def objectErrors (w : World) : Array (Nat × String × Nat) := Id.run do
+  if !w.foreignObjects then return #[]
+  let mut out := #[]
+  let holds (borrowed : Bool) (t : Ty) : Bool := (heldObject w borrowed t).isSome
+  for (_, a) in w.adts.toList do
+    let f := w.files[a.file]!.src
+    let names := ((f.child a.node "FieldList").map f.nodes).getD #[]
+      |>.filter (f.kind · == "Field") |>.filterMap (f.child · "Ident")
+    if a.foreignObject then
+      if let some i := a.fields.findIdx? (!·.describes) then
+        out := out.push (a.file, "P0333", names[i]?.getD a.node)
+      else for (fl, i) in a.fields.zipIdx do
+        if !isData w [] fl.ty then
+          out := out.push (a.file, "P0333", names[i]?.getD a.node)
+    else if hasClass w a.file a.node "Logical" then continue
+    else
+      for (fl, i) in a.fields.zipIdx do
+        if !fl.logical && holds false fl.ty then
+          out := out.push (a.file, "P0263", names[i]?.getD a.node)
+      let variants := ((f.child a.node "VariantList").map f.nodes).getD #[] |>.filter (f.kind · == "Variant")
+      for (v, n) in a.variants.toList.zip variants.toList do
+        for t in v.2 do
+          if holds false t then out := out.push (a.file, "P0263", n)
+  for s in w.fns do
+    if s.logic then continue
+    let f := w.files[s.file]!.src
+    for p in s.params do
+      if holds (p.mode != .val) p.ty then out := out.push (s.file, "P0263", p.decl)
+    if holds (s.retMode != .val || !s.retPlaces.isEmpty) s.ret then
+      out := out.push (s.file, "P0263", (f.child s.node "Ret").getD s.node)
+  for i in w.instances do
+    let f := w.files[i.file]!.src
+    let written := (f.nodes i.node).filter (fun c => isType (f.kind c))
+    if holds false i.application.receiver || i.application.arguments.any (holds false) then
+      out := out.push (i.file, "P0263", written.back?.getD i.node)
+  return out
+
 /-- Annotated types are checked even when no function refers to them. -/
 def externTypeErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]

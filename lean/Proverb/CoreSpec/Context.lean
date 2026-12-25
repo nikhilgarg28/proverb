@@ -594,6 +594,9 @@ structure Decls (Tm LT : Type) where
   (`core.check.evidence`). -/
   proves : Ev Tm LT → CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
+  /-- A place of the type is only ever borrowed (`core.ctx.unsized`): a slice,
+  text, or an object that foreign code made (`foreign.object.foreign`). -/
+  unsized : CTy Tm LT → Bool := CTy.unsized
   /-- `core.ctx.own.cell`: discarded with no action. -/
   plain : CTy Tm LT → Prop
   /-- The trait value type is well formed (`core.any.type`): each binder
@@ -1274,10 +1277,10 @@ whole value is not either: `Writes` moves out only a local or a field of an
 open place. -/
 inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → State Tm LT → Prop
   | copy {S p rp T t} :
-      PlaceOk S p rp T (.whole t) → D.copy T → T.unsized = false → S.canRead K rp →
+      PlaceOk S p rp T (.whole t) → D.copy T → D.unsized T = false → S.canRead K rp →
       OperandOk S (.copy p) T t S
   | move {S S' p rp T t} :
-      PlaceOk S p rp T (.whole t) → ¬ D.copy T → T.unsized = false → T.isLogical = false →
+      PlaceOk S p rp T (.whole t) → ¬ D.copy T → D.unsized T = false → T.isLogical = false →
       S.canWrite K rp → Writes K D S rp .moved S' →
       OperandOk S (.move p) T t S'
   | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S
