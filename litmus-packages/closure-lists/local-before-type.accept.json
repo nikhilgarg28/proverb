@@ -1,0 +1,13 @@
+{
+  "question": "Does an entry mean the local when a type has the same name?",
+  "spec": [
+    "fn.capture.entry"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\nstruct limit { _seal: () }\n\nfn below(limit: u32) -> bool {\n    both([limit] |x| x < limit)\n}\n\n// below(5) => true\n// below(2) => false\n"
+  }
+}

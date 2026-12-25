@@ -1,0 +1,20 @@
+{
+  "question": "Can `mut` stand before a type in a capture list?",
+  "spec": [
+    "fn.capture.entry"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn check() -> bool needs(a: Abort) {\n    both([mut Abort] |x| true)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "The repository check reads sources without capture lists, so this one is held as pending."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nothing named `Abort` is in scope"
+  }
+}
