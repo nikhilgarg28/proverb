@@ -1616,7 +1616,7 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
     if let Some(why) = whole {
         refuse(
             format!("`{}` is declared `Literal`, and {why}", adt.name),
-            adt.class_span,
+            reader.item(adt.item).name_span,
             "this type has no constants".into(),
         );
         return out;

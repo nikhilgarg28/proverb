@@ -19,20 +19,22 @@ error[P0260]: `Found` is declared `Literal`, and its variant `At` is `Ptr<u8>`, 
   = the values of a `Literal` type are written out when the program is compiled
 
 error[P0260]: `Kept` is declared `Literal`, and is also declared `!Discard`
- --> app/main.prvb:5:1
+ --> app/main.prvb:6:8
   |
 5 | #[derive(!Discard, Literal)]
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this type has no constants
   | ---------------------------- declared `Literal` here
+6 | struct Kept { line: u32 }
+  |        ^^^^ this type has no constants
   |
   = the values of a `Literal` type are written out when the program is compiled
 
 error[P0260]: `Closed` is declared `Literal`, and also implements `Drop`, which would never run for a constant
- --> app/main.prvb:7:1
+ --> app/main.prvb:8:8
   |
 7 | #[derive(Literal)]
-  | ^^^^^^^^^^^^^^^^^^ this type has no constants
   | ------------------ declared `Literal` here
+8 | struct Closed { line: u32 }
+  |        ^^^^^^ this type has no constants
   |
   = the values of a `Literal` type are written out when the program is compiled
 

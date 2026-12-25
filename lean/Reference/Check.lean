@@ -6548,8 +6548,8 @@ where
   all (parts : List Ty) : Option Bool :=
     parts.foldlM (fun ok t => (literalType w t).map (ok && ·)) true
 
-/-- The lines `#[derive(Literal)]` is refused at (P0260): the class itself on
-a type with no constants, else each part that cannot be written out. -/
+/-- The lines `#[derive(Literal)]` is refused at (P0260): the name of a
+type with no constants, else each part that cannot be written out. -/
 def literalErrors (w : World) (a : Adt) : Array Nat := Id.run do
   if !hasClass w a.file a.node "Literal" then return #[]
   let (ci, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
@@ -6564,7 +6564,7 @@ def literalErrors (w : World) (a : Adt) : Array Nat := Id.run do
   if hasClass w a.file a.node "Logical" ||
       classes.any (fun b => g.has b "Bang" && names b "Discard") ||
       ((w.ifaces[a.key]?).getD #[]).contains "Drop" then
-    return ((classes.find? (names · "Literal")).map g.line).toArray
+    return ((g.child decl "Ident").map g.line).toArray
   let f := w.files[a.file]!.src
   let nodes := fun list part =>
     (((f.child a.node list).map f.nodes).getD #[]).filter (f.kind · == part)
