@@ -5,6 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Permissions that can be copied (RFC 0137, accepted, not built)
+
+- `Abort`, `Heap` and `Globals` are `Copy`, and `std` takes them by value: `needs(Abort)`
+  ([chapter 137](spec/137-proposed-copy-permissions.md)). Before, they were never `Copy`
+  and were lent by `&`.
+- A program may declare a permission of its own `Copy`. Before, no permission could be.
+- An entry of a `Copy` type is also satisfied by a value that is only borrowed, which is
+  copied (`fn.contract.find.copy`), as an argument is.
+
 ### Closures list everything they use (RFC 0123, accepted, not built)
 
 - The list in front of a run-time closure names the permissions and facts that

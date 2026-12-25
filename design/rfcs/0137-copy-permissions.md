@@ -1,6 +1,6 @@
 # RFC 0137: The permissions that a program starts with are `Copy`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/copy-permissions.md
 - **Supersedes:** none
 
@@ -22,9 +22,10 @@ call that writes the permission out, `f() # (&a)`, changes together with `f`.
 
 This changes three accepted RFCs: 0003, where these permissions are never `Copy` and
 are lent by `&`, 0080 (D24), and 0004, where no `Copy` type has a permission inside.
-RFC 0082 lends `&Heap` and `&Abort` in the signatures it shows. Accepting this RFC authorizes the build.
-Nothing is built on `main`. A local trial compiler has the change; what ran on it
-is under Unresolved questions.
+RFC 0082 lends `&Heap` and `&Abort` in the signatures it shows.
+
+The owner accepted this RFC on 2026-12-25. Nothing is built on `main`. A local trial
+compiler has the change; what ran on it is under Unresolved questions.
 
 ## Motivation
 
@@ -87,7 +88,7 @@ implementation writes for a trait whose entry is `&Self::Needs`.
 
 **Lookup.** `needs(Abort)` is found by its type, as before, and now also in a
 value held by `&` or `&mut`. Take a permission `Audit` that a program declares `Copy`,
-which it can today. With `a: &Audit` and `fn f(x: Audit)`, the call `f(a)` copies it.
+which the compiler accepts today though the rules don't. With `a: &Audit` and `fn f(x: Audit)`, the call `f(a)` copies it.
 With `fn f() needs(Audit)`, both `f()` and `f() # (a)` are refused. That difference
 between entries and arguments goes, for every `Copy` type.
 
@@ -191,8 +192,7 @@ end and need none.
 
 ## Unresolved questions
 
-Whether to accept, in [copy-permissions](../../issues/copy-permissions.md). It
-blocks how threads get their permissions. Accepting is recommended.
+None. [copy-permissions](../../issues/copy-permissions.md) has the decision.
 
 What has been run, on 2026-12-25, on a trial compiler that is `main` of that day
 with four changes: the three declarations, the signatures of `std`, the lookup, and

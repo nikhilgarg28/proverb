@@ -76,7 +76,7 @@ predate numbered RFCs without changing their status.
 | [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
 | [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFCs 0121 and 0130, accepted, not built) |
 | [132-proposed-loop-writes](132-proposed-loop-writes.md) | Which writes make a loop forget a fact (RFC 0132, accepted, not built) |
-| [137-proposed-copy-permissions](137-proposed-copy-permissions.md) | Permissions that can be copied, `Abort`, `Heap` and `Globals` among them (RFC 0137, proposed) |
+| [137-proposed-copy-permissions](137-proposed-copy-permissions.md) | Permissions that can be copied, `Abort`, `Heap` and `Globals` among them (RFC 0137, accepted, not built) |
 
 ## Conventions
 

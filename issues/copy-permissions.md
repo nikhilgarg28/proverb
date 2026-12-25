@@ -1,7 +1,8 @@
 # Are the permissions a program starts with `Copy`?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-25, accepting RFC 0137 ([root-permissions-are-copy](../design/decisions/root-permissions-are-copy.md))
 - **Blocks:** how a new thread gets its permissions (RFC 0134, not written yet)
 - **Rules:** `perm.copy`, `perm.root.copy`, `fn.contract.find.copy`
 
@@ -40,3 +41,9 @@ function it calls, that an entry by value kept the same `Abort` from a later ent
 of revisions, and that `std::perm::start` lets any program make the roots. The text, the
 rules and the examples were changed accordingly, and the last point has its own issue,
 [start-makes-root-permissions](start-makes-root-permissions.md).
+
+### 2026-12-25, accepted
+
+The owner chose "Accept it" for "Accept RFC 0137: Abort, Heap and Globals are Copy,
+passed by value?", after being told that lending `&Abort` for one call no longer bounds it
+to that call, and of the gap in `std::perm::start`.

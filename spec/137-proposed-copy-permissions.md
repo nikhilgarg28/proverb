@@ -1,8 +1,8 @@
 # 137. Proposed: permissions that can be copied (RFC 0137)
 
-**Every rule in this chapter is proposed by
-[RFC 0137](../design/rfcs/0137-copy-permissions.md). None binds until the
-owner accepts it.** The build then moves them to chapters 8 and 18.
+**The rules in this chapter were accepted on 2026-12-25 with
+[RFC 0137](../design/rfcs/0137-copy-permissions.md). They are not implemented yet.**
+The build moves them to chapters 8 and 18.
 
 r[perm.copy]
 A permission type is `Copy` if its declaration says so,
@@ -78,10 +78,6 @@ fn lent() needs(&Once) { spend() }                      // reject
 | `mem.alloc.sys`, `mem.alloc.failure` | The trusted declaration of the allocating function needs `Heap`; `or_abort` needs `Abort` |
 | `test.termination`, `builtin.assert` | `report` has `needs(Abort)`; the diagnostic needs no root beyond `Abort` |
 | The definitions of *plain* and *Copy* in chapter 13 | A permission declared `Copy` is both |
-
-In [TRUST.md](../design/TRUST.md), `trusted.roots` says that nothing else creates a
-root, "except as a copy of one", and `assumed.c-contracts` speaks of a root that the
-`needs` block "does not list".
 
 In chapters 18 and 93, a signature of `std` that says `&Abort`, `&Heap` or
 `&Globals` says `Abort`, `Heap` or `Globals`.
