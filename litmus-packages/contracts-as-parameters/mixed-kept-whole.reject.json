@@ -6,7 +6,8 @@
   "fn.result.logical",
   "fn.accessor",
   "fn.accessor.mixed",
-  "core.check.accessor"
+  "core.check.accessor",
+  "core.check.call"
  ],
  "rfc": "0135",
  "entry": "app",

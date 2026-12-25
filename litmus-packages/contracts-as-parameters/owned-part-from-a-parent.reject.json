@@ -5,7 +5,10 @@
   "core.check.return",
   "fn.accessor.mixed",
   "core.syntax.functions",
-  "core.syntax.statements"
+  "core.syntax.statements",
+  "fn.accessor.origin",
+  "core.check.accessor.pass",
+  "core.check.accessor-def"
  ],
  "rfc": "0135",
  "entry": "app",

@@ -1,12 +1,13 @@
 {
-  "question": "Does a `match` hand on what the last call of each arm gives, when an arm that does not reach its end gives nothing?",
-  "spec": [
-    "fn.contract.tail.branches"
-  ],
-  "rfc": "0135",
-  "entry": "app",
-  "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }\nfn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 }\nfn f(o: Option<u32>, t: Ticket) -> u32 gives(Ticket) {\n    let r = match o {\n        Some(_) => stamp(t),\n        None => return 0,\n    };\n    r\n}\n"
-  }
+ "question": "Does a `match` hand on what the last call of each arm gives, when an arm that does not reach its end gives nothing?",
+ "spec": [
+  "fn.contract.tail.branches",
+  "elab.join"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }\nfn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 }\nfn f(o: Option<u32>, t: Ticket) -> u32 gives(Ticket) {\n    let r = match o {\n        Some(_) => stamp(t),\n        None => return 0,\n    };\n    r\n}\n"
+ }
 }

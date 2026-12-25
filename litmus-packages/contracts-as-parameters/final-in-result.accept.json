@@ -1,12 +1,13 @@
 {
-  "question": "May the proof in a result list speak of the value a `&mut` parameter has on return?",
-  "spec": [
-    "fn.contract.final"
-  ],
-  "rfc": "0135",
-  "entry": "app",
-  "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn set(n: &mut u32) -> (old: u32, h: @(final!(n) === 3)) {\n    let old = n;\n    n = 3;\n    (old, _)\n}\nfn f() {\n    let mut n = 0u32;\n    let (_old, h) = set(&mut n);\n    prove!(n === 3) by h;\n}\n"
-  }
+ "question": "May the proof in a result list speak of the value a `&mut` parameter has on return?",
+ "spec": [
+  "fn.contract.final",
+  "types.tuple.dependent"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "fn set(n: &mut u32) -> (old: u32, h: @(final!(n) === 3)) {\n    let old = n;\n    n = 3;\n    (old, _)\n}\nfn f() {\n    let mut n = 0u32;\n    let (_old, h) = set(&mut n);\n    prove!(n === 3) by h;\n}\n"
+ }
 }

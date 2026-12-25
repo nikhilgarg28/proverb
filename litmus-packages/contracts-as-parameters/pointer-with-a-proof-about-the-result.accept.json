@@ -1,0 +1,12 @@
+{
+  "question": "May a pointer's result state what `gives` says about the result?",
+  "spec": [
+    "fn.pointer.from"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn digit(n: u32) -> (r: u32) gives(@(r < 10)) { n % 10 }\nfn f() -> u32 {\n    let p: fn(u32) -> (r: u32, @(r < 10)) = digit;\n    let (r, _h) = p(12);\n    r\n}\n"
+  }
+}

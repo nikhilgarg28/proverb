@@ -2,13 +2,15 @@
  "question": "Can a `let` name an entry that only one branch gives?",
  "spec": [
   "fn.contract.tail.branches",
-  "fn.contract.explicit"
+  "fn.contract.explicit",
+  "elab.table",
+  "elab.join"
  ],
  "rfc": "0135",
  "entry": "app",
  "files": {
   "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-  "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }\nfn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 }\nfn f(c: bool, t: Ticket) -> (u32, Ticket) {\n    let r # s = if c { stamp(t) } else { 2 };\n    (r, s)\n}\n"
+  "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }\nfn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 }\nfn f(c: bool, t: Ticket) -> (u32, Ticket) {\n    let r # s = if c { stamp(t) } else { let Ticket { } = t; 2 };\n    (r, s)\n}\n"
  },
  "error": {
   "path": "app/src/lib.prvb",
