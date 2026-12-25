@@ -1,0 +1,11 @@
+//~ exit 42
+// A closure that a trait with `Needs` takes borrows `Abort` for `assert!`.
+use std::perm::Abort;
+
+fn large(end: u32) -> usize needs(&Abort) {
+    (0u32..end).filter(|x| { assert!(x < 9); x > 2 }).count()
+}
+
+fn main() -> u32 needs(Abort) {
+    if large(5) == 2 { 42 } else { 1 }
+}
