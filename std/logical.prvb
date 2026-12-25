@@ -65,6 +65,7 @@ pub use foundation::logical::{
     project_read,
     take_list,
     drop_list,
+    splice_list,
     take_length,
     drop_length,
     project_view,
