@@ -1,6 +1,6 @@
 # RFC 0143: C allocators are named by types
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/c-allocators-by-type.md
 - **Supersedes:** none
 
@@ -131,9 +131,8 @@ and `dealloc` trusts its caller to give the right one.
 
 ## Unresolved questions
 
-Whether `push` works over every allocator is the owner's to choose, in
-`issues/c-allocators-by-type.md`. The recommendation is yes. An independent
-review of this text is still to be made.
+None. The owner chose names by type on 2026-12-25 20:57Z, and accepted this RFC
+with `push` over every allocator at 21:36Z.
 
 The build changes `foundation::corp`, `std::alloc`, `std::mem`, `std::vec` and
 the check behind `P0290`, and runs the examples above.

@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### C allocators named by types (RFC 0143, accepted, not built)
+
+- `AllocId::of<T>()` replaces `AllocId::named(k)`, so two packages can't name
+  one allocator by accident.
+- `Vec::push` works over every allocator, for a caller that holds `&Abort`.
+
 ### Named allocators (RFC 0139, accepted, not built)
 
 - `Malloc`, the C library's allocator, replaces `System` and `Global`, and

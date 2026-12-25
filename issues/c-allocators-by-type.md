@@ -18,15 +18,16 @@ library, name one allocator. The `Fresh` of one is then the `Fresh` of the
 other, and its block may go to the other's `free`. A program that does this
 with `std`'s own `SYS`, which is `AllocId::named(0)`, checks today.
 
-## Decision
+## Required behavior
 
-1. An allocator is named by a type, `AllocId::of<Mimalloc>()`, and
-   `AllocId::named` goes away. The owner chose this on 2026-12-25.
-2. RFC 0143 also proposes that `Vec::push` works over every allocator.
-   Recommendation: accept.
+As RFC 0143 says. An allocator is named by a type, `AllocId::of<Mimalloc>()`,
+and `AllocId::named` goes away. `Vec::push` works over every allocator.
 
 ## Log
 
 ### 2026-12-25, thread "Build machine model, Box and Vec"
 
 Found while writing an allocator over C functions outside `std`.
+
+The owner chose names by type (20:57Z) and accepted RFC 0143 with `push` over
+every allocator (21:36Z). What is left is the build.

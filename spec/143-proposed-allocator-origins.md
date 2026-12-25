@@ -1,8 +1,8 @@
 # 143. Proposed: C allocators are named by types (RFC 0143)
 
 **This chapter is from
-[RFC 0143](../design/rfcs/0143-allocators-are-named-by-types.md). It is a
-proposal, and nothing here binds yet.** It replaces `AllocId::named` in
+[RFC 0143](../design/rfcs/0143-allocators-are-named-by-types.md), accepted
+2026-12-25 and not yet built.** It replaces `AllocId::named` in
 `env.fresh` (chapter 90), the last sentence of `mem.alloc.failure` (chapter 9)
 and the third sentence of `mem.alloc.malloc` (chapter 139).
 

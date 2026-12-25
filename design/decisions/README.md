@@ -47,6 +47,7 @@ when it is out of date.
 | [Require bounds for Index observations and separate independent cells from general IndexMut](bounded-index-observation.md) | 2026-12-21 | `ops.index`, std | — |
 | [Bounded omega-style `linear` procedure in search with caps; certificate checked by kernel (RFC 0047)](bounded-linear-arithmetic-in-search.md) | 2026-12-10 | search | D41 |
 | [`copy`, `move` and `write_bytes` count elements of `T`, not bytes](bulk-operations-count-elements.md) | 2026-12-18 19:16Z | `mach.model` | D161 |
+| [A C allocator is named by a type of its own crate, `AllocId::of<Mimalloc>()`, not by a number](c-allocators-named-by-types.md) | 2026-12-25 20:57Z, 21:36Z | `mem.alloc.origin`, `env.fresh` | — |
 | [C `const T *` is written as a `const` mark on a pointer type in import blocks only (`buf: const Ptr<u8>`, nestable), changing only the C spelling the header check compares; no new type](c-const-pointer-mark.md) | 2026-12-17 19:13Z | ch11 `trust.import.types` | D126 |
 | [Header lookup order; exact C type compatibility](c-header-lookup-order.md) | 2026-12-15 22:38Z, 23:04Z | ch11 | D99 |
 | [Decision 5: target-specific C header validation in `check`; header found beside the importing file, then the system path; prototypes compared by C type compatibility; C names are plain aliases in `std::ffi`](c-header-validation-in-check.md) | 2026-12-15 | ch11 | D90 |
@@ -248,6 +249,7 @@ when it is out of date.
 | [A proposition refers to itself only as a whole `&&` part of an arm, possibly under `forall` or on the right of `==>`](proposition-self-reference-is-a-whole-part.md) | 2026-12-13 02:46Z | logic.prop.decl.recursive | — |
 | [`prove!(_) by e` proves whatever is due at its place](prove-of-a-hole-asks-for-what-is-due.md) | 2026-12-23 06:17Z | `logic.prove.due` (RFC 0101, S2) | — |
 | [**Proverb works on any hardware where Rust runs**](proverb-runs-wherever-rust-runs.md) | 2026-12-12 09:25Z | all | D64 |
+| [A container's function that asks for `&Abort` may end the program when memory runs out, whichever allocator it has; `Vec::push` works over all of them](push-over-every-allocator.md) | 2026-12-25 21:36Z | `mem.alloc.abort`, `mem.alloc.failure` | — |
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |
 | [Lending sugar applies only to method receivers and general scope access syntax is deferred](receiver-lending.md) | 2026-12-20 | ops.deref.dot, fn.method.receiver | — |
