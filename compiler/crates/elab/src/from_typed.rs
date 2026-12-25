@@ -13964,6 +13964,13 @@ impl<'a> Body<'a> {
                 // a logical local of the body from here on
                 self.contract.push(*local);
             }
+            // `let P::Arm @ (h, ..) = e;` (`logic.prop.match.let`)
+            t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
+            } if matches!(pat.kind, t::PatKind::Proof { .. }) => self.parts_apart(pat, e)?,
             // `let before = snap!(p);`: a logical value of the body, defined
             // where it stands (`core.ctx`), from here on a logical local
             t::Stmt::Let {
@@ -17432,6 +17439,44 @@ impl<'a> Body<'a> {
         self.fact_value(x, e, written)
     }
 
+    /// `let P::Arm @ (h, ..) = e;` (`logic.prop.match.let`): the arm's whole
+    /// condition is a fact here, and so is each part that has a name.
+    fn parts_apart(&mut self, pat: &t::Pat, e: &t::Expr) -> R<()> {
+        let mut found = None;
+        let (value, _) = self.read_logic(None, |tys, s| {
+            let apart = tys.parts_apart(pat, e, s)?;
+            let value = apart.value.clone();
+            found = Some(apart);
+            Ok(value)
+        })?;
+        let props::PartsApart { prop, named, .. } = found.expect("read above");
+        // what each name proves is about the values the places have here
+        // (`logic.capture`)
+        let now = self.captured_now(&prop, pat.node)?.unwrap_or_default();
+        let whole = self.fresh("fact");
+        self.let_fact(whole.clone(), &replace_now(&prop, &now), &value);
+        if self.level > 0 {
+            self.scoped_facts.push((whole.clone(), self.level));
+        }
+        let whole = c::TmTree::Var { x: whole };
+        for (local, prop, value) in named {
+            let prop = replace_now(&holes::instantiate(&prop, &whole), &now);
+            let value = replace_now(&holes::instantiate(&value, &whole), &now);
+            let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(local)) else {
+                return unsupported(pat.node, "a part of a proof of this type");
+            };
+            self.stated.push((*p, prop.clone()));
+            let x = self.local(local);
+            self.let_fact(x.clone(), &prop, &value);
+            if self.level > 0 {
+                self.scoped_facts.push((x, self.level));
+            }
+            self.keep(local);
+            self.contract.push(local);
+        }
+        Ok(())
+    }
+
     fn fact_value(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
         // `prove(P) by { .. }` in a body: the block proves `P` as the
         // block of `let h: @(P) = { .. }` does, its statements run where
@@ -20814,6 +20859,15 @@ impl<'a> Body<'a> {
     /// here as a logical value of the body and read by name: `t` then
     /// means the same wherever it is used later.
     fn capture_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<c::TmTree> {
+        Ok(match self.captured_now(t, at)? {
+            Some(bound) => replace_now(t, &bound),
+            None => t.clone(),
+        })
+    }
+
+    /// The names [`Self::capture_now`] gives the current values that `t`
+    /// reads, by number: none where one is of no local of the body.
+    fn captured_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<Option<Vec<(u32, String)>>> {
         let mut nows = vec![];
         collect_now(t, &mut nows);
         let mut bound: Vec<(u32, String)> = vec![];
@@ -20822,11 +20876,11 @@ impl<'a> Body<'a> {
                 continue;
             }
             let Some(l) = self.names.iter().position(|n| *n == x) else {
-                return Ok(t.clone());
+                return Ok(None);
             };
             bound.push((id, self.capture(id, t::LocalId(l as u32), at)?));
         }
-        Ok(replace_now(t, &bound))
+        Ok(Some(bound))
     }
 
     /// Bind the current value of the local `l`, numbered `id`, as a logical
