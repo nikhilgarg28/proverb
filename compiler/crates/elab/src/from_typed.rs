@@ -9225,7 +9225,7 @@ impl<'a> Body<'a> {
                 if let Some(&node) = self.strategies.get(&of) {
                     self.strategies.insert(id, node);
                 }
-                *proof = self.id(&holes::renumbered(&hole, id));
+                *proof = self.id(&hole.renumber(&[(of, id)]));
             }
         });
         (read, write)
