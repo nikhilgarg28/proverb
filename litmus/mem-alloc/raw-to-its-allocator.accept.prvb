@@ -1,0 +1,14 @@
+//~ question: Can a block be freed through the allocator that issued it?
+//~ spec: mem.alloc.trait
+//~ rfc: 0090
+
+use foundation::logical::Nat;
+use foundation::mem::Loc;
+use std::alloc::{Allocator, Raw};
+
+fn back<A: Allocator, B: Allocator, a: Loc, n: Nat>(from: &mut A, to: &mut B, raw: Raw<a, n>)
+    needs(@(n > 0), @(raw.ticket.issuer() === A::id()))
+{
+    from.free(raw)
+}
+
