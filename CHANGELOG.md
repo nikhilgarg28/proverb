@@ -5,13 +5,10 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
-### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
-- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
-  lost asks that no other claim owns a part of the place (`corp.owns`). A program
-  can then no longer lose such a value through a Corp it writes itself.
-- A place that several claims own, like the inside of a lock, can't take such a
-  value until a later RFC. std has no such type.
+- A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
+  tuple by value can ([chapter 136](spec/136-proposed-places-with-proofs.md)).
 
 ### Closures list everything they use (RFC 0123, accepted, not built)
 
@@ -43,6 +40,14 @@ only the current rules; the history lives here.
   contract could contain it.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
+
+### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+
+- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
+  lost asks that no other claim owns a part of the place (`corp.owns`). A program
+  can then no longer lose such a value through a Corp it writes itself.
+- A place that several claims own, like the inside of a lock, can't take such a
+  value until a later RFC. std has no such type.
 
 ## 2026-12-24
 
