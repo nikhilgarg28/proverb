@@ -1185,14 +1185,14 @@ impl P<'_> {
         self.leave_brackets(no_struct);
     }
 
-    /// An entry of a capture list (`syntax.capture.entry`): a mode and a name
-    /// or a type. A single name is a token, whichever of the two it is;
-    /// resolution tells them apart (`fn.capture.entry`).
+    /// An entry of a capture list (`syntax.capture.entry`): a mode, and
+    /// `self` or a type. A single name parses as a type also where it is a
+    /// local's; resolution tells the two apart (`fn.capture.entry`).
     fn capture(&mut self) {
         let entry = self.open();
         self.eat(Amp);
         self.eat(Mut);
-        if self.at_any(&[Ident, SelfLower]) && matches!(self.nth(1), Comma | RBracket) {
+        if self.at(SelfLower) {
             self.bump();
         } else if self.at_type_start() {
             self.ty();

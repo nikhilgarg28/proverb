@@ -36,6 +36,20 @@ pub trait Fungible {
     logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
 }
 
+// The value that an entry by type in a closure's capture list stands for
+// (`fn.capture.by-type`). The compiler writes these calls.
+pub fn held<T: ?Discard + Fungible>() -> (t: &T) needs(value: &T) {
+    &value
+}
+
+pub fn held_mut<T: ?Discard + Fungible>() -> (t: &mut T) needs(value: &mut T) {
+    &mut value
+}
+
+pub fn taken<T: ?Discard + Fungible>() -> T needs(value: T) {
+    value
+}
+
 impl Fungible for () {
     logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
         _

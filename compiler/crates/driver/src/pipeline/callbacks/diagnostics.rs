@@ -246,7 +246,7 @@ fn diagnose(
                 continue;
             }
             if let Some(&(at, _)) = reads.iter().find(|(at, id)| {
-                *id == entry.declaration && (lhs.index()..lhs.end_index()).contains(at)
+                Some(*id) == entry.declaration && (lhs.index()..lhs.end_index()).contains(at)
             }) {
                 return if entry.mode == Mode::Shared {
                     error(

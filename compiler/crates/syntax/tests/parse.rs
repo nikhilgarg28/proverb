@@ -848,6 +848,11 @@ fn direct_capture_headers() {
         ("[x, mut y, &z, &mut self] |p: u32| p", Some(4)),
         ("[] || 0", Some(0)),
         ("[x,] |v| [v] || v", Some(2)),
+        (
+            "[r, &Alive<k>, &mut a::B, @(i < 4 && j > 2), (A, B)] |x| x",
+            Some(5),
+        ),
+        ("[[u8; 4]] |x| x", Some(1)),
         ("[x] | y", None),
         ("([x]) | y | z", None),
         ("[x; 3][0]", None),

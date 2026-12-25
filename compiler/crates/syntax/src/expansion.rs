@@ -742,7 +742,7 @@ pub fn closure_parameter(
                 passed.extend(args.children().filter(|&n| names(n)).map(|n| n.index()));
             }
             if call.kind() == K::Capture
-                && let Some(name) = call.child(K::Ident)
+                && let Some(name) = call.captured_name()
                 && bindings.iter().any(|&b| refers(name, b))
             {
                 passed.push(call.index());
