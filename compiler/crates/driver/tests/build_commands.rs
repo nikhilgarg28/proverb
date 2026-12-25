@@ -11237,6 +11237,26 @@ fn closures_borrow_slices_and_text() {
     }
 }
 
+/// A call takes a free value for an entry of `needs`, and says that the only
+/// one is held when there is no other.
+#[test]
+fn a_call_finds_a_free_value_for_an_entry() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"free_entry\"\n");
+    let source = include_str!("../../elab/tests/free-entry.prvb");
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    for body in ["let _held = &mut only; write();", "write_with(&mut only);"] {
+        let held = format!("{source}\nfn held() needs(only: &mut Book) {{ {body} }}\n");
+        w.write("src/main.prvb", &held);
+        let out = w.run(&["run"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains("P0307"), "{body}: {}", text(&out));
+    }
+}
+
 /// The key of a `using` block, a number and a logical parameter in the type
 /// of what a closure takes or holds.
 #[test]
