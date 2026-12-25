@@ -266,6 +266,58 @@ position `i`. It moves forward over a token that changes nothing for this name,
 and back over a block that is being closed. The loop keeps it for every name of
 the table at once.
 
+### Once more, with a shorter proof
+
+[stage/short.prvb](stage/short.prvb) is the resolver with a table by name again:
+the same algorithm and the same meaning of a name. Only the way it is specified
+and proven differs. Lines without comments:
+
+| | `byname.prvb` | `short.prvb` |
+|---|---|---|
+| specification | 35 | 29 |
+| functions, with their proof steps | 231 | 163 |
+| lemmas and imports | 563 | 322 |
+| all | 829 | 514 |
+
+It checks in 1.45 s (`byname.prvb`: 1.65 s on the same machine). 19 broken
+versions are rejected (`stage/broken.py <proverb> short.prvb`), it agrees with the
+direct reading of the specification on the 2,015,539 programs, and its C is not
+slower than that of `byname.prvb`.
+
+Removing steps does not shorten such a proof: of the lines of `byname.prvb` only 10
+could go one at a time. What did shorten it, the largest first:
+
+1. **A definition is a declared proposition** (`prop`), not a `logic fn` that
+   returns a `Prop`. A pattern takes its proof apart and names the parts, and
+   writing the parts builds it:
+
+   ```
+   let Last::Is @ (_, starts, open, low, none) = h;
+   Last::Is @ (_, starts, |p| .., |k, h| .., none)
+   ```
+
+   In `byname.prvb` each part taken out was a `let` that repeats the statement and
+   opens the definition by search (34 times), each proof built ended with such a
+   search (32 times), and 13 lemmas did nothing else.
+2. **One number for the depth of blocks**, an `Int`, instead of two counts whose
+   differences are compared. That is a simpler specification, so this part of the
+   saving is not due to the language.
+3. **One general lemma for a write to a slice** (`put`): what is known of every
+   other element stays known. `byname.prvb` had a second one for a slice that is
+   filled from the front, which is a case of the first.
+4. **The writes that all branches share are one function** (`record`) with a
+   contract, so that their proof is there once.
+
+What is still long, and why:
+
+- A fact about `x` that is needed about `y`, where `x === y`, is moved by hand
+  (`at_equal`, with the property written out): 12 calls.
+- Each branch of a loop ends with one assignment for each fact the loop keeps,
+  `size = _; links = _; outs = _;`, because the slices were written to.
+- In running code a proof cannot be taken apart by a pattern when code follows
+  (P0232), and a proof of a declared proposition cannot be written there with its
+  constructor (P0300). Both need a lemma that does only that.
+
 ### B. Lean checks the model and the code
 
 `proverb elab --core` already contains what Lean needs: every proof is a

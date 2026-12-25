@@ -1,6 +1,6 @@
 """Break the resolver in several ways and confirm the compiler rejects each.
 
-    python3 broken.py <proverb> [scopes_short.prvb | table.prvb | onepass.prvb | byname.prvb]
+    python3 broken.py <proverb> [scopes_short.prvb | table.prvb | onepass.prvb | byname.prvb | short.prvb]
 """
 import os
 import subprocess
@@ -66,6 +66,30 @@ if FILE == "byname.prvb":
         "never closes": ("            let r = close(&kinds, &names, &out, &link, &mut now, i, cur, ks, ns);", "            let r = cur;"),
         "never writes an answer": (USE, USE.replace("out[i] = a", "out[i] = zed")),
         "does not write a use": (USE, USE.replace("            out[i] = a;\n", "")),
+        "leaves out the last token": ("while i < kinds.len() {", "while i + 1 < kinds.len() {"),
+        "looks up another name": ("let name = names[i] as usize;", "let name = names[0] as usize;"),
+        "starts with any table": ("        zero: @(forall |n: Nat| n < now.len() ==> now[n] === 0),\n", "        zero: @(forall |n: Nat| n < now.len() ==> now[n] <= 1),\n"),
+        "takes names that are not in the table": ("        fit: @(forall |k: Nat| k < names.len() ==> nth(ns, 0, k) < now.len()),\n        zero", "        fit: @(forall |k: Nat| k < names.len() ==> nth(ns, 0, k) <= now.len()),\n        zero"),
+    }
+
+if FILE == "short.prvb":
+    USE = "record(&mut out, &mut link, i, a, 0, ks, ns);"
+    VERSIONS = {
+        "does not enter a declaration in the table": ("            now[name] = j;\n", ""),
+        "enters the position itself": ("            now[name] = j;\n", "            now[name] = i;\n"),
+        "enters a declaration under another name": ("            now[name] = j;\n", "            now[0] = j;\n"),
+        "does not put an outer declaration back": ("        now[x] = a;\n", ""),
+        "forgets the name when its block closes": ("        now[x] = a;\n", "        now[x] = 0;\n"),
+        "puts back under another name": ("let x = names[j] as usize;", "let x = names[i] as usize;"),
+        "puts back what the wrong entry says": ("        let a = out[j];\n", "        let a = out[i];\n"),
+        "closes at a declaration": ("        if kinds[j] == 1 {", "        if kinds[j] == 3 {"),
+        "closes every block": ("            return e;\n", "            return 0;\n"),
+        "closes no block": ("            return e;\n", "            return r;\n"),
+        "follows the link of another token": ("        let e = link[j];", "        let e = link[i];"),
+        "never closes": ("            let r = close(&kinds, &names, &out, &link, &mut now, i, cur, ks, ns);", "            let r = cur;"),
+        "never writes an answer": ("    out[i] = a;\n", ""),
+        "writes the wrong answer": (USE, USE.replace("i, a", "i, 0")),
+        "does not record a use": (USE, ""),
         "leaves out the last token": ("while i < kinds.len() {", "while i + 1 < kinds.len() {"),
         "looks up another name": ("let name = names[i] as usize;", "let name = names[0] as usize;"),
         "starts with any table": ("        zero: @(forall |n: Nat| n < now.len() ==> now[n] === 0),\n", "        zero: @(forall |n: Nat| n < now.len() ==> now[n] <= 1),\n"),
