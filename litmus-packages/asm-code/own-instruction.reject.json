@@ -16,8 +16,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "only `foundation::arch` declares instructions"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }
