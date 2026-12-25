@@ -1,0 +1,11 @@
+//~ question: May a logical type's proof field be about parts that contain it through another type?
+//~ spec: types.group.logical
+//~ rfc: 0127
+
+#[derive(Logical)]
+struct Twin { left: Side, right: Side, same: @(left === right) } //~ error[P0239]: `same` is about parts that contain `Twin` itself
+
+#[derive(Logical)]
+enum Side { End, More(Twin) }
+
+fn main() {}

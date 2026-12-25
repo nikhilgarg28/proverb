@@ -28,6 +28,7 @@
 
 use super::{Context, Id, Kernel, Node, Result, Term};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// A constructor: its name `T.c` and its closed type, a Pi type over the
 /// type's parameters then its fields, ending in the type at its parameters
@@ -414,7 +415,7 @@ impl Kernel {
 
     /// Whether an admitted inductive declaration is a proposition.
     pub(super) fn is_prop(&self, t: &str) -> bool {
-        self.inductives.get(t).is_some_and(Admitted::is_prop)
+        self.inductives.get(t).is_some_and(|a| a.is_prop())
     }
 
     /// Admit, in order, those of `inductives` that follow the definition
@@ -505,6 +506,7 @@ impl Kernel {
             self.inductive_types.remove(&i.name);
             // A retry may give the same type name a different telescope.
             self.inferred.clear();
+            self.known_types.clear();
             self.compared.clear();
         })?;
         for (k, c) in ctors.iter().enumerate() {
@@ -512,13 +514,13 @@ impl Kernel {
         }
         self.inductives.insert(
             i.name.clone(),
-            Admitted {
+            Arc::new(Admitted {
                 params: i.params,
                 param_types,
                 prop,
                 ctors,
                 aux,
-            },
+            }),
         );
         Ok(())
     }
@@ -875,7 +877,7 @@ impl Kernel {
         if self.inductives[&t].is_prop() {
             return Ok(None);
         }
-        let a = self.inductives[&t].clone();
+        let a = Arc::clone(&self.inductives[&t]);
         let n = a.params as usize;
         let blocks = a.blocks() as usize;
         let m = a.all_ctors() as usize;
