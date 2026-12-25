@@ -11411,7 +11411,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Std(s, _) => {
                 let shown = self.show(rty);
                 let key = Kind::Std(s, crate::ty::List::ANY);
-                match self.find_primitive_method(key, &shown, &name, name_tok) {
+                match self.find_primitive_method(key, &shown, &name, name_tok, false) {
                     Method::Fn(fid, _) if self.cx.sigs.fns[fid.0 as usize].receiver.is_none() => {
                         self.report(
                             Diagnostic::new(

@@ -1878,7 +1878,7 @@ fn solve_reporting(
     let defs = definitions(st, l);
     let read = |st: &mut Store, t: Tm| {
         let t = t.subst(st, &defs);
-        record_fields(st, t)
+        written_fields(st, t, &mut FxMap::default())
     };
     let goal = stated.subst(st, &defs);
     let goal = component_comparisons(k, st, l, goal, &mut FxMap::default());

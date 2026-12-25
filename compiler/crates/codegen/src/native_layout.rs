@@ -474,6 +474,7 @@ mod tests {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            align: None,
             fields: fields
                 .iter()
                 .map(|&t| Field {
