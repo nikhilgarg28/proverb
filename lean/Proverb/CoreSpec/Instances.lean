@@ -365,7 +365,7 @@ partial def prove (P : Program) (t : Ty) (b : Bound) : Option Ev := do
       let tuple := match t with | .tuple ts _ => (P.tupleScopeImpl (tupleScopeImplName ts.length)).toList | _ => []
       (tuple ++ P.impls).findSome? fun i => do
         guard (i.trait == b.trait)
-        let σ ← matchTys (i.typeParams.map (·.name)) [] (arrayReceiver i (t :: args) :: i.args) (t :: args)
+        let σ ← matchTys (i.typeParams.map (·.name)) [] (i.ty :: i.args) (t :: args)
         let ι ← implIndices i (t :: args) (some b.indices)
         let types ← i.typeParams.mapM fun p => σ.lookup p.name
         let reqs ← i.typeParams.flatMapM fun p => p.bounds.mapM fun r => do

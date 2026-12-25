@@ -29,7 +29,7 @@ impl Flag for Pair {
     get = pair_get;
 }
 
-impl<T: Flag> Flag for [T; N] {
+impl<T: Flag, const N: usize> Flag for ([T; N], bool) {
     witness := Bool.true;
     type Out = [T; N];
     get = array_get;
@@ -55,12 +55,12 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn array_get<T: Flag; N: PSigma.{1, 0} Nat u64.fits>(x: &[T; N]) -> (result: val bool) {
+fn array_get<T: Flag, const N: usize>(x: &([T; N], bool)) -> (result: val bool) {
     return (true)
 }
 
-fn main(p: [Pair; 2]) -> (result: val bool) {
+fn main(p: Pair) -> (result: val bool) {
     var r: bool;
-    r := Flag<[Pair; 2]>::get(&p);
+    r := Flag<Pair>::get(&p);
     return (copy r)
 }

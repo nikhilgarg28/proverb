@@ -1,7 +1,7 @@
 //! What the check reads of a program's declarations: types as shared types
 //! over the declaration's own type parameters, and nothing logical.
 use super::Follow;
-use super::types::{Head, Id, List, NONE, Size, Sym, Types};
+use super::types::{Head, Id, List, NONE, Sym, Types};
 use crate::chapter13::{
     self as c, AnyBinder, Callee, Intrinsic, Len, Operand, RVal, Stmt, Ty, TyParam, erase,
 };
@@ -137,7 +137,7 @@ impl<'p> Follow<'p> {
     fn parameter(&mut self, name: &str, names: &Names<'_>) -> Id {
         let head = match c::any_binder_parts(name) {
             Some((d, i)) => Head::Binder(d as u32, i as u32),
-            None => match names.0.iter().position(|n| n == name) {
+            None => match names.0.iter().position(|n| *n == name) {
                 Some(i) => Head::Param(i as u32),
                 // the check of the declaration refuses it
                 None => Head::Undefined(false),

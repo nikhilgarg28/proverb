@@ -15,13 +15,7 @@ struct Tok { _seal: () }
 #[linear]
 struct LinTok { _seal: () }
 
-#[plain]
-struct Wrap<T> { v: T }
-
 enum Opt { None, Some(bool) }
-
-#[plain]
-enum GOpt<T> { None, Some(T) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
@@ -33,6 +27,12 @@ impl Flag for Pair {
     witness := Bool.true;
     type Out = bool;
     get = pair_get;
+}
+
+impl<T: Flag, const N: usize> Flag for [[T; N]; 2] {
+    witness := Bool.true;
+    type Out = [T; N];
+    get = array_get;
 }
 
 fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
@@ -55,12 +55,12 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn relay<; N: Nat>(x: Wrap<[bool; N]>) -> (result: val Wrap<[bool; N]>) {
-    return (move x)
+fn array_get<T: Flag, const N: usize>(x: &[[T; N]; 2]) -> (result: val bool) {
+    return (true)
 }
 
-fn main<; N: Nat, M: Nat>(o: Wrap<[bool; 2]>) -> (result: val Wrap<[bool; 2]>) {
-    var r: Wrap<[bool; 2]>;
-    r := relay<; Nat.add 1 1>(move o);
-    return (move r)
+fn main(p: Pair) -> (result: val bool) {
+    var r: bool;
+    r := Flag<Pair>::get(&p);
+    return (copy r)
 }

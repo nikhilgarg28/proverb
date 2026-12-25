@@ -1537,7 +1537,9 @@ impl<'p> Follow<'p> {
             },
             Head::Ptr | Head::Fn(_) => true,
             Head::Slice => class == Class::Discard,
-            Head::Tuple | Head::Array => parts.iter().all(|&t| self.class(t, scope, fuel, class)),
+            Head::Array => self.class(parts[0], scope, fuel, class),
+            Head::Const(_) => true,
+            Head::Tuple => parts.iter().all(|&t| self.class(t, scope, fuel, class)),
             Head::Any(form) => {
                 let count = self.kept.forms[&form].0.len();
                 let hidden: Vec<Id> = (0..count)

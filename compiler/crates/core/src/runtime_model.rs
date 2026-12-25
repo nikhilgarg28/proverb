@@ -338,13 +338,6 @@ pub fn enum_cases(
     enum_cases_from(st, &cases, 0, family, value)
 }
 
-impl EnumTypes {
-    /// The type of the enum's payloads.
-    pub fn payload(&self) -> Id {
-        self.rest[0]
-    }
-}
-
 /// The parts of a case analysis that stay the same from one variant to the
 /// next ([`enum_cases`]).
 struct Cases<'a> {

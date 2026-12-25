@@ -1021,7 +1021,6 @@ dependencies = [
  "proverb-layered",
  "proverb-store",
  "proverb-target",
- "proverb-unify",
  "proverb-work",
  "serde",
  "serde_json",
