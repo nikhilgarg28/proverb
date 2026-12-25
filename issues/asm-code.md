@@ -271,3 +271,7 @@ be plain from its type, and what a closure captures is no operand.
 The nineteenth review read only these repairs. It found nothing serious in the rules: one row of the
 instruction table let `vpaddq` take registers that its form cannot name, and the text on what a
 closure captures could be read two ways. Both are closed, with two more examples.
+
+The RFC no longer raises the limits of `linear` to 96 facts and unknowns and 4096 rows. The thread on
+proof search ran the 102 programs written for this RFC on today's compiler, and none reaches the
+limits of RFC 0122.
