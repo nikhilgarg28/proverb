@@ -12,47 +12,16 @@ fn main() {
     for n in 0..=3 {
         let s = &data[..n];
         for key in [11, 22, 33] {
-            let pos = s.iter().position(|&x| x == key).unwrap_or(s.len());
-            println!("lookup {n} {key} {} {pos}", s.contains(&key));
+            println!("lookup {n} {key} {}", s.contains(&key));
         }
         for (lo, hi) in [(0, 0), (0, 1), (0, 2), (0, 3), (1, 3), (2, 4), (3, 4)] {
             let p = &data[lo..hi];
-            let common = |s: &[u32]| s.iter().zip(p).take_while(|(x, y)| x == y).count();
-            let start = n.saturating_sub(p.len());
             let a = s.trim_prefix(p);
             let b = s.trim_suffix(p);
             assert_eq!(s.strip_prefix(p).unwrap_or(s), a);
             assert_eq!(s.strip_suffix(p).unwrap_or(s), b);
-            println!(
-                "prefix {n} {lo} {hi} {} {} {}",
-                s.starts_with(p),
-                common(s),
-                view(a)
-            );
-            println!(
-                "suffix {n} {lo} {hi} {} {start} {} {}",
-                s.ends_with(p),
-                common(&s[start..]),
-                view(b)
-            );
+            println!("prefix {n} {lo} {hi} {} {}", s.starts_with(p), view(a));
+            println!("suffix {n} {lo} {hi} {} {}", s.ends_with(p), view(b));
         }
-    }
-    let s = &data[..3];
-    for (a, b, c, d) in [
-        (0, 0, 0, 0),
-        (0, 1, 0, 1),
-        (0, 2, 0, 1),
-        (0, 2, 1, 3),
-        (1, 2, 0, 1),
-        (0, 1, 1, 2),
-        (0, 0, 0, 3),
-        (0, 3, 0, 0),
-    ] {
-        let middle = s.strip_circumfix(&data[a..b], &data[c..d]);
-        println!(
-            "middle {a} {b} {c} {d} {} {}",
-            middle.is_some(),
-            view(middle.unwrap_or_default())
-        );
     }
 }

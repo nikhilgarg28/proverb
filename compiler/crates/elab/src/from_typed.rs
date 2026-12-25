@@ -6216,7 +6216,8 @@ fn wrong_proof(error: SourceError, node: t::NodeId) -> Unsupported {
 /// read with the
 /// logical parameters and the parameters' snapshots as locals, and the
 /// entries before it as facts; each `gives` entry's also with every
-/// `needs` entry, the result and each `&mut` parameter's final value.
+/// `needs` entry, the result and each `&mut` parameter's final value,
+/// except in an accessor's entry that names no final value.
 /// The answer has each entry of `needs`, then of `gives`, that had holes.
 fn fill_sig(
     k: &c::kernel::Kernel<'_>,
@@ -6244,16 +6245,37 @@ fn fill_sig(
     for q in &sig.needs {
         fill(st, &mut l, &q.name, &q.ty)?;
     }
-    if let c::FnResult::Owned { ty } = &sig.ret {
-        l.push((sig.result.clone(), k.snap(st, ty)));
+    match &sig.ret {
+        c::FnResult::Owned { ty } => l.push((sig.result.clone(), k.snap(st, ty))),
+        // Returned places have the value they are lent with and a final one.
+        c::FnResult::Places { components } => {
+            let ty = match components.as_slice() {
+                [(_, ty)] => ty.clone(),
+                _ => c::Ty::tuple(components.iter().map(|(_, ty)| ty.clone()).collect()),
+            };
+            let snap = k.snap(st, &ty);
+            l.push((sig.result.clone(), snap.clone()));
+            l.push((c::kernel::final_name(&sig.result), snap));
+        }
     }
     for (x, (m, ty)) in &sig.params {
         if *m == c::Mode::Mut {
             l.push((c::kernel::final_name(x), k.snap(st, ty)));
         }
     }
+    // The caller of an accessor learns an entry about a final value only
+    // when the loan ends (`fn.accessor.yield`). A proof inside an entry it
+    // learns at once must therefore not rest on such a value or entry.
+    let accessor = matches!(sig.ret, c::FnResult::Places { .. });
+    let mut at_once = l.clone();
+    at_once.retain(|(x, _)| !c::kernel::is_final(x));
     for (x, a) in &sig.gives {
-        fill(st, &mut l, x, a)?;
+        if accessor && !k.mentions_final(st, a) {
+            fill(st, &mut at_once, x, a)?;
+            l.extend(at_once.last().cloned());
+        } else {
+            fill(st, &mut l, x, a)?;
+        }
     }
     Ok(out)
 }
