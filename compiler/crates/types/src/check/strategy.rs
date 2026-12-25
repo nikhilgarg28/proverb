@@ -395,9 +395,9 @@ impl<'r> Fcx<'_, 'r> {
                 match self.kind(receiver) {
                     Kind::Adt(id, _) => self.find_method(id, name, last, true, Some(receiver)),
                     Kind::Param(_) => return Named::Member,
-                    kind => {
+                    _ => {
                         let shown = self.show(receiver);
-                        self.find_primitive_method(kind, &shown, name, last, true)
+                        self.find_primitive_method(receiver, &shown, name, last, true)
                     }
                 }
             }
@@ -405,7 +405,8 @@ impl<'r> Fcx<'_, 'r> {
             Some(Def::Item(_) | Def::Local(_)) => return Named::Member,
             _ => match std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
                 Some(int) => {
-                    self.find_primitive_method(Kind::Int(int), int.name(), name, last, true)
+                    let receiver = self.mk(Kind::Int(int));
+                    self.find_primitive_method(receiver, int.name(), name, last, true)
                 }
                 None => return Named::Other,
             },

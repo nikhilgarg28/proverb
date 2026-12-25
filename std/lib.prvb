@@ -48,6 +48,12 @@ pub spec mod heap;
 #[path = "heap/heap_impl.prvb"]
 impl mod heap;
 
+#[path = "integers/api.prvb"]
+pub spec mod integers;
+
+#[path = "integers/body.prvb"]
+impl mod integers;
+
 #[path = "iter/api.prvb"]
 pub spec mod iter;
 

@@ -78,6 +78,169 @@ pub use foundation::logical::{
     join_at_split,
 };
 
+// The sum of `f` over the elements of `xs`.
+pub logic fn total<T: Logical + Copy>(xs: List<T>, f: T -> Nat) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => f(x) + total(rest, f),
+    }
+}
+
+// How many elements of `xs` are `x`: a total that adds 1 for each.
+pub logic fn occurrences<T: DecidableEq + Copy>(xs: List<T>, x: T) -> Nat {
+    total(xs, |v: T| one_at(v, x))
+}
+
+// 1 if `v` is `x`, else 0.
+pub logic fn one_at<T: DecidableEq + Copy>(v: T, x: T) -> Nat {
+    one_if(T::same(v, x))
+}
+
+logic fn one_if(b: bool) -> Nat {
+    if b {
+        1
+    } else {
+        0
+    }
+}
+
+pub logic fn occurrences_total<T: DecidableEq + Copy, xs: List<T>, x: T>() -> @(
+    occurrences(xs, x) === total(xs, |v: T| one_at(v, x))
+) {
+    rewrite occurrences(xs, x) => unfold!(occurrences(xs, x));
+    _
+}
+
+pub logic fn one_at_same<T: DecidableEq + Copy>(v: T, x: T, e: @(v === x)) -> @(
+    one_at(v, x) === 1
+) {
+    rewrite one_at(v, x) => unfold!(one_at(v, x));
+    let decided = T::decides(v, x);
+    let yes: @(T::same(v, x) === true) = _;
+    rewrite T::same(v, x) => true by yes;
+    rewrite one_if(true) => unfold!(one_if(true));
+    _
+}
+
+pub logic fn one_at_other<T: DecidableEq + Copy>(v: T, x: T, e: @(!(v === x))) -> @(
+    one_at(v, x) === 0
+) {
+    rewrite one_at(v, x) => unfold!(one_at(v, x));
+    let decided = T::decides(v, x);
+    zero_if(T::same(v, x), _)
+}
+
+logic fn zero_if(b: bool, e: @(!(b === true))) -> @(one_if(b) === 0) {
+    rewrite one_if(b) => unfold!(one_if(b));
+    if b {
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+// A loop over `xs` sums its first `i` elements, `take_list(i, xs)`. The
+// next lemmas say what that sum is before the first element, after one
+// more, and at the end.
+// `xs` is a generic parameter, where a call can also name a slice.
+pub logic fn total_none<T: Logical + Copy, xs: List<T>>(f: T -> Nat) -> @(
+    total(take_list(0, xs), f) === 0
+) {
+    total_empty(xs, f)
+}
+
+pub logic fn total_next<T: Logical + Copy, xs: List<T>>(
+    f: T -> Nat,
+    i: Nat,
+    h: @(i < length(xs)),
+) -> @(total(take_list(i + 1, xs), f) === total(take_list(i, xs), f) + f(read_at(xs, i, h))) {
+    total_step(xs, f, i)(h)
+}
+
+pub logic fn total_all<T: Logical + Copy, xs: List<T>>(
+    f: T -> Nat,
+    n: Nat,
+    e: @(n === length(xs)),
+) -> @(total(take_list(n, xs), f) === total(xs, f)) {
+    rewrite n => length(xs) by e;
+    congr(take_whole(xs), |ys: List<T>| total(ys, f))
+}
+
+logic fn take_zero<T: Logical + Copy>(xs: List<T>) -> @(take_list(0, xs) === List::Nil) {
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, _rest) => _,
+    }
+}
+
+logic fn total_empty<T: Logical + Copy>(xs: List<T>, f: T -> Nat) -> @(
+    total(take_list(0, xs), f) === 0
+) {
+    trans(congr(take_zero(xs), |ys: List<T>| total(ys, f)), total_nil(f))
+}
+
+logic fn total_nil<T: Logical + Copy>(f: T -> Nat) -> @(total(List::Nil, f) === 0) {
+    rewrite total(List::Nil, f) => unfold!(total(List::Nil, f));
+    _
+}
+
+logic fn total_cons<T: Logical + Copy>(x: T, rest: List<T>, f: T -> Nat) -> @(
+    total(List::Cons(x, rest), f) === f(x) + total(rest, f)
+) {
+    rewrite total(List::Cons(x, rest), f) => unfold!(total(List::Cons(x, rest), f));
+    _
+}
+
+// The sum of a first part that starts with `x`, which adds `v`.
+logic fn total_first<v: Nat, a: Nat, one: Nat, none: Nat>(
+    sum: @(one === v + a),
+    empty: @(a === 0),
+    before: @(none === 0),
+) -> @(one === none + v) {
+    _
+}
+
+logic fn total_later<v: Nat, a: Nat, a_next: Nat, b: Nat, b_next: Nat, c: Nat>(
+    longer: @(a_next === v + a),
+    shorter: @(b_next === v + b),
+    rest: @(a === b + c),
+) -> @(a_next === b_next + c) {
+    _
+}
+
+logic fn total_step<T: Logical + Copy>(xs: List<T>, f: T -> Nat, i: Nat) -> @(
+    forall |h: @(i < length(xs))|
+        total(take_list(i + 1, xs), f) === total(take_list(i, xs), f) + f(read_at(xs, i, h))
+) {
+    match xs {
+        List::Nil => |_h| {
+            let z: @(length(xs) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(x, rest) => index_cases(
+            |n: Nat| forall |h: @(n < length(List::Cons(x, rest)))|
+                total(take_list(n + 1, List::Cons(x, rest)), f)
+                    === total(take_list(n, List::Cons(x, rest)), f)
+                        + f(read_at(List::Cons(x, rest), n, h)),
+            i,
+            |_h| total_first(
+                total_cons(x, take_list(0, rest), f),
+                total_empty(rest, f),
+                total_empty(List::Cons(x, rest), f),
+            ),
+            |n, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let fits: @(n < length(rest)) = _;
+                total_later(
+                    total_cons(x, take_list(n + 1, rest), f),
+                    total_cons(x, take_list(n, rest), f),
+                    total_step(rest, f, n)(fits),
+                )
+            },
+        ),
+    }
+}
+
 // Total order up to logical equivalence (gen.std.logical).
 #[attr(Lang { item: "logic.total_order" })]
 pub trait TotalOrder: Equiv {
@@ -239,11 +402,43 @@ impl Nat {
         rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
         _
     }
+
+    // The order's `le` on `Nat` is `<=`, and its opposite is `<`.
+    pub logic fn le_of_order(a: Nat, b: Nat, h: @(<Nat as TotalOrder>::le(a, b))) -> @(a <= b) {
+        let _order = Nat::order_le(a, b);
+        _
+    }
+
+    pub logic fn lt_of_order(a: Nat, b: Nat, h: @(!<Nat as TotalOrder>::le(b, a))) -> @(a < b) {
+        let _order = Nat::order_le(b, a);
+        if decide!(b <= a) {
+            let low: @(<Nat as TotalOrder>::le(b, a)) = _;
+            unreachable(h(low))
+        } else {
+            _
+        }
+    }
 }
 
 impl Int {
     pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b) {
         rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
         _
+    }
+
+    // The order's `le` on `Int` is `<=`, and its opposite is `<`.
+    pub logic fn le_of_order(a: Int, b: Int, h: @(<Int as TotalOrder>::le(a, b))) -> @(a <= b) {
+        let _order = Int::order_le(a, b);
+        _
+    }
+
+    pub logic fn lt_of_order(a: Int, b: Int, h: @(!<Int as TotalOrder>::le(b, a))) -> @(a < b) {
+        let _order = Int::order_le(b, a);
+        if decide!(b <= a) {
+            let low: @(<Int as TotalOrder>::le(b, a)) = _;
+            unreachable(h(low))
+        } else {
+            _
+        }
     }
 }
