@@ -1,0 +1,271 @@
+//! Memory that C functions give and take (`env.fresh`), on every backend.
+
+#[path = "common/runs.rs"]
+mod runs;
+#[path = "common/workspace.rs"]
+mod workspace;
+use runs::runs;
+use workspace::Workspace;
+
+const LIBC: &str = r#"
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
+use std::ffi::c_void;
+use std::mem::Ptr;
+
+const LIBC: AllocId = AllocId::named(1);
+
+import c "stdlib.h" {
+    trusted "aligned_alloc(3): size fresh bytes, or null"
+    fn aligned_alloc(align: usize, size: usize)
+        -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 16, LIBC>, at: @(p.loc() === a && n === size))>
+        needs(@(align === 16 && size > 0));
+    trusted "free(3): takes back a block aligned_alloc gave"
+    fn free<a: Loc, n: Nat, al: Nat>(p: Ptr<c_void>, f: Fresh<a, n, al, LIBC>)
+        needs(@(p.loc() === a));
+}
+"#;
+
+#[test]
+fn a_c_allocator_gives_and_takes_back_fresh_blocks() {
+    runs(&format!(
+        "{LIBC}
+fn main() -> u32 {{
+    match aligned_alloc(16, 64) {{
+        Some((_a, _n, p, f, at)) => {{ free(p, f); 42 }}
+        None => 2,
+    }}
+}}"
+    ));
+}
+
+/// The parts of a result keep the types the callee declares, whatever the
+/// caller takes them apart with.
+#[test]
+fn a_fresh_block_is_taken_out_of_a_result_in_every_way() {
+    runs(
+        r#"
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
+use std::ffi::c_void;
+use std::mem::Ptr;
+
+const LIBC: AllocId = AllocId::named(100);
+
+import c "stdlib.h" {
+    trusted "calloc(3), which this program assumes does not fail"
+    fn calloc(count: usize, size: usize) -> (a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}>);
+    trusted "malloc(3)"
+    fn malloc(size: usize) -> Option<(a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}>)>;
+    trusted "free(3)"
+    fn free<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 8, 16, LIBC>);
+}
+
+#[derive(!Discard)]
+struct Block<a: Loc> { p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}> }
+
+fn at_once() -> u32 { let (_a, p, f) = calloc(1, 8); free(p, f); 2 }
+fn kept_whole() -> u32 { let r = calloc(1, 8); let (_a, p, f) = r; free(p, f); 3 }
+fn passed_on() -> (a: Loc, n: u32, p: Ptr<c_void>, f: Fresh<a, 8, 16, LIBC>) { let (a, p, f) = calloc(1, 8); (a, 4, p, f) }
+fn handed_back() -> u32 { let (_a, n, p, f) = passed_on(); free(p, f); n }
+fn from_if_let() -> u32 { if let Some((_a, p, f)) = malloc(8) { free(p, f); 5 } else { 0 } }
+fn from_match() -> u32 {
+    let m = malloc(8);
+    match m { Some((_a, p, f)) => { free(p, f); 13 } None => 0 }
+}
+fn from_struct() -> u32 {
+    let (_a, p, f) = calloc(1, 8);
+    let b = Block { p, f };
+    let Block { p, f } = b;
+    free(p, f);
+    15
+}
+
+fn main() -> u32 {
+    let whole = at_once() == 2 && kept_whole() == 3 && handed_back() == 4;
+    let matched = from_if_let() == 5 && from_match() == 13 && from_struct() == 15;
+    if whole && matched { 42 } else { 1 }
+}
+"#,
+    );
+}
+
+/// `Option<Ptr<T>>` is a C pointer that may be null (`trust.layout`). An
+/// enum of the program's own of the same form keeps its variants apart.
+#[test]
+fn an_option_of_a_pointer_is_a_nullable_c_pointer() {
+    runs(
+        r#"
+use std::ffi::{c_char, c_void};
+use std::mem::Ptr;
+
+enum Slot { At(Ptr<c_void>), Empty }
+
+import c "stdlib.h" {
+    trusted "realloc(3): of null, malloc(3)"
+    fn realloc(p: Option<Ptr<c_void>>, size: usize) -> Option<Ptr<c_void>>;
+    trusted "calloc(3)"
+    fn calloc(count: usize, size: usize) -> Option<Ptr<c_void>>;
+    trusted "getenv(3): null for a name that is not set"
+    fn getenv(name: const Ptr<c_char>) -> Option<Ptr<c_char>>;
+    trusted "free(3): of null, nothing"
+    fn free(p: Option<Ptr<c_void>>);
+}
+
+// eight zero bytes are the empty name, which no variable has
+fn unset() -> bool {
+    let Some(name) = calloc(1, 8) else { return false; };
+    let found = getenv(name.cast<c_char>());
+    free(Some(name));
+    match found { Some(_) => false, None => true }
+}
+
+fn main() -> u32 {
+    free(None);
+    let mut held = Slot::Empty;
+    if let Some(p) = realloc(None, 64) { held = Slot::At(p); }
+    match held {
+        Slot::Empty => 1,
+        Slot::At(p) => {
+            let Some(q) = realloc(Some(p), 128) else { return 2; };
+            free(Some(q));
+            if unset() { 42 } else { 3 }
+        }
+    }
+}
+"#,
+    );
+}
+
+/// Generic code compiled once for every type, as dev builds do, agrees with
+/// the code of one type on which enums have no tag.
+#[test]
+fn generic_code_reads_and_writes_nullable_pointers() {
+    runs(
+        r#"
+use std::mem::Ptr;
+use std::ffi::c_void;
+
+import c "stdlib.h" {
+    trusted "calloc(3)"
+    fn calloc(count: usize, size: usize) -> Option<Ptr<c_void>>;
+    trusted "free(3): of null, nothing"
+    fn free(p: Option<Ptr<c_void>>);
+}
+
+struct One<T> { x: T }
+struct Two<A, B> { a: A, b: B }
+enum Either<A, B> { Left(A), Right(B) }
+enum Slot<T> { At(T, ()), Empty }
+
+trait Source { type Item: Copy; fn get(&self) -> Option<Self::Item>; }
+struct Block { p: Ptr<c_void> }
+impl Source for Block {
+    type Item = Ptr<c_void>;
+    fn get(&self) -> Option<Ptr<c_void>> { Some(self.p) }
+}
+
+fn some<T>(x: T) -> Option<T> { Some(x) }
+fn none<T>() -> Option<T> { None }
+fn is_some<T>(o: &Option<T>) -> bool { match o { Some(_) => true, None => false } }
+fn one<T>(x: T) -> Option<One<T>> { Some(One { x }) }
+fn left<A, B>(a: A) -> Either<A, B> { Either::Left(a) }
+fn right<A, B>(b: B) -> Either<A, B> { Either::Right(b) }
+fn is_left<A, B>(e: &Either<A, B>) -> bool { match e { Either::Left(_) => true, Either::Right(_) => false } }
+fn pair<A, B>(a: A, b: B) -> Option<Two<A, B>> { Some(Two { a, b }) }
+fn at<T>(x: T) -> Slot<T> { Slot::At(x, ()) }
+fn empty<T>() -> Slot<T> { Slot::Empty }
+fn full<T>(s: &Slot<T>) -> bool { match s { Slot::At(..) => true, Slot::Empty => false } }
+fn again<S: Source>(s: &S) -> Option<S::Item> { match s.get() { Some(x) => Some(x), None => None } }
+fn nested<T>(x: T) -> bool { let o = some<Option<T>>(some<T>(x)); match o { Some(i) => is_some<T>(&i), None => false } }
+
+// each `match` here reads what generic code wrote
+fn options(p: Ptr<c_void>) -> bool {
+    let a = match some<Ptr<c_void>>(p) { Some(_) => true, None => false };
+    let b = match none<Ptr<c_void>>() { Some(_) => false, None => true };
+    let c = match one<Ptr<c_void>>(p) { Some(_) => true, None => false };
+    let d = match some<u64>(0) { Some(n) => n == 0, None => false };
+    a && b && c && d && nested<Ptr<c_void>>(p) && nested<u32>(0)
+}
+fn generic_reads(p: Ptr<c_void>) -> bool {
+    let a: Option<Ptr<c_void>> = Some(p);
+    let b: Option<Ptr<c_void>> = None;
+    is_some<Ptr<c_void>>(&a) && !is_some<Ptr<c_void>>(&b)
+}
+fn eithers(p: Ptr<c_void>) -> bool {
+    let a: Either<(), Ptr<c_void>> = left<(), Ptr<c_void>>(());
+    let b: Either<(), Ptr<c_void>> = right<(), Ptr<c_void>>(p);
+    let c: Either<Ptr<c_void>, ()> = left<Ptr<c_void>, ()>(p);
+    let d: Either<Ptr<c_void>, ()> = right<Ptr<c_void>, ()>(());
+    let e: Either<Ptr<c_void>, u32> = left<Ptr<c_void>, u32>(p);
+    let written = match a { Either::Left(_) => true, Either::Right(_) => false }
+        && match b { Either::Left(_) => false, Either::Right(_) => true }
+        && match c { Either::Left(_) => true, Either::Right(_) => false }
+        && match d { Either::Left(_) => false, Either::Right(_) => true }
+        && match e { Either::Left(_) => true, Either::Right(_) => false };
+    let read = is_left<(), Ptr<c_void>>(&a) && !is_left<(), Ptr<c_void>>(&b)
+        && is_left<Ptr<c_void>, ()>(&c) && !is_left<Ptr<c_void>, ()>(&d) && is_left<Ptr<c_void>, u32>(&e);
+    written && read
+}
+fn structs(p: Ptr<c_void>) -> bool {
+    let a = match pair<Ptr<c_void>, ()>(p, ()) { Some(_) => true, None => false };
+    let b = match pair<(), Ptr<c_void>>((), p) { Some(_) => true, None => false };
+    let c = match pair<u32, Ptr<c_void>>(7, p) { Some(t) => t.a == 7, None => false };
+    let d = at<Ptr<c_void>>(p);
+    let e = empty<Ptr<c_void>>();
+    let f = match d { Slot::At(..) => true, Slot::Empty => false } && match e { Slot::At(..) => false, Slot::Empty => true };
+    a && b && c && f && full<Ptr<c_void>>(&d) && !full<Ptr<c_void>>(&e)
+}
+
+fn main() -> u32 {
+    let Some(p) = calloc(1, 8) else { return 1; };
+    let block = Block { p };
+    let item = match again<Block>(&block) { Some(_) => true, None => false };
+    let ok = options(p) && generic_reads(p) && eithers(p) && structs(p) && item;
+    free(some<Ptr<c_void>>(p));
+    if ok { 42 } else { 3 }
+}
+"#,
+    );
+}
+
+/// The parts of a signature with no run-time form are no part of the C
+/// prototype (`trust.import.check`); the others are.
+#[test]
+fn a_prototype_is_compared_by_its_run_time_parts() {
+    let w = Workspace::new();
+    w.write("pool.h", "void *pool_get(unsigned long n);\n");
+    let source = |result: &str| {
+        format!(
+            "use foundation::corp::{{AllocId, Fresh}};\nuse foundation::mem::Loc;\n\
+             use std::ffi::{{c_char, c_ulong, c_void}};\nuse std::mem::Ptr;\n\
+             const POOL: AllocId = AllocId::named(2);\n\
+             import c \"pool.h\" {{\n    trusted \"a block\"\n    fn pool_get(n: c_ulong) -> {result};\n}}\n\
+             fn main() -> u32 {{ 42 }}\n"
+        )
+    };
+    let void = "p: Ptr<c_void>, f: Fresh<a, 8, 8, POOL>";
+    for (result, error) in [
+        (format!("(a: Loc, {void})"), None),
+        (
+            format!("Option<(a: Loc, {void}, h: @(p.loc() === a))>"),
+            None,
+        ),
+        ("(p: Option<Ptr<c_void>>)".into(), None),
+        ("(p: Option<Ptr<c_char>>)".into(), Some("P0909")),
+        (
+            "(a: Loc, p: Ptr<c_char>, f: Fresh<a, 8, 8, POOL>)".into(),
+            Some("P0909"),
+        ),
+        (format!("(a: Loc, {void}, n: u32)"), Some("P0300")),
+        (format!("Option<Option<(a: Loc, {void})>>"), Some("P0300")),
+    ] {
+        w.write("main.prvb", source(&result));
+        let out = w.run(&["check", "main.prvb"]);
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), error.is_none(), "{result}\n{text}");
+        if let Some(code) = error {
+            assert!(text.contains(&format!("error[{code}]")), "{result}\n{text}");
+        }
+    }
+}

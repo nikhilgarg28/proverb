@@ -1,0 +1,17 @@
+{
+  "question": "Must a proof in a tuple of places be about the places beside it?",
+  "spec": [
+    "core.check.place-tuple.proofs"
+  ],
+  "rfc": "0136",
+  "issue": "issues/facts-about-borrowed-captures.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn at(p: &(xs: [u32], i: usize, @(i < xs.len()))) -> u32 {\n    let h: @(p.1 < p.0.len()) = p.2;\n    p.0[p.1]\n}\n\nfn other(xs: &[u32], ys: &[u32], i: usize) -> u32 needs(h: @(i < ys.len())) {\n    at((&xs, &i, h))\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the term does not have the expected logical type"
+  }
+}
