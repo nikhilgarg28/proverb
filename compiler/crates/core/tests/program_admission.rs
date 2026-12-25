@@ -449,20 +449,20 @@ fn a_changed_initializer_requires_declaration_validation_before_publication() {
     p["erasedFns"] = json!([]);
     p["fns"] = json!([]);
     for init in [
-        json!({"bool":{"value":true}}),
-        json!("unit"),
-        json!({"bool":{"value":false}}),
+        json!({"const":{"c":{"bool":{"value":true}}}}),
+        json!({"const":{"c":"unit"}}),
+        json!({"const":{"c":{"bool":{"value":false}}}}),
     ] {
         p["statics"] = json!([
-            {"name":"unchanged", "ty":"bool", "init":{"bool":{"value":true}}},
+            {"name":"unchanged", "ty":"bool", "init":{"const":{"c":{"bool":{"value":true}}}}},
             {"name":"flag", "ty":"bool", "init":init}
         ]);
         let current = read(&mut st, p.clone()).after(c::prelude());
         let cold = c::check::check_program(&mut st, &current);
-        assert_eq!(cold.is_err(), init == "unit");
+        assert_eq!(cold.is_err(), init["const"]["c"] == "unit");
         let result = live.check(&mut st, &current, 2);
         assert_eq!(result.map(|_| ()), cold);
-        if init == "unit" {
+        if init["const"]["c"] == "unit" {
             continue;
         }
         if let Some(delta) = live.changes() {
@@ -592,8 +592,8 @@ fn live_search_can_read_a_static_that_the_body_does_not_name() {
         (false, false, 2, 0),
     ] {
         p["statics"] = json!([
-            {"name":"enabled","ty":"bool","init":{"bool":{"value":enabled}}},
-            {"name":"other","ty":"bool","init":{"bool":{"value":unrelated}}}
+            {"name":"enabled","ty":"bool","init":{"const":{"c":{"bool":{"value":enabled}}}}},
+            {"name":"other","ty":"bool","init":{"const":{"c":{"bool":{"value":unrelated}}}}}
         ]);
         let mut current = read(&mut st, p.clone()).after(c::prelude());
         let mut control = current.clone();
