@@ -43,15 +43,11 @@ logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0312
 machine/assign-replace-then-drop.accept.prvb P0100
 machine/birth-corp-binding.accept.prvb P0100
 machine/birth-own-permission.accept.prvb P0100
-machine/corp-own-books.accept.prvb P0112
 machine/grant-read-write.accept.prvb P0100
 machine/halves-read.accept.prvb P0100
 machine/heap-cycle.accept.prvb P0100
 machine/nested-grant-halves.accept.prvb P0100
-machine/store-with-owner.accept.prvb P0100
 machine/struct-roundtrip.accept.prvb P0100
-machine/unclaimed-value.accept.prvb P0203
-machine/write-with-owner.accept.prvb P0100
 mem-cell/nested-ownership.accept.prvb P0100
 mod-prelude/prelude-names-need-no-import.accept.prvb P0200
 name-binding/signature-public-predicate.accept.prvb P0312
