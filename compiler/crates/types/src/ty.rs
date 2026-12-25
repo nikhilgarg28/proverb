@@ -311,12 +311,14 @@ impl Kind {
         }
     }
 
-    // Index sequence methods by constructor. The actual element and
-    // length are checked against the selected signature at the call.
+    // Index sequence methods, and those of `Ptr` and `Snap`, by
+    // constructor. The actual arguments are checked against the selected
+    // signature at the call.
     pub(crate) fn method_key(self) -> Self {
         match self {
             Self::Array(..) => Self::Array(Ty(0), Ty(0)),
             Self::Slice(_) => Self::Slice(Ty(0)),
+            Self::Std(s, _) => Self::Std(s, List::ANY),
             _ => self,
         }
     }
