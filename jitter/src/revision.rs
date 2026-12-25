@@ -36,6 +36,9 @@ pub struct Initializer {
     /// Ordered, non-overlapping byte offsets of native function pointers.
     /// Each target names a lazy call gate in this revision.
     pub functions: Vec<(u32, String)>,
+    /// The same for pointers to image data, which can lead back here. What
+    /// one points to is placed along with it.
+    pub data: Vec<(u32, String)>,
 }
 
 type Load = Box<dyn FnOnce() -> Result<Vec<u8>> + Send + Sync>;
@@ -51,6 +54,7 @@ impl Initializer {
             size: bytes.len(),
             contents: Contents::Ready(bytes),
             functions,
+            data: Vec::new(),
         }
     }
 
@@ -65,6 +69,7 @@ impl Initializer {
             size,
             align,
             functions: Vec::new(),
+            data: Vec::new(),
             contents: Contents::Pending(std::sync::LazyLock::new(Box::new(load))),
         }
     }
@@ -198,16 +203,31 @@ impl Snapshot {
         for (name, init) in self.initialized() {
             ensure!(valid_name(name), "invalid image data name");
             allocation_size(init.size, init.align)?;
+            let mut offsets: Vec<_> = (init.functions.iter().chain(&init.data))
+                .map(|&(at, _)| at as usize)
+                .collect();
+            for targets in [&init.functions, &init.data] {
+                let ordered = targets.is_sorted_by_key(|(at, _)| at);
+                ensure!(ordered, "invalid image relocation");
+            }
+            offsets.sort_unstable();
             let mut end = 0;
-            for &(offset, ref name) in &init.functions {
-                let at = offset as usize;
+            for at in offsets {
                 ensure!(
                     at >= end && init.size.saturating_sub(at) >= 8,
                     "invalid image relocation"
                 );
                 end = at + 8;
+            }
+            for (_, name) in &init.functions {
                 ensure!(valid_name(name), "invalid image function name");
                 names.insert(name.as_str());
+            }
+            for (_, name) in &init.data {
+                ensure!(
+                    self.initialized().contains_key(name),
+                    "undeclared image data {name}"
+                );
             }
         }
         names

@@ -57,8 +57,8 @@ pub struct Linked {
     /// Where each function is by its number, or zero. Some that an earlier
     /// revision could reach stay, as it does no harm.
     slots: Vec<[u8; 8]>,
-    /// The functions that read some storage, or once did.
-    readers: HashMap<Box<str>, BTreeSet<u32>>,
+    /// The functions that can reach some storage, or once could.
+    readers: HashMap<Arc<str>, BTreeSet<u32>>,
     pub links: Links,
 }
 
@@ -76,7 +76,7 @@ struct Open {
 struct Unit {
     function: u32,
     address: u64,
-    reads: Vec<Box<str>>,
+    reaches: BTreeSet<Arc<str>>,
 }
 
 impl Linked {
@@ -184,7 +184,7 @@ impl Linked {
                 self.slots.resize(at + 1, [0; 8]);
             }
             self.slots[at] = unit.address.to_le_bytes();
-            for name in unit.reads {
+            for name in unit.reaches {
                 self.readers.entry(name).or_default().insert(unit.function);
             }
         }
@@ -241,10 +241,14 @@ impl Linked {
         let (body, new) = result?;
         self.links.add(new);
         next.extend(body.calls.iter().filter(|callee| !self.has(**callee)));
+        let mut reaches = BTreeSet::new();
+        for (name, _) in &body.data {
+            reaches.extend(linker.place(name)?.reaches.iter().cloned());
+        }
         Ok(Unit {
             function,
             address: body.address,
-            reads: body.data.iter().map(|(name, _)| name.clone()).collect(),
+            reaches,
         })
     }
 }

@@ -5,7 +5,7 @@ use crate::space::{Body, Placed};
 use crate::{Client, Function, Key, Snapshot, timing::Trace};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -27,7 +27,7 @@ pub(super) struct Linker {
     /// Whether it may call the C library.
     outside: bool,
     /// Where the storage is that some body of this program reads.
-    data: Mutex<HashMap<String, Placed>>,
+    data: Mutex<HashMap<Arc<str>, Placed>>,
 }
 
 impl Linker {
@@ -46,10 +46,16 @@ impl Linker {
     pub fn link(&self, number: u32, f: &Function, trace: &Trace) -> Result<(Arc<Body>, bool)> {
         let (space, client) = (&self.worker.space, &self.client);
         let key = client.key(f);
-        if let Some(body) = self.find(number, key) {
-            return Ok((body, false));
-        }
-        let made = client.object(f, key, trace)?;
+        // Another thread can link it at any time until this one makes it.
+        let made = loop {
+            if let Some(body) = self.find(number, key) {
+                return Ok((body, false));
+            }
+            let needed = || self.find(number, key).is_none();
+            if let Some(made) = client.object(f, key, trace, needed)? {
+                break made;
+            }
+        };
         if let Some(probe) = trace {
             probe.object();
         }
@@ -75,26 +81,38 @@ impl Linker {
         body.filter(|body| self.admit(body).is_ok())
     }
 
-    /// Storage of this program. It gets its place when a body reads it.
-    fn place(&self, name: &str) -> Result<Placed> {
+    /// Storage of this program. It gets its place when a body reads it, and
+    /// so does all that it leads to.
+    pub fn place(&self, name: &str) -> Result<Placed> {
         let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(placed) = data.get(name) {
             return Ok(placed.clone());
         }
         let space = &self.worker.space;
-        let placed = match self.program.initializer(name)? {
-            Some(init) => space.table(name, init.align, init.bytes()?, &init.functions)?,
-            None => {
-                let zeroed = self.program.zeroed().iter().find(|d| d.name == name);
-                let zeroed = zeroed.with_context(|| format!("undeclared image data {name}"))?;
-                Placed {
-                    address: space.zeroed(name, zeroed.bytes, zeroed.align)?,
-                    functions: Arc::default(),
-                }
+        let mut new = vec![];
+        let mut seen = HashSet::new();
+        let mut open: Vec<Arc<str>> = vec![name.into()];
+        while let Some(name) = open.pop() {
+            if data.contains_key(&*name) || !seen.insert(name.clone()) {
+                continue;
             }
-        };
-        data.insert(name.to_owned(), placed.clone());
-        Ok(placed)
+            if let Some(init) = self.program.initializer(&name)? {
+                open.extend(init.data.iter().map(|(_, name)| name.as_str().into()));
+                new.push((name, init));
+                continue;
+            }
+            let zeroed = self.program.zeroed().iter().find(|d| *d.name == *name);
+            let zeroed = zeroed.with_context(|| format!("undeclared image data {name}"))?;
+            let placed = Placed {
+                address: space.zeroed(&name, zeroed.bytes, zeroed.align)?,
+                functions: Arc::default(),
+                reaches: Arc::new([name.clone()]),
+            };
+            data.insert(name, placed);
+        }
+        let placed = space.tables(&new, |name| data.get(name).cloned())?;
+        data.extend(new.into_iter().map(|(name, _)| name).zip(placed));
+        Ok(data[name].clone())
     }
 }
 

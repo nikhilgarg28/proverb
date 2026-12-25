@@ -27,7 +27,7 @@ pub struct Stats {
     pub store_errors: AtomicU64,
 }
 
-type Answer = std::result::Result<Bytes, Arc<str>>;
+type Answer = std::result::Result<Option<Bytes>, Arc<str>>;
 
 struct Engine {
     codegen: Arc<dyn Codegen>,
@@ -124,14 +124,25 @@ impl Client {
     }
 
     /// The object with this key, made once for all who ask for it before the
-    /// first of them drops it.
-    pub(crate) fn object(&self, f: &Function, key: Key, trace: &Trace) -> Result<Made<'_>> {
+    /// first of them drops it. Nothing if it is not `needed` any more by the
+    /// time that it would be made.
+    pub(crate) fn object(
+        &self,
+        f: &Function,
+        key: Key,
+        trace: &Trace,
+        needed: impl FnOnce() -> bool,
+    ) -> Result<Option<Made<'_>>> {
         let engine = &self.engine;
         let job = lock(&engine.jobs).entry(key).or_default().clone();
         let mut made = None;
         let answer = job.get_or_init(|| {
             made = Some(Making { engine, key });
-            (engine.make(f, key, trace)).map_err(|e| format!("{e:#}").into())
+            if !needed() {
+                return Ok(None);
+            }
+            let object = engine.make(f, key, trace);
+            object.map(Some).map_err(|e| format!("{e:#}").into())
         });
         if made.is_none() {
             engine.stats.joined.fetch_add(1, Relaxed);
@@ -140,10 +151,10 @@ impl Client {
             }
         }
         match answer {
-            Ok(bytes) => Ok(Made {
+            Ok(object) => Ok(object.as_ref().map(|bytes| Made {
                 bytes: bytes.clone(),
                 _making: made,
-            }),
+            })),
             Err(e) => Err(anyhow::anyhow!("{e}")),
         }
     }
@@ -233,6 +244,7 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::{Origin, demo, store::Memory};
+    use anyhow::Context;
     use async_trait::async_trait;
     use std::{sync::atomic::AtomicUsize, thread, time::Duration};
     use tokio::runtime::Runtime;
@@ -243,7 +255,8 @@ mod tests {
     }
 
     fn object(client: &Client, f: &Function) -> Result<Bytes> {
-        Ok(client.object(f, client.key(f), &None)?.bytes)
+        let made = client.object(f, client.key(f), &None, || true)?;
+        Ok(made.context("an object that is needed")?.bytes)
     }
 
     fn emitted(client: &Client) -> u64 {
@@ -315,7 +328,8 @@ mod tests {
                 scope.spawn(|| {
                     let f = function("add 1");
                     let trace = Some(log.start(f.name(), Origin::Lazy));
-                    let made = client.object(&f, client.key(&f), &trace).unwrap();
+                    let made = client.object(&f, client.key(&f), &trace, || true);
+                    let made = made.unwrap().unwrap();
                     assert!(made.bytes.starts_with(b"\x7fELF"));
                     let probe = trace.as_ref().unwrap();
                     probe.object();

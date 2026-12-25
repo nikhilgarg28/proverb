@@ -460,6 +460,72 @@ fn tables_are_placed_once_and_hold_functions_that_are_not_linked_yet() -> Result
     Ok(())
 }
 
+/// `main` goes from `left` to `right`, which points back, and adds what it
+/// finds on the way.
+fn circle(number: u8) -> Result<Fixture> {
+    let mut fixture = Fixture::new(&[
+        (
+            "main",
+            "typedef unsigned long u;
+            struct node { const struct node *next; u (*f)(u); u number; };
+            extern const struct node jitter_data_left;
+            u jitter_body_main(u x) {
+                const struct node *left = &jitter_data_left, *right = left->next;
+                if (right->next != left) return 0;
+                return left->f(left->number) + right->f(right->number);
+            }",
+        ),
+        ("one", &adds("one", 1)),
+        ("two", &adds("two", 2)),
+    ])?;
+    for (name, next, function, number) in [
+        ("left", "right", "one", 10),
+        ("right", "left", "two", number),
+    ] {
+        let mut bytes = vec![0; 24];
+        bytes[16] = number;
+        let mut node = Initializer::new(8, bytes, vec![(8, function.into())]);
+        node.data = vec![(0, next.into())];
+        fixture.initialized.insert(name.into(), node.into());
+    }
+    Ok(fixture)
+}
+
+#[test]
+fn tables_can_point_to_each_other() -> Result<()> {
+    let client = c_client()?;
+    let factory = factory();
+    let run = |number, linked| -> Result<()> {
+        let (image, _) = factory.prepare(&client, circle(number)?, &[])?;
+        let value = image.run("main", 0, BUDGET)?.value;
+        assert_eq!(value, 13 + u64::from(number));
+        assert_eq!(count(&image.links.linked), linked);
+        Ok(())
+    };
+    run(20, 3)?;
+    run(20, 0)?;
+    // The table that `main` reads is what it was, but has to point to the
+    // other one where that is now.
+    run(30, 1)?;
+    run(20, 0)?;
+    run(30, 0)?;
+
+    // a whole program follows a change behind the table that it reads
+    let mut linked = Linked::new(&factory, &client, circle(40)?, "main", 1)?;
+    assert_eq!(exit_code(&linked.whole()?, 0), 53);
+    let changes = Changes {
+        data: ["right".to_string()].into(),
+        ..Changes::default()
+    };
+    linked.update(&client, circle(50)?, &changes, 1)?;
+    assert_eq!(exit_code(&linked.whole()?, 0), 63);
+
+    let mut undeclared = circle(20)?;
+    undeclared.initialized.remove("right");
+    assert!(factory.prepare(&client, undeclared, &[]).is_err());
+    Ok(())
+}
+
 #[test]
 fn code_has_no_state_of_its_own() -> Result<()> {
     let client = c_client()?;

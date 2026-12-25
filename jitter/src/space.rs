@@ -12,14 +12,14 @@
 //! Code calls a function through its gate, so a body stands while the ones
 //! that it calls change, and the next image can use it as it is.
 use crate::link::{Import, Object, RUNTIME};
-use crate::{Key, valid_name};
+use crate::{Initializer, Key, valid_name};
 use anyhow::{Context, Result, ensure};
 use rustix::{
     fs::{MemfdFlags, ftruncate, memfd_create},
     mm::{MapFlags, MprotectFlags, ProtFlags, mmap, mmap_anonymous, mprotect, munmap},
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs::File,
     io::Write,
     os::fd::{AsFd, OwnedFd},
@@ -201,16 +201,18 @@ pub(crate) struct Addresses {
 #[derive(Clone)]
 pub(crate) struct Placed {
     pub address: u64,
-    /// The functions that it has the gates of.
+    /// The functions that it, or storage that it leads to, has the gates of.
     pub functions: Arc<[u32]>,
+    /// The names of that storage, and its own.
+    pub reaches: Arc<[Arc<str>]>,
 }
 
 /// A linked body. It can serve any image in which its function has the same
 /// object and its data is at the same addresses.
 pub(crate) struct Body {
     pub address: u64,
-    /// The functions that it calls or takes the address of, also from a table
-    /// that it reads.
+    /// The functions that it calls or takes the address of, also from
+    /// storage that it can reach.
     pub calls: Box<[u32]>,
     pub data: Box<[(Box<str>, u64)]>,
     /// Whether it calls the C library.
@@ -218,12 +220,43 @@ pub(crate) struct Body {
     key: Key,
 }
 
+/// Storage as an image placed it.
 struct Table {
+    address: u64,
+    contents: Contents,
+    /// Where what it points to was.
+    data: Box<[u64]>,
+}
+
+/// What is in some storage, but for the addresses of other storage.
+#[derive(PartialEq, Eq)]
+struct Contents {
     hash: Key,
     align: usize,
-    /// Where in it each of its functions is.
-    offsets: Box<[u32]>,
-    placed: Placed,
+    functions: Box<[(u32, u32)]>,
+    data: Box<[u32]>,
+}
+
+impl Table {
+    /// The bytes at the address that it got.
+    fn write(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        let mut bytes = bytes.to_vec();
+        let functions = self.contents.functions.iter();
+        let functions = functions.map(|&(at, function)| (at, gate(function)));
+        let data = self
+            .contents
+            .data
+            .iter()
+            .copied()
+            .zip(self.data.iter().copied());
+        for (at, address) in functions.chain(data) {
+            let field = bytes
+                .get_mut(at as usize..)
+                .and_then(|b| b.first_chunk_mut());
+            *field.context("invalid image relocation")? = address.to_le_bytes();
+        }
+        Ok(bytes)
+    }
 }
 
 #[derive(Default)]
@@ -332,29 +365,18 @@ impl Space {
         self.state().names.get(function as usize).cloned()
     }
 
-    /// Write bytes that no process changes to an address of their own, given
-    /// what they are at that address.
-    fn place(
-        &self,
-        size: u64,
-        align: u64,
-        bytes: impl FnOnce(u64) -> Result<Vec<u8>>,
-    ) -> Result<u64> {
+    /// An address for bytes that no process changes.
+    fn reserve(&self, size: u64, align: u64) -> Result<u64> {
         let start = |used: u64| (TEXT + used).checked_next_multiple_of(align);
         let end = |used: u64| {
             let end = start(used)?.checked_add(size)?;
             (end <= TEXT + TEXT_SIZE).then(|| end - TEXT)
         };
-        let address = (self.used)
+        (self.used)
             .try_update(Ordering::Relaxed, Ordering::Relaxed, end)
             .ok()
             .and_then(start)
-            .context("the memory for compiled code is full")?;
-        let bytes = bytes(address)?;
-        ensure!(bytes.len() as u64 <= size, "more bytes than announced");
-        // SAFETY: The update above gave this part to this call alone.
-        unsafe { self.text.write(address - TEXT, &bytes) };
-        Ok(address)
+            .context("the memory for compiled code is full")
     }
 
     /// The body linked from the object with this key, if its data is where it
@@ -408,8 +430,14 @@ impl Space {
                 Import::Outside(name) => self.outside(name)?,
             });
         }
-        let write = |at| object.write(at, &addresses);
-        let start = self.place(object.size, object.align, write)?;
+        let start = self.reserve(object.size, object.align)?;
+        let bytes = object.write(start, &addresses)?;
+        ensure!(
+            bytes.len() as u64 <= object.size,
+            "more bytes than announced"
+        );
+        // SAFETY: This part was reserved for this call alone.
+        unsafe { self.text.write(start - TEXT, &bytes) };
         let body = Arc::new(Body {
             address: start + object.body,
             calls: calls.into(),
@@ -427,47 +455,130 @@ impl Space {
         Ok((body, true))
     }
 
-    /// Place initialized storage, with the gates of `functions` at their
-    /// offsets, or find it as an earlier image placed it.
-    pub fn table(
+    /// Place initialized storage, with the gates of its functions at their
+    /// offsets, or find it as an earlier image placed it. `known` has all
+    /// that it leads to and that is not among `new`.
+    pub fn tables(
         &self,
-        name: &str,
-        align: usize,
-        bytes: &[u8],
-        functions: &[(u32, String)],
-    ) -> Result<Placed> {
-        let hash: Key = blake3::hash(bytes).into();
-        let offsets: Box<[_]> = functions.iter().map(|(at, _)| *at).collect();
-        let mut state = self.state();
-        let functions = (functions.iter())
-            .map(|(_, name)| self.number_in(&mut state, name))
-            .collect::<Result<Arc<[_]>>>()?;
-        let tables = state.tables.entry(name.into()).or_default();
-        let same = |t: &&Table| {
-            (t.hash, t.align) == (hash, align)
-                && t.offsets == offsets
-                && t.placed.functions == functions
-        };
-        if let Some(table) = tables.iter().find(same) {
-            return Ok(table.placed.clone());
+        new: &[(Arc<str>, Arc<Initializer>)],
+        known: impl Fn(&str) -> Option<Placed>,
+    ) -> Result<Vec<Placed>> {
+        /// Storage that some of the new one points to.
+        enum Target {
+            New(usize),
+            Known(Placed),
         }
-        let address = self.place(bytes.len() as u64, align as u64, |_| {
-            let mut bytes = bytes.to_vec();
-            for (&at, &function) in offsets.iter().zip(&*functions) {
-                let field = bytes
-                    .get_mut(at as usize..)
-                    .and_then(|b| b.first_chunk_mut());
-                *field.context("invalid image relocation")? = gate(function).to_le_bytes();
+        let positions: HashMap<&str, usize> =
+            (new.iter().enumerate().map(|(i, (name, _))| (&**name, i))).collect();
+        let mut state = self.state();
+        let mut contents = Vec::with_capacity(new.len());
+        let mut targets = Vec::with_capacity(new.len());
+        for (_, init) in new {
+            let functions = init.functions.iter();
+            let functions =
+                functions.map(|(at, name)| Ok((*at, self.number_in(&mut state, name)?)));
+            contents.push(Contents {
+                hash: blake3::hash(init.bytes()?).into(),
+                align: init.align,
+                functions: functions.collect::<Result<_>>()?,
+                data: init.data.iter().map(|(at, _)| *at).collect(),
+            });
+            let target = |(_, name): &(u32, String)| match positions.get(name.as_str()) {
+                Some(&i) => Ok(Target::New(i)),
+                None => known(name)
+                    .map(Target::Known)
+                    .with_context(|| format!("undeclared image data {name}")),
+            };
+            targets.push(init.data.iter().map(target).collect::<Result<Vec<_>>>()?);
+        }
+
+        // It stands where an earlier image had the same if all that it points
+        // to does too. Assume so for the latest of each, and go back to
+        // older ones until no assumption is wrong. They can lead in a circle.
+        let mut kept: Vec<Vec<&Table>> = (new.iter().zip(&contents))
+            .map(|((name, _), contents)| {
+                let tables = state.tables.get(&**name).into_iter().flatten();
+                tables.filter(|t| t.contents == *contents).collect()
+            })
+            .collect();
+        let mut stable = false;
+        while !stable {
+            stable = true;
+            for i in 0..new.len() {
+                while let Some(table) = kept[i].last()
+                    && !table.data.iter().zip(&targets[i]).all(|(&at, t)| match t {
+                        Target::New(j) => kept[*j].last().is_some_and(|t| t.address == at),
+                        Target::Known(placed) => placed.address == at,
+                    })
+                {
+                    kept[i].pop();
+                    stable = false;
+                }
             }
-            Ok(bytes)
-        })?;
-        let placed = Placed { address, functions };
-        tables.push(Table {
-            hash,
-            align,
-            offsets,
-            placed: placed.clone(),
-        });
+        }
+        let kept: Vec<_> = (kept.iter())
+            .map(|tables| tables.last().map(|t| t.address))
+            .collect();
+        let addresses = (new.iter().zip(&kept))
+            .map(|((_, init), kept)| match kept {
+                Some(address) => Ok(*address),
+                None => self.reserve(init.bytes()?.len() as u64, init.align as u64),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (i, contents) in contents.into_iter().enumerate() {
+            if kept[i].is_some() {
+                continue;
+            }
+            let (name, init) = &new[i];
+            let address = |t: &Target| match t {
+                Target::New(j) => addresses[*j],
+                Target::Known(placed) => placed.address,
+            };
+            let table = Table {
+                address: addresses[i],
+                contents,
+                data: targets[i].iter().map(address).collect(),
+            };
+            let bytes = table.write(init.bytes()?)?;
+            // SAFETY: This part was reserved for this call alone.
+            unsafe { self.text.write(table.address - TEXT, &bytes) };
+            state
+                .tables
+                .entry((&**name).into())
+                .or_default()
+                .push(table);
+        }
+
+        let mut placed = Vec::with_capacity(new.len());
+        for (i, &address) in addresses.iter().enumerate() {
+            let mut seen = vec![false; new.len()];
+            let mut functions = BTreeSet::new();
+            let mut reaches = BTreeSet::new();
+            let mut open = vec![i];
+            while let Some(i) = open.pop() {
+                if std::mem::replace(&mut seen[i], true) {
+                    continue;
+                }
+                reaches.insert(new[i].0.clone());
+                for (_, name) in &new[i].1.functions {
+                    functions.insert(state.numbers[name.as_str()]);
+                }
+                for target in &targets[i] {
+                    match target {
+                        Target::New(j) => open.push(*j),
+                        Target::Known(placed) => {
+                            functions.extend(placed.functions.iter().copied());
+                            reaches.extend(placed.reaches.iter().cloned());
+                        }
+                    }
+                }
+            }
+            placed.push(Placed {
+                address,
+                functions: functions.into_iter().collect(),
+                reaches: reaches.into_iter().collect(),
+            });
+        }
         Ok(placed)
     }
 
