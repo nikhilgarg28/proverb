@@ -36,28 +36,19 @@ list.
 
 r[fn.capture.by-type]
 In an entry `T`, `&T` or `&mut T` whose `T` is a type,
-`T` is `Fungible`. In the body its value is found by its type, as an unnamed
-entry of a function's `needs` is. `T` and `&mut T` take a value from the scope
-around the closure, chosen as for an entry of a call's `needs`
-([fn.contract.find.choice](18-proposed-fungible-contracts.md)), and are then
-what an entry that names that value would be.
-
-r[fn.capture.by-type.shared]
-An entry `&T` whose `T` is a type captures nothing.
-Each call of the closure borrows a `T`, shared, that is in scope where the
-call is, as if the closure had it in its `needs`. Where the closure is passed
-to a parameter of closure type, the call it is passed to makes the borrow, for
-as long as that call lasts. Where it is passed to a type parameter, `T` is
-part of the associated `Needs` of the trait
-([fn.closure.move.needs](04-functions.md)), and a trait whose method has none
-is an error. So the closure may be stored, and the value is free between
-calls. The same `&T` twice in one list is an error.
+`T` is `Fungible`. The entry takes a value from the scope around the closure,
+chosen as for an entry of a call's `needs`
+([fn.contract.find.choice](18-proposed-fungible-contracts.md)), and is then
+what an entry that names that value would be. So `&T` and `&mut T` borrow it
+from where the closure is written for as long as the closure lives, and no
+call of the closure borrows anything that its list doesn't show. In the body
+the value is found by its type, as an unnamed entry of a function's `needs`
+is.
 
 r[fn.capture.about]
 Each local that the type of an entry mentions, or the
 proposition of a proof entry, has an entry by name before it, which is neither
-`mut x` nor `&mut x`. Inside the closure the type is about that entry. An
-entry `&T` that captures nothing mentions no run-time local.
+`mut x` nor `&mut x`. Inside the closure the type is about that entry.
 
 r[fn.capture.fact]
 `@(P)` is a fact. `P` is proved where the closure is
@@ -90,8 +81,7 @@ fn sum(xs: &[u32; 4], i: usize) -> u32 needs(@(i < 4)) {
 | `syntax.closure.direct` (chapter 91) | `capture` is the grammar above, so a type or a path is a capture form. |
 | `fn.capture.names` (chapter 91) | An entry names a local or gives a type. |
 | `fn.capture.names` (chapter 91), its last sentences | "Erased evidence and ambient call requirements are separate" goes. Both are listed. |
-| `fn.capture.mode` (chapter 91) | "Every entry takes effect" holds for `&T` too, in that each call borrows it whether or not the body uses it. |
-| `fn.capture.storage` (chapter 91) | "A direct borrow" is an entry `&x`, `&mut x` or `&mut T`. An entry `&T` doesn't make the closure second-class. |
-| `elab.capture.environment` (chapter 91) | The requirements a closure borrows at each call are those listed, not inferred from its body. |
+| `fn.capture.storage` (chapter 91) | "A direct borrow" is an entry `&x`, `&mut x`, `&T` or `&mut T`. |
+| `elab.capture.environment` (chapter 91) | A closure has no requirements of its own. What its body needs is in the list. |
 | `elab.capture.facts` (chapter 91) | The facts carried into the body are the entries, not whatever the body turns out to need. |
-| `fn.closure.move.needs` (chapter 4) | `Needs` is the tuple of the `T` of the entries `&T`, in the order of the list. |
+| `fn.closure.move.needs` (chapter 4) | The rule goes. A closure's `Needs` is `()`, and a permission its body borrows is an entry. |

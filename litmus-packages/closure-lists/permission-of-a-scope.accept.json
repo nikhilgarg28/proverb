@@ -1,7 +1,7 @@
 {
   "question": "Can a closure list, by its type, a permission that has no name?",
   "spec": [
-    "fn.capture.by-type.shared",
+    "fn.capture.by-type",
     "syntax.capture.entry"
   ],
   "rfc": "0123",

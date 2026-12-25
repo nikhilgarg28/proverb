@@ -1,7 +1,7 @@
 {
   "question": "Can a closure list a value by a type parameter that is `Fungible`?",
   "spec": [
-    "fn.capture.by-type.shared"
+    "fn.capture.by-type"
   ],
   "rfc": "0123",
   "issue": "issues/closures-list-what-they-use.md",

@@ -1,7 +1,7 @@
 {
   "question": "Can a closure and the function it is passed to borrow one permission together?",
   "spec": [
-    "fn.capture.by-type.shared"
+    "fn.capture.by-type"
   ],
   "rfc": "0123",
   "issue": "issues/closures-list-what-they-use.md",

@@ -21,7 +21,8 @@ which the owner has [decided](../decisions/direct-captures.md) and which are in
 the compiler. It adds no trust. Nothing here is built.
 
 The owner has asked for the complete list and agreed to this form of an entry.
-The owner accepted the RFC on 2026-12-25, with [these choices](#choices).
+The owner accepted the RFC on 2026-12-25, and on the same day changed one of its
+[choices](#choices): a permission listed by type is held, like any borrow.
 
 ## Motivation
 
@@ -64,8 +65,7 @@ and nothing in the source says so.
 |---|---|
 | `x`, `mut x` | copies or moves the local `x`; with `mut` the closure may change its own `x` |
 | `&x`, `&mut x` | borrows the local `x` |
-| `T`, `&mut T` | the same for a value found by its type |
-| `&T` | each call of the closure borrows a `T` that is in scope there |
+| `T`, `&T`, `&mut T` | the same for a value found by its type |
 | `@(P)` | proves `P` here, and knows it in the body |
 
 An entry `T` is written and found as an unnamed entry of `needs` is. So `T`
@@ -77,26 +77,26 @@ generic `T: Fungible`.
 `using<k>` is needed to write `Alive<k>`. A block that says only `using` has
 no name for its key.
 
-### What `&T` borrows, and when
+### `&` means one thing
 
-`&x` borrows one place, so the closure holds it from where it is written and
-can't be stored. `&T` names no place. Any `T` will do, so the closure needn't
-hold one: whoever calls it lends it a `T`.
+A borrow in the list is held from where the closure is written for as long as
+the closure lives. It doesn't matter whether the entry is `&x` or `&T`:
 
 ```proverb-loose
 let small = [&Abort] |x: u32| { assert!(x < 4); true };
-small(1);               // borrows an Abort for this call
-exclusive();            // needs(&mut Abort): nothing is held here
-(0u32..end).filter([&Abort] |x| { assert!(x < 9); x > 2 }).count()
+exclusive();            // needs(&mut Abort): refused, `small` holds it
+small(1);
 ```
 
-This is what the compiler does today for closures that are stored or bound
-with `let`, except that it works out the permission from the body and the
-source doesn't show it. For a function such as `all`, whose parameter has a
-closure type, the call of `all` makes the borrow.
+The list then shows all that a closure needs. Whoever calls it has to have
+nothing.
 
-`T` and `&mut T` do take a value where the closure is written, so a closure
-with `&mut T` is held to the block's end and can't be stored.
+A closure that holds a borrow can't be stored today, whatever it borrows
+(`fn.capture.storage`). So `filter([&Abort] ..)` and `map([r, &Alive<k>] ..)`
+are refused until it can. The programs that do this now rely on permissions
+that the compiler infers from the body and borrows at each call. That
+inference goes away only once closures that hold borrows can be stored, so no
+program loses its meaning in between. See [the order](#order).
 
 ### A name or a type
 
@@ -152,7 +152,7 @@ that has PRs #472 and #644:
 One accepted rule isn't followed. [fn.contract.find.choice](../../spec/18-proposed-fungible-contracts.md)
 says that a call chooses among the *eligible* permissions, those free in the
 mode it asks for. The compiler takes the last one of the type even while it is
-borrowed, and then reports P0307 although another is free. `&mut T` relies
+borrowed, and then reports P0307 although another is free. Entries found by type rely
 on this rule, so the RFC adds an example for it.
 
 ## Rules
@@ -162,8 +162,7 @@ on this rule, so the RFC adds an example for it.
 | `syntax.capture.entry` | `litmus-packages/closure-lists/fact.accept.json`, `litmus-packages/closure-lists/permission-of-a-scope.accept.json` |
 | `fn.capture.entry` | `litmus-packages/closure-lists/local-before-type.accept.json`, `litmus-packages/closure-lists/misspelled-name.reject.json`, `litmus-packages/closure-lists/mutable-type.reject.json` |
 | `fn.capture.all` | `litmus-packages/closure-lists/fact-unlisted.reject.json`, `litmus-packages/closure-lists/inner-closure.accept.json`, `litmus-packages/closure-lists/inner-closure.reject.json`, `litmus-packages/closure-lists/permission-unlisted.reject.json` |
-| `fn.capture.by-type` | `litmus-packages/closure-lists/not-fungible.reject.json`, `litmus-packages/closure-lists/permission-exclusive.accept.json`, `litmus-packages/closure-lists/stored-exclusive.reject.json` |
-| `fn.capture.by-type.shared` | `litmus-packages/closure-lists/generic-fungible.accept.json`, `litmus-packages/closure-lists/permission-exclusive-in-callee.reject.json`, `litmus-packages/closure-lists/permission-free-between-calls.accept.json`, `litmus-packages/closure-lists/permission-missing.reject.json`, `litmus-packages/closure-lists/permission-of-a-scope.accept.json`, `litmus-packages/closure-lists/permission-shared-used-exclusively.reject.json`, `litmus-packages/closure-lists/permission-shared-with-callee.accept.json`, `litmus-packages/closure-lists/permission-to-abort.accept.json`, `litmus-packages/closure-lists/stored-from-a-let.accept.json`, `litmus-packages/closure-lists/stored-permission.accept.json` |
+| `fn.capture.by-type` | `litmus-packages/closure-lists/generic-fungible.accept.json`, `litmus-packages/closure-lists/not-fungible.reject.json`, `litmus-packages/closure-lists/permission-exclusive-in-callee.reject.json`, `litmus-packages/closure-lists/permission-exclusive.accept.json`, `litmus-packages/closure-lists/permission-held-between-calls.reject.json`, `litmus-packages/closure-lists/permission-missing.reject.json`, `litmus-packages/closure-lists/permission-of-a-scope.accept.json`, `litmus-packages/closure-lists/permission-shared-used-exclusively.reject.json`, `litmus-packages/closure-lists/permission-shared-with-callee.accept.json`, `litmus-packages/closure-lists/permission-to-abort.accept.json`, `litmus-packages/closure-lists/stored-exclusive.reject.json` |
 | `fn.capture.about` | `litmus-packages/closure-lists/fact-about-changed.reject.json`, `litmus-packages/closure-lists/fact-about-unlisted.reject.json` |
 | `fn.capture.fact` | `litmus-packages/closure-lists/fact-about-a-copy.accept.json`, `litmus-packages/closure-lists/fact-by-name.accept.json`, `litmus-packages/closure-lists/fact-unproved.reject.json`, `litmus-packages/closure-lists/fact.accept.json`, `litmus-packages/closure-lists/proof-about-older-value.reject.json` |
 | `fn.contract.find.choice` | `litmus-packages/closure-lists/borrowed-value-skipped.accept.json` |
@@ -178,7 +177,7 @@ ordinary parse error. `fn.capture.about` has no accepted one of its own:
 |---|---|
 | Types and interfaces | Closure types stay as they are. The signature of a function that takes a closure doesn't say what the closure borrows; the caller sees it in the list. |
 | Contracts, logic and proofs | Facts enter a closure only through its list. Logic and proof lambdas are unchanged. |
-| Ownership and permissions | `&T` is borrowed at each call, `&mut T` from where the closure is written. |
+| Ownership and permissions | Every borrow in the list is held from where the closure is written. |
 | Erasure and runtime behavior | An entry of a proof or an erased permission has no size. A `Fungible` value with run-time data takes the space it takes when named. |
 | Modules, compilation and caching | See [Cost](#cost). |
 | C interoperability | None. A closure with an entry still can't become a function pointer. |
@@ -196,7 +195,8 @@ closures that call `get()` on a handle or assert:
 - `compiler/crates/elab/tests/closure-asserts.prvb`;
 - the accepted example `litmus-packages/iterator-combinators/scoped.accept.json`.
 
-Most add `&Alive<k>` and write `using<k>` for `using`:
+Those passed to `map` or `filter` also need closures that hold borrows to be
+storable, which is separate work. Most add `&Alive<k>` and write `using<k>` for `using`:
 
 ```proverb-loose
 using<k> n.lend() as r { (0u32..3u32).map([r, &Alive<k>] |x| x.wrapping_add(r.get())).sum() }
@@ -234,12 +234,14 @@ makes them.
 
 ## Choices
 
-The first of each was accepted.
+The first of each holds.
 
 1. Facts are listed like everything else, or known without an entry.
-2. `&T` is borrowed at each call, or held from where the closure is written, as
-   `&x` is. The second is one rule for every `&`, but such a closure can't be
-   stored, so `map` could no longer read through a `Ref`.
+2. `&T` is held from where the closure is written, as `&x` is, or borrowed at
+   each call by whoever calls the closure. The RFC first had the second,
+   because such a closure can be stored. The owner chose the first, so that `&`
+   has one meaning. It costs that `map` and `filter` take a closure that reads
+   through a `Ref` only once closures that hold borrows can be stored.
 
 A catch-all for shared borrows, `[&]`, is wanted later and has
 [an issue](../../issues/capture-everything-shared.md). It would change the
@@ -257,10 +259,18 @@ meaning of no program that follows this RFC.
   Dafny and Verus, facts about captured variables come from what the verifier
   knows, and a closure's contract is written on the closure.
 
+## Order
+
+1. The grammar, types as entries, eligibility in the search, and facts. These
+   accept more programs and refuse none that is accepted today.
+2. Closures that hold borrows can be stored. This is separate work, with its
+   own RFC.
+3. The list is complete: the inferred `Needs` goes, and the programs above
+   change.
+
+The trial on `claude/closure-permissions`, which gave every closure type an
+associated `Needs`, isn't used.
+
 ## Unresolved questions
 
-None. The build goes in this
-order: the grammar, types as entries, eligibility in the search, facts,
-and then the list in place of inferred `Needs`. The trial on
-`claude/closure-permissions`, which gave every closure type an associated
-`Needs`, isn't used.
+None.

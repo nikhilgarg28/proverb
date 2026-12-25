@@ -12,8 +12,8 @@ only the current rules; the history lives here.
   ([chapter 123](spec/123-proposed-closure-lists.md)). Before, a stored closure
   took its permissions from what the body needed.
 - An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
-  as `&T` is borrowed at each call of the closure, and a fact is proved where the
-  closure is written.
+  as `&T` is held while the closure lives, like any borrow, and a fact is proved
+  where the closure is written.
 
 ### Labels in asm code (RFC 0130, accepted, not built)
 
