@@ -1272,6 +1272,9 @@ pub enum Entry {
     Hole,
     /// A proof written at the call (role `Proof`).
     Given(Box<Expr>),
+    /// A permission written as anything but a local, `# (&n.0)` or
+    /// `# (mk(a))`: an ordinary argument, evaluated after the others.
+    Passed(Box<Expr>),
     /// A permission, with its exact type at this call.
     Perm {
         ty: TyId,

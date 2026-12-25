@@ -1,7 +1,7 @@
 //~ question: Is this accepted: using block value?
 //~ spec: ops.using
 
-fn ok(text: &Vec<u32>) -> u32 {
+fn ok(text: &Vec<u32, Malloc>) -> u32 {
     let n = using text.lend() as s { s.len() };
     n
 }

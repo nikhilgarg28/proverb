@@ -13,7 +13,7 @@ Every decision the owner makes about Proverb, one file each under [decisions/](d
   - **Date (UTC):** when the owner decided, `YYYY-MM-DD`, then the time to the minute where known (`2026-12-18 08:34Z`).
   - **Rules or area:** the rule ids it affects (`ops.loop.gives`), or the area when no rule exists yet.
   - **Source:** where the owner said it: an accepted RFC, a closed `decision` issue, a pull request, or the project thread (name the thread and time).
-  - **Serves:** the standing principle it serves (P1-P9 in [the consistency audit](../issues/consistency-audit.md#the-principles-checked-against)), or `—`.
+  - **Serves:** the standing principle it serves (P1-P10 in [the consistency audit](../issues/consistency-audit.md#the-principles-checked-against)), or `—`.
   - **Recorded in:** where it binds in the repository: `spec`, `RFC nnnn`, `issue <name>`, `PR #n` while unmerged, or `notes only` when nothing in the repository records it yet. A `notes only` decision is a debt: the next pull request in its area records it.
   - **Audit:** the conflict row in the consistency audit, if any, or another decision it conflicts with.
   - **Superseded by:** only on a decision a later one reverses: a link to the later decision's file.

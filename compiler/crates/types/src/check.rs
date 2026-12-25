@@ -241,7 +241,7 @@ struct Opened {
 }
 
 /// What declared a local: for saying how to make it changeable.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 enum Origin {
     Param,
     Receiver,
@@ -718,7 +718,8 @@ pub enum CallImpl {
     /// caller's terms.
     Bound(TraitApplication),
     /// An implementation at these arguments, with what meets each of its
-    /// own bounds.
+    /// own bounds. After its parameters' come the associated types its
+    /// bounds are on (`items::impl_projected`).
     Impl {
         id: ImplId,
         args: Vec<Ty>,
@@ -790,6 +791,9 @@ struct Fcx<'c, 'r> {
     tys: Types<'r>,
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
+    /// the open types already reported, or left to elaboration
+    /// (`gen.infer.known`)
+    open_known: Vec<Ty>,
     closure_initializers: FastMap<u32, Node<'r>>,
     /// The `@(..)` written for a proof local of this body, by its
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
@@ -857,6 +861,9 @@ struct Fcx<'c, 'r> {
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
     passed_names: Vec<PassedName>,
+    /// Set where [`Self::call_impls`] stops at a bound of an implementation
+    /// that nothing meets, not at something it cannot represent.
+    unmet: bool,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
     /// the logic fn each name of a `names!` is, by the name's node
     names: FastMap<u32, FnId>,
@@ -1044,6 +1051,12 @@ pub(crate) fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
     n.children().filter(|c| is_expr(c.kind())).collect()
 }
 
+/// Whether an argument is written as a tuple of places, `(&p, &q)`
+/// (`values.place.tuple`).
+pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
+    argument.kind() == K::TupleExpr && exprs(argument).iter().any(|part| part.kind() == K::RefExpr)
+}
+
 /// The first expression directly inside a node.
 /// The names a pattern binds, by their tokens.
 pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
@@ -1211,6 +1224,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             tys: Types::new(&cx.sigs.interner),
             vars: Vec::new(),
             locals: FastMap::default(),
+            open_known: Vec::new(),
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
             loops: Vec::new(),
@@ -1240,6 +1254,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
             passed_names: Vec::new(),
+            unmet: false,
             builtins: FastMap::default(),
             names: FastMap::default(),
             names_allowed: false,
@@ -2306,6 +2321,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Match the head of an implementation already selected for `goal` with
+    /// it. A head on a model, `ModelOf<Option<?T>>`, fixes its parameters by
+    /// the type it is the model of: selection matched it that way, though
+    /// [`Self::unify`] infers nothing from an associated type.
+    fn unify_head(&mut self, head: Ty, goal: Ty) -> bool {
+        let (head, goal) = (self.resolved_type(head), self.resolved_type(goal));
+        match (self.tys.kind(head), self.tys.kind(goal)) {
+            (Kind::Associated(i, _, x, _), Kind::Associated(j, _, y, _))
+                if i == j && self.cx.sigs.model_trait == Some(i) =>
+            {
+                self.unify_lists(x, y)
+            }
+            _ => self.unify(head, goal),
+        }
+    }
+
     fn unify_lists(&mut self, x: List, y: List) -> bool {
         let n = self.tys.list(x).len();
         n == self.tys.list(y).len()
@@ -2892,7 +2923,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Local {
                     name: name.text(self.text).to_owned(),
                     ty,
-                    mutable: mode == Mode::Mut,
+                    mutable: mode == Mode::Mut || entry.child(K::Mut).is_some(),
                     mode,
                     span: name.span(),
                     deferred: false,
@@ -3701,13 +3732,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The arguments of a struct or enum `id` built or matched where `ty`
     /// is expected: those of its structural model or snapshot if `ty` is
-    /// one, with the view; fresh ones otherwise.
+    /// one, with the view; those of `ty` itself if it is that type and
+    /// they are known; fresh ones otherwise. An argument has to be checked
+    /// against its type in the logic, not only inferred: `r - 1` is an
+    /// `Int`, and a `Nat` with a proof where a `Nat` is expected. One with
+    /// run-time values is inferred: the logic may hold its model there.
     fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, Option<View>) {
         if let Some(ty) = ty
             && let Some((of, l, view)) = self.model_view(ty)
             && of == id
         {
             return (self.tys.list(l).to_vec(), Some(view));
+        }
+        if let Some(ty) = ty
+            && let Kind::Adt(of, l) = self.kind(self.shallow(ty))
+            && of == id
+        {
+            let known = self.tys.list(l).to_vec();
+            let args = known
+                .into_iter()
+                .map(|t| {
+                    if self.held_as_itself(t) {
+                        t
+                    } else {
+                        self.fresh(VarKind::Any)
+                    }
+                })
+                .collect();
+            return (args, None);
         }
         let n = self.cx.sigs.adts[&id].generics.len();
         (self.fresh_args(n), None)
@@ -3726,6 +3778,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn model_projection(&mut self, t: Ty) -> Option<Ty> {
         let p = crate::projection::model_projection(self.cx.sigs, &mut self.tys, t)?;
         Some(self.resolved_type(p))
+    }
+
+    /// Whether the logic holds a value of `t` only as a `t`: a logical type,
+    /// or a run-time struct or enum with a structural model whose arguments
+    /// are all such types, as `Option<Nat>` is.
+    fn held_as_itself(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        if self.snap(t) == t {
+            return true;
+        }
+        let Kind::Adt(_, l) = self.tys.kind(t) else {
+            return false;
+        };
+        let args = self.tys.list(l).to_vec();
+        !args.is_empty()
+            && args.into_iter().all(|a| self.held_as_itself(a))
+            && self
+                .model_projection(t)
+                .is_some_and(|m| self.model_view(m).is_some())
     }
 
     /// A runtime value whose model is not computed here yet: a struct,
@@ -4305,13 +4376,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
+        let incomplete = self.diags.iter().any(|(_, d)| !d.is_warning());
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
         let mut call_contracts: Vec<Vec<Ty>> = Vec::with_capacity(calls.len());
-        for (node, fid, arguments) in &mut calls {
+        for (_, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
             }
+            let callee = &self.cx.sigs.fns[fid.0 as usize];
+            // elaboration reads a logical argument, and any argument of a
+            // logic call, from the proofs given
+            for (g, &t) in callee.generics.iter().zip(arguments.iter()) {
+                if callee.logic || g.kind == GenericKind::Logical {
+                    let mut open = Vec::new();
+                    self.open_parts(t, &mut open);
+                    self.open_known.extend(open);
+                }
+            }
+        }
+        // a variable's own type says more than a later call that needs it
+        self.undetermined_locals();
+        for (node, fid, arguments) in &mut calls {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let mut contract = Vec::new();
             if self.cx.locals {
@@ -4337,6 +4423,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         && d.primary.span.start < span.end
                 })
             {
+                continue;
+            }
+            // what a call leaves open makes its bounds unknown too
+            if self.undetermined_types(span, callee, arguments, incomplete) {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
@@ -4457,6 +4547,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // whether any implementation has equality bounds
                     crate::record::record(crate::record::Dep::Derived(4));
                     let found = self.call_impls(&required, &picked, 0);
+                    if found.is_none()
+                        && let Some(i) = self.unmet_beneath(&required, &picked)
+                    {
+                        let missing = crate::queries::RequirementFailure::Bound(i);
+                        self.missing_requirement(span, callee, arguments, &required, missing);
+                    }
                     if let Some(found) = &found
                         && self.cx.impl_equalities
                     {
@@ -4490,6 +4586,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 {
                     if let Some(picked) = self.direct_evidence(&required, 0) {
                         let found = self.call_impls(&required, &picked, 0);
+                        if found.is_none()
+                            && let Some(i) = self.unmet_beneath(&required, &picked)
+                        {
+                            let missing = crate::queries::RequirementFailure::Bound(i);
+                            self.missing_requirement(span, callee, arguments, &required, missing);
+                        }
                         if let Some(found) = &found {
                             let mut ids = Vec::new();
                             for c in found {
@@ -4871,24 +4973,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // them in place; an implementation's head keeps them apart,
             // outside selection, and they fix its index parameters
             let (types, indices) = split_logical(sigs, goal);
-            // RFC 0044 T6 gives a structural model a nominal head.
-            // Recover the parameters of this selected implementation
-            // without inverting arbitrary associated types in unify.
-            let matched = if self
-                .cx
-                .reader
-                .resolved()
-                .world
-                .is_model_relation(goal.interface)
-                && let Some(lhs) = crate::projection::structural_source(sigs, &self.tys, receiver)
-                && let Some(rhs) =
-                    crate::projection::structural_source(sigs, &self.tys, goal.receiver)
-            {
-                self.unify(lhs, rhs)
-            } else {
-                self.unify(receiver, goal.receiver)
-            };
-            if !matched || head.arguments.len() != types.len() {
+            if !self.unify_head(receiver, goal.receiver) || head.arguments.len() != types.len() {
                 return None;
             }
             for (a, b) in head.arguments.iter().zip(&types) {
@@ -4903,24 +4988,62 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.unify(a, *b);
                 }
             }
-            let args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
-            let own: Vec<TraitApplication> = imp
-                .bounds
-                .iter()
-                .map(|b| TraitApplication {
+            for (parameter, projection) in crate::founded::fixed(&self.tys, imp) {
+                let value = self.tys.subst(projection, &fresh);
+                let value = self.resolved_type(value);
+                self.unify(fresh[parameter as usize], value);
+            }
+            let mut args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
+            let projected = crate::founded::projected_bounds(&self.tys, imp, &[]);
+            let mut own: Vec<TraitApplication> = Vec::with_capacity(imp.bounds.len());
+            for (i, b) in imp.bounds.iter().enumerate() {
+                let resolve = projected.contains(&i);
+                let mut at = |t: Ty| {
+                    let t = self.tys.subst(t, &args);
+                    if resolve { self.resolved_type(t) } else { t }
+                };
+                own.push(TraitApplication {
                     interface: b.interface,
-                    receiver: self.tys.subst(b.receiver, &args),
-                    arguments: b
-                        .arguments
-                        .iter()
-                        .map(|t| self.tys.subst(*t, &args))
-                        .collect(),
-                })
-                .collect();
-            let nested = self.nested_impls((imp.file, &imp.generics), &args, &own, depth)?;
+                    receiver: at(b.receiver),
+                    arguments: b.arguments.iter().map(|&t| at(t)).collect(),
+                });
+            }
+            if !projected.is_empty() {
+                for projection in crate::items::impl_projected(sigs, imp) {
+                    let value = self.tys.subst(projection, &args[..fresh.len()]);
+                    let value = self.resolved_type(value);
+                    args.push(value);
+                }
+            }
+            let nested =
+                self.nested_impls((imp.file, &imp.generics), &args[..fresh.len()], &own, depth)?;
             out.push(CallImpl::Impl { id, args, nested });
         }
         Some(out)
+    }
+
+    /// Whether `t` is `ModelOf<T>` for a type parameter `T`.
+    fn is_parameter_model(&self, t: Ty) -> bool {
+        let Kind::Associated(i, _, args, _) = self.tys.kind(t) else {
+            return false;
+        };
+        self.cx.sigs.model_trait == Some(i)
+            && matches!(self.tys.list(args), [a] if matches!(self.tys.kind(*a), Kind::Param(_)))
+    }
+
+    /// The first of `required` whose implementation, as `picked`, has a
+    /// bound that nothing meets.
+    fn unmet_beneath(
+        &mut self,
+        required: &[TraitApplication],
+        picked: &[crate::queries::Picked],
+    ) -> Option<usize> {
+        (0..required.len().min(picked.len())).find(|&i| {
+            self.unmet = false;
+            self.call_impls(&required[i..=i], &picked[i..=i], 0)
+                .is_none()
+                && self.unmet
+        })
     }
 
     /// What meets each requirement `own` of an implementation whose
@@ -4935,7 +5058,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if own.is_empty() {
             return Some(Vec::new());
         }
-        let picked = match crate::queries::parameter_requirements(
+        match crate::queries::parameter_requirements(
             &self.cx.reader,
             self.cx.sigs,
             &self.tys,
@@ -4944,11 +5067,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             args,
             own,
         ) {
-            Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => picked,
-            Err(_) => self.direct_evidence(own, depth + 1)?,
-            _ => return None,
-        };
-        self.call_impls(own, &picked, depth + 1)
+            Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
+                self.call_impls(own, &picked, depth + 1)
+            }
+            Err(_) => match self.direct_evidence(own, depth + 1) {
+                Some(picked) => self.call_impls(own, &picked, depth + 1),
+                None => {
+                    // only a bound of the caller can say something of a
+                    // type parameter's associated type
+                    self.unmet = (0..own.len()).any(|i| {
+                        self.is_parameter_model(own[i].receiver)
+                            && self.direct_evidence(&own[i..=i], depth + 1).is_none()
+                    });
+                    None
+                }
+            },
+            Ok(crate::queries::CallEvidence::Missing(_)) => {
+                self.unmet = true;
+                None
+            }
+        }
     }
 
     /// Evidence for `required` that needs no search: each requirement is
@@ -5041,6 +5179,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return None;
             }
             let mut subst = vec![None; imp.generics.len()];
+            let fixed = crate::founded::fixed(&self.tys, imp);
             (crate::founded::matches(&self.tys, head.receiver, goal.receiver, &mut subst)
                 && head
                     .arguments
@@ -5051,7 +5190,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .generics
                     .iter()
                     .zip(&subst)
-                    .all(|(g, s)| s.is_some() || g.kind != GenericKind::Type))
+                    .enumerate()
+                    .all(|(i, (g, s))| {
+                        s.is_some()
+                            || g.kind != GenericKind::Type
+                            || fixed.iter().any(|&(p, _)| p as usize == i)
+                    }))
             .then_some((i, subst))
         });
         let one = found.next()?;
@@ -5263,6 +5407,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// What `goal` needs is not found within the limits of a search.
+    fn endless_requirement(&mut self, goal: &TraitApplication, span: Span) {
+        let goal = format!(
+            "`{}: {}`",
+            self.show(goal.receiver),
+            self.cx.reader.resolved().world.item(goal.interface).name
+        );
+        self.report(crate::founded::endless(&goal, span));
+    }
+
     fn missing_requirement(
         &mut self,
         span: Span,
@@ -5302,6 +5456,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.cx.reader.node(callee.file, p.decl).span()
                     },
                 )
+            }
+            F::Endless(i) => {
+                self.endless_requirement(&required[i], span);
+                return;
             }
             F::Bound(i) => {
                 let b = &required[i];
@@ -5362,12 +5520,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.lexical_block = parent;
         let end = n.children().last().map_or(n.span(), |c| c.span());
         self.end_opened(n.span(), t, end);
-        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest
-        // (`logic.prop.match.proof`)
+        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest; without
+        // witnesses it only names proofs (`logic.prop.match.let`)
         if n.children().any(|c| {
             c.kind() == K::LetStmt
                 && c.children()
-                    .any(|p| is_pattern(p.kind()) && self.takes_proof(p))
+                    .any(|p| is_pattern(p.kind()) && self.takes_witness(p))
         }) {
             let tail = n.children().filter(|c| !c.is_token()).last();
             self.proof_gives_value(tail.map_or(n.span(), |c| c.span()), t);
@@ -7102,7 +7260,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
             self.model_expected = match exp {
-                Some(e) if self.logic && self.model_view(e.ty).is_some() => Some(e.ty),
+                Some(e)
+                    if self.logic
+                        && (self.model_view(e.ty).is_some()
+                            || matches!(self.kind(self.shallow(e.ty)), Kind::Adt(..))) =>
+                {
+                    Some(e.ty)
+                }
                 _ => None,
             };
         }
@@ -9324,7 +9488,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                     .is_some_and(|ms| ms.contains_key(&name))
                                 {
                                     let shown = self.show(receiver);
-                                    self.find_primitive_method(kind, &shown, &name, last)
+                                    self.find_primitive_method(kind, &shown, &name, last, true)
                                 } else {
                                     Method::Unknown
                                 }
@@ -9337,7 +9501,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         | Kind::Float(_)
                         | Kind::Tuple(_)) => {
                             let shown = self.show(receiver);
-                            self.find_primitive_method(kind, &shown, &name, last)
+                            self.find_primitive_method(kind, &shown, &name, last, true)
                         }
                         _ => Method::Unknown,
                     };
@@ -9403,7 +9567,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let receiver = self.mk(kind);
                         return self.call_trait_member(n, last, fid, &args, &[receiver]);
                     }
-                    return match self.find_primitive_method(kind, primitive, &name, last) {
+                    return match self.find_primitive_method(kind, primitive, &name, last, true) {
                         Method::Fn(fid, owner) => {
                             self.call_selected(n, fid, owner, last, &args, None)
                         }
@@ -10521,6 +10685,127 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.report(d);
     }
 
+    /// Reports a type argument of a run-time call that nothing in the
+    /// function fixes (`gen.infer.known`). A logic call's is left to
+    /// elaboration, which reads it from the proofs given. In a function
+    /// with another error, `incomplete`, that error may be the reason.
+    fn undetermined_types(
+        &mut self,
+        span: Span,
+        callee: &FnSig,
+        arguments: &[Ty],
+        incomplete: bool,
+    ) -> bool {
+        if callee.logic || self.f.logic {
+            return false;
+        }
+        let open: Vec<(&Generic, Ty)> = (callee.generics.iter().zip(arguments))
+            .map(|(g, &t)| (g, t))
+            .filter(|&(g, t)| g.kind == GenericKind::Type && matches!(self.kind(t), Kind::Var(_)))
+            .collect();
+        if open.is_empty() {
+            return false;
+        }
+        // the variable, or the first call, that needs a type reports it
+        if open.iter().all(|(_, t)| self.open_known.contains(t)) {
+            return true;
+        }
+        self.open_known.extend(open.iter().map(|(_, t)| *t));
+        if incomplete {
+            return true;
+        }
+        let names: Vec<String> = open.iter().map(|(g, _)| format!("`{}`", g.name)).collect();
+        let result = self.tys.subst(callee.ret, arguments);
+        let result = self.final_type(result);
+        let mut in_result = Vec::new();
+        self.open_parts(result, &mut in_result);
+        let shown_open = !in_result.is_empty();
+        let d = Diagnostic::new(
+            codes::UNDETERMINED_TYPE,
+            format!(
+                "nothing says which type {} is in this call of `{}`",
+                names.join(" or "),
+                callee.name
+            ),
+            span,
+            "a type argument is not known",
+        );
+        let d = if shown_open {
+            let shown = self.show(result);
+            d.help(format!(
+                "The call's result is `{shown}`. State that type in full where the value is bound, with each `_` filled in."
+            ))
+        } else {
+            d.help(format!(
+                "write the type in the call, as in `{}<..>`",
+                callee.name
+            ))
+        };
+        self.report(d);
+        true
+    }
+
+    /// Reports the variables whose types inference left open, as in
+    /// `let v = None;` (`gen.infer.known`): the first for each open part.
+    /// A function with an error may be missing what fixes one.
+    fn undetermined_locals(&mut self) {
+        if self.f.logic || self.diags.iter().any(|(_, d)| !d.is_warning()) {
+            return;
+        }
+        let mut locals: Vec<(Span, String, Ty)> = (self.locals.values())
+            .map(|l| (l.span, l.name.clone(), l.ty))
+            .collect();
+        locals.sort_by_key(|(span, ..)| span.start);
+        for (span, name, ty) in locals {
+            let ty = self.final_type(ty);
+            // elaboration also fixes the parameters of a proof written as
+            // a closure, whose types are open as a whole
+            if matches!(self.kind(ty), Kind::Var(_)) {
+                continue;
+            }
+            let mut open = Vec::new();
+            self.open_parts(ty, &mut open);
+            if open.iter().all(|v| self.open_known.contains(v)) {
+                continue;
+            }
+            self.open_known.extend(open);
+            let shown = self.show(ty);
+            self.report(
+                Diagnostic::new(
+                    codes::UNDETERMINED_TYPE,
+                    format!("nothing says the whole type of `{name}`"),
+                    span,
+                    format!("its type is `{shown}` so far"),
+                )
+                .help("State its type in full here, with each `_` filled in."),
+            );
+        }
+    }
+
+    /// The parts of a type that inference left open.
+    fn open_parts(&self, t: Ty, out: &mut Vec<Ty>) {
+        match self.tys.kind(t) {
+            Kind::Var(_) => out.push(t),
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                for &t in self.tys.list(l) {
+                    self.open_parts(t, out);
+                }
+            }
+            Kind::Slice(e) | Kind::Lent(e, _) => self.open_parts(e, out),
+            Kind::Array(a, b) | Kind::Arrow(a, b) => {
+                self.open_parts(a, out);
+                self.open_parts(b, out);
+            }
+            Kind::FnPtr(l, r, _) => {
+                for &t in self.tys.list(l) {
+                    self.open_parts(t, out);
+                }
+                self.open_parts(r, out);
+            }
+            _ => {}
+        }
+    }
+
     /// Whether `term` names a local declared inside `within`, as a
     /// variable bound by a quantifier of the proposition.
     fn binds_inside(&self, term: Node<'r>, within: Node<'r>) -> bool {
@@ -10863,6 +11148,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
         fname: &str,
         (pname, mode, ty, span, file): (&'r str, Mode, Ty, Span, FileId),
     ) -> Ty {
+        let exp = Exp {
+            ty,
+            why: Some(Why {
+                file,
+                span,
+                reason: Reason::Param(pname),
+            }),
+        };
+        let parameter = (pname, mode, span, file);
+        if mode == Mode::Val || !is_place_tuple(a) {
+            return self.lent_place(a, fname, parameter, Some(&exp));
+        }
+        // `(&mut p, &mut q)` where one place of tuple type is taken: each
+        // part a place, lent as the parameter takes the whole
+        // (`values.place.tuple`)
+        let parts = exprs(a);
+        let expected = match self.kind(self.shallow(ty)) {
+            Kind::Tuple(l) if self.tys.list(l).len() == parts.len() => self.tys.list(l).to_vec(),
+            _ => vec![],
+        };
+        let mut tys = Vec::with_capacity(parts.len());
+        for (i, part) in parts.into_iter().enumerate() {
+            let exp = expected.get(i).map(|&ty| Exp {
+                ty,
+                why: exp.why.clone(),
+            });
+            tys.push(self.lent_place(part, fname, parameter, exp.as_ref()));
+        }
+        let l = self.tys.mk_list(&tys);
+        let t = self.mk(Kind::Tuple(l));
+        self.expect(a, t, Some(&exp));
+        if self.cx.locals {
+            let t = self.resolved_type(t);
+            self.exprs.push((a.index(), t));
+        }
+        t
+    }
+
+    /// The argument `a`, or one part of it, for a parameter passed in `mode`:
+    /// a value, or a borrow of a place in that mode. Its type.
+    fn lent_place(
+        &mut self,
+        a: Node<'r>,
+        fname: &str,
+        (pname, mode, span, file): (&'r str, Mode, Span, FileId),
+        exp: Option<&Exp<'r>>,
+    ) -> Ty {
         let is_ref = a.kind() == K::RefExpr;
         let is_mut = is_ref && a.child(K::Mut).is_some();
         // a string literal is passed by `&` with no `&` (`text.lit.bare`)
@@ -10878,46 +11210,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             Some(a)
         };
-        let exp = Exp {
-            ty,
-            why: Some(Why {
-                file,
-                span,
-                reason: Reason::Param(pname),
-            }),
-        };
         if written != mode {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
-        if let Some(e) = inner {
-            let actual = self.check_place(e, Some(&exp), written == Mode::Mut);
-            if is_ref && !self.is_place(e) {
-                self.report(
-                    Diagnostic::new(
-                        codes::NOT_A_PLACE,
-                        "only a place can be borrowed",
-                        e.span(),
-                        "a value, not a place",
-                    )
-                    .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
-                );
-            }
-            // Contract names have no `mut` syntax. An owned permission
-            // may be lent exclusively, just as in implicit lookup. This
-            // does not allow reassignment or upgrading a shared loan.
-            if written == Mode::Mut
-                && mode == Mode::Mut
-                && !(e.kind() == K::PathExpr
-                    && self.root(e).is_some_and(|(_, local)| {
-                        local.origin == Origin::ContractPermission && local.mode == Mode::Val
-                    }))
-            {
-                self.require_mutable(e, "borrowed by `&mut`");
-            }
-            actual
-        } else {
-            self.unknown()
+        let Some(e) = inner else {
+            return self.unknown();
+        };
+        let t = self.check_place(e, exp, written == Mode::Mut);
+        if is_ref && !self.is_place(e) {
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_A_PLACE,
+                    "only a place can be borrowed",
+                    e.span(),
+                    "a value, not a place",
+                )
+                .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
+            );
         }
+        // Contract names have no `mut` syntax. An owned permission
+        // may be lent exclusively, just as in implicit lookup. This
+        // does not allow reassignment or upgrading a shared loan.
+        if written == Mode::Mut
+            && mode == Mode::Mut
+            && !(e.kind() == K::PathExpr
+                && self.root(e).is_some_and(|(_, local)| {
+                    local.origin == Origin::ContractPermission && local.mode == Mode::Val
+                }))
+        {
+            self.require_mutable(e, "borrowed by `&mut`");
+        }
+        t
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -10969,56 +11292,76 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.report(d);
     }
 
-    /// The method named `name` of an ADT of the program, or an error.
-    /// `associated`: called as `Type::name`, so a function without `self`
-    /// is wanted too.
-    fn find_method(
-        &mut self,
-        adt: ItemId,
-        name: &str,
-        at: Node<'r>,
-        associated: bool,
-        receiver: Option<Ty>,
-    ) -> Method {
-        let receiver = receiver.map(|t| self.zonk(t));
-        let sigs = self.cx.sigs;
+    /// Whether a trait's declaration can be named here, so that an import
+    /// could bring it into scope.
+    fn trait_nameable(&self, trait_id: ItemId) -> bool {
+        let tr = self.cx.reader.item(trait_id);
+        self.visible(tr.vis, tr.file)
+    }
+
+    /// Whether a trait's methods are out of reach of an unqualified call at
+    /// `at`: the trait is not in scope there, and no bound gives it for the
+    /// receiver (`mod.method.outside`). A trait that is private to other code
+    /// is in scope nowhere else, in every program.
+    fn trait_hidden(&self, trait_id: ItemId, at: Node<'r>, receiver: Option<Ty>) -> bool {
         let reader = self.cx.reader;
-        let organized = reader.organized(self.file);
-        let receiver_matches = |implementation: &crate::items::ImplSig| {
-            receiver.is_none_or(|r| {
-                crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
-            })
-        };
-        let trait_hidden =
-            |trait_id| {
-                organized
-                    && !reader.trait_in_scope(self.file, at.span(), trait_id)
-                    && !self.f.bounds.iter().any(|bound| {
-                        bound.interface == trait_id && receiver == Some(bound.receiver)
-                    })
-            };
-        let mut found = vec![];
-        for &(iid, method) in sigs
-            .adt_methods
-            .get(&adt)
-            .and_then(|methods| methods.get(name))
-            .into_iter()
-            .flatten()
-        {
-            let implementation = &sigs.impls[iid.0 as usize];
-            if !receiver_matches(implementation) {
-                continue;
+        let out_of_scope = !self.trait_nameable(trait_id)
+            || reader.organized(self.file)
+                && !reader.trait_in_scope(self.file, at.span(), trait_id);
+        out_of_scope
+            && !self
+                .f
+                .bounds
+                .iter()
+                .any(|bound| bound.interface == trait_id && receiver == Some(bound.receiver))
+    }
+
+    /// The candidates that an unqualified call at `at` reaches, or the trait
+    /// that an import would bring into scope to reach one. When only traits
+    /// private to other code supply the method, one of theirs is left, for
+    /// the call to say that it is not visible.
+    fn methods_in_scope(
+        &self,
+        candidates: &[(FnId, Option<ImplId>)],
+        at: Node<'r>,
+        receiver: Option<Ty>,
+    ) -> Result<Vec<(FnId, Option<ImplId>)>, ItemId> {
+        let (mut found, mut private) = (vec![], None);
+        let mut importable = None;
+        for &method in candidates {
+            match self.supplying_trait(method) {
+                Some(id) if self.trait_hidden(id, at, receiver) => {
+                    if self.trait_nameable(id) {
+                        importable.get_or_insert(id);
+                    } else {
+                        private.get_or_insert(method);
+                    }
+                }
+                _ => found.push(method),
             }
-            if let Some((Def::Item(trait_id), _)) = &implementation.interface
-                && trait_hidden(*trait_id)
-            {
-                continue;
-            }
-            found.push(method);
         }
-        let a = &sigs.adts[&adt];
-        // an accessible inherent method takes precedence over trait
-        // methods (`mod.method.clash`), in every program
+        match importable {
+            Some(id) if found.is_empty() => Err(id),
+            _ if found.is_empty() => Ok(private.into_iter().collect()),
+            _ => Ok(found),
+        }
+    }
+
+    /// The trait whose implementation supplies a method found for a
+    /// concrete type; none for an inherent method.
+    fn supplying_trait(&self, (id, owner): (FnId, Option<ImplId>)) -> Option<ItemId> {
+        let sigs = self.cx.sigs;
+        let owner = owner.or(sigs.fns[id.0 as usize].owner)?;
+        match sigs.impls[owner.0 as usize].interface {
+            Some((Def::Item(id), _)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// An accessible inherent method takes precedence over trait methods
+    /// (`mod.method.clash`), in every program.
+    fn prefer_inherent(&self, found: &mut Vec<(FnId, Option<ImplId>)>, associated: bool) {
+        let sigs = self.cx.sigs;
         let inherent = |(id, owner): &(FnId, Option<ImplId>)| {
             owner.is_none()
                 && sigs.fns[id.0 as usize]
@@ -11036,6 +11379,59 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else if found.iter().any(|candidate| !inherent(candidate)) {
             found.retain(|candidate| !inherent(candidate));
         }
+    }
+
+    fn trait_not_in_scope(&mut self, id: ItemId, name: &str, at: Node<'r>) {
+        let tr = self.cx.reader.item(id);
+        let d = Diagnostic::new(
+            codes::NO_MEMBER,
+            format!("trait {} is not in scope for method `{name}`", tr.name),
+            at.span(),
+            "the trait supplying this method needs to be in scope",
+        )
+        .help("Import the trait or qualify the call through the trait.");
+        let d = self.point(
+            d,
+            tr.file,
+            tr.name_span,
+            "the trait is declared here".into(),
+        );
+        self.report(d);
+    }
+
+    /// The method named `name` of an ADT of the program, or an error.
+    /// `associated`: called as `Type::name`, so a function without `self`
+    /// is wanted too.
+    fn find_method(
+        &mut self,
+        adt: ItemId,
+        name: &str,
+        at: Node<'r>,
+        associated: bool,
+        receiver: Option<Ty>,
+    ) -> Method {
+        let receiver = receiver.map(|t| self.zonk(t));
+        let sigs = self.cx.sigs;
+        let receiver_matches = |implementation: &crate::items::ImplSig| {
+            receiver.is_none_or(|r| {
+                crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
+            })
+        };
+        let candidates: Vec<_> = sigs
+            .adt_methods
+            .get(&adt)
+            .and_then(|methods| methods.get(name))
+            .into_iter()
+            .flatten()
+            .filter(|(iid, _)| receiver_matches(&sigs.impls[iid.0 as usize]))
+            .map(|&(_, method)| method)
+            .collect();
+        // a trait to import is found again below, past the other sources
+        let mut found = self
+            .methods_in_scope(&candidates, at, receiver)
+            .unwrap_or_default();
+        let a = &sigs.adts[&adt];
+        self.prefer_inherent(&mut found, associated);
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
             // a logical type's size and its equations (`types.logical.size`),
@@ -11051,45 +11447,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
             [] => {
                 // Recover the missing-import diagnostic even for an incomplete
                 // implementation whose public methods were unavailable to index.
-                let missing_trait = organized
-                    .then(|| {
-                        sigs.impls_of
-                            .get(&adt)
-                            .into_iter()
-                            .flatten()
-                            .find_map(|iid| {
-                                let implementation = &sigs.impls[iid.0 as usize];
-                                let Some((Def::Item(trait_id), _)) = &implementation.interface
-                                else {
-                                    return None;
-                                };
-                                (receiver_matches(implementation)
-                                    && trait_hidden(*trait_id)
-                                    && sigs.traits.get(trait_id).is_some_and(|tr| {
-                                        tr.methods
-                                            .iter()
-                                            .any(|f| sigs.fns[f.0 as usize].name == name)
-                                    }))
-                                .then_some(*trait_id)
-                            })
-                    })
-                    .flatten();
+                let missing_trait = sigs
+                    .impls_of
+                    .get(&adt)
+                    .into_iter()
+                    .flatten()
+                    .find_map(|iid| {
+                        let implementation = &sigs.impls[iid.0 as usize];
+                        let Some((Def::Item(trait_id), _)) = &implementation.interface else {
+                            return None;
+                        };
+                        (receiver_matches(implementation)
+                            && self.trait_hidden(*trait_id, at, receiver)
+                            && sigs.traits.get(trait_id).is_some_and(|tr| {
+                                tr.methods
+                                    .iter()
+                                    .any(|f| sigs.fns[f.0 as usize].name == name)
+                            }))
+                        .then_some(*trait_id)
+                    });
                 if let Some(id) = missing_trait {
-                    let tr = reader.item(id);
-                    let d = Diagnostic::new(
-                        codes::NO_MEMBER,
-                        format!("trait {} is not in scope for method `{name}`", tr.name),
-                        at.span(),
-                        "the trait supplying this method needs to be in scope",
-                    )
-                    .help("Import the trait or qualify the call through the trait.");
-                    let d = self.point(
-                        d,
-                        tr.file,
-                        tr.name_span,
-                        "the trait is declared here".into(),
-                    );
-                    self.report(d);
+                    self.trait_not_in_scope(id, name, at);
                     return Method::Missing;
                 }
                 // a default body of a trait it implements, or a method
@@ -11239,6 +11617,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         shown: &str,
         name: &str,
         at: Node<'r>,
+        associated: bool,
     ) -> Method {
         let methods = self
             .cx
@@ -11246,7 +11625,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .primitive_methods
             .get(&kind.method_key())
             .and_then(|m| m.get(name));
-        let Some(methods) = methods else {
+        let receiver = Some(self.mk(kind));
+        let mut candidates = methods.cloned().unwrap_or_default();
+        if let Kind::Tuple(_) | Kind::Std(..) = kind {
+            let receiver = self.mk(kind);
+            let receiver = self.zonk(receiver);
+            let sigs = self.cx.sigs;
+            candidates.retain(|(id, owner)| {
+                owner.or(sigs.fns[id.0 as usize].owner).is_none_or(|owner| {
+                    let head = sigs.impls[owner.0 as usize].self_ty;
+                    crate::coherence::receiver_may_match(sigs, &self.tys, head, receiver)
+                })
+            });
+        }
+        let mut found = match self.methods_in_scope(&candidates, at, receiver) {
+            Ok(found) => found,
+            // Only a dot call needs the trait in scope. `u8::truncate(x)`
+            // reaches any trait that can be named here.
+            Err(_) if associated => candidates
+                .iter()
+                .copied()
+                .filter(|&c| {
+                    self.supplying_trait(c)
+                        .is_none_or(|id| self.trait_nameable(id))
+                })
+                .collect(),
+            Err(id) => {
+                self.trait_not_in_scope(id, name, at);
+                return Method::Missing;
+            }
+        };
+        if found.is_empty() {
             // RFC 0003 conversions and universal place/static accessors are
             // outside this stage's concrete declaration coverage.
             if matches!(
@@ -11262,7 +11671,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "no such method",
             ));
             return Method::Missing;
-        };
+        }
+        self.prefer_inherent(&mut found, associated);
+        let methods = &found;
         if methods.len() > 1
             && let Some(member) = self.one_trait_member(methods, name)
         {
@@ -11686,7 +12097,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Array(..)
             | Kind::Slice(_)) => {
                 let shown = self.show(rty);
-                let (fid, owner) = match self.find_primitive_method(kind, &shown, &name, name_tok) {
+                let (fid, owner) = match self
+                    .find_primitive_method(kind, &shown, &name, name_tok, false)
+                {
                     Method::Fn(fid, owner) => (fid, owner),
                     Method::Member(fid) if self.cx.sigs.fns[fid.0 as usize].receiver.is_some() => {
                         return self.call_member_of(n, name_tok, fid, &args, rty, Some(recv));
@@ -11715,10 +12128,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_selected(n, fid, owner, name_tok, &args, Some((rty, recv)))
             }
 
-            Kind::Std(s, _) => {
+            kind @ Kind::Std(s, _) => {
                 let shown = self.show(rty);
-                let key = Kind::Std(s, crate::ty::List::ANY);
-                match self.find_primitive_method(key, &shown, &name, name_tok) {
+                match self.find_primitive_method(kind, &shown, &name, name_tok, false) {
                     Method::Fn(fid, _) if self.cx.sigs.fns[fid.0 as usize].receiver.is_none() => {
                         self.report(
                             Diagnostic::new(
@@ -13738,6 +14150,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         use crate::queries::RequirementFailure as F;
         let shown = self.show(any);
         let (message, i) = match failure {
+            F::Endless(k) => {
+                self.endless_requirement(&required[k].1, span);
+                return;
+            }
             F::Bound(k) => {
                 let (i, b) = &required[k];
                 let name = self

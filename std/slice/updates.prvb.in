@@ -1,19 +1,11 @@
 // These callers have only the public contracts available.
-fn read_written<T: Copy>(s: &mut [T], i: usize, value: T) -> (result: T)
-    needs(@(i < s.len()))
-    gives(@(result === value))
-{
-    set(&mut s, i, value);
-    s[i]
-}
-
 fn filled<T: Copy>(s: &mut [T], x: T)
     gives(
         @(final!(s).len() === s.len()),
         @(forall |j: Nat| j < final!(s).len() ==> final!(s)[j] === x),
     )
 {
-    fill(&mut s, x);
+    s.fill(x);
 }
 
 fn copied<T: Copy>(s: &mut [T], src: &[T])
@@ -23,7 +15,7 @@ fn copied<T: Copy>(s: &mut [T], src: &[T])
         @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
     )
 {
-    copy_from_slice(&mut s, &src);
+    s.copy_from_slice(&src);
 }
 
 fn update_case(
@@ -50,9 +42,9 @@ fn update_case(
         if dst.len() != from.len() {
             return false;
         }
-        copy_from_slice(&mut dst, &from);
+        dst.copy_from_slice(&from);
     } else {
-        fill(&mut data[lo..hi], 42u32);
+        data[lo..hi].fill(42u32);
     }
     data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
 }
