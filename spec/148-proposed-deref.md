@@ -117,11 +117,11 @@ A written step is a call like any other. `x.* # (&a)` gives it what it needs, an
 names what it proves.
 
 ```
-b.* = Point { x: 5, y: 6 };         // accept: b is a `let mut` of type Box<Point>
+b.* = Point { x: 5, y: 6 };         // accept: b is a `let mut` of type Box<Point, Malloc>
 b.* = Point { x: b.y, y: b.x };     // accept: the right side is read first
 v.*[v.len() - 1] = 0;               // accept: the index is evaluated first, and `0 < v.len()` is known
-let n = count.*;                    // accept: count is a Box<u32>
-let w = width(&r.*.*);              // accept: r is a Ref<k, Box<Point>>, where Alive<k> is held
+let n = count.*;                    // accept: count is a Box<u32, Malloc>
+let w = width(&r.*.*);              // accept: r is a Ref<k, Box<Point, Malloc>>, where Alive<k> is held
 let p = b.*;                        // reject: Point is not Copy
 HOME.* = p;                         // reject: HOME is a constant
 ```
@@ -137,12 +137,12 @@ expected, and `x.*` or `x.*.*` has that type, the error suggests it.
 fn width(p: &Point) -> u32 { p.x }
 fn kind<T: ?Discard + Kind>(x: &T) -> u32 { x.kind() }
 
-width(&b.*);        // accept: b is a Box<Point>
-width(&b);          // reject: `b` is a `Box<Point>`: write `&b.*`
+width(&b.*);        // accept: b is a Box<Point, Malloc>
+width(&b);          // reject: `b` is a `Box<Point, Malloc>`: write `&b.*`
 greet(&NAME.*);     // accept: const NAME: Static<str>
-n.* == 3            // accept: n is a Box<u32>
+n.* == 3            // accept: n is a Box<u32, Malloc>
 n == 3              // reject: write `n.*`
-kind(&b);           // the box is lent: `T` is Box<Point>, which must implement Kind
+kind(&b);           // the box is lent: `T` is Box<Point, Malloc>, which must implement Kind
 kind(&b.*);         // the point is lent
 ```
 
@@ -185,9 +185,9 @@ is rejected as `b.*[i] by h` is, and is written with such an `s`.
 ```
 p.x                 // `p.*.x`, for p: Ref<k, Point>
 p.x = 3;            // `p.*.x = 3`, for p: RefMut<k, Point>
-r.x                 // reject: r is a Ref<k, Box<Point>>; write `r.*.x`
-b[1]                // `b.*[1]`, for b: Box<[u32; 4]>
-b.cell              // `b.*.cell`, for b: Box<Node>: the box has a field of that name, which is private
+r.x                 // reject: r is a Ref<k, Box<Point, Malloc>>; write `r.*.x`
+b[1]                // `b.*[1]`, for b: Box<[u32; 4], Malloc>
+b.cell              // `b.*.cell`, for b: Box<Node, Malloc>: the box has a field of that name, which is private
 ```
 
 ## How it is written

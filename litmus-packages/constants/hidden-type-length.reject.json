@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Cipher { const BLOCK: usize; }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; }\ntype AnyCipher = Any<|C: Cipher| -> Box<C>>;\nfn zeros<C: Cipher>(c: &C) -> usize { let a = [0u8; C::BLOCK]; a.len() }\nfn ask(d: &AnyCipher) -> usize { let AnyCipher(c) = d; zeros(&c.*) }\nfn main() -> u32 { if ask(&AnyCipher(Box::new(Aes {}))) == 16 { 0 } else { 1 } }\n"
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Cipher { const BLOCK: usize; }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; }\ntype AnyCipher = Any<|C: Cipher| -> Box<C, Malloc>>;\nfn zeros<C: Cipher>(c: &C) -> usize { let a = [0u8; C::BLOCK]; a.len() }\nfn ask(d: &AnyCipher) -> usize { let AnyCipher(c) = d; zeros(&c.*) }\nfn main() -> u32 { if ask(&AnyCipher(Box::new(Aes {}))) == 16 { 0 } else { 1 } }\n"
   },
   "unparsed": {
     "app/src/main.prvb": "a postfix `.*` awaits its grammar, RFC 0148"

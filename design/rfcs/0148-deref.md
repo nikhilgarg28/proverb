@@ -31,7 +31,7 @@ type. Today's compiler takes that. [Unresolved questions](#unresolved-questions)
 ```proverb-loose
 fn width(p: &Point) -> u32 { p.x }
 
-width(&b.get())        // b: Box<Point>
+width(&b.get())        // b: Box<Point, Malloc>
 width(&r.deref())      // r: Ref<k, Point>
 greet(&NAME.get())     // NAME: Static<str>, once it is built
 b.get_mut() = p;
@@ -107,10 +107,10 @@ a collection, whose elements are such handles.
 
 A handle here is a library type with members of its own, which a pointer in Zig is not. So two things are
 added to Zig's rule. A private member of the handle is passed over: `Box` has a private field `cell`, and
-`b.cell` for a `Box<Node>` is the node's. And a type that implements `Index` is indexed itself.
+`b.cell` for a `Box<Node, Malloc>` is the node's. And a type that implements `Index` is indexed itself.
 
 One step is the limit, as in Zig. Chapter 6 lets a dot follow any number. Through a
-`Ref<k, Box<Point>>` the field is now `r.*.x`, so each extra type that is read through shows, and the
+`Ref<k, Box<Point, Malloc>>` the field is now `r.*.x`, so each extra type that is read through shows, and the
 compiler looks at two types at most.
 
 ## Rules

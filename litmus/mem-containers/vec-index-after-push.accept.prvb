@@ -6,7 +6,7 @@ use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
 fn main() -> u32 needs(Heap, Abort) {
-    let mut v: Vec<u32> = Vec::new();
+    let mut v: Vec<u32, Malloc> = Vec::new();
     v.push(1);
     v.at_mut(0) = 7;
     let x: u32 = v.at(0);

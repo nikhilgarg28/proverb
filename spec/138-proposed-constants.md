@@ -484,10 +484,10 @@ constant whose path mentions a bound type name. The size of the type would
 depend on it, or no code could use what it points to.
 
 ```
-type AnyCipher = Any<|C: Cipher| -> Box<C>>;
-type WithBlock = Any<|C: Cipher| -> (Box<C>, [u8; C::BLOCK])>;         // reject: gen.any.layout
+type AnyCipher = Any<|C: Cipher| -> Box<C, Malloc>>;
+type WithBlock = Any<|C: Cipher| -> (Box<C, Malloc>, [u8; C::BLOCK])>;         // reject: gen.any.layout
 struct Frame<C: Cipher> { b: [u8; C::BLOCK] }
-type WithFrame = Any<|C: Cipher| -> Box<Frame<C>>>;                    // reject: gen.any.layout
+type WithFrame = Any<|C: Cipher| -> Box<Frame<C>, Malloc>>;                    // reject: gen.any.layout
 
 fn zeros<C: Cipher>(c: &C) -> usize { let a = [0u8; C::BLOCK]; a.len() }
 fn block<C: Cipher>(c: &C) -> usize { C::BLOCK }

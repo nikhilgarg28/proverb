@@ -19,6 +19,13 @@ only the current rules; the history lives here.
   (`const.item`, `const.expr`, `const.trait`, `types.arg.const`).
 - A text constant is `const NAME: Static<str> = "north";`, passed as `&NAME.*`.
 
+### Named allocators (RFC 0139, accepted, not built)
+
+- `Malloc`, the C library's allocator, replaces `System` and `Global`, and
+  needs no import. No item names an allocator for the whole program.
+- `Box`, `Vec` and `Arena` always name their allocator.
+- A call or variable whose type nothing says is the error `P0334`.
+
 ### `by search` (RFC 0144, accepted, being built)
 
 - `search` is in the prelude beside `check`, `compute` and `linear`, so
