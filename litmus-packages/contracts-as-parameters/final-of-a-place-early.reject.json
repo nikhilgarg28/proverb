@@ -1,0 +1,19 @@
+{
+ "question": "May a proof about `final!` of a place be used while the place is?",
+ "spec": [
+  "fn.contract.final",
+  "fn.accessor.yield",
+  "fn.contract.release",
+  "fn.accessor.final"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nfn first(p: &mut Pair) -> (x: &mut u32, h: @(final!(p).x === final!(x))) { (p.x, _) }\nfn f(p: &mut Pair) {\n    let (mut x, h) = first(&mut p);\n    x = 1;\n    prove!(p.x === 1) by h;\n    x = 2;\n}\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "until the access to `x` ends"
+ }
+}

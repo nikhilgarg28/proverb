@@ -12,6 +12,12 @@ and result list, and that `Fungible` is the only extra requirement
 ([needs-gives-are-sugar](../design/decisions/needs-gives-are-sugar.md)). The
 rules below differ. For each one, does it change, or is it an exception?
 
+The owner answered on 2026-12-25: D1 to D5 change as recommended, and D6 stays
+as an exception
+([decision](../design/decisions/needs-gives-differences-settled.md)).
+[RFC 0135](../design/rfcs/0135-contracts-as-parameters.md) has the rules for D1
+to D5. The issue stays open until the owner accepts that text.
+
 Every program here was run through `proverb check` of the compiler at
 `3265657fe`, unless it says otherwise. `L` is a `Fungible` type that is
 `!Discard`, and `Abort` is the permission to end the process.
@@ -68,7 +74,8 @@ compiler says that it is not supported yet (P0300).
 - **b.** Keep it, and state that `gives` is the way to return a value beside
   a place.
 
-Recommended: a. What it costs in Core has not been worked out.
+Recommended: a. A proof beside a place costs nothing in Core. An owned value
+needs one new component in the result, and no new trust (RFC 0135).
 
 ### D4. A function with a contract has no function pointer
 
@@ -115,7 +122,8 @@ fn main(a: Abort) -> u32 { 1 }                                    // P0902, from
 - **a.** Accept both.
 - **b.** Keep it.
 
-Recommended: a.
+Recommended: a. The owner chose b, because `main` is where many of these
+permissions originate.
 
 ## Where only the compiler differs
 
@@ -155,3 +163,6 @@ covered here.
 
 Raised with the decision, from a comparison of the specification, the accepted
 RFCs and the compiler by pairs of small programs.
+
+The owner took the recommendations on D1 to D5 and kept D6 as it is. RFC 0135
+drafts the rules.

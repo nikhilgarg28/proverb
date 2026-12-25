@@ -1,0 +1,16 @@
+{
+  "question": "Is a function with an entry refused where the pointer type leaves the entry out?",
+  "spec": [
+    "fn.pointer.from"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\nfn tick(n: u32) -> u32 needs(&Abort) { n }\nfn f() { let _t: fn(u32) -> u32 = tick; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`tick` also takes `&Abort`"
+  }
+}

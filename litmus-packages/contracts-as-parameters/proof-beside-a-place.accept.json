@@ -1,0 +1,14 @@
+{
+ "question": "May a result list hold a place and a proof about it?",
+ "spec": [
+  "fn.accessor.one",
+  "fn.accessor.yield",
+  "fn.accessor.mixed"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nfn first(p: &Pair) -> (x: &u32, h: @(x === p.x)) { (p.x, _) }\nfn f(p: &Pair) -> (r: u32) gives(@(r === p.x)) {\n    let (x, h) = first(&p);\n    prove!(x === p.x) by h;\n    x\n}\n"
+ }
+}

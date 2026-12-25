@@ -1,0 +1,16 @@
+{
+  "question": "Does a call that is not a block's last expression keep its entries inside the block?",
+  "spec": [
+    "fn.contract.tail"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }\nfn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 }\nfn f(t: Ticket) -> u32 gives(Ticket) {\n    let r = { let q = stamp(t); q };\n    r\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a linear value would be discarded here"
+  }
+}
