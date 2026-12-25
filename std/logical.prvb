@@ -60,6 +60,7 @@ pub use foundation::logical::{
     restore_at,
     written,
     kept,
+    modified_at,
     project,
     project_length,
     project_read,
