@@ -1452,20 +1452,20 @@ impl Snapshot {
 fn sibling_arguments_exclude_nested_store_local_indices() {
     let mut st = c::new_store();
     let arg = |indices| c::Ty::FnPtr {
-        modes: vec![],
-        params: vec![],
+        modes: c::List::new(),
+        params: c::List::new(),
         ret: Box::new(c::Ty::Tuple {
-            elems: vec![c::Ty::Named {
+            elems: c::List::from([c::Ty::Named {
                 name: "Family".into(),
-                args: vec![c::Ty::Bool],
+                args: [c::Ty::Bool].into(),
                 indices,
                 evidence: c::Evidence::default(),
-            }],
-            proofs: vec![],
+            }]),
+            proofs: c::List::new(),
         }),
     };
-    assert!(store_independent(&arg(vec![])));
-    assert!(!store_independent(&arg(vec![c::terms::mk::nat(
-        &mut st, 1
-    )])));
+    assert!(store_independent(&arg(c::List::new())));
+    assert!(!store_independent(&arg(c::List::from([
+        c::terms::mk::nat(&mut st, 1)
+    ]))));
 }

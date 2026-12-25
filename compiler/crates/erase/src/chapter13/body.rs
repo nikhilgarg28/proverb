@@ -8,7 +8,9 @@
 //! `callees`.
 
 use proverb_core::chapter13::lookup::declared;
-use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
+use proverb_core::chapter13::{
+    self as c, Arg as CArg, Callee, Const, FnResult, List, Mode as CMode, Ty,
+};
 use proverb_core::intern::{FxMap, Name};
 
 mod shared;
@@ -43,7 +45,7 @@ impl Lowered {
 
 /// A table at a concrete type, with the type's evidence for the table's
 /// trait (`core.check.evidence`).
-pub(crate) type TableAt = (super::Table, Ty, Vec<c::Ev>);
+pub(crate) type TableAt = (super::Table, Ty, c::List<c::Ev>);
 
 /// Ordered local indices for one instance. Relocation reads these tables
 /// without changing them. Only the function needs a writable copy.
@@ -235,7 +237,12 @@ impl<'p> Fx<'_, 'p> {
 
     /// The instance of a function at type arguments. A primitive operation
     /// has none: its calls are machine operations (`Self::intrinsic`).
-    fn callee(&mut self, name: &str, types: Vec<Ty>, evidence: Vec<c::Ev>) -> Result<usize> {
+    fn callee(
+        &mut self,
+        name: &str,
+        types: c::List<Ty>,
+        evidence: c::List<c::Ev>,
+    ) -> Result<usize> {
         if self.read_sig(name).is_some_and(|s| s.intrinsic.is_some()) {
             return Err(unsupported(
                 "a primitive operation used as a function value",
@@ -256,8 +263,8 @@ impl<'p> Fx<'_, 'p> {
     fn callee_id(
         &mut self,
         name: &str,
-        types: Vec<Ty>,
-        evidence: Vec<c::Ev>,
+        types: impl Into<c::List<Ty>>,
+        evidence: impl Into<c::List<c::Ev>>,
         key: impl Into<Key>,
     ) -> usize {
         let (key, callees) = (key.into(), &mut self.callees);
@@ -602,9 +609,9 @@ impl<'p> Fx<'_, 'p> {
     /// The function a target names, its type arguments, the evidence for its
     /// bounds there, and its declaration, or nothing for an erased function.
     fn resolve(&mut self, f: &c::Target) -> Result<Option<Called<'p>>> {
-        let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
-        let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
-        let (g, mut types, evs) = match &f.callee {
+        let types: c::List<Ty> = f.types.iter().map(|t| self.close(t)).collect();
+        let evs: c::List<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
+        let (g, types, evs) = match &f.callee {
             Callee::Fn { g } => (g.clone(), types, evs),
             Callee::Member {
                 r#trait, args, m, ..
@@ -620,15 +627,20 @@ impl<'p> Fx<'_, 'p> {
         // checked signature, whatever proofs the caller also gives. The
         // implementation's own came with its evidence (`member_fn`).
         let own = sig.generic.len().saturating_sub(f.indices.len());
+        let mut lengths = vec![];
         for (x, size) in length_params(&sig) {
             let at = sig.generic.iter().position(|(y, _)| y == x);
             if let Some(&index) = at.and_then(|i| f.indices.get(i.checked_sub(own)?)) {
                 let len = size
                     .at_index(self.cx.st, index)
                     .ok_or_else(|| unsupported("a computed array length"))?;
-                types.push(self.close(&length_key(len)));
+                lengths.push(self.close(&length_key(len)));
             }
         }
+        let types = match lengths.is_empty() {
+            true => types,
+            false => types.into_iter().chain(lengths).collect(),
+        };
         Ok(Some(Called { g, types, evs, sig }))
     }
 
@@ -919,7 +931,7 @@ impl<'p> Fx<'_, 'p> {
             let f = c::Target {
                 callee: Callee::Fn { g },
                 types,
-                indices: vec![],
+                indices: List::new(),
                 evidence,
             };
             let start = self.stmts.len();
@@ -2225,8 +2237,8 @@ pub(crate) fn member_fn(
     r#trait: &str,
     args: &[Ty],
     m: &str,
-    types: Vec<Ty>,
-    evs: Vec<c::Ev>,
+    types: c::List<Ty>,
+    evs: c::List<c::Ev>,
 ) -> Result<Resolved3> {
     if args.is_empty() {
         return Err(unsupported("a member call with no receiver"));
@@ -2276,7 +2288,7 @@ pub(crate) fn member_fn(
         let own = c::kernel::lookup(&decl.members, m)
             .map_or(&[][..], |sig| c::member_evidence(&evs, &sig.type_params));
         let evs = reqs.iter().chain(own).cloned().collect();
-        return Ok((g.clone(), all, evs));
+        return Ok((g.clone(), all.into(), evs));
     }
     let g = c::kernel::lookup(&decl.defaults, m)
         .ok_or_else(|| unsupported("a member its implementation does not name"))?;
@@ -2316,16 +2328,16 @@ fn bind_member(sig: &c::FnSig, args: &[Ty]) -> Result<Subst> {
 
 /// What a call runs: the function, its type arguments, the evidence for
 /// its bounds there, and its signature at them.
-pub(crate) type Resolved = (String, Vec<Ty>, Vec<c::Ev>, RuntimeSig);
+pub(crate) type Resolved = (String, c::List<Ty>, c::List<c::Ev>, RuntimeSig);
 /// [`Resolved`] with the signature as it is declared.
 struct Called<'p> {
     g: String,
-    types: Vec<Ty>,
-    evs: Vec<c::Ev>,
+    types: c::List<Ty>,
+    evs: c::List<c::Ev>,
     sig: std::borrow::Cow<'p, c::FnSig>,
 }
 /// [`Resolved`] without the signature.
-pub(crate) type Resolved3 = (String, Vec<Ty>, Vec<c::Ev>);
+pub(crate) type Resolved3 = (String, c::List<Ty>, c::List<c::Ev>);
 
 /// What translation needs of a signature at closed types: no contract, and
 /// no type parameters.

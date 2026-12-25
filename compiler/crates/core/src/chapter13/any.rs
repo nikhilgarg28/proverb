@@ -13,8 +13,8 @@ use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Len, LogicalTy, Mode, Operand, Program, RVal, Shape, Stmt,
-    Target, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
+    AnyBinder, Bound, FnResult, FnSig, Len, List, LogicalTy, Mode, Operand, Program, RVal, Shape,
+    Stmt, Target, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
@@ -160,7 +160,7 @@ impl Ty {
                 elem: one(st, elem),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(st, elems),
+                elems: all(st, elems).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -170,17 +170,17 @@ impl Ty {
                 evidence,
             } => Ty::Named {
                 name: name.clone(),
-                args: all(st, args),
-                indices: tms(st, indices),
+                args: all(st, args).into(),
+                indices: tms(st, indices).into(),
                 evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(st, params),
+                params: all(st, params).into(),
                 ret: one(st, ret),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(st, params),
+                params: all(st, params).into(),
                 ret: one(st, ret),
             },
             Ty::Assoc {
@@ -192,8 +192,8 @@ impl Ty {
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
-                args: all(st, args),
-                indices: tms(st, indices),
+                args: all(st, args).into(),
+                indices: tms(st, indices).into(),
                 evidence: evidence.clone(),
             },
             Ty::Param { name } => (0..tys.len())
@@ -310,8 +310,8 @@ pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[(String, Vec<Ty>)])
         .map(|b| Bound {
             r#trait: b.0.clone(),
             args: b.1.iter().map(|t| any_at(st, cs, ts, t)).collect(),
-            indices: vec![],
-            bindings: vec![],
+            indices: List::new(),
+            bindings: List::new(),
         })
         .collect()
 }
@@ -334,9 +334,9 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
                     .iter()
                     .map(|(i, args)| Bound {
                         r#trait: i.clone(),
-                        args: args.clone(),
-                        indices: vec![],
-                        bindings: vec![],
+                        args: args.clone().into(),
+                        indices: List::new(),
+                        bindings: List::new(),
                     })
                     .collect(),
                 maybe_linear: *maybe_linear,
@@ -1009,8 +1009,8 @@ mod tests {
         };
         let any = |name: &str| {
             body(Ty::Any {
-                binders: vec![],
-                logicals: vec![],
+                binders: List::new(),
+                logicals: List::new(),
                 body: Box::new(Ty::Param { name: name.into() }),
             })
         };
@@ -1026,8 +1026,8 @@ mod tests {
         let mut client = Program::default();
         client.bodies.push(("client".into(), any("second")));
         let invalid = body(Ty::Tuple {
-            elems: vec![],
-            proofs: vec![1],
+            elems: List::new(),
+            proofs: [1].into(),
         });
         client
             .erased_fns

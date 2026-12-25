@@ -28,8 +28,8 @@ use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
 use super::{
-    Arg, BodyRow, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program,
-    RVal, Stmt, Target, Tm, Ty, TyParam, exactly,
+    Arg, BodyRow, Const, FnResult, FnSig, LArg, List, Listed, LogicalTy, Mode, Operand, Place,
+    Program, RVal, Stmt, Target, Tm, Ty, TyParam, exactly,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, LogicRows};
 
@@ -847,7 +847,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             indices.push(t);
         }
         Ok(Target {
-            indices,
+            indices: indices.into(),
             ..f.clone()
         })
     }
@@ -5248,9 +5248,9 @@ fn projected_param(
                 let proves = (own.is_none() && given.is_some()).then(|| {
                     let bound = super::Bound {
                         r#trait: b.r#trait.clone(),
-                        args: args.clone(),
-                        indices: vec![],
-                        bindings: vec![],
+                        args: args.clone().into(),
+                        indices: List::new(),
+                        bindings: List::new(),
                     };
                     (recv.clone(), bound)
                 });
@@ -5258,7 +5258,7 @@ fn projected_param(
                     r#trait: b.r#trait.clone(),
                     name: name.clone(),
                     args: std::iter::once(recv.clone()).chain(args).collect(),
-                    indices: vec![],
+                    indices: List::new(),
                     evidence: super::Evidence(own.or(given).cloned().into_iter().collect()),
                 };
                 value = Some((ty, proves));
@@ -7384,7 +7384,7 @@ fn drop_ok(functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<(
                 name: q.name.clone(),
             })
             .collect(),
-        indices: vec![],
+        indices: List::new(),
         evidence: Default::default(),
     };
     let unit =
@@ -9425,7 +9425,7 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             elem: Box::new(put_indices(elem, vs)),
         },
         Ty::Tuple { elems, proofs } => Ty::Tuple {
-            elems: each(elems, vs),
+            elems: each(elems, vs).into(),
             proofs: proofs.clone(),
         },
         Ty::Named {
@@ -9437,7 +9437,7 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             let args = each(args, vs);
             Ty::Named {
                 name: name.clone(),
-                args,
+                args: args.into(),
                 indices: indices.iter().map(|i| vs.next().unwrap_or(*i)).collect(),
                 evidence: Default::default(),
             }
@@ -9453,7 +9453,7 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
-                args,
+                args: args.into(),
                 indices: indices.iter().map(|i| vs.next().unwrap_or(*i)).collect(),
                 evidence: Default::default(),
             }
@@ -9462,14 +9462,14 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
             let params = each(params, vs);
             Ty::FnPtr {
                 modes: modes.clone(),
-                params,
+                params: params.into(),
                 ret: Box::new(put_indices(ret, vs)),
             }
         }
         Ty::ExternFn { params, ret } => {
             let params = each(params, vs);
             Ty::ExternFn {
-                params,
+                params: params.into(),
                 ret: Box::new(put_indices(ret, vs)),
             }
         }

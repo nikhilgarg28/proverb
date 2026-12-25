@@ -6,6 +6,7 @@
 
 use super::{MODEL, R, TraitBound, Types, unsupported};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::List;
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
@@ -43,9 +44,9 @@ impl Types<'_> {
                 let reqs = self.evidence_for_bounds(st, node, &name, impls, &types)?;
                 Ok(c::Ev::Impl {
                     name,
-                    types,
-                    indices,
-                    reqs,
+                    types: types.into(),
+                    indices: indices.into(),
+                    reqs: reqs.into(),
                 })
             }
             t::ImplRef::Bound(by, ty) => {
@@ -53,7 +54,11 @@ impl Types<'_> {
                 let Some((k, via)) = self.bound_path(st, node, *ty, by)? else {
                     return unsupported(node, "a requirement met by a bound not in scope here");
                 };
-                Ok(c::Ev::Bound { recv, k, via })
+                Ok(c::Ev::Bound {
+                    recv,
+                    k,
+                    via: via.into(),
+                })
             }
             t::ImplRef::Builtin { elems, impls, .. } => {
                 let types = self.tys(st, node, elems)?;
@@ -61,9 +66,10 @@ impl Types<'_> {
                     name: c::kernel::tuple_scope_impl_name(elems.len()),
                     reqs: (impls.iter().zip(&types))
                         .map(|(r, ty)| self.evidence(st, node, r, Some(ty)))
-                        .collect::<R<Vec<_>>>()?,
-                    types,
-                    indices: vec![],
+                        .collect::<R<Vec<_>>>()?
+                        .into(),
+                    types: types.into(),
+                    indices: List::new(),
                 })
             }
         }

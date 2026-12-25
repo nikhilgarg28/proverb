@@ -43,6 +43,7 @@ pub use ty::{RTy as RuntimeType, RTyKind as RuntimeTypeKind};
 mod ty;
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::List;
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::intern::{FxMap, FxSet, Interned, Interner, Name};
 use std::sync::Arc;
@@ -394,12 +395,12 @@ impl Cx<'_> {
         let met = |u: &Ty| c::Ev::Bound {
             recv: u.clone(),
             k: 0,
-            via: vec![],
+            via: List::new(),
         };
         let me = c::Ev::Impl {
             name: i.name.clone(),
-            types: parts.clone(),
-            indices: vec![],
+            types: parts.clone().into(),
+            indices: List::new(),
             reqs: parts.iter().map(met).collect(),
         };
         let closed = body::close_sig_ev_over(
@@ -421,9 +422,9 @@ impl Cx<'_> {
         let of = |name: &str, j: usize| Ty::Assoc {
             r#trait: i.r#trait.clone(),
             name: name.to_string(),
-            args: vec![parts[j].clone()],
-            indices: vec![],
-            evidence: c::Evidence(vec![met(&parts[j])]),
+            args: vec![parts[j].clone()].into(),
+            indices: List::new(),
+            evidence: c::Evidence([met(&parts[j])].into()),
         };
         let this = sig.params.first()?.0.clone();
         let loc = |x: &str| Place::Loc { x: x.to_string() };
@@ -451,13 +452,13 @@ impl Cx<'_> {
             f: Target {
                 callee: Callee::Member {
                     r#trait: i.r#trait.clone(),
-                    args: vec![parts[j].clone()],
+                    args: vec![parts[j].clone()].into(),
                     m: m.to_string(),
-                    indices: vec![],
+                    indices: List::new(),
                 },
-                types: vec![],
-                indices: vec![],
-                evidence: vec![met(&parts[j])],
+                types: List::new(),
+                indices: List::new(),
+                evidence: [met(&parts[j])].into(),
             },
             args: std::iter::once(Arg::Shr {
                 p: field(loc(&this), &j.to_string()),
@@ -513,12 +514,12 @@ impl Cx<'_> {
 #[derive(Debug, Clone, Eq)]
 pub(crate) struct Instance {
     pub(crate) name: Name,
-    pub(crate) types: Arc<[c::Ty]>,
+    pub(crate) types: c::List<c::Ty>,
     pub(crate) key: Key,
     /// The evidence for each bound of its type parameters at `types`
     /// (`core.check.evidence`): by it a member call picks its function and
     /// a projection its type. Not part of the key: evidence is canonical.
-    pub(crate) evidence: Arc<[c::Ev]>,
+    pub(crate) evidence: c::List<c::Ev>,
 }
 
 /// Lowering the same instance gives the same function, so the evidence in its
@@ -534,8 +535,8 @@ impl PartialEq for Instance {
 impl Instance {
     fn new(
         name: &str,
-        types: impl Into<Arc<[c::Ty]>>,
-        evidence: impl Into<Arc<[c::Ev]>>,
+        types: impl Into<c::List<c::Ty>>,
+        evidence: impl Into<c::List<c::Ev>>,
         key: impl Into<Key>,
     ) -> Self {
         Self {

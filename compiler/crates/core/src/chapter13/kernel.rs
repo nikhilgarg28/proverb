@@ -16,8 +16,8 @@ use super::lookup::declared;
 use super::lower::{Closed, Memo, Scope, lower_id, lower_ty_id};
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Ev, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm,
-    Ty, TyParam, exactly,
+    Bound, Callee, Const, EnumDecl, Ev, Integer, Len, List, LogicalTy, Program, Shape, StructDecl,
+    Tm, Ty, TyParam, exactly,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term, stored};
@@ -286,7 +286,7 @@ pub fn tuple_scope_impl(
             let elems = params.iter().enumerate().map(|(j, u)| Ty::Assoc {
                 r#trait: i.to_string(),
                 name: a.clone(),
-                args: vec![u.clone()],
+                args: [u.clone()].into(),
                 indices: match st.as_deref_mut() {
                     Some(st) => keys
                         .iter()
@@ -295,13 +295,16 @@ pub fn tuple_scope_impl(
                             mk::field(st, k, &j.to_string())
                         })
                         .collect(),
-                    None => vec![],
+                    None => List::new(),
                 },
-                evidence: super::Evidence(vec![super::Ev::Bound {
-                    recv: u.clone(),
-                    k: 0,
-                    via: vec![],
-                }]),
+                evidence: super::Evidence(
+                    vec![super::Ev::Bound {
+                        recv: u.clone(),
+                        k: 0,
+                        via: List::new(),
+                    }]
+                    .into(),
+                ),
             });
             (a.clone(), Ty::tuple(elems.collect()))
         })
@@ -365,7 +368,7 @@ pub fn bound_evs(q: &TyParam) -> Vec<super::Ev> {
                 name: q.name.clone(),
             },
             k,
-            via: vec![],
+            via: List::new(),
         })
         .collect()
 }
@@ -387,8 +390,8 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
                 .iter()
                 .map(|p| Ty::Param { name: p.clone() })
                 .collect(),
-            indices,
-            bindings: vec![],
+            indices: indices.into(),
+            bindings: List::new(),
         }],
         // Any type may implement a trait, linear ones included: a default
         // body never drops a `Self` value.
@@ -1200,8 +1203,8 @@ impl Ty {
     /// The tuple of `elems`, none of them a proof.
     pub fn tuple(elems: Vec<Ty>) -> Ty {
         Ty::Tuple {
-            elems,
-            proofs: vec![],
+            elems: elems.into(),
+            proofs: List::new(),
         }
     }
 
@@ -1356,7 +1359,7 @@ impl Ty {
                 elem: Box::new(elem.map_ev(st, f)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(st, elems, f),
+                elems: all(st, elems, f).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -1366,17 +1369,17 @@ impl Ty {
                 evidence,
             } => Ty::Named {
                 name: name.clone(),
-                args: all(st, args, f),
+                args: all(st, args, f).into(),
                 indices: indices.clone(),
                 evidence: evs(st, evidence, f),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(st, params, f),
+                params: all(st, params, f).into(),
                 ret: Box::new(ret.map_ev(st, f)),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(st, params, f),
+                params: all(st, params, f).into(),
                 ret: Box::new(ret.map_ev(st, f)),
             },
             Ty::Assoc {
@@ -1388,7 +1391,7 @@ impl Ty {
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
-                args: all(st, args, f),
+                args: all(st, args, f).into(),
                 indices: indices.clone(),
                 evidence: evs(st, evidence, f),
             },
@@ -1444,7 +1447,7 @@ impl Ty {
             },
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(elems),
+                elems: all(elems).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -1454,17 +1457,17 @@ impl Ty {
                 evidence,
             } => Ty::Named {
                 name: name.clone(),
-                args: all(args),
+                args: all(args).into(),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(params),
+                params: all(params).into(),
                 ret: one(ret),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(params),
+                params: all(params).into(),
                 ret: one(ret),
             },
             Ty::Assoc {
@@ -1476,7 +1479,7 @@ impl Ty {
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
-                args: all(args),
+                args: all(args).into(),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
             },
@@ -1551,7 +1554,7 @@ impl Ty {
                 elem: one(st, elem),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(st, elems),
+                elems: all(st, elems).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -1561,17 +1564,17 @@ impl Ty {
                 evidence,
             } => Ty::Named {
                 name: name.clone(),
-                args: all(st, args),
-                indices: terms(st, indices),
+                args: all(st, args).into(),
+                indices: terms(st, indices).into(),
                 evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(st, params),
+                params: all(st, params).into(),
                 ret: one(st, ret),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(st, params),
+                params: all(st, params).into(),
                 ret: one(st, ret),
             },
             Ty::Assoc {
@@ -1583,8 +1586,8 @@ impl Ty {
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
-                args: all(st, args),
-                indices: terms(st, indices),
+                args: all(st, args).into(),
+                indices: terms(st, indices).into(),
                 evidence: evidence.clone(),
             },
             Ty::Param { name } => lookup(types, name.as_str())
@@ -2933,7 +2936,7 @@ impl<'p> Impls<'p, '_> {
             return Some(super::Ev::Bound {
                 recv: t.clone(),
                 k,
-                via,
+                via: via.into(),
             });
         }
         // the built-in implementation for tuples of scopes
@@ -2944,7 +2947,7 @@ impl<'p> Impls<'p, '_> {
             return Some(super::Ev::Impl {
                 name: tuple_scope_impl_name(elems.len()),
                 types: elems.clone(),
-                indices: vec![],
+                indices: List::new(),
                 reqs: elems
                     .iter()
                     .map(|u| self.search_evidence(u, i, &[]))
@@ -2977,9 +2980,9 @@ impl<'p> Impls<'p, '_> {
                 }
                 Some(super::Ev::Impl {
                     name: m.name.clone(),
-                    types,
-                    indices: vec![],
-                    reqs,
+                    types: types.into(),
+                    indices: List::new(),
+                    reqs: reqs.into(),
                 })
             });
         match (found.next(), found.next()) {
@@ -3077,7 +3080,7 @@ impl<'p> Impls<'p, '_> {
                 args: std::iter::once(t.clone())
                     .chain(b.args.iter().cloned())
                     .collect(),
-                indices: vec![],
+                indices: List::new(),
                 evidence: Default::default(),
             };
             self.norm_ty(st, &at) == self.norm_ty(st, u)
@@ -3148,7 +3151,7 @@ impl<'p> Impls<'p, '_> {
         let erased = |b: &Bound| Bound {
             r#trait: b.r#trait.clone(),
             args: b.args.clone(),
-            indices: vec![],
+            indices: List::new(),
             bindings: b.bindings.clone(),
         };
         let mut seen: Vec<Bound> = vec![];
@@ -3290,7 +3293,7 @@ impl<'p> Impls<'p, '_> {
                         .map(|t| self.subst_ty_ev(st, sigma, iota, evs, params, t))
                         .collect(),
                     indices: indices.iter().map(|x| x.subst(st, iota)).collect(),
-                    reqs,
+                    reqs: reqs.into(),
                 })
             }
             super::Ev::Bound {
@@ -3355,8 +3358,8 @@ impl<'p> Impls<'p, '_> {
                     let b = Bound {
                         r#trait: m.r#trait.clone(),
                         args: m.args.iter().map(|u| u.subst(st, &si, &ii)).collect(),
-                        indices: vec![],
-                        bindings: vec![],
+                        indices: List::new(),
+                        bindings: List::new(),
                     };
                     let at = |c: &Bound| c.r#trait == *j && c.args[..] == js[..];
                     let (_, path) = self.path_to(t, &[b], &mut { at })?;
@@ -3527,9 +3530,9 @@ impl<'p> Impls<'p, '_> {
             .collect();
         let b = Bound {
             r#trait: i.to_string(),
-            args: args.to_vec(),
+            args: args.to_vec().into(),
             indices: m.trait_indices.iter().map(|x| x.subst(st, &iota)).collect(),
-            bindings: vec![],
+            bindings: List::new(),
         };
         if !self.check_evidence(st, e, recv, &b) {
             return None;
@@ -3633,7 +3636,7 @@ impl<'p> Impls<'p, '_> {
                 elem: Box::new(self.annotate_ev(read, params, evs, elem)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(read, elems),
+                elems: all(read, elems).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -3643,7 +3646,7 @@ impl<'p> Impls<'p, '_> {
                 evidence,
             } => Ty::Named {
                 name: name.clone(),
-                args: all(read, args),
+                args: all(read, args).into(),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
             },
@@ -3653,11 +3656,11 @@ impl<'p> Impls<'p, '_> {
                 ret,
             } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(read, ps),
+                params: all(read, ps).into(),
                 ret: Box::new(self.annotate_ev(read, params, evs, ret)),
             },
             Ty::ExternFn { params: ps, ret } => Ty::ExternFn {
-                params: all(read, ps),
+                params: all(read, ps).into(),
                 ret: Box::new(self.annotate_ev(read, params, evs, ret)),
             },
             Ty::Any {
@@ -3695,18 +3698,21 @@ impl<'p> Impls<'p, '_> {
                             lookup(evs, a.as_str()).is_some_and(|es| es.get(*k).is_some())
                         })
                         .map(|(k, via)| {
-                            super::Evidence(vec![super::Ev::Bound {
-                                recv: Ty::Param { name: a.clone() },
-                                k,
-                                via,
-                            }])
+                            super::Evidence(
+                                vec![super::Ev::Bound {
+                                    recv: Ty::Param { name: a.clone() },
+                                    k,
+                                    via: via.into(),
+                                }]
+                                .into(),
+                            )
                         }),
                     _ => None,
                 };
                 Ty::Assoc {
                     r#trait: r#trait.clone(),
                     name: name.clone(),
-                    args: ts,
+                    args: ts.into(),
                     indices: indices.clone(),
                     evidence: found.unwrap_or_else(|| evidence.clone()),
                 }
@@ -3869,7 +3875,7 @@ impl<'p> Impls<'p, '_> {
                         args: std::iter::once(t.clone())
                             .chain(b.args.iter().cloned())
                             .collect(),
-                        indices: vec![],
+                        indices: List::new(),
                         evidence: Default::default(),
                     };
                     self.norm_ty(st, &at) == self.norm_ty(st, u)
@@ -3922,7 +3928,7 @@ impl<'p> Impls<'p, '_> {
                 elem: Box::new(self.norm_in(st, elem, seen)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(st, elems),
+                elems: all(st, elems).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -3932,17 +3938,17 @@ impl<'p> Impls<'p, '_> {
                 evidence,
             } => Ty::Named {
                 name: name.clone(),
-                args: all(st, args),
+                args: all(st, args).into(),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(st, params),
+                params: all(st, params).into(),
                 ret: Box::new(self.norm_in(st, ret, seen)),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(st, params),
+                params: all(st, params).into(),
                 ret: Box::new(self.norm_in(st, ret, seen)),
             },
             Ty::Any {
@@ -3965,7 +3971,7 @@ impl<'p> Impls<'p, '_> {
                 let kept = || Ty::Assoc {
                     r#trait: r#trait.clone(),
                     name: name.clone(),
-                    args: ts.clone(),
+                    args: ts.clone().into(),
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };
@@ -4363,7 +4369,7 @@ impl<'p> Kernel<'p> {
                     let bounds = (0..q.bounds.len()).map(|k| super::Ev::Bound {
                         recv: recv.clone(),
                         k,
-                        via: vec![],
+                        via: List::new(),
                     });
                     r.3.push((x.clone(), bounds.collect()));
                     r.0.push((x.clone(), recv));
@@ -4520,9 +4526,9 @@ impl<'p> Kernel<'p> {
             // nothing but the receiver's `Self: I`
             let b = Bound {
                 r#trait: r#trait.clone(),
-                args: ts[1..].to_vec(),
+                args: ts[1..].to_vec().into(),
                 indices: idx.clone(),
-                bindings: vec![],
+                bindings: List::new(),
             };
             return matches!(es, [e] if self.impls().check_evidence(st, e, &ts[0], &b));
         };
@@ -4688,9 +4694,9 @@ impl<'p> Kernel<'p> {
     pub fn super_dict(&self, st: &mut Store, i: &super::Impl, s: &Bound) -> Option<Tm> {
         let me = Bound {
             r#trait: i.r#trait.clone(),
-            args: i.args.clone(),
-            indices: vec![],
-            bindings: vec![],
+            args: i.args.clone().into(),
+            indices: List::new(),
+            bindings: List::new(),
         };
         let at = |c: &Bound| c.r#trait == s.r#trait && c.args == s.args;
         let (_, path) = self.impls().path_to(&i.ty, &[me], &mut { at })?;
@@ -7252,12 +7258,10 @@ impl<'p> Kernel<'p> {
             }
             Callee::Member { .. } => return None,
         };
-        let mut indices = f.indices.clone();
-        indices.push(key);
         Some(super::Target {
             callee,
             types: f.types.clone(),
-            indices,
+            indices: f.indices.iter().copied().chain([key]).collect(),
             evidence: f.evidence.clone(),
         })
     }
@@ -7403,8 +7407,8 @@ mod image_tests {
     fn named(name: &str, args: Vec<Ty>, evidence: Evidence) -> Ty {
         Ty::Named {
             name: name.into(),
-            args,
-            indices: vec![],
+            args: args.into(),
+            indices: List::new(),
             evidence,
         }
     }
@@ -7438,11 +7442,11 @@ mod image_tests {
         let with = |by: &str| {
             let e = Ev::Impl {
                 name: by.into(),
-                types: vec![],
-                indices: vec![],
-                reqs: vec![],
+                types: List::new(),
+                indices: List::new(),
+                reqs: List::new(),
             };
-            named("Two", vec![Ty::Bool], Evidence(vec![e]))
+            named("Two", vec![Ty::Bool], Evidence([e].into()))
         };
         let (one, other) = (with("one"), with("other"));
         assert_eq!(one, other);

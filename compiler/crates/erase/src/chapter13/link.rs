@@ -4,7 +4,7 @@
 //! This preserves the breadth-first IDs of the serial collector.
 
 use proverb_core::chapter13::lookup::declared;
-use proverb_core::chapter13::{self as c, Ty};
+use proverb_core::chapter13::{self as c, List, Ty};
 use proverb_core::intern::{FxMap, FxSet, Name};
 use proverb_work::Pending;
 use std::collections::HashSet;
@@ -79,7 +79,7 @@ pub(super) type Job = (usize, Instance);
 struct Row {
     table: Table,
     slot: usize,
-    evidence: Arc<[c::Ev]>,
+    evidence: c::List<c::Ev>,
     /// The slots of the type arguments that it leads to.
     blocks: Vec<usize>,
 }
@@ -904,13 +904,13 @@ fn to_ty(t: &RTy) -> Ty {
                     )
                 })
                 .collect(),
-            logicals: vec![],
+            logicals: List::new(),
             body: Box::new(to_ty(payload)),
         },
         RTyKind::Named { name, args } => Ty::Named {
             name: name.to_string(),
-            args: all(args),
-            indices: vec![],
+            args: all(args).into(),
+            indices: List::new(),
             evidence: Default::default(),
         },
         RTyKind::FnPtr(ps, r) => Ty::FnPtr {

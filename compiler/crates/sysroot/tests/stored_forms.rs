@@ -41,9 +41,9 @@ fn bounds_read_back_with_any_fields_present() {
             st,
             &c::Bound {
                 r#trait: "T".into(),
-                args,
-                indices,
-                bindings,
+                args: args.into(),
+                indices: indices.into(),
+                bindings: bindings.into(),
             },
         );
     }

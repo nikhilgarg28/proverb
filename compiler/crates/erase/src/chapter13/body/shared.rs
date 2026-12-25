@@ -22,6 +22,7 @@ use super::super::{
     trait_decl,
 };
 use super::*;
+use proverb_core::chapter13::List;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -1854,13 +1855,13 @@ impl Fx<'_, '_> {
             self.entry_byte_cast(Value::Address(table), RTy::record(0))
         } else {
             let (size, align) = self.witness(t)?;
-            let args: Vec<Ty> = match t {
-                Ty::Named { args, .. } => args.clone(),
-                Ty::Tuple { elems, .. } => elems.clone(),
-                _ => vec![],
+            let args: &[Ty] = match t {
+                Ty::Named { args, .. } => args,
+                Ty::Tuple { elems, .. } => elems,
+                _ => &[],
             };
             let mut recs = vec![];
-            for u in &args {
+            for u in args {
                 recs.push(self.record(u)?);
             }
             // After the records, the member tables of the bounds the type
@@ -1880,7 +1881,7 @@ impl Fx<'_, '_> {
                 _ => vec![],
             };
             let es = c::kernel::evidence_for(ps, &held);
-            for (p, u) in ps.iter().zip(&args) {
+            for (p, u) in ps.iter().zip(args) {
                 let mine = c::kernel::lookup(&es, p.name.as_str())
                     .cloned()
                     .unwrap_or_default();
@@ -2306,19 +2307,19 @@ pub(crate) fn lower_thunk(
         return aborting_entry(cx, name, r#trait, sig);
     };
     if !sig.type_params.is_empty() {
-        return lower_generic_thunk(cx, inst, r#trait, m, sig, evidence);
+        return lower_generic_thunk(cx, inst, r#trait, m, sig, evidence.into());
     }
     let (mut fx, closed) = thunk_fx(cx, inst, r#trait, sig, &s)?;
     let target = c::Target {
         callee: Callee::Member {
             r#trait: r#trait.to_string(),
-            args: inst.types.to_vec(),
+            args: inst.types.to_vec().into(),
             m: m.clone(),
-            indices: vec![],
+            indices: List::new(),
         },
-        types: vec![],
-        indices: vec![],
-        evidence,
+        types: List::new(),
+        indices: List::new(),
+        evidence: evidence.into(),
     };
     let mut params = vec![fx.table_param(r#trait).1];
     for ((x, (mode, t)), (_, (_, ct))) in sig.params.iter().zip(&closed.params) {
@@ -2450,7 +2451,7 @@ fn lower_generic_thunk(
     r#trait: &str,
     m: &str,
     sig: &c::FnSig,
-    evidence: Vec<c::Ev>,
+    evidence: c::List<c::Ev>,
 ) -> Result<Lowered> {
     let s = trait_subst(cx, r#trait, &inst.types)?;
     let (mut fx, _) = thunk_fx(cx, inst, r#trait, sig, &s)?;
@@ -2468,12 +2469,12 @@ fn lower_generic_thunk(
     let target = c::Target {
         callee: Callee::Member {
             r#trait: r#trait.to_string(),
-            args: inst.types.to_vec(),
+            args: inst.types.to_vec().into(),
             m: m.to_string(),
-            indices: vec![],
+            indices: List::new(),
         },
-        types: own,
-        indices: vec![],
+        types: own.into(),
+        indices: List::new(),
         evidence: evidence.into_iter().chain(own_ev).collect(),
     };
     let Some((g, types, evidence, closed)) = fx.target(&target)? else {
@@ -2484,7 +2485,7 @@ fn lower_generic_thunk(
     let call = c::Target {
         callee: Callee::Fn { g },
         types,
-        indices: vec![],
+        indices: List::new(),
         evidence,
     };
     let mut params = vec![fx.table_param(r#trait).1];
@@ -2832,7 +2833,7 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
             let open = Ty::Named {
                 name: name.clone(),
                 args: params.into_iter().map(|name| Ty::Param { name }).collect(),
-                indices: vec![],
+                indices: List::new(),
                 evidence: Default::default(),
             };
             Ok((
@@ -2848,7 +2849,7 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
                         name: format!("T{i}"),
                     })
                     .collect(),
-                proofs: vec![],
+                proofs: List::new(),
             };
             Ok((
                 format!("{}<tuple {}>", super::super::SHARED_GLUE, elems.len()),
@@ -3064,7 +3065,7 @@ fn lends_dynamic_parts(cx: &Cx<'_>, target: Option<&c::Target>, parts: &[usize])
                     return Some(parts.iter().filter_map(close).collect::<Vec<_>>());
                 }
                 let (g, types, _) =
-                    member_fn(cx, r#trait, &args, m, types, target.evidence.clone()).ok()?;
+                    member_fn(cx, r#trait, &args, m, types.into(), target.evidence.clone()).ok()?;
                 let sig = cx.signature(&g)?;
                 let subst = bind(&sig.type_params, types.get(..sig.type_params.len())?).ok()?;
                 (sig, subst)
@@ -3170,7 +3171,8 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         return Some(Requirement::concrete());
     }
     let mut needs = Requirement::default();
-    let close = |types: &[Ty]| -> Vec<Ty> { types.iter().map(|t| cx.close(t, &vec![])).collect() };
+    let close =
+        |types: &[Ty]| -> c::List<Ty> { types.iter().map(|t| cx.close(t, &vec![])).collect() };
     for target in targets {
         let types = close(&target.types);
         let (g, types, evidence) = match &target.callee {

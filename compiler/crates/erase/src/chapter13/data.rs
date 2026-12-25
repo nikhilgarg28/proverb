@@ -7,6 +7,7 @@ use super::{
     bound_refs, runtime_members, trait_decl, unsupported,
 };
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
+use proverb_core::chapter13::List;
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::{FxSet, Name};
 use std::sync::Arc;
@@ -123,7 +124,7 @@ pub(super) fn block(cx: &Cx<'_>, members: &Members, given: Given) -> Result<Vec<
     let s = bind(&params, &types)?;
     let es = c::kernel::evidence_for(&params, evidence);
     let mut words: Vec<_> = (types.iter())
-        .map(|t| (Table::Record, t.clone(), vec![]))
+        .map(|t| (Table::Record, t.clone(), c::List::new()))
         .collect();
     for (p, t) in params.iter().zip(&types) {
         let mine = c::kernel::lookup(&es, p.name.as_str());
@@ -136,7 +137,7 @@ pub(super) fn block(cx: &Cx<'_>, members: &Members, given: Given) -> Result<Vec<
             {
                 // The table that leads here. The bound may be written with
                 // other indices.
-                (own.clone(), members.evidence.to_vec())
+                (own.clone(), members.evidence.clone())
             } else {
                 (b.into(), e.into_iter().collect())
             };
@@ -162,8 +163,8 @@ pub(super) struct Members {
     bound: Arc<c::Bound>,
     family: Name,
     label: String,
-    types: Arc<[Ty]>,
-    evidence: Arc<[c::Ev]>,
+    types: c::List<Ty>,
+    evidence: c::List<c::Ev>,
     receiver: RTy,
     arguments: Arc<[u8]>,
 }
@@ -412,8 +413,8 @@ fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> T
                 .chain(b.args.iter().cloned())
                 .collect(),
             name: a.to_string(),
-            indices: vec![],
-            evidence: c::Evidence(evidence.to_vec()),
+            indices: List::new(),
+            evidence: c::Evidence(evidence.to_vec().into()),
         },
         &vec![],
     )

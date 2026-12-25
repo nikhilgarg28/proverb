@@ -18,6 +18,7 @@
 //! What this stage does not cover yet is reported, by the source node, as
 //! [`Unsupported`]; nothing is guessed.
 
+use proverb_core::chapter13::List;
 use std::collections::{BTreeMap, BTreeSet};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
@@ -6011,9 +6012,9 @@ impl Types<'_> {
                 };
                 c::Ty::Named {
                     name: self.path(*path),
-                    args,
-                    indices: self.index_ids(st, node, indices)?,
-                    evidence: c::Evidence(evidence),
+                    args: args.into(),
+                    indices: self.index_ids(st, node, indices)?.into(),
+                    evidence: c::Evidence(evidence.into()),
                 }
             }
             t::Ty::Param(x) => c::Ty::Param { name: x.clone() },
@@ -6054,14 +6055,14 @@ impl Types<'_> {
                 c::Ty::Assoc {
                     r#trait: self.path(*r#trait),
                     name: name.clone(),
-                    args,
-                    indices: self.index_ids(st, node, indices)?,
-                    evidence: c::Evidence(evidence),
+                    args: args.into(),
+                    indices: self.index_ids(st, node, indices)?.into(),
+                    evidence: c::Evidence(evidence.into()),
                 }
             }
             t::Ty::FnPtr { modes, params, ret } => c::Ty::FnPtr {
                 modes: modes.iter().map(|m| mode(*m)).collect(),
-                params: self.tys(st, node, params)?,
+                params: self.tys(st, node, params)?.into(),
                 ret: Box::new(self.ty(st, node, *ret)?),
             },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
@@ -6145,7 +6146,10 @@ impl Types<'_> {
             s.components(&names[i..=i]);
         }
         s.leave_components(outer);
-        Ok(c::Ty::Tuple { elems, proofs })
+        Ok(c::Ty::Tuple {
+            elems: elems.into(),
+            proofs: proofs.into(),
+        })
     }
 
     fn int(&self, i: t::IntTy) -> (u32, bool) {
@@ -6183,8 +6187,8 @@ impl Types<'_> {
     fn bound(&self, st: &mut Store, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
         Ok(c::Bound {
             r#trait: self.path(b.r#trait),
-            args: self.tys(st, node, &b.args)?,
-            indices: self.index_ids(st, node, &b.indices)?,
+            args: self.tys(st, node, &b.args)?.into(),
+            indices: self.index_ids(st, node, &b.indices)?.into(),
             bindings: b
                 .bindings
                 .iter()
@@ -6257,26 +6261,28 @@ impl Types<'_> {
                         callee: c::Callee::Fn { g: f.clone() },
                         types: at.types.into_iter().chain(own.iter().cloned()).collect(),
                         indices: fixed.into_iter().chain(own_indices).collect(),
-                        evidence,
+                        evidence: evidence.into(),
                     });
                 }
                 c::Target {
                     callee: c::Callee::Member {
                         r#trait: m.r#trait.clone(),
-                        args: args.to_vec(),
+                        args: args.to_vec().into(),
                         m: m.name.clone(),
-                        indices,
+                        indices: indices.into(),
                     },
-                    types: own.to_vec(),
-                    indices: own_indices,
-                    evidence: self.call_evidence(st, node, callee, Some(m.trait_arity), &types)?,
+                    types: own.to_vec().into(),
+                    indices: own_indices.into(),
+                    evidence: self
+                        .call_evidence(st, node, callee, Some(m.trait_arity), &types)?
+                        .into(),
                 }
             }
             None => c::Target {
-                evidence: self.call_evidence(st, node, callee, None, &types)?,
+                evidence: self.call_evidence(st, node, callee, None, &types)?.into(),
                 callee: c::Callee::Fn { g: path },
-                types,
-                indices,
+                types: types.into(),
+                indices: indices.into(),
             },
         })
     }
@@ -6657,9 +6663,9 @@ fn intrinsic_body(
     let call = c::RVal::Call {
         f: c::Target {
             callee: c::Callee::Fn { g: g.clone() },
-            types: vec![],
-            indices: vec![],
-            evidence: vec![],
+            types: List::new(),
+            indices: List::new(),
+            evidence: List::new(),
         },
         args: sig
             .params
@@ -9995,9 +10001,9 @@ impl<'a> Body<'a> {
         let call = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g: DROP.into() },
-                types: vec![ty.clone()],
-                indices: vec![],
-                evidence: vec![],
+                types: [ty.clone()].into(),
+                indices: List::new(),
+                evidence: List::new(),
             },
             args: vec![c::Arg::Val {
                 o: c::Operand::Move { p },
@@ -11271,20 +11277,20 @@ impl<'a> Body<'a> {
                             f.clone()
                         },
                     },
-                    types: at.types.clone(),
+                    types: at.types.clone().into(),
                     indices: fixed.into_iter().chain(indices).collect(),
                     evidence: reqs.clone(),
                 },
                 _ => c::Target {
                     callee: c::Callee::Member {
                         r#trait: scope_trait.to_string(),
-                        args: vec![scope.clone()],
+                        args: [scope.clone()].into(),
                         m: m.into(),
-                        indices: vec![],
+                        indices: List::new(),
                     },
-                    types: vec![],
-                    indices,
-                    evidence: vec![met.clone()],
+                    types: List::new(),
+                    indices: indices.into(),
+                    evidence: [met.clone()].into(),
                 },
             }
         };
@@ -14578,9 +14584,9 @@ impl<'a> Body<'a> {
         let call = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g },
-                types: vec![],
-                indices: vec![],
-                evidence: vec![],
+                types: List::new(),
+                indices: List::new(),
+                evidence: List::new(),
             },
             args,
             largs: proof.iter().map(|t| c::LArg::Term { t: *t }).collect(),
@@ -16131,7 +16137,7 @@ struct ArmRef<'e> {
     /// An owned enum matched by value, with its name and type arguments,
     /// whose bindings were provisional until this guarded match's arm won.
     /// A failed guard still has the original place.
-    commit: Option<(c::Place, String, Vec<c::Ty>)>,
+    commit: Option<(c::Place, String, c::List<c::Ty>)>,
     node: t::NodeId,
     pat: Option<&'e t::Pat>,
     guard: Option<&'e t::Expr>,
@@ -17410,9 +17416,9 @@ impl<'a> Body<'a> {
                             c::RVal::Call {
                                 f: c::Target {
                                     callee: c::Callee::Fn { g },
-                                    types: vec![],
-                                    indices: vec![],
-                                    evidence: vec![],
+                                    types: List::new(),
+                                    indices: List::new(),
+                                    evidence: List::new(),
                                 },
                                 args: vec![
                                     c::Arg::Val {

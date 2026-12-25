@@ -9,7 +9,7 @@
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::lookup::declared;
-use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
+use proverb_core::chapter13::{self as c, Len, List, Ty, TyParam};
 use proverb_core::intern::{Interned, Interner, Name};
 use std::borrow::Cow;
 use std::fmt;
@@ -518,7 +518,8 @@ impl<'p> Cx<'p> {
                 reqs: reqs
                     .iter()
                     .map(|r| self.subst_ev(s, evs, params, r))
-                    .collect::<Option<Vec<_>>>()?,
+                    .collect::<Option<Vec<_>>>()?
+                    .into(),
             }),
             c::Ev::Bound {
                 recv: Ty::Param { name: a },
@@ -573,8 +574,8 @@ impl<'p> Cx<'p> {
                         let b = c::Bound {
                             r#trait: m.r#trait.clone(),
                             args: m.args.iter().map(|u| replace(u, &si)).collect(),
-                            indices: vec![],
-                            bindings: vec![],
+                            indices: List::new(),
+                            bindings: List::new(),
                         };
                         let at = |c: &c::Bound| c.r#trait == *j && c.args[..] == js[..];
                         let (_, path) = impls.path_to(t, &[b], &mut { at })?;
@@ -722,7 +723,7 @@ impl<'p> Cx<'p> {
                 elem: Box::new(self.norm(elem, scope, seen)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(elems),
+                elems: all(elems).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -732,17 +733,17 @@ impl<'p> Cx<'p> {
                 evidence,
             } => Ty::Named {
                 name: name.clone(),
-                args: all(args),
+                args: all(args).into(),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(params),
+                params: all(params).into(),
                 ret: Box::new(self.norm(ret, scope, seen)),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(params),
+                params: all(params).into(),
                 ret: Box::new(self.norm(ret, scope, seen)),
             },
             Ty::Assoc {
@@ -756,7 +757,7 @@ impl<'p> Cx<'p> {
                 let kept = Ty::Assoc {
                     r#trait: r#trait.clone(),
                     name: name.clone(),
-                    args: ts.clone(),
+                    args: ts.clone().into(),
                     indices: indices.clone(),
                     evidence: evidence.clone(),
                 };

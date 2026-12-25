@@ -8,6 +8,7 @@ use super::{
     t,
 };
 use c::TmTree as Term;
+use proverb_core::chapter13::List;
 
 pub(super) fn name(path: &str) -> String {
     format!("$contract {path}")
@@ -582,7 +583,7 @@ pub(super) fn runtime(
                         name: p.name.clone(),
                     },
                     k,
-                    via: vec![],
+                    via: List::new(),
                 })
             })
             .collect(),

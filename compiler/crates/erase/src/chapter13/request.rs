@@ -384,7 +384,7 @@ mod tests {
                 c::terms::mk::var(&mut st, "unrelated");
             }
             let mut bound = c::Bound::new("Trait");
-            bound.indices.push(c::terms::mk::nat(&mut st, value));
+            bound.indices = [c::terms::mk::nat(&mut st, value)].into();
             assert_eq!(c::print::bound(&st, &bound), "Trait");
             DataKey::members(&st, RuntimeType::bool(), &bound).unwrap()
         };

@@ -670,8 +670,8 @@ mod tests {
             Stmt::Var {
                 x: "v".into(),
                 ty: Ty::Tuple {
-                    elems: vec![],
-                    proofs: vec![1],
+                    elems: crate::chapter13::List::new(),
+                    proofs: [1].into(),
                 },
                 rest: Box::new(Stmt::Absurd { t }),
             },

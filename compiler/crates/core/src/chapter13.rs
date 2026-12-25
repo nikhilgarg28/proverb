@@ -24,6 +24,8 @@ pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
 pub use bodies::{Bodies, BodyRow, Reading, SharedBody, Uses};
+mod shared;
+pub use shared::List;
 mod signatures;
 use serde::{Deserialize, Serialize};
 pub use signatures::Signatures;
@@ -240,26 +242,26 @@ pub enum Ty {
     /// whose types are propositions, ascending, which elaboration knows
     /// from the source, as a struct's `proofs` (`types.tuple.dependent`).
     Tuple {
-        elems: Vec<Ty>,
+        elems: List<Ty>,
         #[serde(default, skip_serializing_if = "terms::omit_empty")]
-        proofs: Vec<usize>,
+        proofs: List<usize>,
     },
     /// A struct, enum or union at type arguments and indices, with the
     /// evidence of the declaration's bounds there (`core.check.evidence`).
     Named {
         name: String,
-        args: Vec<Ty>,
-        indices: Vec<Tm>,
+        args: List<Ty>,
+        indices: List<Tm>,
         #[serde(default, skip_serializing_if = "Evidence::omit")]
         evidence: Evidence,
     },
     FnPtr {
-        modes: Vec<Mode>,
-        params: Vec<Ty>,
+        modes: List<Mode>,
+        params: List<Ty>,
         ret: Box<Ty>,
     },
     ExternFn {
-        params: Vec<Ty>,
+        params: List<Ty>,
         ret: Box<Ty>,
     },
     /// `I::N<T, U..; u..; t..>`, receiver first, with the receiver's
@@ -268,8 +270,8 @@ pub enum Ty {
     Assoc {
         r#trait: String,
         name: String,
-        args: Vec<Ty>,
-        indices: Vec<Tm>,
+        args: List<Ty>,
+        indices: List<Tm>,
         #[serde(default, skip_serializing_if = "Evidence::omit")]
         evidence: Evidence,
     },
@@ -290,8 +292,8 @@ pub enum Ty {
     /// [`any_binder`]`(d, i)`, and logical binder `j` as the variable
     /// [`any_logical`]`(d, j)`.
     Any {
-        binders: Vec<AnyBinder>,
-        logicals: Vec<LogicalTy>,
+        binders: List<AnyBinder>,
+        logicals: List<LogicalTy>,
         body: Box<Ty>,
     },
 }
@@ -306,7 +308,7 @@ pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
 /// [`exactly`] tells them apart.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Evidence(pub Vec<Ev>);
+pub struct Evidence(pub List<Ev>);
 
 impl Evidence {
     pub fn is_empty(&self) -> bool {
@@ -485,12 +487,12 @@ pub enum Operand {
     },
     FnAddr {
         g: String,
-        types: Vec<Ty>,
-        indices: Vec<Tm>,
+        types: List<Ty>,
+        indices: List<Tm>,
         /// The evidence for each bound of `g`'s type parameters at `types`
         /// (`core.check.evidence`).
         #[serde(default)]
-        evidence: Vec<Ev>,
+        evidence: List<Ev>,
     },
 }
 
@@ -563,10 +565,10 @@ pub enum Callee {
     },
     Member {
         r#trait: String,
-        args: Vec<Ty>,
+        args: List<Ty>,
         m: String,
         #[serde(default)]
-        indices: Vec<Tm>,
+        indices: List<Tm>,
     },
 }
 
@@ -583,14 +585,14 @@ pub enum Callee {
 pub enum Ev {
     Impl {
         name: String,
-        types: Vec<Ty>,
-        indices: Vec<Tm>,
-        reqs: Vec<Ev>,
+        types: List<Ty>,
+        indices: List<Tm>,
+        reqs: List<Ev>,
     },
     Bound {
         recv: Ty,
         k: usize,
-        via: Vec<usize>,
+        via: List<usize>,
     },
 }
 
@@ -599,14 +601,14 @@ pub enum Ev {
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     pub callee: Callee,
-    pub types: Vec<Ty>,
-    pub indices: Vec<Tm>,
+    pub types: List<Ty>,
+    pub indices: List<Tm>,
     /// The evidence for each bound of the callee's type parameters at
     /// `types`, in declaration order, after, for a trait member, the
     /// receiver's `Self: I` and what the member's default asks beyond it
     /// (`core.check.call`, `core.check.evidence`).
     #[serde(default)]
-    pub evidence: Vec<Ev>,
+    pub evidence: List<Ev>,
 }
 
 impl Target {
@@ -975,18 +977,18 @@ pub struct NeedsParam {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bound {
     pub r#trait: String,
-    pub args: Vec<Ty>,
-    pub indices: Vec<Tm>,
-    pub bindings: Vec<(String, Ty)>,
+    pub args: List<Ty>,
+    pub indices: List<Tm>,
+    pub bindings: List<(String, Ty)>,
 }
 
 impl Bound {
     pub fn new(r#trait: impl Into<String>) -> Bound {
         Bound {
             r#trait: r#trait.into(),
-            args: vec![],
-            indices: vec![],
-            bindings: vec![],
+            args: List::new(),
+            indices: List::new(),
+            bindings: List::new(),
         }
     }
 
@@ -1096,9 +1098,9 @@ impl<'de> Deserialize<'de> for Bound {
             } = Stored::deserialize(d)?;
             return Ok(Bound {
                 r#trait,
-                args,
-                indices,
-                bindings,
+                args: args.into(),
+                indices: indices.into(),
+                bindings: bindings.into(),
             });
         }
         #[derive(Deserialize)]
@@ -1124,9 +1126,9 @@ impl<'de> Deserialize<'de> for Bound {
                 bindings,
             } => Bound {
                 r#trait,
-                args,
-                indices,
-                bindings,
+                args: args.into(),
+                indices: indices.into(),
+                bindings: bindings.into(),
             },
         })
     }

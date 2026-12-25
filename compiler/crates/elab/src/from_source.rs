@@ -4,6 +4,7 @@
 //! start here.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::List;
 use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_resolve::Resolved;
 use proverb_store::terms::Store;
@@ -114,8 +115,8 @@ pub fn foreign_declarations(
                     },
                     Kind::Adt(a, _) => Ty::Named {
                         name: item_path(resolved, sigs, a),
-                        args: vec![],
-                        indices: vec![],
+                        args: List::new(),
+                        indices: List::new(),
                         evidence: Default::default(),
                     },
                     _ => {

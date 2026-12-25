@@ -837,22 +837,23 @@ fn moving_a_signature_preserves_associated_bindings() {
     let subject = Ty::Assoc {
         r#trait: "Family".into(),
         name: "Item".into(),
-        args: vec![Ty::Param { name: "T".into() }],
-        indices: vec![index],
+        args: [Ty::Param { name: "T".into() }].into(),
+        indices: [index].into(),
         evidence: Default::default(),
     };
     sig.type_params.push(TyParam {
         name: "T".into(),
         bounds: vec![Bound {
             r#trait: "Family".into(),
-            args: vec![],
-            indices: vec![index],
+            args: super::List::new(),
+            indices: [index].into(),
             bindings: vec![(
                 "Item".into(),
                 Ty::Logical {
                     ty: LogicalTy::Ty { r#type: model },
                 },
-            )],
+            )]
+            .into(),
         }],
         maybe_linear: false,
         copy: false,
@@ -1833,9 +1834,9 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
             copy: false,
             bounds: vec![Bound {
                 r#trait: tr.name.clone(),
-                args: vec![],
-                indices: vec![],
-                bindings,
+                args: super::List::new(),
+                indices: super::List::new(),
+                bindings: bindings.into(),
             }],
         }]);
         let context = scoped.scope_context(st);

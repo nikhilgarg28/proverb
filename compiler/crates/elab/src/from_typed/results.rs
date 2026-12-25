@@ -197,9 +197,9 @@ impl Types<'_> {
             },
             Some(Split { tuple: None, .. }) => 1,
         };
-        let data: Vec<c::Ty> = match (parts - proof.map_or(0, |_| 1), data) {
-            (0, _) => vec![],
-            (1, u) => vec![u.clone()],
+        let data: c::List<c::Ty> = match (parts - proof.map_or(0, |_| 1), data) {
+            (0, _) => c::List::new(),
+            (1, u) => [u.clone()].into(),
             (_, c::Ty::Tuple { elems, .. }) => elems.clone(),
             _ => return unsupported(node, "a dependent result of this shape"),
         };
@@ -263,7 +263,10 @@ impl Types<'_> {
                 .collect(),
             generic: sig.generic.iter().map(|(x, _)| x.clone()).collect(),
             params: sig.params.iter().map(|(x, _)| x.clone()).collect(),
-            whole: c::Ty::Tuple { elems, proofs },
+            whole: c::Ty::Tuple {
+                elems: elems.into(),
+                proofs: proofs.into(),
+            },
         })
     }
 
@@ -682,10 +685,11 @@ impl Body<'_> {
         for (x, &u) in r.types.iter().zip(&callee.types) {
             sigma.push((x.clone(), self.body_ty(node, u)?));
         }
-        let mut indices = target.indices;
+        let mut indices = vec![];
         if let c::Callee::Member { indices: outer, .. } = target.callee {
-            indices.splice(..0, outer);
+            indices.extend(outer);
         }
+        indices.extend(target.indices);
         let given = r.generic.len().saturating_sub(indices.len());
         let mut values: Vec<(String, c::Tm)> =
             (r.generic[given..].iter().cloned()).zip(indices).collect();
@@ -817,10 +821,10 @@ impl Body<'_> {
             // the call's value: the result's first part when the values
             // `gives` returns are parts beside it (`fn.contract.entries`)
             let ty = match self.at_given_results(ret) {
-                c::Ty::Tuple { mut elems, .. }
+                c::Ty::Tuple { elems, .. }
                     if self.gives.iter().any(|g| self.tys.value_entry(g.ty)) =>
                 {
-                    elems.swap_remove(0)
+                    elems[0].clone()
                 }
                 ty => ty,
             };
