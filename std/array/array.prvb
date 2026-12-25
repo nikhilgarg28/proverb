@@ -1,15 +1,4 @@
-// An array's borrowed iterator is its remaining slice. Each step returns
-// an element and a shorter view. Mutable steps also describe restoration.
 use std::option::Option;
-use std::slice::{
-    split_first,
-    split_last,
-    split_first_mut,
-    split_last_mut,
-    last_chunk,
-    last_chunk_mut,
-};
-
 use std::logical::{List, length, take_list, take_length};
 
 impl<T: ?Discard, const N: usize> [T; N] {
@@ -36,66 +25,6 @@ impl<T: ?Discard, const N: usize> [T; N] {
         let exact: @(length(take_list(n, xs)) === n) = take_length(xs, model!(n))(bound);
         self[..]
     }
-}
-
-pub fn next<T: ?Discard>(a: &[T]) -> (x: &T, rest: &[T])
-    needs(@(0 < a.len()))
-    gives(@(x === a[0]), @(rest === a[1..]), @(rest.len() + 1 === a.len()))
-{
-    split_first(&a)
-}
-
-pub fn next_back<T: ?Discard>(a: &[T], i: usize) -> (x: &T, rest: &[T])
-    needs(@(i < a.len()), @(i + 1 === a.len()))
-    gives(@(x === a[i]), @(rest === a[..i]), @(rest.len() + 1 === a.len()))
-{
-    split_last(&a, i)
-}
-
-pub fn next_mut<T: ?Discard>(a: &mut [T]) -> (x: &mut T, rest: &mut [T])
-    needs(@(0 < a.len()))
-    gives(
-        @(x === a[0]),
-        @(rest === a[1..]),
-        @(final!(a) === a.update(0, final!(x)).splice(1, a.len(), final!(rest))),
-        @(rest.len() + 1 === a.len()),
-    )
-{
-    split_first_mut(&mut a)
-}
-
-pub fn next_back_mut<T: ?Discard>(a: &mut [T], i: usize) -> (x: &mut T, rest: &mut [T])
-    needs(@(i < a.len()), @(i + 1 === a.len()))
-    gives(
-        @(x === a[i]),
-        @(rest === a[..i]),
-        @(final!(a) === a.update(i, final!(x)).splice(0, i, final!(rest))),
-        @(rest.len() + 1 === a.len()),
-    )
-{
-    split_last_mut(&mut a, i)
-}
-
-pub fn remaining<T: ?Discard>(it: &[T]) -> (n: usize) gives(@(n === it.len())) {
-    it.len()
-}
-
-pub fn advance<T: ?Discard>(it: &[T], n: usize) -> (rest: &[T])
-    needs(@(n <= it.len()))
-    gives(@(rest === it[n..]), @(rest.len() + n === it.len()))
-{
-    last_chunk(&it, n)
-}
-
-pub fn advance_mut<T: ?Discard>(it: &mut [T], n: usize) -> (rest: &mut [T])
-    needs(@(n <= it.len()))
-    gives(
-        @(rest === it[n..]),
-        @(final!(it) === it.splice(n, it.len(), final!(rest))),
-        @(rest.len() + n === it.len()),
-    )
-{
-    last_chunk_mut(&mut it, n)
 }
 
 use std::mem::replace;
