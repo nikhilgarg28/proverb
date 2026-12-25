@@ -129,7 +129,12 @@ impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
 fn mark<T>(place: &StaticMut<T>) -> (
     was: Snap<bool>,
     free: bool,
-    turn: Turn<{ snap!(place).key }, was>,
+    turn: Turn<
+        {
+            snap!(place).key
+        },
+        was,
+    >,
     same: @(snap!(free) === was),
 );
 
@@ -137,7 +142,12 @@ fn mark<T>(place: &StaticMut<T>) -> (
 #[attr(Lang { item: "mem.static_storage" })]
 fn storage<T, free: Snap<bool>>(
     place: &StaticMut<T>,
-    turn: Turn<{ snap!(place).key }, free>,
+    turn: Turn<
+        {
+            snap!(place).key
+        },
+        free,
+    >,
     there: @(free === true),
 ) -> (
     a: Loc,
