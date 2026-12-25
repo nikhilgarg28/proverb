@@ -5,15 +5,16 @@ and none is implemented. They change chapters 6, 7, 10 and 13. The table at
 the end names what changes.
 
 r[ops.using.period]
-A key type may implement `Period`, which begins and ends the permission of a
-key. A scope of the trait `During`, or `DuringMut`, is entered for a key
-that already exists:
+A key type may implement `Period`, which begins and ends the time that a key
+stands for. A scope of the trait `During`, or `DuringMut`, is entered for a key
+that already exists, and is left once that time is over:
 
 ```
 trait Period: Logical {
     type Held<k: Self>: ?Discard + Fungible;
+    logic fn over(k: Self) -> Prop;
     fn begin() -> (k: Self) gives(Self::Held<k>);
-    fn end<k: Self>() needs(Self::Held<k>);
+    fn end<k: Self>() needs(Self::Held<k>) gives(@(Self::over(k)));
 }
 
 trait During {
@@ -22,26 +23,33 @@ trait During {
     logic fn entered<k: Key>(s: ModelOf<Self>, x: ModelOf<Inside<k>>) -> Prop;
     fn enter<k: Key>(&self) -> (x: Inside<k>)
         needs(&<Key as Period>::Held<k>) gives(@(Self::entered::<k>(self, x)));
+    fn exit<k: Key>(&self) needs(@(<Key as Period>::over(k)));
 }
 ```
 
-`DuringMut` has the same members, and its `enter` takes `&mut self`. A
+`DuringMut` has the same members, and its `enter` and `exit` take `&mut self`. A
 component of a `using` head may be of a type that implements `During` or
-`DuringMut`. Which one is used is decided as between `Scope` and `ScopeMut`
-([ops.using.exclusive](06-operations.md)). A type implements neither `Scope`
-nor `ScopeMut` beside `During` or `DuringMut`.
+`DuringMut`. Which one is used is decided as between `Scope` and `ScopeMut`, and the
+place is held and kept from other uses as it is for those
+([ops.using.exclusive](06-operations.md)). A type that implements `Scope`
+or `ScopeMut` implements neither `During` nor `DuringMut`.
 
 r[ops.using.period.one]
 The components of one head whose `Key` is the same type `P` share one key. The block
 
 1. holds every component's place;
-2. enters the components left to right. Before the first of those that share
-   `P` it calls `P::begin`, and each of them is entered for that key;
-3. runs the body;
-4. at every exit from it, leaves the components right to left. Where it would leave the first
-   of those that share `P`, it calls `P::end` for the key, with the block's
-   permission ([ops.using.deed](06-operations.md));
-5. releases every hold, right to left, after all of these calls.
+2. calls `P::begin` once for each such `P`;
+3. enters the components left to right, those that share `P` for its key;
+4. runs the body, with one permission `Held<k>` for each `P`
+   ([ops.using.deed](06-operations.md));
+5. at every exit from the body, calls `P::end` with that permission and exits the components right to left,
+   those that share `P` with the proof of `over(k)` that `end` gave;
+6. releases every hold, right to left.
+
+Whether two components have the same `Key` is decided where the block is checked. In
+a generic function two keys are the same only if the bounds there say so, whatever
+the types turn out to be. A head that names one place of a tuple type whose
+components are such scopes means a head of the components, in order.
 
 r[ops.using.period.key]
 In `using<K>` the head has one key for each `Period` type among its components,
@@ -49,40 +57,40 @@ and one for each component that is a `Scope` or `ScopeMut`, in the order in whic
 first occurs. `K` is a single name if there is one key, and otherwise a tuple of that many.
 
 r[ops.using.period.only]
-`begin` and `end` of `Period`, and `enter` of `During` and `DuringMut`, are
-called only by `using`, as [ops.using.only](06-operations.md) says of `Scope`.
+The functions of `Period`, and `enter` and `exit` of `During` and `DuringMut`, are
+named only by the calls that `using` makes, as [ops.using.only](06-operations.md) says
+of `Scope`. A program can't call them or use them as values.
 
 r[life.block]
-`Lifetime` implements `Period`, with `Held<k> = Alive<k>`. `begin` is the rule
+`Lifetime` implements `Period`, with `Held<k> = Alive<k>` and `over(k) = Dead(k)`. `begin` is the rule
 *New* and `end` the rule *End*. `Lending<T>` implements `During` and
-`LendingMut<T>` implements `DuringMut`, with `Key = Lifetime`. So the places that
+`LendingMut<T>` implements `DuringMut`, with `Key = Lifetime`. Their `enter` is the rule
+*Lend held*, and their `exit` has an empty body. So the places that
 one `using` head lends are lent for one lifetime, and no lifetime begins or ends in
 another way. Two places that need separate lifetimes are lent by two blocks.
 
-r[core.check.period]
-`begin (k, o) := f() for (x1, .., xn)` calls `f`, which must be the function
-that an implementation of `Period` names for `begin`. Each `xi` is a name
-bound by a hold in force that has not been entered. The hold of each records
-the function the same implementation names for `end`, and `k`.
-`enter v := g<k>(&xi, &p) -> (ys)`, or with `&mut xi` where `g` implements `DuringMut`,
-needs a hold `xi` that recorded `k` and a permission `p` of type `Held<k>`. The
-implementation `g` belongs to has a `Key` equal to the type of `k`. Each such hold is entered once. The
-function for `end` is called only as `end k := e<k>(o)`, with `o` as in
-[core.check.enter.pinned](13-core.md), once, for the holds that recorded it.
-`release xi` requires that it has been called. These functions are called by no other
-statement. The core knows of no lifetime.
+r[core.check.enter.key]
+A function that implements `enter` of `During` or `DuringMut` is called only by
+`enter v := f<k>(&x, args) -> (ys)`, or with `&mut x`. This is checked as
+[core.check.enter](13-core.md) and [core.check.enter.exclusive](13-core.md) say,
+except that `k` is an argument and `f` may take more than the place. The entry records
+in the hold the implementation's `exit`, at `k`. That function is called as
+[core.check.enter.pinned](13-core.md) says, with what its own `needs` asks for in place of a
+permission `Held`. `release x` requires the exit, as it does for every entry. `begin` and `end` of
+`Period` are ordinary calls.
 
 ## Applying the patch
 
 | Existing rule | Change on acceptance |
 |---|---|
-| `ops.using` (chapter 6) | A head may name a place of a type that implements `During` or `DuringMut`. |
-| `ops.using.head` (chapter 6) | Each component may implement any of the four traits. |
-| `ops.using.key` (chapter 6) | "`K` has the shape of the head's key" becomes `ops.using.period.key`. |
-| `gen.scope.tuple` (chapter 7) | A tuple of lent places is no longer a `Scope`, since its components aren't. It is still a head. |
-| `life.rules` (chapter 10) | *Lend* and *Reclaim* are removed, which leaves nine rules. *New* and *End* are called only by `using`. *Lend held* gives a reference for the block's `k` with `&Alive<k>`, and no longer makes a lifetime. |
+| `ops.using`, `ops.using.exclusive`, `ops.using.head` (chapter 6) | A component may implement any of the four traits. `DuringMut` holds its place as `ScopeMut` does. |
+| `ops.using.key`, `ops.using.only` (chapter 6) | Extended by `ops.using.period.key` and `ops.using.period.only`. |
+| `ops.using.deed`, `ops.using.order` (chapter 6) | One permission for each key in place of one for each component. All `end` calls come before the exits that need them. |
+| `gen.scope.tuple` (chapter 7) | A tuple of lent places no longer implements `Scope`, since its components don't. |
 | `life.types`, chapter 2 | `Lent` is removed. |
-| `life.scope` (chapter 10) | Removed, with the methods `shared` and `exclusive` that take a closure. |
+| `life.rules` (chapter 10) | *Lend* and *Reclaim* are removed, which leaves nine rules. *Lend held* gives a reference for a given `k`, provided that the place stays held until `Dead(k)`. |
+| `life.scope`, `life.lend.several` (chapter 10) | Removed, with the methods `shared` and `exclusive`. |
 | `life.lend` (chapter 10) | The two implementations are those of `life.block`. |
-| `life.lend.several` (chapter 10) | Removed. `using<k> (xs.lend(), allowed.lend())` says it. |
-| `core.check.hold`, `core.check.enter` (chapter 13) | A hold may be entered for a period, by `core.check.period`. |
+| `core.check.enter`, `core.check.enter.exclusive`, `core.check.enter.pinned` (chapter 13) | Extended by `core.check.enter.key`. |
+| The `using` row and `elab.hold` (chapter 14) | The calls of `ops.using.period.one`, on every way out of the block. |
+| `trusted.lifetimes` (`design/TRUST.md`) | "Given that a scope's `exit` is passed a permission" becomes "given that a place is released only after an exit that was given `Dead(k)`". |

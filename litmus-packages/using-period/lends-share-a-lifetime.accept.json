@@ -4,7 +4,7 @@
     "ops.using.period",
     "ops.using.period.one",
     "life.block",
-    "core.check.period"
+    "core.check.enter.key"
   ],
   "rfc": "0145",
   "issue": "issues/lifetimes-and-using.md",

@@ -1,7 +1,7 @@
 {
   "question": "May the block end when its one permission has been given away?",
   "spec": [
-    "core.check.period",
+    "core.check.enter.key",
     "ops.using.period.one"
   ],
   "rfc": "0145",
@@ -9,10 +9,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime};\n\nfn keep_it<k: Lifetime>() -> Alive<k> needs(a: Alive<k>) { a }\n\nfn total(a: u32, b: u32) {\n    let mut kept = None;\n    using<k> (a.lend(), b.lend()) as (x, y) {\n        kept = Some(keep_it<k>());\n    }\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime};\n\nfn give_up<k: Lifetime>() needs(a: Alive<k>, &Abort) { abort!() }\n\nfn total(a: u32, b: u32) needs(&Abort) {\n    using<k> (a.lend(), b.lend()) as (x, y) {\n        give_up<k>();\n    }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`k`"
+    "contains": "without the permission"
   }
 }

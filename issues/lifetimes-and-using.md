@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** nothing
-- **Rules:** `ops.using.period`, `ops.using.period.one`, `ops.using.period.key`, `ops.using.period.only`, `life.block`, `core.check.period`
+- **Rules:** `ops.using.period`, `ops.using.period.one`, `ops.using.period.key`, `ops.using.period.only`, `life.block`, `core.check.enter.key`
 
 ## Question
 
@@ -32,3 +32,10 @@ should expose new lifetimes only through `using`.
 The owner agreed to both. The message they answered showed option 2 as the
 spelling. Writing the rules led to option 1, which keeps today's spelling, so
 the spelling is still to be confirmed.
+
+### 2026-12-25, adversarial review
+
+A review by a separate agent found that the first draft's rule for Core let a place
+lent with `&mut` be read while it was lent. It proposed that a lent place is
+released only with the proof that its lifetime is over. The RFC now does that, and
+Core needs no new statement.
