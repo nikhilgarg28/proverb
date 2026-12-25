@@ -62,7 +62,13 @@ so that lemmas over lists export like those over `Nat`. -/
 private def listAliases : Std.HashMap Name String :=
   [(`Proverb.CoreSpec.ListLemmas.PList, "List"), (`Proverb.CoreSpec.ListLemmas.PList.Nil, "List.Nil"),
    (`Proverb.CoreSpec.ListLemmas.PList.Cons, "List.Cons"), (`Proverb.CoreSpec.ListLemmas.PList.rec, "List.rec"),
-   (`Proverb.CoreSpec.ListLemmas.length, "List.length")].foldl (fun m (n, s) => m.insert n s) {}
+   (`Proverb.CoreSpec.ListLemmas.length, "List.length"),
+   (`Proverb.CoreSpec.CertLemmas.E, "Cert.E"), (`Proverb.CoreSpec.CertLemmas.E.lit, "Cert.E.lit"),
+   (`Proverb.CoreSpec.CertLemmas.E.atom, "Cert.E.atom"), (`Proverb.CoreSpec.CertLemmas.E.succ, "Cert.E.succ"),
+   (`Proverb.CoreSpec.CertLemmas.E.add, "Cert.E.add"), (`Proverb.CoreSpec.CertLemmas.E.mul, "Cert.E.mul"),
+   (`Proverb.CoreSpec.CertLemmas.E.mulr, "Cert.E.mulr"), (`Proverb.CoreSpec.CertLemmas.E.rec, "Cert.E.rec"),
+   (`Proverb.CoreSpec.CertLemmas.Cert, "Cert"), (`Proverb.CoreSpec.CertLemmas.Cert.rest, "Cert.rest"),
+   (`Proverb.CoreSpec.CertLemmas.Cert.use, "Cert.use"), (`Proverb.CoreSpec.CertLemmas.Cert.rec, "Cert.rec")].foldl (fun m (n, s) => m.insert n s) {}
 
 private def levelNat (l : Level) : M Nat := do
   match l.normalize.toNat with

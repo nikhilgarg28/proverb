@@ -1,6 +1,7 @@
 import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.ListLemmas
+import Proverb.CoreSpec.CertLemmas
 
 /-!
 # Lists, the logical twin of arrays and slices
@@ -41,7 +42,7 @@ def length : ProofKernel.Definition :=
 
 /-- A program with the prelude's list. -/
 def withLists (P : Program) : Program :=
-  { P with inductives := listInductive :: P.inductives,
-           definitions := Exported.merge (P.definitions ++ [length]) ListLemmas.definitions }
+  { P with inductives := listInductive :: (CertLemmas.inductives ++ P.inductives),
+           definitions := Exported.merge (Exported.merge (P.definitions ++ [length]) ListLemmas.definitions) CertLemmas.definitions }
 
 end Proverb.CoreSpec.Kernel.Lists

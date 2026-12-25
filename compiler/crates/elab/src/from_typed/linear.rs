@@ -374,6 +374,41 @@ impl Atoms {
         Ok(Kind::Atom(self.index(t)?))
     }
 
+    /// The expression `e` as `Cert.E`, each part written once.
+    fn data(&self, st: &mut Store, e: ExprId, done: &mut [Option<Tm>]) -> Tm {
+        if let Some(t) = done[e] {
+            return t;
+        }
+        let t = match &self.exprs[e].kind {
+            Kind::Lit(v) => {
+                let v = num(st, v.clone());
+                tm!(st, ["Cert.E.lit" v])
+            }
+            Kind::Atom(i) => {
+                let i = num(st, *i);
+                tm!(st, ["Cert.E.atom" i])
+            }
+            Kind::Succ(a) => {
+                let a = self.data(st, *a, done);
+                tm!(st, ["Cert.E.succ" a])
+            }
+            Kind::Add(a, b) => {
+                let (a, b) = (self.data(st, *a, done), self.data(st, *b, done));
+                tm!(st, ["Cert.E.add" a b])
+            }
+            Kind::Mul { value, of, right, .. } => {
+                let (k, a) = (num(st, value.clone()), self.data(st, *of, done));
+                if *right {
+                    tm!(st, ["Cert.E.mulr" a k])
+                } else {
+                    tm!(st, ["Cert.E.mul" k a])
+                }
+            }
+        };
+        done[e] = Some(t);
+        t
+    }
+
     /// The form of each expression read, or none where a number in it is
     /// over the cap.
     fn forms(&self) -> Vec<Option<Form>> {
@@ -1984,6 +2019,20 @@ impl Case {
         let env_name = format!("$lin.env{fresh}");
         let prefix = format!("$lin.{fresh}.");
         let env = mk::var(st, &env_name);
+        for (i, _) in self.plan.weights(&self.last).unwrap_or_default() {
+            let f = &self.inputs[i];
+            trial::keep_fact(f.proof, le(st, f.lhs, f.rhs));
+        }
+        let certificate = if compact && trial::certificates() {
+            self.certificate(st, env)
+        } else {
+            None
+        };
+        if let Some(body) = certificate {
+            trial::note("cert");
+            return self.closed(st, body, &env_name);
+        }
+        trial::note(if self.plan.weights(&self.last).is_some() { "sum" } else { "cut" });
         let mut p = Proof::new(st, env, &self.atoms, &prefix);
         let body = if compact && let Some(terms) = self.plan.weights(&self.last) {
             let sum = p.balanced(st, &self.inputs, &terms);
@@ -1992,13 +2041,80 @@ impl Case {
             p.canonical_proof(st, &self.inputs, &self.plan, &self.last)
                 .ok_or(GaveUp::NotImplied)?
         };
+        self.closed(st, body, &env_name)
+    }
+
+    /// `body` with the environment named `env_name` and each atom written
+    /// once.
+    fn closed(&self, st: &mut Store, body: Tm, env_name: &str) -> Result<Tm, GaveUp> {
         let entries: Vec<(usize, Tm)> = self.atoms.terms.iter().copied().enumerate().collect();
         let zero = num(st, 0);
         let value = table(st, &entries, zero);
         let ty = tm!(st, [pi["Nat"]["Nat"]]);
-        let body = bind_var(st, body, &env_name).ok_or(GaveUp::NotImplied)?;
+        let body = bind_var(st, body, env_name).ok_or(GaveUp::NotImplied)?;
         let body = mk::let_e(st, ty, value, body);
         share::share(st, body, &self.atoms).ok_or(GaveUp::NotImplied)
+    }
+
+    /// The refutation as data that `Cert.check` accepts, or none where it
+    /// rounds. The zero bounds of the atoms are what is left over.
+    fn certificate(&self, st: &mut Store, env: Tm) -> Option<Tm> {
+        let weights = self.plan.weights(&self.last)?;
+        let forms = self.atoms.forms();
+        // the inputs end with the zero bounds, one per atom
+        let bounds = self.inputs.len() - self.atoms.terms.len();
+        let mut exprs: Vec<Option<Tm>> = vec![None; self.atoms.exprs.len()];
+        let slack = -&self.last.r - Z::one();
+        // Every sum of coefficients and constants is below this.
+        let mut most: Z = &slack + 2;
+        let mut rest = num(st, slack);
+        rest = tm!(st, ["Cert.E.lit" rest]);
+        // a sum that says `e * x + s < 0` refutes itself
+        for (i, w) in self.last.e.iter().enumerate().filter(|(_, w)| !w.is_zero()) {
+            let (k, atom) = (num(st, w.clone()), num(st, i));
+            most += w;
+            rest = tm!(st, ["Cert.E.add" ["Cert.E.mul" k ["Cert.E.atom" atom]] rest]);
+        }
+        let mut facts = vec![];
+        for (i, w) in &weights {
+            let k = num(st, w.clone());
+            if let Some(atom) = i.checked_sub(bounds) {
+                let atom = num(st, atom);
+                most += w;
+                rest = tm!(st, ["Cert.E.add" ["Cert.E.mul" k ["Cert.E.atom" atom]] rest]);
+                continue;
+            }
+            let input = &self.inputs[*i];
+            for side in [input.left, input.right] {
+                let (coefs, constant) = forms[side].as_ref()?;
+                most += w * (coefs.iter().sum::<Z>() + constant);
+            }
+            let l = self.atoms.data(st, input.left, &mut exprs);
+            let r = self.atoms.data(st, input.right, &mut exprs);
+            facts.push((k, l, r, input.proof));
+        }
+        let mut cert = tm!(st, ["Cert.rest" rest]);
+        for &(k, l, r, _) in facts.iter().rev() {
+            cert = tm!(st, ["Cert.use" k l r cert]);
+        }
+        let base = num(st, Z::one() << most.bits().next_multiple_of(64));
+        if std::env::var_os("LIN_WHY").is_some() {
+            for (i, a) in self.atoms.terms.iter().enumerate() {
+                eprintln!("ATOM {i} {}", trial::show(st, *a, 4));
+            }
+            for ((k, l, r, _), (i, _)) in facts.iter().zip(weights.iter().filter(|(i, _)| *i < bounds)) {
+                let f = &self.inputs[*i];
+                eprintln!("FACT {} * {} <= {}   FROM {} <= {}", trial::show(st, *k, 9), trial::show(st, *l, 9), trial::show(st, *r, 9),
+                    trial::show(st, f.lhs, 9), trial::show(st, f.rhs, 9));
+            }
+            eprintln!("REST {} BASE {}", trial::show(st, rest, 40), trial::show(st, base, 1));
+        }
+        trial::keep(base, cert);
+        let mut proof = tm!(st, ["Cert.cert" env base cert ["Eq.refl" @[1] ["Bool"] ["Bool.true"]]]);
+        for (.., h) in facts {
+            proof = mk::app(st, proof, h);
+        }
+        Some(proof)
     }
 }
 
@@ -2072,6 +2188,146 @@ pub(super) fn prove_id(
     }
 }
 
+/// Trial only: a switch for certificates, and one line per proof on stderr.
+mod trial {
+    use super::*;
+    use std::cell::RefCell;
+    use std::sync::LazyLock;
+    use std::time::Duration;
+
+    static CERT: LazyLock<bool> = LazyLock::new(|| std::env::var_os("LIN_CERT").is_some());
+    static TIME: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("LIN_TIME").ok());
+    thread_local!(static CASES: RefCell<Vec<&'static str>> = const { RefCell::new(vec![]) });
+
+    pub(super) fn certificates() -> bool {
+        *CERT
+    }
+
+    pub(super) fn note(case: &'static str) {
+        if TIME.is_some() {
+            CASES.with_borrow_mut(|c| c.push(case));
+        }
+    }
+
+    thread_local!(static PARTS: RefCell<Vec<(Tm, Tm)>> = const { RefCell::new(vec![]) });
+
+    thread_local!(static FACTS: RefCell<Vec<(Tm, Tm)>> = const { RefCell::new(vec![]) });
+
+    pub(super) fn keep_fact(proof: Tm, says: Tm) {
+        FACTS.with_borrow_mut(|c| c.push((proof, says)));
+    }
+
+    /// The time to type what each fact used says, and its proof: what any
+    /// encoding pays.
+    pub(super) fn facts(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::LogicalTy) {
+        let facts = FACTS.with_borrow_mut(std::mem::take);
+        if !TIME.as_ref().is_some_and(|t| t == "facts") {
+            return;
+        }
+        let t = std::time::Instant::now();
+        let mut open = 0;
+        for (proof, says) in &facts {
+            let says = c::LogicalTy::Ty { r#type: *says };
+            if matches!(st.tm_view(*proof), View::Var { .. }) || !k.has_type(st, l, proof, &says) {
+                // the negated goal, or a fact of a split
+                open += 1;
+                let refl = {
+                    let z = num(st, 0);
+                    tm!(st, ["Nat.zero_le'" z])
+                };
+                k.has_type(st, l, &refl, &says);
+            }
+        }
+        if let Some(f) = facts.first() {
+            k.has_type(st, l, &f.0, goal);
+        }
+        eprintln!("FACTS {} open {open} {:?}", facts.len(), t.elapsed());
+    }
+
+    pub(super) fn keep(base: Tm, cert: Tm) {
+        PARTS.with_borrow_mut(|c| c.push((base, cert)));
+    }
+
+    /// The time to compute `Cert.check` alone, and at each half of it.
+    pub(super) fn parts(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)]) {
+        let parts = PARTS.with_borrow_mut(std::mem::take);
+        if !TIME.as_ref().is_some_and(|t| t == "parts") {
+            return;
+        }
+        for (base, cert) in parts {
+            let yes = tm!(st, ["Bool.true"]);
+            let refl = tm!(st, ["Eq.refl" @[1] ["Bool"] yes]);
+            let ty = tm!(st, ["Eq" @[1] ["Bool"] ["Cert.check" base cert] yes]);
+            let t = std::time::Instant::now();
+            let nat = c::LogicalTy::Ty { r#type: konst(st, "Nat") };
+            assert!(k.has_type(st, l, &base, &nat));
+            let none = t.elapsed();
+            let cty = c::LogicalTy::Ty { r#type: konst(st, "Cert") };
+            let t = std::time::Instant::now();
+            assert!(k.has_type(st, l, &cert, &cty));
+            let typed = t.elapsed();
+            let t = std::time::Instant::now();
+            assert!(k.has_type(st, l, &refl, &c::LogicalTy::Ty { r#type: ty }));
+            eprintln!("PART scope {:?} typed {:?} check {:?}", none, typed, t.elapsed());
+        }
+    }
+
+    pub(super) fn start() {
+        PARTS.with_borrow_mut(Vec::clear);
+        FACTS.with_borrow_mut(Vec::clear);
+        CASES.with_borrow_mut(Vec::clear);
+    }
+
+    pub(super) fn report(st: &Store, proof: Tm, build: Duration, check: Duration, encoding: Encoding, ok: bool) {
+        let Some(mode) = &*TIME else { return };
+        let cases = CASES.with_borrow(|c| c.join("+"));
+        let (mut seen, mut tree) = (FxMap::default(), 0);
+        if mode == "size" {
+            tree = size(st, proof, &mut seen);
+        }
+        eprintln!(
+            "LIN {} {ok} {:.1} {:.1} {} {tree} {}",
+            encoding as u8,
+            build.as_secs_f64() * 1e6,
+            check.as_secs_f64() * 1e6,
+            seen.len(),
+            if cases.is_empty() { "path" } else { &cases },
+        );
+    }
+
+    pub(super) fn show(st: &Store, t: Tm, depth: u32) -> String {
+        if depth == 0 {
+            return "..".into();
+        }
+        if let Some((h, args)) = spine(st, t) {
+            let args: Vec<_> = args.iter().map(|a| show(st, *a, depth - 1)).collect();
+            return format!("({h} {})", args.join(" "));
+        }
+        match st.tm_view(t) {
+            View::App { f, a } => format!("({} {})", show(st, f, depth - 1), show(st, a, depth - 1)),
+            View::Nat { n } => st.name(n).to_string(),
+            View::Var { x } => st.name(x).to_string(),
+            _ => "?".into(),
+        }
+    }
+
+    fn size(st: &Store, t: Tm, seen: &mut FxMap<Tm, u64>) -> u64 {
+        if let Some(n) = seen.get(&t) {
+            return *n;
+        }
+        let parts = match st.tm_view(t) {
+            View::App { f, a } => vec![f, a],
+            View::Lam { body, domain, .. } => vec![domain, body],
+            View::Pi { domain, body } => vec![domain, body],
+            View::LetE { ty, value, body, .. } => vec![ty, value, body],
+            _ => vec![],
+        };
+        let n = 1 + parts.into_iter().map(|p| size(st, p, seen)).sum::<u64>();
+        seen.insert(t, n);
+        n
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Encoding {
     /// A chain of comparisons where one suffices, else as `Compact`.
@@ -2089,8 +2345,19 @@ impl Scope<'_, '_> {
         let mut refused = None;
         for encoding in [Encoding::Direct, Encoding::Compact, Encoding::Canonical] {
             let plans = plans.filter(|_| encoding != Encoding::Canonical);
+            trial::start();
+            let t0 = std::time::Instant::now();
             let proof = self.build(st, goal, plans, encoding)?;
-            if refused != Some(proof) && self.k.has_type(st, self.l, &proof, &a) {
+            let t1 = std::time::Instant::now();
+            trial::parts(&self.k, st, self.l);
+            trial::facts(&self.k, st, self.l, &a);
+            let t1b = std::time::Instant::now();
+            let ok = refused != Some(proof) && self.k.has_type(st, self.l, &proof, &a);
+            trial::report(st, proof, t1 - t0, t1b.elapsed(), encoding, ok);
+            if !ok && std::env::var_os("LIN_WHY").is_some() {
+                eprintln!("WHY {:?}", self.k.check(st, self.l, &proof, &a).err());
+            }
+            if ok {
                 return Ok(proof);
             }
             refused = Some(proof);
