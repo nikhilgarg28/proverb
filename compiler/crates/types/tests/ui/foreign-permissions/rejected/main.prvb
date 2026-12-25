@@ -5,6 +5,9 @@ use std::heap::Grant;
 use std::mem::{INLINE, Ptr};
 
 
+const PAGE: AllocId = INLINE;
+const MINE: AllocId = PAGE;
+
 #[derive(!Discard)]
 struct Entry { file: Open, index: u32 }
 #[derive(!Discard)]
@@ -29,5 +32,8 @@ use "pool.h" {
         needs(@(p.loc() === a));
     trusted "pool_eat: takes the bytes of a mem block"
     fn pool_eat<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, INLINE>)
+        needs(@(p.loc() === a));
+    trusted "pool_gulp: the same, through constants"
+    fn pool_gulp<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, MINE>)
         needs(@(p.loc() === a));
 }
