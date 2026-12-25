@@ -16,7 +16,7 @@
 //! declaration, so its bytes depend on the declaration and the signatures
 //! alone, never on the number of threads.
 
-use crate::check::{Body, CallImpl};
+use crate::check::{Body, CallImpl, exprs, is_place_tuple};
 use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
@@ -3183,24 +3183,26 @@ impl<'a> Emit<'a> {
     }
 
     /// An argument passed in mode `m`: by value, a move or a copy; by `&`
-    /// or `&mut`, a borrow of the place written, with or without the `&`.
+    /// or `&mut`, a borrow of the place written, with or without the `&`, or
+    /// of the tuple of the places written (`values.place.tuple`).
     /// A borrowed value that is not a place is borrowed where it stands.
     fn argument(&mut self, a: Node<'a>, m: Mode) -> R<t::Expr> {
         if m == Mode::Val {
             return self.value(a);
         }
-        let inner = if a.kind() == K::RefExpr {
-            a.children()
-                .find(|c| !c.is_token())
-                .ok_or_else(|| Unsupported::new(a.index(), "a borrow of nothing"))?
-        } else {
-            a
-        };
-        let place = if self.place_expr(inner) {
-            self.expr(inner)?
-        } else {
-            self.value(inner)?
-        };
+        if is_place_tuple(a) {
+            let places = exprs(a)
+                .into_iter()
+                .map(|part| self.lent_place(part))
+                .collect::<R<Vec<_>>>()?;
+            let ty = self.expr_ty(a)?;
+            let kind = t::ExprKind::PlaceTuple {
+                mode: mode(m),
+                places,
+            };
+            return Ok(self.node_expr(a, ty, kind));
+        }
+        let place = self.lent_place(a)?;
         let ty = place.ty;
         Ok(self.node_expr(
             a,
@@ -3210,6 +3212,22 @@ impl<'a> Emit<'a> {
                 place: Box::new(place),
             },
         ))
+    }
+
+    /// The place an argument lends, written with or without its borrow.
+    fn lent_place(&mut self, a: Node<'a>) -> R<t::Expr> {
+        let inner = if a.kind() == K::RefExpr {
+            a.children()
+                .find(|c| !c.is_token())
+                .ok_or_else(|| Unsupported::new(a.index(), "a borrow of nothing"))?
+        } else {
+            a
+        };
+        if self.place_expr(inner) {
+            self.expr(inner)
+        } else {
+            self.value(inner)
+        }
     }
 
     /// The modes of a callee's arguments: `self` first when it is passed

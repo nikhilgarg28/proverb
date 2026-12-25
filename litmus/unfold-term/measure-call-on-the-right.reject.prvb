@@ -1,0 +1,13 @@
+//~ question: Is a `bool` fn that calls itself on the right of `&&` equal to its body without `unfold!`?
+//~ spec: logic.unfold.application
+
+#[decreases(n)]
+logic fn small(n: Nat) -> bool {
+    if decide!(n < 1) { true } else { decide!(n <= 9 && small(n - 1) === true) }
+}
+
+logic fn closed(n: Nat, h: @(1 <= n)) -> @(small(n) === decide!(n <= 9 && small(n - 1) === true)) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}

@@ -3262,6 +3262,60 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
     }
 }
 
+/// Whether the body lends a tuple of places (`values.place.tuple`) whose
+/// type depends on a type parameter. The parts lie apart, and the shared ABI
+/// passes a dynamic parameter as the one address where its value starts.
+fn lends_dynamic_parts(cx: &Cx<'_>, body: &c::Stmt) -> bool {
+    let mut found = false;
+    c::erase::statements(body, |s, _| {
+        let args = match s {
+            c::Stmt::HoldCall { args, .. }
+            | c::Stmt::Assign {
+                r: c::RVal::Call { args, .. } | c::RVal::CallPtr { args, .. },
+                ..
+            } => args,
+            _ => return,
+        };
+        let mut parts = args
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                matches!(
+                    a,
+                    CArg::Shrs { .. } | CArg::Muts { .. } | CArg::Group { .. }
+                )
+            })
+            .map(|(i, _)| i)
+            .peekable();
+        if found || parts.peek().is_none() {
+            return;
+        }
+        let Some(target) = c::erase::target(s) else {
+            // a pointer's own type is not looked up here
+            found = true;
+            return;
+        };
+        let Some(called) = called(cx, target) else {
+            return;
+        };
+        let params = match (&called.g, &target.callee) {
+            (Some(g), _) => cx.signature(g).map(|sig| sig.params.clone()),
+            (None, Callee::Member { r#trait, m, .. }) => runtime_members(cx, r#trait)
+                .ok()
+                .and_then(|members| members.into_iter().find(|(n, _)| n == m))
+                .map(|(_, sig)| sig.params.clone()),
+            (None, Callee::Fn { .. }) => None,
+        };
+        let Some(params) = params else { return };
+        found = parts.any(|i| {
+            params
+                .get(i)
+                .is_some_and(|(_, (_, t))| mentions_param(&cx.close(t, &called.subst)))
+        });
+    });
+    found
+}
+
 /// The calls of `Drop` functions that ending a value of type `t` makes in a
 /// shared body: of its type's own, or else of those of its parts
 /// (`Erase.dropTargets`). A value whose type mentions no type parameter is
@@ -3371,7 +3425,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     // No program is built with a value of a type that asks for no alignment.
     // A shared body need not lay out what it points to.
     body.written_types(&mut |t| concrete |= cx.is_misaligned(t));
-    if concrete || sig.signature_types().any(|t| cx.is_misaligned(t)) {
+    if concrete
+        || sig.signature_types().any(|t| cx.is_misaligned(t))
+        || lends_dynamic_parts(cx, &body)
+    {
         return Some(Requirement::Concrete);
     }
     let mut ended = vec![];
