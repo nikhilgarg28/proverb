@@ -9,11 +9,11 @@ import Proverb.Machine.Heap
 namespace Proverb.Machine
 open Charter Classical
 
-variable {Vs : Values} {R : Nat → Type} [∀ n, Charter (R n)]
+variable {Vs : Values} {R : Nat → Type _} [∀ n, Charter (R n)]
 
 /-- Everything a Setting needs besides the Heap: the stakes in each
     logical part, and the other Corps (tags 1, 2, ...). -/
-structure HeapParams (Vs : Values) (R : Nat → Type) [∀ n, Charter (R n)] where
+structure HeapParams (Vs : Values) (R : Nat → Type _) [∀ n, Charter (R n)] where
   gst : Vs.G → Holding (heapFamily Vs R)
   gst_copy : ∀ g, Vs.copyable g → gst g = empty
   Cs : (n : Nat) → Corp Vs (heapFamily Vs R) (n + 1)
@@ -278,6 +278,15 @@ noncomputable def grantPlaceMut (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc) :
   set_ready _ _ := rfl
   set_value _ _ := rfl
   set_frame _ _ := rfl
+
+/-- An initialized source slot keeps a small typed snapshot. Its semantic
+    grant carries the represented value. No inverse on arbitrary machine
+    values, or common small encoding of all the slot types, is required. -/
+noncomputable def typedGrant (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc)
+    {A : Type} (repr : A → Vs.V) (ty : ∀ x, Vs.hasTy (repr x) t) :
+    TypedPlaceMut (heapSetting P) 0 t a A A :=
+  (grantPlaceMut P t a).restrict (fun x => some (repr x)) repr ty
+    (fun _ y => y) (fun _ _ => rfl)
 
 /-! ### `init` and `take` -/
 
