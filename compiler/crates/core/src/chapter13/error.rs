@@ -266,7 +266,8 @@ pub enum Cause {
     BindingType,
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),
-    JoinProof,
+    /// The proof given for this parameter of a join or a return.
+    JoinProof(String),
     ReturnGuarantee,
     PermissionType,
     RecordIndices,

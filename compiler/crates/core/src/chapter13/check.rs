@@ -2214,7 +2214,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             format!("the proof for {y} does not check"),
                         );
                         if k.proof_type(self.st, &s.logic, &want) {
-                            return Err(error.because(Cause::JoinProof));
+                            return Err(error.because(Cause::JoinProof(y.clone())));
                         }
                         return Err(error);
                     }

@@ -449,7 +449,7 @@ pub(super) fn runtime(
             Operand::Move { p: local(x) }
         }
     };
-    let result = "$returned";
+    let result = RETURNED_PROOF;
     let given = |i: usize| format!("$given {i}");
     let mut subst = vec![(
         sig.result.clone(),

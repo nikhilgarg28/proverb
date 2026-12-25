@@ -3497,6 +3497,9 @@ pub struct FnOrigins {
     pub(crate) contract: Option<Box<ContractOrigins>>,
 }
 
+/// The Core name of the proof in a function's result list.
+pub(crate) const RETURNED_PROOF: &str = "$returned";
+
 /// Source guarantees for the generated trait forwarding body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ContractOrigins {
@@ -6538,7 +6541,7 @@ impl Types<'_> {
         // Erased results follow written gives. Both can refer to the
         // runtime component by its source name, at its projected type.
         let split = self.split_result(f);
-        let returned = split.map(|layout| ("$returned".to_string(), layout.output));
+        let returned = split.map(|layout| (RETURNED_PROOF.to_string(), layout.output));
         if !value_gives.is_empty() && (split.is_some() || f.ret_mode != t::Mode::Val) {
             return unsupported(node, "a value in `gives` beside a checked result");
         }
