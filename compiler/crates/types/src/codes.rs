@@ -117,9 +117,6 @@ pub const INVALID_AMBIENT: Code = Code(282);
 /// gives or changes another module's permission, or takes a block without
 /// naming its allocator
 pub const FOREIGN_PERMISSION: Code = Code(290);
-/// a static block outside a `static mut`, or of a size or an alignment no
-/// block has (`static.mut.block`)
-pub const STATIC_BLOCK: Code = Code(291);
 pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
 pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 /// A `repr` that does not fit its declaration (`layout.repr.align`), also
@@ -210,7 +207,6 @@ pub const ALL: &[Code] = &[
     INVALID_AMBIENT,
     TRY_CARRIER,
     FOREIGN_PERMISSION,
-    STATIC_BLOCK,
     COMPUTED_CONST_ARGUMENT,
     CONST_ARGUMENT_IN_HEAD,
     REPR,

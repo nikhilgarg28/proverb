@@ -1042,8 +1042,6 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::FreshEmpty => "fresh_empty",
             MemOp::ReserveSystem => "reserve_system",
             MemOp::ReturnSystem => "return_system",
-            MemOp::ReserveStatic => "reserve_static",
-            MemOp::ReturnStatic => "return_static",
             MemOp::EnterInline => "enter_inline",
             MemOp::LeaveInline => "leave_inline",
             MemOp::Via => "via",
@@ -1252,13 +1250,12 @@ fn impl_decl(st: &Store, i: &Impl) -> String {
 }
 
 fn static_decl(st: &Store, s: &StaticDecl) -> String {
-    let init = s.init.as_ref().map(|c| format!(" = {}", constant(c)));
     format!(
-        "static {}{}: {}{};\n",
+        "static {}{}: {} = {};\n",
         if s.mutable { "mut " } else { "" },
         s.name,
         ty(st, &s.ty),
-        init.unwrap_or_default()
+        constant(&s.init)
     )
 }
 

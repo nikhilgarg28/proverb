@@ -25,8 +25,6 @@ struct Packed<T, const N: usize> { b: [u8; N], v: T }
 #[plain]
 struct Tag<; k> {  }
 
-struct StaticBlock<; n, al> { key: Nat, bytes: Ptr<u8>, out: Ptr<bool> }
-
 #[linear]
 struct Held<; k> {  }
 
@@ -173,11 +171,11 @@ fn drop<T>(x: T) -> (result: val ());
 
 fn agree<; x: PSigma.{1, 0} Nat u64.fits, y: PSigma.{1, 0} Nat u64.fits>(; same: Eq.{1} (PSigma.{1, 0} Nat u64.fits) x y) -> (result: val ());
 
-#[intrinsic(reserve_static)]
-fn acquire<; n: Nat, al: Nat>(self: &StaticBlock<; n, al>) -> (result: val Maybe<(Ptr<u8>, Held<; self.key>)>);
+#[intrinsic(enter_inline)]
+fn enter<T>(place: &mut T) -> (result: val (Ptr<u8>, Held<; 0>));
 
-#[intrinsic(return_static)]
-fn release<; n: Nat, al: Nat>(self: &StaticBlock<; n, al>, p: Ptr<u8>, h: Held<; self.key>) -> (result: val ());
+#[intrinsic(leave_inline)]
+fn leave<T>(place: &mut T, h: Held<; 0>) -> (result: val ());
 
 #[intrinsic(load)]
 fn load<T: ?Discard>(p: Ptr<T>) -> (result: val T);

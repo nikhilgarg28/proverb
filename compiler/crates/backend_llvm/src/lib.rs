@@ -191,13 +191,6 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             continue;
         }
         let l = &layouts[s.ty.0];
-        if let Some(align) = s.block {
-            ir.push_str(&format!(
-                "@pv_s{id} = internal global [{} x i8] zeroinitializer, align {align}\n",
-                l.size
-            ));
-            continue;
-        }
         let mut bytes = vec![0u8; l.size as usize];
         // Where each operand goes and its type: the elements of an array,
         // the fields of a struct, or one constant.

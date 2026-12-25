@@ -7181,19 +7181,9 @@ impl Types<'_> {
         self.static_decl(self.d.path_of(x))
     }
 
-    /// What logic reads the static `x` as, declared at `node` with the type
-    /// `ty`. It never changes, so that is its literal, or the value of a
-    /// static block, which has no initializer (`Kernel::static_value`).
-    pub(super) fn static_value(
-        &self,
-        x: &str,
-        node: t::NodeId,
-        ty: t::TyId,
-        init: Option<&t::Expr>,
-    ) -> Option<c::TmTree> {
-        let Some(init) = init else {
-            return k::block_value(self.snapshot_shape(node, ty, &mut vec![]).ok()?, x);
-        };
+    /// What logic reads a static as whose initializer is `init`, of the type
+    /// `ty`. It never changes, so that is its literal.
+    pub(super) fn static_value(&self, ty: t::TyId, init: &t::Expr) -> Option<c::TmTree> {
         match (&init.kind, self.d.ty(ty)) {
             (t::ExprKind::Lit(t::Lit::Int(digits)), t::Ty::Int(i)) => {
                 let (width, signed) = self.int(*i);

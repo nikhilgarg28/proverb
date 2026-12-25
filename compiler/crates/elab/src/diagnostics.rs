@@ -467,12 +467,6 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
                 format!("conflicting borrows: {}", e.detail),
                 "Use the alias, or end its block before accessing an overlapping place.",
             ),
-            // Type checking admits every other static.
-            Rule::CheckStatic => Failure::new(
-                proverb_types::codes::STATIC_BLOCK.0,
-                "a static block has a size and an alignment that are known numbers",
-                "Give it at least one byte, and an alignment that is a power of two and at most 4096.",
-            ),
             _ => compiler_bug(e),
         },
     }

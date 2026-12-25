@@ -59,24 +59,21 @@ fn an_arena_takes_its_pages_from_any_allocator_and_uses_them_again() {
 }
 
 #[test]
-fn an_arena_on_a_static_page_grows_into_the_heap_and_gives_the_page_back() {
-    assert_source_returns_42(include_str!("source-runs/arena-on-static.prvb"));
-}
-
-#[test]
 fn an_index_written_as_a_term_is_the_index_it_names() {
     let text = include_str!("source-runs/written-index-terms.prvb");
     assert_source_returns_42(text);
-    // in the binding's type, the first call and the second: another static
-    let term = "PAGE.id()\n";
-    assert_eq!(text.matches(term).count(), 3);
+    // in the binding's type, the first call and the second: another origin
+    let term = "home()\n";
+    let first = text.find("let named").unwrap();
+    assert_eq!(text[first..].matches(term).count(), 3);
     for (nth, says) in [
-        (0, "no local of type `Fresh`"),
-        (1, "no local of type `Fresh`"),
+        (0, "no local of type `Claim`"),
+        (1, "no local of type `Claim`"),
         (2, "the argument for f has another type"),
     ] {
-        let (at, _) = text.match_indices(term).nth(nth).unwrap();
-        let other = format!("{}OTHER.id()\n{}", &text[..at], &text[at + term.len()..]);
+        let (at, _) = text[first..].match_indices(term).nth(nth).unwrap();
+        let (before, after) = text.split_at(first + at);
+        let other = format!("{before}away(){}", &after["home()".len()..]);
         let error = proverb_testkit::checked::with_program(
             &other,
             proverb_target::Target::host(),

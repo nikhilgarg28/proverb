@@ -7969,13 +7969,9 @@ fn emit_static(
     let item = resolved.world.item(id);
     let reader = crate::items::Reader::new(resolved);
     let decl = reader.node(item.file, item.node);
-    // the initializer of a static block says no value (`static.mut.block`)
-    let block = matches!(crate::ty::Store::kind(&sigs.interner, sigs.values[&id]), Kind::Adt(ty, _)
-        if resolved.world.is_lang(ty, "mem.static_block"));
-    let value = crate::check::literal_initializer(&reader, id);
-    if value.is_none() && !block {
+    let Some(value) = crate::check::literal_initializer(&reader, id) else {
         return unsupported(decl, "this static initializer");
-    }
+    };
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
     let path = e.path(item_path(resolved, sigs, id));
@@ -7991,7 +7987,7 @@ fn emit_static(
         .skip_while(|n| n.kind() != K::Eq)
         .find(|n| !n.is_token())
         .unwrap_or(decl);
-    let init = value.map(|value| e.node_expr(at, ty, t::ExprKind::Lit(literal(value))));
+    let init = e.node_expr(at, ty, t::ExprKind::Lit(literal(value)));
     Ok(e.finish(
         path,
         item.file,

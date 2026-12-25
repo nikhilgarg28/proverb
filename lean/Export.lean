@@ -39,7 +39,6 @@ import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
-import Proverb.CoreSpec.StaticBlockLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
@@ -119,7 +118,6 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.PrimRunLitmus.programs base
         ++ CoreSpec.Kernel.GenericRunLitmus.programs base
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
-        ++ CoreSpec.Kernel.StaticBlockLitmus.programs base
         ++ CoreSpec.Kernel.ConstParamLitmus.programs base
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base

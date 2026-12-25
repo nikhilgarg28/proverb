@@ -1301,12 +1301,6 @@ pub enum MemOp {
     FreshEmpty,
     ReserveSystem,
     ReturnSystem,
-    /// The bytes of a static block, unless they are given out already, and
-    /// back (`static.mut.block`). Both take the static by `&`: its value
-    /// holds the addresses of the bytes and of the flag that says they are
-    /// out.
-    ReserveStatic,
-    ReturnStatic,
     /// The bytes of a mem block, and back (`mem.block`). Both take
     /// the block by `&mut`: entering gives the address of that place, whose
     /// bytes are uninitialized from then on, and leaving has no run-time
@@ -1740,17 +1734,12 @@ pub enum BoundDecl {
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
 /// initializer is a constant. A string literal is a static of type `str`
 /// with no name in the source (`Kernel.StaticDecl`).
-///
-/// With no initializer it is a static block (`static.mut.block`):
-/// uninitialized bytes, which the source declares `static mut`. Its value
-/// never changes. It says which static it is and where its bytes are
-/// ([`kernel::Kernel::block_extent`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaticDecl {
     pub name: String,
     pub ty: Ty,
-    pub init: Option<Const>,
+    pub init: Const,
     #[serde(default)]
     pub mutable: bool,
 }

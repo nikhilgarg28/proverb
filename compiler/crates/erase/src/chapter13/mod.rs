@@ -202,11 +202,8 @@ pub(crate) struct Cx<'p> {
 /// A static that has a runtime value, and the type of its storage.
 pub(crate) struct RuntimeStatic<'p> {
     pub(crate) decl: &'p c::StaticDecl,
-    /// For a `str`, the bytes of its text: `[u8; n]`. For a static block,
-    /// its bytes and the flag that says they are given out.
+    /// For a `str`, the bytes of its text: `[u8; n]`.
     pub(crate) storage: ty::RTy,
-    /// The alignment of a static block (`static.mut.block`).
-    pub(crate) block: Option<u64>,
 }
 
 impl<'p> Cx<'p> {
@@ -305,33 +302,19 @@ impl<'p> Cx<'p> {
             may_misalign: Default::default(),
         };
         for decl in &p.statics {
-            let bytes = |n: u64| {
-                let byte = ty::RTy::Int {
-                    bits: 8,
-                    signed: false,
-                };
-                ty::RTy::Array(Box::new(byte), n)
-            };
-            let mut block = None;
             let storage = match &decl.init {
-                Some(c::Const::Str { value }) => bytes(value.len() as u64),
-                Some(_) => cx.rty(&decl.ty)?,
-                // a static block: its bytes and the flag that says they are
-                // given out
-                None => {
-                    let (size, align) = c::kernel::block_indices(cx.st, &decl.ty)
-                        .ok_or_else(|| unsupported("a static block of no size"))?;
-                    block = Some(align);
-                    ty::RTy::Tuple(vec![bytes(size), ty::RTy::Bool])
-                }
+                c::Const::Str { value } => ty::RTy::Array(
+                    Box::new(ty::RTy::Int {
+                        bits: 8,
+                        signed: false,
+                    }),
+                    value.len() as u64,
+                ),
+                _ => cx.rty(&decl.ty)?,
             };
             if storage.is_runtime() {
                 cx.static_ids.insert(decl.name.as_str(), cx.statics.len());
-                cx.statics.push(RuntimeStatic {
-                    decl,
-                    storage,
-                    block,
-                });
+                cx.statics.push(RuntimeStatic { decl, storage });
             }
         }
         Ok(cx)

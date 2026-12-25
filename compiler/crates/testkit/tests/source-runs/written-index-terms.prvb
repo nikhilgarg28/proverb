@@ -1,70 +1,88 @@
 //~ exit 42
-// An index written as a term, `{PAGE.id()}`, names the same
+// An index written as a term, `{home()}`, names the same
 // index each time (`types.param.index`): in a type's own arguments, in a
 // call's, in a type written in a body, and where a call looks for the
 // permission it needs.
-use foundation::corp::{AllocId, Fresh};
+use foundation::corp::AllocId;
 use foundation::logical::Nat;
-use foundation::mem::Loc;
-use std::mem::{Ptr, StaticBlock};
-use std::perm::Globals;
+use foundation::perm::Fungible;
 
-static mut PAGE: StaticBlock<64, 16> = StaticBlock::uninit();
+logic fn home() -> AllocId {
+    AllocId::named(7)
+}
 
-static mut OTHER: StaticBlock<64, 16> = StaticBlock::uninit();
+logic fn away() -> AllocId {
+    AllocId::named(8)
+}
 
-struct Sized<a: Loc, n: Nat> {
+// A claim to `n` bytes that go back to `from`.
+#[derive(Phantom, !Discard)]
+struct Claim<n: Nat, al: Nat, from: AllocId> {}
+
+impl<n: Nat, al: Nat, from: AllocId> Fungible for Claim<n, al, from> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+struct Sized<n: Nat> {
     x: u32,
 }
 
-impl<a: Loc, n: Nat> Sized<a, n> {
-    fn found<al: Nat, from: AllocId>(p: Ptr<u8>) -> (r: u32, f: Fresh<a, n, al, from>)
-        needs(f: Fresh<a, n, al, from>, @(p.loc() === a))
+impl<n: Nat> Sized<n> {
+    fn found<al: Nat, from: AllocId>() -> (r: u32, f: Claim<n, al, from>)
+        needs(f: Claim<n, al, from>)
     {
         (20, f)
     }
 }
 
-fn given<a: Loc, n: Nat, from: AllocId>(f: Fresh<a, n, 16, from>) -> (
-    r: u32,
-    f: Fresh<a, n, 16, from>,
-) {
+fn given<n: Nat, from: AllocId>(f: Claim<n, 16, from>) -> (r: u32, f: Claim<n, 16, from>) {
     (22, f)
 }
 
-fn main() -> u32 needs(Globals) {
-    match PAGE.acquire() {
-        None => 0,
-        Some((a, p, block, _at)) => {
-            let there: @(p.loc() === a) = _;
-            let named: Fresh<
-                a,
-                64,
-                16,
-                {
-                    PAGE.id()
-                },
-            > = block;
-            let moved = named;
-            let (x, block) =
-                Sized<a, 64>::found<
-                    16,
-                    {
-                        PAGE.id()
-                    },
-                >(p);
-            let (y, block) =
-                given<
-                    {
-                        a
-                    },
-                    64,
-                    {
-                        PAGE.id()
-                    },
-                >(block);
-            PAGE.release(p, block);
-            x.wrapping_add(y)
+fn give_back(
+    f: Claim<
+        64,
+        16,
+        {
+            home()
         },
-    }
+    >,
+) {
+    let Claim {} = f;
+}
+
+fn main() -> u32 {
+    let claim: Claim<
+        64,
+        16,
+        {
+            home()
+        },
+    > = Claim {};
+    let named: Claim<
+        64,
+        16,
+        {
+            home()
+        },
+    > = claim;
+    let moved = named;
+    let (x, claim) =
+        Sized<64>::found<
+            16,
+            {
+                home()
+            },
+        >();
+    let (y, claim) =
+        given<
+            64,
+            {
+                home()
+            },
+        >(claim);
+    give_back(claim);
+    x.wrapping_add(y)
 }

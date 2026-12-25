@@ -1,7 +1,8 @@
 //~ exit 42
-// An arena whose first page is lent by a `using` block, as a stack block
-// lends one: the block takes the page's `Fresh` in, and has it again when
-// it ends (`ops.using.deed`, RFC 0109).
+// An arena whose first page is lent by a `using` block of a program's own
+// `ScopeMut`: the block takes the page's `Fresh` in, and has it again when
+// it ends (`ops.using.deed`, RFC 0109). The page itself is lent by a
+// `MemBlock` around it.
 use foundation::corp::{AllocId, Fresh};
 use foundation::logical;
 use foundation::logical::Nat;
@@ -11,12 +12,10 @@ use std::alloc::{Allocator, Arena, Global, Issuer, Raw};
 use std::heap::{Bytes, Receipt};
 use std::lifetime::ScopeMut;
 use std::logical::ModelOf;
-use std::mem::StaticBlock;
+use std::mem::{INLINE, MemBlock};
 use std::ops::{abort, assert};
-use std::perm::{Abort, Globals, Heap};
+use std::perm::{Abort, Heap};
 use std::vec::Vec;
-
-static mut PAGE: StaticBlock<1048576, 4096> = StaticBlock::uninit();
 
 #[derive(!Discard)]
 struct Page<b: Loc, f: AllocId> {
@@ -79,7 +78,7 @@ fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: 
 fn on_page<b: Loc, f: AllocId>(page: &mut Page<b, f>) -> bool
     needs(&Heap, &Abort, @(is_pow2(4096)))
 {
-    using <k0> page as p {
+    using <_k> page as p {
         let raw =
             Raw<b, 1048576>::adopt<
                 4096,
@@ -115,36 +114,30 @@ fn on_page<b: Loc, f: AllocId>(page: &mut Page<b, f>) -> bool
     }
 }
 
-impl<b: Loc, f: AllocId> Page<b, f> {
-    fn new(p: Ptr<u8>, block: Fresh<b, 1048576, 4096, f>) -> Self needs(at: @(p.loc() === b)) {
-        Page { p, at, block: Some(block) }
+fn lent<b: Loc, f: AllocId>(p: Ptr<u8>) -> Page<b, f>
+    needs(block: Fresh<b, 1048576, 4096, f>, at: @(p.loc() === b))
+{
+    Page { p, at, block: Some(block) }
+}
+
+fn taken<b: Loc, f: AllocId>(page: Page<b, f>) -> Fresh<b, 1048576, 4096, f> {
+    let Page { p: _p, at: _at, block } = page;
+    match block {
+        Some(back) => back,
+        None => loop {},
     }
 }
 
-fn main() -> u32 needs(Heap, Abort, Globals) {
-    match PAGE.acquire() {
-        None => 0,
-        Some((a, p, block, at)) => {
-            let mut page =
-                Page<
-                    a,
-                    {
-                        PAGE.id()
-                    },
-                >::new(p, block);
-            let ok = on_page(&mut page) && on_page(&mut page);
-            let Page { p: q, at: _at, block } = page;
-            match block {
-                Some(f) => {
-                    PAGE.release(q, f);
-                }
-                None => {},
-            }
-            if ok {
-                42
-            } else {
-                1
-            }
-        },
+fn main() -> u32 needs(Heap, Abort) {
+    let mut storage = MemBlock<1048576, 4096>::new();
+    using <a> &mut storage as p {
+        let mut page = lent<a, INLINE>(p);
+        let ok = on_page(&mut page) && on_page(&mut page);
+        let _back = taken(page);
+        if ok {
+            42
+        } else {
+            1
+        }
     }
 }

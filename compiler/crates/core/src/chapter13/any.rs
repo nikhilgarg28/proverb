@@ -669,10 +669,9 @@ impl FnSig {
 }
 
 /// The program with the kernel's constant for each trait value type it
-/// writes (`core.any.kernel`), one per skeleton, and for each static block
-/// (`Program.prepareTypes`). A skeleton does not change under substitution,
-/// so the types a program writes give every constant its checking needs. A
-/// program that writes neither is itself.
+/// writes (`core.any.kernel`), one per skeleton (`Program.withAnyTypes`). A skeleton does not change under
+/// substitution, so the types a program writes give every constant its
+/// checking needs. A program that writes no trait value type is itself.
 pub(super) fn prepare_types<'p>(
     functions: &super::functions::Functions,
     st: &mut Store,
@@ -723,11 +722,7 @@ pub(super) fn prepare_types<'p>(
         }
     }
     nodes.retain(|t| matches!(t, Ty::Any { .. }));
-    let blocks: Vec<Definition> = (p.statics.iter())
-        .filter(|d| d.init.is_none())
-        .flat_map(|d| super::kernel::block_definitions(p, d))
-        .collect();
-    if nodes.is_empty() && blocks.is_empty() {
+    if nodes.is_empty() {
         return Ok(Cow::Borrowed(p));
     }
     let k = Kernel::new(st, p);
@@ -744,7 +739,6 @@ pub(super) fn prepare_types<'p>(
     }
     let mut p = p.clone();
     p.definitions.extend(defs);
-    p.definitions.extend(blocks);
     Ok(Cow::Owned(p))
 }
 
