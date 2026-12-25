@@ -426,6 +426,7 @@ def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
+   ("classical", "ClassicalExpr", .exprs 1 1),
    -- counted where the names are resolved (`logic.strategy.names`)
    ("names", "NamesExpr", .exprs 0 1000000000),
    ("cfg", "CfgExpr", .predicate),
@@ -577,7 +578,7 @@ partial def moduleRest : P Unit := do
   if ← at_ "LBrace" then discard itemList else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
-`#[decreases(e)]`. -/
+`#[decreases(e)]` and for `#[decidable(p)]`. -/
 partial def attr : P Unit := do
   let m ← openN
   bump
@@ -588,6 +589,14 @@ partial def attr : P Unit := do
     bumpN 2
     expr
     expect "RParen"
+  -- `#[decidable(p)]`: `p` names a function (logic.decide.fn.proof).
+  if ← atWord 0 "decidable" then
+    let d ← openN
+    bump
+    if ← eat "LParen" then
+      expr
+      expect "RParen"
+    discard <| close d "Decidable"
   let mut depth := 1
   while depth > 0 do
     match ← nth 0 with

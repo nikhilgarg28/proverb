@@ -1,0 +1,8 @@
+// The proof is about the value before the write, not the one after it.
+fn named(x: &mut u32) needs(was: @(x === 3)) {
+    x = 0;
+    let kept = was;
+    let _p: @(x === 3) = kept;
+}
+
+fn main() -> i32 { 0i32 }
