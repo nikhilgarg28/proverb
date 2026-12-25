@@ -3574,7 +3574,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// one, with the view; those of `ty` itself if it is that type and
     /// they are known; fresh ones otherwise. An argument has to be checked
     /// against its type in the logic, not only inferred: `r - 1` is an
-    /// `Int`, and a `Nat` with a proof where a `Nat` is expected.
+    /// `Int`, and a `Nat` with a proof where a `Nat` is expected. One that
+    /// declares its own model is inferred: the logic may hold the type or
+    /// that model there.
     fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, Option<View>) {
         if let Some(ty) = ty
             && let Some((of, l, view)) = self.model_view(ty)
@@ -3586,7 +3588,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && let Kind::Adt(of, l) = self.kind(self.shallow(ty))
             && of == id
         {
-            return (self.tys.list(l).to_vec(), None);
+            let known = self.tys.list(l).to_vec();
+            let args = known
+                .into_iter()
+                .map(|t| {
+                    if self.declares_model(t) {
+                        self.fresh(VarKind::Any)
+                    } else {
+                        t
+                    }
+                })
+                .collect();
+            return (args, None);
         }
         let n = self.cx.sigs.adts[&id].generics.len();
         (self.fresh_args(n), None)
@@ -3605,6 +3618,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn model_projection(&mut self, t: Ty) -> Option<Ty> {
         let p = crate::projection::model_projection(self.cx.sigs, &mut self.tys, t)?;
         Some(self.resolved_type(p))
+    }
+
+    /// Whether `t` is a run-time struct or enum with a `Model` impl of its
+    /// own, not the structural one.
+    fn declares_model(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        let runtime = matches!(self.tys.kind(t), Kind::Adt(id, _)
+            if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical));
+        runtime
+            && self
+                .model_projection(t)
+                .is_some_and(|m| self.model_view(m).is_none())
     }
 
     /// A runtime value whose model is not computed here yet: a struct,
