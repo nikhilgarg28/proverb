@@ -16926,7 +16926,11 @@ impl<'a> Body<'a> {
                 out[slot] = Some(if shape.len() == ps.len() + 1 {
                     c::Arg::Shrs { ps }
                 } else {
-                    c::Arg::Group { ps, shape }
+                    c::Arg::Group {
+                        ps,
+                        shape,
+                        proofs: vec![],
+                    }
                 });
                 continue;
             }
