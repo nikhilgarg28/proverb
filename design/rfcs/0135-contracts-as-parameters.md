@@ -1,6 +1,6 @@
 # RFC 0135: `needs` and `gives` behave as parameters and results
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/contracts-differ-from-parameters.md
 - **Supersedes:** none
 
@@ -136,13 +136,17 @@ it, and a `match` on the `Option` tells the caller which case it has.
 | `elab.join` | `litmus-packages/contracts-as-parameters/match-passes-on.accept.json`, `litmus-packages/contracts-as-parameters/branches-differ.reject.json` |
 | `elab.accessor-extent` | `litmus-packages/contracts-as-parameters/value-beside-a-place.accept.json`, `litmus-packages/contracts-as-parameters/parent-written-while-held.reject.json` |
 
-Two decided examples change, in the builds that change the compiler:
+Six decided examples change, in the builds that change the compiler:
 
 - `litmus/fn-result/key-beside-place.reject.prvb`, a logical value beside a place, becomes an accepted
   example.
 - `litmus/fn-contract/let-names-no-operation.reject.prvb` expects P0201 on six lines. The one with a block,
   `let g # _h = { same(e) };`, moves to an accepted example. The one with an `if` stays rejected, because its
   branches give proofs of different propositions, and its message says so. The other four stay.
+- `litmus/values-match/guard-on-typed-contract.reject.prvb` and its variants 2 and 3 have a condition on an
+  entry. They expect P0017 in place of P0300.
+- `litmus-packages/surface-grammar/derive-on-model.accept.json` has one too. It writes
+  `@(result ==> model!(p) == model!(q))` instead.
 
 ## Interactions
 

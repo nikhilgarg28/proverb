@@ -18,7 +18,9 @@ as an exception
 [RFC 0135](../design/rfcs/0135-contracts-as-parameters.md) has the rules for D1
 to D5. For D4 the owner chose later that day that a pointer type has its own `needs`
 and `gives`, option b without the closure types
-([decision](../design/decisions/pointer-types-have-contracts.md)). The issue stays open until the owner accepts that text.
+([decision](../design/decisions/pointer-types-have-contracts.md)). The owner accepted that
+text on the same day ([decision](../design/decisions/rfc-0135-accepted.md)). The issue stays open until it is
+built.
 
 Every program here was run through `proverb check` of the compiler at
 `3265657fe`, unless it says otherwise. `L` is a `Fungible` type that is
