@@ -20,7 +20,20 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
         Ty::Bool => ("bool".into(), vec![]),
         Ty::Unit => ("unit".into(), vec![]),
         Ty::Ptr(u) => ("ptr".into(), vec![u]),
-        Ty::Array(u, n) => (format!("array:{n}"), vec![u]),
+        Ty::Array(u, n) => {
+            let length = match n {
+                Term::Length(n) => Pattern::Constructor(format!("length:{n}"), vec![]),
+                Term::Var(name) => {
+                    let i: usize = name.strip_prefix('p')?.parse().ok()?;
+                    Pattern::Variable(2 * (parameters.len() + i) + side)
+                }
+                _ => return None,
+            };
+            return Some(Pattern::Constructor(
+                "array".into(),
+                vec![pattern(u, parameters, side)?, length],
+            ));
+        }
         Ty::Slice(u) => ("slice".into(), vec![u]),
         Ty::FnPtr(ps, r) => (
             format!("fn:{:?}", ps.iter().map(|(m, _)| m).collect::<Vec<_>>()),
@@ -129,7 +142,23 @@ impl Match {
             (Ty::Ptr(t), Ty::Ptr(u)) | (Ty::Slice(t), Ty::Slice(u)) => {
                 self.ty(t, u, types, logical)
             }
-            (Ty::Array(t, n), Ty::Array(u, m)) => n == m && self.ty(t, u, types, logical),
+            (Ty::Array(t, n), Ty::Array(u, m)) => {
+                if let Term::Var(k) = n
+                    && logical.contains(k)
+                {
+                    let bound = self
+                        .substitution
+                        .indices
+                        .entry(k.clone())
+                        .or_insert_with(|| m.clone());
+                    if bound != m {
+                        return false;
+                    }
+                } else if n != m {
+                    return false;
+                }
+                self.ty(t, u, types, logical)
+            }
             (Ty::FnPtr(ps, r), Ty::FnPtr(qs, s)) => {
                 ps.len() == qs.len()
                     && self.ty(r, s, types, logical)

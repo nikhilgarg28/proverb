@@ -717,7 +717,9 @@ mod tests {
             assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
             let own = own_trees(&resolved, &checked).expect(text);
             let st = &mut c::new_store();
-            let env = Env::empty(64).source(&own).with(st, &own);
+            // Brackets resolve through the actual std Index and IndexMut bodies.
+            let std = std_trees(&resolved, &checked).expect(text);
+            let env = Env::of(st, 64, &std).source(&own).with(st, &own);
             let result = elaborate_program_with_origins(st, &env, &own);
             match result {
                 Ok((p, _)) => {
@@ -1949,7 +1951,13 @@ impl Get for S {
             let std = std_trees(&resolved, &checked).expect("typed trees");
             let all: Vec<_> = std.iter().chain(&own).cloned().collect();
             let st = &mut c::new_store();
-            let extended = Env::of(st, 64, &std).with(st, &own);
+            let library = Env::of(st, 64, &std);
+            let extended = library.clone().with(st, &own);
+            let (path, definition) = library.logic_fns.iter().next().expect("std logic");
+            assert!(
+                std::ptr::eq(definition, &extended.logic_fns[path]),
+                "{name}: extending the environment copied a library definition"
+            );
             assert!(
                 extended == Env::of(st, 64, &all),
                 "{name}: the extended view differs"
