@@ -753,13 +753,19 @@ pub fn command(args: &[String], main_ns: Option<u64>, session: &mut Session) -> 
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
-    let (options, flags) = match arguments(args) {
+    let (mut options, flags) = match arguments(args) {
         Ok(parsed) => parsed,
         Err(e) => {
             eprintln!("error: {e}\n{HELP}");
             return ExitCode::from(2);
         }
     };
+    if session.ahead {
+        if options.afresh() || flags.session {
+            return ExitCode::SUCCESS;
+        }
+        options.ahead = true;
+    }
     if flags.session {
         return requests::serve(&options, &flags, main_ns, session);
     }
@@ -1526,6 +1532,9 @@ fn run_target(
 ) -> Result<bool> {
     let target = &pending.target;
     let (loaded, options) = (&target.loaded.metadata, &target.options);
+    if options.ahead && (!options.jit || flags.no_run) {
+        return Ok(true);
+    }
     let directory = &*pending.directory;
     let target = match &options.manifest {
         Some(manifest) => crate::manifest::target_root(manifest)?,
@@ -1550,6 +1559,13 @@ fn run_target(
         #[cfg(jit)]
         (options.jit && !flags.no_run).then_some(jitter),
     )?;
+    #[cfg(jit)]
+    if options.ahead {
+        if let Runner::Jitter(image) = runner {
+            image.finish(keep.then_some(jitter), timings);
+        }
+        return Ok(true);
+    }
     if flags.no_run {
         if flags.json {
             flags.event(

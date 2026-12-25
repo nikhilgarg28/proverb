@@ -3,6 +3,7 @@
 //! folder, environment and standard streams to the daemon of its workspace,
 //! which it starts if there is none, and ends as the daemon says.
 mod server;
+mod watch;
 mod wire;
 
 pub use server::{abandoned, detach, serve};

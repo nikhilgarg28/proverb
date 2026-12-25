@@ -1,4 +1,5 @@
 //! The daemon: one command after another, each as if in its own process.
+use super::watch::Watch;
 use super::wire::{self, Environment, Identity, Reply, Request};
 use crate::exit::{ExitCode, Outcome};
 use crate::session::Session;
@@ -45,6 +46,10 @@ pub(super) fn idle_limit() -> Duration {
     Duration::from_secs(seconds)
 }
 
+/// How long no other source may be saved before the daemon checks ahead. A
+/// command that follows a save at once does not find the daemon busy.
+const QUIET: Duration = Duration::from_millis(20);
+
 /// How much memory a daemon may hold after a command, in bytes: the MB that
 /// `PROVERB_DAEMON_MEMORY` says, or half of what there is.
 fn memory_limit() -> usize {
@@ -77,10 +82,15 @@ pub fn detach(socket: &str) -> ExitCode {
 pub fn serve(socket: &str) -> ExitCode {
     let run = || {
         let (daemon, listener) = Daemon::new(socket.into())?;
-        let (door, queue) = (Arc::new(daemon), mpsc::channel());
+        let (door, (jobs, queue)) = (Arc::new(daemon), mpsc::channel());
         let daemon = door.clone();
-        thread::Builder::new().spawn(move || door.open(&listener, &queue.0))?;
-        daemon.run(&queue.1)
+        let watches = std::env::var_os("PROVERB_DAEMON_WATCH").is_none_or(|v| v != "0");
+        let watch = (watches && !daemon.idle.is_zero()).then(|| {
+            let jobs = jobs.clone();
+            Watch::new(move || jobs.send(Job::Saved).is_ok()).ok()
+        });
+        thread::Builder::new().spawn(move || door.open(&listener, &jobs))?;
+        daemon.run(&queue, watch.flatten())
     };
     run().map_or_else(
         |e: io::Error| {
@@ -98,8 +108,11 @@ struct Daemon {
     memory: usize,
     /// Its own streams, between commands.
     own: [OwnedFd; 3],
+    nowhere: [OwnedFd; 3],
     since: Instant,
     served: AtomicUsize,
+    /// How often it checked ahead.
+    ahead: AtomicUsize,
     current: Mutex<Option<Current>>,
 }
 
@@ -107,10 +120,13 @@ struct Daemon {
 struct Current {
     name: String,
     since: Instant,
-    command: UnixStream,
+    /// Nobody waits for it if there is none.
+    command: Option<UnixStream>,
 }
 
 enum Job {
+    /// Somebody saved a source.
+    Saved,
     Work(UnixStream, Request, [OwnedFd; 3]),
     Stop(UnixStream),
 }
@@ -126,9 +142,11 @@ impl Daemon {
             identity: Identity::of(&environment)?,
             idle: idle_limit(),
             memory: memory_limit(),
+            nowhere: [above(&null)?, above(&null)?, above(&null)?],
             own: [null.into(), above(io::stdout())?, above(io::stderr())?],
             since: Instant::now(),
             served: AtomicUsize::new(0),
+            ahead: AtomicUsize::new(0),
             current: Mutex::new(None),
         };
         Ok((daemon, listener))
@@ -178,10 +196,14 @@ impl Daemon {
             return;
         };
         ABANDONED.store(true, Ordering::Relaxed);
-        eprintln!("error: `proverb daemon stop` ended this command");
+        if current.command.is_some() {
+            eprintln!("error: `proverb daemon stop` ended this command");
+        }
         let _ = self.leave();
         kill_children();
-        let _ = Reply::Ended(ExitCode::FAILURE.into()).send(&current.command);
+        if let Some(command) = &current.command {
+            let _ = Reply::Ended(ExitCode::FAILURE.into()).send(command);
+        }
         let _ = Reply::Ended(ExitCode::SUCCESS.into()).send(stopper);
         std::process::exit(0);
     }
@@ -190,9 +212,9 @@ impl Daemon {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn run(&self, queue: &Receiver<Job>) -> io::Result<()> {
+    fn run(&self, queue: &Receiver<Job>, watch: Option<Watch>) -> io::Result<()> {
         let session = Session::forever();
-        let last = self.work_off(queue, session);
+        let last = self.work_off(queue, watch, session);
         let left = self.leave();
         session.save();
         crate::kv::shutdown();
@@ -208,13 +230,36 @@ impl Daemon {
     fn work_off(
         &self,
         queue: &Receiver<Job>,
+        mut watch: Option<Watch>,
         session: &mut Session,
     ) -> io::Result<Option<(UnixStream, Reply)>> {
         // The command that started it is on its way.
-        let mut patience = self.idle.max(Duration::from_secs(10));
-        while let Ok(job) = queue.recv_timeout(patience) {
-            patience = self.idle;
+        let mut leaves = Instant::now() + self.idle.max(Duration::from_secs(10));
+        let mut builds: Option<Request> = None;
+        let mut saved = false;
+        loop {
+            let left = leaves.saturating_duration_since(Instant::now());
+            let job = match queue.recv_timeout(if saved { QUIET } else { left }) {
+                Ok(job) => job,
+                Err(_) if !saved => return Ok(None),
+                Err(_) => {
+                    saved = false;
+                    if let Some(request) = &builds
+                        && !self.check_ahead(request, session)?
+                    {
+                        return Ok(None);
+                    }
+                    if let Some(watch) = &mut watch {
+                        watch.follow(session.folders());
+                    }
+                    continue;
+                }
+            };
             let last = match job {
+                Job::Saved => {
+                    saved = true;
+                    continue;
+                }
                 Job::Stop(command) => (command, Reply::Ended(ExitCode::SUCCESS.into())),
                 Job::Work(command, request, _) if request.identity != self.identity => {
                     (command, Reply::Replaced)
@@ -225,15 +270,24 @@ impl Daemon {
                         continue;
                     }
                     self.served.fetch_add(1, Ordering::Relaxed);
-                    match self.work(&command, request, &streams, session)? {
+                    saved = false;
+                    let outcome = self.work(&command, &request, &streams, session)?;
+                    leaves = Instant::now() + self.idle;
+                    match outcome {
                         Some(outcome) if self.idle.is_zero() => (command, Reply::Ended(outcome)),
                         Some(outcome) => {
                             let _ = Reply::Ended(outcome).send(&command);
                             crate::kv::save();
                             // The next command starts one that holds only
                             // what the program has now.
-                            if memory().is_some_and(|held| held > self.memory) {
+                            if self.holds_too_much() {
                                 return Ok(None);
+                            }
+                            if let Some(watch) = &mut watch
+                                && repeats(&request.arguments)
+                            {
+                                watch.follow(session.folders());
+                                builds = Some(request);
                             }
                             continue;
                         }
@@ -245,7 +299,23 @@ impl Daemon {
             };
             return Ok(Some(last));
         }
-        Ok(None)
+    }
+
+    fn holds_too_much(&self) -> bool {
+        memory().is_some_and(|held| held > self.memory)
+    }
+
+    /// Do what this command did up to the point where others would see it,
+    /// so that it finds everything ready when it comes again. What is wrong
+    /// with the program is for that command to say. The daemon has to leave
+    /// if this is `false`.
+    fn check_ahead(&self, request: &Request, session: &mut Session) -> io::Result<bool> {
+        self.ahead.fetch_add(1, Ordering::Relaxed);
+        session.ahead = true;
+        let done = self.perform(None, request, &self.nowhere, session)?;
+        session.ahead = false;
+        crate::kv::save();
+        Ok(done.is_some() && !self.holds_too_much())
     }
 
     /// No command finds the daemon after this. One that did but got no
@@ -259,23 +329,35 @@ impl Daemon {
     fn work(
         &self,
         command: &UnixStream,
-        request: Request,
+        request: &Request,
+        streams: &[OwnedFd; 3],
+        session: &mut Session,
+    ) -> io::Result<Option<Outcome>> {
+        self.perform(Some(command), request, streams, session)
+    }
+
+    fn perform(
+        &self,
+        command: Option<&UnixStream>,
+        request: &Request,
         streams: &[OwnedFd; 3],
         session: &mut Session,
     ) -> io::Result<Option<Outcome>> {
         ABANDONED.store(false, Ordering::Relaxed);
         install(streams)?;
-        // SAFETY: the threads that take commands in and write to the store
-        // do not look at the environment, and no other runs.
+        // SAFETY: the threads that take commands in, notice saves and write
+        // to the store do not look at the environment, and no other runs.
         unsafe { set_environment(&request.environment) };
         *self.current() = Some(Current {
             name: request.arguments.first().cloned().unwrap_or_default(),
             since: Instant::now(),
-            command: command.try_clone()?,
+            command: command.map(UnixStream::try_clone).transpose()?,
         });
         let (over, end) = io::pipe()?;
         let outcome = thread::scope(|scope| {
-            scope.spawn(|| self.watch(command, over));
+            if let Some(command) = command {
+                scope.spawn(|| self.watch(command, over));
+            }
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 match std::env::set_current_dir(&request.directory) {
                     Ok(()) => crate::dispatch(&request.arguments, request.started_ns, session),
@@ -333,15 +415,35 @@ impl fmt::Display for Daemon {
         if let Some(bytes) = memory() {
             write!(f, ", and holds {} MB", bytes >> 20)?;
         }
-        if let Some(Current { name, since, .. }) = &*self.current() {
-            write!(
-                f,
-                "; busy with `proverb {name}` for {} s",
-                since.elapsed().as_secs()
-            )?;
+        let ahead = self.ahead.load(Ordering::Relaxed);
+        if ahead > 0 {
+            write!(f, "; it checked ahead {ahead} times")?;
+        }
+        if let Some(Current {
+            name,
+            since,
+            command,
+        }) = &*self.current()
+        {
+            let what = if command.is_some() {
+                "with"
+            } else {
+                "ahead of"
+            };
+            let seconds = since.elapsed().as_secs();
+            write!(f, "; busy {what} `proverb {name}` for {seconds} s")?;
         }
         Ok(())
     }
+}
+
+/// Whether this command can be prepared before it comes again.
+fn repeats(arguments: &[String]) -> bool {
+    let builds = matches!(
+        arguments.first().map(String::as_str),
+        Some("check" | "c" | "build" | "b" | "run" | "r" | "test")
+    );
+    builds && !arguments.iter().any(|a| a == "--session")
 }
 
 /// A copy that a program we start does not inherit, and out of the way of

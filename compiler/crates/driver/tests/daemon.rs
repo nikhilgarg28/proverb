@@ -25,6 +25,8 @@ impl Workspace {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = self.0.command(args);
         command.env("PROVERB_DAEMON_IDLE", "600");
+        // It would do some of what these tests count.
+        command.env("PROVERB_DAEMON_WATCH", "0");
         command
     }
 
@@ -322,7 +324,10 @@ fn an_idle_daemon_leaves() {
 /// How much work a command did in a stage: what it took from before, and
 /// what it did again.
 fn work(w: &Workspace, args: &[&str], stages: &[&str]) -> (Output, Vec<[u64; 2]>) {
-    let mut command = w.command(args);
+    work_of(w, w.command(args), stages)
+}
+
+fn work_of(w: &Workspace, mut command: Command, stages: &[&str]) -> (Output, Vec<[u64; 2]>) {
     let out = command.args(["--timings-json", "times"]).output().unwrap();
     let times = fs::read(w.0.0.join("times")).unwrap();
     let times: serde_json::Value = serde_json::from_slice(&times).unwrap();
@@ -381,6 +386,83 @@ fn a_command_goes_on_from_what_the_others_did() {
     let (out, again) = work(&w, &["check"], STAGES);
     success(&out);
     nothing(&again);
+}
+
+/// A command finds everything done that a save made necessary, and nobody saw
+/// any of it before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_saved_source_is_checked_before_the_next_command() {
+    let program = |one: &str| {
+        format!(
+            "use std::perm::Abort;\n\
+             mod part;\n\
+             fn one() -> u32 {{ {one} }}\n\
+             fn main() -> u32 {{ one().wrapping_add(part::two()) }}\n\
+             #[test] fn hangs() needs(Abort) {{ while one() == 5u32 {{}} }}\n"
+        )
+    };
+    let part = |two: &str| format!("pub fn two() -> u32 {{ {two} }}\n");
+    for (args, code, stages) in [
+        (&["check"][..], 0, &["typed-body", "checked-body"][..]),
+        (&["build"], 0, &["typed-body", "checked-body"]),
+        (&["run", "--aot"], 5, &["typed-body", "checked-body"]),
+        #[cfg(jit)]
+        (
+            &["run"],
+            5,
+            &["typed-body", "erased-instance", "jitter-link"],
+        ),
+        #[cfg(jit)]
+        (&["test", "--jit"], 0, &["typed-body", "erased-instance"]),
+    ] {
+        let w = Workspace::new(&program("1u32"));
+        w.0.write("src/part.prvb", part("2u32"));
+        let watched = |args: &[&str]| {
+            let mut command = w.command(args);
+            command.env("PROVERB_DAEMON_WATCH", "1");
+            command
+        };
+        let prepared = |times: u32| {
+            let done = format!("checked ahead {times} times");
+            eventually(|| w.status().trim_end().ends_with(&done).then_some(()));
+        };
+        let first = watched(args).output().unwrap();
+        assert!(!said(&first).contains("error"), "{}", said(&first));
+        let executable = w.0.0.join("target/dev").join(w.0.0.file_name().unwrap());
+        let artifact = || fs::metadata(&executable).and_then(|m| m.modified());
+        let built = artifact().ok();
+        assert_eq!(
+            built.is_some(),
+            args.contains(&"--aot") || args == ["build"]
+        );
+
+        // A test that hangs would show that it ran.
+        w.0.write("src/main.prvb", program("5u32"));
+        prepared(1);
+        w.0.write("src/main.prvb", program("3u32"));
+        prepared(2);
+        // Editors often move a new file there.
+        w.0.write("src/new", part("2u32.wrapping_add(0u32)"));
+        fs::rename(w.0.0.join("src/new"), w.0.0.join("src/part.prvb")).unwrap();
+        prepared(3);
+        assert_eq!(artifact().ok(), built);
+        let (out, again) = if args[0] == "test" {
+            (watched(args).output().unwrap(), vec![])
+        } else {
+            work_of(&w, watched(args), stages)
+        };
+        assert_eq!(out.status.code(), Some(code), "{}", said(&out));
+        let undone = again.iter().map(|[_, again]| again).sum::<u64>();
+        assert_eq!(undone, 0, "{args:?} {again:?}");
+
+        w.0.write("src/main.prvb", program("true"));
+        prepared(4);
+        let wrong = watched(args).output().unwrap();
+        assert_eq!(wrong.status.code(), Some(1));
+        assert!(said(&wrong).contains("P02"), "{}", said(&wrong));
+        assert!(w.status().contains(" 3 commands"), "{}", w.status());
+    }
 }
 
 /// A run after an edit links what changed again, and what an earlier program

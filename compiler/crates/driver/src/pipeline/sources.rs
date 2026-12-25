@@ -281,6 +281,14 @@ impl ModuleParses {
         state.paths.verify() && read.into_iter().all(same)
     }
 
+    /// The folders of the files that it has.
+    #[cfg(unix)]
+    pub(crate) fn folders(&self) -> std::collections::BTreeSet<PathBuf> {
+        let state = self.0.lock().unwrap();
+        let folders = state.modules.keys().filter_map(|file| file.parent());
+        folders.map(Path::to_owned).collect()
+    }
+
     pub(crate) fn finish(&self, discard: bool) {
         let mut state = self.0.lock().unwrap();
         state.edit = None;

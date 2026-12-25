@@ -23,6 +23,8 @@ const IDLE_TARGETS: usize = 8;
 #[derive(Default)]
 pub(crate) struct Session {
     pub(crate) modules: ModuleParses,
+    /// Commands only get ready for the next time they are given.
+    pub(crate) ahead: bool,
     /// The one that was used last comes last.
     targets: Vec<(Key, Target)>,
     standards: Vec<Standard>,
@@ -80,6 +82,12 @@ impl Session {
         self.jitter.retire();
     }
 
+    /// The folders that have the sources of the last commands.
+    #[cfg(unix)]
+    pub(crate) fn folders(&self) -> std::collections::BTreeSet<PathBuf> {
+        self.modules.folders()
+    }
+
     /// Do a command, with what is kept of its targets if its options allow
     /// that. A release build starts afresh, so that the same source always
     /// gives the same program.
@@ -88,12 +96,7 @@ impl Session {
         options: &Options,
         work: impl FnOnce(Option<&mut Self>) -> Result<T>,
     ) -> Result<T> {
-        let afresh = !options.cache
-            || options.core
-            || options.types
-            || options.standard.is_some()
-            || options.trust_report.is_some();
-        if afresh {
+        if options.afresh() {
             return work(None);
         }
         self.begin(options.target, &Startup::default())?;

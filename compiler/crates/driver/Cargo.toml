@@ -57,4 +57,4 @@ rayon-core = "1"
 blake3 = { version = "1", features = ["mmap", "rayon"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["event", "net", "param", "process", "stdio", "time"] }
+rustix = { version = "1", features = ["event", "fs", "net", "param", "process", "stdio", "time"] }

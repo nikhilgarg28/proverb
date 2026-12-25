@@ -17,6 +17,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
+    time::Duration,
 };
 
 use serde_json::Value;
@@ -912,6 +914,8 @@ fn random_edits_give_the_same_through_one_daemon() {
             package.write(&warm.0);
             let command = COMMANDS[random.below(COMMANDS.len())];
             log.push(command.join(" "));
+            // The daemon may be ahead, or on its way, or find both together.
+            thread::sleep(Duration::from_millis(random.below(4) as u64 * 15));
             let actual = warm.run(command);
             let cold = Served(directory(&format!("{seed}-served-once")).join("p"));
             package.write(&cold.0);

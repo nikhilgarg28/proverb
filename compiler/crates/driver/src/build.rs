@@ -617,7 +617,7 @@ fn emit(
     toolchain: Option<&Toolchain>,
     imports: &[(String, String)],
 ) -> Result<Option<PathBuf>> {
-    if options.mode == Mode::Check {
+    if options.mode == Mode::Check || options.ahead {
         return Ok(None);
     }
     let output = options.artifact();
@@ -1061,13 +1061,19 @@ pub fn command(mode: Mode, args: &[String], session: &mut Session) -> Outcome {
         print!("{HELP}");
         return ExitCode::SUCCESS.into();
     }
-    let options = match Options::parse(mode, args) {
+    let mut options = match Options::parse(mode, args) {
         Ok(options) => options,
         Err(e) => {
             eprintln!("error: {e}\n\n{HELP}");
             return ExitCode::from(2).into();
         }
     };
+    if session.ahead {
+        if options.afresh() {
+            return ExitCode::SUCCESS.into();
+        }
+        (options.ahead, options.timings_json) = (true, None);
+    }
     let outcome = session.serve(&options, |live| compile(&options, live));
     outcome.unwrap_or_else(|failure| {
         pipeline::render_failure(&failure, &options);
@@ -1204,6 +1210,9 @@ fn execute(
         reported: true,
         ..failure
     })?;
+    if options.ahead {
+        return Ok(ExitCode::SUCCESS.into());
+    }
     if mode == Mode::Check {
         eprintln!(
             "Checked {}",

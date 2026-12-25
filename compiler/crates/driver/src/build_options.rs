@@ -171,8 +171,20 @@ pub struct Options {
     /// Every reused per-item result is computed again and compared
     /// (RFC 0056).
     pub verify_incremental: bool,
+    /// Nobody asked yet: get ready for this command, and leave out what
+    /// others would see of it.
+    pub ahead: bool,
 }
 impl Options {
+    /// Whether what earlier commands left is of no use.
+    pub fn afresh(&self) -> bool {
+        !self.cache
+            || self.core
+            || self.types
+            || self.standard.is_some()
+            || self.trust_report.is_some()
+    }
+
     pub fn parse(mode: Mode, raw: &[String]) -> Result<Self, String> {
         let mut args = Vec::new();
         for a in raw {
@@ -225,6 +237,7 @@ impl Options {
             json: false,
             deny_warnings: false,
             verify_incremental: false,
+            ahead: false,
         };
         let (mut backend, mut cache, mut jit) = (None, None, None);
         let mut i = 0;

@@ -76,6 +76,15 @@ check but not lower yet. `test` finds them too: it prints its results, then
 lowers the rest of each target without compiling it, and fails if that finds an
 error. `run` leaves them to `test`, `check` and `build`.
 
+On Linux the daemon also checks ahead. When a `.prvb` file or a `Proverb.toml`
+is saved beside the sources of the last `check`, `build`, `run` or `test`, it
+does what that command did up to the point where others would see it: it runs
+no test or program, prints nothing and writes no artifact. The next command
+then finds that done, and says what is wrong with the program. The daemon waits
+until nothing was saved for 20 ms, so a command that follows a save at once goes
+first. One that comes later waits for what has begun, which it would need too.
+Saves do not keep an idle daemon. `PROVERB_DAEMON_WATCH=0` turns this off.
+
 ```sh
 proverb daemon status        # its process, age, memory and current command
 proverb daemon stop          # also ends the command that it works for
