@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Tuples of places that carry proofs (RFC 0136, proposed)
+
+- A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
+  tuple by value can ([chapter 136](spec/136-proposed-places-with-proofs.md)).
+
 ### Closures list everything they use (RFC 0123, accepted, not built)
 
 - The list in front of a run-time closure names the permissions and facts that
