@@ -1,0 +1,15 @@
+//~ question: May generic logic fns call each other at another type?
+//~ spec: logic.fn.total.group
+//~ rfc: 0127
+
+#[decreases(n)]
+logic fn first<A: Logical + Copy>(a: A, n: Nat) -> Nat {
+    if decide!(n === 0) { 0 } else { second<Nat>(n, n - 1) } //~ error[P0326]: `second` must be called with `first`'s own `A`
+}
+
+#[decreases(n)]
+logic fn second<A: Logical + Copy>(a: A, n: Nat) -> Nat {
+    if decide!(n === 0) { 0 } else { first<A>(a, n - 1) }
+}
+
+fn main() {}
