@@ -946,6 +946,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "postcard",
+ "proverb-intern",
  "proverb-layered",
  "proverb-store",
  "proverb-unify",
@@ -1044,6 +1045,15 @@ version = "0.0.0"
 dependencies = [
  "proverb-syntax",
  "unicode-width",
+]
+
+[[package]]
+name = "proverb-intern"
+version = "0.0.0"
+dependencies = [
+ "hashbrown 0.16.1",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1153,6 +1163,7 @@ dependencies = [
 name = "proverb-typed"
 version = "0.0.0"
 dependencies = [
+ "proverb-intern",
  "serde",
  "serde_json",
 ]
@@ -1164,6 +1175,7 @@ dependencies = [
  "blake3",
  "bytes",
  "postcard",
+ "proverb-intern",
  "proverb-layered",
  "proverb-resolve",
  "proverb-syntax",

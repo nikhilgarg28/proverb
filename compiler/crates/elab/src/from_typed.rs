@@ -1284,7 +1284,7 @@ impl Env {
         // proof itself names a trait's member.
         let (first, last): (Vec<_>, Vec<_>) = unplaced
             .into_iter()
-            .partition(|d| !d.paths.iter().any(|p| env.members.contains_key(p)));
+            .partition(|d| !d.paths.iter().any(|p| env.members.contains_key(&**p)));
         let mut unplaced = place(st, &mut env, first);
         unplaced.extend(last);
         // A trait's logical members, from their declarations; a trait one
@@ -1647,7 +1647,7 @@ impl<'a> DeclarationIndex<'a> {
                 match d.paths.get(*next) {
                     Some(p) => {
                         *next += 1;
-                        if let Some(&j) = index.get(p.as_str())
+                        if let Some(&j) = index.get(&**p)
                             && !seen[j]
                         {
                             seen[j] = true;
@@ -2875,7 +2875,7 @@ fn build_interface(
             fields,
             |(_, md, _)| md.path_of(md.path),
             |(_, md, _)| {
-                let mut uses: BTreeSet<_> = md.paths.iter().map(String::as_str).collect();
+                let mut uses: BTreeSet<_> = md.paths.iter().map(|p| &**p).collect();
                 uses.remove(md.path_of(md.path));
                 uses
             },

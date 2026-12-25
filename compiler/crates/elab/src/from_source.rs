@@ -1957,7 +1957,7 @@ impl Get for S {
         // Exercise the typed boundary independently of the surface
         // syntax and the current order chosen by typed export.
         let mut function = own_trees(&resolved, &checked).unwrap().pop().unwrap();
-        function.paths[function.path.0 as usize] = path.clone();
+        function.paths[function.path.0 as usize] = path.as_str().into();
         decls.push(function);
         assert_eq!(
             Env::of(&mut st, 64, &decls).own_models.get(path),

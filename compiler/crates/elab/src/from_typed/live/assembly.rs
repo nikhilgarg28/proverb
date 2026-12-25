@@ -791,7 +791,7 @@ impl Snapshot {
         let width = env.pointer_width;
         let mut now = std::mem::replace(env, Env::empty(width)).source(&decls);
         for name in &reach.names {
-            if let Some(opened) = now.source_logic.get_mut(name) {
+            if let Some(opened) = now.source_logic.get_mut(&**name) {
                 *opened = reach.opens(name);
             }
         }

@@ -6,6 +6,7 @@ publish.workspace = true
 description = "The typed tree of one declaration: the output of type checking and the input of elaboration"
 
 [dependencies]
+proverb-intern = { path = "../intern" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

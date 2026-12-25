@@ -17,6 +17,7 @@
 //! each bound). Every node keeps its syntax node id, so a diagnostic or a
 //! core error maps back to its span.
 
+pub use proverb_intern::Name;
 use serde::{Deserialize, Serialize};
 
 /// The index of a canonical item path in [`TypedDecl::paths`]: a path such
@@ -49,7 +50,7 @@ pub struct NodeId(pub u32);
 pub struct TypedDecl {
     /// The declaration's own path is `paths[path]`.
     pub path: PathId,
-    pub paths: Vec<String>,
+    pub paths: Vec<Name>,
     pub file: u32,
     /// The path of the module of the declaration's file, such as
     /// `std::perm`: where its body is, for sealing (`core.check.sealed`).
@@ -1482,6 +1483,10 @@ impl TypedDecl {
 
     pub fn path_of(&self, id: PathId) -> &str {
         &self.paths[id.0 as usize]
+    }
+
+    pub fn name_of(&self, id: PathId) -> Name {
+        self.paths[id.0 as usize]
     }
 
     /// What finds the proof at `node`; none for `check`.

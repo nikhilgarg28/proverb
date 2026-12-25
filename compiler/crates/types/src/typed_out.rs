@@ -19,6 +19,7 @@
 use crate::check::{Body, CallImpl, ConstValue};
 use crate::items::{FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
+use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Kind as K, Node};
@@ -630,8 +631,8 @@ struct Emit<'a> {
     file: FileId,
     text: &'a proverb_syntax::SourceText,
     view: View<'a>,
-    paths: Vec<String>,
-    path_index: FastMap<String, u32>,
+    paths: Vec<Name>,
+    path_index: FastMap<Name, u32>,
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
@@ -952,8 +953,12 @@ impl<'a> Emit<'a> {
         path
     }
 
-    fn path(&mut self, p: String) -> t::PathId {
-        t::PathId(intern_entry(&mut self.paths, &mut self.path_index, p))
+    fn path(&mut self, p: impl Into<Name>) -> t::PathId {
+        t::PathId(intern_entry(
+            &mut self.paths,
+            &mut self.path_index,
+            p.into(),
+        ))
     }
 
     fn intern(&mut self, ty: t::Ty) -> t::TyId {

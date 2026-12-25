@@ -177,6 +177,18 @@ impl Name {
     }
 }
 
+impl<'de> serde::Deserialize<'de> for Name {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        <std::borrow::Cow<'de, str>>::deserialize(d).map(|text| Self::new(&text))
+    }
+}
+
+impl From<String> for Name {
+    fn from(text: String) -> Self {
+        Self::new(&text)
+    }
+}
+
 impl From<&str> for Name {
     fn from(text: &str) -> Self {
         Self::new(text)
@@ -211,6 +223,16 @@ impl fmt::Debug for Name {
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self)
+    }
+}
+
+#[test]
+fn a_name_reads_back_as_the_same_one() {
+    for text in ["", "std::perm", "a \"quoted\" name"] {
+        let name = Name::new(text);
+        let stored = serde_json::to_string(&name).unwrap();
+        assert_eq!(stored, serde_json::to_string(text).unwrap());
+        assert_eq!(serde_json::from_str::<Name>(&stored).unwrap(), name);
     }
 }
 

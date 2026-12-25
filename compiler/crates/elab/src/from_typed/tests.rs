@@ -9,7 +9,7 @@ use t::{Expr, ExprKind as K, LocalId, NodeId, PathId, Role, TyId};
 /// Builds the tables of one typed declaration.
 #[derive(Default)]
 struct B {
-    paths: Vec<String>,
+    paths: Vec<t::Name>,
     tys: Vec<t::Ty>,
     locals: Vec<t::LocalDecl>,
     terms: Vec<Expr>,

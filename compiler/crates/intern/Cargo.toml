@@ -1,0 +1,13 @@
+[package]
+name = "proverb-intern"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "The hash of the compiler's maps, and values kept once for all threads"
+
+[dependencies]
+hashbrown = { version = "0.16", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

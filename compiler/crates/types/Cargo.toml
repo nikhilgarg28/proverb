@@ -6,6 +6,7 @@ publish.workspace = true
 description = "Type checking of runtime code"
 
 [dependencies]
+proverb-intern = { path = "../intern" }
 proverb-layered = { path = "../layered" }
 proverb-unify = { path = "../unify" }
 proverb-work = { path = "../work" }
