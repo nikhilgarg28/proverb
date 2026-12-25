@@ -4995,7 +4995,10 @@ pub(crate) fn elaborate_program_over(
             schedule.threads,
         )?);
     }
-    in_admission_order(&mut p, base);
+    // Filling admits them in such an order already.
+    if logic.is_none() {
+        in_admission_order(&mut p, base);
+    }
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
     // may have arrived later, so join them now in declaration order.
@@ -5410,6 +5413,19 @@ fn fill_definitions(
     let mut bodies: BTreeMap<String, c::TmTree> = BTreeMap::new();
     let first_decider = ready.len() + pending.len();
     let first_declared = first_decider + deciders.len();
+    // Each declaration says which definition it is admitted after, so that
+    // the checker can start from the logic admitted here.
+    let mut places = Places::after(
+        base,
+        propositions
+            .iter()
+            .flat_map(|d| d.uses())
+            .chain(waiting.iter().flat_map(inductive_uses))
+            .collect(),
+    );
+    let mut placed = 0;
+    // One that waits is declared again where it is admitted.
+    p.inductives.make_mut().retain(|i| !late.contains(&i.name));
     let mut waiting: Vec<_> = waiting.into_iter().map(Some).collect();
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
@@ -5422,11 +5438,16 @@ fn fill_definitions(
         }
         if i >= first_declared {
             let i = i - first_declared;
+            for d in p.definitions.iter().skip(placed) {
+                places.define(&d.name);
+            }
+            placed = p.definitions.len();
             let Some(d) = propositions.get(i) else {
-                let ind = waiting[i - propositions.len()].take().unwrap();
-                let name = ind.name.clone();
-                k.admit_inductive(st, ind)
-                    .map_err(|error| sources.not_admitted(&name, error, None))?;
+                let mut ind = waiting[i - propositions.len()].take().unwrap();
+                places.declare(&mut ind);
+                k.admit_inductive(st, ind.clone())
+                    .map_err(|error| sources.not_admitted(&ind.name, error, None))?;
+                p.inductives.push(ind);
                 continue;
             };
             let at = Some((d.file, d.node));
@@ -5434,7 +5455,8 @@ fn fill_definitions(
             let Some((cases, with)) = props::derived(&declared) else {
                 return unsupported(d.node, "a proposition of this form");
             };
-            let mut admit = |st: &mut Store, i: proverb_core::proof_kernel::Inductive| {
+            let mut admit = |st: &mut Store, mut i: proverb_core::proof_kernel::Inductive| {
+                places.declare(&mut i);
                 k.admit_inductive(st, i.clone())
                     .map_err(|error| sources.not_admitted(&i.name, error, at))?;
                 p.inductives.push(i);
@@ -6513,52 +6535,93 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
                 .collect()
         },
     );
-    // Each definition so far by its place, and what each declaration that
-    // follows one follows: first those of `base` the declarations use.
-    let mut places: BTreeMap<String, usize> = BTreeMap::new();
-    let mut names: Vec<String> = vec![];
-    let mut wanted: BTreeSet<&str> = sorted
-        .iter()
-        .filter(|(.., item)| matches!(item, Item::Inductive(_)))
-        .flat_map(|(_, used, _)| used.iter().map(String::as_str))
-        .filter(|u| !own.contains(*u))
-        .collect();
-    if !wanted.is_empty() {
-        let follows: BTreeMap<&str, &str> = base
-            .inductives
+    let mut places = Places::after(
+        base,
+        sorted
             .iter()
-            .filter(|i| wanted.contains(i.name.as_str()))
-            .filter_map(|i| Some((i.name.as_str(), i.after.as_deref()?)))
-            .collect();
-        wanted.extend(follows.values());
-        for d in base.definitions.iter() {
-            if wanted.contains(d.name.as_str()) {
-                places.insert(d.name.clone(), names.len());
-                names.push(d.name.clone());
-            }
-        }
-        for (name, after) in follows {
-            if let Some(&at) = places.get(after) {
-                places.insert(name.to_string(), at);
-            }
-        }
-    }
-    for (name, used, item) in sorted {
+            .filter(|(.., item)| matches!(item, Item::Inductive(_)))
+            .flat_map(|(_, used, _)| used.iter().map(String::as_str))
+            .filter(|u| !own.contains(*u))
+            .collect(),
+    );
+    for (_, _, item) in sorted {
         match item {
             Item::Definition(d) => {
-                places.insert(name.clone(), names.len());
-                names.push(name);
+                places.define(&d.name);
                 p.definitions.push(d);
             }
             Item::Inductive(mut i) => {
-                let last = used.iter().filter_map(|u| places.get(u)).max().copied();
-                i.after = last.map(|at| names[at].clone());
-                if let Some(at) = last {
-                    places.insert(name, at);
-                }
+                places.declare(&mut i);
                 p.inductives.push(i);
             }
         }
+    }
+}
+
+/// Which definition each inductive declaration follows
+/// ([`proverb_core::proof_kernel::Inductive::after`]), as definitions and
+/// declarations are added in the order they are admitted.
+#[derive(Default)]
+struct Places {
+    /// The definitions so far.
+    names: Vec<String>,
+    /// The place in `names` of each definition, and of the definition that
+    /// each declaration, its recursor and its constructors follow.
+    at: BTreeMap<String, usize>,
+}
+
+impl Places {
+    /// Those of `base` that `wanted` names.
+    fn after<'a>(base: &'a c::Program, mut wanted: BTreeSet<&'a str>) -> Places {
+        let mut places = Places::default();
+        if wanted.is_empty() {
+            return places;
+        }
+        let follows: Vec<(&proverb_core::proof_kernel::Inductive, &str)> = base
+            .inductives
+            .iter()
+            .filter_map(|i| Some((i, i.after.as_deref()?)))
+            .filter(|(i, _)| {
+                wanted.contains(i.name.as_str())
+                    || props::owned(i).any(|x| wanted.contains(x.as_str()))
+            })
+            .collect();
+        wanted.extend(follows.iter().map(|(_, after)| after));
+        for d in base.definitions.iter() {
+            if wanted.contains(d.name.as_str()) {
+                places.define(&d.name);
+            }
+        }
+        for (i, after) in follows {
+            if let Some(&at) = places.at.get(after) {
+                places.put(i, at);
+            }
+        }
+        places
+    }
+
+    fn define(&mut self, name: &str) {
+        self.at.insert(name.to_string(), self.names.len());
+        self.names.push(name.to_string());
+    }
+
+    /// Place `i` after the last definition it uses, directly or through
+    /// another declaration.
+    fn declare(&mut self, i: &mut proverb_core::proof_kernel::Inductive) {
+        let last = inductive_uses(i)
+            .into_iter()
+            .filter_map(|u| self.at.get(u))
+            .max()
+            .copied();
+        i.after = last.map(|at| self.names[at].clone());
+        if let Some(at) = last {
+            self.put(i, at);
+        }
+    }
+
+    fn put(&mut self, i: &proverb_core::proof_kernel::Inductive, at: usize) {
+        self.at.insert(i.name.clone(), at);
+        self.at.extend(props::owned(i).map(|x| (x, at)));
     }
 }
 
