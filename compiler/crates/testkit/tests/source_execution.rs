@@ -929,6 +929,32 @@ fn a_copy_projection_used_twice_in_a_generic_body_runs() {
 #[test]
 fn proofs_know_the_sizes_the_backends_use() {
     assert_source_returns_42(include_str!("source-runs/layout-sizes.prvb"));
+||||||| 4ed5eeea16
+}
+
+#[test]
+fn a_quotient_of_a_difference_has_the_facts_of_one() {
+    assert_source_returns_42(include_str!("source-runs/int-quotients.prvb"));
+}
+
+/// `/` on `Int` rounds toward zero, so a remainder can be negative. Nothing
+/// is known of one by a divisor that is no positive numeral.
+#[test]
+fn a_quotient_of_an_int_has_no_other_facts() {
+    for source in [
+        "logic fn f(z: Int) -> @(0 <= z % 8) { _ }",
+        "logic fn f(z: Int) -> @(z / 8 * 8 <= z) { _ }",
+        "logic fn f(z: Int, h: @(-7 === z)) -> @(z / 2 === -4) { _ }",
+        "logic fn f(z: Int, m: Int) -> @(z % m < m) { _ }",
+        "logic fn f(z: Int) -> @(z % 0 < 1) { _ }",
+        "logic fn f(z: Int) -> @(z % -8 < 8) { _ }",
+        "fn f(n: u64) needs(@(0 < n)) { prove!((n - 1) % 8 < 7); }",
+        "fn f(a: u64, b: u64) needs(@(b <= a), @((a - b) % 8 === 0)) { prove!(a % 8 === 0); }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
 }
 
 /// `rem_once` agrees with `%` below twice the divisor, on every unsigned
