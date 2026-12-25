@@ -723,10 +723,7 @@ mod tests {
         let st = &mut crate::chapter13::new_store();
         let p = program_in(st, json!({"impls": [law, ask(nat), ask(own)]}));
         let scope = p.impls[0].type_params.clone();
-        let impls = Impls {
-            program: &p,
-            scope: &scope,
-        };
+        let impls = Impls::new(&p, &scope);
         let bound = Bound {
             r#trait: "Law".into(),
             args: vec![],

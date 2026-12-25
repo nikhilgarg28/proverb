@@ -15035,11 +15035,7 @@ impl<'a> Body<'a> {
 
     /// `ty` with its associated types at the bounds in scope worked out.
     fn normal_type(&mut self, ty: &c::Ty) -> c::Ty {
-        c::kernel::Impls {
-            program: &c::Program::default(),
-            scope: &self.scope,
-        }
-        .norm_ty(self.st, ty)
+        c::kernel::Impls::new(&c::Program::default(), &self.scope).norm_ty(self.st, ty)
     }
 
     /// The locals [`Self::find_entry`] may take, latest first. The type is
@@ -15714,42 +15710,54 @@ impl<'a> Body<'a> {
                 },
             });
         }
-        self.copies_first(es, &mut args)?;
+        self.reads_first(es, &mut args)?;
         Ok(args)
     }
 
-    /// Read each of the `args` copied out of a place that another one lends
-    /// by `&mut` into a temporary. Core reads a copied place as part of the
-    /// call, which has the exclusive access. In the source the read ends
-    /// with its expression, before the call (`values.exclusive.extent`).
-    fn copies_first<E: std::borrow::Borrow<t::Expr>>(
+    /// Read each of the `args` that the call cannot read itself into a
+    /// temporary: one copied out of a place that another one lends by
+    /// `&mut`, or moved out of a place that another one lends. Core reads
+    /// such an argument as part of the call, which has the access. In the
+    /// source the read ends with its expression, before the call
+    /// (`values.exclusive.extent`): a copy is then no conflict, and after a
+    /// move the call lacks what it borrows.
+    fn reads_first<E: std::borrow::Borrow<t::Expr>>(
         &mut self,
         es: &[E],
         args: &mut [c::Arg],
     ) -> R<()> {
         for i in 0..args.len() {
-            let c::Arg::Val {
-                o: c::Operand::Copy { p },
-            } = &args[i]
-            else {
+            let c::Arg::Val { o } = &args[i] else {
                 continue;
             };
-            let lent = args.iter().any(|a| match a {
-                c::Arg::Mut { p: q } => separation(p, q) != Separation::Disjoint,
-                c::Arg::Muts { ps } => ps.iter().any(|q| separation(p, q) != Separation::Disjoint),
-                _ => false,
-            });
-            if !lent {
+            let (p, moved) = match o {
+                c::Operand::Copy { p } => (p, false),
+                c::Operand::Move { p } => (p, true),
+                _ => continue,
+            };
+            let overlaps = |q| separation(p, q) != Separation::Disjoint;
+            if !args.iter().any(|a| match a {
+                c::Arg::Mut { p } => overlaps(p),
+                c::Arg::Muts { ps } => ps.iter().any(overlaps),
+                c::Arg::Shr { p } => moved && overlaps(p),
+                c::Arg::Shrs { ps } | c::Arg::Group { ps, .. } => moved && ps.iter().any(overlaps),
+                c::Arg::Val { .. } => false,
+            }) {
                 continue;
             }
-            let o = c::Operand::Copy { p: p.clone() };
+            let o = o.clone();
             let e = es[i].borrow();
             let ty = self.ty(e)?;
             let x = self.temp(ty);
-            let p = c::Place::Loc { x };
+            let p = c::Place::Loc { x: x.clone() };
             self.write_at(e.node, p.clone(), c::RVal::Use { o });
             args[i] = c::Arg::Val {
-                o: c::Operand::Copy { p },
+                o: if moved {
+                    self.seg.flow.whole.remove(&x);
+                    c::Operand::Move { p }
+                } else {
+                    c::Operand::Copy { p }
+                },
             };
         }
         Ok(())

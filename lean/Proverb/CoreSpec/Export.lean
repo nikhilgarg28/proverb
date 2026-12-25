@@ -465,10 +465,11 @@ structure Fixture where
   fills : Option (List (String × List (Nat × KTm))) := none
   deriving ToJson, FromJson
 
-/-- The program's own declarations, with its verdict. -/
-def fixture (prelude : Exported) (name : String) (P : Program) : Except String Fixture := do
+/-- The program's own declarations, with the verdict on it. -/
+def fixture (prelude : Exported) (name : String) (P : Program) (verdict : Chk Unit := P.check) :
+    Except String Fixture := do
   let program ← P.exported.own prelude
-  return match P.check with
+  return match verdict with
   | .ok _ => { name, accept := true, program }
   | .error e => { name, accept := false, error := some e, program }
 

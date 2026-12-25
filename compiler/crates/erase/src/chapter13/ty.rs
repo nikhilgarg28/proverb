@@ -248,10 +248,7 @@ impl<'p> Cx<'p> {
     }
 
     pub(crate) fn impls(&self) -> c::kernel::Impls<'_, '_> {
-        c::kernel::Impls {
-            program: self.p,
-            scope: &[],
-        }
+        c::kernel::Impls::new(self.p, &[])
     }
 
     /// `t` with the type parameters `params` replaced as `s` says, each
@@ -301,10 +298,12 @@ impl<'p> Cx<'p> {
                 reqs,
             } => Some(c::Ev::Impl {
                 name: name.clone(),
+                // An associated type left as it is would hold this evidence's
+                // evidence, and that of the next call twice as much.
                 types: self
                     .ev_types(name, types, indices)
                     .iter()
-                    .map(|t| self.subst_ty_ev(t, s, evs, params))
+                    .map(|t| self.close_ev(t, s, evs, params, &[]))
                     .collect(),
                 indices: indices.clone(),
                 reqs: reqs
@@ -561,10 +560,7 @@ impl<'p> Cx<'p> {
                             return kept;
                         }
                         let seen: Vec<Ty> = seen.iter().cloned().chain([kept.clone()]).collect();
-                        let impls = c::kernel::Impls {
-                            program: self.p,
-                            scope,
-                        };
+                        let impls = c::kernel::Impls::new(self.p, scope);
                         let fixed = scope
                             .iter()
                             .filter(|q| &q.name == a)
