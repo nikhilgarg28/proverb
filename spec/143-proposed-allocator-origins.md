@@ -3,7 +3,7 @@
 **This chapter is from
 [RFC 0143](../design/rfcs/0143-allocators-are-named-by-types.md), accepted
 2026-12-25 and not yet built.** It replaces `AllocId::named` in
-`env.fresh` (chapter 90), the last sentence of `mem.alloc.failure` (chapter 9)
+`env.fresh` (chapter 90), `mem.alloc.failure` (chapter 9)
 and the third sentence of `mem.alloc.malloc` (chapter 139).
 
 r[mem.alloc.origin]
@@ -17,8 +17,9 @@ of another crate's allocator uses that crate's public constant, as
 `std::alloc::SYS` for C's `malloc` and `free`. There is no other way to make
 an `AllocId`.
 
-r[mem.alloc.abort]
-A function of a container may end the program when its allocator has no
-memory, whichever allocator that is, if its contract asks for `&Abort`. One
-that does not ask for it returns a `Result`. `Box::new` makes a box over
-`Malloc`, because nothing in the call could name another allocator.
+`mem.alloc.failure` reads: `alloc` returns `None` on failure. A function that
+allocates returns a `Result` when allocation fails, whichever allocator it has,
+and gives back in `Err` the value that it was to store. It never ends the
+program itself. `Result::or_abort`, which needs `&Abort`, does that for a caller
+who asks. So `Vec::push` and `Box::new` return a `Result` and exist over every
+allocator, and there is no `try_push` or `try_new_in`.

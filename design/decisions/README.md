@@ -15,6 +15,7 @@ when it is out of date.
 | [`adopt` and `release` are declared once in foundation, for every Corp, and any module may call them](adopt-is-declared-once-for-every-corp.md) | 2026-12-23 06:29Z | `corp.adopt`, `env.birth` | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
 | [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
+| [`push` and `Box::new` return a `Result` when memory runs out, over every allocator, and `or_abort()` is the only form that ends the program](allocation-returns-a-result.md) | 2026-12-25 21:36Z, 21:37Z, 21:43Z | `mem.alloc.failure` | — |
 | [An allocator names the Corp that adopts its memory as an associated type, `type Corp: Corp = Heap`; a container's cells are Shares at `A::Corp`, so containers keep one allocator parameter. Built after Heap-only Box and Vec](allocator-names-its-corp.md) | 2026-12-19 19:52Z | `corp.trait`, `mem.containers` | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [An allocator is named by what it is, `Malloc`, `Mimalloc` or `Jemalloc`, and no allocator belongs to the whole program; `Malloc` needs no import](allocators-are-named.md) | 2026-12-25 09:15Z, 16:10Z | `mem.alloc.malloc`, `mem.containers.allocator`, `mod.prelude` | — |
@@ -249,7 +250,6 @@ when it is out of date.
 | [A proposition refers to itself only as a whole `&&` part of an arm, possibly under `forall` or on the right of `==>`](proposition-self-reference-is-a-whole-part.md) | 2026-12-13 02:46Z | logic.prop.decl.recursive | — |
 | [`prove!(_) by e` proves whatever is due at its place](prove-of-a-hole-asks-for-what-is-due.md) | 2026-12-23 06:17Z | `logic.prove.due` (RFC 0101, S2) | — |
 | [**Proverb works on any hardware where Rust runs**](proverb-runs-wherever-rust-runs.md) | 2026-12-12 09:25Z | all | D64 |
-| [A container's function that asks for `&Abort` may end the program when memory runs out, whichever allocator it has; `Vec::push` works over all of them](push-over-every-allocator.md) | 2026-12-25 21:36Z | `mem.alloc.abort`, `mem.alloc.failure` | — |
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |
 | [Lending sugar applies only to method receivers and general scope access syntax is deferred](receiver-lending.md) | 2026-12-20 | ops.deref.dot, fn.method.receiver | — |

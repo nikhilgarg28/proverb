@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** packages for C allocators, such as `mimalloc` and `jemalloc`
-- **Rules:** `env.fresh`, `mem.alloc.origin`, `mem.alloc.abort`
+- **Rules:** `env.fresh`, `mem.alloc.origin`, `mem.alloc.failure`
 
 ## Goal
 
@@ -21,7 +21,8 @@ with `std`'s own `SYS`, which is `AllocId::named(0)`, checks today.
 ## Required behavior
 
 As RFC 0143 says. An allocator is named by a type, `AllocId::of<Mimalloc>()`,
-and `AllocId::named` goes away. `Vec::push` works over every allocator.
+and `AllocId::named` goes away. `Vec::push` and `Box::new` return a
+`Result` over every allocator, and `or_abort()` is the only aborting form.
 
 ## Log
 
@@ -29,5 +30,6 @@ and `AllocId::named` goes away. `Vec::push` works over every allocator.
 
 Found while writing an allocator over C functions outside `std`.
 
-The owner chose names by type (20:57Z) and accepted RFC 0143 with `push` over
-every allocator (21:36Z). What is left is the build.
+The owner chose names by type (20:57Z), accepted RFC 0143 (21:36Z), and chose that
+`push` returns a `Result`, with `or_abort()` (21:37Z, 21:43Z). What is left is the
+build.

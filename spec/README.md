@@ -80,7 +80,7 @@ predate numbered RFCs without changing their status.
 | [140-proposed-asm-core](140-proposed-asm-core.md) | How the core writes asm blocks, labels and a union read in place (RFC 0140, accepted, not built) |
 | [136-proposed-places-with-proofs](136-proposed-places-with-proofs.md) | Tuples of places that carry proofs (RFC 0136, accepted, not built) |
 | [139-proposed-named-allocators](139-proposed-named-allocators.md) | Allocators named by their types, with no global one (RFC 0139, accepted, not built) |
-| [143-proposed-allocator-origins](143-proposed-allocator-origins.md) | C allocators named by types, and `push` over every allocator (RFC 0143, accepted, not built) |
+| [143-proposed-allocator-origins](143-proposed-allocator-origins.md) | C allocators named by types, and allocation that always returns a `Result` (RFC 0143, accepted, not built) |
 
 ## Conventions
 

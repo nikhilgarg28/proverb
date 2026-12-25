@@ -9,7 +9,8 @@ only the current rules; the history lives here.
 
 - `AllocId::of<T>()` replaces `AllocId::named(k)`, so two packages can't name
   one allocator by accident.
-- `Vec::push` works over every allocator, for a caller that holds `&Abort`.
+- `Vec::push` and `Box::new` return a `Result`, over every allocator, and
+  `or_abort()` ends the program instead. `try_push` and `try_new_in` go away.
 
 ### Named allocators (RFC 0139, accepted, not built)
 
