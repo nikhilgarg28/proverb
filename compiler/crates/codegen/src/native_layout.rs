@@ -38,6 +38,193 @@ impl Layout {
         }
     }
 }
+/// One register's worth of a small value on its way between Proverb functions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Word {
+    /// Where it is in the value, in bytes.
+    pub at: u32,
+    pub kind: WordKind,
+    /// Where to cut it when it is read or written, in bytes from its start. A
+    /// field that starts inside one word and ends in another has words of its
+    /// own, such as the payload of `Option<(u32, u32)>`. Neither may be
+    /// accessed across a cut of the other, or LLVM keeps both in memory. No
+    /// cut goes through a number.
+    pub cuts: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WordKind {
+    /// One pointer, in every variant that uses the word.
+    Address,
+    /// Anything else, as an integer of this many bytes. Only the last word of
+    /// a value is shorter than a pointer: it ends where the value does.
+    Bytes(u32),
+    /// Part of an array of numbers smaller than a pointer.
+    Vector { lanes: u32, bytes: u32 },
+}
+
+/// The most words of a value that travels as words. A larger one goes by
+/// address.
+pub const MAX_WORDS: u32 = 4;
+
+/// Every target has vector registers of this many bytes. Wider ones depend on
+/// the CPU chosen for a build.
+const VECTOR: u32 = 16;
+
+/// The words of a value of this type, or `None` if it has too many. The type
+/// and its layout alone decide, so that every call of a function agrees with
+/// it, also one through a pointer.
+pub fn words(p: &Program, layouts: &[Layout], t: TypeId) -> Option<Vec<Word>> {
+    let word = p.pointer_bits() / 8;
+    let size = layouts[t.0].size;
+    if size > MAX_WORDS * word {
+        return None;
+    }
+    let (mut parts, mut fields) = (vec![], vec![]);
+    scalars(p, layouts, t, 0, &mut parts, &mut fields);
+    // Code that computes on a whole array uses vector registers. Taking the
+    // elements out of integers and putting them back costs more than memory.
+    if size > word
+        && is_array(p, layouts, t)
+        && let [Part { size: bytes, .. }, ..] = parts[..]
+        && bytes < word
+        && parts.iter().all(|part| part.size == bytes && !part.pointer)
+        && parts.len() as u32 * bytes == size
+    {
+        let vector = |at| Word {
+            at,
+            kind: WordKind::Vector {
+                lanes: VECTOR.min(size - at) / bytes,
+                bytes,
+            },
+            cuts: vec![],
+        };
+        return Some((0..size).step_by(VECTOR as usize).map(vector).collect());
+    }
+    Some(
+        (0..size.div_ceil(word))
+            .map(|i| {
+                let (at, end) = (i * word, size.min((i + 1) * word));
+                let mut inside = parts
+                    .iter()
+                    .filter(|part| part.at < end && at < part.at + part.size)
+                    .peekable();
+                let address =
+                    inside.peek().is_some() && inside.all(|part| part.pointer && part.at == at);
+                let kind = if address {
+                    WordKind::Address
+                } else {
+                    WordKind::Bytes(end - at)
+                };
+                // Where the words of a field start or end inside this one.
+                let mut cuts: Vec<u32> = fields
+                    .iter()
+                    .filter(|(from, to)| from / word != (to - 1) / word)
+                    .filter(|(from, to)| *from < end && at < *to)
+                    .map(|(from, _)| from % word)
+                    .filter(|cut| (1..end - at).contains(cut))
+                    .filter(|cut| {
+                        let cut = at + cut;
+                        parts.iter().all(|p| cut <= p.at || p.at + p.size <= cut)
+                    })
+                    .collect();
+                cuts.sort_unstable();
+                cuts.dedup();
+                Word { at, kind, cuts }
+            })
+            .collect(),
+    )
+}
+
+/// Whether this is an array, or a struct with nothing else in it.
+fn is_array(p: &Program, layouts: &[Layout], t: TypeId) -> bool {
+    match p.types[t.0] {
+        Type::Array(..) => true,
+        Type::Struct(s) => {
+            let mut fields = p.structs[s].fields.iter().map(|f| f.ty);
+            let size = layouts[t.0].size;
+            fields.any(|f| layouts[f.0].size == size && is_array(p, layouts, f))
+        }
+        _ => false,
+    }
+}
+
+/// A number or pointer inside a value, and where it is stored.
+struct Part {
+    at: u32,
+    size: u32,
+    pointer: bool,
+}
+
+/// Those of every variant of an enum, so that they may share bytes, and where
+/// each value with fields, or the fields of a variant, starts and ends.
+fn scalars(
+    p: &Program,
+    layouts: &[Layout],
+    t: TypeId,
+    at: u32,
+    out: &mut Vec<Part>,
+    whole: &mut Vec<(u32, u32)>,
+) {
+    let Layout {
+        size,
+        fields,
+        variants,
+        null,
+        ..
+    } = &layouts[t.0];
+    if *size == 0 {
+        return;
+    }
+    if matches!(
+        p.types[t.0],
+        Type::Struct(_) | Type::Enum(_) | Type::Array(..)
+    ) {
+        whole.push((at, at + *size));
+    }
+    let mut part = |at, size, pointer| out.push(Part { at, size, pointer });
+    match p.types[t.0] {
+        Type::Struct(s) => {
+            for (f, offset) in p.structs[s].fields.iter().zip(fields) {
+                scalars(p, layouts, f.ty, at + offset, out, whole);
+            }
+        }
+        Type::Enum(e) => {
+            // An enum stored as a pointer has no tag (`Program::nullable`).
+            if !p.enums[e].untagged && null.is_none() {
+                part(at, 4, false);
+            }
+            for (v, offsets) in p.enums[e].variants.iter().zip(variants) {
+                // LLVM clears the fields together where the tag is set apart.
+                if let Some(first) = offsets.iter().min() {
+                    whole.push((at + first, at + size));
+                }
+                for (&f, offset) in v.fields.iter().zip(offsets) {
+                    scalars(p, layouts, f, at + offset, out, whole);
+                }
+            }
+        }
+        Type::Array(element, n) => {
+            for i in 0..n as u32 {
+                scalars(
+                    p,
+                    layouts,
+                    element,
+                    at + i * layouts[element.0].size,
+                    out,
+                    whole,
+                );
+            }
+        }
+        Type::Slice(_) => {
+            part(at, fields[1], true);
+            part(at + fields[1], size - fields[1], false);
+        }
+        Type::Pointer(_) | Type::FnPtr(..) => part(at, *size, true),
+        _ => part(at, *size, false),
+    }
+}
+
 /// Internal layout matches the current C representation for explicit runtime
 /// bindings. Only qualified extern types make a public C-layout promise.
 /// Pointers, function addresses and a slice's length are as wide as the
@@ -279,6 +466,136 @@ mod tests {
         }
         assert_eq!((l[4].size, l[4].align), (4, 4));
         assert_eq!(l[4].fields, [0, 0, 0, 4]);
+    }
+
+    #[test]
+    fn a_word_is_a_pointer_only_where_every_variant_has_one() {
+        use WordKind::{Address, Bytes, Vector};
+        let vector = |lanes, bytes| Vector { lanes, bytes };
+        let plain = |fields: &[usize]| Struct {
+            name: "S".into(),
+            linkage: Linkage::Internal,
+            copy: true,
+            discard: true,
+            has_erased_fields: false,
+            align: None,
+            fields: fields
+                .iter()
+                .map(|&t| Field {
+                    name: "f".into(),
+                    ty: TypeId(t),
+                })
+                .collect(),
+        };
+        let choice = |untagged, variants: &[&[usize]]| proverb_erase::Enum {
+            name: "E".into(),
+            linkage: Linkage::Internal,
+            untagged,
+            variants: variants
+                .iter()
+                .map(|fields| proverb_erase::Variant {
+                    name: "V".into(),
+                    fields: fields.iter().map(|&t| TypeId(t)).collect(),
+                })
+                .collect(),
+        };
+        let integer = |bits| Type::Integer {
+            bits,
+            signed: false,
+        };
+        let cases: Vec<(Type, Option<Vec<WordKind>>)> = vec![
+            // 0 to 6: the parts
+            (Type::Unit, Some(vec![])),
+            (Type::U32, Some(vec![Bytes(4)])),
+            (integer(64), Some(vec![Bytes(8)])),
+            (integer(8), Some(vec![Bytes(1)])),
+            (Type::Pointer(TypeId(1)), Some(vec![Address])),
+            (Type::Slice(TypeId(1)), Some(vec![Address, Bytes(8)])),
+            (integer(128), Some(vec![Bytes(8), Bytes(8)])),
+            // (u32, u32), (u8, u64), (ptr, u8), (u128, u64)
+            (Type::Struct(0), Some(vec![Bytes(8)])),
+            (Type::Struct(1), Some(vec![Bytes(8), Bytes(8)])),
+            (Type::Struct(2), Some(vec![Address, Bytes(8)])),
+            (Type::Struct(3), Some(vec![Bytes(8); 4])),
+            // Arrays that end inside a word, fill four, need a fifth, or
+            // have many elements and no bytes.
+            (Type::Array(TypeId(3), 3), Some(vec![Bytes(3)])),
+            (Type::Array(TypeId(2), 4), Some(vec![Bytes(8); 4])),
+            (Type::Array(TypeId(4), 4), Some(vec![Address; 4])),
+            (Type::Array(TypeId(3), 33), None),
+            (Type::Array(TypeId(0), 1 << 40), Some(vec![])),
+            // Arrays of small numbers over a word, alone in a struct, and
+            // beside another field
+            (Type::Array(TypeId(3), 8), Some(vec![Bytes(8)])),
+            (Type::Array(TypeId(3), 9), Some(vec![vector(9, 1)])),
+            (Type::Array(TypeId(1), 3), Some(vec![vector(3, 4)])),
+            (
+                Type::Array(TypeId(3), 20),
+                Some(vec![vector(16, 1), vector(4, 1)]),
+            ),
+            (Type::Array(TypeId(1), 8), Some(vec![vector(4, 4); 2])),
+            (Type::Struct(4), Some(vec![vector(4, 4); 2])),
+            (Type::Struct(5), Some(vec![Bytes(8), Bytes(8)])),
+            // None | Some(u32), None | Some(ptr), ptr | u64, a slice or not. The
+            // second is stored as the pointer.
+            (Type::Enum(0), Some(vec![Bytes(8)])),
+            (Type::Enum(1), Some(vec![Address])),
+            (Type::Enum(2), Some(vec![Bytes(8), Bytes(8)])),
+            (Type::Enum(3), Some(vec![Bytes(8), Address, Bytes(8)])),
+            // A union of a pointer and nothing, and of a pointer and a u32
+            (Type::Enum(4), Some(vec![Address])),
+            (Type::Enum(5), Some(vec![Bytes(8)])),
+            // None | Some((u32, u32))
+            (Type::Enum(6), Some(vec![Bytes(8), Bytes(4)])),
+            // None | Two(u32, u32), and Two(u32, u32) | Bytes(u8, [u8; 20])
+            (Type::Enum(7), Some(vec![Bytes(8), Bytes(4)])),
+            (
+                Type::Enum(8),
+                Some(vec![Bytes(8), Bytes(8), Bytes(8), Bytes(4)]),
+            ),
+        ];
+        let p = Program {
+            types: cases.iter().map(|(t, _)| t.clone()).collect(),
+            structs: vec![
+                plain(&[1, 1]),
+                plain(&[3, 2]),
+                plain(&[4, 3]),
+                plain(&[6, 2]),
+                plain(&[20, 0]),
+                plain(&[18, 1]),
+            ],
+            enums: vec![
+                choice(false, &[&[], &[1]]),
+                choice(false, &[&[], &[4]]),
+                choice(false, &[&[4], &[2]]),
+                choice(false, &[&[], &[5]]),
+                choice(true, &[&[4], &[]]),
+                choice(true, &[&[4], &[1]]),
+                choice(false, &[&[], &[7]]),
+                choice(false, &[&[], &[1, 1]]),
+                choice(false, &[&[1, 1], &[3, 19]]),
+            ],
+            ..Program::default()
+        };
+        let l = layouts(&p).unwrap();
+        let cuts = |t| -> Vec<Vec<u32>> {
+            let words = words(&p, &l, TypeId(t)).unwrap();
+            words.into_iter().map(|w| w.cuts).collect()
+        };
+        // `(u32, u32)` starts inside the first word and ends in the second.
+        let last = p.types.len() - 1;
+        assert_eq!(cuts(last - 2), [vec![4], vec![]]);
+        // So do two fields of a variant.
+        assert_eq!(cuts(last - 1), [vec![4], vec![]]);
+        // The 20 bytes start at 5. A cut there would go through a `u32`.
+        assert_eq!(cuts(last), [vec![4], vec![4, 5], vec![4, 5], vec![]]);
+        assert_eq!(cuts(7), vec![Vec::<u32>::new(); 1]);
+        assert_eq!(cuts(10), vec![Vec::<u32>::new(); 4]);
+        for (i, (ty, expected)) in cases.iter().enumerate() {
+            let words = words(&p, &l, TypeId(i));
+            let kinds = words.map(|words| words.iter().map(|w| w.kind).collect::<Vec<_>>());
+            assert_eq!(&kinds, expected, "{ty:?}");
+        }
     }
 
     #[test]

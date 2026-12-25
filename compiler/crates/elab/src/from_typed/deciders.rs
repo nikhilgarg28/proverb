@@ -219,7 +219,7 @@ mod tests {
                 .push(proverb_core::proof_kernel::Definition {
                     name: name.into(),
                     r#type: lower(&ty),
-                    value: lower(&value).into(),
+                    value: lower(&value),
                     opaque_body: false,
                 });
         }
