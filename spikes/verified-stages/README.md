@@ -253,8 +253,8 @@ Results on main at `81e16072e`:
 - It agrees with the direct reading of the specification on the same 2,015,539
   programs ([stage/brute_byname.c](stage/brute_byname.c)).
 - It takes 3 to 8 ns per token from 1,000 to 1,000,000 tokens (more when the
-  table is much larger than the program), and is as fast as Rust within about
-  15% on the smallest inputs and 5% elsewhere, both through LLVM
+  table is much larger than the program). Through LLVM it is as fast as Rust:
+  within 20% on 1,000 tokens and 5% on more
   ([speed/compare_byname.c](speed/compare_byname.c)). That holds against the
   same algorithm in Rust and against one with an undo list in a `Vec`.
 - Size, without comments: the same 35 lines of specification, 560 lines in
