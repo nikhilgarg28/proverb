@@ -1856,7 +1856,11 @@ impl<'a> Emit<'a> {
         if written.len() != f.params.len() {
             return unsupported(decl, "a parameter list the compiler could not read");
         }
-        for (p, syntax) in f.params.iter().zip(written) {
+        let label = self.label_parameter(f);
+        for (i, (p, syntax)) in f.params.iter().zip(written).enumerate() {
+            if label == Some(i) {
+                continue;
+            }
             let token = tree.node(p.decl);
             let ty = match syntax
                 .children()
@@ -1999,7 +2003,7 @@ impl<'a> Emit<'a> {
                 erased: false,
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some(),
-                instruction: asm::instruction(self.resolved, f),
+                instruction: asm::instruction(self.resolved, self.sigs, f),
             },
             unwritten: self
                 .body
@@ -3054,6 +3058,8 @@ impl<'a> Emit<'a> {
         let parts: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).collect();
         let mut diverged = false;
         for (i, s) in parts.iter().enumerate() {
+            // control comes to a label of asm code by the jumps to it
+            diverged &= s.kind() != K::LabelStmt;
             if diverged && let Some(proof) = self.unreachable_proof(*s) {
                 return unsupported(proof, "a proof statement in unreachable source");
             }
@@ -3075,6 +3081,7 @@ impl<'a> Emit<'a> {
                     }
                 }
                 K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
+                K::LabelStmt => stmts.push(self.label_statement(*s)?),
                 // a declaration in a block is a declaration of its own, with
                 // a tree of its own; it runs nothing here (`mod.names.block`)
                 K::FnItem
@@ -3880,7 +3887,10 @@ impl<'a> Emit<'a> {
         } else {
             last
         };
-        self.def_at(tok)
+        match self.def_at(tok)? {
+            Def::Member => Some(self.register_variant(p, tok).unwrap_or(Def::Member)),
+            def => Some(def),
+        }
     }
 
     /// The variant `v` of the enum `id`, that `n` builds. An arm of a
@@ -4600,7 +4610,10 @@ impl<'a> Emit<'a> {
                 self.logic = was;
                 return e;
             }
-            K::CallExpr => self.call(n)?,
+            K::CallExpr => match self.label_of_jump(n) {
+                Some(label) => self.jump(n, label)?,
+                None => self.call(n)?,
+            },
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
             // `a..b` is std's `Range { start: a, end: b }` (`ops.range`)
@@ -6970,7 +6983,11 @@ impl<'a> Emit<'a> {
         }
         let mut callee = callee;
         let mut args = Vec::with_capacity(written.len());
+        let label = self.label_parameter(sig);
         for (i, (a, m)) in written.into_iter().zip(Self::modes(sig)).enumerate() {
+            if label == Some(i) {
+                continue;
+            }
             let logical = i >= offset && {
                 let p = &sig.params[i - offset];
                 self.logical_parameter(sig, p.mode, p.ty)

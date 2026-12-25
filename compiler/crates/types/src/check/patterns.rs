@@ -237,13 +237,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn variant_of(&self, p: Node<'_>) -> Option<(ItemId, usize)> {
+    fn variant_of(&mut self, p: Node<'r>, ty: Ty) -> Option<(ItemId, usize)> {
         let name = p
             .children()
             .take_while(|c| !matches!(c.kind(), K::LParen | K::LBrace))
             .filter(|c| c.kind() == K::Ident)
             .last()?;
-        match self.cx.reader.def(self.file, name.index())? {
+        match self.def_for(name, Some(ty))? {
             Def::Variant(id, i) => Some((id, i as usize)),
             _ => None,
         }
@@ -286,7 +286,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(name) = p.child(K::Ident) else {
                     return reported(opaque);
                 };
-                match self.cx.reader.def(self.file, name.index()) {
+                match self.def_for(name, Some(ty)) {
                     Some(Def::Variant(..)) => self.lower_variant(p, ty, &subs, opaque),
                     Some(Def::Item(id)) => {
                         match self.const_value(id).and_then(|v| self.value_ctor(ty, v)) {
@@ -299,6 +299,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     // a const generic parameter, reported
                     Some(Def::Local(l)) if l.kind == LocalKind::Generic => reported(opaque),
+                    // `Set` or `Unset` for no register, reported
+                    Some(Def::Member) => reported(opaque),
                     _ => Pat::Wild,
                 }
             }
@@ -330,7 +332,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Pat::Ctor(Ctor::Single, self.positional(&subs, &parts, opaque))
             }
             K::PathPat | K::TupleStructPat => {
-                if self.variant_of(p).is_some() {
+                if self.variant_of(p, ty).is_some() {
                     self.lower_variant(p, ty, &subs, opaque)
                 } else {
                     match self.shape(ty) {
@@ -405,7 +407,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn lower_variant(&mut self, p: Node<'r>, ty: Ty, subs: &[Node<'r>], opaque: &mut bool) -> Pat {
-        let Some((_, i)) = self.variant_of(p) else {
+        let Some((_, i)) = self.variant_of(p, ty) else {
             return reported(opaque);
         };
         let Shape::Variants(vs) = self.shape(ty) else {
@@ -1088,7 +1090,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::TupleStructPat | K::PathPat => match self.shape(ty) {
                 Shape::Variants(vs) => {
-                    let (_, i) = self.variant_of(p)?;
+                    let (_, i) = self.variant_of(p, ty)?;
                     let parts = vs.get(i)?.clone();
                     self.positional_dropped(&subs, &parts, |i| format!("part {i} of the payload"))
                 }

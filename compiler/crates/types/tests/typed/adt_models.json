@@ -88,8 +88,8 @@
     "std::option::Option",
     "std::logical::PartialEquiv::equiv",
     "std::logical::Model",
-    "std::option::impl#6ac327109917cb275cbd7c70bdfd19eae1e79e99583da43b69718226f1d29014",
-    "std::prim::impl#fca486ba428aa8c3082e81d6bf7b03c721f56a17e241363bd27c398157131860"
+    "std::option::impl#6759ad7691c238a6a405da96ccd43088c2bde3a1be93df9d47b2ad953a5d5b35",
+    "std::prim::impl#4ee9e1fbaa7418353cf3d67a0ef56b4790b99e91f64b9d8f1baf6c4b0ffb21f1"
   ],
   "file": 37,
   "module": "adt_models",

@@ -273,6 +273,10 @@ pub struct FnAttrs {
 pub struct Instruction {
     pub arch: String,
     pub text: String,
+    /// The label that a jump goes to, by its name in the text (`asm.jump`).
+    /// It is no parameter of the function here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<String>,
 }
 
 /// A register of an architecture, by the assembler's name (`asm.reg`).
@@ -807,6 +811,33 @@ pub struct Asm {
     pub body: Block,
 }
 
+/// A label of asm code (`asm.label`). Its place in the block's statements is
+/// where it stands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Label {
+    pub node: NodeId,
+    pub name: String,
+    /// What every way in proves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<LoopGive>,
+    /// The statement before which its paths split (`asm.label.facts`).
+    pub branch: u32,
+    /// The statements on the paths from there to the label.
+    pub paths: Vec<u32>,
+}
+
+/// The call of an instruction that may jump (`asm.jump`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Jump {
+    /// Its result says whether it jumped; one that always jumps has none.
+    pub call: Expr,
+    /// The label's name.
+    pub to: String,
+    /// The proofs for the label's `needs`, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Entry>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExprKind {
@@ -957,6 +988,8 @@ pub enum ExprKind {
     Block(Block),
     /// `asm x86_64 [rax = e] { .. }` (`asm.block`).
     Asm(Box<Asm>),
+    /// A jump, a statement of asm code.
+    Jump(Box<Jump>),
     /// What the register `register` holds (`asm.reg.read`): a place, whose
     /// use needs a proof that the register is `Set`.
     Held {
@@ -1375,6 +1408,8 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
+    /// `'next: needs(..)` in asm code.
+    Label(Box<Label>),
     /// `rewrite from => to by proof;` (`logic.rewrite`): `from` and `to`
     /// are terms of one type, or two propositions; `proof` proves
     /// `from === to`, or `from <==> to` for propositions, and `None` is a

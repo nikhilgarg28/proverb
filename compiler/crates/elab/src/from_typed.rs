@@ -6055,7 +6055,7 @@ impl Types<'_> {
         }
         let sig = c::FnSig {
             instruction: f.attrs.instruction.as_ref().map(|i| c::Instruction {
-                jump: None,
+                jump: i.jump.clone(),
                 arch: i.arch.clone(),
                 text: i.text.clone(),
             }),
@@ -6467,6 +6467,19 @@ enum Frame {
     EndAsm {
         gone: Vec<String>,
     },
+    /// Labels whose paths split here (`asm.label`), each with the code after
+    /// it, and the code from here to the first label. One of them is `None`:
+    /// it is the rest of the block.
+    Labels {
+        points: Vec<(c::LabelHead, Option<Closed>)>,
+        rest: Option<Closed>,
+    },
+    /// A conditional jump: the rest of the block is where it does not jump.
+    Branch {
+        r: c::RVal,
+        h: String,
+        taken: Closed,
+    },
     /// Fix the variant of a union place (`core.check.select`).
     Select {
         p: c::Place,
@@ -6780,6 +6793,43 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     (start, vec![], chain)
                 }
                 Frame::EndAsm { gone } => (c::Stmt::EndAsm { gone, rest }, vec![], chain),
+                Frame::Labels {
+                    points,
+                    rest: first,
+                } => {
+                    let mut open = Some((*rest, reverse(chain)));
+                    let mut code = |closed: Option<Closed>| {
+                        closed
+                            .or_else(|| open.take())
+                            .expect("one code is the rest of the block")
+                    };
+                    let (first, origins) = code(first);
+                    let mut children = vec![origins];
+                    let mut closed = vec![];
+                    for (head, body) in points {
+                        let (body, origins) = code(body);
+                        closed.push((head, body));
+                        children.push(origins);
+                    }
+                    let labels = c::Stmt::Labels {
+                        points: closed,
+                        rest: Box::new(first),
+                    };
+                    (labels, children, vec![])
+                }
+                Frame::Branch {
+                    r,
+                    h,
+                    taken: (taken, origins),
+                } => {
+                    let branch = c::Stmt::Branch {
+                        r,
+                        h,
+                        taken: Box::new(taken),
+                        rest,
+                    };
+                    (branch, vec![origins], chain)
+                }
                 Frame::Select { p, v, proof, h } => {
                     let select = c::Stmt::Select {
                         p,
@@ -7627,6 +7677,8 @@ struct Body<'a> {
     /// The registers of the asm block whose instructions these are
     /// (`asm.code`).
     asm_registers: Option<Vec<String>>,
+    /// The labels of its asm code, in the order of the text.
+    asm_labels: Vec<asm::Label>,
     /// The accessor calls an alias names, each with the depth of the block
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
@@ -8396,6 +8448,7 @@ impl<'a> Body<'a> {
             },
             holds: vec![],
             asm_registers: None,
+            asm_labels: vec![],
             alias_holds: vec![],
             found: vec![],
             held_from: BTreeMap::new(),
@@ -9003,6 +9056,10 @@ impl<'a> Body<'a> {
         if self.level > 0 {
             match &f {
                 Frame::Assign {
+                    r: c::RVal::Call { binds, .. },
+                    ..
+                }
+                | Frame::Branch {
                     r: c::RVal::Call { binds, .. },
                     ..
                 }
@@ -11298,6 +11355,7 @@ impl<'a> Body<'a> {
         self.at = match s {
             t::Stmt::Let { pat, .. } => pat.node,
             t::Stmt::Expr(e) => e.node,
+            t::Stmt::Label(label) => label.node,
             t::Stmt::Rewrite { from, .. } => from.node,
         };
         match s {
@@ -11544,6 +11602,7 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
+            t::Stmt::Label(label) => return unsupported(label.node, "a label outside asm code"),
             t::Stmt::Rewrite { from, to, proof } => {
                 self.rewrite(from, to, proof.as_deref())?;
             }

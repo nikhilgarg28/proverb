@@ -3255,6 +3255,7 @@ fn derive_reporting(
         .or_else(|| nat_difference(k, st, l, goal))
         .or_else(|| congruence(k, st, l, goal))
         .or_else(|| same_constructor(k, st, l, goal))
+        .or_else(|| register_holds(k, st, l, goal))
         .or_else(|| same_record(k, st, l, goal))
         .or_else(|| cases_along(k, st, l, goal, known))
         .or_else(|| refine(k, st, l, goal))
@@ -5324,6 +5325,91 @@ fn same_constructor(
         let h = derive_t(k, st, l, eq)?;
         Some(Along { level, ty, t, v, h })
     })
+}
+
+/// `r = Set(e)` for a register or flag `r`, from proofs that `r` is `Set`
+/// and that `r.get()` is `e` (`asm.reg.facts`), by the cases of `r`:
+/// `Unset` contradicts the first, and `Set(a).get()` is `a`. The name only
+/// selects a candidate: no other type has this step in a hole.
+fn register_holds(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let [ty, r, set] = eq_parts(st, goal)?;
+    let (name, _, params) = spine(st, ty)?;
+    let union = name.strip_suffix(".model")?;
+    if !union.starts_with("foundation::arch::") {
+        return None;
+    }
+    let (rec, get) = (format!("{name}.rec"), format!("{union}::get"));
+    let (made, _, args) = spine(st, set)?;
+    if made != format!("{name}.Set") || args.len() != params.len() + 1 {
+        return None;
+    }
+    let e = args[params.len()];
+    let (set, _) = app(st, set)?;
+    let held = {
+        let ind = k.inductives().find(|ind| ind.name == name)?;
+        let [_, ctor] = &ind.ctors[..] else {
+            return None;
+        };
+        let mut t = c::tree::id(st, &c::tree::embed(&ctor.r#type));
+        for p in &params {
+            let (_, body) = pi(st, t)?;
+            t = instantiate(st, body, *p);
+        }
+        pi(st, t)?.0
+    };
+    // `matches!(x, Set(_))` and `x.get() = e` at a value `x`
+    let is_set = |st: &mut Store, x: Tm| {
+        let rec = mk::c(st, &rec, &[1]);
+        let rec = mk::apps(st, rec, params.iter().copied());
+        let prop = mk::sort(st, 0);
+        tm!(st, [rec [fun ty prop] ["False"] [fun held ["True"]] x])
+    };
+    let reads = |st: &mut Store, x: Tm| {
+        let get = konst(st, &get);
+        let get = mk::apps(st, get, params.iter().copied());
+        tm!(st, ["Eq" @[1] held [get x] e])
+    };
+    let (is_set_r, reads_r) = (is_set(st, r), reads(st, r));
+    let h = derive_t(k, st, l, is_set_r)?;
+    let read = derive_t(k, st, l, reads_r)?;
+    // `matches!(x, Set(_)) -> x.get() = e -> x = Set(e)`
+    let motive = |st: &mut Store, x: Tm| {
+        let (p, q) = (is_set(st, x), reads(st, x));
+        tm!(st, [pi p [pi q ["Eq" @[1] ty x [set e]]]])
+    };
+    let (x, a) = ("$register", "$held");
+    let unset = {
+        let unset = konst(st, &format!("{}.Unset", rec.strip_suffix(".rec")?));
+        let unset = mk::apps(st, unset, params.iter().copied());
+        let (p, q) = (is_set(st, unset), reads(st, unset));
+        tm!(st, [fun p [fun q ["False.elim" @[0] ["Eq" @[1] ty unset [set e]] {1}]]])
+    };
+    let is = {
+        let a_var = mk::var(st, a);
+        let at = mk::app(st, set, a_var);
+        let (p, q) = (is_set(st, at), reads(st, at));
+        let h = mk::bound(st, 0);
+        let same = tm!(st, ["Eq" @[1] ty at [set {1}]]);
+        let refl = tm!(st, ["Eq.refl" @[1] ty at]);
+        let along = Along::new(held, a_var, e, h).forward(st, same, refl);
+        let body = tm!(st, [fun p [fun q along]]);
+        let body = bind_var(st, body, a)?;
+        mk::lam(st, held, body)
+    };
+    let motive = {
+        let x_var = mk::var(st, x);
+        let body = motive(st, x_var);
+        let body = bind_var(st, body, x)?;
+        mk::lam(st, ty, body)
+    };
+    let rec = mk::c(st, &rec, &[0]);
+    let by_cases = mk::apps(st, rec, params.iter().copied());
+    Some(tm!(st, [by_cases motive unset is r h read]))
 }
 
 /// A record value written out (after head reduction): its shape and

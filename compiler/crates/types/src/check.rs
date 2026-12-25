@@ -10,7 +10,7 @@ use crate::codes;
 use crate::exposure::Use;
 use crate::queries::ScopeEntry;
 
-mod asm;
+pub(crate) mod asm;
 pub(crate) mod asm_jump;
 mod by;
 pub(crate) mod chain;
@@ -6554,6 +6554,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
             self.model_expected = match exp {
                 Some(e) if self.logic && self.model_view(e.ty).is_some() => Some(e.ty),
+                // `rax === Set(5)` (`asm.reg`)
+                Some(e) if self.asm_code && self.register_holds(e.ty).is_some() => Some(e.ty),
                 _ => None,
             };
         }
@@ -7911,7 +7913,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let name = last.text(self.text);
-        match self.cx.reader.def(self.file, last.index()) {
+        match self.def_for(last, expected) {
             Some(Def::Local(l)) => match self.locals.get(&l.decl) {
                 Some(loc) => loc.ty,
                 None => {
@@ -8061,6 +8063,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.not_a_value(last, format!("`{name}` is a type, where a value is needed"));
                 self.error_ty()
             }
+            Some(Def::Member) if self.no_register_here(last) => self.error_ty(),
             Some(Def::Member) => {
                 // `Type::name`: an associated function or constant
                 if self.logic
@@ -8440,7 +8443,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(last) = names.last().copied() else {
             return self.unchecked_args(&args);
         };
-        let def = self.cx.reader.def(self.file, last.index());
+        let def = self.def_for(last, expected);
         if let Some(any) = self.constructed(callee, def, any_expected) {
             return self.construct_any(n, callee, any, &args);
         }
@@ -8509,6 +8512,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 let l = self.tys.mk_list(&targs);
                 self.mk(Kind::Adt(id, l))
+            }
+            Some(Def::Member) if self.no_register_here(last) => {
+                self.unchecked_args(&args);
+                self.error_ty()
             }
             Some(Def::Member) => {
                 if let [.., qualifier, _] = names.as_slice()
@@ -13538,7 +13545,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(name) = p.child(K::Ident) else {
                     return;
                 };
-                match self.cx.reader.def(self.file, name.index()) {
+                match self.def_for(name, Some(ty)) {
                     // a later alternative's name for the first's local
                     // (`ops.pat.or`): the same type in each
                     Some(Def::Local(l)) => {
@@ -13560,6 +13567,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     // a variant with no payload, named alone: `None`
                     Some(Def::Variant(..)) => self.variant_pattern(p, ty, mode),
+                    Some(Def::Member) if self.no_register_here(name) => {}
                     _ => self.bind(name, ty, p.child(K::Mut).is_some(), mode),
                 }
             }
@@ -14420,8 +14428,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(last) = names.last().copied() else {
             return;
         };
-        let def = self.cx.reader.def(self.file, last.index());
+        let def = self.def_for(last, Some(ty));
         match def {
+            Some(Def::Member) if self.no_register_here(last) => {
+                for s in subs {
+                    let u = self.unknown();
+                    self.pattern(s, u, mode);
+                }
+                return;
+            }
             Some(Def::Builtin(i)) if is_any_builtin(i) => {
                 return self.any_pattern(p, ty, mode, None);
             }

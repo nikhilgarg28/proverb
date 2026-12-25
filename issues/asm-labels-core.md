@@ -1,7 +1,8 @@
 # Labels of asm code in the core
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, on a decision card, 2026-12-25
 - **Blocks:** labels and jumps in the build of RFCs 0121 and 0130
 - **Rules:** `asm.jump`, `asm.label`, `asm.label.facts`, `core.check.join`, `core.check.loop`
 
@@ -54,3 +55,6 @@ A adds two rules to the checker, both close to rules it has.
 ## Log
 
 - 2026-12-25: opened with the build of labels. The build goes on with (a).
+- 2026-12-25, later: the owner chose "A group of joins", which is (a). `core.check.labels` and the
+  forms `labels`, `branch` and `goto` still need their text in chapter 13. That is a design change
+  of its own.

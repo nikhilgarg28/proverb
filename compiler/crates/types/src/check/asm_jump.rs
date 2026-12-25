@@ -219,10 +219,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(declares) = item_of(local.decl) else {
                     continue;
                 };
-                if declares == use_
-                    || flow.sees(declares, use_)
-                    || reported.contains(&local.decl)
-                {
+                if declares == use_ || flow.sees(declares, use_) || reported.contains(&local.decl) {
                     continue;
                 }
                 reported.push(local.decl);
@@ -245,7 +242,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         format!("a jump to `{to}` goes past where `{shown}` is declared"),
                     );
                 }
-                self.report(d.help("declare it before the jump, or ask for it in the `needs` of the label"));
+                self.report(
+                    d.help("declare it before the jump, or ask for it in the `needs` of the label"),
+                );
             }
         }
     }

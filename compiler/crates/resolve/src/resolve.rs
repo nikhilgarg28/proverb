@@ -1630,6 +1630,11 @@ impl<'w> R<'w> {
             }
             return Def::SelfType;
         }
+        // the variants of the register types, which types tell apart
+        // (`asm.reg`)
+        if self.asm_code.is_some() && !self.type_namespace && matches!(text, "Set" | "Unset") {
+            return Def::Member;
+        }
         let lexical = self.lexical_lookup(text, self.type_namespace);
         if let Some(def) = self.select_name(name, lexical) {
             return def;
@@ -1650,10 +1655,6 @@ impl<'w> R<'w> {
             return def;
         }
         if !self.quiet && !self.type_namespace {
-            // the variants of the register types, which types tell apart
-            if self.asm_code.is_some() && matches!(text, "Set" | "Unset") {
-                return Def::Member;
-            }
             if let Some(arch) = self.asm_code
                 && self.no_such_register(arch, name)
             {
@@ -2467,6 +2468,9 @@ impl<'w> R<'w> {
 
     fn matched_name(&mut self, name: Node<'w>) -> Option<Def> {
         let text = self.text(name);
+        if self.asm_code.is_some() && matches!(text, "Set" | "Unset") {
+            return Some(Def::Member);
+        }
         let outer = if self
             .locals
             .iter()

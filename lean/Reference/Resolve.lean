@@ -785,15 +785,15 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
   if let some (_, d) := (← get).imports.find? (fun (nm, d) => nm == name && match d with | .module _ => true | _ => false) then return some d
   return none
 
-/-- What a name means by the rules of asm code alone, where nothing in scope
-has it: `Set` and `Unset`, whose union types say, and the errors for a name
-that is a register somewhere else. -/
+/-- What a name means by the rules of asm code alone: `Set` and `Unset`, whose
+union types say, and where nothing in scope has it, the errors for a name that
+is a register somewhere else. -/
 def asmName (name : String) (tok : Nat) (ty : Bool) : M (Option Def) := do
   if ty then return none
   let st ← get
   if st.asmCode.isNone && st.asmInput.isNone then return none
-  if (← lookup name tok (quiet := true)).isSome then return none
   if st.asmCode.isSome && (name == "Set" || name == "Unset") then return some .member
+  if (← lookup name tok (quiet := true)).isSome then return none
   let bad := st.asmCode.any (noRegisterHere · name) ||
     st.asmInput.any (fun a => (registers a).contains name)
   if bad then
@@ -881,7 +881,9 @@ def patSegs (f : SFile) (n : Nat) : Array Nat :=
 variant (`ops.pat.const`); `none` when the name binds. -/
 def matchedName (tok : Nat) : M (Option Def) := do
   let c ← read
-  match (← lookup (c.f.text tok) tok (quiet := true)) with
+  let name := c.f.text tok
+  if (← get).asmCode.isSome && (name == "Set" || name == "Unset") then return some .member
+  match (← lookup name tok (quiet := true)) with
   | some (.item i) =>
     let k := c.w.items[i]!.kind
     if k == "StaticItem" then report "P0108" tok

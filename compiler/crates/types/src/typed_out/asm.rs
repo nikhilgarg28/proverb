@@ -2,6 +2,9 @@
 //! block, and an operand or a value that reads one reads what it holds.
 
 use super::{Emit, R, Unsupported, unsupported};
+use crate::asm_flow::{Flow, Step};
+use crate::check::asm::register_variant;
+use crate::check::asm_jump::{label_needs, label_parameter};
 use crate::check::{exprs, first_expr};
 use crate::items::{FnSig, Sigs};
 use crate::ty::{Kind, Ty};
@@ -26,12 +29,14 @@ fn arch_of(resolved: &Resolved, file: FileId) -> Option<(&str, bool)> {
 }
 
 /// What an instruction's declaration says of it (`asm.instr`).
-pub(super) fn instruction(resolved: &Resolved, f: &FnSig) -> Option<t::Instruction> {
+pub(super) fn instruction(resolved: &Resolved, sigs: &Sigs, f: &FnSig) -> Option<t::Instruction> {
     let text = f.instruction.clone()?;
     let (arch, _) = arch_of(resolved, f.file)?;
+    let label = label_parameter(&resolved.world, sigs, f);
     Some(t::Instruction {
         arch: arch.to_owned(),
         text,
+        jump: label.map(|i| f.params[i].name.clone()),
     })
 }
 
@@ -59,6 +64,25 @@ pub(super) fn in_register(resolved: &Resolved, item: ItemId) -> bool {
 }
 
 impl<'a> Emit<'a> {
+    /// The variant of a register's type that `Set` or `Unset` alone is, in
+    /// the pattern, the value or the callee `p` (`asm.reg`).
+    pub(super) fn register_variant(&self, p: Node<'_>, tok: Node<'_>) -> Option<Def> {
+        let name = tok.text(self.text);
+        if !matches!(name, "Set" | "Unset") {
+            return None;
+        }
+        let types = |n: Node<'_>| self.body.exprs.get(&n.index()).copied();
+        let ty = self.body.pats.get(&p.index()).copied();
+        // a call's callee has no type of its own
+        let ty = ty.or_else(|| types(p)).or_else(|| types(p.parent()?))?;
+        let Kind::Adt(id, _) = self.view.kind(self.carrier(ty)) else {
+            return None;
+        };
+        let world = &self.resolved.world;
+        let of_a_register = world.in_arch(world.item(id).module);
+        of_a_register.then(|| register_variant(self.sigs, id, name))?
+    }
+
     /// What a register of type `ty` holds, `None` for any other type.
     fn register_holds(&self, ty: Ty) -> Option<Ty> {
         let Kind::Adt(item, _) = self.view.kind(ty) else {
@@ -158,10 +182,11 @@ impl<'a> Emit<'a> {
         // an instruction at the end is a statement like the others
         if let Some(tail) = block
             .tail
-            .take_if(|t| matches!(t.kind, t::ExprKind::Call { .. }))
+            .take_if(|t| matches!(t.kind, t::ExprKind::Call { .. } | t::ExprKind::Jump(_)))
         {
             block.stmts.push(t::Stmt::Expr(*tail));
         }
+        self.label_paths(&mut block)?;
         let mut kept = Vec::new();
         if block.tail.is_some()
             && let Some(tail) = body.children().filter(|c| !c.is_token()).last()
@@ -209,6 +234,124 @@ impl<'a> Emit<'a> {
             }
         }
         Ok(out)
+    }
+
+    pub(super) fn label_parameter(&self, f: &FnSig) -> Option<usize> {
+        label_parameter(&self.resolved.world, self.sigs, f)
+    }
+
+    /// The label that the call at `n` jumps to, by the token that declares
+    /// it, if it is a call of a jump (`asm.jump`).
+    pub(super) fn label_of_jump(&self, n: Node<'a>) -> Option<Node<'a>> {
+        let call = self.body.calls.get(&n.index())?;
+        let at = self.label_parameter(&self.sigs.fns[call.function.0 as usize])?;
+        let label = exprs(n.child(K::Args)?).get(at)?.child(K::Label)?;
+        match self.def_at(label)? {
+            Def::Local(l) => Some(self.node(l.decl)),
+            _ => None,
+        }
+    }
+
+    /// `jne('next) # (..)`: the entries of the label follow those of the
+    /// instruction (`asm.label.facts`).
+    pub(super) fn jump(&mut self, n: Node<'a>, label: Node<'a>) -> R<t::ExprKind> {
+        let written = match &self.givens {
+            Some((at, slots)) if *at == n.index() => slots.clone(),
+            _ => Vec::new(),
+        };
+        let own = match self.body.calls.get(&n.index()) {
+            Some(call) => self.sigs.fns[call.function.0 as usize].needs.len(),
+            None => 0,
+        };
+        let kind = self.call(n)?;
+        let never = self.expr_ty(n)?;
+        let ty = match self.tys[never.0 as usize] {
+            t::Ty::Never => never,
+            // whether it jumps
+            _ => self.intern(t::Ty::Bool),
+        };
+        let call = self.node_expr(n, ty, kind);
+        let mut entries = Vec::new();
+        for i in 0..label.parent().into_iter().flat_map(label_needs).count() {
+            let given = written.get(own + i).copied().flatten();
+            entries.push(match given.filter(|a| a.kind() != K::Hole) {
+                Some(given) => t::Entry::Given(Box::new(self.expr(given)?)),
+                None => t::Entry::Hole,
+            });
+        }
+        Ok(t::ExprKind::Jump(Box::new(t::Jump {
+            call,
+            to: label.text(self.text).to_owned(),
+            entries,
+        })))
+    }
+
+    /// `'next: needs(h: @(P), ..)`. Where its paths split is known once the
+    /// block's statements are.
+    pub(super) fn label_statement(&mut self, s: Node<'a>) -> R<t::Stmt> {
+        let Some(name) = s.child(K::Label) else {
+            return unsupported(s, "a label with no name");
+        };
+        let mut needs = Vec::new();
+        for entry in label_needs(s) {
+            let Some(proof) = entry.proof_annotation() else {
+                return unsupported(entry, "a label that asks for something other than a proof");
+            };
+            let ty = self.proof_ty(proof)?;
+            let local = entry
+                .child(K::Ident)
+                .map(|h| self.declare(h, h.text(self.text), ty, false));
+            needs.push(t::LoopGive { ty, local });
+        }
+        Ok(t::Stmt::Label(Box::new(t::Label {
+            node: t::NodeId(name.index()),
+            name: name.text(self.text).to_owned(),
+            needs,
+            branch: 0,
+            paths: vec![],
+        })))
+    }
+
+    /// Find where the paths to each label of asm code split
+    /// (`asm.label.facts`).
+    fn label_paths(&self, code: &mut t::Block) -> R<()> {
+        let label_at = |name: &str| {
+            let named = |s: &t::Stmt| matches!(s, t::Stmt::Label(l) if l.name == name);
+            code.stmts.iter().position(named)
+        };
+        let mut steps = Vec::with_capacity(code.stmts.len());
+        for s in &code.stmts {
+            let e = match s {
+                t::Stmt::Label(_) => {
+                    steps.push(Step::Label);
+                    continue;
+                }
+                t::Stmt::Expr(e) | t::Stmt::Let { init: Some(e), .. } => e,
+                _ => {
+                    steps.push(Step::Line);
+                    continue;
+                }
+            };
+            let always = self.tys[e.ty.0 as usize] == t::Ty::Never;
+            steps.push(match &e.kind {
+                t::ExprKind::Jump(jump) => match label_at(&jump.to) {
+                    Some(to) => Step::Jump { to, always },
+                    None => return unsupported(self.node(e.node.0), "a jump out of its block"),
+                },
+                _ if always => Step::End,
+                _ => Step::Line,
+            });
+        }
+        let flow = Flow::of(steps);
+        for (i, s) in code.stmts.iter_mut().enumerate() {
+            let t::Stmt::Label(label) = s else { continue };
+            let Some(branch) = flow.branch(i) else {
+                return unsupported(self.node(label.node.0), "a label that nothing reaches");
+            };
+            label.branch = branch as u32;
+            label.paths = flow.paths(i).into_iter().map(|i| i as u32).collect();
+        }
+        Ok(())
     }
 
     /// The registers named under `n`, each by the token that declares it, in

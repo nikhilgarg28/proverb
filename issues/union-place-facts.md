@@ -1,7 +1,8 @@
 # What a match on a union in place tells about its value
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, on a decision card, 2026-12-25
 - **Blocks:** contracts of functions that read a union by `&`, or one that is not `Copy`
 - **Rules:** `core.check.select`, `ops.union`
 
@@ -48,3 +49,8 @@ The build of asm code goes on with (a), in the Lean model and the compiler:
 is (b), that part is taken back. With (a), `core.check.select` and the
 syntax of `select` in chapter 13, and `elab` in chapter 14, need the new
 form.
+
+### 2026-12-25, the owner's answer
+"Yes, same as an enum", which is (a). The build stays as it is. The text of
+`core.check.select`, `select` in chapter 13 and `elab` in chapter 14 follow in
+a design change of their own.

@@ -44,7 +44,33 @@ fn forever() -> ! {
     }
 }
 
+// `Set` alone is the variant of a register's type, whatever else has the name.
+struct Set(u32);
+
+fn alone(n: u64) -> u64 {
+    let _other = Set(1);
+    asm x86_64 [rcx = n, rax = 0] {
+    'next: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))))
+        add(&mut rax, 1);
+        dec(&mut rcx);
+        jne('next);
+        prove!(rcx === Set(0));
+        prove!(!(rcx === Unset));
+        rax.get()
+    }
+}
+
 // Wrong.
+fn holds_a_number(n: u64) {
+    asm x86_64 [rax = n] {
+        prove!(rax === Set(true));
+        prove!(n === Set(1));
+        prove!(n === Unset);
+    'end: needs(@(matches!(rax, Set(_, _))), @(matches!(n, Set(_))), @(matches!(n, Unset)))
+        jmp('end);
+    }
+}
+
 fn after_a_jump(n: u64) -> u64 {
     asm x86_64 [rax = n] {
         jmp('end);

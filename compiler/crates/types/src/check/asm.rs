@@ -9,9 +9,10 @@
 
 use super::{Exp, Fcx, Local, Mode, Origin, exprs, first_expr, last_segment, segments};
 use crate::codes;
+use crate::items::Sigs;
 use crate::ty::{IntTy, Kind, Store, Ty};
 use proverb_resolve::asm::Arch;
-use proverb_resolve::{Def, ItemKind, LocalKind};
+use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 
 /// The methods that read a register, and the type each reads it as where
@@ -19,6 +20,13 @@ use proverb_syntax::{Diagnostic, Kind as K, Node};
 fn is_read(name: &str) -> bool {
     matches!(name, "get" | "read" | "bool" | "char" | "f32" | "f64")
         || IntTy::from_name(name).is_some()
+}
+
+/// The variant `name` of the register type `id`.
+pub(crate) fn register_variant(sigs: &Sigs, id: ItemId, name: &str) -> Option<Def> {
+    let variants = &sigs.adts.get(&id)?.variants;
+    let at = variants.iter().position(|v| v.name == name)?;
+    Some(Def::Variant(id, at as u32))
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -145,7 +153,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// What a register of this type holds when it is `Set`.
-    fn register_holds(&mut self, register: Ty) -> Option<Ty> {
+    pub(super) fn register_holds(&mut self, register: Ty) -> Option<Ty> {
         let Kind::Adt(id, args) = self.kind(register) else {
             return None;
         };
@@ -157,6 +165,63 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let held = *set.payload.first()?;
         let args = self.tys.list(args).to_vec();
         Some(self.tys.subst(held, &args))
+    }
+
+    /// What the name at `tok` stands for where a value of type `ty` is
+    /// expected: in asm code `Set` and `Unset` alone are the variants of a
+    /// register's type, which only the types tell apart (`asm.reg`).
+    pub(super) fn def_for(&mut self, tok: Node<'r>, ty: Option<Ty>) -> Option<Def> {
+        let def = self.cx.reader.def(self.file, tok.index())?;
+        let name = tok.text(self.text);
+        if def != Def::Member || !self.asm_code || !matches!(name, "Set" | "Unset") {
+            return Some(def);
+        }
+        let Some(ty) = ty else {
+            return Some(def);
+        };
+        let id = match self.model_view(ty) {
+            Some((id, ..)) => id,
+            None => match self.kind(ty) {
+                Kind::Adt(id, _) => id,
+                _ => return Some(def),
+            },
+        };
+        let sigs = self.cx.sigs;
+        let reader = &self.cx.reader;
+        let of_a_register = reader.std().in_arch(reader.item(id).module);
+        let found = of_a_register.then(|| register_variant(sigs, id, name));
+        Some(found.flatten().unwrap_or(def))
+    }
+
+    /// Reports `Set` or `Unset` alone where [`Self::def_for`] found no
+    /// register's type expected. False for any other name.
+    pub(super) fn no_register_here(&mut self, tok: Node<'r>) -> bool {
+        let name = tok.text(self.text);
+        let path = match tok.parent() {
+            Some(p) if p.kind() == K::PathSeg => p.parent(),
+            p => p,
+        };
+        let alone = self.cx.reader.def(self.file, tok.index()) == Some(Def::Member)
+            && self.asm_code
+            && matches!(name, "Set" | "Unset")
+            && path.is_none_or(|p| p.child(K::ColonColon).is_none());
+        if alone {
+            self.report(
+                Diagnostic::new(
+                    codes::MISMATCH,
+                    format!("`{name}` alone says what a register holds, and none is expected here"),
+                    tok.span(),
+                    "not known to be about a register",
+                )
+                .help(format!(
+                    "write the register first, as in `rax === {name}{}`, or name the type, \
+                     as in `Gpr::{name}{}`",
+                    if name == "Set" { "(n)" } else { "" },
+                    if name == "Set" { "(n)" } else { "" },
+                )),
+            );
+        }
+        alone
     }
 
     /// Whether an expression is the name of a register, or of an alias of
@@ -409,12 +474,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.register_holds(register)
             }
             K::MethodCall if self.read_of(a).is_some() => None,
-            K::PathExpr
-            | K::Lit
-            | K::FieldExpr
-            | K::IndexExpr
-            | K::RefExpr
-            | K::LabelExpr => None,
+            K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr | K::LabelExpr => None,
             _ => {
                 self.asm_other(a);
                 let t = self.check(a, None);

@@ -1,84 +1,124 @@
 error[P0100]: nothing named `h` is in scope
-  --> app/main.prvb:99:27
+   --> app/main.prvb:125:27
+    |
+125 |         je('end) # (_, _, h);
+    |                           ^ not found
+
+error[P0200]: expected `u64`, found `bool`
+  --> app/main.prvb:66:28
    |
-99 |         je('end) # (_, _, h);
-   |                           ^ not found
+66 |         prove!(rax === Set(true));
+   |                            ^^^^ this is `bool`
+
+error[P0200]: `Set` alone says what a register holds, and none is expected here
+  --> app/main.prvb:67:22
+   |
+67 |         prove!(n === Set(1));
+   |                      ^^^ not known to be about a register
+help: write the register first, as in `rax === Set(n)`, or name the type, as in `Gpr::Set(n)`
+
+error[P0200]: `Unset` alone says what a register holds, and none is expected here
+  --> app/main.prvb:68:22
+   |
+68 |         prove!(n === Unset);
+   |                      ^^^^^ not known to be about a register
+help: write the register first, as in `rax === Unset`, or name the type, as in `Gpr::Unset`
+
+error[P0201]: `Gpr::Set` holds 1 value, and the pattern has 2
+  --> app/main.prvb:69:33
+   |
+69 |     'end: needs(@(matches!(rax, Set(_, _))), @(matches!(n, Set(_))), @(matches!(n, Unset)))
+   |                                 ^^^^^^^^^ 2 here
+
+error[P0200]: `Set` alone says what a register holds, and none is expected here
+  --> app/main.prvb:69:60
+   |
+69 |     'end: needs(@(matches!(rax, Set(_, _))), @(matches!(n, Set(_))), @(matches!(n, Unset)))
+   |                                                            ^^^ not known to be about a register
+help: write the register first, as in `rax === Set(n)`, or name the type, as in `Gpr::Set(n)`
+
+error[P0200]: `Unset` alone says what a register holds, and none is expected here
+  --> app/main.prvb:69:84
+   |
+69 |     'end: needs(@(matches!(rax, Set(_, _))), @(matches!(n, Set(_))), @(matches!(n, Unset)))
+   |                                                                                    ^^^^^ not known to be about a register
+help: write the register first, as in `rax === Unset`, or name the type, as in `Gpr::Unset`
 
 error[P0255]: this statement is never reached
-  --> app/main.prvb:51:9
+  --> app/main.prvb:77:9
    |
-50 |         jmp('end);
+76 |         jmp('end);
    |         ---------- this never finishes
-51 |         nop();
+77 |         nop();
    |         ^^^^^^ control never gets here
 help: remove the statements after it
 
 error[P0255]: no path from the start of the block reaches `'round`
-  --> app/main.prvb:61:5
+  --> app/main.prvb:87:5
    |
-61 |     'round:
+87 |     'round:
    |     ^^^^^^ control never gets here
 help: jump to it from code that runs, or remove the label and what is after it
 
 error[P0255]: this statement is never reached
-  --> app/main.prvb:73:9
+  --> app/main.prvb:99:9
    |
-72 |         jmp('again);
+98 |         jmp('again);
    |         ------------ this never finishes
-73 |         rax.get()
+99 |         rax.get()
    |         ^^^^^^^^^ control never gets here
 help: remove the statements after it
 
 warning[W0003]: `taken` is never used
-  --> app/main.prvb:80:13
-   |
-80 |         let taken = je('end);
-   |             ^^^^^ unused name
+   --> app/main.prvb:106:13
+    |
+106 |         let taken = je('end);
+    |             ^^^^^ unused name
 help: begin the name with `_`, or remove it
-   |
-80 |         let _taken = je('end);
+    |
+106 |         let _taken = je('end);
 
 error[P0299]: the result of a jump is known at the next statement and at its label, and is no value
-  --> app/main.prvb:80:21
-   |
-80 |         let taken = je('end);
-   |                     ^^^^^^^^ a jump
+   --> app/main.prvb:106:21
+    |
+106 |         let taken = je('end);
+    |                     ^^^^^^^^ a jump
 help: write the jump alone: `je('end);`
 
 error[P0299]: no `s` is in scope here
-  --> app/main.prvb:91:19
-   |
-91 |     'end: needs(@(s === s))
-   |     ---- a jump to `'end` goes past where `s` is declared
-   |                   ^ not declared on every path to here
+   --> app/main.prvb:117:19
+    |
+117 |     'end: needs(@(s === s))
+    |     ---- a jump to `'end` goes past where `s` is declared
+    |                   ^ not declared on every path to here
 help: declare it before the jump, or ask for it in the `needs` of the label
 
 error[P0201]: `je` expects 2 or, with those of the label, 3 contract arguments
-   --> app/main.prvb:108:20
+   --> app/main.prvb:134:20
     |
-108 |         je('end) # (_);
+134 |         je('end) # (_);
     |                    ^^^ expected 2 or, with those of the label, 3 contract arguments, got 1
 help: supply every entry in declaration order in a positional list
 
 error[P0201]: `jmp` expects 0 or, with those of the label, 1 contract arguments
-   --> app/main.prvb:109:21
+   --> app/main.prvb:135:21
     |
-109 |         jmp('end) # (_, _);
+135 |         jmp('end) # (_, _);
     |                     ^^^^^^ expected 0 or, with those of the label, 1 contract arguments, got 2
 help: supply every entry in declaration order in a positional list
 
 error[P0200]: expected `@(..)`, found `u64`
-   --> app/main.prvb:117:27
+   --> app/main.prvb:143:27
     |
-117 |         je('end) # (_, _, n);
+143 |         je('end) # (_, _, n);
     |                           ^ this is `u64`
-118 |     'end: needs(@(1 === 1))
+144 |     'end: needs(@(1 === 1))
     |                 ---------- the parameter `proof` is `@(..)`
 
 error[P0200]: expected `Label`, found `{integer}`
-   --> app/main.prvb:123:22
+   --> app/main.prvb:149:22
     |
-123 |     asm x86_64 { jmp(1); }
+149 |     asm x86_64 { jmp(1); }
     |                      ^ this is `{integer}`
    ::: foundation/arch/x86_64.prvb:423:12
     |
@@ -86,9 +126,9 @@ error[P0200]: expected `Label`, found `{integer}`
     |            ----- the parameter `to` is `Label`
 
 error[P0200]: expected `u64`, found `Label`
-   --> app/main.prvb:128:23
+   --> app/main.prvb:154:23
     |
-128 |         mov(&mut rax, 'end);
+154 |         mov(&mut rax, 'end);
     |                       ^^^^ this is `Label`
    ::: foundation/arch/x86_64.prvb:179:39
     |
@@ -96,16 +136,16 @@ error[P0200]: expected `u64`, found `Label`
     |                                       --- the parameter `s` is `u64`
 
 error[P0299]: only an instruction takes a `Label`
-   --> app/main.prvb:134:22
+   --> app/main.prvb:160:22
     |
-134 | fn takes_a_label(to: Label) {}
+160 | fn takes_a_label(to: Label) {}
     |                      ^^^^^ a label is a place in one `asm` block
 help: write the block and its jumps in one function
 
 error[P0299]: only an instruction takes a `Label`
-   --> app/main.prvb:136:23
+   --> app/main.prvb:162:23
     |
-136 | fn gives_a_label() -> Label { gives_a_label() }
+162 | fn gives_a_label() -> Label { gives_a_label() }
     |                       ^^^^^ a label is a place in one `asm` block
 help: write the block and its jumps in one function
 

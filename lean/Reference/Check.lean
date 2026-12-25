@@ -834,10 +834,49 @@ def partModel (view : Option View) (t : Ty) : B Ty := do
       | none => return t
     | none => return t
 
+/-- Whether a type is one of a register: the unions of
+`foundation::arch` that say whether a register is `Set` (`asm.reg`). -/
+def registerType (w : World) (a : Adt) : Bool :=
+  let tf := w.files[a.file]!
+  tf.standard && tf.src.dirs.head? == some "arch" && a.variants.any (·.1 == "Set")
+
+/-- The register type that `t` is, or is the model of. -/
+def registerKey (t : Ty) : B (Option String) := do
+  let w := (← read).w
+  let key ← match ← modelView t with
+    | some (key, _) => pure key
+    | none => match ← shallow t with
+      | .adt key _ => pure key
+      | _ => return none
+  return if (w.adts[key]?).any (registerType w) then some key else none
+
+/-- What the name at `tok` stands for where a value of type `t` is expected:
+in asm code `Set` and `Unset` alone are the variants of a register's type
+(`asm.reg`). -/
+def nameFor (tok : Nat) (t : Option Ty) : B RDef := do
+  let d ← nameOf tok
+  let name := (← file).text tok
+  if d != .member || !(← get).asmCode || !["Set", "Unset"].contains name then return d
+  let some t := t | return d
+  let some key ← registerKey t | return d
+  let some a := (← read).w.adts[key]? | return d
+  return ((a.variants.findIdx? (·.1 == name)).map (RDef.variant key)).getD d
+
+/-- Reports `Set` or `Unset` alone, the last name of `path`, where `nameFor`
+found no register's type expected and gave `d`. False for any other name. -/
+def noRegisterHere (d : RDef) (path : List Nat) : B Bool := do
+  let [tok] := path | return false
+  let f ← file
+  if d != .member || !(← get).asmCode || !["Set", "Unset"].contains (f.text tok) then return false
+  modify fun s => { s with errors := s.errors.push ("P0200", f.line tok), errorNodes := s.errorNodes.push tok }
+  return true
+
 /-- What a constructor expects where logical code expects a structural
-model: that model; nothing otherwise. -/
+model: that model; nothing otherwise. In asm code `Set(5)` is also written
+where a register is expected. -/
 def modelExpected (exp : Option Ty) : B (Option Ty) := do
   let some e := exp | return none
+  if (← get).asmCode && (← registerKey e).isSome then return some e
   if !(← get).logic then return none
   return if (← modelView e).isSome then some e else none
 
@@ -1157,11 +1196,11 @@ def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
   | sh => return sh
 
 /-- The variant a pattern's path names. -/
-def variantOf (f : SFile) (p : Nat) : B (Option (String × Nat)) := do
+def variantOf (f : SFile) (p : Nat) (t : Ty) : B (Option (String × Nat)) := do
   let head := ((f.children p).toList.takeWhile (fun c => f.kind c != "LParen" && f.kind c != "LBrace")).filter
     (fun c => f.kind c == "Ident")
   let some tok := head.getLast? | return none
-  match ← nameOf tok with
+  match ← nameFor tok t with
   | .variant key v => return some (key, v)
   | _ => return none
 
@@ -1244,7 +1283,7 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
     | _, _, _ => reported
   | "IdentPat" =>
     let some tok := f.child p "Ident" | reported
-    match ← nameOf tok with
+    match ← nameFor tok t with
     | .variant .. => lowerVariant p t subs
     | .item key =>
       let c ← match ← constValue key with
@@ -1255,6 +1294,8 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
       | none => reported
     -- a const generic parameter, reported
     | .loc _ "generic" => reported
+    -- `Set` or `Unset` for no register, reported
+    | .member => reported
     | _ => return .wild
   | "LitPat" =>
     let some tok := (f.children p).find? (fun c => f.kind c != "Minus") | reported
@@ -1271,7 +1312,7 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
     let .tuple parts ← shallow t | reported
     return .ctor .single (← positional subs parts)
   | "PathPat" | "TupleStructPat" =>
-    if (← variantOf f p).isSome then lowerVariant p t subs
+    if (← variantOf f p t).isSome then lowerVariant p t subs
     else
       match ← shapeOf t with
       | .single parts => return .ctor .single (← positional subs parts)
@@ -1312,7 +1353,7 @@ partial def positional (subs : Array Nat) (parts : List Ty) : StateT Bool B (Lis
 partial def lowerVariant (p : Nat) (t : Ty) (subs : Array Nat) : StateT Bool B Usefulness.Pat := do
   let f ← file
   let reported : StateT Bool B Usefulness.Pat := do set true; return opaquePat
-  let some (_, i) ← variantOf f p | reported
+  let some (_, i) ← variantOf f p t | reported
   let .variants vs ← shapeOf t | reported
   let some parts := vs[i]? | reported
   return .ctor (.variant i) (← positional subs parts)
@@ -1642,7 +1683,7 @@ partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
   | "TupleStructPat" | "PathPat" =>
     match ← shapeOf t with
     | .variants vs =>
-      let some (_, i) ← variantOf f p | return none
+      let some (_, i) ← variantOf f p t | return none
       let some parts := vs[i]? | return none
       positionalDropped subs parts
     | .single parts => positionalDropped subs parts
@@ -3144,7 +3185,9 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
   let f ← file
   let w := (← read).w
   let some last := (pathToks f n).back? | return .error
-  match ← nameOf last with
+  let named ← nameFor last mexp
+  if ← noRegisterHere named (pathToks f n).toList then return .error
+  match named with
   | .loc d k =>
     match (← get).locals[d]? with
     | some l => return l.ty
@@ -4887,7 +4930,11 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         else pure none
       | _ => pure none
     if let some any := constructed then return ← constructAny n callee any exp
-    match ← nameOf last with
+    let named ← nameFor last (← modelExpected exp)
+    if ← noRegisterHere named toks.toList then
+      unknownArgs n
+      return .error
+    match named with
     | .loc d "nested" =>
       if let some i := w.localFns[keyOf w.files[(← read).fi]! d]? then return ← callSig n w.fns[i]! false exp
     | .item key =>
@@ -5754,7 +5801,9 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       let l : Local := { ty := t, mode, mutable := f.has n "Mut" || mode == .mut }
       modify fun s => { s with locals := s.locals.insert tok l }
       for sub in f.nodes n do pattern sub t mode
-    match ← nameOf tok with
+    let named ← nameFor tok t
+    if ← noRegisterHere named [tok] then return
+    match named with
     | .item key =>
       -- a constant matched against
       if let some ct := w.values[key]? then
@@ -5946,7 +5995,11 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
             let u ← if u != .unknown then partModel model u else pure u
             pattern p u mode
       let wrong (len : Nat) : Bool := named != len && (!rest || named > len)
-      match ← nameOf last with
+      let named ← nameFor last t
+      if ← noRegisterHere named toks then
+        for p in subs do pattern p .unknown mode
+        return
+      match named with
       | .variant key v =>
         match w.adts[key]? with
         | some a =>

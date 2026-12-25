@@ -10629,6 +10629,186 @@ fn main() -> u32 {
     );
 }
 
+/// Labels and jumps (`asm.label`, `asm.jump`): a loop with a proof of what it
+/// counts, a jump over a write, a jump out of two loops, and an instruction
+/// that counts and jumps. A path that lacks what the label asks for is an
+/// error.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_code_jumps_and_loops_as_written() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, cmp, dec, jae, je, jmp, jne, loop_, mov, test};
+
+// a loop whose label says what each round keeps
+fn count(n: u64) -> (r: u64) needs(@(0 < n)) gives(@(r === n)) {
+    asm x86_64 [rcx = n, rax = 0] {
+    'next: needs(
+        @(matches!(rax, Set(_))),
+        @(matches!(rcx, Set(_))),
+        @(0 < rcx.get() && rax.get() + rcx.get() === n),
+    )
+        add(&mut rax, 1);
+        dec(&mut rcx);
+        jne('next);
+        prove!(rcx === Set(0));
+        rax.get()
+    }
+}
+
+// a jump over a write
+fn max(a: u64, b: u64) -> (r: u64) gives(@(a <= r), @(b <= r)) {
+    asm x86_64 [rax = a, rcx = b] {
+        cmp(rax, rcx);
+        jae('done);
+        mov(&mut rax, rcx);
+    'done: needs(@(matches!(rax, Set(_))), @(a <= rax.get() && b <= rax.get()))
+        rax.get()
+    }
+}
+
+// two loops, and a jump out of both
+fn nested(n: u64) -> u64 needs(@(0 < n)) {
+    asm x86_64 [rax = 0, rcx = n] {
+    'outer: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))))
+        mov(&mut rdx, 3);
+    'inner: needs(@(matches!(rax, Set(_))), @(matches!(rdx, Set(_))))
+        add(&mut rax, 1);
+        cmp(rax, 100);
+        je('out);
+        dec(&mut rdx);
+        jne('inner);
+        dec(&mut rcx);
+        jne('outer);
+    'out: needs(@(matches!(rax, Set(_))))
+        rax.get()
+    }
+}
+
+// labels in another order than control takes
+fn back_and_forth(n: u64) -> (r: u64) gives(@(r === 5)) {
+    asm x86_64 [rcx = n] {
+        jmp('start);
+    'back:
+        mov(&mut rax, 5);
+        jmp('end);
+    'start:
+        test(rcx, rcx);
+        jmp('back);
+    'end:
+        rax.get()
+    }
+}
+
+// one instruction that counts and jumps
+fn threes(n: u64) -> u64 needs(@(0 < n)) {
+    asm x86_64 [rcx = n, rax = 0] {
+    'next: needs(@(matches!(rcx, Set(_))), @(matches!(rax, Set(_))))
+        add(&mut rax, 3);
+        loop_('next);
+        prove!(rcx === Set(0));
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    if count(1) != 1 || count(1000000) != 1000000 { return 1; }
+    if max(3, 9) != 9 || max(9, 3) != 9 { return 2; }
+    if nested(4) != 12 || nested(50) != 100 { return 3; }
+    if back_and_forth(1) != 5 { return 4; }
+    if threes(7) != 21 { return 5; }
+    42
+}
+",
+    );
+    for backend in ["llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    for (file, source) in [
+        // only one of the two ways in writes `rax`
+        (
+            "one_way.prvb",
+            "use foundation::arch::x86_64::{cmp, je, mov};
+fn f(n: u64) -> u64 {
+    asm x86_64 [rcx = n] {
+        cmp(rcx, 1);
+        je('end);
+        mov(&mut rax, 2);
+    'end: needs(@(matches!(rax, Set(_))))
+        rax.get()
+    }
+}
+fn main() {}
+",
+        ),
+        // the jump is taken where `rax` is the smaller
+        (
+            "wrong_jump.prvb",
+            "use foundation::arch::x86_64::{cmp, jb, mov};
+fn max(a: u64, b: u64) -> (r: u64) gives(@(a <= r), @(b <= r)) {
+    asm x86_64 [rax = a, rcx = b] {
+        cmp(rax, rcx);
+        jb('done);
+        mov(&mut rax, rcx);
+    'done: needs(@(matches!(rax, Set(_))), @(a <= rax.get() && b <= rax.get()))
+        rax.get()
+    }
+}
+fn main() {}
+",
+        ),
+        // `rcx` holds a number, and not this one
+        (
+            "wrong_number.prvb",
+            "use foundation::arch::x86_64::{dec, jne};
+fn f(n: u64) {
+    asm x86_64 [rcx = n] {
+    'next: needs(@(matches!(rcx, Set(_))))
+        dec(&mut rcx);
+        jne('next);
+        prove!(rcx === Set(1));
+    }
+}
+fn main() {}
+",
+        ),
+        // the step is the registers' alone (`asm.reg.facts`)
+        (
+            "option.prvb",
+            "logic fn value(x: Option<u32>) -> u32 { match x { Some(v) => v, None => 0 } }
+fn f(x: Option<u32>, h: @(matches!(x, Some(_)))) {
+    prove!(x === Some(value(x)));
+}
+fn main() {}
+",
+        ),
+    ] {
+        w.write(file, source);
+        let out = w.run(&["check", file]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{file}: {}",
+            text(&out)
+        );
+    }
+}
+
 /// Instructions that take registers and flags without naming them
 /// (`asm.instr.needs`), and what is proved of numbers in registers and of a
 /// carry between instructions (`asm.reg.facts`).

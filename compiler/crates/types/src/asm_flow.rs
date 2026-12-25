@@ -51,9 +51,7 @@ impl Flow {
                 Some(Step::Line | Step::Label) => [Some(before(i + 1)), None],
                 Some(Step::End) => [None, None],
                 Some(Step::Jump { to, always: true }) => [Some(meeting(*to)), None],
-                Some(Step::Jump { to, always: false }) => {
-                    [Some(before(i + 1)), Some(meeting(*to))]
-                }
+                Some(Step::Jump { to, always: false }) => [Some(before(i + 1)), Some(meeting(*to))],
             }
         };
         let mut from = vec![vec![]; points];

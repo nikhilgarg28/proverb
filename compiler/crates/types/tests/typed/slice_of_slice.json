@@ -5,8 +5,8 @@
     "std::logical::List",
     "std::ops::Index::index",
     "std::ops::Proved",
-    "std::slice::impl#8c692f4fdde30a8bab27372ccf6f1f96cd5ac1b8f04ca02b43818e73e4962aba",
-    "std::ops::impl#bede77d231ef076b3eb69010a220ea51e77b3301bc3140a1ff1875ca128b31c3"
+    "std::slice::impl#f2dae5979d679256da8845b1a2b0aad8b07e4a2900ccb2639c4278fd8bcb0306",
+    "std::ops::impl#0bcfe5e2826cdb2c3f0cd5d54a4b95f876f041a1e27cb1d25eeb6cc902e0f656"
   ],
   "file": 37,
   "module": "slice_of_slice",
