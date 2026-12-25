@@ -11551,20 +11551,12 @@ fn place_tuple_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("place-tuples", &[]), 9);
 }
 
-/// RFC 0123. Facts in a closure's list and closures that keep what they
-/// borrow are not built.
+/// RFC 0123. Closures that keep what they borrow are not built.
 #[test]
 fn closure_list_packages_reach_their_verdicts() {
-    let pending = [
-        "fact-about-a-copy.accept.json",
-        "fact-about-changed.reject.json",
-        "fact-by-name.accept.json",
-        "fact-unproved.reject.json",
-        "fact.accept.json",
-        "proof-about-older-value.reject.json",
-        "stored-exclusive.reject.json",
-    ];
-    assert_eq!(packages_reach_their_verdicts("closure-lists", &pending), 19);
+    // refused, with the older wording of today's rule for stored closures
+    let pending = ["stored-exclusive.reject.json"];
+    assert_eq!(packages_reach_their_verdicts("closure-lists", &pending), 25);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
@@ -12910,6 +12902,64 @@ fn tuples_of_places_carry_proofs() {
         "place_proofs",
         include_str!("../../elab/tests/places-with-proofs.prvb"),
     );
+}
+
+/// RFC 0123, with facts about borrowed and owned captures, in closures that
+/// are passed, kept in a `let` and nested.
+#[test]
+fn closures_list_facts() {
+    returns_42_everywhere(
+        "closure_facts",
+        include_str!("../../elab/tests/closure-facts.prvb"),
+    );
+}
+
+/// What is wrong with a listed fact is said at the entry or at the proof.
+#[test]
+fn wrong_facts_in_a_closures_list_are_explained() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"wrong_facts\"\n");
+    for (body, said) in [
+        (
+            "let h: @(1 < 2) = _; apply([&h] |x| x)",
+            "a closure lists a proof by itself, without a mode",
+        ),
+        (
+            "let n = 1u32; apply([@(n < 9), n] |x| x)",
+            "the closure lists `n` after a fact about it",
+        ),
+        (
+            "let n = 1u32; let h = lemma(n); apply([n, h] |x| x)",
+            "cannot yet tell what `h` proves in a closure's list",
+        ),
+        (
+            "let mut n = 1u32; let h: @(n < 9) = _; n = 20; apply([n, h] |x| x)",
+            "`n` has changed since `h` was proved",
+        ),
+        (
+            "let mut n = 1u32; let h: @(n < 9) = _; n = 20; need(n, h)",
+            "`n` has changed since `h` was proved",
+        ),
+        // the function's own `n` did not change
+        (
+            "let n = 1u32; let h: @(n < 9) = _; let mut n = 20u32; n = 21; need(n, h)",
+            "the term does not have the expected logical type",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "fn apply(f: |u32| -> u32) -> u32 {{ f(1) }}\n\
+                 fn need(n: u32, h: @(n < 9)) -> u32 {{ n }}\n\
+                 fn lemma(n: u32) -> @(n <= n) {{ _ }}\n\
+                 fn main() -> u32 {{ {body} }}\n"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
 }
 
 /// A place whose type has no value at run time is returned as nothing, from

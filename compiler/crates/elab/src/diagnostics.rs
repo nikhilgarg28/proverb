@@ -268,7 +268,82 @@ pub fn rejection<'a>(
             "Match the proof of `False` itself, or give an arm for each way the proposition is proved.",
         );
     }
+    if failure.code == proverb_types::codes::MISMATCH.0
+        && let Some(d) = stale_proof(tree, text, at)
+    {
+        return Ok((f.file, d));
+    }
     Ok((f.file, failure.at(at, text)))
+}
+
+/// The name that a path or a pattern consists of.
+fn single_name<'a>(n: Node<'a>, text: &'a str) -> Option<&'a str> {
+    let nodes = n.end_index() - n.index();
+    let names = n.subtree().filter(|c| c.kind() == Kind::Ident);
+    (nodes <= 3 && names.count() == 1).then(|| n.text(text))
+}
+
+/// Why a term was refused in `at`, where a proof that it names was written
+/// about a variable's older value. Core has already refused the term, so the
+/// names are compared as they are written.
+fn stale_proof(tree: &Tree, text: &str, at: Node<'_>) -> Option<Diagnostic> {
+    let name = |n| single_name(n, text);
+    let before = |i: u32| (0..i).rev().map(|i| tree.node(i));
+    for used in at.subtree().filter(|n| n.kind() == Kind::PathExpr) {
+        let Some(proof) = name(used) else {
+            continue;
+        };
+        let declares = |n: &Node<'_>| {
+            let mut names = n.subtree().filter(|c| c.kind() == Kind::Ident);
+            names.next().is_some_and(|c| c.text(text) == proof)
+        };
+        let declared = before(at.index())
+            .take_while(|n| n.kind() != Kind::FnItem)
+            .filter(|n| n.proof_annotation().is_some())
+            .find(declares);
+        let Some(declared) = declared else {
+            continue;
+        };
+        let about = declared.proof_annotation()?;
+        for local in about
+            .subtree()
+            .filter_map(|n| (n.kind() == Kind::PathExpr).then(|| name(n))?)
+        {
+            let since = declared.end_index()..at.index();
+            // a new variable of the same name is not a change
+            let again = since.clone().map(|i| tree.node(i));
+            if again
+                .clone()
+                .any(|n| n.kind() == Kind::IdentPat && name(n) == Some(local))
+            {
+                continue;
+            }
+            let mut changes = again.filter(|n| match n.kind() {
+                Kind::AssignExpr => true,
+                Kind::RefExpr => n.child(Kind::Mut).is_some(),
+                _ => false,
+            });
+            let change = changes.find(|n| {
+                let place = n.children().find(|c| !c.is_token());
+                let mut names = place.into_iter().flat_map(Node::subtree);
+                names
+                    .find(|c| c.kind() == Kind::Ident)
+                    .is_some_and(|c| c.text(text) == local)
+            });
+            if let Some(change) = change {
+                let message = format!("`{local}` has changed since `{proof}` was proved");
+                let code = proverb_types::codes::MISMATCH;
+                let label = "this is about the older value";
+                let help = format!(
+                    "Prove the fact again after the change, with `let {proof}: {} = _;`.",
+                    about.text(text)
+                );
+                let d = Diagnostic::new(code, message, used.span(), label);
+                return Some(d.also(change.span(), "it changes here").help(help));
+            }
+        }
+    }
+    None
 }
 
 /// Source diagnostics for failed premises of the checked program. A

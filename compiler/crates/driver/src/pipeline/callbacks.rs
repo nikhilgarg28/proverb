@@ -279,6 +279,7 @@ impl Indices<'_> {
     }
 }
 
+mod facts;
 mod local;
 
 // Reproduce the enclosing type parameters on the anonymous record and
@@ -341,25 +342,32 @@ struct Loan {
     /// the place with its mode, as the call passes it
     place: Tokens,
     ty: Tokens,
+    /// a proof about the places before it, not a place
+    proof: bool,
 }
 
-/// The places that a closure borrows in one mode. They travel as one
-/// argument: a tuple of places, unless there is only one.
+/// The places that a closure borrows in one mode, and the facts about them.
+/// They travel as one argument: a tuple of places, unless there is only one.
 #[derive(Default)]
 struct Group(Vec<Loan>);
 
 impl Group {
     fn ty(&self) -> Tokens {
-        self.group(|loan| &loan.ty)
+        // the facts are about the places by their names
+        let named = self.0.iter().any(|loan| loan.proof);
+        self.group(|loan| match named && !loan.proof {
+            true => quote!([loan.name] ":" [loan.ty]),
+            false => quote!([loan.ty]),
+        })
     }
 
     fn argument(&self) -> Tokens {
-        self.group(|loan| &loan.place)
+        self.group(|loan| quote!([loan.place]))
     }
 
-    fn group(&self, part: impl Fn(&Loan) -> &Tokens) -> Tokens {
+    fn group(&self, part: impl Fn(&Loan) -> Tokens) -> Tokens {
         if let [loan] = self.0.as_slice() {
-            return quote!([part(loan)]);
+            return part(loan);
         }
         let mut parts = Tokens::default();
         for loan in &self.0 {
@@ -598,7 +606,6 @@ fn callback(
             _ => Some(input.ty),
         };
         given_types.extend(ty.map(|ty| (ty, input.mode != Mode::Shr)));
-        let ty = signature_type(input.ty)?;
         let p = parameters.next()?;
         let name = p
             .child(K::IdentPat)
@@ -607,7 +614,7 @@ fn callback(
         let ty = if p.child(K::Colon).is_some() {
             Tokens::capture(p.children().last()?, src)
         } else if p.span() == name.span() {
-            ty
+            signature_type(input.ty)?
         } else {
             return None;
         };
@@ -670,6 +677,13 @@ fn callback(
     let mut state = std::collections::HashSet::new();
     let mut copy = true;
     let mut loans = Loans::default();
+    let facts = facts::all(resolved, file_id, view, enclosing, &entries).ok()?;
+    let mentioned = |local| facts.iter().any(|fact| fact.mentions(local));
+    let lent = borrows && facts::about_loans(&facts, &entries);
+    // Facts about owned captures are proofs in the record. The body takes
+    // them, and the captures that they are about, as parameters.
+    let mut kept = Vec::new();
+    let mut borrowed_whole = false;
     // What the body has from its arguments and captures, and whether it can
     // use each other than as shared.
     let mut provided = given_types;
@@ -684,6 +698,28 @@ fn callback(
             captures::Mode::Shared => false,
             captures::Mode::MutableOwned | captures::Mode::Exclusive => true,
         };
+        if let Some(fact) = facts.iter().find(|fact| fact.token == entry.token) {
+            if borrowed {
+                return None;
+            }
+            let name = fact.name(closure, src, &prefix);
+            let ty = fact.ty(src, |at, _| Some(capture_name(at, src, &prefix)));
+            let place = fact.value(src);
+            if lent {
+                let proof = true;
+                loans.shared.0.push(Loan {
+                    name,
+                    place,
+                    ty,
+                    proof,
+                });
+            } else {
+                fields.splice(&quote!([name] ":" [ty] ","));
+                init.splice(&quote!([name] ":" [place] ","));
+                kept.push((name, Tokens::default(), ty));
+            }
+            continue;
+        }
         let Some(declaration) = entry.declaration else {
             // An entry by type is a capture without a name.
             let written = tree.node(entry.token);
@@ -704,6 +740,7 @@ fn callback(
                     name: Tokens::invented(format!("_{prefix}Held{at}"), written, src),
                     place: value,
                     ty: spelled,
+                    proof: false,
                 });
                 continue;
             }
@@ -718,11 +755,21 @@ fn callback(
         };
         let local = enclosing.locals.get(&declaration)?;
         provided.push((local.ty, whole));
-        if borrowed && borrows {
+        // The place of a captured copy that a fact about a borrowed place
+        // names stands beside that place.
+        let beside = lent && !borrowed && mentioned(declaration);
+        if beside
+            && (entry.mode != captures::Mode::Owned
+                || proverb_types::is_copy(view, sigs, scope.params, local.ty) != Some(true))
+        {
+            return None;
+        }
+        if (borrowed && borrows) || beside {
             let token = tree.node(entry.token);
             let mut name = capture_name(token, src, &prefix);
             let exclusive = entry.mode == captures::Mode::Exclusive;
             if !exclusive
+                && !mentioned(declaration)
                 && let Some(value) = literal(round, owner, enclosing, closure, declaration)
             {
                 bindings.splice(&quote!("let" [name] ":" [value] ";"));
@@ -736,7 +783,13 @@ fn callback(
             } else {
                 (&mut loans.shared, quote!("&"[place]))
             };
-            group.0.push(Loan { name, place, ty });
+            let proof = false;
+            group.0.push(Loan {
+                name,
+                place,
+                ty,
+                proof,
+            });
             continue;
         }
         if entry.mode != captures::Mode::Owned
@@ -755,7 +808,15 @@ fn callback(
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
         init.splice(&quote!([field] ":" [value] ","));
-        if entry.mode == captures::Mode::MutableOwned {
+        if mentioned(declaration) {
+            let borrow = match (field_copy, method.receiver?.0) {
+                (true, _) => Tokens::default(),
+                (false, Mode::Shr | Mode::Mut) => quote!("&"),
+                (false, Mode::Val) => return None,
+            };
+            borrowed_whole |= !field_copy;
+            kept.push((field, borrow, t));
+        } else if entry.mode == captures::Mode::MutableOwned {
             state.extend(
                 outer
                     .iter()
@@ -960,6 +1021,22 @@ fn callback(
     }
     let mut inherent = Tokens::default();
     let mut code = quote!([bindings][body]);
+    let mut lent_arguments = Tokens::default();
+    // the parameters that the body takes besides its arguments
+    let mut each = Tokens::default();
+    let mut passes = Tokens::default();
+    let mut apart = false;
+    if !facts.is_empty() && !lent {
+        // reading the record's parts after it moved needs a copy
+        if method.receiver?.0 == Mode::Val && !copy {
+            return None;
+        }
+        apart = true;
+        for (name, borrow, ty) in &kept {
+            each.splice(&quote!("," [name] ":" [borrow] [ty]));
+            passes.splice(&quote!([borrow] "self." [name] ","));
+        }
+    }
     if borrows {
         let Loans { shared, exclusive } = &loans;
         associated
@@ -970,8 +1047,6 @@ fn callback(
             (exclusive, quote!("&mut"), made("Excl")),
         ];
         let mut takes = Tokens::default();
-        let mut each = Tokens::default();
-        let mut passes = Tokens::default();
         for (group, mode, all) in &places {
             let one = match group.0.as_slice() {
                 [loan] => &loan.name,
@@ -979,6 +1054,10 @@ fn callback(
             };
             takes.splice(&quote!("," [one] ":" [mode] [group.ty()]));
             for (i, loan) in group.0.iter().enumerate() {
+                let mode = match loan.proof {
+                    true => Tokens::default(),
+                    false => quote!([mode]),
+                };
                 each.splice(&quote!("," [loan.name] ":" [mode] [loan.ty]));
                 let part = if group.0.len() == 1 {
                     quote!([one])
@@ -990,15 +1069,24 @@ fn callback(
         }
         // Each capture is a parameter of its own where the body stands, so
         // that a borrowed permission is found there as in any function.
-        if shared.0.len().max(exclusive.0.len()) > 1 {
-            let run = Tokens::invented(format!("{prefix}Run"), closure, src);
-            inherent = quote!("impl" [scope.declarations] [record] [scope.arguments] "{ fn" [run]
-                [free] "(" [receiver] [each] [arguments] ") ->" [result] "{" [code] "} }");
-            code = quote!("self." [run] "(" [passes] [given] ")");
-        }
-        takes.splice(&arguments);
-        arguments = takes;
+        apart |= shared.0.len().max(exclusive.0.len()) > 1;
+        lent_arguments = takes;
     }
+    if apart {
+        let run = Tokens::invented(format!("{prefix}Run"), closure, src);
+        // The body reads a capture that it also takes as a parameter only
+        // as shared, and so the whole record.
+        let receiver = match (borrowed_whole, state.is_empty()) {
+            (false, _) => quote!([receiver]),
+            (true, true) => quote!("&self"),
+            (true, false) => return None,
+        };
+        inherent = quote!("impl" [scope.declarations] [record] [scope.arguments] "{ fn" [run]
+            [free] "(" [receiver] [each] [arguments] ") ->" [result] "{" [code] "} }");
+        code = quote!("self." [run] "(" [passes] [given] ")");
+    }
+    lent_arguments.splice(&arguments);
+    let arguments = lent_arguments;
     let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [implementation] [interface] [generics] "for" [record] [scope.arguments]
         "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
     let mut value = quote!([record] "{" [init] "}");
