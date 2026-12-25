@@ -1,0 +1,21 @@
+{
+  "question": "Is a kept binding no proof after a labeled block if one path to its end left it stale?",
+  "spec": [
+    "ops.block.label",
+    "elab.join"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low(r: u32) needs(@(r <= 10)) { let _r = r; }\nfn f(n: u32) needs(@(n <= 10)) {\n    let mut r = 0u32;\n    let mut le: @(r <= 10) = _;\n    'a: {\n        if n == 3 { r = 50; break 'a; }\n        r = n;\n        le = _;\n    }\n    low(r)#(le);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the term does not have the expected logical type"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

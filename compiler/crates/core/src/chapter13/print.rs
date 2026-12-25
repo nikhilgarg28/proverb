@@ -1056,6 +1056,8 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::ReturnSystem => "return_system",
             MemOp::EnterInline => "enter_inline",
             MemOp::LeaveInline => "leave_inline",
+            MemOp::InlineBytes => "inline_bytes",
+            MemOp::InlineBlock => "inline_block",
             MemOp::StaticMark => "static_mark",
             MemOp::StaticStorage => "static_storage",
             MemOp::StaticUnmark => "static_unmark",

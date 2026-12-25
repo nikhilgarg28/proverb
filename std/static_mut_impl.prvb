@@ -53,7 +53,7 @@ impl<T> StaticMut<T> {
             ),
         )
     {
-        let (was, free, turn, same) = mark(&self);
+        let (_was, free, turn, same) = mark(&self);
         if free {
             let (a, ptr, claim, at) = storage(&self, turn, _);
             Option::Some(StaticCell { ptr: ptr, a: a, claim: claim, at: _ })
@@ -65,7 +65,7 @@ impl<T> StaticMut<T> {
     fn release(&self, cell: StaticCell<T>)
         needs(@(StaticCell::loc(snap!(cell)) === Self::loc(snap!(self))))
     {
-        let StaticCell { ptr: _, a, claim, at: _ } = cell;
+        let StaticCell { ptr: _, a: _a, claim, at: _ } = cell;
         unmark(&self, claim)
     }
 }
@@ -93,6 +93,34 @@ impl<T> StaticCell<T> {
     {
         let out = &mut write(self.ptr, &mut self.claim) # (self.at);
         out
+    }
+}
+
+impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
+    fn into_raw(cell: StaticCell<Self>) -> (a: Loc, q: Ptr<u8>)
+        needs(@(layout_size<Self>() === N))
+        gives(
+            Fresh<a, N, ALIGN, INLINE>,
+            @(q.loc() === a && a === StaticCell::loc(snap!(cell))),
+            @(aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+        )
+    {
+        let StaticCell { ptr, a, claim, at: here } = cell;
+        let (q, block) = inline_bytes(ptr, claim);
+        (a, q) # (block, _, _)
+    }
+
+    fn from_raw<a: Loc>(q: Ptr<u8>) -> (cell: StaticCell<Self>)
+        needs(
+            block: Fresh<a, N, ALIGN, INLINE>,
+            at: @(q.loc() === a && aligned(a, ALIGN) && N > 0),
+            @(layout_size<Self>() === N),
+            @(layout_align<Self>() === ALIGN),
+        )
+        gives(@(StaticCell::loc(snap!(cell)) === a))
+    {
+        let (ptr, claim) = inline_block(q, block);
+        StaticCell { ptr: ptr, a: a, claim: claim, at: _ }
     }
 }
 
@@ -132,3 +160,26 @@ fn read<T, a: Loc>(ptr: Ptr<T>, claim: &Claim<T, a>) -> (e: &T)
 fn write<T, a: Loc>(ptr: Ptr<T>, claim: &mut Claim<T, a>) -> (e: &mut T)
     needs(@(ptr.loc() === a))
     gives(@(snap!(e) === claim.value), @(final!(claim).value === snap!(final!(e))));
+
+// The bytes of a block. That there are some is so in every program that is
+// built (`mem.block.uninit`).
+#[attr(Lang { item: "mem.inline_bytes" })]
+fn inline_bytes<a: Loc, const N: usize, const ALIGN: usize>(
+    ptr: Ptr<MemBlock<N, ALIGN>>,
+    claim: Claim<MemBlock<N, ALIGN>, a>,
+) -> (q: Ptr<u8>, block: Fresh<a, N, ALIGN, INLINE>)
+    needs(@(ptr.loc() === a), @(layout_size<MemBlock<N, ALIGN>>() === N))
+    gives(@(q.loc() === a), @(aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)));
+
+// The block that the bytes are.
+#[attr(Lang { item: "mem.inline_block" })]
+fn inline_block<a: Loc, const N: usize, const ALIGN: usize>(
+    q: Ptr<u8>,
+    block: Fresh<a, N, ALIGN, INLINE>,
+) -> (ptr: Ptr<MemBlock<N, ALIGN>>, claim: Claim<MemBlock<N, ALIGN>, a>)
+    needs(
+        @(q.loc() === a && aligned(a, ALIGN) && N > 0),
+        @(layout_size<MemBlock<N, ALIGN>>() === N),
+        @(layout_align<MemBlock<N, ALIGN>>() === ALIGN),
+    )
+    gives(@(ptr.loc() === a));

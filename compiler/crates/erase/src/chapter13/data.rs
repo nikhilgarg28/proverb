@@ -101,7 +101,8 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
             let n = *n as usize;
             out.init.truncate(at);
             out.variants.truncate(tags);
-            out.init.extend(one.iter().cycle().take(one.len() * n).cloned());
+            out.init
+                .extend(one.iter().cycle().take(one.len() * n).cloned());
             out.variants.extend(tag.iter().cycle().take(tag.len() * n));
         }
         _ => return Err(unsupported("an array of a type that is not one")),

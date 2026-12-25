@@ -970,8 +970,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             // `Phantom`, `Ambient` and `Literal` are classes checked on the
             // declaration itself. None asks anything of
             // the data's other classes
-            if matches!(std_name(def), Some(("Phantom" | "Ambient" | "Literal", _, _)))
-                && b.child(K::Bang).is_none()
+            if matches!(
+                std_name(def),
+                Some(("Phantom" | "Ambient" | "Literal", _, _))
+            ) && b.child(K::Bang).is_none()
             {
                 continue;
             }

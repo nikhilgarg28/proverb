@@ -1600,7 +1600,9 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
             adt.file,
             Diagnostic::new(codes::LITERAL_FIELD, message, span, label)
                 .also(adt.class_span, "declared `Literal` here")
-                .note("the values of a `Literal` type are written out when the program is compiled"),
+                .note(
+                    "the values of a `Literal` type are written out when the program is compiled",
+                ),
         ));
     };
     let whole = if adt.logical {
@@ -1615,7 +1617,7 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
     if let Some(why) = whole {
         refuse(
             format!("`{}` is declared `Literal`, and {why}", adt.name),
-            adt.class_span,
+            reader.item(adt.item).name_span,
             "this type has no constants".into(),
         );
         return out;

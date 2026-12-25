@@ -447,6 +447,9 @@ structure InherentConst where
   vis : Nat
   /-- how many functions were collected by the end of its implementation -/
   after : Nat
+  /-- one of a logical type is a logic fn with no parameters
+  (`const.logical`) -/
+  logicFn : Option Nat := none
   deriving Inhabited
 
 structure World where
@@ -693,6 +696,46 @@ def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
         if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t) then segs := segs.push t
         if f.kind t == "GenericArgs" then args := some t
   return (segs, args)
+
+/-- Whether the entry `b` of a `derive` stands for implementations written
+beside the declaration, or for the model that every type has. Either asks
+nothing of the classes of the type itself (`gen.derive.impl`). -/
+def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let names (b : Nat) : Array Nat := ((f.child b "PathType").map fun p => (segments f p).1).getD #[]
+  let some name := (names b).back? | return false
+  let some (.item key) := tf.names[name]? | return false
+  let isAny (items : List String) := items.any (w.lang.get? · == some key)
+  let some args := f.child b "DeriveArgs" |
+    return isAny (["model", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+  -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
+  let relations := modelRelations.filterMap fun item => do
+    let (file, decl) ← w.locate (← w.lang.get? item)
+    let source := w.files[file]!.src
+    return source.text (← source.child decl "Ident")
+  return isAny ["model"] && (f.nodes args).all fun a =>
+    let nested := (f.nodes a).filter (f.kind · == "Bound")
+    (f.child a "Ident").any (f.text · == "derive") && !nested.isEmpty &&
+      nested.all fun r => match (names r).toList with
+        | [name] => relations.contains (f.text name)
+        | _ => false
+
+/-- Whether the declaration `n` derives the relation `key`, for itself or for
+its model with `Model(derive(R, ..))`. -/
+def derivesRelation (w : World) (fi n : Nat) (key : String) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  let last (b : Nat) : Option Nat := (f.child b "PathType").bind fun p => (segments f p).1.back?
+  let names (b : Nat) : Bool := (last b).any fun tok => tf.names[tok]? == some (.item key)
+  let nested (b : Nat) : Bool := Id.run do
+    let some args := f.child b "DeriveArgs" | return false
+    let some (file, decl) := w.locate key | return false
+    let source := w.files[file]!.src
+    let relation := (source.child decl "Ident").map source.text
+    return (f.nodes args).any fun a => (f.nodes a).any fun r =>
+      f.kind r == "Bound" && (last r).any fun tok => some (f.text tok) == relation
+  (((f.child n "Bounds").map f.nodes).getD #[]).any fun b => names b || nested b
 
 /-- The arguments written in a `GenericArgs` node, without its bindings
 `N = U`. -/
@@ -1362,6 +1405,39 @@ where
         | _, _ => .unknown
       out := out.push t
     return out.toList
+  /-- The arguments that `gargs` writes for the parameters `params`. -/
+  writtenArgs (w : World) (sc : TyScope) (params : Array Generic) (gargs : Option Nat)
+      (busy : List String) : List Ty :=
+    let tf := w.files[sc.file]!
+    let f := tf.src
+    -- a type argument; a constant one is not a type this stage follows
+    let arg (a : Nat) : Ty :=
+      if isType (f.kind a) then
+        match f.kind a, (segments f a).1.back? with
+        | "PathType", some t => match tf.names[t]? with
+          | some (.loc d "generic") =>
+            if (sc.generics.find? (·.decl == d)).any (·.kind matches .const | .other) then .unknown
+            else readTy w sc a busy
+          | _ => readTy w sc a busy
+        | _, _ => readTy w sc a busy
+      else .unknown
+    match gargs with
+      | some g =>
+        (f.nodes g).toList.mapIdx fun i node =>
+          if params[i]?.any (·.kind == .const) then constArg w sc node
+          else if params[i]?.any (·.kind == .logical) && f.kind node == "PathType" then
+            match (segments f node).1.back?.bind (tf.names[·]?) with
+            | some (.item k) => if logicalConstant w k then .indexConst k else arg node
+            | _ => (((countParameter w sc node).filter (sc.generics[·]!.kind == .const)).map
+                Ty.param).getD (arg node)
+          else arg node
+      | none => []
+  /-- The struct, enum or union `key` at the arguments that `gargs` writes. -/
+  adtTy (w : World) (sc : TyScope) (key : String) (gargs : Option Nat) (busy : List String) : Ty :=
+    match w.adts[key]? with
+    | some a =>
+      .adt key (withDefaults w a.file a.generics (writtenArgs w sc a.generics gargs busy) busy)
+    | none => .error
   pathTy (w : World) (sc : TyScope) (n : Nat) (busy : List String) : Ty :=
     let tf := w.files[sc.file]!
     let f := tf.src
@@ -1369,31 +1445,10 @@ where
     match segs.back? with
     | none => .error
     | some last =>
-      -- a type argument; a constant one is not a type this stage follows
-      let arg (a : Nat) : Ty :=
-        if isType (f.kind a) then
-          match f.kind a, (segments f a).1.back? with
-          | "PathType", some t => match tf.names[t]? with
-            | some (.loc d "generic") =>
-              if (sc.generics.find? (·.decl == d)).any (·.kind matches .const | .other) then .unknown
-              else readTy w sc a busy
-            | _ => readTy w sc a busy
-          | _, _ => readTy w sc a busy
-        else .unknown
-      let args : List Ty := match gargs with
-        | some g =>
-          let params := (tf.names[last]?.bind fun
-            | .item key => w.adts[key]?.map (·.generics)
-            | _ => none).getD #[]
-          (f.nodes g).toList.mapIdx fun i node =>
-            if params[i]?.any (·.kind == .const) then constArg w sc node
-            else if params[i]?.any (·.kind == .logical) && f.kind node == "PathType" then
-              match (segments f node).1.back?.bind (tf.names[·]?) with
-              | some (.item k) => if logicalConstant w k then .indexConst k else arg node
-              | _ => (((countParameter w sc node).filter (sc.generics[·]!.kind == .const)).map
-                  Ty.param).getD (arg node)
-            else arg node
-        | none => []
+      let params := (tf.names[last]?.bind fun
+        | .item key => w.adts[key]?.map (·.generics)
+        | _ => none).getD #[]
+      let args := writtenArgs w sc params gargs busy
       -- as many arguments as the declaration has parameters
       let fit (k : Nat) : List Ty := (args.take k) ++ List.replicate (k - args.length) .unknown
       match tf.names[last]?.getD .unresolved with
@@ -1435,7 +1490,7 @@ where
         | none => .unknown
       | .item key =>
         match w.adts[key]? with
-        | some a => .adt key (withDefaults w a.file a.generics args busy)
+        | some _ => adtTy w sc key gargs busy
         | none => match w.kinds[key]? with
           | some "TypeItem" =>
             if busy.contains key then .error
@@ -1872,6 +1927,13 @@ private def unusedReceiverIndices (tf : TFile) (owner : Option Nat) (m : Nat)
       if tf.names[i]? == some (.loc g.decl "generic") || f.kind i == "SelfUpper" then return 0
   return args.size
 
+/-- A constant of a logical type (`const.logical`): a logic fn with no
+parameters. -/
+def constantFn (f : SFile) (fi n : Nat) (generics : Array Generic) (ty : Ty) : FnSig :=
+  let name := (f.child n "Ident").map f.text |>.getD ""
+  { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics,
+    receiver := none, params := #[], ret := ty, retMode := .val, logic := true, owner := none }
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
@@ -2193,8 +2255,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }
             else
               w := { w with intMethods := w.intMethods.insert name ((w.intMethods[name]?.getD #[]).push id) }
-        w := { w with inherentConsts :=
-          w.inherentConsts ++ constants.map ({ · with after := w.fns.size }) }
+        let after := w.fns.size
+        for c in constants do
+          let logical := ((f.nodes c.node).find? (fun t => isType (f.kind t))).any (logicalTy w fi)
+          if logical then
+            w := { w with fns := w.fns.push (constantFn f fi c.node c.generics c.ty) }
+          let logicFn := if logical then some (w.fns.size - 1) else none
+          w := { w with inherentConsts := w.inherentConsts.push { c with after, logicFn } }
       | "ForeignBlock" =>
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
@@ -2213,11 +2280,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           -- a constant of a logical type is a logical constant
           -- (`const.logical`): a logic fn with no parameters
           if f.kind n == "ConstItem" && logicalTy w fi t then
-            let name := (f.child n "Ident").map f.text |>.getD ""
-            let sig : FnSig := { vis := visibility f n, visFile := fi, name, file := fi, node := n,
-                                 generics := #[], receiver := none, params := #[], ret := ty,
-                                 retMode := .val, logic := true, owner := none }
-            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size, fns := w.fns.push sig }
+            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
+                          fns := w.fns.push (constantFn f fi n #[] ty) }
       | _ => pure ()
   for fi in [0:files.size] do
     let tf := files[fi]!

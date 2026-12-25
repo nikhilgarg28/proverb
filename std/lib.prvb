@@ -56,10 +56,12 @@ impl mod iter;
 
 pub use self::iter::Consume as IntoIterator;
 
-pub spec mod mem_block;
+pub spec mod inline;
 
-#[path = "mem_block_impl.prvb"]
-impl mod mem_block;
+#[path = "inline_impl.prvb"]
+impl mod inline;
+
+pub mod mem_block;
 
 pub mod lifetime;
 

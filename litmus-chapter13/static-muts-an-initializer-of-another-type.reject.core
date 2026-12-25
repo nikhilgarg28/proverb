@@ -27,6 +27,10 @@ struct Held<; k> {  }
 #[copy]
 struct Limits { low: u8, high: u8 }
 
+#[plain]
+#[copy]
+struct Aligned<const A: usize> { b: u8 }
+
 enum Opt { None, Some(bool) }
 
 #[plain]

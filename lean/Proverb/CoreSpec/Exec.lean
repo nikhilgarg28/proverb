@@ -399,6 +399,14 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     | .owned data => block data && (match data with | .tuple ts _ => ts.contains (.ptr (.int 8 false false)) | _ => false)
     | _ => false
   | .leaveInline, _, [(.mut, _), (.val, f)] => unit sig.ret && phantom f
+  | .inlineBytes, _, (.val, .ptr _) :: rest =>
+    rest.all (fun (m, t) => m == .val && phantom t) && (match sig.ret with
+      | .owned data@(.tuple ts _) => block data && ts.contains (.ptr (.int 8 false false))
+      | _ => false)
+  | .inlineBlock, _, (.val, .ptr (.int 8 false false)) :: rest =>
+    rest.all (fun (m, t) => m == .val && phantom t) && (match sig.ret with
+      | .owned data => block data
+      | _ => false)
   | .staticMark, [T], [(.shr, s)] =>
     (staticMut s).any (isParam T) && (match sig.ret with
       -- the answer is the one part with bytes

@@ -2649,10 +2649,19 @@ partial def typeTerms (P : Program) (image model read : Ty → KTm) (types : Lis
 /-- A declaration's type parameters at `types` meet their bounds
 (`core.check.instance`): by the evidence `es` the type instance carries,
 one per bound in order (`core.check.evidence`). A const parameter takes a
-const argument, any other a type. -/
-partial def boundsMetBy (P : Program) (params : List TyParam) (types : List Ty) (es : List Ev) : Bool :=
+const argument, any other a type. A bound is read at the arguments, its
+logical variables and the declaration's indices `ι` included, as an
+implementation's requirement is (`checkEvidence`). -/
+partial def boundsMetBy (P : Program) (params : List TyParam) (types : List Ty) (es : List Ev)
+    (ι : List (String × KTm) := []) : Bool :=
   let σ := (params.map TyParam.name).zip types
-  let bounds := (params.zip types).flatMap fun (q, T) => q.bounds.map fun b => (T, b.subst σ)
+  let ι := ι ++ constTerms P σ
+  let evs := evidenceFor params es
+  let under (U : Ty) : Ty := P.substTyEv σ (bindingTerms P σ ι params evs [U]) evs params U
+  let bounds := (params.zip types).flatMap fun (q, T) => q.bounds.map fun b =>
+    (T, { b with args := b.args.map under
+                 indices := b.indices.map (KTm.subst ι)
+                 bindings := b.bindings.map fun (n, u) => (n, under u) })
   kindsMatch params types && es.length == bounds.length &&
     (es.zip bounds).all fun (e, T, b) => checkEvidence P e T b
 
@@ -2680,7 +2689,7 @@ partial def StructDecl.fieldsAt (P : Program) (image model read : Ty → KTm) (d
     (types : List Ty) (indices : List KTm) (es : List Ev := []) (bound : Bool := false) :
     Option (List (String × Ty)) :=
   if indices.length == d.indices.length && types.length == d.typeParams.length &&
-      boundsMetBy P d.typeParams types es then
+      boundsMetBy P d.typeParams types es (d.indices.zip indices) then
     let evs := evidenceFor d.typeParams es
     let types := (d.typeParams.map TyParam.name).zip types
     -- a logical field of type `ModelOf<a>` names `a::model`, the type
@@ -3566,6 +3575,19 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
 def accepted : Except String Unit → Bool
   | .ok _ => true
   | .error _ => false
+
+/-- The largest alignment that every target guarantees for a static, as the
+exponent of a power of two (`static.align`): older program loaders align to a
+page at most. -/
+def staticAlignLog : Nat := 12
+
+/-- A static whose place has the type `T` is aligned to no more than a target
+guarantees (`static.align`). Text has the alignment of a byte. -/
+def staticAligned (P : Program) (T : Ty) : Bool :=
+  T == .str ||
+    let log := apps (c "Layout.log") [.nat P.maxSize, layoutTerm P T]
+    accepted (Kernel.check P [] (refl (c "Bool") (c "Bool.true"))
+      (.ty (eq (c "Bool") (apps (c "Nat.ble") [log, .nat staticAlignLog]) (c "Bool.true"))))
 
 /-- Two runtime types are equal up to conversion of the logical parts in
 them, under `L` (`Logic.convTy`, `core.check.call`): the same shape, with
@@ -5370,6 +5392,8 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.check.static", detail := "its value would never be consumed" }
     if let .error detail := datumValue P stored d.init then
       throw { decl := d.name, rule := "core.check.static", detail }
+    unless staticAligned P ty do
+      throw { decl := d.name, rule := "static.align", detail := s!"its type is aligned to more than {2 ^ staticAlignLog}" }
   let mut erasedBodies := []
   for (name, sig, body) in P.erasedFns do
     unless sig.erased do

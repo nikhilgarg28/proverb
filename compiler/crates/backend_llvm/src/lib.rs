@@ -4,7 +4,10 @@ mod llvm;
 mod loops;
 mod lower;
 pub use llvm::llvm_major;
-use proverb_codegen::{Options, Prepared, Result, native_layout::{StaticPart, layouts, static_parts}};
+use proverb_codegen::{
+    Options, Prepared, Result,
+    native_layout::{StaticPart, layouts, static_parts},
+};
 use proverb_erase::*;
 use std::fmt::Write as _;
 use std::{

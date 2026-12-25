@@ -1218,17 +1218,7 @@ impl Fx<'_, '_> {
     /// A block that an operation always gives: the pointer `p` alone, since
     /// its other parts have no run-time form.
     fn bare_block(&mut self, ret: &FnResult, p: Value) -> Result<Value> {
-        let FnResult::Owned {
-            ty: Ty::Tuple { elems, .. },
-        } = ret
-        else {
-            return Err(unsupported("a block without a result tuple"));
-        };
-        let pointer = elems
-            .iter()
-            .find(|t| matches!(t, Ty::Ptr { .. }))
-            .ok_or_else(|| unsupported("a block without its pointer"))?;
-        let x = Place::local(self.temp(self.rty(pointer)?));
+        let x = Place::local(self.temp(self.rty(block_pointer(ret)?)?));
         self.emit(Stmt::Assign(x.clone(), p));
         let rt = result_rty(self.cx, ret)?;
         Ok(Value::Struct(self.type_id(rt).0, vec![Operand::Read(x)]))
@@ -1315,6 +1305,17 @@ impl Fx<'_, '_> {
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
+        if let c::Intrinsic::Mem {
+            op: c::MemOp::InlineBytes | c::MemOp::InlineBlock,
+        } = i
+        {
+            let [p] = operands.as_slice() else {
+                return Err(unsupported("a mem block operation without its pointer"));
+            };
+            let to = self.rty(block_pointer(ret)?)?;
+            let to = self.type_id(to);
+            return self.bare_block(ret, Value::PointerCast(p.clone(), to));
+        }
         if let c::Intrinsic::Mem { op } = i {
             if op == c::MemOp::ReserveSystem {
                 let ([n, al], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
@@ -3102,4 +3103,18 @@ fn system_reservation_branches_once_and_keeps_only_the_pointer() {
     assert!(
         matches!(&fx.stmts[success.0], Stmt::Assign(_, Value::Enum(_, 1, args)) if args.len() == 1)
     );
+}
+
+/// The type of the pointer to a block that an operation gives.
+fn block_pointer(ret: &FnResult) -> Result<&Ty> {
+    let FnResult::Owned {
+        ty: Ty::Tuple { elems, .. },
+    } = ret
+    else {
+        return Err(unsupported("a block without a result tuple"));
+    };
+    elems
+        .iter()
+        .find(|t| matches!(t, Ty::Ptr { .. }))
+        .ok_or_else(|| unsupported("a block without its pointer"))
 }

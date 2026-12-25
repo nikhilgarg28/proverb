@@ -5,9 +5,9 @@
 use super::usefulness::{self as u, Ctor, Int, Pat, Shape, Shapes, Usefulness, Witness};
 use super::{Fcx, and_list, is_pattern};
 use crate::codes;
+use crate::constants::ConstValue;
 use crate::items::{AdtKind, Mode};
 use crate::ty::{IntTy, Kind, Store, Ty};
-use crate::constants::ConstValue;
 use proverb_resolve::{Def, ItemId, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 

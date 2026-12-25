@@ -92,6 +92,12 @@ def limits : Ty := .named "Limits" [] [] []
 def limitsDecl : StructDecl :=
   { name := "Limits", fields := [("low", u8), ("high", u8)], copy := true, plain := true }
 
+/-- `#[repr(align(A))] struct Aligned<const A: usize> { b: u8 }` -/
+def aligned (a : Nat) : Ty := .named "Aligned" [.const (.lit a)] [] []
+def alignedDecl : StructDecl :=
+  { name := "Aligned", typeParams := [{ name := "A", const := true }], fields := [("b", u8)], copy := true, plain := true
+    align := some (.param "A") }
+
 def byte (n : Nat) : Datum := .const (.int n 8 false false)
 def tenToTwenty : Datum := .fields [byte 10, byte 20]
 
@@ -146,7 +152,7 @@ def same (x y : String) : S :=
 
 def case_ (name : String) (body : S) (expect : String := "ok") (ret : Ty := u8)
     (statics : List StaticDecl := [static_ "FIRST", static_ "SECOND", static_ "WIDE" u64 (.const (.int 9 64 false false))])
-    (structs := [staticMutDecl, turnDecl, heldDecl, limitsDecl]) (mark := markSig) (storage := storageSig)
+    (structs := [staticMutDecl, turnDecl, heldDecl, limitsDecl, alignedDecl]) (mark := markSig) (storage := storageSig)
     (slots := slotDecl true) (known : Nat := 20) : TraitCase :=
   { name, structs, enums := [maybeDecl, slots], statics, body, expect, sig := { params := [], ret := .owned ret }
     bodies := [("pair_get", pairGetBody), ("acquire", acquireBody), ("known", give "x")]
@@ -244,7 +250,19 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "data of a linear struct" (ret 0) "core.check.static"
     (structs := [staticMutDecl, turnDecl, heldDecl,
       { limitsDecl with linear := true, copy := false, plain := false }])
-    (statics := [static_ "LIMITS" limits tenToTwenty]), none)]
+    (statics := [static_ "LIMITS" limits tenToTwenty]), none),
+  -- `static.align`
+  (case_ "a static mut aligned to a page"
+    (acquire "a" "WIDE" (ret 1) (t := aligned 4096) <| release "a" "WIDE" (t := aligned 4096) <| ret 20)
+    (statics := [static_ "WIDE" (aligned 4096) (.fields [byte 10])]), some 20),
+  (case_ "a static mut aligned to more than a page" (ret 0) "static.align"
+    (statics := [static_ "WIDE" (aligned 8192) (.fields [byte 10])]), none),
+  (case_ "a static aligned to a page" (.ret (.copy (.field (.stat "WIDE") "b")) [])
+    (statics := [shared_ "WIDE" (aligned 4096) (.fields [byte 10])]), some 10),
+  (case_ "a static aligned to more than a page" (ret 0) "static.align"
+    (statics := [shared_ "WIDE" (aligned 8192) (.fields [byte 10])]), none),
+  (case_ "a static of an array aligned to more than a page" (ret 0) "static.align"
+    (statics := [shared_ "WIDE" (.array (aligned 8192) (.lit 2)) (.repeated (.fields [byte 10]))]), none)]
 
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base

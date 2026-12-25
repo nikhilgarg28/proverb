@@ -1494,7 +1494,9 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
         if P.enums.any (fun d => d.name == n && d.union) then
           -- A union stores no tag (`types.union`): its payloads start at 0.
           let size ← alignUp unionSize unionAlign
-          return { size, align := unionAlign, variants := payloads.map (·.fields) }
+          let l : DynLayout := { size, align := unionAlign, variants := payloads.map (·.fields) }
+          modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, l)] }
+          return l
         let start ← alignUp (← wordC 4) unionAlign
         let align ← maxE (← wordC 4) unionAlign
         let stop ← addE start unionSize
@@ -2389,6 +2391,10 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
+  if i matches .mem .inlineBytes | .mem .inlineBlock then
+    let ([p], .owned (.tuple parts _)) := (os, ret) | throwE (unsupported "a mem block operation without its pointer")
+    let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
+    return ← bareBlock P ret (.pointerCast p (← liftM (typeOf P (← liftE (rty P ptr)))))
   if let .mem op := i then
     if op == .reserveSystem then
       let ([n, al], .owned (t@(.named _ [data@(.tuple parts _)] _ _))) := (os, ret)

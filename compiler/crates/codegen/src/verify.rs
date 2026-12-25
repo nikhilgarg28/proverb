@@ -870,8 +870,7 @@ impl Verify<'_> {
     fn writable(&self, p: &Place) -> Result<()> {
         match p.root {
             Root::Static(i)
-                if !p.path.contains(&Proj::Deref)
-                    && !self.p.writes_static(&self.p.statics[i]) =>
+                if !p.path.contains(&Proj::Deref) && !self.p.writes_static(&self.p.statics[i]) =>
             {
                 Err("static storage is read-only".into())
             }

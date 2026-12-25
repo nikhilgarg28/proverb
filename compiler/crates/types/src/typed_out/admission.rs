@@ -125,20 +125,15 @@ pub fn declaration_errors(
     }
     // Validate even unused initializers. Constants are substituted at
     // uses. An immutable static gets a declaration and keeps its place.
+    // A logical constant is checked as the logic fn it is
+    // (`const.logical`), and has nothing to emit.
+    let logical = |f: Option<crate::FnId>| f.is_some_and(|f| checked.sigs.fns[f.0 as usize].logic);
     let mut values = checked
         .sigs
         .values
         .iter()
         .filter(|(id, _)| !world.beside_std(world.item(**id).file))
-        // a logical constant is checked as the logic fn it is
-        // (`const.logical`), and has nothing to emit
-        .filter(|(id, _)| {
-            !checked
-                .sigs
-                .fn_of_item
-                .get(id)
-                .is_some_and(|f| checked.sigs.fns[f.0 as usize].logic)
-        })
+        .filter(|(id, _)| !logical(checked.sigs.fn_of_item.get(id).copied()))
         .peekable();
     let sigs = &checked.sigs;
     let mut associated = sigs
@@ -146,7 +141,13 @@ pub fn declaration_errors(
         .iter()
         .enumerate()
         .filter(|(_, imp)| !world.beside_std(imp.file))
-        .flat_map(|(i, imp)| (0..imp.consts.len()).map(move |k| (crate::ImplId(i as u32), k)))
+        .flat_map(|(i, imp)| {
+            let of = crate::ImplId(i as u32);
+            let consts = imp.consts.iter().enumerate();
+            consts
+                .filter(|(_, c)| !logical(c.function))
+                .map(move |(k, _)| (of, k))
+        })
         .peekable();
     if values.peek().is_some() || associated.peek().is_some() {
         let foreign = crate::foreign::Values::new(sigs);

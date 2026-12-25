@@ -120,7 +120,10 @@ where
                 if !p.enums[id].untagged && layout.null.is_none() {
                     (self.visit)(at, StaticPart::Tag(v as u32))?;
                 }
-                for (field, offset) in p.enums[id].variants[v].fields.iter().zip(&layout.variants[v])
+                for (field, offset) in p.enums[id].variants[v]
+                    .fields
+                    .iter()
+                    .zip(&layout.variants[v])
                 {
                     self.value(at + offset, *field)?;
                 }
