@@ -209,7 +209,7 @@ struct Opened {
 }
 
 /// What declared a local: for saying how to make it changeable.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 enum Origin {
     Param,
     Receiver,
@@ -915,6 +915,12 @@ pub(crate) fn contract_inputs<'a>(
 /// The expressions directly inside a node.
 pub(crate) fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
     n.children().filter(|c| is_expr(c.kind())).collect()
+}
+
+/// Whether an argument is written as a tuple of places, `(&p, &q)`
+/// (`values.place.tuple`).
+pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
+    argument.kind() == K::TupleExpr && exprs(argument).iter().any(|part| part.kind() == K::RefExpr)
 }
 
 /// The first expression directly inside a node.
@@ -3592,13 +3598,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The arguments of a struct or enum `id` built or matched where `ty`
     /// is expected: those of its structural model or snapshot if `ty` is
-    /// one, with the view; fresh ones otherwise.
+    /// one, with the view; those of `ty` itself if it is that type and
+    /// they are known; fresh ones otherwise. An argument has to be checked
+    /// against its type in the logic, not only inferred: `r - 1` is an
+    /// `Int`, and a `Nat` with a proof where a `Nat` is expected. One with
+    /// run-time values is inferred: the logic may hold its model there.
     fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, Option<View>) {
         if let Some(ty) = ty
             && let Some((of, l, view)) = self.model_view(ty)
             && of == id
         {
             return (self.tys.list(l).to_vec(), Some(view));
+        }
+        if let Some(ty) = ty
+            && let Kind::Adt(of, l) = self.kind(self.shallow(ty))
+            && of == id
+        {
+            let known = self.tys.list(l).to_vec();
+            let args = known
+                .into_iter()
+                .map(|t| {
+                    if self.held_as_itself(t) {
+                        t
+                    } else {
+                        self.fresh(VarKind::Any)
+                    }
+                })
+                .collect();
+            return (args, None);
         }
         let n = self.cx.sigs.adts[&id].generics.len();
         (self.fresh_args(n), None)
@@ -3617,6 +3644,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn model_projection(&mut self, t: Ty) -> Option<Ty> {
         let p = crate::projection::model_projection(self.cx.sigs, &mut self.tys, t)?;
         Some(self.resolved_type(p))
+    }
+
+    /// Whether the logic holds a value of `t` only as a `t`: a logical type,
+    /// or a run-time struct or enum with a structural model whose arguments
+    /// are all such types, as `Option<Nat>` is.
+    fn held_as_itself(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        if self.snap(t) == t {
+            return true;
+        }
+        let Kind::Adt(_, l) = self.tys.kind(t) else {
+            return false;
+        };
+        let args = self.tys.list(l).to_vec();
+        !args.is_empty()
+            && args.into_iter().all(|a| self.held_as_itself(a))
+            && self
+                .model_projection(t)
+                .is_some_and(|m| self.model_view(m).is_some())
     }
 
     /// A runtime value whose model is not computed here yet: a struct,
@@ -5336,12 +5382,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.lexical_block = parent;
         let end = n.children().last().map_or(n.span(), |c| c.span());
         self.end_opened(n.span(), t, end);
-        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest
-        // (`logic.prop.match.proof`)
+        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest; without
+        // witnesses it only names proofs (`logic.prop.match.let`)
         if n.children().any(|c| {
             c.kind() == K::LetStmt
                 && c.children()
-                    .any(|p| is_pattern(p.kind()) && self.takes_proof(p))
+                    .any(|p| is_pattern(p.kind()) && self.takes_witness(p))
         }) {
             let tail = n.children().filter(|c| !c.is_token()).last();
             self.proof_gives_value(tail.map_or(n.span(), |c| c.span()), t);
@@ -6837,7 +6883,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
             self.model_expected = match exp {
-                Some(e) if self.logic && self.model_view(e.ty).is_some() => Some(e.ty),
+                Some(e)
+                    if self.logic
+                        && (self.model_view(e.ty).is_some()
+                            || matches!(self.kind(self.shallow(e.ty)), Kind::Adt(..))) =>
+                {
+                    Some(e.ty)
+                }
                 _ => None,
             };
         }
@@ -10588,6 +10640,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
         fname: &str,
         (pname, mode, ty, span, file): (&'r str, Mode, Ty, Span, FileId),
     ) -> Ty {
+        let exp = Exp {
+            ty,
+            why: Some(Why {
+                file,
+                span,
+                reason: Reason::Param(pname),
+            }),
+        };
+        let parameter = (pname, mode, span, file);
+        if mode == Mode::Val || !is_place_tuple(a) {
+            return self.lent_place(a, fname, parameter, Some(&exp));
+        }
+        // `(&mut p, &mut q)` where one place of tuple type is taken: each
+        // part a place, lent as the parameter takes the whole
+        // (`values.place.tuple`)
+        let parts = exprs(a);
+        let expected = match self.kind(self.shallow(ty)) {
+            Kind::Tuple(l) if self.tys.list(l).len() == parts.len() => self.tys.list(l).to_vec(),
+            _ => vec![],
+        };
+        let mut tys = Vec::with_capacity(parts.len());
+        for (i, part) in parts.into_iter().enumerate() {
+            let exp = expected.get(i).map(|&ty| Exp {
+                ty,
+                why: exp.why.clone(),
+            });
+            tys.push(self.lent_place(part, fname, parameter, exp.as_ref()));
+        }
+        let l = self.tys.mk_list(&tys);
+        let t = self.mk(Kind::Tuple(l));
+        self.expect(a, t, Some(&exp));
+        if self.cx.locals {
+            let t = self.resolved_type(t);
+            self.exprs.push((a.index(), t));
+        }
+        t
+    }
+
+    /// The argument `a`, or one part of it, for a parameter passed in `mode`:
+    /// a value, or a borrow of a place in that mode. Its type.
+    fn lent_place(
+        &mut self,
+        a: Node<'r>,
+        fname: &str,
+        (pname, mode, span, file): (&'r str, Mode, Span, FileId),
+        exp: Option<&Exp<'r>>,
+    ) -> Ty {
         let is_ref = a.kind() == K::RefExpr;
         let is_mut = is_ref && a.child(K::Mut).is_some();
         // a string literal is passed by `&` with no `&` (`text.lit.bare`)
@@ -10603,46 +10702,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             Some(a)
         };
-        let exp = Exp {
-            ty,
-            why: Some(Why {
-                file,
-                span,
-                reason: Reason::Param(pname),
-            }),
-        };
         if written != mode {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
-        if let Some(e) = inner {
-            let actual = self.check_place(e, Some(&exp), written == Mode::Mut);
-            if is_ref && !self.is_place(e) {
-                self.report(
-                    Diagnostic::new(
-                        codes::NOT_A_PLACE,
-                        "only a place can be borrowed",
-                        e.span(),
-                        "a value, not a place",
-                    )
-                    .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
-                );
-            }
-            // Contract names have no `mut` syntax. An owned permission
-            // may be lent exclusively, just as in implicit lookup. This
-            // does not allow reassignment or upgrading a shared loan.
-            if written == Mode::Mut
-                && mode == Mode::Mut
-                && !(e.kind() == K::PathExpr
-                    && self.root(e).is_some_and(|(_, local)| {
-                        local.origin == Origin::ContractPermission && local.mode == Mode::Val
-                    }))
-            {
-                self.require_mutable(e, "borrowed by `&mut`");
-            }
-            actual
-        } else {
-            self.unknown()
+        let Some(e) = inner else {
+            return self.unknown();
+        };
+        let t = self.check_place(e, exp, written == Mode::Mut);
+        if is_ref && !self.is_place(e) {
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_A_PLACE,
+                    "only a place can be borrowed",
+                    e.span(),
+                    "a value, not a place",
+                )
+                .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
+            );
         }
+        // Contract names have no `mut` syntax. An owned permission
+        // may be lent exclusively, just as in implicit lookup. This
+        // does not allow reassignment or upgrading a shared loan.
+        if written == Mode::Mut
+            && mode == Mode::Mut
+            && !(e.kind() == K::PathExpr
+                && self.root(e).is_some_and(|(_, local)| {
+                    local.origin == Origin::ContractPermission && local.mode == Mode::Val
+                }))
+        {
+            self.require_mutable(e, "borrowed by `&mut`");
+        }
+        t
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -11028,8 +11118,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .get(&kind.method_key())
             .and_then(|m| m.get(name));
         let receiver = Some(self.mk(kind));
-        let candidates = methods.map_or(&[][..], |methods| methods);
-        let mut found = match self.methods_in_scope(candidates, at, receiver) {
+        let mut candidates = methods.cloned().unwrap_or_default();
+        if let Kind::Tuple(_) | Kind::Std(..) = kind {
+            let receiver = self.mk(kind);
+            let receiver = self.zonk(receiver);
+            let sigs = self.cx.sigs;
+            candidates.retain(|(id, owner)| {
+                owner.or(sigs.fns[id.0 as usize].owner).is_none_or(|owner| {
+                    let head = sigs.impls[owner.0 as usize].self_ty;
+                    crate::coherence::receiver_may_match(sigs, &self.tys, head, receiver)
+                })
+            });
+        }
+        let mut found = match self.methods_in_scope(&candidates, at, receiver) {
             Ok(found) => found,
             // Only a dot call needs the trait in scope. `u8::truncate(x)`
             // reaches any trait that can be named here.

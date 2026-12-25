@@ -1,0 +1,12 @@
+{
+  "question": "May a function that runs take a proof apart with `let` and return a value?",
+  "spec": [
+    "logic.prop.match.let",
+    "logic.prop.match.parts"
+  ],
+  "rfc": "0131",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Within(n: Nat, low: Nat, high: Nat) { Is => { low <= n && n < high } }\n\nfn read(xs: &[u32], i: usize, h: @Within(i, 0, xs.len())) -> u32 {\n    let Within::Is @ (_, below) = h;\n    let named: @(i < xs.len()) = below;\n    xs[i]\n}\n\nfn main() {}\n"
+  }
+}

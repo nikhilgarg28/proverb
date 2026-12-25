@@ -2841,12 +2841,8 @@ partial def shapeWithin (P : Program) (inside : List Ty) : Nat → Ty → Option
   | _, .float w => some (.scalar (intTy w false))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .param a => some (.scalar (.var a))
-  -- a pointer names its target's model type, its snapshot type where it
-  -- has no model: a logic fn's type parameter stands for the model, so
-  -- `Ptr<T>` is one type in logic and in a field
-  | fuel + 1, .ptr T =>
-    some (.scalar (.app (.const "Ptr" [])
-      ((modelWithin P inside fuel T).getD (Shape.asType (shapeWithin P inside fuel T)))))
+  -- one type of pointers, whatever the target (`core.check.snapshot.ptr`)
+  | _, .ptr _ => some (.scalar (.const "Ptr" []))
   -- the telescope of its elements: element `i`, already under the binders
   -- of the elements before it, is not moved; a proof's snapshot is the
   -- proof (`types.tuple.dependent`)
