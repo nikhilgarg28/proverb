@@ -619,3 +619,19 @@ logic fn one_more<A: Logical + Copy, R: Replace>(
 ) -> @(m(read_at(modify(xs, i, |_old: A| v), j, a)) === R::of(m(read_at(old, j, c)))) {
     prove!(_) by |g: Goal| g.search(names!())
 }
+
+// `m === Cons(first, rest)`, where both parts are read from `m`: the longer
+// side is read as `m`.
+logic fn rebuilt(
+    m: List<Nat>,
+    first: List<Nat> -> Nat,
+    others: List<Nat> -> List<Nat>,
+    f: List<Nat> -> Nat,
+    shape: @(m === List::Cons(first(m), others(m))),
+    known: @(f(List::Cons(first(m), others(m))) === 3),
+) -> @(f(m) === 3) {
+    let x = first(m);
+    let rest = others(m);
+    let _named: @(m === List::Cons(x, rest)) = _;
+    prove!(_) by |g: Goal| g.search(names!())
+}

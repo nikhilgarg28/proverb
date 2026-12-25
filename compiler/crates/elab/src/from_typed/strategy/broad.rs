@@ -1833,7 +1833,7 @@ impl Variable {
 /// The equations between values that are not numbers in the facts, from a
 /// variable, a call or a field to a term without it. A variable goes to what
 /// it equals, as in [`Broad::substitute`], and a call or a field to a struct
-/// or enum literal. A call that opens to a `match` on a value not known yet
+/// or enum literal. A literal of parts of `x` goes to `x`. A call that opens to a `match` on a value not known yet
 /// stays as it is, and only the first of `x === y` and `y === x` counts.
 fn data_equations(logic: &mut Logic<'_, '_>, b: &Branch) -> Vec<Equation> {
     let mut out: Vec<Equation> = vec![];
@@ -1855,8 +1855,15 @@ fn data_equations(logic: &mut Logic<'_, '_>, b: &Branch) -> Vec<Equation> {
         };
         let known = [known_as(x, models[0]), known_as(y, models[1])];
         let turned = is_var(y) && !is_var(x) && !occurs(st, y, x) || known[1] && !known[0];
+        // `xs === Cons(head(xs), tail(xs))` can only be read towards `xs`
+        let whole = |t, u| is_literal(st, t, ty) && occurs(st, u, t);
+        let (turned, whole) = match (whole(x, y), whole(y, x)) {
+            (true, _) => (false, true),
+            (_, true) => (true, true),
+            _ => (turned, false),
+        };
         let (left, right) = if turned { (y, x) } else { (x, y) };
-        if known[turned as usize]
+        if (whole || known[turned as usize])
             && !occurs(st, left, right)
             && !waits(st, right)
             && !out.iter().any(|e| e.left == right && e.right == left)
