@@ -10,6 +10,7 @@
 
 use super::{ContextId, HashMap, Id};
 use std::hash::Hash;
+use std::sync::Arc;
 
 /// A key or a value of a [`Memo`].
 pub(super) trait Reach {
@@ -25,6 +26,11 @@ impl Reach for Id {
 impl<T: Reach> Reach for Option<T> {
     fn reach(&self) -> u32 {
         self.as_ref().map_or(0, T::reach)
+    }
+}
+impl<T: Reach> Reach for Arc<T> {
+    fn reach(&self) -> u32 {
+        (**self).reach()
     }
 }
 macro_rules! names_no_node {
