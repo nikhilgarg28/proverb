@@ -7358,7 +7358,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.never()
             }
             // `abort!()` calls std's `abort`, whose `needs` is the
-            // caller's `&Abort` (`ops.abort`)
+            // caller's `Abort` (`ops.abort`)
             K::AbortExpr => {
                 self.calls_abort(n);
                 self.never()

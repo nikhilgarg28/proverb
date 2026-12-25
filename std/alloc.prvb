@@ -50,7 +50,7 @@ pub struct Raw<a: Loc, n: Nat> {
 impl<a: Loc, n: Nat> Raw<a, n> {
     // A fresh block at `p`, taken into the Heap (`Heap::adopt`).
     pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Raw<a, n>)
-        needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
+        needs(Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
             @(raw.ticket.issuer() === Issuer::Direct(from)),
             @(raw.bytes.align() === al && raw.bytes.block_align() === al),
@@ -82,7 +82,7 @@ pub trait Allocator: Fungible {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(Heap, @(size > 0 && is_pow2(align)));
 
     // gives a block back to the allocator that handed it out
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
@@ -112,7 +112,7 @@ impl Allocator for System {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(Heap, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
         needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
@@ -139,7 +139,7 @@ impl Allocator for Global {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(Heap, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
         needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
@@ -164,7 +164,7 @@ impl Allocator for NoPages {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(Heap, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
         needs(@(n > 0 && raw.ticket.issuer() === Self::id()));

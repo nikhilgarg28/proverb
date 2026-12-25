@@ -2165,7 +2165,7 @@ fn shelve<B: ?Discard + Allocator>(
     pages: &mut B,
     named: @(B::id() === from),
 ) -> (ok: bool, now: Option<Page>, more: Parts<Page>)
-    needs(&Heap)
+    needs(Heap)
     gives(
         @(
             ok
@@ -3120,7 +3120,7 @@ impl Body {
         pages: &mut B,
         named: @(B::id() === self.from),
     ) -> (ok: bool, next: Body)
-        needs(&Heap, some: @(size > 0), power: @(is_pow2(align)))
+        needs(Heap, some: @(size > 0), power: @(is_pow2(align)))
         gives(
             @(next.says.root === self.says.root && next.loans === self.loans),
             @(next.live === self.live),
@@ -3150,7 +3150,7 @@ impl Body {
         named: @(B::id() === self.from),
     ) -> (ok: bool, next: Body)
         needs(
-            &Heap,
+            Heap,
             some: @(len > 0 && n === len),
             mine: @(raw.ticket.issuer() === B::id()),
             least: @(al <= raw.bytes.align()),
@@ -3954,7 +3954,7 @@ impl Body {
         named: @(B::id() === self.from),
     ) -> (next: Body, r: Option<Lease<loans, s, al>>)
         needs(
-            &Heap,
+            Heap,
             some: @(size > 0),
             power: @(is_pow2(align)),
             mine: @(loans === self.loans),
@@ -4585,7 +4585,7 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
         r: Option<Lease<loans, s, al>>,
     )
         needs(
-            &Heap,
+            Heap,
             some: @(size > 0),
             power: @(is_pow2(align)),
             mine: @(loans === k.loans),
@@ -4738,7 +4738,7 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(Heap, @(size > 0 && is_pow2(align)))
     {
         let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
         let loans: Asset<Loans> = k.loans;

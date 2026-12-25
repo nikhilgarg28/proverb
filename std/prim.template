@@ -413,7 +413,7 @@ impl Ord for {T} {
 
 // The operator traits for `{T}` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = {T}`, to the primitive. An operator on two `{T}`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside

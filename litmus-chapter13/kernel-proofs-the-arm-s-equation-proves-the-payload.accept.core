@@ -7,6 +7,7 @@ struct Tag<; a> { b: bool }
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
 #[plain]
+#[copy]
 struct Abort { _seal: () }
 
 #[plain]
@@ -28,7 +29,7 @@ fn takes_true<; p: True>() -> (result: val bool);
 fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
 
 #[intrinsic(abort)]
-fn abort(_: &Abort) -> (result: val !);
+fn abort(_: Abort) -> (result: val !);
 
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
@@ -37,7 +38,7 @@ fn main(o: Opt, ab: &Abort) -> (result: val bool; pf: Eq.{1} Snap(Opt) o Opt::So
     case move o as h of {
         None => {
             var stop: !;
-            stop := abort(&ab);
+            stop := abort(copy ab);
             case move stop as stopped of {
             }
         }

@@ -74,7 +74,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, &Abort) {
+    fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, Abort) {
         match sum_items<I, S>(self.source) {
             Some(x) => x,
             None => abort(),
@@ -105,7 +105,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         Iter { source: Inspect { source: self.source, visitor: f } }
     }
 
-    fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(&Abort) {
+    fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(Abort) {
         if step == 0usize {
             abort();
         }
@@ -244,7 +244,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, &Abort) {
+    fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, Abort) {
         let mut n = 0usize;
         loop {
             match self.source.next() {
@@ -317,7 +317,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, &Abort) {
+    fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, Abort) {
         match product_items<I, S>(self.source) {
             Some(x) => x,
             None => abort(),

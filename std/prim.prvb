@@ -717,7 +717,7 @@ impl Ord for i128 {
 
 // The operator traits for `i128` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = i128`, to the primitive. An operator on two `i128`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -1932,7 +1932,7 @@ impl Ord for i16 {
 
 // The operator traits for `i16` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = i16`, to the primitive. An operator on two `i16`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -3154,7 +3154,7 @@ impl Ord for i32 {
 
 // The operator traits for `i32` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = i32`, to the primitive. An operator on two `i32`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -4394,7 +4394,7 @@ impl Ord for i64 {
 
 // The operator traits for `i64` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = i64`, to the primitive. An operator on two `i64`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -5573,7 +5573,7 @@ impl Ord for i8 {
 
 // The operator traits for `i8` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = i8`, to the primitive. An operator on two `i8`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -6813,7 +6813,7 @@ impl Ord for isize {
 
 // The operator traits for `isize` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = isize`, to the primitive. An operator on two `isize`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -7989,7 +7989,7 @@ impl Ord for u128 {
 
 // The operator traits for `u128` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = u128`, to the primitive. An operator on two `u128`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -9123,7 +9123,7 @@ impl Ord for u16 {
 
 // The operator traits for `u16` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = u16`, to the primitive. An operator on two `u16`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -10181,7 +10181,7 @@ impl Ord for u32 {
 
 // The operator traits for `u32` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = u32`, to the primitive. An operator on two `u32`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -11248,7 +11248,7 @@ impl Ord for u64 {
 
 // The operator traits for `u64` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = u64`, to the primitive. An operator on two `u64`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -12345,7 +12345,7 @@ impl Ord for u8 {
 
 // The operator traits for `u8` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = u8`, to the primitive. An operator on two `u8`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside
@@ -13412,7 +13412,7 @@ impl Ord for usize {
 
 // The operator traits for `usize` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
 // an operation with a bound are the primitive in the operation's mode, so
 // code generic in `T: Add` compiles, at `T = usize`, to the primitive. An operator on two `usize`s is the primitive itself and
 // never calls these. Each implementation's logic bodies are opaque outside

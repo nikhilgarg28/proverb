@@ -46,7 +46,7 @@ use foundation::mem::{
 use std::alloc::{AllocId, Allocator, Issuer, Raw, SYS, System, is_pow2};
 use std::loans;
 use std::loans::{Lent, Loans};
-use std::marker::Phantom;
+use std::marker::{Copy, Phantom};
 use std::mem::representation::{Encode, Decode};
 use std::perm::{Asset, Charter, Fungible};
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
@@ -120,7 +120,7 @@ use foundation::marker::{typeid, id_eq, id_eq_sound};
 // blocks, their bytes one by one, and the cells carved from them, so a
 // block may be split and its parts used for different types.
 #[attr(Lang { item: "root.heap" })]
-#[derive(Phantom)]
+#[derive(Phantom, Copy)]
 pub struct Heap {
     ..,
 }
@@ -797,7 +797,7 @@ impl Heap {
         b: Bytes<a, n>,
         ticket: Receipt<a, n>,
     )
-        needs(&Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
+        needs(Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
             @(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al),
             @(b.align() === al && b.block_align() === al),
@@ -984,7 +984,7 @@ pub fn system_alloc(size: usize, align: usize) -> Option<
         h: @(n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
     ),
 >
-    needs(&Heap, @(size > 0 && is_pow2(align)));
+    needs(Heap, @(size > 0 && is_pow2(align)));
 
 pub fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>)
     needs(@(n > 0 && raw.ticket.issuer() === System::id()));

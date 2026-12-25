@@ -139,7 +139,7 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(Heap, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
         needs(@(n > 0 && raw.ticket.issuer() === Self::id()));

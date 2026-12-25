@@ -24,7 +24,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
 
     // `x` in a new box, or `x` back if the allocator has no room.
     pub fn try_new_in(x: T) -> (r: Result<Self, T>)
-        needs(&Heap, alloc: &mut A)
+        needs(Heap, alloc: &mut A)
         gives(
             @(
                 match snap!(r) {
@@ -58,7 +58,7 @@ impl<T: ?Discard> Box<T, Global> {
     // `x` in a new box; ends the run if the system has no room
     // (`mem.alloc.failure`).
     pub fn new(x: T) -> (b: Self)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(Heap, Abort, alloc: &mut Global)
         gives(@(Self::value(snap!(b)) === snap!(x)));
 }
 

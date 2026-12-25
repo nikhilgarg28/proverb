@@ -5,7 +5,7 @@ use std::heap::{system_alloc, system_free};
 
 impl<a: Loc, n: Nat> Raw<a, n> {
     fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Raw<a, n>)
-        needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
+        needs(Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
             @(raw.ticket.issuer() === Issuer::Direct(from)),
             @(raw.bytes.align() === al && raw.bytes.block_align() === al),
@@ -67,7 +67,7 @@ impl Allocator for System {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(Heap, @(size > 0 && is_pow2(align)))
     {
         system_alloc(size, align)
     }
@@ -100,7 +100,7 @@ impl Allocator for Global {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(Heap, @(size > 0 && is_pow2(align)))
     {
         let mut sys = System {};
         sys.alloc(size, align)
@@ -139,7 +139,7 @@ impl Allocator for NoPages {
             h: @(n === _size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= _align),
         ),
     >
-        needs(&Heap, @(_size > 0 && is_pow2(_align)))
+        needs(Heap, @(_size > 0 && is_pow2(_align)))
     {
         None
     }

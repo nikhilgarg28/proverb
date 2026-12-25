@@ -9307,6 +9307,17 @@ fn whole_view_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("whole-view", &[]), 23);
 }
 
+/// RFC 0137's examples: root permissions that are copied. The closure that
+/// lists `Abort` by its type waits for RFC 0123.
+#[test]
+fn copy_permission_packages_reach_their_decided_verdicts() {
+    let pending = ["listed-by-a-closure.accept.json"];
+    assert_eq!(
+        packages_reach_their_verdicts("copy-permissions", &pending),
+        20
+    );
+}
+
 /// Strategies over the members of traits and of types. With one arm of
 /// `join` wrong, what follows from it is no longer found, and the error
 /// says what was tried and what was known.

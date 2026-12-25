@@ -7864,7 +7864,7 @@ impl Types<'_> {
         // language item and has no body (`core.check.intrinsic`).
         let intrinsic = match &f.attrs.lang {
             None => None,
-            // std's `abort(&Abort) -> !` ends the run (RFC 0080 D7)
+            // std's `abort() -> ! needs(Abort)` ends the run (RFC 0080 D7)
             Some(item) if item == ABORT && f.body.is_none() => Some(c::Intrinsic::Abort),
             Some(item) if item == UNREACHABLE => None,
             // an ordinary Core function, whose mark type checking read
@@ -16777,12 +16777,16 @@ impl<'a> Body<'a> {
                 }
                 return Err(self.tys.missing_entry(node, *ty));
             };
-            used.push((local, *m));
             let p = self.entry_place(local);
             let copied = *m == t::Mode::Val && {
                 let cty = self.tys.ty(self.st, node, *ty)?;
                 self.copy(&cty)
             };
+            // a copy leaves its place as free as it was
+            // (`fn.contract.find.copy`)
+            if !copied {
+                used.push((local, *m));
+            }
             out[slot] = Some(match m {
                 // a Copy entry is copied, as any argument of its type
                 t::Mode::Val if copied => c::Arg::Val {
@@ -16813,7 +16817,7 @@ impl<'a> Body<'a> {
         let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
             return None;
         };
-        for root in self.usable_entries(t::Mode::Shr, used) {
+        for root in self.usable_entries(t::Mode::Shr, false, used) {
             if !f
                 .needs
                 .iter()
@@ -16868,7 +16872,8 @@ impl<'a> Body<'a> {
     /// the call's other entries leave usable in `mode` (a shared use may
     /// share a local with another, any other use takes it whole): the
     /// unnamed one that came last, else the named one that came last
-    /// (`fn.contract.find.choice`).
+    /// (`fn.contract.find.choice`). An entry by value takes one that is
+    /// only borrowed after every owned one (`fn.contract.find.copy`).
     fn find_entry(
         &mut self,
         node: t::NodeId,
@@ -16876,12 +16881,22 @@ impl<'a> Body<'a> {
         mode: t::Mode,
         used: &[(t::LocalId, t::Mode)],
     ) -> R<Option<t::LocalId>> {
-        let eligible = self.eligible_entries(node, ty, mode, used)?;
+        let mut eligible = self.eligible_entries(node, ty, mode, used)?;
+        if mode == t::Mode::Val && eligible.iter().any(|&l| !self.is_borrowed(l)) {
+            eligible.retain(|&l| !self.is_borrowed(l));
+        }
         Ok(eligible
             .iter()
             .find(|l| self.locals[l.0 as usize].name == "_")
             .or(eligible.first())
             .copied())
+    }
+
+    /// Whether the body holds `local` only by `&` or `&mut`: a borrowed
+    /// parameter, or a name of a part of another local.
+    fn is_borrowed(&self, local: t::LocalId) -> bool {
+        self.aliases.contains_key(&local)
+            || matches!(self.param_mode(local), Some(t::Mode::Shr | t::Mode::Mut))
     }
 
     fn entry_type(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::Ty> {
@@ -16912,7 +16927,11 @@ impl<'a> Body<'a> {
         mode: t::Mode,
         used: &[(t::LocalId, t::Mode)],
     ) -> R<Vec<t::LocalId>> {
-        let candidates: Vec<_> = self.usable_entries(mode, used).collect();
+        let copied = mode == t::Mode::Val && {
+            let cty = self.tys.ty(self.st, node, ty)?;
+            self.copy(&cty)
+        };
+        let candidates: Vec<_> = self.usable_entries(mode, copied, used).collect();
         let mut out = Vec::new();
         let mut wanted = None;
         for local in candidates {
@@ -16958,12 +16977,15 @@ impl<'a> Body<'a> {
     }
 
     /// The locals an entry of `mode` may take, whatever their types, latest
-    /// first.
+    /// first. An entry that is `copied` only reads its place, so a borrow
+    /// serves it too (`fn.contract.find.copy`).
     fn usable_entries<'s>(
         &'s self,
         mode: t::Mode,
+        copied: bool,
         used: &'s [(t::LocalId, t::Mode)],
     ) -> impl Iterator<Item = t::LocalId> + 's {
+        let reads = copied || mode == t::Mode::Shr;
         self.locals
             .iter()
             .enumerate()
@@ -16971,9 +16993,9 @@ impl<'a> Body<'a> {
             .filter_map(move |(i, l)| {
                 let local = t::LocalId(i as u32);
                 let x = &self.names[i];
-                let free = used.iter().all(|(other, m)| {
-                    *other != local || (mode == t::Mode::Shr && *m == t::Mode::Shr)
-                });
+                let free = used
+                    .iter()
+                    .all(|(other, m)| *other != local || (reads && *m == t::Mode::Shr));
                 // an exclusive loan only of a binding that allows one, under
                 // the ordinary call rules (`fn.contract.find.choice`)
                 // An unnamed entry is lent as a temporary is (M1-137).
@@ -16982,8 +17004,8 @@ impl<'a> Body<'a> {
                 // a borrowed parameter is not owned: it serves only a use its
                 // borrow allows (`fn.contract.find.choice`)
                 let owned = match self.param_mode(local) {
-                    Some(t::Mode::Shr) => mode == t::Mode::Shr,
-                    Some(t::Mode::Mut) => mode != t::Mode::Val,
+                    Some(t::Mode::Shr) => reads,
+                    Some(t::Mode::Mut) => copied || mode != t::Mode::Val,
                     _ => true,
                 };
                 // a name of a part of another local, such as the `Alive` a
@@ -16991,7 +17013,7 @@ impl<'a> Body<'a> {
                 // shared: it stands while that local is in scope
                 let present = match self.aliases.get(&local) {
                     Some(p) => {
-                        mode == t::Mode::Shr
+                        reads
                             && root(p)
                                 .is_some_and(|base| self.seg.flow.scope.iter().any(|y| y == base))
                     }

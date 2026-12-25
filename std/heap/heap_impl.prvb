@@ -3572,7 +3572,7 @@ impl Heap {
         b: Bytes<a, n>,
         ticket: Receipt<a, n>,
     )
-        needs(&Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
+        needs(Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
             @(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al),
             @(b.align() === al && b.block_align() === al),
@@ -12750,7 +12750,7 @@ fn system_alloc(size: usize, align: usize) -> Option<
         h: @(n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
     ),
 >
-    needs(&Heap, @(size > 0 && is_pow2(align)))
+    needs(Heap, @(size > 0 && is_pow2(align)))
 {
     match reserve_system(size, align) {
         None => None,

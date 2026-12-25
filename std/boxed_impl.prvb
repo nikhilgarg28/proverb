@@ -186,7 +186,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     }
 
     fn try_new_in(x: T) -> (r: Result<Self, T>)
-        needs(&Heap, alloc: &mut A)
+        needs(Heap, alloc: &mut A)
         gives(
             @(
                 match snap!(r) {
@@ -367,7 +367,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
 
 impl<T: ?Discard> Box<T, Global> {
     fn new(x: T) -> (b: Self)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(Heap, Abort, alloc: &mut Global)
         gives(@(Self::value(snap!(b)) === snap!(x)))
     {
         match Self::try_new_in(x) {

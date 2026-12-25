@@ -505,7 +505,7 @@ inductive Intrinsic where
   (`ops.float.bits`). -/
   | floatBits
   | charFrom | charCode
-  /-- `std`'s trusted `abort(_: &Abort) -> !` (RFC 0080 D24): a bodyless
+  /-- `std`'s trusted `abort(_: Abort) -> !` (RFC 0080 D24): a bodyless
   function of one shared parameter, returning `!`, with no `needs` or
   `gives`; a call stops the run (`ops.abort.authority`). Core does not check
   the parameter's type: only `std` can build an `Abort` (`perm.struct`). -/

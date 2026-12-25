@@ -1349,6 +1349,17 @@ fn an_assert_form_stops_the_program_unless_its_condition_holds() {
     }
 }
 
+/// The root permissions are copied: into a struct, from a borrow, and beside
+/// one in the same call (RFC 0137). A copy that was kept still aborts.
+#[test]
+fn a_kept_copy_of_a_root_permission_still_works() {
+    let source = include_str!("source-runs/copied-roots.prvb");
+    assert_source_returns_42(source);
+    let failing = source.replace("later(plugin, 9u32)", "later(plugin, 10u32)");
+    assert_ne!(failing, source);
+    source::compare(&failing, "aborts", false);
+}
+
 /// What follows `assert!(c)` knows what `c` came to and no more, and the form
 /// needs the authority to stop the program (`builtin.assert`, `ops.abort`).
 #[test]

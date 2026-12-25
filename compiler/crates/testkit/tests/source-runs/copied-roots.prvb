@@ -1,0 +1,56 @@
+// The root permissions are `Copy` (RFC 0137): a function that is lent one may
+// keep a copy, a copy leaves the original usable, and an entry by value finds
+// a permission that is only borrowed (`fn.contract.find.copy`).
+//~ exit 42
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+struct Plugin {
+    abort: Abort,
+    limit: u32,
+}
+
+fn small(x: u32) -> bool needs(Abort) {
+    assert!(x < 100u32);
+    true
+}
+
+// by a borrow, twice, beside a borrow, and with the entry written
+fn lent(x: u32) -> bool needs(a: &Abort) {
+    small(x) && small(x) && both(x) && small(x) # (a)
+}
+
+fn both(x: u32) -> bool needs(Abort, a: &Abort) {
+    small(x) # (a)
+}
+
+fn keep(limit: u32) -> Plugin needs(a: &Abort) {
+    Plugin { abort: a, limit }
+}
+
+// `needs` says nothing here: the authority is in the argument
+fn later(p: Plugin, x: u32) -> u32 {
+    let _a = p.abort;
+    assert!(x < p.limit);
+    x
+}
+
+fn boxed(x: u32) -> u32 needs(Heap, Abort) {
+    let first = Box::new(x);
+    let second = Box::new(first.get());
+    first.into_inner().wrapping_add(second.into_inner())
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    if !lent(7u32) {
+        return 1u32;
+    }
+    let plugin = keep(10u32);
+    if later(plugin, 9u32) != 9u32 {
+        return 2u32;
+    }
+    if boxed(21u32) != 42u32 {
+        return 3u32;
+    }
+    boxed(21u32)
+}

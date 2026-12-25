@@ -833,7 +833,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // Keep the capacity fact across the two paths to the write.
     fn reserve_one(&mut self) -> (ok: bool)
-        needs(&Heap, alloc: &mut A)
+        needs(Heap, alloc: &mut A)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -851,7 +851,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 
     fn try_push(&mut self, x: T) -> (r: Result<(), T>)
-        needs(&Heap, alloc: &mut A)
+        needs(Heap, alloc: &mut A)
         gives(
             @(
                 match snap!(r) {
@@ -1342,7 +1342,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // the old block given back. False, and nothing changed, if the
     // allocator has no room or the size overflows.
     fn grow(&mut self) -> (ok: bool)
-        needs(&Heap, alloc: &mut A)
+        needs(Heap, alloc: &mut A)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1359,7 +1359,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 
     fn grow_to(&mut self, cap: usize) -> (ok: bool)
-        needs(&Heap, alloc: &mut A, @(self.cap < cap))
+        needs(Heap, alloc: &mut A, @(self.cap < cap))
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1377,7 +1377,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 
     fn reserve_bytes(&mut self, cap: usize, size: usize) -> (ok: bool)
-        needs(&Heap, alloc: &mut A, @(self.cap < cap), @(size === cap * layout_size<T>()))
+        needs(Heap, alloc: &mut A, @(self.cap < cap), @(size === cap * layout_size<T>()))
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1557,7 +1557,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
 impl<T: ?Discard> Vec<T, Global> {
     fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(Heap, Abort, alloc: &mut Global)
         gives(
             @(
                 Self::elems(snap!(final!(self)))

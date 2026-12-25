@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1267;
+const CORPUS_SIZE: usize = 1268;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -1389,7 +1389,7 @@ fn a_bound_field_moves_a_later_field_to_its_name() {
 }
 
 #[test]
-fn abort_takes_one_lent_authority_and_returns_never() {
+fn abort_takes_one_authority_by_value_and_returns_never() {
     use super::Intrinsic;
     let sig = |mode: &str, ret: serde_json::Value| {
         let mut st = super::new_store();
@@ -1404,10 +1404,10 @@ fn abort_takes_one_lent_authority_and_returns_never() {
     };
     let never = serde_json::json!("never");
     let ok = |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s, &mut |_| false);
-    assert!(ok(&sig("shr", never.clone())));
-    assert!(!ok(&sig("val", never)));
+    assert!(ok(&sig("val", never.clone())));
+    assert!(!ok(&sig("shr", never)));
     assert!(!ok(&sig(
-        "shr",
+        "val",
         serde_json::json!({"tuple": {"elems": []}})
     )));
 }

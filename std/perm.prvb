@@ -1,21 +1,21 @@
 // Permissions (chapter 8 of the specification).
 //
-use std::marker::Phantom;
+use std::marker::{Copy, Phantom};
 
 pub use foundation::perm::{Fungible, Charter, Asset, Share};
 pub use std::heap::Heap;
 
 // The roots (`perm.root`): the authority to end the process, to use the
-// heap, and to use globals. Each is `Phantom` and sealed: only this module
+// heap, and to use globals. Each is `Copy` and sealed: only its own module
 // builds one, and `start` builds them once for the entry (RFC 0080 D7).
 #[attr(Lang { item: "root.abort" })]
-#[derive(Phantom)]
+#[derive(Phantom, Copy)]
 pub struct Abort {
     _seal: (),
 }
 
 #[attr(Lang { item: "root.globals" })]
-#[derive(Phantom)]
+#[derive(Phantom, Copy)]
 pub struct Globals {
     _seal: (),
 }

@@ -6064,7 +6064,7 @@ pub fn intrinsic_ok(
     if i == I::Abort {
         return sig.type_params.is_empty()
             && sig.generic.is_empty()
-            && matches!(sig.params.as_slice(), [(_, (Mode::Shr, _))])
+            && matches!(sig.params.as_slice(), [(_, (Mode::Val, _))])
             && sig.needs.is_empty()
             && sig.gives.is_empty()
             && !sig.erased

@@ -154,17 +154,18 @@ def withWitnesses (P : Program) : Program :=
 /-! ## `abort` (RFC 0080 D24) -/
 
 /-- `std`'s root `Abort`: a Phantom struct sealed to `std`, so no program
-builds one; the program's entry gets it. -/
+builds one; the program's entry gets it, and it is `Copy` (`perm.root.copy`). -/
 def abortDecl : StructDecl :=
-  { name := "Abort", fields := [("_seal", .tuple [])], plain := true, phantom := true, sealed := some "std" }
+  { name := "Abort", fields := [("_seal", .tuple [])], copy := true, plain := true, phantom := true,
+    sealed := some "std" }
 def abortTy : CTy KTm KTy := .named "Abort" [] [] []
-/-- `std`'s trusted `abort(_: &Abort) -> !`, the primitive `abort`. -/
+/-- `std`'s trusted `abort(_: Abort) -> !`, the primitive `abort`. -/
 def abortSig : FnSig KTm KTy :=
-  { params := [("_", .shr, abortTy)], ret := .owned .never, intrinsic := some .abort, module := some "std" }
-/-- `stop := abort(&ab); case stop {}`: the call returns `!`, and the empty
+  { params := [("_", .val, abortTy)], ret := .owned .never, intrinsic := some .abort, module := some "std" }
+/-- `stop := abort(copy ab); case stop {}`: the call returns `!`, and the empty
 `case` ends the path. -/
 def abortCall (ab : String) : Stmt KTm KTy :=
-  .var "stop" .never (.assign (.loc "stop") (.call { callee := .fn "abort" } [.shr (.loc ab)] [] [] [])
+  .var "stop" .never (.assign (.loc "stop") (.call { callee := .fn "abort" } [.val (.copy (.loc ab))] [] [] [])
     (.case (.move (.loc "stop")) "stopped" []))
 
 end Proverb.CoreSpec.Kernel.Shares

@@ -114,8 +114,9 @@ fn granting(
         .params
         .iter()
         .filter_map(|(_, (_, ty))| roots.iter().position(|root| root == ty))
+        // a root is `Copy` (`perm.root.copy`)
         .map(|i| c::Arg::Val {
-            o: c::Operand::Move {
+            o: c::Operand::Copy {
                 p: c::Place::Field {
                     p: Box::new(granted.clone()),
                     f: i.to_string(),

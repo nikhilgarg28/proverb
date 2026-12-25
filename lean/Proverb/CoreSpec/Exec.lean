@@ -426,11 +426,11 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Boo
       | _ => false
     else sameScalar r a
   let ins := sig.params.map (·.2)
-  -- `abort(_: &Abort) -> !` (RFC 0080 D24): the parameter's type is not
+  -- `abort(_: Abort) -> !` (`core.check.abort`): the parameter's type is not
   -- checked, since only `std` can build an `Abort` (`perm.struct`).
   if i == .abort then
     sig.typeParams.isEmpty && sig.generic.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty &&
-    !sig.erased && (ins.map (·.1)) == [.shr] && sig.ret matches .owned .never
+    !sig.erased && (ins.map (·.1)) == [.val] && sig.ret matches .owned .never
   else
   ins.all (·.1 == .val) && !sig.erased &&
   sig.generic.isEmpty && sig.gives.isEmpty &&

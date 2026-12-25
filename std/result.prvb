@@ -56,7 +56,7 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
 
     // the value, or an abort: for a type bound to the system allocator
     // (`mem.alloc.failure`)
-    pub fn or_abort(self) -> (x: T) needs(&Abort) gives(@(self === Ok(x))) {
+    pub fn or_abort(self) -> (x: T) needs(Abort) gives(@(self === Ok(x))) {
         match self {
             Ok(x) => x,
             Err(_) => abort(),

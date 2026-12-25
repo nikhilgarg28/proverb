@@ -35,7 +35,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // Appends `x`, or gives `x` back if the allocator has no room.
     pub fn try_push(&mut self, x: T) -> (r: Result<(), T>)
-        needs(&Heap, alloc: &mut A)
+        needs(Heap, alloc: &mut A)
         gives(
             @(
                 match snap!(r) {
@@ -116,7 +116,7 @@ impl<T: ?Discard> Vec<T, Global> {
     // Appends `x`; ends the run if the system has no room
     // (`mem.alloc.failure`).
     pub fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(Heap, Abort, alloc: &mut Global)
         gives(
             @(
                 Self::elems(snap!(final!(self)))
