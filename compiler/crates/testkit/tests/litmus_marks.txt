@@ -1408,4 +1408,10 @@ values-open/nested-stale-field.reject.prvb:8 P0313: reported
 values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
 values-open/stale-field.reject.prvb:12 P0313: reported
 values-open/states-differ-at-join.reject.prvb:7 P0305: wrong: reports P0100
+values-place-tuple/part-in-another-mode.reject.prvb:9 P0202: reported
+values-place-tuple/part-in-another-mode.reject.prvb:10 P0202: reported
+values-place-tuple/part-not-a-place.reject.prvb:9 P0220: reported
+values-place-tuple/part-not-a-place.reject.prvb:10 P0210: reported
+values-place-tuple/same-place-twice.reject.prvb:8 P0307: reported
+values-place-tuple/taken-by-value.reject.prvb:9 P0211: reported
 values-second-class/ref-not-storable.reject.prvb:4 P0217: reported
