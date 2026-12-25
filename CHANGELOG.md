@@ -12,6 +12,17 @@ only the current rules; the history lives here.
 - `Box`, `Vec` and `Arena` always name their allocator.
 - A call or variable whose type nothing says is the error `P0334`.
 
+### `by search` (RFC 0144, accepted, being built)
+
+- `search` is in the prelude beside `check`, `compute` and `linear`, so
+  `prove!(_) by search` replaces `prove!(_) by |g: Goal| g.search(names!())`
+  (`logic.prove.strategy`).
+
+### Equal structs have equal fields (RFC 0141, accepted, not on main yet)
+
+- From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
+  goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
 ### What `needs` and `gives` are
 
 - Chapter 4 says that they are sugar for a longer parameter and result list, and
