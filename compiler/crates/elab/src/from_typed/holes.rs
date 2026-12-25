@@ -370,17 +370,6 @@ pub(super) fn requested(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
     out
 }
 
-/// `hole` under the id `id`, with the same request.
-pub(super) fn renumbered(hole: &c::TmTree, id: u32) -> c::TmTree {
-    match hole {
-        c::TmTree::App { f, a } => c::TmTree::App {
-            f: Box::new(renumbered(f, id)),
-            a: a.clone(),
-        },
-        _ => c::TmTree::Hole { id },
-    }
-}
-
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
 /// by `f(i - d, d)`.
 pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree) -> c::TmTree {
