@@ -7695,12 +7695,34 @@ pub fn check_program_over(
 pub fn judgements(
     st: &mut Store,
     p: &Program,
-    mut logic: CheckedLogicEnv,
+    logic: CheckedLogicEnv,
 ) -> Chk<crate::proof_kernel::Judgements> {
+    Ok(recorded(st, p, None, logic)?.1)
+}
+
+/// [`judgements`] for a finished program after `library`, with what it was
+/// admitted to. The library's own judgements are left out.
+pub fn judgements_over(
+    st: &mut Store,
+    p: &Program,
+    library: &super::kernel::LibraryKernel,
+) -> Chk<(CheckedLogicEnv, crate::proof_kernel::Judgements)> {
+    let logic = library.extended(st, p).map_err(unadmitted)?;
+    recorded(st, p, Some(library), logic)
+}
+
+fn recorded(
+    st: &mut Store,
+    p: &Program,
+    library: Option<&super::kernel::LibraryKernel>,
+    mut logic: CheckedLogicEnv,
+) -> Chk<(CheckedLogicEnv, crate::proof_kernel::Judgements)> {
     logic.record();
     let mut logic = Some(logic);
-    check_program_bodies(st, p, None, None, 1.into(), None, Some(&mut logic))?;
-    Ok(logic.expect("a checked program is admitted").recorded())
+    check_program_bodies(st, p, None, library, 1.into(), None, Some(&mut logic))?;
+    let logic = logic.expect("a checked program is admitted");
+    let judgements = logic.recorded();
+    Ok((logic, judgements))
 }
 
 /// Route a source body's proof obligations by its declaration identity.
