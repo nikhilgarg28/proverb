@@ -279,7 +279,8 @@ has the same `#[cfg]` is dropped. One that no path reaches stays an error.
 `asm.label.facts`, revised: the names in scope after a label are also those
 of the entries of its `needs`, which are not in scope before it or at the
 jumps. An entry that is not a proof is moved on the way into the label, and
-only there: at a conditional jump the next statement still has it. The move
+only there: at a conditional jump the next statement still has it. Going on
+into a label from the line above is such a way too, and moves it. The move
 counts as a change on that path, so after the label it is known only as the
 entry.
 
