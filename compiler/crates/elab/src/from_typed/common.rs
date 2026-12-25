@@ -269,7 +269,7 @@ pub(super) fn common(
     let reading = Reading::of(st, join, first);
     let known = edge_facts(st, first, &reading);
     let mut facts = common_facts(k, st, join, &known);
-    for f in value_facts(st, join, &defined) {
+    for f in value_facts(k, st, join, &defined) {
         // a fact whose statement names what is not in scope after the
         // join (a type parameter's shape, say) is not kept
         if !f.0.any_var(st, &|y| !(join.visible)(y)) && !facts.iter().any(|e| e.0 == f.0) {
@@ -331,6 +331,7 @@ fn equation(st: &Store, t: c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
 /// around. Both read as the join's name on the left, its value on the
 /// right, as the search uses them (`join_values`).
 fn value_facts(
+    k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     join: &c::check::CommonJoin<'_>,
     defined: &[(String, c::Tm)],
@@ -355,13 +356,13 @@ fn value_facts(
         let var = mk::var(st, v);
         // fields every arrival leaves one value
         if let c::LogicalTy::Snap { s } = ty
-            && let c::terms::ShapeView::Record { fields, .. } = st.shape_view(*s)
+            && let Some(fields) = k.types().fields_of(st, *s)
         {
-            for (f, fs) in st.parts_items(fields) {
+            for (f, fs) in fields {
                 let mut shared: Option<c::Tm> = None;
                 let mut ok = true;
                 for (e, t) in join.edges.iter().zip(&values) {
-                    let a = field(st, *t, f);
+                    let a = field(k.snaps(), st, *t, f);
                     let names = before(e);
                     if a.any_var(st, &|y| !names.contains(y)) || shared.is_some_and(|b| b != a) {
                         ok = false;

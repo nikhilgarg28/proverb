@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -55,7 +55,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(drop)]
 fn drop<T>(x: T) -> (result: val ());
 
-fn main(s: Slot<bool>; h: Eq.{1} Bool cases s : (fun _: Snap(Slot) => Bool) {Bool.true, fun _: Snap(Bool) => Bool.false} Bool.true) -> (result: val bool) {
+fn main(s: Slot<bool>; h: Eq.{1} Bool cases s : (fun _: Snap(Slot<Bool>) => Bool) {Bool.true, fun _: Snap(Bool) => Bool.false} Bool.true) -> (result: val bool) {
     select s as Full using h;
     var r: bool;
     r := copy s@Full.0;
