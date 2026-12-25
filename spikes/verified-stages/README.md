@@ -217,13 +217,15 @@ last token before `i` that still counts at `i`. The rest says how each kind of
 token changes it. `search` did not find the steps that extend a `forall` over
 positions by one more position, so those are written out.
 
-It ran into two more gaps:
+It ran into three more gaps:
 
 6. `let u = lemma(n); u(0, _)` in a logic fn, where the lemma proves a `forall`,
    is refused ("a proof applied to more arguments than it takes", P0300).
    Writing the type of `u` helps.
 7. `snap!(0usize)` is not supported (P0300). `let zero = 0usize; snap!(zero)`
    works.
+8. In a proof `|j, h| all(j + 1, h)` the `+` is not resolved (P0300), since the
+   type of `j` comes only from the statement. `|j: Nat, h|` works.
 
 ### B. Lean checks the model and the code
 
