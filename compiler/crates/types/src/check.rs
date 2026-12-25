@@ -10,6 +10,7 @@ use crate::codes;
 use crate::exposure::Use;
 use crate::queries::ScopeEntry;
 
+mod asm;
 mod by;
 pub(crate) mod chain;
 mod patterns;
@@ -222,6 +223,8 @@ enum Origin {
     Alias,
     /// a binding of a `match` on a borrow
     Match,
+    /// a register of an `asm` block (`asm.reg`)
+    Register,
 }
 
 /// What `<T as Tr>::f` names.
@@ -746,6 +749,8 @@ struct Fcx<'c, 'r> {
     normalizations: FastMap<Ty, Ty>,
     /// checking logical code: a proposition, a quantifier, a proof
     logic: bool,
+    /// checking what stands between the braces of an `asm` block
+    asm_code: bool,
     /// the types of the parameters written without one of each proof closure
     /// being checked (`logic.prop.forall`)
     hypotheses: Vec<Ty>,
@@ -970,6 +975,8 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     }
     fcx.signature_arguments();
     fcx.result_modes(decl);
+    fcx.instruction_declared(decl);
+    fcx.register_types();
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
             diags: fcx.diags,
@@ -1098,6 +1105,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_defaults: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
+            asm_code: false,
             hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
@@ -1241,6 +1249,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         ret_span: None,
         logic: true,
         erase: false,
+        instruction: None,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
         trait_owner: None,
@@ -1302,6 +1311,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         ret_span: None,
         logic: false,
         erase: false,
+        instruction: None,
         owner: None,
         self_ty: None,
         trait_owner: None,
@@ -5142,6 +5152,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // statement after it was reported (`ops.reachable`)
         let mut terminator: Option<Span> = None;
         let mut reported = false;
+        let mut refused = false;
         let last_index = stmts.len().saturating_sub(1);
         for (i, s) in stmts.iter().enumerate() {
             if let Some(end) = terminator
@@ -5155,6 +5166,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 break;
             }
             let t = self.statement(*s, i == last_index);
+            refused |= matches!(self.kind(t), Kind::Error);
             if matches!(self.kind(t), Kind::Never) {
                 diverges = true;
                 terminator.get_or_insert(s.span());
@@ -5163,11 +5175,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match tail.and_then(|s| s.children().find(|c| is_expr(c.kind()))) {
             Some(e) => {
                 self.result = result;
+                if !self.stands_in_asm(e, true) {
+                    return self.error_ty();
+                }
                 self.check(e, exp)
             }
             None => {
                 if diverges {
                     return self.never();
+                }
+                // what cannot stand in asm code may be what was to end it
+                if self.asm_code && refused {
+                    return self.error_ty();
                 }
                 let unit = self.unit();
                 if let Some(exp) = exp
@@ -5230,6 +5249,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(e) = s.children().find(|c| is_expr(c.kind())) else {
                     return self.unit();
                 };
+                if !self.stands_in_asm(e, false) {
+                    return self.error_ty();
+                }
                 // a block-like expression with no `;` before the end is a
                 // statement, and has no value
                 if block_like(e.kind()) && s.child(K::Semi).is_none() && !last {
@@ -5796,6 +5818,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && let Some(init) = init
         {
             self.bind_given_outputs(list, init);
+        }
+        if self.asm_code && !self.logic {
+            self.asm_let(s, init, ty);
         }
         // `h: let p = e else { .. };` (`ops.match.named.let`)
         if let Some(h) = s.child(K::Ident) {
@@ -6581,8 +6606,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ForExpr => self.for_expr(n, exp),
             K::TryExpr => self.try_expr(n, exp),
             K::TryBlockExpr => self.try_block(n, exp),
-            // name resolution reports the block as not supported yet
-            K::AsmExpr => self.error_ty(),
+            K::AsmExpr => self.asm_block(n, exp),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => {
                 self.returned_borrow(n, exp, self.f.ret_mode)
             }
@@ -7897,6 +7921,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // a function's address (`gen.any.fn-address`): its
                     // type arguments mention no type a destructure introduced
                     ItemKind::Fn => {
+                        if let Some(fid) = self.cx.sigs.fn_of_item.get(&id)
+                            && self.cx.sigs.fns[fid.0 as usize].instruction.is_some()
+                        {
+                            self.instruction_as_value(name, last);
+                            return self.error_ty();
+                        }
                         self.function_address(n);
                         self.unknown()
                     }
@@ -9470,6 +9500,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return self.unchecked_args(args);
         }
+        if f.instruction.is_some() && !self.asm_code {
+            self.instruction_outside(&f.name, at);
+            return self.unchecked_args(args);
+        }
         if self
             .trait_of(fid)
             .is_some_and(|interface| self.direct_scope_call(interface, at))
@@ -10143,6 +10177,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if written != mode {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
+        if self.asm_code
+            && !self.logic
+            && mode == Mode::Val
+            && written == Mode::Val
+            && let Some(e) = inner
+            && let Some(read) = self.asm_operand(e, ty)
+        {
+            self.expect(e, read, Some(&exp));
+            return read;
+        }
         if let Some(e) = inner {
             let actual = self.check_place(e, Some(&exp), written == Mode::Mut);
             if is_ref && !self.is_place(e) {
@@ -10790,6 +10834,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let name = name_tok.text(self.text).to_string();
+        if self.asm_code
+            && !self.logic
+            && let Some(read) = self.asm_read(n, &name, rty)
+        {
+            return read;
+        }
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
         if let Some(&fid) = self.cx.sigs.derived_methods.get(&name)
@@ -13999,6 +14049,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Kind::FnPtr(_, _, ext) = self.kind(self.shallow(exp.ty)) else {
             return self.unknown();
         };
+        if f.instruction.is_some() {
+            self.instruction_as_value(&f.name, last);
+            return self.error_ty();
+        }
         let decl = self.cx.reader.node(f.file, f.node);
         let foreign = decl.child(K::Extern).is_some();
         if foreign != ext {

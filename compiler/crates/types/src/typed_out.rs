@@ -4618,6 +4618,7 @@ impl<'a> Emit<'a> {
                     proof: None,
                 }
             }
+            K::AsmExpr => return unsupported(n, "running an `asm` block"),
             _ => return unsupported(n, format!("this expression ({:?})", n.kind())),
         };
         let ty = self.value_type(n, &kind)?;

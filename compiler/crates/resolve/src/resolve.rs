@@ -3865,15 +3865,6 @@ impl<'w> R<'w> {
             self.asm_code = outside;
         }
         self.leave(scope);
-        self.error(
-            Diagnostic::new(
-                codes::NOT_YET,
-                "`asm` blocks are not supported yet",
-                n.children().next().map_or(n.span(), |asm| asm.span()),
-                "the compiler reads this block and cannot compile it yet",
-            )
-            .note("only its syntax and its names have been checked"),
-        );
     }
 
     /// The architecture that a block names, if this build has its module

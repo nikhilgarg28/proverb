@@ -1,0 +1,537 @@
+//! `asm` blocks (RFC 0121): registers as locals of the block, and what may
+//! stand in asm code.
+//!
+//! Every instruction that asm code runs is one the program writes, so the
+//! code in the braces is a list of calls of instructions, logical code, and
+//! the block's value (`asm.code`). A register is an ordinary local of a
+//! union type that `foundation::arch` declares. Whether it is `Set` where
+//! it is read is a proof, which elaboration finds.
+
+use super::{Exp, Fcx, Local, Mode, Origin, exprs, first_expr, last_segment, segments};
+use crate::codes;
+use crate::ty::{IntTy, Kind, Store, Ty};
+use proverb_resolve::asm::Arch;
+use proverb_resolve::{Def, ItemKind, LocalKind};
+use proverb_syntax::{Diagnostic, Kind as K, Node};
+
+/// The methods that read a register, and the type each reads it as where
+/// the name says one (`asm.reg.read`).
+fn is_read(name: &str) -> bool {
+    matches!(name, "get" | "read" | "bool" | "char" | "f32" | "f64")
+        || IntTy::from_name(name).is_some()
+}
+
+impl<'c, 'r> Fcx<'c, 'r> {
+    /// `asm x86_64 [rax = e] { .. }`.
+    pub(super) fn asm_block(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        if self.logic {
+            self.report(Diagnostic::new(
+                codes::RUNTIME_CALL_IN_LOGIC,
+                "an `asm` block runs, so it cannot be in logical code",
+                n.span(),
+                "code that runs",
+            ));
+            return self.error_ty();
+        }
+        // the inputs are ordinary code, before the block (`asm.input`)
+        let inputs: Vec<Node<'r>> = n
+            .child(K::AsmInputs)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|c| c.kind() == K::AsmInput)
+            .collect();
+        let arch = n
+            .child(K::Ident)
+            .and_then(|name| proverb_resolve::asm::arch(name.text(self.text)));
+        let (Some(arch), Some(body)) = (arch, n.child(K::Block)) else {
+            // reported where the names are looked up, or by the parser
+            for value in inputs.iter().filter_map(|i| first_expr(*i)) {
+                self.check(value, None);
+            }
+            return self.error_ty();
+        };
+        for input in inputs {
+            self.asm_input(arch, input);
+        }
+        self.registers(arch, body);
+        let outside = std::mem::replace(&mut self.asm_code, true);
+        let ty = self.block(body, exp, false);
+        self.asm_code = outside;
+        ty
+    }
+
+    /// `rax = e` in the brackets: a `u64` for a general register.
+    fn asm_input(&mut self, arch: &Arch, input: Node<'r>) {
+        let (Some(name), Some(value)) = (input.child(K::Ident), first_expr(input)) else {
+            return;
+        };
+        let found = self.check(value, None);
+        let register = self.register_local(arch, name);
+        let holds = self.register_holds(register);
+        let Some(holds) = holds else { return };
+        // a literal, or anything else whose type is still open, is a `u64`
+        if self.unify(holds, found) {
+            return;
+        }
+        let shown = name.text(self.text);
+        let written = value.text(self.text);
+        let given = self.show(found);
+        let mut d = Diagnostic::new(
+            codes::MISMATCH,
+            format!("an input of `{shown}` is a `u64` or a pointer: write `{written} as u64`"),
+            value.span(),
+            format!("this is `{given}`"),
+        );
+        if !matches!(self.kind(found), Kind::Int(_)) {
+            d = d.help("compute a `u64` from it before the block");
+        }
+        self.report(d);
+    }
+
+    /// Bind the registers that asm code names, each at its first mention
+    /// (`asm.reg`).
+    fn registers(&mut self, arch: &Arch, body: Node<'r>) {
+        for i in body.index()..body.end_index() {
+            let node = self.cx.reader.node(self.file, i);
+            if node.kind() == K::PathExpr
+                && let [name] = segments(node)[..]
+                && let Some(Def::Local(l)) = self.cx.reader.def(self.file, name.index())
+                && l.kind == LocalKind::Register
+                && !self.locals.contains_key(&l.decl)
+            {
+                let decl = self.cx.reader.node(self.file, l.decl);
+                self.register_local(arch, decl);
+            }
+        }
+    }
+
+    /// The local that the register named at `decl` is, and its type.
+    fn register_local(&mut self, arch: &Arch, decl: Node<'r>) -> Ty {
+        let name = decl.text(self.text);
+        // no register of that name: reported by name lookup
+        let Some(shown) = arch.register_type(name) else {
+            return self.error_ty();
+        };
+        let declared = self.cx.reader.std().register_type(arch.name, &shown);
+        let ty = match declared {
+            Some(id) => self.type_lowerer().alias(id, decl),
+            None => {
+                self.report(
+                    Diagnostic::new(
+                        proverb_resolve::codes::NOT_YET,
+                        format!("`{name}` is not supported in asm code yet"),
+                        decl.span(),
+                        "the compiler cannot use this register yet",
+                    )
+                    .note("the general registers are supported"),
+                );
+                self.error_ty()
+            }
+        };
+        self.locals.insert(
+            decl.index(),
+            Local {
+                name: name.to_owned(),
+                ty,
+                mutable: true,
+                mode: Mode::Val,
+                span: decl.span(),
+                deferred: false,
+                origin: Origin::Register,
+            },
+        );
+        ty
+    }
+
+    /// What a register of this type holds when it is `Set`.
+    fn register_holds(&mut self, register: Ty) -> Option<Ty> {
+        let Kind::Adt(id, args) = self.kind(register) else {
+            return None;
+        };
+        let adt = self.cx.sigs.adts.get(&id)?;
+        if !self.cx.reader.std().in_arch(self.cx.reader.item(id).module) {
+            return None;
+        }
+        let set = adt.variants.iter().find(|v| v.name == "Set")?;
+        let held = *set.payload.first()?;
+        let args = self.tys.list(args).to_vec();
+        Some(self.tys.subst(held, &args))
+    }
+
+    /// Whether an expression is the name of a register, or of an alias of
+    /// one.
+    fn names_register(&mut self, e: Node<'r>) -> bool {
+        e.kind() == K::PathExpr
+            && match self.root(e).map(|(_, local)| local.ty) {
+                Some(ty) => self.register_holds(ty).is_some(),
+                None => false,
+            }
+    }
+
+    /// Whether a statement of asm code, or the value at its end, may stand
+    /// there: a call of an instruction, logical code or a value that
+    /// leaves the block (`asm.code`). One error for a construct that may
+    /// not is enough, so its types are not looked at then.
+    pub(super) fn stands_in_asm(&mut self, e: Node<'r>, value: bool) -> bool {
+        if !self.asm_code || self.logic {
+            return true;
+        }
+        let before = self.diags.len();
+        if value {
+            self.asm_value(e);
+        } else {
+            self.asm_statement(e);
+        }
+        self.diags.len() == before
+    }
+
+    fn asm_statement(&mut self, e: Node<'r>) {
+        match e.kind() {
+            K::ParenExpr | K::WithPerms => {
+                if let Some(inner) = first_expr(e) {
+                    self.asm_statement(inner);
+                }
+            }
+            K::CallExpr => self.asm_call(e),
+            K::MethodCall => {
+                let name = e
+                    .children()
+                    .skip_while(|c| c.kind() != K::Dot)
+                    .find(|c| c.kind() == K::Ident)
+                    .unwrap_or(e);
+                self.not_an_instruction(name);
+            }
+            _ => self.asm_other(e),
+        }
+    }
+
+    fn asm_call(&mut self, call: Node<'r>) {
+        let Some(name) = first_expr(call).and_then(last_segment) else {
+            return;
+        };
+        match self.cx.reader.def(self.file, name.index()) {
+            Some(Def::Item(id)) if self.cx.reader.item(id).kind == ItemKind::Fn => {
+                let allowed = self.cx.sigs.fn_of_item.get(&id).is_none_or(|fid| {
+                    let f = &self.cx.sigs.fns[fid.0 as usize];
+                    f.instruction.is_some() || f.logic || f.erase
+                });
+                if !allowed {
+                    self.not_an_instruction(name);
+                }
+            }
+            // the name is an error of its own
+            None | Some(Def::Unresolved) => {}
+            _ => self.not_an_instruction(name),
+        }
+    }
+
+    fn not_an_instruction(&mut self, name: Node<'r>) {
+        let shown = name.text(self.text);
+        self.report(
+            Diagnostic::new(
+                codes::ASM_CODE,
+                format!("`{shown}` is not an instruction"),
+                name.span(),
+                "asm code calls only instructions",
+            )
+            .help("call it before or after the block"),
+        );
+    }
+
+    /// The value of a block (`asm.block`): reads of registers, variables
+    /// and proofs, alone or in a tuple.
+    fn asm_value(&mut self, e: Node<'r>) {
+        match e.kind() {
+            K::ParenExpr | K::WithPerms | K::TupleExpr => {
+                for part in exprs(e) {
+                    self.asm_value(part);
+                }
+            }
+            K::CallExpr => self.asm_call(e),
+            // whether it reads a register is known with the types
+            K::MethodCall if is_read(self.method_name(e)) => {}
+            K::MethodCall => self.asm_statement(e),
+            K::PathExpr | K::Lit | K::FieldExpr => {}
+            _ => self.asm_other(e),
+        }
+    }
+
+    /// A construct that runs and is no instruction, or logical code.
+    fn asm_other(&mut self, e: Node<'r>) {
+        let message = match e.kind() {
+            K::ProveExpr
+            | K::UnfoldExpr
+            | K::Hole
+            | K::AssumeExpr
+            | K::SnapExpr
+            | K::ModelExpr
+            | K::QuantExpr
+            | K::DecideExpr
+            | K::ByExpr => return,
+            K::AssignExpr => return self.asm_store(e),
+            K::BinExpr | K::ChainExpr | K::PrefixExpr | K::CastExpr => {
+                "asm code has no operators; compute this before the block".to_owned()
+            }
+            K::IfExpr => {
+                "asm code has no `if`: compare with an instruction and jump to a label".to_owned()
+            }
+            K::MatchExpr => {
+                "asm code has no `match`: compare with an instruction and jump to a label"
+                    .to_owned()
+            }
+            K::LoopExpr | K::WhileExpr | K::ForExpr => {
+                let word = match e.kind() {
+                    K::LoopExpr => "loop",
+                    K::WhileExpr => "while",
+                    _ => "for",
+                };
+                format!("asm code has no `{word}`: put a label at its start and jump back to it")
+            }
+            K::ReturnExpr | K::BreakExpr | K::ContinueExpr | K::TryExpr => {
+                "control leaves an `asm` block only at its end".to_owned()
+            }
+            K::Block => {
+                "asm code has no blocks in braces: write the instructions in a row".to_owned()
+            }
+            K::AsmExpr => "an `asm` block cannot stand in asm code".to_owned(),
+            K::ClosureExpr => "asm code makes no closure".to_owned(),
+            K::UsingExpr => "asm code has no `using`: put the block inside it".to_owned(),
+            _ => "asm code computes nothing by itself; compute this before the block".to_owned(),
+        };
+        self.report(Diagnostic::new(
+            codes::ASM_CODE,
+            message,
+            e.span(),
+            "not an instruction",
+        ));
+    }
+
+    /// `x = e` in asm code.
+    fn asm_store(&mut self, e: Node<'r>) {
+        let parts = exprs(e);
+        let [to, from] = parts[..] else { return };
+        // a logical variable is assigned as in any code (`asm.proof`)
+        if let Some(ty) = self.root(to).map(|(_, local)| local.ty)
+            && self.logical_type(ty)
+        {
+            return;
+        }
+        let target = to.text(self.text);
+        // the register that a read names stands for its value
+        let value = self.read_of(from).unwrap_or(from).text(self.text);
+        let message = if self.names_register(to) {
+            format!(
+                "asm code writes a register by an instruction: `mov(&mut {target}, {value})` copies one"
+            )
+        } else {
+            format!("a store is an instruction: write `mov_mem(&mut {target}, {value})`")
+        };
+        self.report(Diagnostic::new(
+            codes::ASM_CODE,
+            message,
+            e.span(),
+            "not an instruction",
+        ));
+    }
+
+    /// The register that `r.get()`, or another read, reads.
+    fn read_of(&mut self, e: Node<'r>) -> Option<Node<'r>> {
+        if e.kind() != K::MethodCall {
+            return None;
+        }
+        let register = first_expr(e)?;
+        (is_read(self.method_name(e)) && self.names_register(register)).then_some(register)
+    }
+
+    /// The name of the method that a call names, or nothing.
+    fn method_name(&self, call: Node<'r>) -> &'r str {
+        call.children()
+            .skip_while(|c| c.kind() != K::Dot)
+            .find(|c| c.kind() == K::Ident)
+            .map_or("", |name| name.text(self.text))
+    }
+
+    /// `asm.reg.only`: a `let` in asm code names a register by a borrow,
+    /// declares stack data or binds logical code.
+    pub(super) fn asm_let(&mut self, s: Node<'r>, init: Option<Node<'r>>, ty: Ty) {
+        let Some(init) = init else { return };
+        if self.logical_type(ty) || s.child(K::PermBinds).is_some() {
+            return;
+        }
+        let name = s
+            .child(K::IdentPat)
+            .and_then(|p| p.child(K::Ident))
+            .map_or("x", |name| name.text(self.text));
+        let value = init.text(self.text);
+        let message = if self.names_register(init) {
+            format!(
+                "`{name}` would be a register without a name: name `{value}` with `&`, or copy it with `mov`"
+            )
+        } else if init.kind() == K::RefExpr {
+            return;
+        } else {
+            let ty = self.show(ty);
+            format!(
+                "a store is an instruction: declare `let mut {name}: {ty};` and write `mov_mem(&mut {name}, {value})`"
+            )
+        };
+        self.report(Diagnostic::new(
+            codes::ASM_CODE,
+            message,
+            init.span(),
+            "not an instruction",
+        ));
+    }
+
+    /// An argument of an instruction for a parameter taken by value: a
+    /// register stands for what it holds, and nothing is computed
+    /// (`asm.operand`). `None`: the ordinary rules say it all.
+    pub(super) fn asm_operand(&mut self, a: Node<'r>, formal: Ty) -> Option<Ty> {
+        if self.register_holds(formal).is_some() {
+            return None;
+        }
+        match a.kind() {
+            K::PathExpr if self.names_register(a) => {
+                let register = self.check(a, None);
+                self.register_holds(register)
+            }
+            K::MethodCall if self.read_of(a).is_some() => None,
+            K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr => None,
+            _ => {
+                self.asm_other(a);
+                let t = self.check(a, None);
+                self.absorb(t);
+                Some(formal)
+            }
+        }
+    }
+
+    /// `r.get()` as an operand or a value of asm code (`asm.reg.read`).
+    pub(super) fn asm_read(&mut self, n: Node<'r>, name: &str, register: Ty) -> Option<Ty> {
+        let holds = self.register_holds(register)?;
+        if name == "get" {
+            return Some(holds);
+        }
+        if name == "bool" {
+            return Some(self.bool());
+        }
+        if let Some(int) = IntTy::from_name(name)
+            && matches!(self.kind(holds), Kind::Int(_))
+        {
+            return Some(self.mk(Kind::Int(int)));
+        }
+        if !is_read(name) {
+            return None;
+        }
+        self.report(Diagnostic::new(
+            proverb_resolve::codes::NOT_YET,
+            format!("reading a register by `{name}` is not supported yet"),
+            n.span(),
+            "the compiler cannot do this read yet",
+        ));
+        Some(self.error_ty())
+    }
+
+    /// A type whose values are not there at run time.
+    fn logical_type(&mut self, ty: Ty) -> bool {
+        let ty = self.resolved_type(ty);
+        match self.kind(ty) {
+            Kind::Error | Kind::Unknown => true,
+            Kind::Associated(interface, ..) => Some(interface) == self.cx.sigs.model_trait,
+            Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| a.logical),
+            kind => kind.logical(),
+        }
+    }
+
+    /// An instruction called in ordinary code (`asm.instr`).
+    pub(super) fn instruction_outside(&mut self, name: &str, at: Node<'r>) {
+        self.report(
+            Diagnostic::new(
+                codes::ASM_CODE,
+                format!("`{name}` is an instruction, and is called only in an `asm` block"),
+                at.span(),
+                "called in ordinary code",
+            )
+            .help(format!("write `asm x86_64 {{ {name}(..); }}`")),
+        );
+    }
+
+    /// An instruction used as a value: it has no address, since a call of
+    /// it is the instruction itself (`asm.instr`).
+    pub(super) fn instruction_as_value(&mut self, name: &str, at: Node<'r>) {
+        self.report(
+            Diagnostic::new(
+                codes::ASM_CODE,
+                format!("an instruction has no address, so `{name}` is no value"),
+                at.span(),
+                "used as a value",
+            )
+            .help("pass a function whose body is an `asm` block with this instruction"),
+        );
+    }
+
+    /// `#[instruction(..)]` stands on trusted functions of
+    /// `foundation::arch` alone (`asm.instr`).
+    pub(super) fn instruction_declared(&mut self, decl: Node<'r>) {
+        if self.sig.instruction.is_none() {
+            return;
+        }
+        let world = &self.cx.reader.unrecorded().world;
+        if world.in_arch(world.file(self.file).module) {
+            return;
+        }
+        let at = decl
+            .children()
+            .filter(|c| c.kind() == K::Attr)
+            .find(|a| a.text(self.text).contains("instruction"))
+            .map_or(self.sig.name_span, |a| a.span());
+        self.report(
+            Diagnostic::new(
+                codes::ASM_CODE,
+                "only `foundation::arch` declares instructions",
+                at,
+                "declared elsewhere",
+            )
+            .note("what an instruction does is trusted, so all of them are in one place"),
+        );
+    }
+
+    /// `asm.reg.only`: no parameter or result of a function that runs has
+    /// a register's type, but for an instruction's.
+    pub(super) fn register_types(&mut self) {
+        let f = self.sig;
+        if f.logic || f.erase || f.instruction.is_some() {
+            return;
+        }
+        let params = f.params.iter().map(|p| (p.ty, p.span));
+        let result = f.ret_span.map(|span| (f.ret, span));
+        for (ty, span) in params.chain(result).collect::<Vec<_>>() {
+            if self.contains_register(ty) {
+                self.report(
+                    Diagnostic::new(
+                        codes::ASM_CODE,
+                        "a register's type stands only in the signature of an instruction and in logical code",
+                        span,
+                        "a register is a place of an `asm` block",
+                    )
+                    .help("take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`"),
+                );
+            }
+        }
+    }
+
+    /// Whether a value of this type holds a register at run time.
+    fn contains_register(&mut self, ty: Ty) -> bool {
+        if self.register_holds(ty).is_some() {
+            return true;
+        }
+        match self.kind(ty) {
+            Kind::Adt(_, args) | Kind::Tuple(args) => {
+                let args = self.tys.list(args).to_vec();
+                args.into_iter().any(|t| self.contains_register(t))
+            }
+            Kind::Array(t, _) | Kind::Slice(t) => self.contains_register(t),
+            _ => false,
+        }
+    }
+}

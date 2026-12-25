@@ -827,6 +827,23 @@ impl World {
         self.module(root).children.get(name).copied()
     }
 
+    /// The type of a register, `Rax` of `foundation::arch::x86_64`, if this
+    /// build has the architecture and declares it (`asm.reg`).
+    pub fn register_type(&self, arch: &str, name: &str) -> Option<ItemId> {
+        let root = self.packages[self.foundation?.0 as usize].root;
+        let arches = *self.module(root).children.get("arch")?;
+        let module = *self.module(arches).children.get(arch)?;
+        self.module(module).names.get(name)?.first().copied()
+    }
+
+    /// Whether a module is `foundation::arch` or one inside it, which alone
+    /// declares instructions (`asm.instr`).
+    pub fn in_arch(&self, module: ModuleId) -> bool {
+        let module = self.module(module);
+        self.foundation == Some(module.package)
+            && module.path.get(1).is_some_and(|name| name == "arch")
+    }
+
     /// The item `std::<module>` declares as `name`, if the standard
     /// library is loaded and declares it.
     pub fn std_item(&self, module: &str, name: &str) -> Option<ItemId> {
@@ -1347,6 +1364,25 @@ pub fn erase_attr(decl: proverb_syntax::Node<'_>, text: &str) -> bool {
             && toks[2].text(text) == "Erase"
             && toks[3].kind() == K::RParen
     })
+}
+
+/// `#[instruction("adc {d}, {s}")]` on a function: the assembler text of
+/// the one machine instruction it is (`asm.instr`, RFC 0121).
+pub fn instruction_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
+    use proverb_syntax::Kind as K;
+    decl.children()
+        .filter(|c| c.kind() == K::Attr)
+        .find_map(|attr| {
+            let mut tokens = attr
+                .children()
+                .filter(|t| !matches!(t.kind(), K::Hash | K::LBracket | K::RBracket));
+            let name = tokens.next()?;
+            if name.text(text) != "instruction" {
+                return None;
+            }
+            let written = tokens.find(|t| t.kind() == K::Str)?.text(text);
+            Some(written.trim_matches('"').to_owned())
+        })
 }
 
 /// Whether an enum's variant stands for the forms with no name of their own,

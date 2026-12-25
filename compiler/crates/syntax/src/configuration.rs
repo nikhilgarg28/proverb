@@ -386,7 +386,7 @@ impl Selector<'_> {
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
-            "test" | "path" | "decreases" | "attr" => {
+            "test" | "path" | "decreases" | "attr" | "instruction" => {
                 if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
@@ -440,7 +440,7 @@ impl Selector<'_> {
                     )
                     .note(
                         "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
-                         `decreases` and `attr`",
+                         `decreases`, `attr` and `instruction`",
                     ),
                 );
                 Self::skip_payload(tokens)?;

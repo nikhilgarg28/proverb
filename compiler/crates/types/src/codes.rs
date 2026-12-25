@@ -113,6 +113,9 @@ pub const UNDETERMINED_PARAMETER: Code = Code(281);
 pub const DROP_HEAD: Code = Code(259);
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
+/// What cannot stand in asm code, and an instruction outside it
+/// (`asm.code`, `asm.instr`).
+pub const ASM_CODE: Code = Code(299);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -196,4 +199,5 @@ pub const ALL: &[Code] = &[
     TRY_CARRIER,
     WITNESS_ESCAPES,
     PROOF_PARTS,
+    ASM_CODE,
 ];

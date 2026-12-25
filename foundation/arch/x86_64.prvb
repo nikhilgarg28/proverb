@@ -7,9 +7,33 @@
 pub mod names {
     pub struct Rax {}
 
+    pub struct Rbx {}
+
     pub struct Rcx {}
 
     pub struct Rdx {}
+
+    pub struct Rsi {}
+
+    pub struct Rdi {}
+
+    pub struct Rbp {}
+
+    pub struct R8 {}
+
+    pub struct R9 {}
+
+    pub struct R10 {}
+
+    pub struct R11 {}
+
+    pub struct R12 {}
+
+    pub struct R13 {}
+
+    pub struct R14 {}
+
+    pub struct R15 {}
 
     pub struct Carry {}
 }
@@ -21,9 +45,33 @@ pub trait Status {}
 
 impl General for names::Rax {}
 
+impl General for names::Rbx {}
+
 impl General for names::Rcx {}
 
 impl General for names::Rdx {}
+
+impl General for names::Rsi {}
+
+impl General for names::Rdi {}
+
+impl General for names::Rbp {}
+
+impl General for names::R8 {}
+
+impl General for names::R9 {}
+
+impl General for names::R10 {}
+
+impl General for names::R11 {}
+
+impl General for names::R12 {}
+
+impl General for names::R13 {}
+
+impl General for names::R14 {}
+
+impl General for names::R15 {}
 
 impl Status for names::Carry {}
 
@@ -41,16 +89,46 @@ pub union Flag<R: Status> {
 
 pub type Rax = Gpr<names::Rax>;
 
+pub type Rbx = Gpr<names::Rbx>;
+
 pub type Rcx = Gpr<names::Rcx>;
 
 pub type Rdx = Gpr<names::Rdx>;
 
+pub type Rsi = Gpr<names::Rsi>;
+
+pub type Rdi = Gpr<names::Rdi>;
+
+pub type Rbp = Gpr<names::Rbp>;
+
+pub type R8 = Gpr<names::R8>;
+
+pub type R9 = Gpr<names::R9>;
+
+pub type R10 = Gpr<names::R10>;
+
+pub type R11 = Gpr<names::R11>;
+
+pub type R12 = Gpr<names::R12>;
+
+pub type R13 = Gpr<names::R13>;
+
+pub type R14 = Gpr<names::R14>;
+
+pub type R15 = Gpr<names::R15>;
+
 pub type Carry = Flag<names::Carry>;
 
+#[instruction("mov {d}, {s}")]
 pub trusted "Intel SDM, MOV"
 fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
 
+#[instruction("adc {d}, {s}")]
 pub trusted "Intel SDM, ADC"
 fn adc<D: General>(d: &mut Gpr<D>, s: u64, c: &mut Carry)
     needs(@(matches!(d, Gpr::Set(_))), @(matches!(c, Flag::Set(_))))
     gives(@(matches!(final!(d), Gpr::Set(_))), @(matches!(final!(c), Flag::Set(_))));
+
+#[instruction("nop")]
+pub trusted "Intel SDM, NOP"
+fn nop();

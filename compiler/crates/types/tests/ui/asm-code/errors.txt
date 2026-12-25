@@ -1,0 +1,229 @@
+error[P0202]: `mov` takes `d` by `&mut`, and the argument is passed by value
+   --> app/main.prvb:9:13
+    |
+  9 |         mov(low, 7);
+    |             ^^^ passed by value
+   ::: foundation/arch/x86_64.prvb:124:23
+    |
+124 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+    |                       ----------- taken by `&mut`
+    |
+    = an argument is written with the mode of its parameter
+help: borrow it exclusively
+    |
+  9 |         mov(&mut low, 7);
+
+error[P0299]: asm code has no `if`: compare with an instruction and jump to a label
+  --> app/main.prvb:21:28
+   |
+21 |     asm x86_64 [rax = x] { if x == 0 { nop(); } }
+   |                            ^^^^^^^^^^^^^^^^^^^^ not an instruction
+
+error[P0299]: asm code has no `match`: compare with an instruction and jump to a label
+  --> app/main.prvb:22:28
+   |
+22 |     asm x86_64 [rax = x] { match x { _ => nop() } }
+   |                            ^^^^^^^^^^^^^^^^^^^^^^ not an instruction
+
+error[P0299]: asm code has no `loop`: put a label at its start and jump back to it
+  --> app/main.prvb:23:28
+   |
+23 |     asm x86_64 [rax = x] { loop { nop(); } }
+   |                            ^^^^^^^^^^^^^^^ not an instruction
+
+error[P0299]: asm code has no `while`: put a label at its start and jump back to it
+  --> app/main.prvb:24:28
+   |
+24 |     asm x86_64 [rax = x] { while true { nop(); } }
+   |                            ^^^^^^^^^^^^^^^^^^^^^ not an instruction
+
+error[P0299]: asm code has no blocks in braces: write the instructions in a row
+  --> app/main.prvb:25:28
+   |
+25 |     asm x86_64 [rax = x] { { nop(); } }
+   |                            ^^^^^^^^^^ not an instruction
+
+error[P0299]: control leaves an `asm` block only at its end
+  --> app/main.prvb:29:25
+   |
+29 |     loop { asm x86_64 { break; } }
+   |                         ^^^^^ not an instruction
+
+error[P0255]: this statement is never reached
+  --> app/main.prvb:30:5
+   |
+29 |     loop { asm x86_64 { break; } }
+   |     ------------------------------ this never finishes
+30 |     asm x86_64 [rax = x] { return 1; }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ control never gets here
+help: remove the statements after it
+
+error[P0299]: control leaves an `asm` block only at its end
+  --> app/main.prvb:30:28
+   |
+30 |     asm x86_64 [rax = x] { return 1; }
+   |                            ^^^^^^^^ not an instruction
+
+error[P0299]: asm code has no operators; compute this before the block
+  --> app/main.prvb:34:32
+   |
+34 |     asm x86_64 { mov(&mut rax, x + 1); }
+   |                                ^^^^^ not an instruction
+
+error[P0299]: asm code has no operators; compute this before the block
+  --> app/main.prvb:36:18
+   |
+36 |     asm x86_64 { x + 1; }
+   |                  ^^^^^ not an instruction
+
+error[P0299]: `helper` is not an instruction
+  --> app/main.prvb:42:18
+   |
+42 |     asm x86_64 { helper(); }
+   |                  ^^^^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: `len` is not an instruction
+  --> app/main.prvb:43:21
+   |
+43 |     asm x86_64 { xs.len(); }
+   |                     ^^^ asm code calls only instructions
+help: call it before or after the block
+
+error[P0299]: a store is an instruction: write `mov_mem(&mut y, rax)`
+  --> app/main.prvb:48:28
+   |
+48 |     asm x86_64 [rax = x] { y = rax.get(); }
+   |                            ^^^^^^^^^^^^^ not an instruction
+
+error[P0299]: asm code writes a register by an instruction: `mov(&mut rcx, rax)` copies one
+  --> app/main.prvb:49:28
+   |
+49 |     asm x86_64 [rax = x] { rcx = rax; }
+   |                            ^^^^^^^^^ not an instruction
+
+warning[W0003]: `s` is never used
+  --> app/main.prvb:50:22
+   |
+50 |     asm x86_64 { let s: u64 = 1; }
+   |                      ^ unused name
+help: begin the name with `_`, or remove it
+   |
+50 |     asm x86_64 { let _s: u64 = 1; }
+
+error[P0299]: a store is an instruction: declare `let mut s: u64;` and write `mov_mem(&mut s, 1)`
+  --> app/main.prvb:50:31
+   |
+50 |     asm x86_64 { let s: u64 = 1; }
+   |                               ^ not an instruction
+
+warning[W0003]: `saved` is never used
+  --> app/main.prvb:51:32
+   |
+51 |     asm x86_64 [rax = x] { let saved = rax; }
+   |                                ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+51 |     asm x86_64 [rax = x] { let _saved = rax; }
+
+error[P0299]: `saved` would be a register without a name: name `rax` with `&`, or copy it with `mov`
+  --> app/main.prvb:51:40
+   |
+51 |     asm x86_64 [rax = x] { let saved = rax; }
+   |                                        ^^^ not an instruction
+
+error[P0200]: an input of `rax` is a `u64` or a pointer: write `a as u64`
+  --> app/main.prvb:55:23
+   |
+55 |     asm x86_64 [rax = a, rcx = b, rdx = 7] { nop(); }
+   |                       ^ this is `u32`
+
+error[P0200]: an input of `rcx` is a `u64` or a pointer: write `b as u64`
+  --> app/main.prvb:55:32
+   |
+55 |     asm x86_64 [rax = a, rcx = b, rdx = 7] { nop(); }
+   |                                ^ this is `bool`
+help: compute a `u64` from it before the block
+
+error[P0200]: expected `u64`, found `u32`
+   --> app/main.prvb:59:32
+    |
+ 59 |     asm x86_64 { mov(&mut rax, a); }
+    |                                ^ this is `u32`
+   ::: foundation/arch/x86_64.prvb:124:39
+    |
+124 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+    |                                       --- the parameter `s` is `u64`
+help: convert it with `as u64`; every `u32` is a `u64`
+    |
+ 59 |     asm x86_64 { mov(&mut rax, a as u64); }
+
+error[P0202]: `mov` takes `d` by `&mut`, and the argument is passed by value
+   --> app/main.prvb:60:22
+    |
+ 60 |     asm x86_64 { mov(rax, 1); }
+    |                      ^^^ passed by value
+   ::: foundation/arch/x86_64.prvb:124:23
+    |
+124 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+    |                       ----------- taken by `&mut`
+    |
+    = an argument is written with the mode of its parameter
+help: borrow it exclusively
+    |
+ 60 |     asm x86_64 { mov(&mut rax, 1); }
+
+error[P0201]: `mov` takes 2 arguments, and 1 is given
+   --> app/main.prvb:61:21
+    |
+ 61 |     asm x86_64 { mov(&mut rax); }
+    |                     ^^^^^^^^^^ 1 given
+   ::: foundation/arch/x86_64.prvb:124:4
+    |
+124 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+    |    --- declared here
+
+error[P0299]: `nop` is an instruction, and is called only in an `asm` block
+  --> app/main.prvb:64:16
+   |
+64 | fn outside() { nop(); }
+   |                ^^^ called in ordinary code
+help: write `asm x86_64 { nop(..); }`
+
+error[P0299]: an instruction has no address, so `nop` is no value
+  --> app/main.prvb:66:24
+   |
+66 | fn address() -> fn() { nop }
+   |                        ^^^ used as a value
+help: pass a function whose body is an `asm` block with this instruction
+
+warning[W0003]: `f` is never used
+  --> app/main.prvb:68:18
+   |
+68 | fn value() { let f = nop; }
+   |                  ^ unused name
+help: begin the name with `_`, or remove it
+   |
+68 | fn value() { let _f = nop; }
+
+error[P0299]: an instruction has no address, so `nop` is no value
+  --> app/main.prvb:68:22
+   |
+68 | fn value() { let f = nop; }
+   |                      ^^^ used as a value
+help: pass a function whose body is an `asm` block with this instruction
+
+error[P0299]: a register's type stands only in the signature of an instruction and in logical code
+  --> app/main.prvb:70:14
+   |
+70 | fn passed(r: &Rax) {}
+   |              ^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+
+error[P0299]: a register's type stands only in the signature of an instruction and in logical code
+  --> app/main.prvb:72:13
+   |
+72 | fn given(c: (u64, Carry)) {}
+   |             ^^^^^^^^^^^^ a register is a place of an `asm` block
+help: take a `u64` and give it to a block as an input: `asm x86_64 [rax = x] { .. }`
+

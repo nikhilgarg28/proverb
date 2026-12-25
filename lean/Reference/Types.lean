@@ -414,6 +414,10 @@ structure FnSig where
   (`fn.accessor.one`); empty for any other result -/
   retPlaces : List Mode := []
   logic : Bool
+  /-- `#[attr(Erase)]` -/
+  erase : Bool := false
+  /-- `#[instruction("..")]`: one machine instruction (`asm.instr`) -/
+  instruction : Bool := false
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
   traitOwner : Option String := none
@@ -1741,7 +1745,8 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit, [])
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
-           logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc,
+           logic := f.has n "Logic", erase := f.attrStarts n "attr(Erase",
+           instruction := f.attrStarts n "instruction(", owner, traitContext, bounds := boundsOf w sc,
            equalities := declarationEqualities w sc n }
 
 def itemKinds : List String :=

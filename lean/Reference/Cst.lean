@@ -125,6 +125,13 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
       return some ((t.drop pre.length).dropEnd post.length).toString
   return none
 
+/-- Whether a declaration has an attribute that begins with this text, such
+as `instruction(`. -/
+def attrStarts (f : SFile) (n : Nat) (pre : String) : Bool :=
+  (f.nodes n).any fun a => f.kind a == "Attr" &&
+    let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
+    ((if t.startsWith "#[" then (t.drop 2).toString else t)).startsWith pre
+
 end SFile
 
 /-- The byte offsets at which lines start. -/

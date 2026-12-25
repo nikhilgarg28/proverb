@@ -333,6 +333,10 @@ pub struct FnSig {
     /// compiled program (`fn.erase`, RFC 0080).
     #[serde(default)]
     pub erase: bool,
+    /// `#[instruction("..")]`: the function is one machine instruction,
+    /// with this text for the assembler (`asm.instr`, RFC 0121).
+    #[serde(default)]
+    pub instruction: Option<String>,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -5368,6 +5372,7 @@ fn function(
         ret_span,
         logic,
         erase: proverb_resolve::erase_attr(n, text),
+        instruction: proverb_resolve::instruction_attr(n, text),
         owner,
         self_ty,
         trait_owner: None,
