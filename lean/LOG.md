@@ -1735,3 +1735,20 @@ change.
 A kept binding is a part of what the label asks for, as logical variables are
 places here. Not modelled: which places have a value, are moved out or lent
 at a label.
+
+## 2026-12-25: std's own proofs, checked by Lean's kernel
+
+`Proverb.ProofLibrary` gives Lean's kernel every logical declaration std is
+admitted with, in order and with its proof (`cargo xtask diff-library`).
+`diff-proof` compares verdicts on small terms, each in a new environment.
+This looks at what one environment ends up with, so a wrong proof that got in
+through what the compiler's kernel remembers or shares between its workers is
+refused here. It also gives Lean two wrong definitions, which must be
+refused. `Admitted.define` and `Admitted.induct` are the admission rules both
+use.
+
+- A definition that Lean doesn't finish within a limit is tried again with
+  its `let`s inlined. Two need it: Lean compares numerals at once only where
+  no variable stands for one, and `2 ^ 128` has a name in those proofs.
+- Not checked here: the proofs inside function bodies, which the compiler's
+  kernel checks one at a time and doesn't keep.
