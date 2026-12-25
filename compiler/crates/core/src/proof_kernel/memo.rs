@@ -59,6 +59,8 @@ pub(super) struct Memo<K, V> {
     /// one store need not keep the keys.
     settled: Option<u32>,
     new: Vec<K>,
+    /// The key of every entry made since [`Memo::mark`].
+    since: Option<Vec<K>>,
 }
 
 impl<K, V> Default for Memo<K, V> {
@@ -67,6 +69,7 @@ impl<K, V> Default for Memo<K, V> {
             map: HashMap::default(),
             settled: None,
             new: vec![],
+            since: None,
         }
     }
 }
@@ -83,7 +86,22 @@ impl<K: Reach + Hash + Eq + Clone, V: Reach> Memo<K, V> {
         if self.settled.is_some_and(|s| k.reach().max(v.reach()) > s) {
             self.new.push(k.clone());
         }
+        if let Some(since) = &mut self.since {
+            since.push(k.clone());
+        }
         self.map.insert(k, v);
+    }
+
+    /// Note each entry made from here on, for [`Self::back`].
+    pub fn mark(&mut self) {
+        self.since = Some(vec![]);
+    }
+
+    /// Forget every entry made since [`Self::mark`].
+    pub fn back(&mut self) {
+        for k in self.since.take().into_iter().flatten() {
+            self.map.remove(&k);
+        }
     }
 
     pub fn remove<Q>(&mut self, k: &Q) -> Option<V>

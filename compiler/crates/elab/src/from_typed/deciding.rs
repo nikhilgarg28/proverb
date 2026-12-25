@@ -104,7 +104,7 @@ pub(super) fn elsewhere(t: &TmTree) -> TmTree {
 /// Whether an equation in `t` is decided by an implementation, or a call by
 /// the decider that its fn's proof states: what only a mark tells.
 pub(super) fn has_evidence(t: &TmTree) -> bool {
-    super::holes::constants(t).contains(BY)
+    t.constants().contains(BY)
 }
 
 fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
@@ -611,7 +611,7 @@ mod tests {
         let node = pi(tree(), pi(konst("Nat"), pi(tree(), tree())));
         let ctor = |name: &str, ty: Tm| proverb_core::proof_kernel::Ctor {
             name: format!("test::Tree.{name}"),
-            r#type: lower(&ty),
+            r#type: (*lower(&ty)).clone(),
         };
         let mut program = c::prelude().clone();
         program
@@ -620,7 +620,7 @@ mod tests {
                 name: "test::Tree".into(),
                 params: 0,
                 after: None,
-                r#type: lower(&Tm::Sort { u: 1 }),
+                r#type: (*lower(&Tm::Sort { u: 1 })).clone(),
                 ctors: vec![ctor("Leaf", tree()), ctor("Node", node)],
             });
         program
