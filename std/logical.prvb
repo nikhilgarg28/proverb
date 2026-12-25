@@ -47,6 +47,8 @@ pub use foundation::logical::{
     trans,
     congr,
     subst,
+    refute,
+    renumber,
     length,
     read_at,
     modify,

@@ -1399,6 +1399,25 @@ pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x
     prove!(_) by |g: Goal| g.search(names!())
 }
 
+// A proof of `false` as one of `False`, which `unreachable` takes: with a
+// fact that is `false` where it stands, `unreachable(refute(h))` finds
+// nothing by search.
+pub logic fn refute(h: @(false)) -> @False {
+    _
+}
+
+// What a comparison of two numbers decides, the comparison of two that equal
+// them decides too.
+pub logic fn renumber<p: Prop, x: Int, y: Int>(
+    e: @(decide!(x === y) <==> p),
+    i: Int,
+    j: Int,
+    hi: @(i === x),
+    hj: @(j === y),
+) -> @(decide!(i === j) <==> p) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
 // Functions that agree at every argument are equal (`logic.funext`): the
 // kernel's `funext`, which Lean proves from its quotients.
 #[attr(Lang { item: "funext" })]
