@@ -9269,6 +9269,94 @@ fn strategies_prove_what_a_types_members_say() {
     }
 }
 
+/// A strategy reads the fields of run-time structs and of tuples, also of
+/// what a call gives, and its errors write them as the program does.
+#[test]
+fn strategies_read_the_fields_of_values() {
+    let source = include_str!("../../elab/tests/strategy-fields.prvb");
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"fields\"\n");
+    w.write("src/main.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let cases: [((&str, &str), &[&str]); 10] = [
+        (
+            ("    s.at.line === 4\n", "    s.at.line === 5\n"),
+            &[
+                "`check` could not prove `s.at.line === 5`",
+                "`s.from === 3 && s.at.line === 4`",
+            ],
+        ),
+        (
+            (
+                "g.open(names!(line_of)).substitute().check()",
+                "g.open(names!(line_of)).check()",
+            ),
+            &["`check` could not prove `same(s).at.line === n`"],
+        ),
+        (
+            ("pair(a, b).1 === b)", "pair(a, b).1 === a)"),
+            &["`check` could not prove `a === a && b === a`"],
+        ),
+        (
+            ("swapped(p) === (p.1, p.0)", "swapped(p) === (3, p.0)"),
+            &["`check` could not prove `(p.1, p.0) === (3, p.0)`"],
+        ),
+        (
+            ("(p.0)(4) === p.1\n", "(p.0)(4) === 1\n"),
+            &["`search` could not prove `(p.0)(4) === 1`"],
+        ),
+        (
+            ("held<T>(h).count === h.count\n", "held<T>(h).count === 1\n"),
+            &["`check` could not prove `h.value === h.value && h.count === 1`"],
+        ),
+        (
+            (
+                "even(e).at.line === n\n) {\n    prove!(_) by |g: Goal| g.open",
+                "even(e).a === n\n) {\n    prove!(_) by |g: Goal| g.open",
+            ),
+            &["`check` could not prove `e.a === n`", "`e.at.line === n`"],
+        ),
+        (
+            (
+                "g.open(names!(line, deep)).check()",
+                "g.open(names!(line)).check()",
+            ),
+            &["`check` could not prove `deep(s) === s.at.line`"],
+        ),
+        (
+            (
+                "g.search(names!(pen_grey, grey))",
+                "g.open(names!(pen_grey)).check()",
+            ),
+            &["`check` could not prove `grey(p.shade) === 0`"],
+        ),
+        (
+            (
+                "_from: @(same(snap!(s)).from ===",
+                "_from: @(same(snap!(s)).at.line ===",
+            ),
+            &[
+                "`check` could not prove `s.at.line === s.from`",
+                "`same(s).at.line === s.at.line`",
+            ],
+        ),
+    ];
+    for ((right, wrong), says) in cases {
+        let wrong = source.replace(right, wrong);
+        assert_ne!(wrong, source);
+        w.write("src/main.prvb", wrong);
+        let out = w.run(&["check"]);
+        let errors = text(&out);
+        assert!(!out.status.success(), "{errors}");
+        for part in says.iter().chain(&["P0312"]) {
+            assert!(errors.contains(part), "{part}: {errors}");
+        }
+    }
+}
+
 /// In run-time code, what a strategy was left with is said in the words of
 /// the program: the compiler's own names of values are not shown.
 #[test]
@@ -10328,6 +10416,45 @@ fn main() -> u32 needs(Abort) {
     }
 }
 "#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// `assert!` in a closure needs the permission `Abort`, not the function
+/// `abort` that it calls.
+#[test]
+fn a_closure_that_asserts_borrows_abort() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"closure_asserts\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-asserts.prvb"),
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// The key of a `using` block, a number and a logical parameter in the type
+/// of what a closure takes or holds.
+#[test]
+fn closures_take_values_of_types_with_logical_arguments() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"indexed_input\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-indexed-parameter.prvb"),
     );
     for backend in backends() {
         for profile in ["dev", "release"] {
