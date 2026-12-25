@@ -888,7 +888,7 @@ impl Lower<'_, '_> {
         let Type::Slice(element) = self.shared.p.types[ty.0] else {
             unreachable!()
         };
-        if let Some(most) = most_elements(self.shared.p, &self.shared.layouts, ty) {
+        if let Some(most) = most_elements(self.shared.p, self.shared.layouts, ty) {
             let most = self.b.ins().iconst(types::I64, most);
             let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
             self.require(fits, 15);
