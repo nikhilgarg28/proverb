@@ -331,6 +331,7 @@ impl Target {
             live.session.check_and_fill(st, program, threads)
         });
         timings.proof_plans(&live.search);
+        loaded.settle_growth(timings, options.json)?;
         crate::build::compare_proofs(
             result.as_ref().map(|actual| actual.checked().program()),
             reference,
@@ -529,7 +530,11 @@ impl Target {
                     }
                     reuse = (revision.retained_instances, revision.lowered_instances);
                     let verified = self.published.rest.publish(revision, threads);
-                    verified.map_err(|e| Unfit::Invalid(crate::build::backend_error(e)))
+                    // The session takes the code apart next, in place if
+                    // nothing else holds it.
+                    verified
+                        .map(drop)
+                        .map_err(|e| Unfit::Invalid(crate::build::backend_error(e)))
                 },
             )
         });

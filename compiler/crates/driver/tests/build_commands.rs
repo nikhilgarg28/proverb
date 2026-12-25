@@ -12403,6 +12403,39 @@ fn main() -> u32 {
     assert_eq!(result.status.code(), Some(42), "{}", text(&result));
 }
 
+/// The two checks run side by side, and what is reported must not depend on
+/// which of them ends first.
+#[test]
+fn a_growing_call_is_reported_before_a_failing_proof() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"growing\"\n");
+    let growing = r#"
+struct Wrap<T> { value: T }
+
+fn recurse<T>(again: bool, x: T) -> u32 {
+    let result = if again { recurse(again, Wrap { value: x }) } else { 0 };
+    result
+}
+"#;
+    let failing = r#"
+fn low(x: u32) -> (r: u32) gives(@(r < 5u32)) {
+    x # (_)
+}
+"#;
+    let check = |source: String| {
+        w.write("src/main.prvb", format!("{source}\nfn main() {{}}\n"));
+        let result = w.run(&["check", "--threads", "4"]);
+        assert!(!result.status.success(), "{}", text(&result));
+        let report = text(&result);
+        let growing = report.contains("error[P0237]");
+        (growing, report.matches("error[").count())
+    };
+    assert_eq!(check(failing.into()), (false, 1));
+    assert_eq!(check(format!("{growing}{failing}")), (true, 1));
+    assert_eq!(check(growing.into()), (true, 1));
+}
+
 #[test]
 fn spec_compares_associated_bindings_by_type() {
     let w = Workspace::new();

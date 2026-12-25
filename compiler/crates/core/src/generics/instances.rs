@@ -120,6 +120,11 @@ pub struct Checked {
 }
 
 impl Instances {
+    /// Whether nothing is kept, so that the next check follows everything.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// How many instances of each function are kept.
     pub fn counts(&self) -> std::collections::BTreeMap<String, u32> {
         let kept = self.0.iter();

@@ -168,6 +168,8 @@ pub struct Metadata {
     pub frontend_key: Option<[u8; 32]>,
     /// What tells whether the target without its tests needs its own check.
     pub(crate) additions: Option<additions::TestBuild>,
+    /// The check of the instances the program needs, if it still runs.
+    growth: Growth,
 }
 /// Only a missing runtime binding needs a pending declaration's span.
 /// Live sessions already retain the resolution snapshot. One-shot builds
@@ -214,6 +216,67 @@ impl Metadata {
                 .filter_map(|(name, location)| (name == path).then_some(location))
                 .last(),
         }
+    }
+}
+
+/// The first check of a session's program for functions that are needed at
+/// endless types. It runs beside the check of the bodies, which must not
+/// report anything, nor count as passed, before this one is settled.
+#[derive(Default)]
+struct Growth(std::sync::Mutex<Option<Following>>);
+
+struct Following {
+    found: std::thread::JoinHandle<instances::Checked>,
+    origins: Origins,
+    resolved: std::sync::Arc<proverb_resolve::Resolved>,
+}
+
+/// What a session keeps of these checks. A check that runs holds the lock.
+type KeptInstances = std::sync::Arc<std::sync::Mutex<Instances>>;
+
+impl Growth {
+    fn start(
+        kept: &KeptInstances,
+        program: &proverb_core::chapter13::Program,
+        library: instances::Library,
+        origins: &Origins,
+        resolved: &std::sync::Arc<proverb_resolve::Resolved>,
+    ) -> Self {
+        let (kept, program) = (kept.clone(), program.clone());
+        let check = move || kept.lock().unwrap().check(&program, library);
+        Self(std::sync::Mutex::new(Some(Following {
+            found: std::thread::spawn(check),
+            origins: origins.clone(),
+            resolved: resolved.clone(),
+        })))
+    }
+}
+
+/// Refuse a program that needs a function at endless types.
+fn refuse_growth(
+    found: &instances::Checked,
+    origins: &Origins,
+    resolved: &proverb_resolve::Resolved,
+    json: bool,
+) -> Result<()> {
+    let Some(found) = &found.too_deep else {
+        return Ok(());
+    };
+    let (file, d) = proverb_elab::diagnostics::too_deep(found, &origins.to_vec(), resolved)?;
+    report(&resolved.world.files, [(file as usize, &d)], json);
+    Err(Failure::reported())
+}
+
+impl Metadata {
+    /// Wait for the check of the instances that the program needs.
+    pub(crate) fn settle_growth(&self, timings: &mut Timings, json: bool) -> Result<()> {
+        let Some(running) = self.growth.0.lock().unwrap().take() else {
+            return Ok(());
+        };
+        let found = timings.measure("generic-growth", || running.found.join());
+        let found = found.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        timings.reuse("finite-instantiation", found.reused, found.followed);
+        refuse_growth(&found, &running.origins, &running.resolved, json)
     }
 }
 
@@ -914,7 +977,7 @@ pub struct FrontendSession {
     foreign: PerFile<Concern>,
     expansion: ExpansionSession,
     resolution: proverb_resolve::ResolutionSession,
-    instances: Instances,
+    instances: KeptInstances,
     // TypedDecl owns its local terms. The cache rechecks the target
     // context, numbered namespace and dependencies even after a reset.
     pub(super) bodies: crate::cache::SessionBodies,
@@ -1023,6 +1086,7 @@ pub fn load_in(
                 cache: None,
                 frontend_key: None,
                 additions: None,
+                growth: Default::default(),
             },
         });
     }
@@ -1465,13 +1529,9 @@ pub fn load_in(
         Some(timings.measure("std-load", || crate::sysroot::load(options.target))?)
     };
     let mut fresh = None;
-    let (terms, mut replay, instances) = match session {
-        Some((_, s)) => (
-            &mut s.terms,
-            Some(&mut s.elaboration),
-            Some(&mut s.instances),
-        ),
-        None => (&mut fresh, None, batch),
+    let (terms, mut replay, kept) = match session {
+        Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration), Some(&s.instances)),
+        None => (&mut fresh, None, None),
     };
     let st = terms.get_or_insert_with(|| {
         library
@@ -1595,28 +1655,36 @@ pub fn load_in(
         Some(_) => instances::Library::Checked,
         None => instances::Library::Follow,
     };
-    let tracked = instances.is_some();
-    let found = timings.measure("generic-growth", || match instances {
-        Some(kept) => kept.check(&program, followed),
-        None => Instances::default().check(&program, followed),
+    let beside = kept.filter(|kept| {
+        proverb_work::workers(pass_threads) > 1
+            && !options.verify_incremental
+            && kept.lock().unwrap().is_empty()
     });
-    if tracked {
-        timings.reuse("finite-instantiation", found.reused, found.followed);
-    }
-    if found.kept
-        && options.verify_incremental
-        && timings.measure("verify-growth", || {
-            let fresh = Instances::default().check(&program, followed);
-            fresh.too_deep.is_some()
-        })
-    {
-        return Err(Failure::mismatch("generic growth"));
-    }
-    if let Some(found) = &found.too_deep {
-        let (file, d) = proverb_elab::diagnostics::too_deep(found, &origins.to_vec(), &resolved)?;
-        report(&resolved.world.files, [(file as usize, &d)], options.json);
-        return Err(Failure::reported());
-    }
+    let growth = if let Some(kept) = beside {
+        Growth::start(kept, &program, followed, &origins, &resolved)
+    } else {
+        let mut held = kept.map(|kept| kept.lock().unwrap());
+        let instances = held.as_deref_mut().or(batch);
+        let tracked = instances.is_some();
+        let found = timings.measure("generic-growth", || match instances {
+            Some(kept) => kept.check(&program, followed),
+            None => Instances::default().check(&program, followed),
+        });
+        if tracked {
+            timings.reuse("finite-instantiation", found.reused, found.followed);
+        }
+        if found.kept
+            && options.verify_incremental
+            && timings.measure("verify-growth", || {
+                let fresh = Instances::default().check(&program, followed);
+                fresh.too_deep.is_some()
+            })
+        {
+            return Err(Failure::mismatch("generic growth"));
+        }
+        refuse_growth(&found, &origins, &resolved, options.json)?;
+        Growth::default()
+    };
     if let Some(c) = &cache {
         timings.measure("source-artifacts-write", || c.publish_source_artifacts());
     }
@@ -1663,6 +1731,7 @@ pub fn load_in(
             cache,
             frontend_key,
             additions,
+            growth,
         },
     })
 }
