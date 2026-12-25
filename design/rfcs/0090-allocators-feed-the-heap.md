@@ -35,7 +35,8 @@ RFC 0082's `try_alloc` does today. `Vec<T, A>` holds a range of cells,
 `Grants<T, a, n, FULL>`, the range permission RFC 0082 left as Q4.
 
 A container stores no allocator (the owner's decision, 2026-12-19). There
-is one `Box<T, A = Global>` and one `Vec<T, A = Global>`. Every call that
+is one `Box<T, A>` and one `Vec<T, A>`, and neither has a default allocator
+(below). Every call that
 may allocate or free, `Drop` included, takes the allocator through
 `needs(&mut A)`. An allocator is therefore `Fungible`: an arena is branded
 by the ledger asset it creates, so two `Arena<k>` never exist together. For
@@ -43,8 +44,25 @@ an arena to satisfy it, the law of `Fungible` changes to speak of two values
 held at once (`perm.fungible`), where RFC 0080 (D22) made it speak of every
 two snapshots.
 `Global` is *ambient*: a call that needs it finds one without the caller
-holding it, so `Box<T>` and `Vec<T>` code writes nothing about
-allocators.
+holding it, so code over `Box<T, Global>` and `Vec<T, Global>` lists no
+allocator in its `needs`.
+
+The allocator parameter has no default (the owner's decision, 2026-12-25). With
+one, `fn total(v: &Vec<u32>)` would look general and accept only `Global`'s
+vectors, and libraries written that way would not work with any other
+allocator. Without one, the signature says which it is:
+
+```
+fn total<A: ?Discard + Allocator>(v: &Vec<u32, A>) -> u32   // any allocator
+fn total(v: &Vec<u32, Global>) -> u32                       // only Global's
+```
+
+A reference that leaves the allocator out is an error, whose help names the
+general form first. The cost is one `Global` where a container is made and
+nothing else fixes its allocator: `let v: Vec<u32, Global> = Vec::new()`. The
+same holds for every type of std, for now: none has a default for a generic
+parameter. A default can be added later without breaking code, and cannot be
+removed without breaking it. Traits keep theirs, such as `Add<Rhs = Self>`.
 
 Accepting this authorizes changing `env.birth` (accepted with RFC 0082,
 not yet built), `mem.alloc.trait`, `mem.alloc.sys` and `mem.containers`
@@ -515,7 +533,7 @@ and the other roots are not, since they are made only by `start`.
 
 ```
 // std::boxed
-pub struct Box<T: ?Discard, A: Allocator = Global> {
+pub struct Box<T: ?Discard, A: Allocator> {
     ptr: Ptr<T>, a: Loc, at: @(ptr.loc() === a),
     grant: Grant<T, a, FULL>, full: @(matches!(grant.slot(), Slot::Init(_))),
     n: Nat, sized: @(n === layout_size<T>()),
@@ -529,7 +547,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
     pub fn try_new_in(x: T) -> Result<Self, T> needs(&Heap, &mut A);
     pub fn into_inner(self) -> T needs(&mut A);
 }
-impl<T> Box<T> {
+impl<T> Box<T, Global> {
     pub fn new(x: T) -> Self needs(&Heap, &Abort);      // over Global, ambient; aborts on failure
 }
 impl<T: ?Discard, A: Allocator> Deref for Box<T, A> { ... }  // self.ptr.via(&self.grant)
@@ -555,7 +573,7 @@ everyday wrapper.
 
 - **Over `Global`**, nothing is written: `Global` is ambient, so
   `Box::new`, `v.push(x)` and the implicit drop at the end of a scope
-  find it at the call. A `Box<T>` is one pointer at run time.
+  find it at the call. A `Box<T, A>` is one pointer at run time.
 - **Over an arena**, the code that makes, grows or drops the container
   needs the arena: `needs(&mut Arena<k>)` on the function, or the arena
   as a local in scope. Dropping a `Box<T, Arena<k>>` where the arena is
@@ -575,12 +593,12 @@ record, no block). `Drop` frees nothing for it.
 a function that may fail to allocate; only `Box::new` over `Global`
 aborts.
 
-`Vec<T, A: Allocator = Global>` has the same shape, with a range of cells
+`Vec<T, A: Allocator>` has the same shape, with a range of cells
 in place of one `Grant`:
 
 ```
 // std::vec
-pub struct Vec<T: ?Discard, A: Allocator = Global> {
+pub struct Vec<T: ?Discard, A: Allocator> {
     ptr: Ptr<T>, a: Loc, at: @(ptr.loc() === a),
     cap: usize, len: usize, fits: @(len <= cap),
     cells: Grants<T, a, cap, FULL>,
@@ -774,14 +792,14 @@ shown here.
 | `mem.alloc.trait` | `Allocator: Fungible` has `logic fn id() -> AllocId`, one per type; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` with a receipt issued by `Self::id()`. `free` needs that issuer and positive size. |
 | `mem.alloc.failure` | Unchanged in meaning; `Box::try_new_in` returns `Err(x)`, and only `Box::new` over `Global` aborts. |
 | `mem.containers` | A container stores no allocator, and retains a receipt whose issuer is `A::id()`. Every call that may allocate or free, and its `Drop`, takes the allocator through `needs(&mut A)`., `litmus/mem-containers/linked-list.accept.prvb`, `litmus/mem-containers/linked-list-value.reject.prvb` |
-| `mem.containers.sys` | The everyday form is the same type at its default allocator, `Box<T>` = `Box<T, Global>`, not a separate wrapper; `Global` is ambient. |
+| `mem.containers.sys` | The everyday form is the same type at `Global`, `Box<T, Global>`, written out: the parameter has no default, and there is no separate wrapper. `Global` is ambient. |
 | `mem.containers.release` | `Dissolve` is indexed by the allocator's identity as a logical field, as `Block` is. |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Box` and `Vec` gain an allocator parameter with a default, so `Box<T>` keeps its meaning. `Allocator` becomes `Fungible` and gains a per-type `id`; its methods keep `&mut self`. `Ambient` is a new derived marker. |
+| Types and interfaces | `Box` and `Vec` gain an allocator parameter without a default, so every use names its allocator or is generic over it. `Allocator` becomes `Fungible` and gains a per-type `id`; its methods keep `&mut self`. `Ambient` is a new derived marker. |
 | Contracts | Container calls and `Drop` impls need `&mut A`. An ambient entry is made at the call when the caller holds none (`fn.contract.ambient`). |
 | Contracts, logic and proofs | `adopt` and `release` rest on the books laws. Release additionally requires a clean block. |
 | Ownership and permissions | `Fresh`, `Born`, `Receipt`, `Spent` and `Grants` are new sealed, linear permissions; `Grants` answers RFC 0082's Q4. A Corp's Shares come only from `adopt`. `Bytes` becomes public. |
