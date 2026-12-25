@@ -9,12 +9,14 @@ reached by trusted calls whose contracts name memory permissions
 (`mem.trusted`), which `std` declares. What the core needs from the logic is
 only a pointer's snapshot.
 
-The snapshot of `Ptr T` is `Ptr T`, an opaque family, with `Ptr.addr`, its
-address (`mem.model`: `Addr` is opaque). Both come from one opaque pair, so
-nothing about them is known beyond their types: two pointers' snapshots are
-equal only when a proof says so. The cell identity of `mem.cell.identity`
-is not modelled yet; it joins the memory permissions when `std::mem` is
-checked here.
+The logic has one type of pointers, `Ptr`: the snapshot of a `Ptr T` is of
+that type for every `T` (`core.check.snapshot.ptr`). The source types check
+the target, which is no part of the value. `Ptr` is opaque, and so is
+`Ptr.addr`, a pointer's address (`mem.model`: `Addr` is opaque). Both come
+from one opaque pair, so nothing about them is known beyond their types: two
+pointers' snapshots are equal only when a proof says so. The cell identity of
+`mem.cell.identity` is not modelled yet; it joins the memory permissions when
+`std::mem` is checked here.
 -/
 namespace Proverb.CoreSpec.Kernel.Pointers
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -23,30 +25,27 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel
 def addrDefinition : ProofKernel.Definition :=
   { name := "Addr", type := .sort 1, value := .constant "Nat" [], opaqueBody := true }
 
-/-- `Σ' (P : Type → Type), (T : Type) → P T → Addr`, opaque: the pointer
-family and its address. -/
+/-- `Σ' (P : Type), P → Addr`, opaque: the type of pointers and the address
+of one. -/
 def modelDefinition : ProofKernel.Definition :=
-  let family : KTerm := .pi (.sort 1) (.sort 1)
-  let addrOf : KTerm := .pi (.sort 1) (.pi (.app (.bound 1) (.bound 0)) (.constant "Addr" []))
+  let addrOf : KTerm := .lam (.sort 1) (.pi (.bound 0) (.constant "Addr" []))
   { name := "Ptr.model"
-    type := .app (.app (.constant "PSigma" [2, 2]) family) (.lam family addrOf)
-    value := .app (.app (.app (.app (.constant "PSigma.mk" [2, 2]) family) (.lam family addrOf))
-      (.lam (.sort 1) (.constant "Addr" []))) (.lam (.sort 1) (.lam (.constant "Addr" []) (.bound 0)))
+    type := .app (.app (.constant "PSigma" [2, 1]) (.sort 1)) addrOf
+    value := .app (.app (.app (.app (.constant "PSigma.mk" [2, 1]) (.sort 1)) addrOf)
+      (.constant "Addr" [])) (.lam (.constant "Addr" []) (.bound 0))
     opaqueBody := true }
 
 def ptrDefinition : ProofKernel.Definition :=
-  let family : KTerm := .pi (.sort 1) (.sort 1)
-  let addrOf : KTerm := .pi (.sort 1) (.pi (.app (.bound 1) (.bound 0)) (.constant "Addr" []))
-  { name := "Ptr", type := family
-    value := .app (.app (.app (.constant "PSigma.fst" [2, 2]) family) (.lam family addrOf))
+  let addrOf : KTerm := .lam (.sort 1) (.pi (.bound 0) (.constant "Addr" []))
+  { name := "Ptr", type := .sort 1
+    value := .app (.app (.app (.constant "PSigma.fst" [2, 1]) (.sort 1)) addrOf)
       (.constant "Ptr.model" []) }
 
 def ptrAddrDefinition : ProofKernel.Definition :=
-  let family : KTerm := .pi (.sort 1) (.sort 1)
-  let addrOf : KTerm := .pi (.sort 1) (.pi (.app (.bound 1) (.bound 0)) (.constant "Addr" []))
+  let addrOf : KTerm := .lam (.sort 1) (.pi (.bound 0) (.constant "Addr" []))
   { name := "Ptr.addr"
-    type := .pi (.sort 1) (.pi (.app (.constant "Ptr" []) (.bound 0)) (.constant "Addr" []))
-    value := .app (.app (.app (.constant "PSigma.snd" [2, 2]) family) (.lam family addrOf))
+    type := .pi (.constant "Ptr" []) (.constant "Addr" [])
+    value := .app (.app (.app (.constant "PSigma.snd" [2, 1]) (.sort 1)) addrOf)
       (.constant "Ptr.model" []) }
 
 /-- A program with the pointer family. -/
