@@ -42,7 +42,15 @@ fn representation(p: &Program, ty: TypeId) -> String {
     }
 }
 
-fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> Result<()> {
+/// The definition of a type and of those it contains. A C header names the
+/// fields as their source does.
+fn declaration(
+    p: &Program,
+    ty: TypeId,
+    header: Option<&Header>,
+    state: &mut [u8],
+    out: &mut String,
+) -> Result<()> {
     if state[ty.0] == 2 {
         return Ok(());
     }
@@ -58,7 +66,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         Type::Struct(id) => {
             let d = &p.structs[id];
             for f in &d.fields {
-                declaration(p, f.ty, state, out)?;
+                declaration(p, f.ty, header, state, out)?;
             }
             writeln!(out, "struct pv_s{id} {{").unwrap();
             for (i, f) in d
@@ -67,7 +75,11 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                 .enumerate()
                 .filter(|(_, f)| !p.zero_sized(f.ty))
             {
-                writeln!(out, "  {} {};", c_type(f.ty), field_name(p, id, i)).unwrap();
+                let ty = match header.and_then(|h| h.fields.get(&d.name)?.get(i)) {
+                    None | Some(CType::Plain) => c_type(f.ty),
+                    Some(of) => foreign::declared_type(p, f.ty, of),
+                };
+                writeln!(out, "  {ty} {};", field_name(p, id, i)).unwrap();
             }
             out.push_str("};\n");
         }
@@ -75,7 +87,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
             let d = &p.enums[id];
             for v in &d.variants {
                 for t in &v.fields {
-                    declaration(p, *t, state, out)?;
+                    declaration(p, *t, header, state, out)?;
                 }
             }
             writeln!(out, "struct pv_e{id} {{").unwrap();
@@ -110,7 +122,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
             out.push_str("};\n");
         }
         Type::Array(t, n) => {
-            declaration(p, t, state, out)?;
+            declaration(p, t, header, state, out)?;
             writeln!(out, "struct pv_a{} {{ {} data[{n}]; }};", ty.0, c_type(t)).unwrap();
         }
         Type::Slice(t) => {
@@ -327,7 +339,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     let mut state = vec![0; p.types.len()];
     for i in 0..p.types.len() {
-        declaration(p, TypeId(i), &mut state, &mut out)?;
+        declaration(p, TypeId(i), None, &mut state, &mut out)?;
     }
     layout_assertions(p, &mut out)?;
     foreign::type_aliases(p, &mut out);

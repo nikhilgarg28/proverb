@@ -269,6 +269,12 @@ pub extern fn at_least(t: &[u8], n: usize) needs(&Heap, &Abort) { assert(t.len()
 extern fn unnamed(_t: &[u8], int: u8) { }
 pub extern fn odd_names(_t: &[u8], int: u8, x_len: u8, x: &[u8]) { }
 pub extern fn again(data: &[u8]) -> u32 { sum(&data) }
+#[derive(Copy, Discard)]
+pub extern struct Span { start: usize, shift: isize, wide: u64, next: Ptr<usize> }
+pub extern type Count = usize;
+pub extern fn start_of(s: Span) -> Count { s.start }
+pub extern fn sizes(n: &mut usize, all: &[usize], by: isize, at: Ptr<Ptr<isize>>, w: u64) -> &mut usize { n }
+pub extern fn all_sizes(all: &[usize]) -> &[usize] { all }
 "#;
 
 #[test]
@@ -300,6 +306,11 @@ int main(int argc, char **argv) {
   const uint32_t one[] = {10}, two[] = {20, 21};
   if (late(1, 2, 3, 4, one, 1, two, 2) != 21) return 7;
   if (split(1, 2, 3, 4, 5, two, 2, 9) != 21) return 8;
+  size_t n = 7;
+  const size_t all[] = {1, 2};
+  ptrdiff_t by = -1, *at = &by;
+  Span span = {.start = 5, .shift = -1, .wide = 9, .next = &n};
+  if (start_of(span) != 5 || sizes(&n, all, 2, by, &at, 1) != &n || all_sizes(all, 2).ptr != all) return 9;
   at_least(bytes, 3, 3);
   odd_names(bytes, 3, 0, 0, bytes, 3);
   if (argc > 1 && !strcmp(argv[1], "short")) at_least(bytes, 3, 4);
@@ -322,9 +333,14 @@ int main(int argc, char **argv) {
             "void lower_by_four(int16_t *items, size_t items_len, uint32_t *count);",
             "uint8_t last_y(const Point *all, size_t all_len);",
             "void move_to(Point *p, int64_t x);",
-            "uint64_t text_length(const char *name, size_t name_len);",
+            "size_t text_length(const char *name, size_t name_len);",
             "Point *same(Point * p);",
-            "void at_least(const uint8_t *t, size_t t_len, uint64_t n);",
+            "void at_least(const uint8_t *t, size_t t_len, size_t n);",
+            "  size_t start;\n  ptrdiff_t shift;",
+            "  size_t * next;",
+            "typedef size_t Count;",
+            "size_t *sizes(size_t *n, const size_t *all, size_t all_len, ptrdiff_t by, ptrdiff_t * * at, uint64_t w);",
+            "typedef struct Slice_usize { const size_t *ptr; size_t len; } Slice_usize;",
             "void odd_names(const uint8_t *t, size_t t_len, uint8_t int_, uint8_t x_len, const uint8_t *x_, size_t x__len);",
         ] {
             assert!(header.contains(line), "{line}\n{header}");

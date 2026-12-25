@@ -23,6 +23,15 @@ fn abi_type(p: &Program, t: TypeId) -> String {
         _ => unreachable!("core checked the foreign signature"),
     }
 }
+/// The C type that the header `declares`, where it differs from this one's.
+pub(super) fn declared_type(p: &Program, t: TypeId, declares: &CType) -> String {
+    match (&p.types[t.0], declares) {
+        (Type::Integer { signed: true, .. }, CType::Size) => "ptrdiff_t".into(),
+        (_, CType::Size) => "size_t".into(),
+        (Type::Pointer(to), CType::Pointer(of)) => format!("{} *", declared_type(p, *to, of)),
+        _ => abi_type(p, t),
+    }
+}
 /// A type that has a C type of its own in the header.
 fn crosses(p: &Program, t: TypeId) -> bool {
     match p.types[t.0] {
@@ -40,7 +49,7 @@ fn local(a: &Param) -> String {
 /// source does, with `_` behind a name that is taken (`foreign.names`).
 fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
     let mut taken = BTreeSet::new();
-    let declared = p.export_signatures.get(symbol);
+    let declared = p.header.functions.get(symbol);
     let slice = |a: &Param| matches!(p.types[f.locals[a.local.0].ty.0], Type::Slice(_));
     f.params
         .iter()
@@ -71,14 +80,14 @@ fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
         .collect()
 }
 /// A C pointer to what a borrow covers, `const` for a shared one.
-fn borrow(p: &Program, exclusive: bool, ty: TypeId, of: &Borrowed) -> String {
+fn borrow(p: &Program, exclusive: bool, ty: TypeId, of: &CType) -> String {
     let lent = if exclusive { "" } else { "const " };
     match (&p.types[ty.0], of) {
         // `const` after a pointer type is the pointer's own
-        (Type::Pointer(_), _) => format!("{} {lent}*", abi_type(p, ty)),
-        (_, Borrowed::Text) => format!("{lent}char *"),
-        (_, Borrowed::Object(name)) => format!("{lent}struct {name} *"),
-        _ if crosses(p, ty) => format!("{lent}{} *", abi_type(p, ty)),
+        (Type::Pointer(_), _) => format!("{} {lent}*", declared_type(p, ty, of)),
+        (_, CType::Text) => format!("{lent}char *"),
+        (_, CType::Object(name)) => format!("{lent}struct {name} *"),
+        _ if crosses(p, ty) => format!("{lent}{} *", declared_type(p, ty, of)),
         // in the definition, an object has its own layout
         _ => format!("{lent}{} *", c_type(ty)),
     }
@@ -92,6 +101,7 @@ fn result(p: &Program, f: &Function, declared: Option<&ExportSignature>) -> Stri
         (Type::Pointer(to), Some(r)) if r.mode != Mode::Value => {
             borrow(p, r.mode == Mode::Mutable, *to, &r.of)
         }
+        (_, Some(r)) => declared_type(p, f.result, &r.of),
         _ => abi_type(p, f.result),
     }
 }
@@ -112,12 +122,12 @@ fn signature(
         .enumerate()
         .map(|(i, (a, x))| {
             let ty = f.locals[a.local.0].ty;
-            if a.mode == Mode::Value {
-                return format!("{} {x}", abi_type(p, ty));
-            }
             let of = declared
                 .and_then(|d| d.params.get(i))
-                .map_or(&Borrowed::Value, |d| &d.of);
+                .map_or(&CType::Plain, |d| &d.of);
+            if a.mode == Mode::Value {
+                return format!("{} {x}", declared_type(p, ty, of));
+            }
             let exclusive = a.mode == Mode::Mutable;
             match p.types[ty.0] {
                 Type::Slice(element) => {
@@ -147,11 +157,13 @@ pub(super) fn type_aliases(p: &Program, out: &mut String) {
 }
 pub(super) fn published_aliases(p: &Program, out: &mut String) {
     for (name, ty) in &p.type_exports {
-        writeln!(
-            out,
-            "typedef {} {name};",
-            c_type(ty.expect("backend validated alias target"))
-        )
+        writeln!(out, "typedef {} {name};", {
+            let ty = ty.expect("backend validated alias target");
+            match p.header.aliases.get(name) {
+                Some(CType::Plain) | None => c_type(ty),
+                Some(of) => declared_type(p, ty, of),
+            }
+        })
         .unwrap();
     }
 }
@@ -259,11 +271,11 @@ fn borrowed_types(p: &Program, out: &mut String) {
         let Linkage::Export(name) = &f.linkage else {
             continue;
         };
-        let Some(s) = p.export_signatures.get(name) else {
+        let Some(s) = p.header.functions.get(name) else {
             continue;
         };
         for of in s.params.iter().map(|a| &a.of).chain([&s.result.of]) {
-            if let Borrowed::Object(name) = of
+            if let CType::Object(name) = of
                 && objects.insert(name)
             {
                 writeln!(out, "struct {name};").unwrap();
@@ -411,7 +423,7 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     let mut state = vec![0; p.types.len()];
     for (i, selected) in used.iter().enumerate() {
         if *selected {
-            declaration(p, TypeId(i), &mut state, &mut out)?;
+            declaration(p, TypeId(i), Some(&p.header), &mut state, &mut out)?;
         }
     }
     type_aliases(p, &mut out);
@@ -424,7 +436,7 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
             writeln!(
                 out,
                 "{};",
-                signature(p, f, name, &names, p.export_signatures.get(name))
+                signature(p, f, name, &names, p.header.functions.get(name))
             )
             .unwrap();
         }

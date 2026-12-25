@@ -16,9 +16,7 @@ fn compile(source: &str) -> proverb_erase::Program {
                 && let Some(symbol) = name.strip_prefix("example::")
                 && p.bodies.iter().any(|(n, _)| n == name)
             {
-                foreign
-                    .functions
-                    .insert(name.clone(), (symbol.into(), Default::default()));
+                foreign.functions.insert(name.clone(), symbol.into());
             }
         }
         for item in &p.structs {

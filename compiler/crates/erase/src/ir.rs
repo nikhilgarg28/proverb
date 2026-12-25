@@ -190,12 +190,18 @@ impl Function {
         )
     }
 }
-/// What C calls a type that an exported function borrows, where the type
-/// alone does not say (`foreign.borrow`, `foreign.object`).
+/// What C calls a type in the header, where the type here does not say
+/// (`foreign.value`, `foreign.borrow`, `foreign.object`). For a slice it is
+/// what C calls an element.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Borrowed {
+pub enum CType {
+    /// The type here says it.
     #[default]
-    Value,
+    Plain,
+    /// A `usize` or `isize`, which is `size_t` or `ptrdiff_t`.
+    Size,
+    /// A pointer to a type of this name.
+    Pointer(Box<CType>),
     /// A `str`, whose bytes C calls `char`.
     Text,
     /// A type of this name that C never looks inside.
@@ -205,14 +211,14 @@ pub enum Borrowed {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ExportParam {
     pub name: String,
-    pub of: Borrowed,
+    pub of: CType,
 }
 /// The result of an exported function as its source declares it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ExportResult {
     /// A borrowed result is a pointer or a slice in the function itself.
     pub mode: Mode,
-    pub of: Borrowed,
+    pub of: CType,
     /// The struct that holds a borrowed slice or text (`foreign.names`).
     pub view: Option<String>,
 }
@@ -222,6 +228,17 @@ pub struct ExportSignature {
     pub params: Vec<ExportParam>,
     pub result: ExportResult,
 }
+/// What the C header takes from the source of a program's exports. Nothing
+/// else depends on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Header {
+    /// Exported functions, by their C names.
+    pub functions: std::collections::BTreeMap<String, ExportSignature>,
+    /// The fields of the structs that C sees, by the names of [`Struct`]s.
+    pub fields: std::collections::BTreeMap<String, Vec<CType>>,
+    /// The targets of published aliases, by their C names.
+    pub aliases: std::collections::BTreeMap<String, CType>,
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
@@ -229,10 +246,8 @@ pub struct Program {
     pub target: Option<proverb_target::Target>,
     pub statics: Vec<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
-    /// How the C header declares an exported function, by its C name.
-    /// Nothing but the header depends on it.
     #[serde(default)]
-    pub export_signatures: std::collections::BTreeMap<String, ExportSignature>,
+    pub header: Header,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,

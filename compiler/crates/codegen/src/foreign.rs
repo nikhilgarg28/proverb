@@ -180,10 +180,10 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
             return Err(format!("{name}: foreign export name is duplicated"));
         }
     }
-    for signature in p.export_signatures.values() {
+    for signature in p.header.functions.values() {
         let params = signature.params.iter().map(|a| &a.of);
         for of in params.chain([&signature.result.of]) {
-            if let Borrowed::Object(name) = of
+            if let CType::Object(name) = of
                 && !identifier(name)
             {
                 return Err(format!(

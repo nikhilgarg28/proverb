@@ -353,16 +353,13 @@ impl<'a, 'p> Types<'a, 'p> {
     fn publish(&mut self, foreign: &super::Foreign) -> Result<()> {
         let mut found = 0;
         for f in &mut self.program.functions {
-            if let Some((name, signature)) = foreign.functions.get(&f.name) {
+            if let Some(name) = foreign.functions.get(&f.name) {
                 if f.linkage != crate::Linkage::C {
                     return Err(unsupported(
                         "an exported function without C calling convention",
                     ));
                 }
                 f.linkage = crate::Linkage::Export(name.clone());
-                self.program
-                    .export_signatures
-                    .insert(name.clone(), signature.clone());
                 found += 1;
             }
         }
@@ -371,6 +368,7 @@ impl<'a, 'p> Types<'a, 'p> {
                 "an exported function without a runtime definition",
             ));
         }
+        self.program.header = foreign.header.clone();
         for (name, export) in &foreign.structs {
             // Publication chooses the external name, never the layout.
             // Core files may supply this map independently of the source.

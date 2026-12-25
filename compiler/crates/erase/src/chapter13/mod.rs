@@ -682,12 +682,12 @@ pub fn erase_with(
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Foreign {
-    /// Canonical names of C functions, their external spellings and their
-    /// declared signatures.
-    pub functions: std::collections::BTreeMap<String, (String, crate::ExportSignature)>,
+    /// Canonical names of C functions and their external spellings.
+    pub functions: std::collections::BTreeMap<String, String>,
     /// C layouts, including ones reachable only through a header.
     pub structs: Vec<(String, Option<String>)>,
     pub aliases: Vec<(String, c::Ty)>,
+    pub header: crate::Header,
 }
 
 #[cfg(test)]

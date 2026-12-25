@@ -18,8 +18,10 @@ use crate::from_typed::{
 pub enum ForeignDecl<'a> {
     /// Its path, its C name and its signature.
     Function(String, String, &'a proverb_types::FnSig),
-    Struct(String, Option<String>),
-    Alias(String, c::Ty),
+    /// Its path, its C name if it has one, and its declaration.
+    Struct(String, Option<String>, &'a proverb_types::AdtSig),
+    /// Its C name and its target.
+    Alias(String, c::Ty, proverb_types::Ty),
 }
 
 /// Keep publication outside Core. Type checking already establishes the
@@ -95,13 +97,14 @@ pub fn foreign_declarations<'a>(
                 emit(ForeignDecl::Struct(
                     item_path(resolved, sigs, id),
                     public.then(|| item.name.clone()),
+                    adt,
                 ));
             }
             ItemKind::Type => {
-                let Some(ty) = sigs.foreign_aliases.get(&id) else {
+                let Some(target) = sigs.foreign_aliases.get(&id) else {
                     continue;
                 };
-                let ty = match kind(*ty) {
+                let ty = match kind(*target) {
                     Kind::Float(_) => {
                         return Err(unsupported(
                             item.name_span,
@@ -133,7 +136,7 @@ pub fn foreign_declarations<'a>(
                     }
                 };
                 if public {
-                    emit(ForeignDecl::Alias(item.name.clone(), ty));
+                    emit(ForeignDecl::Alias(item.name.clone(), ty, *target));
                 }
             }
             _ => {}
