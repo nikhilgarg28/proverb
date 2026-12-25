@@ -122,9 +122,9 @@ impl PendingProp {
 
     /// The constants it uses, itself apart.
     pub(super) fn uses(&self) -> std::collections::BTreeSet<&str> {
-        let mut used = super::holes::constants(&self.ty);
+        let mut used = self.ty.constants();
         for (_, ty) in &self.ctors {
-            used.extend(super::holes::constants(ty));
+            used.extend(ty.constants());
         }
         used.remove(self.name.as_str());
         used
@@ -134,7 +134,7 @@ impl PendingProp {
     /// its conditions may name.
     pub(super) fn inductive(&self, types: TypeDecls<'_>) -> R<Inductive> {
         let lower = |t: &c::TmTree| {
-            t_::lower_closed_at(types, t).or_else(|_| {
+            t_::lower_under_at(types, &[], t).or_else(|_| {
                 unsupported(
                     self.node,
                     "a proposition the proof checker does not represent",
@@ -1549,7 +1549,7 @@ fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definit
     Some(Definition {
         name,
         r#type: t_::lower_closed(ty).ok()?,
-        value: t_::lower_closed(value).ok()?.into(),
+        value: t_::lower_closed(value).ok()?,
         opaque_body: false,
     })
 }
@@ -1687,7 +1687,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
             Some(out)
         })
         .collect::<Option<_>>()?;
-    let closed = |t: c::TmTree| t_::lower_closed(&all(&r.params, all(&m, t)?)?).ok();
+    let closed = |t: c::TmTree| t_::lower_under(&[], &all(&r.params, all(&m, t)?)?).ok();
     let declared = Inductive {
         name: with_name.clone(),
         params: r.params.len() as u32 + 1,
