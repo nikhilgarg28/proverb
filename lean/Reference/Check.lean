@@ -775,12 +775,15 @@ def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
 
 /-- The arguments of struct or enum `key` built or matched where `exp` is
-expected: those of its structural model if `exp` is one, with `true`;
-fresh ones otherwise. -/
+expected: those of its structural model if `exp` is one, with the view;
+those of `exp` itself if it is that type and they are known; fresh ones
+otherwise. -/
 def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Option View) := do
   if let some e := exp then
     if let some (k, ts, v) ← modelView e then
       if k == key then return (ts.toArray, some v)
+    if let .adt k ts ← shallow e then
+      if k == key then return (ts.toArray, none)
   return (← instantiate gens, none)
 
 /-- A part of a struct or enum as read in its structural model or its
@@ -797,12 +800,15 @@ def partModel (view : Option View) (t : Ty) : B Ty := do
       | none => return t
     | none => return t
 
-/-- What a constructor expects where logical code expects a structural
-model: that model; nothing otherwise. -/
+/-- What a constructor expects in logical code: the structural model or the
+struct or enum its value must have there; nothing otherwise. -/
 def modelExpected (exp : Option Ty) : B (Option Ty) := do
   let some e := exp | return none
   if !(← get).logic then return none
-  return if (← modelView e).isSome then some e else none
+  if (← modelView e).isSome then return some e
+  return match ← shallow e with
+    | .adt .. => some e
+    | _ => none
 
 /-- Whether a parameter occurs in an ordinary parameter's type, outside any
 associated type (`fn.contract.determined`). -/
