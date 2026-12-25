@@ -7464,11 +7464,7 @@ impl Types<'_> {
 
     /// The snapshot of a value written out: a literal, or a tuple, struct,
     /// variant or array of the snapshots `part` gives for what it holds.
-    fn value(
-        &self,
-        e: &t::Expr,
-        part: &mut dyn FnMut(&t::Expr) -> R<c::TmTree>,
-    ) -> R<c::TmTree> {
+    fn value(&self, e: &t::Expr, part: &mut dyn FnMut(&t::Expr) -> R<c::TmTree>) -> R<c::TmTree> {
         use t::ExprKind as K;
         let shape = || self.snapshot_shape(e.node, e.ty, &mut vec![]);
         Ok(match &e.kind {
