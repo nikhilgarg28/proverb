@@ -1,0 +1,60 @@
+use rejected::files::{Open, Seen};
+use foundation::corp::{AllocId, Fresh};
+use foundation::logical::Nat;
+use foundation::mem::Loc;
+use std::heap::Grant;
+use std::mem::{INLINE, Ptr};
+
+
+const PAGE: AllocId = INLINE;
+const MINE: AllocId = (PAGE);
+
+logic fn hidden() -> AllocId { INLINE }
+const CALLED: AllocId = hidden();
+const NAMED: AllocId = Pool::named(3);
+const OWN: AllocId = Pool::OWN;
+
+struct Pool { len: usize }
+impl Pool {
+    const OWN: AllocId = INLINE;
+    logic fn named(key: Nat) -> AllocId { INLINE }
+}
+
+#[derive(!Discard)]
+struct Entry { file: Open, index: u32 }
+#[derive(!Discard)]
+enum Found { Entry(Entry), Missing }
+
+use "files.h" {
+    trusted "files_open: only `files` can say this"
+    fn files_open() -> Open;
+    trusted "files_reset: only `files` can say this"
+    fn files_reset(file: &mut Open);
+    trusted "files_find: holds one in a payload's field"
+    fn files_find(at: usize) -> (u32, Found);
+    trusted "files_seen: anyone can build this"
+    fn files_seen(seen: &mut Seen) -> Seen;
+}
+
+use "pool.h" {
+    trusted "pool_slot: a cell in the heap's books"
+    fn pool_slot() -> (a: Loc, p: Ptr<u32>, g: Grant<u32, a, 1>);
+    trusted "pool_put: does not say which allocator's bytes these are"
+    fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>)
+        needs(@(p.loc() === a));
+    trusted "pool_eat: takes the bytes of a mem block"
+    fn pool_eat<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, INLINE>)
+        needs(@(p.loc() === a));
+    trusted "pool_gulp: the same, through constants"
+    fn pool_gulp<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, MINE>)
+        needs(@(p.loc() === a));
+    trusted "pool_call: a constant that calls a function"
+    fn pool_call<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, CALLED>)
+        needs(@(p.loc() === a));
+    trusted "pool_named: another type's `named`"
+    fn pool_named<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, NAMED>)
+        needs(@(p.loc() === a));
+    trusted "pool_own: defined as an associated constant"
+    fn pool_own<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, OWN>)
+        needs(@(p.loc() === a));
+}

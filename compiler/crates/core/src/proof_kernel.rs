@@ -39,15 +39,10 @@ pub const WRONG_RESULT: &str = "the value proves another proposition than the cl
 /// its type.
 pub const WRONG_ENTRY: &str = "a defined variable's value has another type";
 
-/// A value whose inferred type is not its claimed one, whose sort is
-/// `sort`: for a proof, one of another proposition, which the diagnostic
-/// tells apart.
+/// What to say of a value whose inferred type is not its claimed one, whose
+/// sort is `sort`: a proof is of another proposition.
 fn mismatch(sort: u32) -> String {
-    if sort == 0 {
-        WRONG_RESULT.into()
-    } else {
-        WRONG_VALUE.into()
-    }
+    if sort == 0 { WRONG_RESULT } else { WRONG_VALUE }.into()
 }
 
 /// Diagnostic evidence from a failed annotation: the `let`, and its index
@@ -147,6 +142,7 @@ pub struct Request {
 }
 
 type Result<T> = std::result::Result<T, String>;
+
 use proverb_store::terms::{Id, Layer, List, Store, Sym, View};
 
 /// A constant's name: its interned symbol, compared by number, and its
@@ -2378,8 +2374,8 @@ impl CheckedLogicEnv {
         }
     }
 
-    /// A copy of this environment to extend on its own: its declarations,
-    /// tables and caches, with no store of its own. An environment
+    /// A copy of this environment to extend on its own: its declarations
+    /// and tables, with no store and no results of its own. An environment
     /// admitted once (a library's) is forked by each use, which admits its
     /// own declarations after it; nothing a fork admits reaches another.
     /// The environment must not be in [`Self::with_store`].
@@ -2525,16 +2521,6 @@ impl CheckedLogicEnv {
             kernel.definitions = k.definitions.clone();
             kernel.checked_defs = k.checked_defs.clone();
             kernel.primitive_types = k.primitive_types.clone();
-            kernel.contexts = k.contexts.clone();
-            kernel.inferred = k.inferred.clone();
-            kernel.known_types = k.known_types.clone();
-            kernel.normalized = k.normalized.clone();
-            kernel.comparison_normalized = k.comparison_normalized.clone();
-            kernel.compared = k.compared.clone();
-            kernel.shifted = k.shifted.clone();
-            kernel.instantiated = k.instantiated.clone();
-            kernel.values = k.values.clone();
-            kernel.next_context = k.next_context;
             self.definitions.clone()
         } else {
             let prefix = &self.definitions[..count];
@@ -2561,10 +2547,12 @@ impl CheckedLogicEnv {
             telescope: Context::default(),
         }
     }
-    /// Admit one more inductive type (RFC 0031) after what is admitted. An
-    /// error leaves the environment not to be used again.
-    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
+    /// Admit one more inductive type (RFC 0031) after what is admitted,
+    /// which its `after` then says. An error leaves the environment not to
+    /// be used again.
+    pub fn admit_inductive(&mut self, mut inductive: Inductive) -> Result<()> {
         self.own();
+        inductive.after = self.definitions.last().map(|d| d.name.clone());
         self.kernel.admit_inductive(&inductive)?;
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
