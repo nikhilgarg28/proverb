@@ -5316,8 +5316,10 @@ fn implementation(
 
 /// The associated constant `name` of the type `base` names, `usize::MAX`:
 /// one an implementation with no trait for that type declares, and that
-/// implementation. Only an implementation with no parameters is looked in,
-/// so the constant's declared type is its type wherever it is named.
+/// implementation. Only an implementation with no parameters, for a type
+/// with no arguments, is looked in: so the constant's declared type is its
+/// type wherever it is named, and which implementation is meant does not
+/// depend on arguments.
 pub(crate) fn associated_const(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -5325,7 +5327,9 @@ pub(crate) fn associated_const(
     name: &str,
 ) -> Option<(ImplId, usize)> {
     sigs.impls.iter().enumerate().find_map(|(i, imp)| {
-        if imp.interface.is_some() || !imp.generics.is_empty() {
+        let applied = matches!(sigs.interner.global_kind(imp.self_ty),
+            Kind::Adt(_, args) if !sigs.interner.global_list(args).is_empty());
+        if imp.interface.is_some() || !imp.generics.is_empty() || applied {
             return None;
         }
         let k = imp.consts.iter().position(|(n, _, _)| n == name)?;
