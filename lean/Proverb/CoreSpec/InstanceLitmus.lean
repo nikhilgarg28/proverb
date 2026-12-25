@@ -390,7 +390,7 @@ def cases : List Case := [
     fns := [wrapWalk zero, keepDrop "f" [keep T],
       fn "f" [tyParam "K"] (hide "v" walking u8 [walkEv u8] <| opened walking (callWalk hiddenS (keep (keep K))))]
     tooDeep := some "f" },
-  { name := "a member called through a bound with a record that would grow", lowered := false
+  { name := "a member called through a bound with a record that would grow"
     fns := [wrapWalk zero, keepDrop "need" [T], need,
       fn "f" [walker, tyParam "K"] (walk T (keep (keep K)))]
     main := go "f" [u8, u8] [walkEv u8] },
