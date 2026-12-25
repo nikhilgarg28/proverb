@@ -49,8 +49,12 @@ In generic code the rule reads the type as it is written. A result of type `T`
 is ignored even if a caller chooses `()` for `T`, so the answer does not depend
 on the caller.
 
-`let _ = e;` does what `e;` did: it runs `e` and drops its value, and the facts
-that a call gives stay in scope. It still can't discard a linear value.
+`let _ = e;` does what `e;` did for a call: it runs `e` and drops its value, and
+the facts that the call gives stay in scope. For a variable, `let _ = x;` leaves
+`x` where it is.
+
+A linear value keeps the error it has today, in `make();` and in
+`let _ = make();` alike, because `let _ =` would not be a way out.
 
 The rule holds in running code. In logic code nothing changes.
 
@@ -66,7 +70,9 @@ Measured with a build that prints each such statement and changes nothing else:
 | Examples in `litmus/` | 2,455 | 46 |
 
 A function with another error is not counted, so a few rejected examples may be
-missing. The examples get `let _ =` and keep their question and their verdict.
+missing. 43 of the 46 examples change: they get `let _ =`, or a name that begins with `_`
+where the statement was to move a variable. Each keeps its verdict. The other
+three ignore a linear value and stay as they are.
 
 ## Rules
 
@@ -80,7 +86,7 @@ missing. The examples get `let _ =` and keep their question and their verdict.
 |---|---|
 | Types and interfaces | One check of a type that is already known. |
 | Contracts, logic and proofs | Facts from a call stay in scope with `let _ =`. |
-| Ownership and permissions | `types.class.discard` is unchanged and still rejects a lost linear value. |
+| Ownership and permissions | `types.class.discard` is unchanged and still rejects a lost linear value. `ops.statement.result` no longer lets a `;` discard a value. |
 | Erasure and runtime behavior | None. |
 | Modules, compilation and caching | Local to a function body. |
 | C interoperability | A call of a C function that returns a status needs `let _ =` to ignore it. |

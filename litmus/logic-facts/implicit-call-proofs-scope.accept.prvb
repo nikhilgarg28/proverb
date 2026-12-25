@@ -10,4 +10,4 @@ use std::proof::Goal;
             7
         }
         fn need()->u32 needs(@(P())) { prove(P()); 7 }
-     fn call(b:bool)->u32 { if b { learn(); need() } else { 0 } }
+     fn call(b:bool)->u32 { if b { let _ = learn(); need() } else { 0 } }
