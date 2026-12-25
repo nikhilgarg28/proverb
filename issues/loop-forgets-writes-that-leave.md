@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0132
-- **Rules:** `elab.loop.writes`
+- **Rules:** `elab.loop.writes`, `elab.join`
 
 ## Question
 
@@ -23,3 +23,7 @@ Found while designing labels, where `i = i + 1; continue 'rows;` meets it, and
 first proposed as a part of RFC 0097. The owner put the build of that RFC
 off. Told that this part helps without labels, the owner said "That feels
 like a useful thing", so it has an RFC of its own.
+
+A fresh review of the draft showed that merges after an `if` or `match` need
+the same rule, and that the text kept facts which an `else` block or the head
+of a `for` had written over. Both are changed, and its other points answered.
