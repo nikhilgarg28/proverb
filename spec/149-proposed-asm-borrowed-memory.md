@@ -24,7 +24,8 @@ the end of one allocation may be the start of another.
 r[core.place.ptr]
 Each local, each parameter by `&` or `&mut`, and each place that an accessor lends has a logical variable
 `ptr x : Ptr<T>`, declared with `x` and of which nothing is known. It goes with the name, as `final x`
-does, and a write to `x` leaves it as it is. For a place `p` with the root `x`, `ptr p` is
+does, and a write to `x` leaves it as it is. The core declares it only where the function's signature or
+body mentions it, so a function without addresses has no more variables than before. For a place `p` with the root `x`, `ptr p` is
 
 - `ptr x` for `x` itself;
 - the pointer at the offset of the field, for a field of a struct or a tuple;
@@ -38,8 +39,13 @@ copy.
 r[core.place.ptr.facts]
 Where a place `p` of a type of `n` bytes and alignment `a` may be read, or may be given a value, these
 hold of `x = (ptr p).addr()`: `0 < x`, `x + n + 4096 <= 2^64`, and, if `0 < n`, `x % a === 0`. For a
-slice `n` is its length times the size of an element. The core has them as facts of `p` and of nothing
-else.
+slice `n` is its length times the size of an element.
+
+    s ::= .. | let h = address p
+
+`let h = address p` names their conjunction `h`. It checks that `p` may be read, or may be given a value,
+at that point, and is no use of `p`. The fact stays when `p` ends, since it speaks of a number. Erasure
+drops the statement.
 
 r[core.rval.ptr]
 The value `ptr p` at run time is the address of `p`, a `Ptr<T>` that equals the logical `ptr p`. It
