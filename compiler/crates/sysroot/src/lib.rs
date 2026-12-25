@@ -23,6 +23,7 @@
 //! tests and the `proverb` they run share one library.
 
 use proverb_core::chapter13 as c;
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
 use proverb_store::terms::{Frozen, Store};
@@ -335,6 +336,23 @@ fn made(
         return Err(found.error().to_string());
     }
     Ok((st, program, env))
+}
+
+/// The library elaborated and checked, with the environment its logical
+/// declarations were admitted to. That one has their proofs, which the
+/// stored library leaves out.
+pub fn elaborated(
+    st: &mut Store,
+    target: Target,
+    threads: usize,
+) -> Result<(c::Program, proverb_elab::from_typed::Env, CheckedLogicEnv), String> {
+    let (resolved, checked) = checked_source(&prefix(target))?;
+    let (program, env, logic) =
+        proverb_elab::from_source::std_library(st, &resolved, &checked, threads)?;
+    if let Some(found) = proverb_core::generics::instances::check(&program) {
+        return Err(found.error().to_string());
+    }
+    Ok((program, env, logic))
 }
 
 fn checked_source(
