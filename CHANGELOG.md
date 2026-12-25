@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Any trait on the model of a struct or enum (RFC 0072, accepted, being built)
+
+- `impl<T: Ordered> Before for ModelOf<Maybe<T>>` is allowed for every trait, with
+  any type arguments, and such a model may also be a trait argument of the
+  implementation (`core.check.impl.founded`, `gen.impl.coherence`,
+  `mod.coherence.orphan`). Before, the compiler allowed it for five traits it
+  knew by name.
+
 ### `by search` (RFC 0144, accepted, being built)
 
 - `search` is in the prelude beside `check`, `compute` and `linear`, so

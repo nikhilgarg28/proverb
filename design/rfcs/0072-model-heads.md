@@ -1,6 +1,6 @@
 # RFC 0072: Implementations for the structural model of a type
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/model-heads.md
 - **Supersedes:** none
 
@@ -9,13 +9,14 @@
 A trait may be implemented for the structural model of a struct or enum:
 `impl<T: Ordered> Before for ModelOf<Maybe<T>>`. In the head of an
 implementation such a model counts as a type of its own, not as an
-associated type. Today the compiler allows this for three traits it knows
-by name, `PartialEquiv`, `Equiv` and `ExactEquiv`. This RFC replaces that
-list by one rule for every trait.
+associated type. Today the compiler allows this for five traits it knows
+by name: `PartialEquiv`, `Equiv`, `ExactEquiv`, `DecidableEq` and
+`TotalOrder`. This RFC replaces that list by one rule for every trait.
 
-The owner agreed to such implementations on 2026-12-13 (issue M1). The
-rule for the three traits was built then; this document was not merged.
-Accepting it also settles M2 to M5.
+The owner agreed to such implementations on 2026-12-13 (issue M1), and
+accepted this RFC with M2 to M5 on 2026-12-25
+([record](../decisions/traits-on-structural-models.md)). The rule for the
+traits on that list was built before that.
 
 ## Motivation
 
@@ -102,7 +103,7 @@ impl Tag for ModelOf<bool> { .. }                      // rejected: not a struct
 | Modules, compilation and caching | Such an implementation belongs with `S` for the orphan rule and is recorded with `S`'s implementations |
 | C interoperability | None |
 | Diagnostics | P0236 for a written, parameter's or primitive type's model; P0235 for overlap; P0109 for a foreign type |
-| Trust model and Lean model | The core checks implementations as before. The compiler's list of three trait names goes away |
+| Trust model and Lean model | The core checks implementations as before. The compiler's list of trait names goes away |
 
 ## Alternatives
 
@@ -123,8 +124,8 @@ enum here is that inductive, reached through its run-time type's name.
 
 ## Unresolved questions
 
-M2 to M5 are as recommended in the issue. M3 changes what the owner first
-agreed to.
+None. M3 replaces what was agreed on 2026-12-13, distinct type parameters
+only.
 
 What has been run: a local trial of the general rule on the compiler of
 2026-12-24, not part of this change. With it, the five examples that only
