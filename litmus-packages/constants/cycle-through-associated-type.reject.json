@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant rejected that takes its proof through the bound on an associated type?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Claim { const HOLDS: @(0 == 1); }\ntrait Family { type Out: Claim; }\nstruct Unit {}\nstruct Other {}\nimpl Family for Other { type Out = Unit; }\nlogic fn take<F: Family>() -> @(0 == 1) { <F::Out as Claim>::HOLDS }\nimpl Claim for Unit { const HOLDS: @(0 == 1) = take<Other>(); }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

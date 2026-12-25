@@ -49,7 +49,7 @@ can make it work, hell yeah!" (09:24 UTC). He was told that K6 to K8 go with
 
 ### 2026-12-25, first review
 
-A fresh review of the RFC found four serious holes, all fixed in the text. A
+A fresh review of the RFC found four serious holes, and the text was changed. A
 constant could hold a proof taken from itself through a logic fn. A trait value
 type could have a part whose size only the running program knows, and a
 function called with such a type could not be compiled. And a function could
@@ -57,3 +57,13 @@ call itself with one number after another, without end. The review also found
 that K1 reverses a decided example of RFC 0121,
 `litmus-packages/asm-code/cfg-if-in-a-constant.reject.json`. That example needs
 the owner's word before a build changes it.
+
+### 2026-12-25, second review
+
+A second fresh review looked at those changes. A constant could still take its
+proof from itself, through a supertrait, an inherited law or the bound on an
+associated type. The rule now treats a constant as a logic fn without
+parameters, and says what a declaration uses. `main` refuses the first two when
+they are written with logic fns, and has no such bounds yet. The review also
+found lengths that hide behind a wrapper or a field, methods with a const
+parameter in a trait value, and borrows of constants aligned to more than 4096.

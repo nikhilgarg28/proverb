@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant rejected that takes its proof from an inherited law about the constant?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Claim {\n    const HOLDS: @(0 == 1);\n    logic fn law() -> @(0 == 1) { Self::HOLDS }\n}\nstruct Unit {}\nimpl Claim for Unit { const HOLDS: @(0 == 1) = Self::law(); }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

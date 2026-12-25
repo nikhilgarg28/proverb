@@ -1,0 +1,16 @@
+{
+  "question": "May a constant with a law as its proof use an operator that the law makes safe?",
+  "spec": [
+    "const.trait",
+    "const.expr"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Cipher {\n    const BLOCK: usize;\n    const PAIR: usize = Self::BLOCK * 2 by Self::small();\n    logic fn small() -> @(Self::BLOCK * 2 <= 8192);\n}\nstruct Aes {}\nimpl Cipher for Aes {\n    const BLOCK: usize = 16;\n    logic fn small() -> @(Self::BLOCK * 2 <= 8192) { _ }\n}\nfn main() -> (r: usize) gives(@(r === 32)) { Aes::PAIR }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

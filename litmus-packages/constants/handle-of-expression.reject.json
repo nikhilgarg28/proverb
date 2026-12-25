@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "not a constant expression"
+    "contains": "no handle to a value that depends on `N`"
   }
 }
