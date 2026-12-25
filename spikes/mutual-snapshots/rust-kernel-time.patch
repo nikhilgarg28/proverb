@@ -1,0 +1,59 @@
+diff --git a/compiler/crates/core/src/proof_kernel/inductive.rs b/compiler/crates/core/src/proof_kernel/inductive.rs
+index 7a9db4e7d5..ae2e8dc1c5 100644
+--- a/compiler/crates/core/src/proof_kernel/inductive.rs
++++ b/compiler/crates/core/src/proof_kernel/inductive.rs
+@@ -81,7 +81,7 @@ struct Aux {
+ }
+ 
+ /// The most auxiliary types a block may have.
+-const MAX_AUX: usize = 64;
++const MAX_AUX: usize = 4096;
+ 
+ #[derive(Clone)]
+ struct AdmittedCtor {
+@@ -1023,6 +1023,45 @@ mod tests {
+         assert!(CheckedLogicEnv::with_inductives(&[pair], vec![]).is_ok());
+     }
+ 
++    #[test]
++    fn spike_large_block() {
++        for n in [74usize, 260, 780] {
++            let c = |x: &str| constant(x, vec![]);
++            let ap = |f: Term, a: Term| Term::App { r#fn: Box::new(f), arg: Box::new(a) };
++            let ty = || Term::Sort { level: 1 };
++            let mut k = Kernel::default();
++            for i in 0..n {
++                let me = format!("C{i}");
++                k.admit_inductive(&Inductive { name: me.clone(), params: 1, r#type: pi(ty(), ty()), after: None,
++                    ctors: vec![ctor(&format!("{me}.mk"), pi(ty(), pi(Term::Bound { index: 0 }, pi(c("Nat"), ap(c(&me), Term::Bound { index: 2 })))))] }).unwrap();
++            }
++            let ctors = (0..n).map(|i| ctor(&format!("T.k{i}"), pi(ap(c(&format!("C{i}")), c("T")), c("T")))).collect();
++            let t = Inductive { name: "T".into(), params: 0, r#type: ty(), after: None, ctors };
++            let s = std::time::Instant::now();
++            k.admit_inductive(&t).unwrap();
++            let admitted = s.elapsed();
++            let s = std::time::Instant::now();
++            let r = k.recursor_type("T", 0, 1).unwrap();
++            let made = s.elapsed();
++            // a size: every motive is Nat, every minor 0
++            let lam = |d: Term, b: Term| Term::Lam { domain: Box::new(d), body: Box::new(b) };
++            let mut e = constant("T.rec", vec![1]);
++            let mut minors = vec![];
++            for i in 0..n { minors.push(lam(ap(c(&format!("C{i}")), c("T")), lam(c("Nat"), Term::Bound { index: 0 }))); }
++            for _ in 0..n { minors.push(lam(c("T"), lam(c("Nat"), lam(c("Nat"), Term::Bound { index: 1 })))); }
++            e = ap(e, lam(c("T"), c("Nat")));
++            for i in 0..n { e = ap(e, lam(ap(c(&format!("C{i}")), c("T")), c("Nat"))); }
++            for m in minors { e = ap(e, m); }
++            let s = std::time::Instant::now();
++            let id = k.input(&e).unwrap();
++            let got = k.infer(&mut Context::default(), id).unwrap();
++            let checked = s.elapsed();
++            assert!(matches!(k.node(got), Node::Pi(..)));
++            drop(r);
++            eprintln!("{} types in the block: admitted {admitted:?}, recursor type {made:?}, one size checked {checked:?}", n + 1);
++        }
++    }
++
+     /// A nested occurrence (the type as an argument of another inductive)
+     /// is an auxiliary type of the block, after the other type; its
+     /// recursor is `Rose.rec_1`.
