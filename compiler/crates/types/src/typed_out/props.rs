@@ -206,16 +206,32 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// Whether `n` is a `match` on a proof (`logic.prop.match`): it gives a
+    /// proof, also in running code.
+    pub(super) fn matches_proof(&self, n: Node<'a>) -> bool {
+        n.kind() == K::MatchExpr
+            && self.is_proof(n)
+            && n.children()
+                .filter(|arm| arm.kind() == K::MatchArm)
+                .filter_map(|arm| arm.children().find(|c| is_pattern(c.kind())))
+                .any(|p| self.proof_arm(p).is_some())
+    }
+
+    /// The arm of a declared proposition that the pattern `p` names, if it
+    /// names one.
+    fn proof_arm(&self, p: Node<'a>) -> Option<(Node<'a>, (ItemId, &'a ArmSig))> {
+        let arm = match p.kind() {
+            K::WitnessPat | K::BindPat => p.children().find(|c| is_pattern(c.kind()))?,
+            K::TupleStructPat | K::PathPat => p,
+            _ => return None,
+        };
+        Some((arm, self.arm_named(arm)?))
+    }
+
     /// A pattern that takes a proof apart (`logic.prop.match`), if `p` is
     /// one.
     pub(super) fn arm_pattern(&mut self, p: Node<'a>) -> R<Option<t::PatKind>> {
-        let arm_pat = match p.kind() {
-            K::WitnessPat | K::BindPat => p.children().find(|c| is_pattern(c.kind())),
-            K::TupleStructPat | K::PathPat => Some(p),
-            _ => None,
-        };
-        let Some((arm_pat, (item, arm))) = arm_pat.and_then(|a| Some((a, self.arm_named(a)?)))
-        else {
+        let Some((arm_pat, (item, arm))) = self.proof_arm(p) else {
             return Ok(None);
         };
         let mut witnesses = Vec::new();
