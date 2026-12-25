@@ -758,7 +758,11 @@ impl<'p> PendingRevision<'_, 'p> {
             .statics
             .iter()
             .enumerate()
-            .filter(|(_, decl)| !decl.mutable && matches!(decl.init, c::Datum::Const { .. }) && decl.init.text().is_none())
+            .filter(|(_, decl)| {
+                !decl.mutable
+                    && matches!(decl.init, c::Datum::Const { .. })
+                    && decl.init.text().is_none()
+            })
             .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
             .collect();
         *publish = Some(Snapshot {

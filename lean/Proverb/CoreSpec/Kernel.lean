@@ -3567,6 +3567,19 @@ def accepted : Except String Unit → Bool
   | .ok _ => true
   | .error _ => false
 
+/-- The largest alignment that every target guarantees for a static, as the
+exponent of a power of two (`static.align`): older program loaders align to a
+page at most. -/
+def staticAlignLog : Nat := 12
+
+/-- A static whose place has the type `T` is aligned to no more than a target
+guarantees (`static.align`). Text has the alignment of a byte. -/
+def staticAligned (P : Program) (T : Ty) : Bool :=
+  T == .str ||
+    let log := apps (c "Layout.log") [.nat P.maxSize, layoutTerm P T]
+    accepted (Kernel.check P [] (refl (c "Bool") (c "Bool.true"))
+      (.ty (eq (c "Bool") (apps (c "Nat.ble") [log, .nat staticAlignLog]) (c "Bool.true"))))
+
 /-- Two runtime types are equal up to conversion of the logical parts in
 them, under `L` (`Logic.convTy`, `core.check.call`): the same shape, with
 indices the same term. A logical component not written alike is compared
@@ -5370,6 +5383,8 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.check.static", detail := "its value would never be consumed" }
     if let .error detail := datumValue P stored d.init then
       throw { decl := d.name, rule := "core.check.static", detail }
+    unless staticAligned P ty do
+      throw { decl := d.name, rule := "static.align", detail := s!"its type is aligned to more than {2 ^ staticAlignLog}" }
   let mut erasedBodies := []
   for (name, sig, body) in P.erasedFns do
     unless sig.erased do

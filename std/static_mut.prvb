@@ -1,6 +1,9 @@
 // The place and the right to a `static mut` (`static.mut.handle`): the spec.
 // The bodies are in static_mut_impl.prvb.
-use foundation::mem::Loc;
+use foundation::corp::Fresh;
+use foundation::mem::{Loc, aligned, is_pow2, layout_align, layout_size};
+use std::inline::INLINE;
+use std::mem_block::MemBlock;
 use std::logical::Snap;
 use std::perm::Globals;
 
@@ -60,4 +63,26 @@ impl<T> StaticCell<T> {
             @(Self::value(snap!(final!(self))) === snap!(final!(e))),
             @(Self::loc(snap!(final!(self))) === Self::loc(snap!(self))),
         );
+}
+
+impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
+    // Turns the right to a stored page into its bytes, which an allocator
+    // can take. Only a page of exactly `N` bytes is one block.
+    pub fn into_raw(cell: StaticCell<Self>) -> (a: Loc, q: Ptr<u8>)
+        needs(@(layout_size<Self>() === N))
+        gives(
+            Fresh<a, N, ALIGN, INLINE>,
+            @(q.loc() === a && a === StaticCell::loc(snap!(cell))),
+            @(aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+        );
+
+    // Makes the bytes a stored page again. Whatever they hold is a `MemBlock`.
+    pub fn from_raw<a: Loc>(q: Ptr<u8>) -> (cell: StaticCell<Self>)
+        needs(
+            block: Fresh<a, N, ALIGN, INLINE>,
+            at: @(q.loc() === a && aligned(a, ALIGN) && N > 0),
+            @(layout_size<Self>() === N),
+            @(layout_align<Self>() === ALIGN),
+        )
+        gives(@(StaticCell::loc(snap!(cell)) === a));
 }

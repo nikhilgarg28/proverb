@@ -3060,18 +3060,12 @@ fn elaborate_with_reads(
             }
             Ok(Elaborated::Definitions(vec![definition], pending))
         }
-        t::DeclKind::Static {
-            ty,
-            mutable,
-            init,
-        } => {
-            Ok(Elaborated::Static(c::StaticDecl {
-                name,
-                ty: tys.ty(st, d.node, *ty)?,
-                mutable: *mutable,
-                init: tys.datum(st, init)?,
-            }))
-        }
+        t::DeclKind::Static { ty, mutable, init } => Ok(Elaborated::Static(c::StaticDecl {
+            name,
+            ty: tys.ty(st, d.node, *ty)?,
+            mutable: *mutable,
+            init: tys.datum(st, init)?,
+        })),
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
         // its declaration as written, for Core to check
@@ -4398,7 +4392,8 @@ fn assoc_families(
 }
 
 /// Where the statements of one elaborated function come from: its file,
-/// its declaration's node, and the source node of each statement.
+/// its declaration's node, and the source node of each statement. A static has
+/// one too, without statements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnOrigins {
     /// The originating source declaration, where an identity index exists.
@@ -4829,7 +4824,21 @@ pub(crate) fn elaborate_program_over(
                 }
                 p.fns.push((name, sig));
             }
-            Elaborated::Static(s) => p.statics.push(s),
+            Elaborated::Static(s) => {
+                origins.push(FnOrigins {
+                    identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
+                    name: s.name.clone(),
+                    file: d.file,
+                    decl: d.node,
+                    origins: Origins::default(),
+                    proof_result: None,
+                    proof_sites: None,
+                    logical_bindings: vec![],
+                    contract: None,
+                    unwritten: vec![],
+                });
+                p.statics.push(s)
+            }
             Elaborated::Struct(s) => {
                 if let Some(special) = env.semantic_record(&s) {
                     p.structs.push(special);
@@ -8326,6 +8335,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.return_system" => c::MemOp::ReturnSystem,
         "mem.enter_inline" => c::MemOp::EnterInline,
         "mem.leave_inline" => c::MemOp::LeaveInline,
+        "mem.inline_bytes" => c::MemOp::InlineBytes,
+        "mem.inline_block" => c::MemOp::InlineBlock,
         "mem.static_mark" => c::MemOp::StaticMark,
         "mem.static_storage" => c::MemOp::StaticStorage,
         "mem.static_unmark" => c::MemOp::StaticUnmark,

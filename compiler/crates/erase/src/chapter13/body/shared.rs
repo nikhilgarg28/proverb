@@ -1425,14 +1425,18 @@ impl Fx<'_, '_> {
                             return Err(unsupported("a memory operation without a pointer"));
                         };
                         return self
-                            .mem_dyn(op, std::slice::from_ref(target.as_ref()), &closed.ret, args, dest)
+                            .mem_dyn(
+                                op,
+                                std::slice::from_ref(target.as_ref()),
+                                &closed.ret,
+                                args,
+                                dest,
+                            )
                             .map(Some);
                     }
                     let subst = bind(&sig.type_params, &types)?;
                     let closed = close_sig_in(self.cx, sig, &subst, &self.scope);
-                    return self
-                        .mem_dyn(op, &types, &closed.ret, args, dest)
-                        .map(Some);
+                    return self.mem_dyn(op, &types, &closed.ret, args, dest).map(Some);
                 }
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));

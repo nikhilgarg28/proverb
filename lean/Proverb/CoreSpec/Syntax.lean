@@ -495,6 +495,10 @@ inductive MemOp where
   the block by `&mut`: entering gives the address of that place, whose bytes
   are uninitialized from then on, and leaving has no run-time part. -/
   | enterInline | leaveInline
+  /-- The bytes of a mem block that a claim gives the right to, and back
+  (`mem.block.raw`): the block's pointer for its first byte's, and the other
+  way round. Neither has a run-time effect. -/
+  | inlineBytes | inlineBlock
   /-- The storage of a `static mut` (`static.mut.handle`), whose place each
   takes by `&`. `staticMark<T>` marks the storage as held and tells whether
   it was free; `staticStorage<T>` gives its address; `staticUnmark<T>` marks
@@ -505,6 +509,12 @@ inductive MemOp where
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
   deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- The operation hands out the bytes of a mem block, so that a program is
+not built if it does so to a block that has none (`mem.block.uninit`). -/
+def MemOp.lendsBytes : MemOp → Bool
+  | .enterInline | .inlineBytes => true
+  | _ => false
 
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,

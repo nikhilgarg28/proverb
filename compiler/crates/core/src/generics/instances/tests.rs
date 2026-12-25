@@ -27,9 +27,9 @@ fn the_check_agrees_with_the_model_on_every_program() {
         let text = read(&path);
         let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_str(&text).unwrap());
         let whole = fixture.program.after(&prelude);
-        let found = check(&whole).map(TooDeep::error);
+        let found = check(&whole).map(Rejected::error);
         // a program that the rest of Core refuses may be refused here too
-        let model = fixture.error.filter(|e| e.rule == Rule::GenRecursion);
+        let model = fixture.error.filter(|e| RULES.contains(&e.rule));
         refused += u32::from(model.is_some());
         if found != model && (fixture.accept || model.is_some()) {
             wrong.push(format!("{}: model {model:?}, here {found:?}", fixture.name));

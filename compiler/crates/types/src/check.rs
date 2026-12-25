@@ -6471,7 +6471,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (
                 "a static mut",
                 "only the cell that `acquire` returns can change its value",
-                format!("take the cell with `{name}.acquire()`, and change the value through `get_mut`"),
+                format!(
+                    "take the cell with `{name}.acquire()`, and change the value through `get_mut`"
+                ),
             )
         } else {
             (

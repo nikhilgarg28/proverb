@@ -419,12 +419,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             &constant,
         )?;
         let fixed = if p.writes_static(s) { "" } else { "const " };
-        writeln!(
-            out,
-            "static {fixed}{} pv_static{i} = {init};",
-            c_type(s.ty)
-        )
-        .unwrap();
+        writeln!(out, "static {fixed}{} pv_static{i} = {init};", c_type(s.ty)).unwrap();
     }
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];

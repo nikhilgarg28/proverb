@@ -107,6 +107,8 @@ pub enum Rule {
     CheckStatic,
     #[serde(rename = "core.check.static-mut")]
     CheckStaticMut,
+    #[serde(rename = "static.align")]
+    StaticAlign,
     #[serde(rename = "core.check.take")]
     CheckTake,
     #[serde(rename = "core.check.trait")]
@@ -147,6 +149,8 @@ pub enum Rule {
     FnEraseSignature,
     #[serde(rename = "gen.recursion")]
     GenRecursion,
+    #[serde(rename = "mem.block.uninit")]
+    MemBlockUninit,
     #[serde(rename = "logic.transport")]
     LogicTransport,
     #[serde(rename = "perm.struct")]
@@ -203,6 +207,7 @@ impl Rule {
             Rule::CheckForeign => "core.check.foreign",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckStaticMut => "core.check.static-mut",
+            Rule::StaticAlign => "static.align",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckEvidence => "core.check.evidence",
@@ -230,6 +235,7 @@ impl Rule {
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",
             Rule::GenRecursion => "gen.recursion",
+            Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",

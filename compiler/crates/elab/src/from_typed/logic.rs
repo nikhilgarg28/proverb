@@ -7452,7 +7452,11 @@ impl Types<'_> {
     /// changes.
     pub(super) fn static_value(&self, e: &t::Expr) -> R<c::TmTree> {
         use t::ExprKind as K;
-        let all = |es: &[t::Expr]| es.iter().map(|e| self.static_value(e)).collect::<R<Vec<_>>>();
+        let all = |es: &[t::Expr]| {
+            es.iter()
+                .map(|e| self.static_value(e))
+                .collect::<R<Vec<_>>>()
+        };
         Ok(match &e.kind {
             K::Lit(t::Lit::Int(digits)) if let t::Ty::Int(i) = self.d.ty(e.ty) => {
                 let (width, signed) = self.int(*i);

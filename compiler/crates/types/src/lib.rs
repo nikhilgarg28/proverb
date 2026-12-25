@@ -1599,7 +1599,9 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
             adt.file,
             Diagnostic::new(codes::LITERAL_FIELD, message, span, label)
                 .also(adt.class_span, "declared `Literal` here")
-                .note("the values of a `Literal` type are written out when the program is compiled"),
+                .note(
+                    "the values of a `Literal` type are written out when the program is compiled",
+                ),
         ));
     };
     let whole = if adt.logical {

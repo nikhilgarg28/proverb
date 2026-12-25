@@ -1385,6 +1385,11 @@ pub enum MemOp {
     /// part.
     EnterInline,
     LeaveInline,
+    /// The bytes of a mem block that a claim gives the right to, and back
+    /// (`mem.block.raw`): the block's pointer for its first byte's, and the
+    /// other way round. Neither has a run-time effect.
+    InlineBytes,
+    InlineBlock,
     /// The storage of a `static mut` (`static.mut.handle`), whose place each
     /// takes by `&`: mark the storage as held and tell whether it was free,
     /// give its address, and mark it free again. A static's value does not
@@ -1393,6 +1398,14 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+}
+
+impl MemOp {
+    /// The operation hands out the bytes of a mem block, so that a program is
+    /// not built if it does so to a block that has none (`mem.block.uninit`).
+    pub fn lends_bytes(self) -> bool {
+        matches!(self, MemOp::EnterInline | MemOp::InlineBytes)
+    }
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).

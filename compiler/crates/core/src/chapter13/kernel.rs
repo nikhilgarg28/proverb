@@ -5072,6 +5072,28 @@ impl<'p> Kernel<'p> {
         out
     }
 
+    /// A static whose place has the type `t` is aligned to no more than a
+    /// target guarantees (`static.align`, `Kernel.staticAligned`). Text has
+    /// the alignment of a byte.
+    pub(crate) fn static_aligned(&self, st: &mut Store, t: &Ty) -> bool {
+        use super::tree;
+        if *t == Ty::Str {
+            return true;
+        }
+        let max = tree::nat(super::layout::max_size(self.usize()));
+        let layout = self.layout(st, t);
+        let layout = tree::tree(st, layout);
+        let log = tree::apps(tree::c("Layout.log", &[]), [max, layout]);
+        let most = tree::nat(proverb_target::STATIC_ALIGN.ilog2().into());
+        let within = tree::apps(tree::c("Nat.ble", &[]), [log, most]);
+        let yes = || tree::c("Bool.true", &[]);
+        let is_within = tree::eq(tree::bool_ty(), within, yes());
+        let proof = tree::apps(tree::c("Eq.refl", &[1]), [tree::bool_ty(), yes()]);
+        let (proof, r#type) = (tree::id(st, &proof), tree::id(st, &is_within));
+        self.check(st, &[], &proof, &LogicalTy::Ty { r#type })
+            .is_ok()
+    }
+
     /// The layout of a runtime type ([`super::layout`]). A type
     /// parameter's is its own variable, as is an associated type's of one.
     pub fn layout(&self, st: &mut Store, t: &Ty) -> Tm {
@@ -7631,8 +7653,16 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.staticMutOf`).
     pub fn static_mut_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
         let fields = self.fields_of(st, t)?;
-        let [(_, Ty::Logical { ty: LogicalTy::Ty { r#type: key } }), (_, storage), (_, mark)] =
-            &fields[..]
+        let [
+            (
+                _,
+                Ty::Logical {
+                    ty: LogicalTy::Ty { r#type: key },
+                },
+            ),
+            (_, storage),
+            (_, mark),
+        ] = &fields[..]
         else {
             return None;
         };
@@ -7663,7 +7693,10 @@ impl<'p> Kernel<'p> {
             if us.iter().any(|u| matches!(u, Ty::Logical { .. })) {
                 return Err("the initializer's type has a logical part");
             }
-            us.iter().zip(xs).map(|(u, x)| self.datum(st, u, x, module)).collect()
+            us.iter()
+                .zip(xs)
+                .map(|(u, x)| self.datum(st, u, x, module))
+                .collect()
         };
         match d {
             Datum::Const { c } => {

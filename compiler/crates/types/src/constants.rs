@@ -181,7 +181,11 @@ impl<'e, 'r> Eval<'e, 'r> {
             K::PathExpr => self.path(file, e),
             K::CallExpr => self.construct(file, e),
             K::BinExpr | K::ChainExpr | K::CastExpr => {
-                self.all(file, e.children().filter(|c| !crate::items::is_type_node(c.kind())))?;
+                self.all(
+                    file,
+                    e.children()
+                        .filter(|c| !crate::items::is_type_node(c.kind())),
+                )?;
                 Err(NoValue::Unsupported)
             }
             K::MethodCall => not("a method call"),

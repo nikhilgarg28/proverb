@@ -5997,6 +5997,10 @@ fn mem_op_ok(
             }
         };
     }
+    let bytes = |t: &Ty| {
+        matches!(t, Ty::Ptr { target } if matches!(**target,
+            Ty::Int { width: 8, signed: false, size: false }))
+    };
     match (op, tps.as_slice(), ps.as_slice()) {
         (M::ReserveSystem, [], [(Mode::Val, size), (Mode::Val, align)]) => {
             usize(size)
@@ -6006,14 +6010,20 @@ fn mem_op_ok(
         }
         (M::ReturnSystem, [], [(Mode::Val, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
         (M::EnterInline, _, [(Mode::Mut, _)]) => {
-            let bytes = |t: &Ty| {
-                matches!(t, Ty::Ptr { target } if matches!(**target,
-                    Ty::Int { width: 8, signed: false, size: false }))
-            };
             matches!(&sig.ret, FnResult::Owned { ty: ty @ Ty::Tuple { elems, .. } }
                 if elems.iter().any(bytes) && block(ty, phantom))
         }
         (M::LeaveInline, _, [(Mode::Mut, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
+        (M::InlineBytes, _, [(Mode::Val, Ty::Ptr { .. }), rest @ ..]) => {
+            rest.iter().all(|(m, t)| *m == Mode::Val && phantom(t))
+                && matches!(&sig.ret, FnResult::Owned { ty: ty @ Ty::Tuple { elems, .. } }
+                    if elems.iter().any(bytes) && block(ty, phantom))
+        }
+        (M::InlineBlock, _, [(Mode::Val, q), rest @ ..]) => {
+            bytes(q)
+                && rest.iter().all(|(m, t)| *m == Mode::Val && phantom(t))
+                && matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
+        }
         (M::StaticMark, [t], [(Mode::Shr, _)]) => {
             static_mut.is_some_and(|s| is_param(s, t))
                 && matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } }
@@ -8282,14 +8292,8 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
                 continue;
             }
             let under = k.scoped(sig.type_params.clone());
-            let static_mut =
-                (sig.params.first()).and_then(|q| under.static_mut_of(st, &q.1.1));
-            if !intrinsic_ok(
-                i,
-                sig,
-                &mut |t| under.phantom(st, t),
-                static_mut.as_ref(),
-            ) {
+            let static_mut = (sig.params.first()).and_then(|q| under.static_mut_of(st, &q.1.1));
+            if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), static_mut.as_ref()) {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the signature is not the primitive operation's",
@@ -8374,9 +8378,9 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
     }
     for d in &p.statics {
         let mut ty = k.norm_ty(st, &d.ty);
+        let place = ty.clone();
         if d.mutable {
-            let fail =
-                |detail| Err(CoreError::new(Rule::CheckStaticMut, detail).in_decl(&d.name));
+            let fail = |detail| Err(CoreError::new(Rule::CheckStaticMut, detail).in_decl(&d.name));
             let Some(stored) = k.static_mut_of(st, &ty) else {
                 return fail("its place is not a `StaticMut`");
             };
@@ -8391,6 +8395,11 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
             return Err(refuse("its value would never be consumed"));
         }
         k.datum(st, &ty, &d.init, None).map_err(refuse)?;
+        if !k.static_aligned(st, &place) {
+            let most = proverb_target::STATIC_ALIGN;
+            let detail = format!("its type is aligned to more than {most}");
+            return Err(CoreError::new(Rule::StaticAlign, detail).in_decl(&d.name));
+        }
     }
     Ok(())
 }
