@@ -5368,20 +5368,11 @@ impl<'p> Kernel<'p> {
                 let v = mk::var(st, name);
                 scalar(st, v)
             }
-            // a pointer names its target's model type, its snapshot type
-            // where it has no model: a logic fn's type parameter stands for
-            // the model, so `Ptr<T>` is one type in logic and in a field
-            Ty::Ptr { target } if at.fuel > 0 => {
-                let inner = match self.model_within(st, next, target) {
-                    Some(m) => m,
-                    None => {
-                        let inner = self.shape_within(st, next, target);
-                        Shape::as_type(st, inner)
-                    }
-                };
+            // one type of pointers, whatever the target
+            // (`core.check.snapshot.ptr`)
+            Ty::Ptr { .. } => {
                 let ptr = c(st, "Ptr", &[]);
-                let t = app(st, ptr, inner);
-                scalar(st, t)
+                scalar(st, ptr)
             }
             // the telescope of its elements: element `i`, already under the
             // binders of the elements before it, is not moved; a proof's
