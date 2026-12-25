@@ -1,9 +1,9 @@
-# 127. Proposed: types that contain each other
+# 127. Types that contain each other
 
-[Proposed RFC 0127](../design/rfcs/0127-types-that-contain-each-other.md)
-proposes these rules. None is accepted or implemented. They build on chapter 33
-and on [chapter 108](108-proposed-recursive-types-in-proofs.md). If the owner
-accepts them, the `types.*` rules move to chapter 2, `logic.*` to chapter 5 and
+[RFC 0127](../design/rfcs/0127-types-that-contain-each-other.md), accepted on
+2026-12-25, gives these rules. None is implemented. They build on chapter 33 and
+on [chapter 108](108-proposed-recursive-types-in-proofs.md). When they are built,
+the `types.*` rules move to chapter 2, `logic.*` to chapter 5 and
 `core.*` to chapter 13.
 
 r[types.group]
@@ -106,17 +106,18 @@ block and one minor premise per constructor of the block, in block order. A
 declaration with one type means what it means today.
 
 r[core.decl.inductive.cases]
-Admission of a type also adds `T.cases`: the parameters, one motive, one minor
-premise per constructor of `T` without induction hypotheses, and the value. It
-is universe-polymorphic in the motive, and applied to a constructor it gives that
-constructor's minor premise at the fields. Lean defines the same constant by
-`T.rec`. A `cases` and a `match` that uses no induction hypothesis are written
-with it.
+`T.cases` is a definition by `T.rec`, as Lean's `T.casesOn` is. It takes the
+parameters, one motive, one minor premise per constructor of `T` without
+induction hypotheses, and the value. Applied to a constructor it reduces to that
+constructor's minor premise at the fields. A kernel checks it and unfolds it as
+any other definition: it has no rule for it, and admission of `T` does not add
+it. The elaborator defines it for each kind of motive that a program needs. A
+`cases` and a `match` that uses no induction hypothesis are written with it.
 
 ## Existing rules this chapter would revise
 
-These revisions are not in force. The rules named keep their text until the
-owner decides the RFC.
+These revisions are accepted and not yet built. The rules named keep their text
+until the build PR that changes each.
 
 | Rule | Revision |
 |---|---|

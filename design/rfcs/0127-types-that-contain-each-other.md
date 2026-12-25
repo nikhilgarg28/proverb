@@ -1,6 +1,6 @@
 # RFC 0127: Types that contain each other
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/types-that-contain-each-other.md
 - **Supersedes:** none
 
@@ -19,7 +19,8 @@ that contains itself, and leaves these out (its Q6).
 This RFC adds both. It also lets logic fns call each other, because a function
 over `Expr` needs one over `Statement` that calls it back.
 
-Accepting it authorizes the rules of
+The owner accepted it on 2026-12-25, with Q5 (b): the Rust kernel gets no rule
+for `match`. This authorizes the rules of
 [chapter 127](../../spec/127-proposed-types-in-groups.md) and the revisions that
 chapter lists. It is built after RFC 0108, on which it depends. No part of it is
 built. What was run is at the end.
@@ -164,9 +165,12 @@ fuel : (k : Nat) -> ((e : Expr) -> size e < k -> Nat) × ((s : Statement) -> siz
 principle, and elaboration refuses one on a type that has a copy of a container
 in its block. RFC 0108 needs such matches, and here they become large: the
 induction principle takes one argument for each type of the block and each
-constructor. This RFC gives each type a constant for case analysis alone,
-`T.cases`, which knows only the constructors of `T` (Q5). RFC 0108's build
-should use it from the start.
+constructor. So a `match` uses a definition for case analysis alone, `T.cases`,
+whose type names only the constructors of `T` (Q5). It is defined by the
+induction principle, as in Lean, and the kernel checks it as it checks any other
+definition. The long list of arguments then stands once, in the definition, and
+not in every `match`. The elaborator makes the definition when a program first
+needs it. RFC 0108's build should use it from the start.
 
 ### Large groups
 
@@ -188,12 +192,18 @@ container of its own with two fields, and with the limit raised. The kernel allo
 64 copies today, which six such types pass.
 
 Admission is cheap. Every use of the induction principle is not: checking one
-that has all 780 types takes 20 ms. With `T.cases` only the sizes use it, one
-for each member. So 60 sizes would take about a second, once for each change to
-the group. The build makes a size only when a program names it, and looks for a
-form that shares the work between the members. Its target is a group of 60 types,
-sizes included, in 100 ms. If it misses that, the owner hears of it before the
-rest is built.
+that has all 780 types takes 20 ms. Two things use it: the size of a member, and
+its `T.cases`, which may be needed once for values and once for propositions. If
+a program uses all three for all 60 types, that is 180 uses, or between three and
+four seconds, once for each change to the group. This is an estimate from the
+time of one use. The owner chose this cost over a new rule in the kernel.
+
+The build keeps it down in two ways. It makes a size or a `T.cases` only for a
+type whose size is named or that is matched on. And it looks for a form that
+shares the work between the members. The time of a group of 60 is measured in the
+first step, and the owner hears the number before the rest is built. It also
+measures what a proof pays when the kernel unfolds `T.cases` at a known
+constructor, which nobody has timed.
 
 Lean's kernel is too slow for such groups. It is the reference and not part of a
 build. The comparison programs have at most 5 types in a group.
@@ -204,9 +214,9 @@ No assumption is added. Each group is a declaration that the kernels check, and
 they refuse the bad cases themselves. Each set of functions is reduced to a
 recursion that the kernels check. The rules above only give better messages.
 
-The Rust kernel is trusted code, and two parts of it change. Its check of
-inductive declarations takes several types. It also learns to reduce `T.cases`,
-which is its rule for the induction principle without the hypotheses.
+The Rust kernel is trusted code, and one part of it changes: its check of
+inductive declarations takes several types. `T.cases` is an ordinary definition,
+so a wrong one is refused and cannot prove anything false.
 
 ## Rules
 
@@ -242,7 +252,7 @@ build PR changes it, and needs the `expectation-change` label.
 | Modules, compilation and caching | A group is admitted as one unit, within one package. Changing a field of one member admits the group again. Two logic fns in a cycle are elaborated together. |
 | C interoperability | None. |
 | Diagnostics | P0239, P0291, P0312 and P0326 gain messages that name both declarations. Today every cycle of logic fns is P0326; it stays the code for the ones that remain errors, and says what is missing. No new code. |
-| Trust model and Lean model | No new assumption. The Rust kernel admits several types at once and gains `T.cases`, which is trusted code. The Lean model hands the block to Lean's kernel, and corpus programs compare the two. |
+| Trust model and Lean model | No new assumption. The Rust kernel admits several types at once, which is trusted code. It gains no other rule. The Lean model hands the block to Lean's kernel, and corpus programs compare the two. |
 
 ## Alternatives
 
@@ -273,10 +283,11 @@ over them needs the previous alternative first. One proposition with an index
 does the same work today
 (`litmus-packages/inductive-propositions/single-family-parity.accept.json`).
 
-**`T.cases` as a definition** by the induction principle, as Lean has it (Q5 b).
-The Rust kernel would not learn a rule. But each of 60 types would have a
-definition that lists all 780 types, for propositions and for values, and
-checking them would take seconds.
+**A kernel rule for `T.cases`** (Q5 a), which this RFC first recommended. The
+Rust kernel would know the type of `T.cases` and how it reduces, a part of its
+rule for the induction principle. A `match` would then never cost what the group
+costs. The owner preferred to trust nothing new. The rule can be added later
+without changing a program or a proof, if the measured times ask for it.
 
 ## Prior art
 
@@ -292,19 +303,21 @@ cycle by itself, which Q1 follows.
 [types-that-contain-each-other](../../issues/types-that-contain-each-other.md)
 has the options for each.
 
-| | Question | Recommended |
+The owner decided all five on 2026-12-25.
+
+| | Question | Decided |
 |---|---|---|
 | Q1 | How does a program say that types belong together? | It does not |
 | Q2 | May types in one group have different type parameters? | No |
 | Q3 | How do logic fns that call each other show that they end? | A measure on each |
 | Q4 | May declared propositions name each other too? | Later |
-| Q5 | Where does case analysis on a type come from in the Rust kernel? | A rule of its own |
+| Q5 | Where does case analysis on a type come from in the Rust kernel? | A definition by the induction principle. The RFC had recommended a rule of its own |
 
-Order of work, once accepted, after RFC 0108 is built:
+Order of work, after RFC 0108 is built:
 
-1. The Rust kernel takes a declaration with several types and has `T.cases`,
-   with corpus programs compared with Lean, good ones and bad ones. The time of a
-   group of 60 is measured here.
+1. The Rust kernel takes a declaration with several types, with corpus programs
+   compared with Lean, good ones and bad ones. The elaborator defines `T.cases`.
+   The time of a group of 60 is measured here.
 2. The type checker finds the groups and checks the conditions. The elaborator
    declares each group as one unit, and `size` follows.
 3. Logic fns that call each other, first over `Nat` as `even` and `odd`. A
@@ -329,4 +342,5 @@ cycle, on `half` and on the last step for a type with two parts, and pass.
 A fresh review of the first draft found no way to prove anything false. It found
 that the rules missed cycles through proof fields, associated types and
 statements, and mixed groups, and that the draft gave half the size of a block.
-This second draft answers its findings and has not been reviewed again.
+The second draft answers its findings and has not been reviewed again, and
+neither has the change of Q5 that the decision brought.

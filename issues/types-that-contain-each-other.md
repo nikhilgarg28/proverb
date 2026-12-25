@@ -1,7 +1,8 @@
 # Types that contain each other, and logic fns that call each other
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-25, accepting RFC 0127 with Q5 (b) (PR #679)
 - **Blocks:** facts about syntax trees and other types that contain each other
 - **Rules:** `types.group`, `types.group.params`, `types.group.snapshot`, `types.group.logical`, `types.group.size`, `logic.fn.total.group`, `core.decl.inductive.group`, `core.decl.inductive.cases`
 
@@ -26,3 +27,10 @@ such types for a later RFC.
 The owner asked why such types are left out of RFC 0108, and wants them in a
 follow-up RFC right after it. A fresh review of the first draft led to the second,
 and to Q5.
+
+The owner accepted the RFC "without the kernel rule": (a) for Q1 to Q4 as
+recommended, and (b) for Q5
+([rfc-0127-accepted](../design/decisions/rfc-0127-accepted.md)). So `T.cases` is
+a definition that the kernel checks. The option said that checking 60
+syntax-tree types could then take seconds. The build measures it first and
+reports the time.
