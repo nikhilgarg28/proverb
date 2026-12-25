@@ -1,0 +1,16 @@
+{
+  "question": "Is a `let` rejected where the proposition has another arm?",
+  "spec": [
+    "logic.prop.match.let",
+    "logic.prop.match"
+  ],
+  "rfc": "0131",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Side(n: Nat) {\n    Low => { n < 10 }\n    High => { n >= 10 }\n}\n\nfn low(n: u32, h: @Side(n)) -> u32 {\n    let Side::Low @ below = h;\n    n\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Side::High` is not matched here"
+  }
+}

@@ -2377,6 +2377,13 @@ impl NotAdmitted<'_> {
     }
 }
 
+/// Every declaration of an environment ([`CheckedLogicEnv::declarations`]).
+pub struct Declarations<'a> {
+    pub inductives: &'a [Inductive],
+    pub definitions: &'a [Arc<Definition>],
+    pub reserved: &'a [String],
+}
+
 /// A definition an environment checked, with the exact definitions and
 /// inductive declarations it names ([`CheckedLogicEnv::certified`]). Only
 /// the kernel makes one, so a copy of that environment on another thread can
@@ -2585,7 +2592,7 @@ impl CheckedLogicEnv {
     /// Whether this environment was made in `st` or a store it extends,
     /// after exactly these inductive types and reserved names. A checker
     /// can then start from its definitions ([`Self::revise`]).
-    pub(crate) fn declared_after<'a>(
+    pub fn declared_after<'a>(
         &self,
         st: &Store,
         inductives: impl Iterator<Item = &'a Inductive>,
@@ -2737,12 +2744,21 @@ impl CheckedLogicEnv {
             before_trial: None,
         }
     }
-    /// Admit one more inductive type (RFC 0031) after what is admitted,
-    /// which its `after` then says. An error leaves the environment not to
-    /// be used again.
-    pub fn admit_inductive(&mut self, mut inductive: Inductive) -> Result<()> {
+    /// Admit one more inductive type (RFC 0031) after what is admitted. Its
+    /// `after` says which admitted definition is the last that it rests on. An
+    /// error leaves the environment not to be used again.
+    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
         self.own();
-        inductive.after = self.definitions.last().map(|d| d.name.clone());
+        let follows = match &inductive.after {
+            Some(d) => self.kernel.is_definition(d),
+            None => !self.kernel.rests_on_definition(&inductive),
+        };
+        if !follows {
+            return Err(format!(
+                "{} does not say which definition it follows",
+                inductive.name
+            ));
+        }
         self.kernel.admit_inductive(&inductive)?;
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
@@ -2919,6 +2935,16 @@ impl CheckedLogicEnv {
         self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
+    }
+    /// What is admitted here, for the comparison with Lean's kernel: the
+    /// inductive declarations and the definitions, each in order and with its
+    /// proof, and the reserved names.
+    pub fn declarations(&self) -> Declarations<'_> {
+        Declarations {
+            inductives: &self.inductives,
+            definitions: &self.definitions,
+            reserved: &self.reserved,
+        }
     }
     /// Whether `ty`, a closed type, is a proposition: a proof of it is
     /// never unfolded.
