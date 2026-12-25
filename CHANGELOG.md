@@ -15,6 +15,12 @@ only the current rules; the history lives here.
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
 
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
+
 ### Labels in asm code (RFC 0130, accepted, not built)
 
 - Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
