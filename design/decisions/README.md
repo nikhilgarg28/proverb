@@ -323,6 +323,7 @@ when it is out of date.
 | [Std checked once at compiler build (rlib-style), never per user build](std-checked-once-at-compiler-build.md) | 2026-12-10 16:41Z | build | D50 |
 | [Std items marked by a language attribute; attributes a closed table](std-items-marked-by-language-attribute.md) | 2026-12-08 | std, resolve | D8 |
 | [Std lemma library for users; search and elaboration never use std lemmas; search's own facts built in, lemmas in the prelude](std-lemmas-for-users-not-search.md) | 2026-12-09 20:10Z | search | D36 |
+| [`std::logical` has the lemma `modified_at`: what a list has at one index after a write at another or the same](std-says-what-a-write-leaves-at-an-index.md) | 2026-12-25 21:19Z | std, `std::logical` | — |
 | [std's slice API is methods with Rust's names only; functions Rust doesn't have are dropped](std-slices-have-rusts-names-only.md) | 2026-12-24 12:02Z | std::slice, `spec/slice.md` | — |
 | [PROVISIONAL (agent, Worker C): std's trusted `start()` builds the roots `(Abort, Heap, Globals)`; when `main` or a `#[test]` takes roots, the host calls a generated entry that calls `start` and passes each root by value; the trust report lists the roots `main` takes. Open: user code can call the `pub` trusted `start` and so forge roots](std-start-builds-the-roots.md) | 2026-12-18 12:00Z | fn.entry.roots, trust.import.roots.give | — |
 | [Tie std to the compiler without elaboration knowing it (search or Core may)](std-tied-to-compiler-not-elaboration.md) | 2026-12-12 07:16Z | elab | D63 |
