@@ -177,15 +177,18 @@ const NAME: Static<str> = "north";
 struct Command { name: Static<str>, args: u32 }
 const GO: Command = Command { name: NAME, args: 1 };
 
-greet(NAME);
-greet(GO.name);
-s == NAME
+greet(&*NAME);
+greet(&*GO.name);
+s == *NAME
+NAME.len()
 match s { NAME => 1, _ => 0 }
 ```
 
-A literal may be written bare where a `&str` is expected, because nothing can
-change or free it. This is true of all that a `Static` points to, so a `Static<T>`
-may be written bare there too. Without that, each use would be `greet(&*NAME)`.
+A handle is a pointer like `Box` and `Ref`, and is followed as they are, by `*`
+and by a dot. No rule is made for `Static` alone: an argument carries the mark of
+its parameter, and a literal is still the one thing that is passed to a `&str`
+without a mark. The name of a constant in a pattern matches the text, since a
+pattern has no `*`.
 
 `const NAME: str` is an error, since a value of type `str` has no fixed size, and
 so is `const NAME: &str`, since `&` is a mode and no part of a type. Both messages
@@ -245,9 +248,7 @@ depend on it.
 | `const.proof` | `litmus-packages/constants/proof.accept.json`, `litmus-packages/constants/proof-false.reject.json` |
 | `types.class.literal` | `litmus-packages/constants/proof.accept.json` |
 | `types.static.form` | `litmus-packages/constants/handle-of-expression.reject.json`, `litmus-packages/constants/text-stored.accept.json`, `litmus-packages/constants/handle-of-parameter.accept.json` |
-| `types.static.lend` | `litmus-packages/constants/text-places.accept.json`, `litmus-packages/constants/text-compared.accept.json`, `litmus-packages/constants/text-result.accept.json`, `litmus-packages/constants/text-type-unknown.reject.json` |
-| `values.modes.call-site` | `litmus-packages/constants/text-places.accept.json`, `litmus-packages/constants/text-type-unknown.reject.json` |
-| `text.lit.bare` | `litmus-packages/constants/text-result.accept.json`, `litmus-packages/constants/byte-literal-number.reject.json` |
+| `text.lit.bare` | `litmus-packages/constants/text-compared.accept.json`, `litmus-packages/constants/text-result.accept.json`, `litmus-packages/constants/text-unmarked.reject.json`, `litmus-packages/constants/text-compared-handle.reject.json`, `litmus-packages/constants/byte-literal-number.reject.json` |
 | `ops.pat.const` | `litmus-packages/constants/text-pattern.accept.json`, `litmus-packages/constants/pattern-of-parameter.reject.json` |
 | `types.param.const` | `litmus-packages/constants/proof-as-parameter.reject.json`, `litmus-packages/constants/parameter-places.accept.json`, `litmus-packages/constants/parameter-types.accept.json`, `litmus-packages/constants/parameter-float.reject.json` |
 | `types.param.const.value` | `litmus-packages/constants/parameter-places.accept.json`, `litmus-packages/constants/parameter-assigned.reject.json` |
@@ -282,7 +283,7 @@ rule beside them in the table.
 | Rule | From | Change |
 |---|---|---|
 | `const.item`, `types.class.literal`, `types.static.form`, `text.lit.bare` | RFC 0052, chapter 15 | A proof is `Literal`; a const argument and a constant of a type parameter form handles; a bare literal also as a result and in a comparison |
-| `const.expr`, `const.eval`, `const.use` | Chapter 3, RFC 0121 | `if`, `size_of`, fields, elements, `len()`. RFC 0121 says that a constant's value has no control flow, and its decided case `litmus-packages/asm-code/cfg-if-in-a-constant.reject.json` expects that error. K1 decides otherwise, so that case becomes an accepted one. Changing it needs the owner's word, and is left to the build |
+| `const.expr`, `const.eval`, `const.use` | Chapter 3, RFC 0121 | `if`, `size_of`, fields, elements, `len()`. RFC 0121 says that a constant's value has no control flow, and its decided case `litmus-packages/asm-code/cfg-if-in-a-constant.reject.json` expects that error. K1 decides otherwise, and the owner agreed that the case becomes an accepted one. The build that adds `if` changes it |
 | `core.check.trait.acyclic` | RFC 0099 | A trait carries laws if it has a logical constant or one with a proof in it. One with only run-time constants does not |
 | `gen.recursion` | RFC 0124 | A const argument may be a constant of a parameter, whose value nests one deeper than the types in its path |
 | `static.align` | RFC 0128 | A constant that is borrowed counts too, not only one behind a `Static<T>` |
@@ -290,7 +291,6 @@ rule beside them in the table.
 | `gen.any.compile` | RFC 0012 | A parameter whose constant is a length is compiled once for each type, as one bounded `Closed` is; a method with a const parameter has no entry in a member table |
 | `gen.compile`, `elab.dictionary` | Chapters 7 and 17 | A development build also compiles a function once for each const argument |
 | `gen.trait`, `gen.trait.logical` | Chapter 7 | Constants are members; a logical parameter may have any logical type |
-| `values.modes.call-site` | Chapter 3 | A `Static<T>` needs no `&` |
 | `ops.pat.const`, `gen.impl.coherence`, `types.param.const`, `types.array`, `syntax.item` | Chapters 2, 7, 30 and 31 | As chapter 138 says |
 
 ## What RFC 0058 decided
@@ -337,6 +337,9 @@ rule beside them in the table.
   would be a second way to say the same, and the one place where a declared
   type has no fixed size. Comparing and matching need rules for handles
   anyway, for text in a field.
+- **`greet(NAME)`**, a handle passed to a `&T` with no mark. It looks like the
+  literal it stands for. `Static` would be the only pointer that is followed
+  without a mark, and the call would not show that it borrows.
 - **`const NAME: &str`**, as in Rust. `&` would be a type in this one place.
 - **A built-in that joins texts**, `concat!(ROOT, "/north")`. It can be added
   later. Nothing else in an initializer makes new text.
@@ -361,9 +364,7 @@ here.
 
 ## Unresolved questions
 
-K6, K7 and K8 of the [issue](../../issues/constants.md), about text, wait for
-the owner's word. The text above takes the recommended answer to each, and he
-knows that. K1 to K5 and K9 are decided.
+None. K1 to K9 of the [issue](../../issues/constants.md) are decided.
 
 The build goes in these steps, each with the Lean model first:
 

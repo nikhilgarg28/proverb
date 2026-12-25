@@ -369,35 +369,37 @@ none. For a type that only the running program knows, see
 const NAME: Static<str> = "north";
 struct Command { name: Static<str>, args: u32 }
 fn greet(who: &str) {}
-fn f(s: &str) -> bool { greet(NAME); greet("north"); s == NAME }   // accept
+fn f(s: &str) -> bool { greet(&*NAME); greet("north"); s == *NAME }   // accept
 const GO: Command = Command { name: NAME, args: 1 };  // accept
 const SOUTH: str = "south";                           // reject: const.item (`str` has no fixed size)
 const EAST: &str = "east";                            // reject: const.item (`&` is a mode)
 ```
 
-r[types.static.lend]
-A value of type `Static<T>` may be written, without a mark, where a `&T` is
-expected (`values.modes.call-site` gains this exception): for a
-parameter `&T`, as an operand of a comparison whose other operand is a `T`,
-and as the result of a function that returns `&T`. It lends the place that `get`
-([types.static.read](52-proposed-static-data.md)) yields. The rule applies
-only when `T` is known before the expression is looked at.
+A handle is not the text. As with a `Box` or a `Ref`, `*NAME` is the place it
+leads to ([ops.deref](06-operations.md)), so an argument is written `&*NAME` and
+an operand `*NAME`. A function that returns `&str` gives `NAME.get()`
+([types.static.read](52-proposed-static-data.md)), which does not borrow the
+handle. Two handles are compared by the texts they lead to.
 
-`text.lit.bare`, revised: A text or byte literal may be written in the same
-places, for `&str` and `&[u8]`.
+`text.lit.bare`, revised: A text literal may be written with no `&` where a
+`&str` argument is expected, as an operand of a comparison whose other operand
+is a `str`, and as the result of a function that returns `&str`. The same
+holds for a byte literal and `&[u8]`. It holds for the literal alone, and not for the
+name of a constant.
 
 ```
-fn run(c: Command) -> bool { greet(c.name); c.name == NAME }     // accept
-fn name(c: Command) -> &str { c.name }                // accept
-fn g<T>(x: &T) {}
-fn h(c: Command) { g(c.name) }                        // reject: `T` is not known
+fn run(c: Command) -> bool { greet(&*c.name); c.name == NAME }     // accept
+fn name(c: Command) -> &str { c.name.get() }          // accept
+fn east() -> &str { "east" }                          // accept
+fn g(c: Command) { greet(c.name) }                    // reject: values.modes.call-site
 ```
 
 `ops.pat.const`, revised in one sentence: A constant pattern's type is an
 integer type, `char`, `bool` or, for a `&str` scrutinee,
 `Static<str>`. A
 text pattern, a literal or a constant, matches a text with the same bytes,
-and its arm knows that the two are equal. A constant that names a generic
+and its arm knows that the two are equal. The name is written without
+`*`, since a pattern has no such form. A constant that names a generic
 parameter, as `C::NAME` does or `Self::HALF` in a generic `impl`, is not a
 constant pattern, since its value is not known.
 
