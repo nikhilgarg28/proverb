@@ -174,6 +174,51 @@ pub fn main() -> u32 {{ kernel(7) }}"
     assert!(error.contains("two places overlap"), "{error}");
 }
 
+/// A borrowed slice is passed as the address of its elements, which carries
+/// the promise that nothing else reaches them, and its length. The promise
+/// lets LLVM swap several elements at once when one part is read backwards.
+#[test]
+fn llvm_borrowed_slices_are_a_pointer_and_a_length() {
+    let text = llvm_kernel(
+        "fn swap_ends(a: &mut [u32], b: &mut [u32], from: &[u32], n: usize)
+    needs(@(n === a.len()), @(n === b.len()))
+{
+    let mut i = 0usize;
+    let mut left: @(n === a.len()) = _;
+    let mut right: @(n === b.len()) = _;
+    while i < n {
+        let j = n - 1 - i;
+        let t = a[i];
+        a[i] = b[j];
+        left = _;
+        b[j] = if j < from.len() { from[j] } else { t };
+        right = _;
+        i = i + 1;
+    }
+}
+pub fn kernel(n: u32) -> u32 {
+    let from = [n; 2];
+    let mut xs = [n; 9];
+    swap_ends(&mut xs[0..4], &mut xs[4..8], &from[..], 4);
+    xs[0]
+}
+pub fn main() -> u32 { kernel(7) }",
+        false,
+    );
+    let swap = text
+        .lines()
+        .find(|l| l.starts_with("define internal void") && l.contains("i64 %a6"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let slice = |facts: &str, i: usize| format!("ptr {facts} %a{i}, i32 %a{}", i + 1);
+    let params = [
+        slice("noalias", 0),
+        slice("noalias", 2),
+        slice("noalias readonly", 4),
+        "i64 %a6".into(),
+    ];
+    assert!(swap.contains(&params.join(", ")), "{swap}");
+}
+
 /// A borrowed slice can be read in full, so a search may load elements after
 /// the one it stops at. LLVM 19 has no way to say so for a length that is not
 /// a constant.
@@ -300,16 +345,17 @@ fn llvm_knows_the_numbers_that_needs_puts_on_a_parameter() {
         // `limited` is never called, so no value has to meet its `needs`.
         let text = llvm_text(
             &format!(
-                "pub fn limited(n: {ty}, m: u32) -> {ty} needs({needs}) {{ n }}
+                "pub fn limited(n: {ty}, m: u32, mark: u128) -> {ty} needs({needs}) {{ n }}
 pub fn kernel(n: u32) -> u32 {{ n }}
 pub fn main() -> u32 {{ kernel(7) }}"
             ),
             &["kernel", "limited"],
             false,
         );
+        // `mark` tells it from the functions of std that have a range
         let found: Vec<&str> = text
             .lines()
-            .filter(|l| l.starts_with("define") && l.contains(" range("))
+            .filter(|l| l.starts_with("define") && l.contains("i128 %") && l.contains(" range("))
             .collect();
         match range {
             Some(range) => assert!(
