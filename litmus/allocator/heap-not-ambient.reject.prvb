@@ -1,4 +1,4 @@
-//~ question: Is a root permission still required, when Global is ambient?
+//~ question: Is a root permission still required, when `Malloc` is ambient?
 //~ spec: fn.contract.ambient
 //~ rfc: 0090
 

@@ -85,10 +85,10 @@ def internShape : Shape → SM UInt32
     let n ← sym name
     let l ← list (← internFields fields)
     mk { tag := tagShapeRecord, a := n, b := l }
-  | .enum name variants => do
+  | .named name args => do
     let n ← sym name
-    let l ← list (← internFields variants)
-    mk { tag := tagShapeEnum, a := n, b := l }
+    let l ← list (← internTms args)
+    mk { tag := tagShapeNamed, a := n, b := l }
 def internFields : Fields → SM (Array UInt32)
   | .nil => pure #[]
   | .cons f s rest => do
@@ -156,7 +156,10 @@ def unfoldShapeF (s : Store) : Nat → Nat → Option Shape
     else if n.tag == tagShapeProof then
       if n.a.toNat < i then pure (.proof (← unfoldTmF s fuel n.a.toNat)) else none
     else if n.tag == tagShapeRecord then pure (.record (← s.names[n.a.toNat]?) (← parts n.b))
-    else if n.tag == tagShapeEnum then pure (.enum (← s.names[n.a.toNat]?) (← parts n.b))
+    else if n.tag == tagShapeNamed then do
+      let items ← s.lists[n.b.toNat]?
+      let args ← items.toList.mapM fun j => if j.toNat < i then unfoldTmF s fuel j.toNat else none
+      pure (.named (← s.names[n.a.toNat]?) (KTms.ofList args))
     else none
 end
 
