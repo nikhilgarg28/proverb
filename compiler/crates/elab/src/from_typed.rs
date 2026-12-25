@@ -4995,7 +4995,10 @@ pub(crate) fn elaborate_program_over(
             schedule.threads,
         )?);
     }
-    in_admission_order(&mut p, base);
+    // Filling admits them in such an order already.
+    if logic.is_none() {
+        in_admission_order(&mut p, base);
+    }
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
     // may have arrived later, so join them now in declaration order.
@@ -5410,6 +5413,19 @@ fn fill_definitions(
     let mut bodies: BTreeMap<String, c::TmTree> = BTreeMap::new();
     let first_decider = ready.len() + pending.len();
     let first_declared = first_decider + deciders.len();
+    // Each declaration says which definition it is admitted after, so that
+    // the checker can start from the logic admitted here.
+    let mut places = Places::after(
+        base,
+        propositions
+            .iter()
+            .flat_map(|d| d.uses())
+            .chain(waiting.iter().flat_map(inductive_uses))
+            .collect(),
+    );
+    let mut placed = 0;
+    // One that waits is declared again where it is admitted.
+    p.inductives.make_mut().retain(|i| !late.contains(&i.name));
     let mut waiting: Vec<_> = waiting.into_iter().map(Some).collect();
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
@@ -5422,11 +5438,16 @@ fn fill_definitions(
         }
         if i >= first_declared {
             let i = i - first_declared;
+            for d in p.definitions.iter().skip(placed) {
+                places.define(&d.name);
+            }
+            placed = p.definitions.len();
             let Some(d) = propositions.get(i) else {
-                let ind = waiting[i - propositions.len()].take().unwrap();
-                let name = ind.name.clone();
-                k.admit_inductive(st, ind)
-                    .map_err(|error| sources.not_admitted(&name, error, None))?;
+                let mut ind = waiting[i - propositions.len()].take().unwrap();
+                places.declare(&mut ind);
+                k.admit_inductive(st, ind.clone())
+                    .map_err(|error| sources.not_admitted(&ind.name, error, None))?;
+                p.inductives.push(ind);
                 continue;
             };
             let at = Some((d.file, d.node));
@@ -5434,7 +5455,8 @@ fn fill_definitions(
             let Some((cases, with)) = props::derived(&declared) else {
                 return unsupported(d.node, "a proposition of this form");
             };
-            let mut admit = |st: &mut Store, i: proverb_core::proof_kernel::Inductive| {
+            let mut admit = |st: &mut Store, mut i: proverb_core::proof_kernel::Inductive| {
+                places.declare(&mut i);
                 k.admit_inductive(st, i.clone())
                     .map_err(|error| sources.not_admitted(&i.name, error, at))?;
                 p.inductives.push(i);
@@ -6513,52 +6535,93 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
                 .collect()
         },
     );
-    // Each definition so far by its place, and what each declaration that
-    // follows one follows: first those of `base` the declarations use.
-    let mut places: BTreeMap<String, usize> = BTreeMap::new();
-    let mut names: Vec<String> = vec![];
-    let mut wanted: BTreeSet<&str> = sorted
-        .iter()
-        .filter(|(.., item)| matches!(item, Item::Inductive(_)))
-        .flat_map(|(_, used, _)| used.iter().map(String::as_str))
-        .filter(|u| !own.contains(*u))
-        .collect();
-    if !wanted.is_empty() {
-        let follows: BTreeMap<&str, &str> = base
-            .inductives
+    let mut places = Places::after(
+        base,
+        sorted
             .iter()
-            .filter(|i| wanted.contains(i.name.as_str()))
-            .filter_map(|i| Some((i.name.as_str(), i.after.as_deref()?)))
-            .collect();
-        wanted.extend(follows.values());
-        for d in base.definitions.iter() {
-            if wanted.contains(d.name.as_str()) {
-                places.insert(d.name.clone(), names.len());
-                names.push(d.name.clone());
-            }
-        }
-        for (name, after) in follows {
-            if let Some(&at) = places.get(after) {
-                places.insert(name.to_string(), at);
-            }
-        }
-    }
-    for (name, used, item) in sorted {
+            .filter(|(.., item)| matches!(item, Item::Inductive(_)))
+            .flat_map(|(_, used, _)| used.iter().map(String::as_str))
+            .filter(|u| !own.contains(*u))
+            .collect(),
+    );
+    for (_, _, item) in sorted {
         match item {
             Item::Definition(d) => {
-                places.insert(name.clone(), names.len());
-                names.push(name);
+                places.define(&d.name);
                 p.definitions.push(d);
             }
             Item::Inductive(mut i) => {
-                let last = used.iter().filter_map(|u| places.get(u)).max().copied();
-                i.after = last.map(|at| names[at].clone());
-                if let Some(at) = last {
-                    places.insert(name, at);
-                }
+                places.declare(&mut i);
                 p.inductives.push(i);
             }
         }
+    }
+}
+
+/// Which definition each inductive declaration follows
+/// ([`proverb_core::proof_kernel::Inductive::after`]), as definitions and
+/// declarations are added in the order they are admitted.
+#[derive(Default)]
+struct Places {
+    /// The definitions so far.
+    names: Vec<String>,
+    /// The place in `names` of each definition, and of the definition that
+    /// each declaration, its recursor and its constructors follow.
+    at: BTreeMap<String, usize>,
+}
+
+impl Places {
+    /// Those of `base` that `wanted` names.
+    fn after<'a>(base: &'a c::Program, mut wanted: BTreeSet<&'a str>) -> Places {
+        let mut places = Places::default();
+        if wanted.is_empty() {
+            return places;
+        }
+        let follows: Vec<(&proverb_core::proof_kernel::Inductive, &str)> = base
+            .inductives
+            .iter()
+            .filter_map(|i| Some((i, i.after.as_deref()?)))
+            .filter(|(i, _)| {
+                wanted.contains(i.name.as_str())
+                    || props::owned(i).any(|x| wanted.contains(x.as_str()))
+            })
+            .collect();
+        wanted.extend(follows.iter().map(|(_, after)| after));
+        for d in base.definitions.iter() {
+            if wanted.contains(d.name.as_str()) {
+                places.define(&d.name);
+            }
+        }
+        for (i, after) in follows {
+            if let Some(&at) = places.at.get(after) {
+                places.put(i, at);
+            }
+        }
+        places
+    }
+
+    fn define(&mut self, name: &str) {
+        self.at.insert(name.to_string(), self.names.len());
+        self.names.push(name.to_string());
+    }
+
+    /// Place `i` after the last definition it uses, directly or through
+    /// another declaration.
+    fn declare(&mut self, i: &mut proverb_core::proof_kernel::Inductive) {
+        let last = inductive_uses(i)
+            .into_iter()
+            .filter_map(|u| self.at.get(u))
+            .max()
+            .copied();
+        i.after = last.map(|at| self.names[at].clone());
+        if let Some(at) = last {
+            self.put(i, at);
+        }
+    }
+
+    fn put(&mut self, i: &proverb_core::proof_kernel::Inductive, at: usize) {
+        self.at.insert(i.name.clone(), at);
+        self.at.extend(props::owned(i).map(|x| (x, at)));
     }
 }
 
@@ -13901,6 +13964,13 @@ impl<'a> Body<'a> {
                 // a logical local of the body from here on
                 self.contract.push(*local);
             }
+            // `let P::Arm @ (h, ..) = e;` (`logic.prop.match.let`)
+            t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
+            } if matches!(pat.kind, t::PatKind::Proof { .. }) => self.parts_apart(pat, e)?,
             // `let before = snap!(p);`: a logical value of the body, defined
             // where it stands (`core.ctx`), from here on a logical local
             t::Stmt::Let {
@@ -17369,6 +17439,44 @@ impl<'a> Body<'a> {
         self.fact_value(x, e, written)
     }
 
+    /// `let P::Arm @ (h, ..) = e;` (`logic.prop.match.let`): the arm's whole
+    /// condition is a fact here, and so is each part that has a name.
+    fn parts_apart(&mut self, pat: &t::Pat, e: &t::Expr) -> R<()> {
+        let mut found = None;
+        let (value, _) = self.read_logic(None, |tys, s| {
+            let apart = tys.parts_apart(pat, e, s)?;
+            let value = apart.value.clone();
+            found = Some(apart);
+            Ok(value)
+        })?;
+        let props::PartsApart { prop, named, .. } = found.expect("read above");
+        // what each name proves is about the values the places have here
+        // (`logic.capture`)
+        let now = self.captured_now(&prop, pat.node)?.unwrap_or_default();
+        let whole = self.fresh("fact");
+        self.let_fact(whole.clone(), &replace_now(&prop, &now), &value);
+        if self.level > 0 {
+            self.scoped_facts.push((whole.clone(), self.level));
+        }
+        let whole = c::TmTree::Var { x: whole };
+        for (local, prop, value) in named {
+            let prop = replace_now(&holes::instantiate(&prop, &whole), &now);
+            let value = replace_now(&holes::instantiate(&value, &whole), &now);
+            let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(local)) else {
+                return unsupported(pat.node, "a part of a proof of this type");
+            };
+            self.stated.push((*p, prop.clone()));
+            let x = self.local(local);
+            self.let_fact(x.clone(), &prop, &value);
+            if self.level > 0 {
+                self.scoped_facts.push((x, self.level));
+            }
+            self.keep(local);
+            self.contract.push(local);
+        }
+        Ok(())
+    }
+
     fn fact_value(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
         // `prove(P) by { .. }` in a body: the block proves `P` as the
         // block of `let h: @(P) = { .. }` does, its statements run where
@@ -17819,17 +17927,19 @@ impl<'a> Body<'a> {
         read: impl FnOnce(&Types<'a>, &mut logic::Scope) -> R<c::TmTree>,
     ) -> R<Read> {
         let parts = self.alias_parts();
-        let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        let own = self.next_id;
+        let mut s = logic::Scope::in_body(&self.contract, &self.names, own);
         s.goal = goal;
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);
         s.stated = &self.stated;
-        let term = read(&self.tys, &mut s)?;
+        let mut term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
         let needs = s.prerequisites.take().unwrap_or_default();
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
+        holes::set_apart(&mut term, own, &mut self.next_id);
         Ok(Read {
             term,
             openings,
@@ -20751,6 +20861,15 @@ impl<'a> Body<'a> {
     /// here as a logical value of the body and read by name: `t` then
     /// means the same wherever it is used later.
     fn capture_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<c::TmTree> {
+        Ok(match self.captured_now(t, at)? {
+            Some(bound) => replace_now(t, &bound),
+            None => t.clone(),
+        })
+    }
+
+    /// The names [`Self::capture_now`] gives the current values that `t`
+    /// reads, by number: none where one is of no local of the body.
+    fn captured_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<Option<Vec<(u32, String)>>> {
         let mut nows = vec![];
         collect_now(t, &mut nows);
         let mut bound: Vec<(u32, String)> = vec![];
@@ -20759,11 +20878,11 @@ impl<'a> Body<'a> {
                 continue;
             }
             let Some(l) = self.names.iter().position(|n| *n == x) else {
-                return Ok(t.clone());
+                return Ok(None);
             };
             bound.push((id, self.capture(id, t::LocalId(l as u32), at)?));
         }
-        Ok(replace_now(t, &bound))
+        Ok(Some(bound))
     }
 
     /// Bind the current value of the local `l`, numbered `id`, as a logical
