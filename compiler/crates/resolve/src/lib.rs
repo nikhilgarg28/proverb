@@ -343,7 +343,7 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         files[glob.file.0 as usize].diags.push(d);
     }
     exposure::report(&world, &mut files);
-    specs::report(&world, &mut files);
+    specs::report(&world, &mut files, done_files);
     // U1: each module-level entry that nothing used, read or named
     let mut used = std::mem::take(&mut world.imports.read);
     for f in &files {

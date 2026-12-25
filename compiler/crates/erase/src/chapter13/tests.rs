@@ -349,7 +349,9 @@ fn a_member_call_at_a_projected_receiver_is_specialized() {
     )
     .unwrap()
     .cx;
-    assert!(cx.constraints.contains("main"));
+    assert!(cx.forced("main"));
+    let complete = super::body::Constraints::new(&cx);
+    assert!(complete.contains("main"));
 }
 
 #[test]
@@ -360,14 +362,17 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
         "trait-values-a-closed-type-parameter-given-for-a-closed-parameter.accept.json",
     );
     let checked = Checked13::new(&mut st, &p).unwrap();
-    let mut cx = Erasure::new(
+    let cx = Erasure::new(
         &checked,
         proverb_target::Target::LITTLE_64,
         Specialization::AlwaysShare,
     )
     .unwrap()
     .cx;
-    let mut constraints = std::mem::take(&mut cx.constraints);
+    let mut constraints = super::body::Constraints::new(&cx);
+    for name in ["outer", "wrap", "id", "nest"] {
+        assert_eq!(cx.forced(name), constraints.contains(name));
+    }
     assert!(constraints.contains("wrap"));
     assert!(constraints.contains("outer"));
     assert!(!constraints.contains("id"));
