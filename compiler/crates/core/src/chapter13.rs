@@ -1685,16 +1685,10 @@ fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::St
         std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let mut program: Program = terms::with_store(&mut st, || {
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/prelude.json")))
+        let program: Program = terms::with_store(&mut st, || {
+            serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
         })
         .expect("the exported prelude reads as a program");
-        let image = proverb_store::Bytes::embedded(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/definitions.bin"
-        )));
-        program.definitions = crate::proof_kernel::Definitions::read_image(&image, 0..image.len())
-            .expect("the embedded prelude definitions");
         (program, std::sync::Arc::new(st))
     })
 }
@@ -1763,7 +1757,7 @@ pub struct Program {
 #[serde(rename_all = "camelCase")]
 pub enum BoundDecl {
     Inductive { d: crate::proof_kernel::Inductive },
-    Trait { d: TraitDecl },
+    Trait { d: Box<TraitDecl> },
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its

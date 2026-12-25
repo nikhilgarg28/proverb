@@ -9,7 +9,8 @@ use crate::{Function, Program, Result};
 use std::collections::HashSet;
 
 /// Shared immutable environment for a checked revision. Building this
-/// index computes specialization constraints, but lowers no instances.
+/// index lowers no instances. Which functions must be specialized is found
+/// as they are met.
 pub struct Erasure<'p> {
     pub(super) cx: Cx<'p>,
     policy: Policy,
@@ -247,7 +248,7 @@ impl DataKey {
         // Use the Core tree encoding, including terms inside types. Keep
         // the revision immutable. The batch linker compares bounds in one
         // store directly and computes this encoding once per linked table.
-        let mut local = c::new_store();
+        let mut local = proverb_store::terms::Store::new();
         let mut bound = bound.clone();
         bound.ids(&mut c::ids::Moved::new(st, &mut local));
         let bound = c::terms::with_store(&mut local, || serde_json::to_vec(&bound))

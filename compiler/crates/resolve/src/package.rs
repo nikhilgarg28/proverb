@@ -391,6 +391,7 @@ pub struct World {
     pub organized_modules: FastMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
+    #[serde(skip)]
     pub files: Vec<File>,
     pub items: crate::positions::Items,
     /// every item of every module, by name: for the help that says which

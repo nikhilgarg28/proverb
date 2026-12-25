@@ -180,7 +180,7 @@ fn library_definitions_are_rebound_after_client_inductives() {
     client.inductives.push(Inductive {
         name: "ClientOnly".into(),
         params: 0,
-        r#type: Term::Sort { level: 1 },
+        r#type: Term::Sort { level: 1 }.into(),
         ctors: vec![],
         after: None,
     });
@@ -269,7 +269,7 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
     local.definitions.push(Definition {
         name: "hidden".into(),
         r#type: term("Bool"),
-        value: term("Bool.true").into(),
+        value: term("Bool.true"),
         opaque_body: true,
     });
     let mut session = c::check::Session::default();
@@ -283,14 +283,14 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
         (true, "Bool.false", false),
     ] {
         local.definitions[0].opaque_body = opaque;
-        local.definitions[0].value = term(value).into();
+        local.definitions[0].value = term(value);
         let p = local.clone().after(c::prelude());
         let fresh = c::check::check_program(&mut st, &p);
         let live = session.check(&mut st, &p, 2);
         if value == "True.intro" {
             assert_eq!(live.unwrap_err(), fresh.unwrap_err());
             // A failed candidate never replaces the successful admission.
-            local.definitions[0].value = term("Bool.false").into();
+            local.definitions[0].value = term("Bool.false");
             let repaired = local.clone().after(c::prelude());
             session.check(&mut st, &repaired, 1).unwrap();
             assert!(session.admission_reused());
@@ -322,7 +322,7 @@ fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
         p.definitions.push(Definition {
             name: name.into(),
             r#type: term("Bool"),
-            value: term("Bool.true").into(),
+            value: term("Bool.true"),
             opaque_body: true,
         });
     }
@@ -336,12 +336,12 @@ fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
     p.definitions.freeze();
     run(&p, true, true);
     let original = p.clone();
-    p.definitions.make_mut()[first].value = term("Bool.false").into();
+    p.definitions.make_mut()[first].value = term("Bool.false");
     run(&p, false, true);
     p.definitions.make_mut().pop();
     run(&p, false, false);
     run(&original, false, false);
-    p.definitions.make_mut()[first].value = term("Bool.false").into();
+    p.definitions.make_mut()[first].value = term("Bool.false");
     run(&p, false, false);
     run(&p, true, true);
 }
@@ -767,7 +767,7 @@ fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
         ) -> Option<c::Tm> {
             let scoped = context.kernel.scoped(vec![]);
             let body = scoped.body_of(st, "strategy")?;
-            if body == lower_closed(&constant("Bool.true", &[])).unwrap() {
+            if lower_closed(&constant("Bool.true", &[])).unwrap() == body {
                 Intro.solve(context, st, l, goal)
             } else {
                 None
@@ -795,7 +795,7 @@ fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
             current.definitions.push(Definition {
                 name: name.into(),
                 r#type: term("Bool"),
-                value: truth(value).into(),
+                value: truth(value),
                 opaque_body: true,
             });
         }
@@ -852,7 +852,7 @@ fn opaque_edits_preserve_later_judgments_only_under_the_same_visible_prefix() {
             p.definitions.push(Definition {
                 name: name.into(),
                 r#type: term("Bool"),
-                value: term(value).into(),
+                value: term(value),
                 opaque_body,
             });
         }
@@ -892,7 +892,7 @@ fn a_visible_logic_edit_invalidates_the_remaining_suffix() {
     let def = |name: &str, ty, value| Definition {
         name: name.into(),
         r#type: term(ty),
-        value: term(value).into(),
+        value: term(value),
         opaque_body: false,
     };
     let first = def("first", "Bool", "Bool.true");
@@ -1035,7 +1035,7 @@ fn logic_left_by_elaboration_never_changes_the_verdict() {
     let define = |name: &str, ty, value| Definition {
         name: name.into(),
         r#type: term(ty),
-        value: term(value).into(),
+        value: term(value),
         opaque_body: false,
     };
     let good = define("extra", "Bool", "Bool.true");
@@ -1186,7 +1186,7 @@ fn client_types_precede_checked_definitions_and_recheck_generated_names() {
     for name in ["Alias", "Color.rec", "Color.red"] {
         base.definitions.push(Definition {
             name: name.into(),
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             value: constant("Bool").into(),
             opaque_body: false,
         });
@@ -1202,13 +1202,14 @@ fn client_types_precede_checked_definitions_and_recheck_generated_names() {
         p.inductives.push(Inductive {
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.red"),
                 r#type: Term::Pi {
                     domain: Box::new(constant(if early { "Alias" } else { "Bool" })),
                     body: Box::new(constant(name)),
-                },
+                }
+                .into(),
             }],
             after: None,
         });
@@ -1239,7 +1240,7 @@ fn a_checked_library_does_not_cover_the_primitives_of_its_client_obligations_or_
     client.inductives.push(Inductive {
         name: "ClientOnly".into(),
         params: 0,
-        r#type: Term::Sort { level: 1 },
+        r#type: Term::Sort { level: 1 }.into(),
         ctors: vec![],
         after: None,
     });
@@ -1441,11 +1442,11 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
     let define = |name: &str, r#type, value| Definition {
         name: name.into(),
         r#type,
-        value: term(value).into(),
+        value: term(value),
         opaque_body: false,
     };
     let sort = Term::Sort { level: 1 };
-    let carrier = define("carrier", sort.clone(), "Bool");
+    let carrier = define("carrier", sort.clone().into(), "Bool");
     let no_type = define("carrier", term("Bool"), "Bool.true");
     let last = define("last", term("Bool"), "Bool.true");
     let other = define("last", term("Bool"), "Bool.false");
@@ -1462,13 +1463,14 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
             after: Some("carrier".into()),
             name: "Holder".into(),
             params: 0,
-            r#type: sort.clone(),
+            r#type: sort.clone().into(),
             ctors: vec![Ctor {
                 name: "Holder.mk".into(),
                 r#type: Term::Pi {
                     domain: Box::new(named("carrier")),
                     body: Box::new(named("Holder")),
-                },
+                }
+                .into(),
             }],
         });
         p.after(c::prelude())

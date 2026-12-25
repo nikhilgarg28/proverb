@@ -13,18 +13,21 @@
 
 use super::context::RProj;
 use super::lookup::declared;
-use super::lower::{Memo, Scope, TypeDecls, lower_id, lower_ty_id};
+use super::lower::{Memo, Scope, TypeDecls, changes_meaning, lower_id, lower_ty_id};
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
     Bound, Callee, Const, EnumDecl, Ev, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm,
     Ty, TyParam, exactly,
 };
 use crate::layered::LayeredVec;
-use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term, stored};
+use crate::proof_kernel::{
+    AdmissionReuse, Certified, CheckedLogicEnv, Definition, Inductive, Term, stored,
+};
 use crate::runtime_model;
+use crate::shared::SharedTerm;
 use proverb_store::terms::{Id, Store, Sym};
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -450,19 +453,19 @@ pub fn embed(st: &mut Store, t: &Term) -> Tm {
     Tm::from(crate::proof_kernel::stored::intern(st, t).expect("a kernel term fits the store"))
 }
 
-/// An open kernel term under the binders `names` (the last innermost) as
-/// a term of the logic: its free indices name those binders. A part the
-/// term repeats is read once.
-fn embed_named_id(st: &mut Store, t: Tm, names: &[String]) -> Tm {
-    super::terms::map_free(
-        st,
+/// A kernel term in the scope of `names` as a term of the logic: each
+/// variable is the name at its level. A part the term repeats is read once.
+fn embed_named_id(st: &mut Store, t: Id, names: &[String]) -> Tm {
+    use proverb_store::terms::tag::{LOCAL, LOCAL_LET};
+    let id = st.rewrite(
         t,
-        0,
-        &mut |st, j, d| match names.len().checked_sub(j as usize + 1) {
-            Some(k) => mk::var(st, &names[k]),
-            None => mk::bound(st, j + d),
+        &|i| !i.has_local(),
+        &mut |st, n| {
+            matches!(n.tag, LOCAL | LOCAL_LET).then(|| mk::var(st, &names[n.ops[0] as usize]).0)
         },
-    )
+        &mut Default::default(),
+    );
+    Tm::from(id)
 }
 
 pub(crate) fn kc(name: &str, levels: &[u32]) -> Term {
@@ -1842,7 +1845,7 @@ fn admit_except(
         for (index, d) in program.definitions.0.iter().enumerate() {
             if index < prefix_len {
                 env.admit_checked_shared(d.clone())
-                    .map_err(|e| Unadmitted::definition(d.name(), e, None))?;
+                    .map_err(|e| Unadmitted::definition(&d.name, e, None))?;
                 env.admit_following().map_err(Unadmitted::inductive)?;
             } else {
                 admit_definition(env, d)?;
@@ -2143,6 +2146,44 @@ enum Scalar {
     Char(u32),
 }
 
+/// A kernel whose workers are about to start ([`Kernel::shared`]).
+pub struct Shared<'k, 'p> {
+    program: &'p Program,
+    functions: std::sync::Arc<Functions<'p>>,
+    logic: Ref<'k, CheckedLogicEnv>,
+}
+
+impl<'p> Shared<'_, 'p> {
+    /// Makes one worker's kernel, on that worker: the caches it starts
+    /// with are large, so the workers copy them side by side. The
+    /// telescope and the scoped views stay with the worker that owns them.
+    pub fn worker(&self) -> impl FnOnce() -> Kernel<'p> + Send + use<'_, 'p> {
+        let logic: &CheckedLogicEnv = &self.logic;
+        let functions = self.functions.clone();
+        let program = self.program;
+        move || Kernel {
+            program,
+            functions,
+            env: Rc::new(RefCell::new(Ok(logic.fork()))),
+            reads: None,
+            held: Rc::default(),
+            recursive: Rc::default(),
+            own_inside: Rc::default(),
+            head_images: Rc::default(),
+            tele: Rc::default(),
+            constants: Rc::default(),
+            types: Known::default(),
+            scope: vec![],
+        }
+    }
+
+    /// The same as [`Self::worker`], for a worker that admits definitions.
+    pub fn admission(&self) -> impl FnOnce() -> Admission<'p> + Send + use<'_, 'p> {
+        let worker = self.worker();
+        move || Admission(worker())
+    }
+}
+
 /// The logical context of the last judgement the kernel checked, lowered:
 /// the proof kernel keeps its entries checked
 /// ([`CheckedLogicEnv::set_telescope`]), and a judgement under a context
@@ -2159,27 +2200,63 @@ struct Telescope {
     names: Vec<String>,
     /// For each entry of `full`, how many of `names` come before it.
     before: Vec<usize>,
-    /// Terms lowered and interned, by their Core id, one table per length
-    /// of the telescope they were lowered under ([`Kernel::same`],
-    /// [`Kernel::first_same`]): a search compares one term many times,
-    /// and comes back to a shorter telescope after each step it tries. A
-    /// table goes when its telescope does.
-    ids: Vec<Ids>,
+    /// The kernel's variable for each of `names`.
+    vars: Vec<Id>,
+    /// Terms lowered and interned ([`Kernel::same`],
+    /// [`Kernel::first_same`]): a search compares one term many times, in a
+    /// context that grows, and comes back to a shorter one after each step
+    /// it tries. A term keeps its lowered form as the context grows, up to an
+    /// entry that can change what an earlier name means
+    /// ([`changes_meaning`]): the tables start anew there. Each comes with
+    /// the length of `full` it starts at.
+    ids: Vec<(usize, Ids)>,
     /// The store all of these name terms of: they go when it does.
     lineage: Vec<proverb_store::terms::Layer>,
 }
 
 impl Telescope {
-    /// Make the tables for up to `n` entries. What they hold of closed
-    /// terms they share.
-    fn tables(&mut self, n: usize) {
-        while self.ids.len() <= n {
-            let memo = self.ids.first().map(|ids| ids.memo.beside());
-            self.ids.push(Ids {
+    /// Cut the context back to its first `n` entries, of which the kernel
+    /// binds `bound`.
+    fn cut(&mut self, n: usize, bound: usize) {
+        self.full.truncate(n);
+        self.before.truncate(n);
+        self.names.truncate(bound);
+        self.vars.truncate(bound);
+        while self.ids.pop_if(|(from, _)| *from > n).is_some() {}
+        if let Some((_, ids)) = self.ids.last_mut() {
+            ids.cut(n);
+        }
+    }
+
+    /// The scope as it is now, and the tables for it.
+    fn scope<'a>(&'a mut self, types: TypeDecls<'a>) -> (Scope<'a>, &'a mut Ids) {
+        if self.ids.is_empty() {
+            self.ids.push(Default::default());
+        }
+        let (_, ids) = self.ids.last_mut().expect("just made");
+        ids.at_length(self.full.len());
+        let scope = Scope {
+            types,
+            l: &self.full,
+            names: &self.names,
+            vars: Some(&self.vars),
+        };
+        (scope, ids)
+    }
+
+    /// Add an entry, which the kernel is to bind next if at all.
+    fn push(&mut self, x: &String, a: &LogicalTy) {
+        if changes_meaning(self.full.iter().map(|(y, _)| y), x) {
+            // what closed terms were lowered to stays
+            let memo = self.ids.last().map(|(_, ids)| ids.memo.beside());
+            let ids = Ids {
                 memo: memo.unwrap_or_default(),
                 ..Ids::default()
-            });
+            };
+            self.ids.push((self.full.len() + 1, ids));
         }
+        self.before.push(self.names.len());
+        self.full.push((x.clone(), a.clone()));
     }
 }
 
@@ -2282,10 +2359,10 @@ impl Classes<'_> {
             })
             .collect()
         };
-        if let Some(d) = declared(self.structs, &name) {
+        if let Some(d) = declared(self.structs, name) {
             let us = at(&d.type_params, &mut d.fields.iter().map(|f| &f.1));
             Some((us, d.plain, d.copy))
-        } else if let Some(d) = declared(self.enums, &name) {
+        } else if let Some(d) = declared(self.enums, name) {
             let us = at(&d.type_params, &mut d.variants.iter().flat_map(|v| &v.1));
             Some((us, d.plain, d.copy))
         } else {
@@ -4338,6 +4415,56 @@ impl<'p> Admission<'p> {
     pub fn view(&self) -> &Kernel<'p> {
         &self.0
     }
+    /// This admission, for workers to each make their own copy of. What a
+    /// copy admits reaches this one through [`Self::certified`].
+    pub fn shared(&self) -> Shared<'_, 'p> {
+        self.0.shared()
+    }
+
+    /// Run `f`, then take back all it did here. A proof search asks which
+    /// lemmas are known, so what it finds must not depend on the jobs a
+    /// worker had before: a job searches first, and what it then admits to
+    /// have it checked is gone before the next.
+    pub fn trial<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if let Ok(env) = &mut *self.0.env.borrow_mut() {
+            env.start_trial();
+        }
+        let made = f(self);
+        if let Ok(env) = &mut *self.0.env.borrow_mut() {
+            env.end_trial();
+        }
+        *self.0.tele.borrow_mut() = Telescope::default();
+        made
+    }
+
+    /// Evidence, for [`Self::admit_certified`] of another copy, that the
+    /// kernel checked the definition `name` here.
+    pub fn certified(&self, name: &str) -> Option<Certified> {
+        self.0.env.borrow().as_ref().ok()?.certified(name)
+    }
+
+    /// Admit a definition another copy of this admission checked, without
+    /// checking it again. It is refused unless every definition it names
+    /// is the same here.
+    pub fn admit_certified(
+        &mut self,
+        st: &mut Store,
+        definition: &Certified,
+    ) -> Result<(), Unadmitted> {
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| {
+                env.admit_certified(definition)
+                    .map_err(|why| Unadmitted::definition(definition.name(), why, None))?;
+                env.admit_following().map_err(Unadmitted::inductive)
+            }),
+            Err(e) => Err(Unadmitted::definition(
+                definition.name(),
+                e.why.clone(),
+                None,
+            )),
+        }
+    }
+
     /// The logic as admitted so far. Only the kernel can add to it.
     pub fn logic(&self) -> CheckedLogicEnv {
         self.0.fork_logic()
@@ -4451,25 +4578,16 @@ impl<'p> Kernel<'p> {
         env.fork()
     }
 
-    /// Fork only after global checks. Construct the non-Send telescope
-    /// and scoped views on the worker that owns them.
-    pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
-        let program = self.program;
-        let functions = self.functions.clone();
-        let logic = self.fork_logic();
-        move || Kernel {
-            program,
-            functions,
-            env: Rc::new(RefCell::new(Ok(logic))),
-            reads: None,
-            held: Rc::default(),
-            recursive: Rc::default(),
-            own_inside: Rc::default(),
-            head_images: Rc::default(),
-            tele: Rc::default(),
-            constants: Rc::default(),
-            types: Known::default(),
-            scope: vec![],
+    /// This kernel, for the workers of a pass to each make their own copy
+    /// of. Call it only after the global checks. Nothing can be admitted
+    /// while it is held.
+    pub fn shared(&self) -> Shared<'_, 'p> {
+        Shared {
+            program: self.program,
+            functions: self.functions.clone(),
+            logic: Ref::map(self.env.borrow(), |env| {
+                env.as_ref().expect("admission checked before dispatch")
+            }),
         }
     }
 
@@ -4565,6 +4683,7 @@ impl<'p> Kernel<'p> {
             types: self.program.types(),
             l,
             names: &names,
+            vars: None,
         };
         let id = lower_id(st, &scope, &mut Memo::default(), t)?;
         Ok(stored::unfold(st, id).expect("lowering leaves kernel terms only"))
@@ -5513,20 +5632,11 @@ impl<'p> Kernel<'p> {
                 let v = mk::var(st, name);
                 scalar(st, v)
             }
-            // a pointer names its target's model type, its snapshot type
-            // where it has no model: a logic fn's type parameter stands for
-            // the model, so `Ptr<T>` is one type in logic and in a field
-            Ty::Ptr { target } if at.fuel > 0 => {
-                let inner = match self.model_within(st, next, target) {
-                    Some(m) => m,
-                    None => {
-                        let inner = self.shape_within(st, next, target);
-                        Shape::as_type(st, inner)
-                    }
-                };
+            // one type of pointers, whatever the target
+            // (`core.check.snapshot.ptr`)
+            Ty::Ptr { .. } => {
                 let ptr = c(st, "Ptr", &[]);
-                let t = app(st, ptr, inner);
-                scalar(st, t)
+                scalar(st, ptr)
             }
             // the telescope of its elements: element `i`, already under the
             // binders of the elements before it, is not moved; a proof's
@@ -6401,68 +6511,55 @@ impl<'p> Kernel<'p> {
             .take_while(|(a, b)| a == b)
             .count();
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
-        // the tables of the telescopes `wanted` shares
-        tele.ids.truncate(p + 1);
+        tele.cut(p, keep);
         if !proverb_store::terms::grown(&tele.lineage, &lineage) {
             // what the store's new lineage keeps of the old keeps its id
             let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
-            let memo = Memo::default();
-            for ids in &mut tele.ids {
+            for (_, ids) in &mut tele.ids {
                 ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
-                ids.memo = memo.beside();
+                ids.memo = ids.memo.beside();
             }
         }
         tele.lineage = lineage;
-        tele.full.truncate(p);
-        tele.before.truncate(p);
-        tele.names.truncate(keep);
-        let mut more = vec![];
-        for (x, a) in wanted.skip(p) {
-            tele.before.push(tele.names.len());
-            tele.full.push((x.clone(), a.clone()));
-            let before = tele.full.len() - 1;
-            tele.tables(before);
-            // an entry is lowered under those before it, as `telescope`
-            let scope = Scope {
-                types: program.types(),
-                l: &tele.full,
-                names: &tele.names,
-            };
-            let memo = &mut tele.ids[before].memo;
-            if let Ok(t) = lower_ty_id(st, &scope, memo, a) {
-                let value = match a {
-                    LogicalTy::Defined { value, .. } => lower_id(st, &scope, memo, *value).ok(),
-                    _ => None,
-                };
-                tele.names.push(x.clone());
-                more.push((t, value));
-            }
-        }
-        // the entries just lowered are terms of the store as it is now
-        if !more.is_empty() {
-            tele.lineage = st.lineage();
-        }
+        let types = program.types();
         let mut bad = false;
         let result = self.with_env(st, |env| {
-            if let Err(why) = env.set_stored_telescope(keep, &more) {
-                bad = true;
-                return Err(why);
+            env.set_telescope(keep, &[])?;
+            for (x, a) in wanted.skip(p) {
+                // an entry is lowered under those before it, as `telescope`
+                let (scope, ids) = tele.scope(types);
+                let entry = env.in_store(|st| {
+                    let ty = lower_ty_id(st, &scope, &mut ids.memo, a).ok()?;
+                    let value = match a {
+                        LogicalTy::Defined { value, .. } => {
+                            lower_id(st, &scope, &mut ids.memo, *value).ok()
+                        }
+                        _ => None,
+                    };
+                    Some((ty, value))
+                });
+                tele.push(x, a);
+                if let Some((ty, value)) = entry {
+                    match env.bind_stored(ty, value) {
+                        Ok(variable) => {
+                            tele.names.push(x.clone());
+                            tele.vars.push(variable);
+                        }
+                        Err(why) => {
+                            bad = true;
+                            return Err(why);
+                        }
+                    }
+                }
             }
-            let at = tele.full.len();
-            tele.tables(at);
-            let scope = Scope {
-                types: program.types(),
-                l: &tele.full,
-                names: &tele.names,
-            };
-            f(&scope, &mut tele.ids[at], env)
+            // the variables just bound are terms of the store as it is now
+            tele.lineage = env.store().lineage();
+            let (scope, ids) = tele.scope(types);
+            f(&scope, ids, env)
         });
         if bad {
             // forget the context: the kernel kept only part of it
-            tele.full.truncate(p);
-            tele.before.truncate(p);
-            tele.names.truncate(keep);
-            tele.ids.truncate(p + 1);
+            tele.cut(p, keep);
             let _ = self.with_env(st, |env| env.set_telescope(keep, &[]));
         }
         result
@@ -6596,14 +6693,12 @@ impl<'p> Kernel<'p> {
     /// represent it or it is already in that form. A proof-search
     /// convenience: a proof of the result is checked against `t`.
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
-        let (w, names) = self
-            .under(st, l, |scope, ids, env| {
-                let lowered = interned(ids, env, scope, *t)?;
-                let w = env.whnf_opaque_id_here(lowered)?;
-                Ok(((w != lowered).then_some(w), scope.names.to_vec()))
-            })
-            .ok()?;
-        Some(embed_named_id(st, w?.into(), &names))
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, *t)?;
+            let w = env.whnf_opaque_id_here(lowered)?;
+            Ok((w != lowered).then(|| written(env, scope, w)))
+        })
+        .ok()?
     }
 
     /// `t` as the kernel reads it, written back: a tuple's model as the
@@ -6612,13 +6707,11 @@ impl<'p> Kernel<'p> {
     /// not represent it. A proof-search convenience: it states a term the
     /// way the facts in scope state it.
     pub fn as_read(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
-        let (w, names) = self
-            .under(st, l, |scope, ids, env| {
-                let lowered = interned(ids, env, scope, *t)?;
-                Ok((lowered, scope.names.to_vec()))
-            })
-            .ok()?;
-        Some(embed_named_id(st, w.into(), &names))
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, *t)?;
+            Ok(written(env, scope, lowered))
+        })
+        .ok()
     }
 
     /// Search can try a single unfolding at a saturated transparent
@@ -6648,50 +6741,44 @@ impl<'p> Kernel<'p> {
         t: &Tm,
         name: &str,
     ) -> Option<Tm> {
-        let (w, names) = self
-            .under(st, l, |scope, ids, env| {
-                let lowered = interned(ids, env, scope, *t)?;
-                let w = env.whnf_unfolding_id_here(lowered, name)?;
-                Ok((w, scope.names.to_vec()))
-            })
-            .ok()?;
-        Some(embed_named_id(st, w.into(), &names))
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, *t)?;
+            let w = env.whnf_unfolding_id_here(lowered, name)?;
+            Ok(written(env, scope, w))
+        })
+        .ok()
     }
 
     /// `t` as the kernel spells it, snapshot types as their runtime models.
     pub fn lowered(&self, st: &mut Store, l: &[(String, LogicalTy)], t: Tm) -> Option<Tm> {
-        let (a, names) = self
-            .under(st, l, |scope, ids, env| {
-                Ok((interned(ids, env, scope, t)?, scope.names.to_vec()))
-            })
-            .ok()?;
-        Some(embed_named_id(st, a.into(), &names))
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, t)?;
+            Ok(written(env, scope, lowered))
+        })
+        .ok()
     }
 
     /// The type `A` of `t` under `l`, and the universe `A` is in
     /// (`t : A : Sort w`); `None` when the kernel does not type `t`.
     pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
-        let (a, w, names) = self
-            .under(st, l, |scope, ids, env| {
-                let lowered = interned(ids, env, scope, *t)?;
-                let (a, w) = env.infer_sort_id_here(lowered)?;
-                Ok((a, w, scope.names.to_vec()))
-            })
-            .ok()?;
-        Some((embed_named_id(st, a.into(), &names), w))
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, *t)?;
+            let (a, w) = env.infer_sort_id_here(lowered)?;
+            Ok((written(env, scope, a), w))
+        })
+        .ok()
     }
 
     /// The weak head normal form of `t` under `l`, named definitions
     /// unfolded; `None` when the kernel does not type `t`. A proof-building
     /// convenience: what is built from it is checked when admitted.
     pub fn whnf(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
-        let (w, names) = self
-            .under(st, l, |scope, ids, env| {
-                let lowered = interned(ids, env, scope, *t)?;
-                Ok((env.whnf_id_here(lowered)?, scope.names.to_vec()))
-            })
-            .ok()?;
-        Some(embed_named_id(st, w.into(), &names))
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, *t)?;
+            let w = env.whnf_id_here(lowered)?;
+            Ok(written(env, scope, w))
+        })
+        .ok()
     }
 
     /// The universe the type `t` is in, under `l`; `None` when the kernel
@@ -6726,35 +6813,32 @@ impl<'p> Kernel<'p> {
             let e = c(st, "Eq", &[w_univ]);
             apps(st, e, [a_ty, a, zv])
         };
-        // the motive's body, lowered under `l`, then `z`, then `hz`: its
-        // indices are those it has under the two binders it goes under
+        // the motive's body, lowered under `l`, then `z`, then `hz`, and
+        // written under binders for those two
         let mut inner = l.to_vec();
         inner.push((z.to_string(), LogicalTy::Ty { r#type: a_ty }));
         inner.push((hz.to_string(), LogicalTy::Ty { r#type: at_z }));
         let (body, u) = self.under(st, &inner, |scope, ids, env| {
             let body = interned_ty(ids, env, scope, motive)?;
             let u = env.sort_id_here(body)?;
-            Ok((Tm::from(body), u))
+            Ok((Tm::from(env.bind_here(body, 2)?), u))
         })?;
-        let ([a_ty, a, b, h, w], names) = self.under(st, l, |scope, ids, env| {
+        self.under(st, l, |scope, ids, env| {
             let mut low = |t: Tm| interned(ids, env, scope, t).map(Tm::from);
-            let parts = [low(a_ty)?, low(a)?, low(b)?, low(h)?, low(w)?];
-            Ok((parts, scope.names.to_vec()))
-        })?;
-        let eq_z = {
-            let e = c(st, "Eq", &[w_univ]);
-            let (a_ty, a) = (
-                super::terms::shift(st, a_ty, 1),
-                super::terms::shift(st, a, 1),
-            );
-            let z = mk::bound(st, 0);
-            apps(st, e, [a_ty, a, z])
-        };
-        let motive = mk::lam(st, eq_z, body);
-        let motive = mk::lam(st, a_ty, motive);
-        let rec = c(st, "Eq.rec", &[u, w_univ]);
-        let term = apps(st, rec, [a_ty, a, motive, w, b, h]);
-        Ok(embed_named_id(st, term, &names))
+            let [a_ty, a, b, h, w] = [low(a_ty)?, low(a)?, low(b)?, low(h)?, low(w)?];
+            Ok(env.in_store(|st| {
+                let eq_z = {
+                    let e = c(st, "Eq", &[w_univ]);
+                    let z = mk::bound(st, 0);
+                    apps(st, e, [a_ty, a, z])
+                };
+                let motive = mk::lam(st, eq_z, body);
+                let motive = mk::lam(st, a_ty, motive);
+                let rec = c(st, "Eq.rec", &[u, w_univ]);
+                let term = apps(st, rec, [a_ty, a, motive, w, b, h]);
+                embed_named_id(st, term.0, scope.names)
+            }))
+        })
     }
 
     pub fn snap(&self, st: &mut Store, t: &Ty) -> LogicalTy {
@@ -7927,21 +8011,22 @@ impl<'p> Kernel<'p> {
 
 /// A closed term of the logic as a term of the proof kernel: the type or
 /// value of a definition.
-pub fn lower_closed(st: &mut Store, t: Tm) -> Result<Term, String> {
-    lower_tree(st, Program::default().types(), &[], t)
+pub fn lower_closed(st: &mut Store, t: Tm) -> Result<SharedTerm, String> {
+    lower_closed_at(st, Program::default().types(), t)
 }
 
 /// [`lower_closed`] in a program that declares `types`: a runtime model at
 /// one of its model inductives lowers to that inductive's constructors (a
 /// model function passed for a run-time type parameter at a struct or enum).
-pub fn lower_closed_at(st: &mut Store, types: TypeDecls<'_>, t: Tm) -> Result<Term, String> {
-    lower_tree(st, types, &[], t)
+pub fn lower_closed_at(st: &mut Store, types: TypeDecls<'_>, t: Tm) -> Result<SharedTerm, String> {
+    let t = lower_in(st, types, &[], t)?;
+    Ok(SharedTerm::alone(st, t).expect("lowering leaves kernel terms only"))
 }
 
 /// A term under binders named `names`, outermost first: a variable named
 /// by one of them is that binder's index.
 pub fn lower_under(st: &mut Store, names: &[String], t: Tm) -> Result<Term, String> {
-    lower_tree(st, Program::default().types(), names, t)
+    lower_under_at(st, Program::default().types(), names, t)
 }
 
 /// [`lower_under`] in a program that declares `types` ([`lower_closed_at`]).
@@ -7951,39 +8036,62 @@ pub fn lower_under_at(
     names: &[String],
     t: Tm,
 ) -> Result<Term, String> {
-    lower_tree(st, types, names, t)
+    let t = lower_in(st, types, names, t)?;
+    Ok(stored::unfold(st, t).expect("lowering leaves kernel terms only"))
 }
 
-fn lower_tree(
-    st: &mut Store,
-    types: TypeDecls<'_>,
-    names: &[String],
-    t: Tm,
-) -> Result<Term, String> {
+fn lower_in(st: &mut Store, types: TypeDecls<'_>, names: &[String], t: Tm) -> Result<Id, String> {
     let scope = Scope {
         types,
         l: &[],
         names,
+        vars: None,
     };
-    let id = lower_id(st, &scope, &mut Memo::default(), t)?;
-    Ok(stored::unfold(st, id).expect("lowering leaves kernel terms only"))
+    lower_id(st, &scope, &mut Memo::default(), t)
 }
 
-/// The terms lowered under one telescope ([`Telescope::ids`]).
+/// What [`embed_named_id`] writes of `t`, a term of the environment, in
+/// `scope`.
+fn written(env: &mut CheckedLogicEnv, scope: &Scope, t: Id) -> Tm {
+    env.in_store(|st| embed_named_id(st, t, scope.names))
+}
+
+/// The terms lowered in one scope and the longer ones it grew to
+/// ([`Telescope::ids`]).
 #[derive(Default)]
 struct Ids {
     /// By Core id, those the kernel took in.
     taken: std::collections::HashMap<Tm, Id>,
+    /// The length of the scope now, and the terms taken at each length, in
+    /// order.
+    length: usize,
+    order: Vec<(usize, Tm)>,
     memo: Memo,
 }
 
-/// `t` lowered and interned under the kept telescope, once per telescope.
+impl Ids {
+    fn at_length(&mut self, length: usize) {
+        self.length = length;
+        self.memo.at_length(length);
+    }
+
+    /// Forget what was lowered in a scope longer than `length`.
+    fn cut(&mut self, length: usize) {
+        while let Some((_, t)) = self.order.pop_if(|(at, _)| *at > length) {
+            self.taken.remove(&t);
+        }
+        self.memo.cut(length);
+    }
+}
+
+/// `t` lowered and interned under the kept telescope, once.
 fn interned(ids: &mut Ids, env: &mut CheckedLogicEnv, scope: &Scope, t: Tm) -> Result<Id, String> {
     if let Some(&id) = ids.taken.get(&t) {
         return Ok(id);
     }
     let id = env.take_here(|st| lower_id(st, scope, &mut ids.memo, t))?;
     ids.taken.insert(t, id);
+    ids.order.push((ids.length, t));
     Ok(id)
 }
 
@@ -8124,16 +8232,29 @@ mod image_tests {
 mod graph_tests {
     use super::*;
 
+    /// The kernel's variables for `names`, each a number, in a telescope of
+    /// their own.
+    fn numbers(env: &mut CheckedLogicEnv, names: &[String]) -> Vec<Id> {
+        env.set_telescope(0, &[]).unwrap();
+        let nat = env.in_store(|st| mk::c(st, "Nat", &[]).0);
+        let bind = |_| env.bind_stored(nat, None).unwrap();
+        names.iter().map(bind).collect()
+    }
+
+    /// `t` with its variables named directly is what the kernel makes of `t`
+    /// with their indices.
     fn compare(env: &mut CheckedLogicEnv, st: &mut Store, names: &[String], t: Tm) {
         env.with_store(st, |env| {
             let program = Program::default();
-            let scope = Scope {
+            let vars = numbers(env, names);
+            let at = |vars| Scope {
                 types: program.types(),
                 l: &[],
                 names,
+                vars,
             };
-            let got = interned(&mut Ids::default(), env, &scope, t);
-            let expected = env.take_here(|st| lower_id(st, &scope, &mut Memo::default(), t));
+            let got = interned(&mut Ids::default(), env, &at(Some(&vars)), t);
+            let expected = env.take_here(|st| lower_id(st, &at(None), &mut Memo::default(), t));
             assert_eq!(got, expected);
         });
     }
@@ -8156,16 +8277,16 @@ mod graph_tests {
         let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.mk"),
-                r#type: over(field, c(name, &[])),
+                r#type: over(field, c(name, &[])).into(),
             }],
             after: after.map(str::to_string),
         };
         let define = |name: &str, r#type: Term, value: Term| Definition {
             name: name.into(),
-            r#type,
+            r#type: r#type.into(),
             value: value.into(),
             opaque_body: false,
         };
@@ -8399,16 +8520,16 @@ mod graph_tests {
             t = mk::app(st, t, t);
         }
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
-        let mut expected = st.bound(0);
-        for _ in 0..32 {
-            expected = st.app(expected, expected);
-        }
         env.with_store(st, |env| {
             let program = Program::default();
+            let names = ["x".to_string()];
+            let vars = numbers(env, &names);
+            let expected = env.in_store(|st| (0..32).fold(vars[0], |e, _| st.app(e, e)));
             let scope = Scope {
                 types: program.types(),
                 l: &[],
-                names: &["x".into()],
+                names: &names,
+                vars: Some(&vars),
             };
             let out = interned(&mut Ids::default(), env, &scope, t);
             assert_eq!(out, Ok(expected));

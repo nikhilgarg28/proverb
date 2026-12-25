@@ -369,7 +369,7 @@ pub(crate) struct ImportIndex {
 
 /// An import entry that is reported if nothing uses it (U1): the warning,
 /// ready to report.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportNote {
     pub(crate) file: FileId,
     /// the trait it imports, if it imports one: a method call through the

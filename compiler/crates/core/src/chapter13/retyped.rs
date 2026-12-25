@@ -66,7 +66,7 @@ impl<'a> Retyped<'a> {
         let mut edits = Self::default();
         let (types, terms) = (&before.inductives, &old.definitions.0);
         edits.table(Table::Inductive, types, &now.inductives, |d| &d.name)?;
-        edits.table(Table::Definition, terms, &new.definitions.0, |d| d.name())?;
+        edits.table(Table::Definition, terms, &new.definitions.0, |d| &d.name)?;
         edits.declarations(Table::Struct, &before.structs, &now.structs)?;
         edits.declarations(Table::Enum, &before.enums, &now.enums)?;
         edits.declarations(Table::Trait, &before.traits, &now.traits)?;
@@ -187,7 +187,7 @@ impl<'a> Retyped<'a> {
         let reached = naming.reached(from, |(table, i), known| {
             let name: &str = match table {
                 Table::Inductive => &p.inductives[i].name,
-                Table::Definition => old.definitions.0[i].name(),
+                Table::Definition => &old.definitions.0[i].name,
                 Table::Struct => &p.structs[i].name,
                 Table::Enum => &p.enums[i].name,
                 Table::Trait => &p.traits[i].name,

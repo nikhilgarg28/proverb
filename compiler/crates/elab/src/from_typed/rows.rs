@@ -94,7 +94,7 @@ impl Rows {
                 rows.definitions.push(Definition {
                     name: restate::name(path),
                     r#type: lower(&adapter.0)?,
-                    value: lower(&adapter.1)?.into(),
+                    value: lower(&adapter.1)?,
                     opaque_body: true,
                 });
             }
@@ -152,7 +152,7 @@ impl Rows {
                 if d.lang.as_deref() == Some("charter") {
                     rows.candidates
                         .extend(b.iter().filter_map(|(_, bound)| match bound {
-                            c::BoundDecl::Trait { d } => Some(d.clone()),
+                            c::BoundDecl::Trait { d } => Some((**d).clone()),
                             _ => None,
                         }));
                 }

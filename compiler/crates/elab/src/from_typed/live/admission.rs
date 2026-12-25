@@ -2,7 +2,7 @@
 //! types: each after those that it uses. Later stages know a row by its
 //! place, so an edit moves only the rows that must move, and those that
 //! fill the places that others leave.
-use super::super::{constants, inductive_uses, props};
+use super::super::{inductive_uses, props};
 use super::*;
 use proverb_core::proof_kernel::{Definition, Inductive};
 use std::collections::BTreeSet;
@@ -90,8 +90,8 @@ impl Admission {
             rows.1.push(id);
         }
         for (d, &id) in definitions.iter().zip(&rows.0) {
-            let mut used = constants(&d.r#type);
-            used.extend(constants(&d.value));
+            let mut used = d.r#type.constants();
+            used.extend(d.value.constants());
             self.uses(id, used);
         }
         for (i, &id) in inductives.iter().zip(&rows.1) {
@@ -432,13 +432,13 @@ mod tests {
                 true => logic.inductives.push(Inductive {
                     name: name.clone(),
                     params: 0,
-                    r#type: term(uses),
+                    r#type: term(uses).into(),
                     ctors: vec![],
                     after: None,
                 }),
                 false => logic.definitions.push(Definition {
                     name: name.clone(),
-                    r#type: Term::Sort { level: 1 },
+                    r#type: Term::Sort { level: 1 }.into(),
                     value: term(uses).into(),
                     opaque_body: false,
                 }),
@@ -453,7 +453,7 @@ mod tests {
         let mut admitted: HashSet<&str> = HashSet::new();
         let mut types = program.inductives.iter().filter(|i| i.after.is_none());
         let used = |name: &str, uses: &Term| {
-            let mut uses = constants(uses);
+            let mut uses = uses.constants();
             uses.retain(|used| *used != name);
             uses.into_iter().map(str::to_owned).collect::<Vec<_>>()
         };

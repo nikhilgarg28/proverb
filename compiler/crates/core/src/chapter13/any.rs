@@ -48,6 +48,7 @@ pub fn key(st: &Store, t: Tm) -> String {
     match st.tm_view(t) {
         View::Var { x } => format!("(var {})", n(x)),
         View::Bound { i } => format!("(bound {i})"),
+        View::Local { .. } => unreachable!("a program's terms name their variables"),
         View::Sort { u } => format!("(sort {u})"),
         View::Const { name, levels } => {
             let ls: String = st.items(levels).iter().map(|l| format!(" {l}")).collect();
@@ -521,7 +522,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
     }
     Definition {
         name: any_const(skeleton),
-        r#type,
+        r#type: r#type.into(),
         value: value.into(),
         opaque_body: true,
     }
@@ -776,7 +777,7 @@ pub(super) fn prepared(k: &Kernel<'_>, st: &mut Store, nodes: &[&Ty]) -> bool {
             let skeleton = any_skeleton(&k.norm_ty(st, t));
             skeleton.is_none_or(|(skeleton, _)| {
                 let name = any_const(&skeleton);
-                k.program.definitions.0.iter().any(|d| d.name() == name)
+                k.program.definitions.0.iter().any(|d| d.name == name)
             })
         };
         proof_positions_ok(t) && (!matches!(t, Ty::Any { .. }) || known())
@@ -840,7 +841,7 @@ pub(super) fn prepare_types<'p>(
         if let Some((skeleton, holes)) = any_skeleton(&t) {
             let name = any_const(&skeleton);
             if !defs.iter().any(|d| d.name == name)
-                && !p.definitions.0.iter().any(|d| d.name() == name)
+                && !p.definitions.0.iter().any(|d| d.name == name)
             {
                 defs.push(any_definition(&skeleton, holes.len()));
             }

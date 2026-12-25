@@ -937,6 +937,8 @@ impl<'w> R<'w> {
                 let node = self.w.file(item.file).parsed.tree.node(item.node);
                 self.declared_argument_namespaces(item.file, None, node)
             }
+            Def::Builtin(i) if ["Ptr", "Snap"].contains(&BUILTIN[i as usize].0) => vec![true],
+            Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf" => vec![true],
             Def::Planned(i) if ["Ref", "RefMut", "VecIn"].contains(&PLANNED[i as usize].0) => {
                 vec![false, true]
             }

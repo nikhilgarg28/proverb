@@ -1303,8 +1303,7 @@ target, stamp and payload independently. Run them from compiler/ with
 
 #### Mapped library rows
 
-The `library-prelude`, `library-definitions` and `library-elaboration` records
-count indexed rows and distinct rows decoded by the end of a request.
+The `library-elaboration` records count indexed rows and distinct rows decoded by the end of a request.
 Counts accumulate within one process and include the first request.
 The first request also reports `library-uses` for the standard library's
 resolved token references. Each file shares its decoded rows between
@@ -1318,13 +1317,11 @@ retained items on live edits. On the fresh two-module method edit
 the two targets must share the library and may have at most four
 production and seven test items in the local layer.
 
-The prelude counts the compiler’s embedded Lean definitions separately from
-the mapped target library. The two-module fresh method edit must read zero
-embedded definitions. A target library built in this process has no mapped
-rows. The `index-definitions` interval covers verifying and indexing the
-closed definitions. `validate-program` verifies a shared digest and splits
+A target library built in this process has no mapped rows.
+`validate-program` verifies a shared digest and splits
 the declarations and ordinary bodies. `decode-program` now measures only
-declarations (including erased functions). Its input includes a borrowed
+declarations (including erased functions) and definitions, whose terms stay
+in the mapped term store. Its input includes a borrowed
 signature directory. `index-signatures` times reading that directory and
 the signatures required by admission. Count the directory bytes once.
 `decode-bodies` reads the

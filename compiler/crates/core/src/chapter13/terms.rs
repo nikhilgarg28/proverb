@@ -15,7 +15,9 @@
 //! node of its name and its shape.
 
 use super::{ShapeTree as Shape, TmTree as Tm};
+use crate::shared::{Shared, Tree};
 use proverb_store::terms::{Id, List, Node, Store, Sym, numeral, tag};
+use std::sync::Arc;
 
 /// A Core term: the id of its node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -124,6 +126,13 @@ pub enum View {
         id: u32,
         x: Sym,
     },
+    /// A variable in the scope of the proof kernel (`tag::LOCAL`): only in
+    /// what is lowered for it, never in a term of a program.
+    Local {
+        level: u32,
+        ty: TmId,
+        value: Option<TmId>,
+    },
 }
 
 /// A shape's head. The variants and fields are those of [`Shape`].
@@ -197,6 +206,16 @@ impl Terms for Store {
             View::Unrepresented { what } => node(tag::UNREPRESENTED, [what.0, 0, 0]),
             View::Hole { id } => node(tag::HOLE, [id, 0, 0]),
             View::Now { id, x } => node(tag::NOW, [id, x.0, 0]),
+            View::Local {
+                level,
+                ty,
+                value: None,
+            } => node(tag::LOCAL, [level, ty.0.0, 0]),
+            View::Local {
+                level,
+                ty,
+                value: Some(value),
+            } => node(tag::LOCAL_LET, [level, ty.0.0, value.0.0]),
         };
         TmId(self.mk_node(n))
     }
@@ -232,6 +251,11 @@ impl Terms for Store {
                 body: id(c),
             },
             tag::NAT => View::Nat { n: Sym(a) },
+            tag::LOCAL | tag::LOCAL_LET => View::Local {
+                level: a,
+                ty: id(b),
+                value: (n.tag == tag::LOCAL_LET).then(|| id(c)),
+            },
             tag::FIELD => View::Field {
                 t: id(a),
                 f: Sym(b),
@@ -643,6 +667,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
     match s.tm_view(t) {
         View::Var { x } => Tm::Var { x: name(x) },
         View::Bound { i } => Tm::Bound { i },
+        View::Local { .. } => unreachable!("a program's terms name their variables"),
         View::Sort { u } => Tm::Sort { u },
         View::Const { name: n, levels } => Tm::Const {
             name: name(n),
@@ -1190,14 +1215,22 @@ fn bound_below_in(
     found
 }
 
-/// The names of the constants `t` mentions.
-pub fn constants(st: &Store, t: TmId) -> std::collections::BTreeSet<String> {
+/// The names of the constants the term `t` mentions. Each stored node is
+/// read once, however often the term repeats it.
+pub fn constants(st: &Store, t: Id) -> std::collections::BTreeSet<&str> {
     let mut out = std::collections::BTreeSet::new();
-    st.visit(t.0, &|_| false, &mut |_, n| {
-        if n.tag == tag::CONSTANT {
-            out.insert(st.name(Sym(n.ops[0])).to_string());
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![t];
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
         }
-    });
+        let n = st.node(id);
+        if n.tag == tag::CONSTANT {
+            out.insert(st.name(Sym(n.ops[0])));
+        }
+        st.children(id, &mut |c| todo.push(c));
+    }
     out
 }
 
@@ -1232,6 +1265,9 @@ thread_local! {
     static SERDE_STORE: std::cell::RefCell<Option<Store>> = const { std::cell::RefCell::new(None) };
     /// Set inside [`with_ids`].
     static SERDE_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The sealed store being read from, inside [`with_stored`].
+    static SERDE_STORED: std::cell::RefCell<Option<Arc<Store>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Runs `f` with `st` lent as [`with_store`] does, but a term or shape id
@@ -1240,7 +1276,15 @@ thread_local! {
 /// store (a library's file), in a format that is not self-describing. An
 /// id read back must name a node of its sort in `st`.
 pub fn with_ids<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
-    lend(st, true, f)
+    lend(st, true, None, f)
+}
+
+/// Runs `f`, which reads what [`with_ids`] wrote with a store that is now
+/// `st`: a shared term read keeps its place in `st`, and is made a tree
+/// only when one is asked for ([`Shared`]).
+pub fn with_stored<R>(st: &Arc<Store>, f: impl FnOnce() -> R) -> R {
+    let mut over = Store::over_sealed(st.clone());
+    lend(&mut over, true, Some(st.clone()), f)
 }
 
 /// The name an id's number is written under ([`with_ids`]), for a reader of
@@ -1301,27 +1345,35 @@ fn stored_id(n: u32, sort: proverb_store::terms::Sort) -> Result<Id, String> {
 /// deserializes (interned in `st`). The store moves in for the call and
 /// back out after, also when `f` panics.
 pub fn with_store<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
-    lend(st, false, f)
+    lend(st, false, None, f)
 }
 
 // The encoding belongs to the lent store. In particular, a portable tree
 // written while encoding a library must never inherit its numeric ID mode.
-fn lend<R>(st: &mut Store, numeric: bool, f: impl FnOnce() -> R) -> R {
+fn lend<R>(st: &mut Store, numeric: bool, stored: Option<Arc<Store>>, f: impl FnOnce() -> R) -> R {
     struct Restore<'a> {
         st: &'a mut Store,
         outer: Option<Store>,
         numeric: bool,
+        stored: Option<Arc<Store>>,
     }
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
             SERDE_IDS.with(|c| c.set(self.numeric));
+            SERDE_STORED.with(|c| c.replace(self.stored.take()));
             let lent = SERDE_STORE.with(|c| c.replace(self.outer.take()));
             *self.st = lent.expect("the lent store is back");
         }
     }
     let outer = SERDE_STORE.with(|c| c.replace(Some(std::mem::take(st))));
     let numeric = SERDE_IDS.with(|c| c.replace(numeric));
-    let _restore = Restore { st, outer, numeric };
+    let stored = SERDE_STORED.with(|c| c.replace(stored));
+    let _restore = Restore {
+        st,
+        outer,
+        numeric,
+        stored,
+    };
     f()
 }
 
@@ -1352,6 +1404,37 @@ impl<'de> serde::Deserialize<'de> for TmId {
         }
         let t = Tm::deserialize(de)?;
         lent(|st| intern(st, &t)).map_err(serde::de::Error::custom)
+    }
+}
+
+// A shared term is written as a term id is: as its tree, or as its id in
+// the lent store.
+impl<T: Tree + serde::Serialize> serde::Serialize for Shared<T> {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        if as_ids() {
+            let id = lent(|st| self.intern(st));
+            return ser.serialize_u32(id.map_err(serde::ser::Error::custom)?.0);
+        }
+        (**self).serialize(ser)
+    }
+}
+
+impl<'de, T: Tree + serde::Deserialize<'de>> serde::Deserialize<'de> for Shared<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Shared<T>, D::Error> {
+        if !as_ids() {
+            return T::deserialize(de).map(Shared::from);
+        }
+        let n = u32::deserialize(de)?;
+        let id =
+            stored_id(n, proverb_store::terms::Sort::Term).map_err(serde::de::Error::custom)?;
+        let stored = SERDE_STORED.with(|c| c.borrow().clone());
+        let term = match stored {
+            Some(st) => Shared::stored(st, id),
+            None => lent(|st| T::is_in(st, id).then(|| T::unfold(st, id).into())),
+        };
+        term.ok_or_else(|| {
+            serde::de::Error::custom(format!("{n} is the id of a term of another kind"))
+        })
     }
 }
 

@@ -1261,11 +1261,11 @@ impl Fx<'_, '_> {
                 let read = |id| Operand::Read(Place::local(id));
                 self.emit(Stmt::Assign(Place::local(failed), Value::IsNull(read(p))));
                 let rt = self.rty(tuple)?;
-                let data = self.temp(rt.clone());
+                let data = self.temp(rt);
                 let payload = Value::Struct(self.type_id(rt).0, vec![read(p)]);
                 self.emit(Stmt::Assign(Place::local(data), payload));
                 let rt = self.rty(ty)?;
-                let result = self.temp(rt.clone());
+                let result = self.temp(rt);
                 let option = self.type_id(rt).0;
                 let failure = self.emit(Stmt::Assign(
                     Place::local(result),

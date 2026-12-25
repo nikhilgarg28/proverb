@@ -1508,7 +1508,7 @@ fn alias(st: &Store, l: &[(String, c::LogicalTy)], x: Sym) -> Option<Tm> {
 
 /// Whether a field of constructor `j` of `ind` mentions `ind` itself.
 fn recursive(ind: &Inductive, j: usize) -> bool {
-    let mut ty = &ind.ctors[j].r#type;
+    let mut ty: &Term = &ind.ctors[j].r#type;
     while let Term::Pi { domain, body } = ty {
         let mut found = false;
         let _ = binding::visit(&c::tree::embed(domain), 0, &mut |u, _| {

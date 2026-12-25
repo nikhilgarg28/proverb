@@ -3854,6 +3854,9 @@ pub struct Merged {
 }
 
 impl Merged {
+    pub(crate) fn signatures(&self) -> &Sigs {
+        &self.sigs
+    }
     /// `sigs`, of every file of `resolved`, through those passes.
     pub(crate) fn done(mut sigs: Sigs, resolved: &Resolved) -> Merged {
         let files = resolved.world.files.len();
@@ -6322,10 +6325,4 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         _ => return ty,
     };
     store.mk(kind)
-}
-
-impl Merged {
-    pub(crate) fn signatures(&self) -> &Sigs {
-        &self.sigs
-    }
 }

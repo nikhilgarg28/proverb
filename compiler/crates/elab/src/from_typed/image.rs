@@ -1,8 +1,10 @@
 //! A checked toolchain image can leave tree-valued elaboration tables
-//! mapped. Only closed trees go here. Fields containing store-relative
-//! term ids stay in the eagerly validated part of Env.
+//! mapped. Their terms are trees, or shared terms of the library's store
+//! ([`proverb_core::shared`]). Fields with bare term ids stay in the eagerly
+//! validated part of Env.
 use super::{Env, LayeredMap};
-use proverb_store::Bytes;
+use proverb_core::chapter13::terms::with_stored;
+use proverb_store::{Bytes, terms::Store};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -21,6 +23,8 @@ struct Entry<V> {
 
 struct Index<V> {
     bytes: Bytes,
+    /// Where the shared terms of the entries are.
+    terms: Arc<Store>,
     entries: Vec<Entry<V>>,
     reads: AtomicUsize,
 }
@@ -37,7 +41,8 @@ impl<V: DeserializeOwned> Index<V> {
         entry.decoded.get_or_init(|| {
             // Only the matching compiler writes these immutable rows. The
             // loader verified the image digest before exposing any index.
-            let value = postcard::from_bytes(&self.bytes[entry.payload.clone()])
+            let payload = &self.bytes[entry.payload.clone()];
+            let value = with_stored(&self.terms, || postcard::from_bytes(payload))
                 .expect("checked toolchain table round-trips");
             self.reads.fetch_add(1, Ordering::Relaxed);
             Box::new(value)
@@ -124,7 +129,13 @@ impl<V: Clone + DeserializeOwned> Table<V> {
         Ok(())
     }
 
-    fn open(&mut self, bytes: &Bytes, at: &mut usize, end: usize) -> Option<()> {
+    fn open(
+        &mut self,
+        bytes: &Bytes,
+        at: &mut usize,
+        end: usize,
+        terms: &Arc<Store>,
+    ) -> Option<()> {
         if !self.local.is_empty() {
             return None;
         }
@@ -159,6 +170,7 @@ impl<V: Clone + DeserializeOwned> Table<V> {
         self.base = Some(Arc::new(Index {
             entries,
             bytes: bytes.clone(),
+            terms: terms.clone(),
             reads: AtomicUsize::new(0),
         }));
         Some(())
@@ -237,20 +249,22 @@ impl Env {
     }
 
     /// Only called after validating the compiler stamp, target and term store.
-    pub fn read_image(bytes: &Bytes, section: Range<usize>) -> Option<Self> {
+    /// `terms` is that store.
+    pub fn read_image(bytes: &Bytes, section: Range<usize>, terms: &Arc<Store>) -> Option<Self> {
         let (digest, data) = bytes.get(section.clone())?.split_at_checked(32)?;
         if blake3::hash(data).as_bytes() != digest {
             return None;
         }
-        let (mut env, rest) = postcard::take_from_bytes::<Self>(data).ok()?;
+        let (mut env, rest) =
+            with_stored(terms, || postcard::take_from_bytes::<Self>(data)).ok()?;
         let end = section.end;
         let mut at = end - rest.len();
-        env.logic_fns.open(bytes, &mut at, end)?;
-        env.logic_types.open(bytes, &mut at, end)?;
-        env.impl_members.open(bytes, &mut at, end)?;
-        env.witnesses.open(bytes, &mut at, end)?;
-        env.super_witnesses.open(bytes, &mut at, end)?;
-        env.logic_generics.open(bytes, &mut at, end)?;
+        env.logic_fns.open(bytes, &mut at, end, terms)?;
+        env.logic_types.open(bytes, &mut at, end, terms)?;
+        env.impl_members.open(bytes, &mut at, end, terms)?;
+        env.witnesses.open(bytes, &mut at, end, terms)?;
+        env.super_witnesses.open(bytes, &mut at, end, terms)?;
+        env.logic_generics.open(bytes, &mut at, end, terms)?;
         (at == end).then_some(env)
     }
 
@@ -281,9 +295,10 @@ mod tests {
         source.write(&mut data).unwrap();
         let end = data.len();
         let bytes = Bytes::from(data);
+        let terms = Arc::new(Store::new());
         let mut table = Table::<u32>::default();
-        assert!(table.open(&bytes, &mut 0, end - 1).is_none());
-        table.open(&bytes, &mut 0, end).unwrap();
+        assert!(table.open(&bytes, &mut 0, end - 1, &terms).is_none());
+        table.open(&bytes, &mut 0, end, &terms).unwrap();
         let mut other = table.clone();
         assert!(other.contains_key("b"));
         assert_eq!(other.get("absent"), None);

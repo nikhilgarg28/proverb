@@ -615,11 +615,10 @@ can still accumulate in the active layer. The depth limit does not bound
 resident bytes.
 
 On session startup the driver can hash the running executable and
-prepare the embedded frontend prefix and exported Core prelude alongside
-loading the checked library. Bundled source files parse concurrently
+prepare the embedded frontend prefix alongside loading the checked library. Bundled source files parse concurrently
 before ordered module discovery. Core and elaboration decode in separate
-overlays over one validated frozen term store. The exact prelude prefix
-and every decoded term ID are still checked. The first timing report
+overlays over one validated frozen term store. Every decoded
+term ID is still checked. The first timing report
 records the combined wall time as
 `session-startup`, outside the request clock.
 

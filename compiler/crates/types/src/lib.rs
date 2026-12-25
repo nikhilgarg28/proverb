@@ -22,7 +22,6 @@ mod function_table;
 mod growth;
 pub mod identity;
 mod image;
-pub use image::LibrarySignatures;
 pub mod items;
 pub mod keys;
 mod live;
@@ -41,6 +40,7 @@ pub mod ty;
 pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp};
+pub use image::LibrarySignatures;
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };

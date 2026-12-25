@@ -8,6 +8,7 @@ when it is out of date.
 | Decision | Date (UTC) | Rules or area | Aliases |
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
+| [A program may write its own Corp, and the Corp says which claim owns each stored value, so that no program loses a value that may not be lost](a-corp-says-who-owns-each-value.md) | 2026-12-24 05:31Z | `corp.trait`, `corp.owns` | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
@@ -181,6 +182,7 @@ when it is out of date.
 | [Legacy tests that would need a new decision are migrated and logged; cards only for real gaps, one proposal per topic](legacy-tests-migrated-and-logged.md) | 2026-12-16 07:42Z | process | D113 |
 | [PROVISIONAL (agent): the run time of std's trusted `Lend::lend` and `LendMut::lend_mut` is the held place's own address, selected by the declaration (a bodyless function of `std::lifetime` taking `&T` and yielding `&Lending<T>`, or `&mut T` and `&mut LendingMut<T>`), never by the caller's syntax](lend-view-bound-by-declaration.md) | 2026-12-19 | ch10 `life.lend`; erasure's run-time bindings of `std::lifetime` | — |
 | [A let binds only the outermost operation’s outputs, so `let x # known = f()?;` names the continuing proof from `Try::branch` and a separate let can name what `f` gives.](let-binds-outermost-operation-outputs.md) | 2026-12-18 09:08Z | `fn.contract.explicit`, `ops.try.fact`, `elab.table` | D134 |
+| [`let` may take a proof apart in any function, when it names only proofs](let-takes-a-proof-apart-in-running-code.md) | 2026-12-25 05:47Z | `logic.prop.match.let` | — |
 | [Library functions have kernel-checked bodies; no binding std fns to prelude definitions](library-fns-have-kernel-checked-bodies.md) | 2026-12-09 | std | D24 |
 | [`linear` considers at most 64 facts and 64 atoms, twice as many as before](linear-considers-64-facts-and-atoms.md) | 2026-12-24 12:02Z | `logic.hole.linear.facts` | — |
 | [Agent, on Nikhil's deferral: only `enter` of `Lending` and `LendingMut` may return the key that `begin_shared` or `begin_mutable` gives; both stay private to `std::lifetime` and std is reviewed for it](loan-key-returned-only-by-enter.md) | 2026-12-23 | `std::lifetime`, ch10 `life.lend` (no change of text) | — |
@@ -213,6 +215,7 @@ when it is out of date.
 | [The definitions and lemmas a strategy may use are named at the proof, with `names!`, and not inside a strategy](names-are-given-at-the-proof.md) | 2026-12-23 06:43Z | `logic.strategy.names` (RFC 0101, S5) | — |
 | [Built-in Nat `^`; `std::class` → `std::marker` (the Nat `^` part superseded by [D40](no-power-operator-std-pow.md))](nat-caret-and-std-marker-rename.md) | 2026-12-09 20:52Z | std | D37 |
 | [Nat `div`/`mod` have real match-based fuel definitions in both kernels; native numeral fast path is the trusted set; `%` carries `r < m` and `n = q*m + r`](nat-div-mod-fuel-definitions.md) | 2026-12-10 | Core prelude | D39 |
+| [`needs` and `gives` are sugar for a longer parameter and result list; their entries must be `Fungible`, and the language treats them consistently with parameters and results in every other regard](needs-gives-are-sugar.md) | 2026-12-25 07:03Z | `fn.contract.entries`, and every rule about an entry of `needs` or `gives` | — |
 | [No loop `invariant` construct; user proof bindings plus RFC 0040 `gives`](no-loop-invariant-construct.md) | 2026-12-09 18:03Z | ch40 | D28 |
 | [Mutually recursive propositions are rejected for now, as mutually recursive logical types are](no-mutual-propositions-yet.md) | 2026-12-13 04:23Z | logic.prop.decl.mutual | — |
 | [No `#[open]` attribute](no-open-attribute.md) | 2026-12-09 | ch22 | D32 |
@@ -285,6 +288,7 @@ when it is out of date.
 | [RFC 0108 accepted: proofs see inside types that contain themselves, and every struct, enum and union gets a named type in the logic](rfc-0108-accepted.md) | 2026-12-25 02:35Z | `types.snapshot.recursive`, `types.snapshot.recursive.held`, `types.snapshot.recursive.proof`, `types.snapshot.size`, `core.check.snapshot.inductive`, `core.check.snapshot.ptr`, `core.decl.inductive`, `types.logical.model.structural`, `core.syntax.terms` | — |
 | [RFC 0109 (a `using` block may use up its permission, if it holds one again at every exit) accepted](rfc-0109-accepted.md) | 2026-12-23 10:28Z | `ops.using.deed`, `core.check.enter.pinned`, `core.check.enter.tuple`, `perm.tuple`, `core.ctx.content`, `core.check.hold.exit`, `core.check.release`, `core.sound.trusted`, `elab.hold` | — |
 | [RFC 0112 accepted: proofs compute the size and the alignment of every type without type parameters](rfc-0112-accepted.md) | 2026-12-24 00:20Z | `mach.value`, `mach.value.size` | — |
+| [RFC 0118 accepted: a Corp says which claim owns each stored value, and a value that may not be lost is stored only where nobody else owns a part of the place](rfc-0118-accepted.md) | 2026-12-25 06:57Z | `corp.trait`, `corp.owns` | — |
 | [RFC 0120 accepted: the language without `rewrite`; the build that removes it starts once std and the litmus files are converted](rfc-0120-accepted.md) | 2026-12-24 07:38Z | `logic.eq.replace`, `syntax.lex.rewrite`, `logic.eq`, `logic.eq.use`, `logic.transport`, `syntax.lex.names`, `syntax.stmt` | — |
 | [RFC 0121 accepted: asm code names registers as places and instructions as functions with contracts, and is proved like other code](rfc-0121-accepted.md) | 2026-12-25 00:13Z | `asm.code` and the rest of chapter 121; `cfg.helpers`, `cfg.placement` | — |
 | [RFC 0124 accepted: a program is rejected if it needs a generic function at a type nested more than 128 deep, and no package may raise the limit](rfc-0124-accepted.md) | 2026-12-24 20:24Z | `gen.recursion` | — |

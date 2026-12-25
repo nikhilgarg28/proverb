@@ -530,7 +530,7 @@ impl Fx<'_, '_> {
             (Some(_), None) => (zero, one),
             (None, Some(_)) => (one, zero),
             (Some(f), Some(_)) => (
-                self.select(f.clone(), zero.clone(), one.clone(), u32t.clone()),
+                self.select(f.clone(), zero.clone(), one.clone(), u32t),
                 self.select(f.clone(), one, zero, u32t),
             ),
         };
