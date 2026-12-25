@@ -29,6 +29,7 @@ be added on top by an RFC of its own.
 | I11 | How does text that ends in a zero byte cross? | **Decided 2026-12-23:** as `&CStr`, a library type, in both directions ([decision](../design/decisions/c-strings-cross-as-cstr.md)). This replaces `[u8]` with a `c_string` proof, which works for imports only |
 | I12 | How does code say that something has to stay on its thread? | **Decided 2026-12-23:** with a right, `Current<t>`, that the code which runs there borrows, and with no class of types such as `Send` or `Sync`. A foreign object that is declared without `trusted` is tied to its thread ([decision](../design/decisions/thread-bound-code-borrows-current.md)) |
 | I13 | What keeps a loan of a `Current` from reaching another thread through generic code? | **Decided 2026-12-25:** a class `Send` that every type has but `Current` and what holds one, and every type parameter unless it is marked `?Send`; no `Sync` ([decision](../design/decisions/send-is-a-default-that-only-current-lacks.md)) |
+| I14 | May an exported function take a root by value? | **Decided 2026-12-25:** yes, as `main` does, and each call gets a new one. `Current<t>` is still only lent ([decision](../design/decisions/exported-functions-may-take-their-own-roots.md)) |
 
 ## Log
 
@@ -160,3 +161,12 @@ with `&mut Here<t>` on each function that starts threads. The design of threads 
 
 `Here<t>` is renamed `Current<t>` (08:06Z, same thread). The entries above keep the old
 name.
+
+### 2026-12-25, project thread "Design concurrency for Proverb"
+
+I14 asked and decided (22:49Z). An exported function may take its own `Heap`, `Abort`,
+`Spawn` or `Globals`. The reason against it was that foreign code can call twice, and the
+concurrency design (RFC 0134) lets a program duplicate these roots, so two of one are
+normal. With it a foreign caller also promises not to cancel a thread inside a Proverb
+function, not to unload the library while its threads run, and to call no Proverb function
+in a child that `fork` made. `ThreadLocal<T>` works on foreign threads.
