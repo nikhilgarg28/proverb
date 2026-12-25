@@ -214,33 +214,23 @@ pub(super) fn instantiate(
     };
     let layout = tys.accessor_parts(st, f)?;
     let parts = tys.result_part_terms(f, names, &layout, &sig.result);
-    // The implementation's own parameters come first in each of its members:
-    // here a run-time function's, whose types are read as their models.
-    let types: Vec<_> = tys
-        .generic_binders(node, &f.type_params)?
-        .into_iter()
-        .map(|(x, ty)| Term::Var {
-            x: match ty {
-                Term::Sort { .. } => c::kernel::model_name(&x),
-                _ => x,
-            },
-        })
-        .collect();
     for (call, (slot, ty)) in calls.iter().zip(entries) {
         let (Some((pred, args)), c::LogicalTy::Ty { r#type }) = (call, ty) else {
             continue;
         };
+        // The implementation's own parameters come first in each of its
+        // members, a run-time type parameter as the variables that Core's
+        // scope gives it (`Env::runtime_params`).
+        let types: Vec<_> = (tys.own_generic_vars(pred).into_iter())
+            .map(|x| Term::Var { x })
+            .collect();
         let mut actual = types.clone();
-        // then its logical parameters, but those its type already fixes
-        // (`Env::member_indices`)
+        // then its logical parameters
         let arity = tys.definition(pred).map_or(0, |def| def.parameters.len());
-        let fixed = tys.env.member_indices.get(pred.as_str());
         actual.extend(
             f.generic
                 .iter()
-                .enumerate()
-                .filter(|&(i, _)| !super::fixed_index(f, fixed, i))
-                .map(|(_, (x, _))| *x)
+                .map(|(x, _)| *x)
                 .take(arity.saturating_sub(types.len() + args.len()))
                 .map(local),
         );
@@ -352,6 +342,16 @@ pub(super) fn written(
     if call == *prop {
         return Ok(None);
     }
+    // The same predicate at arguments spelled another way (a member of a
+    // `where` bound's trait named through the implementation that meets
+    // it): no opening; the kernel converts the arguments.
+    let mut written_head = prop;
+    while let Term::App { f, .. } = written_head {
+        written_head = f;
+    }
+    if *written_head == head {
+        return Ok(None);
+    }
     let Some(def) = tys.definition(path) else {
         return super::unsupported(node, "a restatement awaiting its predicate");
     };
@@ -369,6 +369,7 @@ pub(super) fn written(
         call,
         body,
         ty: Some(Term::Sort { u: 0 }),
+        level: 1,
         proof,
     }))
 }
@@ -395,6 +396,7 @@ pub(super) fn logical(
                 call: up(&step.call),
                 body: up(&step.body),
                 ty: step.ty.as_ref().map(up),
+                level: step.level,
                 proof: up(&step.proof),
             };
             step.open(&arg)

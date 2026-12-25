@@ -579,11 +579,11 @@ def cases : List (String × Ty × S) := [
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
         (.ret (.copy (loc "r")) [])))))]
 
-/-- `fn relay<; N: Nat>(o: GOpt<[u32; N]>) -> GOpt<[u32; N]> { o }`: the
+/-- `fn relay<const N: usize>(o: GOpt<[u32; N]>) -> GOpt<[u32; N]> { o }`: the
 length is in the layout of a type that only holds the array. -/
 def relaySig : Sg :=
   let t := gopt (.array u32 (.param "N"))
-  { generic := [("N", .ty (c "Nat"))], params := [("o", .val, t)], ret := .owned t }
+  { typeParams := [{ name := "N", const := true }], params := [("o", .val, t)], ret := .owned t }
 
 /-- `last(relay::<2>(Some([5, 6]))) + last(relay::<3>(Some([7, 8, 9])))`,
 `last` the last element of the payload. -/
@@ -597,7 +597,7 @@ def lengthsProgram (base : Program) : Program :=
     .assign (loc (r ++ "o")) (.variant (gopt A) "Some" [.copy (loc (r ++ "a"))] []) <|
     .var (r ++ "p") (gopt A) <|
     .assign (loc (r ++ "p"))
-      (.call { callee := .fn "relay", indices := [.nat n] } [.val (.move (loc (r ++ "o")))] [] [] []) <|
+      (.call { callee := .fn "relay", types := [.const (.lit n)] } [.val (.move (loc (r ++ "o")))] [] [] []) <|
     .var (r ++ "b") A <|
     .assign (loc (r ++ "b")) (call "get_or" [A] [.val (.move (loc (r ++ "p"))), .val (.copy (loc (r ++ "a")))]) <|
     .var r u32 <|
