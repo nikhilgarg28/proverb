@@ -301,7 +301,7 @@ address of a function that has the header's type. Any other argument is an error
 so is such a difference in a result or in the field of a struct.
 
 r[foreign.callback.pointer]
-An `extern fn` pointer type may have a `needs` block. It lists borrowed roots, as
+An `extern fn` pointer type may have a `needs` block. It lists roots, as
 `foreign.roots` allows, and sealed permissions (`perm.struct`) borrowed with `&` or
 `&mut`: `extern fn(&mut C) needs(&Abort, &mut Loop<id>)`. Their indices are written
 with the logical parameters of the declaration around the type. Where such a type is
@@ -313,16 +313,21 @@ pointer type there that has one of its own is in parentheses.
 ## Rights
 
 r[foreign.roots]
-The `needs` block of a defined `extern fn` may borrow roots ([perm.root](18-proposed-fungible-contracts.md))
-with `&`, each at most once. When foreign code calls the
-function, a shared borrow of each listed root exists for the length of the call. A
+The `needs` block of a defined `extern fn` may list roots ([perm.root](18-proposed-fungible-contracts.md)),
+each at most once, borrowed with `&` or by value. When foreign code calls the
+function, a shared borrow of each root listed with `&` exists for the length of the call,
+and each root listed by value is a new one, which belongs to that call. The function may
+keep it after it returns, as for a thread that it starts. A
 call from Proverb code is an ordinary call and discharges the block as any does.
-A root by `&mut` or by value, any other permission, and a proof are errors.
+A root by `&mut`, any other permission, and a proof are errors.
 
 The block may also borrow the `Current` of the thread that runs the call, with `&`
 (`foreign.thread.current`). A function that is exported by name may have logical parameters
 of the type `ThreadId`, in angle brackets, and no others. Each occurs in the type of a
 parameter or in that `Current`, so that a call says which thread it is.
+
+The generated header says of a function that takes a root by value that the program may
+do what the root authorizes also after the call.
 
 A function that is not exported by name may also borrow sealed permissions, and may
 have logical parameters for their indices. Foreign code calls such
@@ -331,11 +336,12 @@ a function only through a pointer whose type lists them (`foreign.callback.point
 r[foreign.roots.import]
 A Proverb function that an imported function calls, through a pointer or by name,
 counts as part of what the imported function does. So a trusted declaration
-borrows every root that such a function needs ([trust.import.roots](18-proposed-fungible-contracts.md)),
+lists every root that such a function needs ([trust.import.roots](18-proposed-fungible-contracts.md)),
+by value if the function takes it by value,
 and the `Current` of its thread if one needs it there.
 It is an error if the type of a parameter lists a root, as
 `f: extern fn(&u32) needs(&Abort)` does, at any depth, that the declaration does not
-borrow. It may list another permission. If the declaration has that in its own `needs`
+list in that mode or by value. It may list another permission. If the declaration has that in its own `needs`
 block, in that mode or a stronger one, the function may call the pointer. If not, it does
 not call it, but may keep it for an imported function that has the permission. (The loop
 is tied to a thread, which only `timer_start` has to name, for its callback,
@@ -558,7 +564,8 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    An object passed as an `Own` has no other owner but those that
    `foreign.frame.shared` allows. A `Box`, and an `Own` with no other owner, overlaps no
    other argument. The caller does not use what it passed as either afterwards.
-4. **Rights.** The program may do what the borrowed roots authorize. A sealed
+4. **Rights.** The program may do what the listed roots authorize, during the call and,
+   for a root by value, at any time after it. A sealed
    permission other than a `Current` is one that the import from which the call comes has in its `needs`
    block, with the same arguments. So a kept callback is not called after an index in
    its permission has changed. While the call has a permission with `&mut`, nothing else
@@ -572,10 +579,15 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    type `ThreadId` is one thread for the whole call. It is the one that runs the call if
    the function borrows `Current<t>`, and each object whose type has `t` was given out for
    it. What interrupts a thread, as a signal handler does, calls no Proverb function.
+   Nothing ends a thread while a Proverb function runs on it, as `pthread_cancel` does.
+6. **The process.** The library stays loaded while a Proverb function runs, while a thread
+   runs that one started, and until each thread that has called one has ended. A child
+   process that `fork` made calls no Proverb function before it runs another program.
 
 The signature says which of these a function asks for, and nothing else in the
 source does. A function whose parameters are integers, floats, `bool` and
-structs of these, and which has no `needs` block, asks only that no signal handler calls it and that the call stays on its thread. No `needs` proof can be asked of a foreign caller: a function
+structs of these, and which has no `needs` block, asks only for
+what promises 5 and 6 say of the thread that runs it and of the process. No `needs` proof can be asked of a foreign caller: a function
 that depends on a condition tests it, or returns an error.
 
 r[foreign.frame]
@@ -828,7 +840,7 @@ boundary" gains ", except as `foreign.callback` says for type parameters".
 
 `fn.pointer.from` and `fn.pointer.extern` gain the `needs` block of
 `foreign.callback.pointer`. `core.check.fn-address`: "`g` has no `needs`" gains ", or is
-an `extern fn` whose `needs` holds borrows of roots and sealed permissions that the
+an `extern fn` whose `needs` holds roots and borrows of roots and sealed permissions that the
 pointer type lists", and "or `extern fn(T, ..) -> T`" becomes "or
 `extern fn(M T, ..) -> T needs(M R, ..)`".
 
@@ -843,8 +855,8 @@ object (`foreign.object`) are abstract types with its logical fields. They have
 further content that no field shows."
 
 `fn.entry.roots`: "A root permission comes to exist in no other way" gains "; a
-defined `extern fn` that foreign code calls has shared borrows of roots that
-foreign code is trusted to lend (`foreign.roots`)". "Its `needs` block may hold root
+defined `extern fn` that foreign code calls has the roots, and the shared borrows of
+roots, that foreign code is trusted to give and to lend (`foreign.roots`)". "Its `needs` block may hold root
 permissions, by value, each at most once, and nothing else" gains ", except that it may
 borrow the `Current` of its thread (`foreign.thread.current`)".
 `test.permissions` gains: "It also lends the `Current` of the thread that runs the test".
@@ -868,9 +880,9 @@ package-formats" becomes "Its encoding is `pkg.native.link`".
 absence of logical parameters and nonempty `needs`" becomes "It checks that each
 parameter and result has a form of `foreign.value` to `foreign.result`, that no
 parameter is `Phantom`, that every logical parameter of an exported function is a
-`ThreadId`, and that `needs` holds shared borrows of distinct roots, at most one of
+`ThreadId`, and that `needs` holds distinct roots, by value or as shared borrows, at most one of
 a `Current`, and, unless the function is exported, borrows of other sealed permissions, and
-nothing else". Core does not know which structs are the roots. It admits as a root the borrow
-of any sealed `Phantom` struct that has no parameters and whose fields are all `()`:
+nothing else". Core does not know which structs are the roots. It admits as a root, and as
+the borrow of one, any sealed `Phantom` struct that has no parameters and whose fields are all `()`:
 holding one says nothing that a proof could use. That the struct is one of the roots is
 checked with the types.
