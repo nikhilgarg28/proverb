@@ -1,5 +1,7 @@
 // A constructor's arguments are read at the type its value has to have, as
 // a logic fn's arguments are read at its parameters.
+use std::logical::{Model, ModelOf, Snap};
+
 #[derive(Logical)]
 enum Shift { By(Int), None }
 
@@ -21,5 +23,21 @@ logic fn is_three(r: Option<Nat>) -> Prop { match r { None => 1 === 2, Some(j) =
 fn given(j: usize) needs(@(is_three(Some(j)))) {
     let _p: @(is_three(Some(j))) = _;
 }
+
+// an argument with run-time values may be given as its model, also inside a
+// tuple or an array
+struct Counter { count: u32, cache: u32 }
+impl Model for Counter {
+    type M = Snap<u32>;
+    logic fn model(s: Snap<Self>) -> Snap<u32> { s.count }
+}
+
+fn counter(o: &Option<Counter>, i: Snap<u32>) needs(@(o === Option::Some(i))) {}
+fn in_a_tuple(o: &Option<(Counter, u32)>, i: Snap<u32>, n: u32)
+    needs(@(o === Option::Some((i, n)))) {}
+fn in_an_array(o: &Option<[Counter; 2]>, i: ModelOf<[Counter; 2]>)
+    needs(@(o === Option::Some(i))) {}
+fn less_one(o: &Option<(u32, u32)>, n: u32)
+    needs(@(o === Option::Some((n - 1, n))), @(n > 0)) {}
 
 fn main() -> i32 { 0i32 }
