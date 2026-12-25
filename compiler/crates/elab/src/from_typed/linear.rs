@@ -954,7 +954,7 @@ struct Own {
 
 /// The scope of one goal as `linear` reads it, and what it has read: each
 /// term's normal reading and its atoms.
-struct Scope<'a, 'k> {
+pub(super) struct Scope<'a, 'k> {
     k: &'a c::kernel::Kernel<'k>,
     l: &'a [(String, c::LogicalTy)],
     normal: FxMap<Tm, Tm>,
@@ -991,7 +991,7 @@ impl Reached {
 }
 
 impl<'a, 'k> Scope<'a, 'k> {
-    fn new(k: &'a c::kernel::Kernel<'k>, l: &'a [(String, c::LogicalTy)]) -> Self {
+    pub(super) fn new(k: &'a c::kernel::Kernel<'k>, l: &'a [(String, c::LogicalTy)]) -> Self {
         Scope {
             k,
             l,
@@ -1216,7 +1216,7 @@ impl<'a, 'k> Scope<'a, 'k> {
     /// value written out as that field, inside out (`projected`). The kernel
     /// computes `t` to it, so a fact or goal read this way has the same proof
     /// (`core.model`), and atoms that differ only so are one atom.
-    fn normal(&mut self, st: &mut Store, t: Tm) -> Tm {
+    pub(super) fn normal(&mut self, st: &mut Store, t: Tm) -> Tm {
         if let Some(&r) = self.normal.get(&t) {
             return r;
         }
@@ -1302,17 +1302,8 @@ impl<'a, 'k> Scope<'a, 'k> {
                 return value;
             }
         }
-        // `r.get()` where `r === Set(e)` is `e` (`asm.reg.facts`). The name
-        // only selects a candidate: the kernel computes the read.
-        if let Some((name, args)) = spine(st, t)
-            && name.starts_with("foundation::arch::")
-            && name.ends_with("::get")
-            && args.last().is_some_and(|r| written_case(st, *r))
-        {
-            let name = name.to_string();
-            if let Some(held) = self.k.unfold_head(st, self.l, &t, &name) {
-                return self.normal(st, held);
-            }
+        if let Some(held) = register_read(self.k, st, self.l, t) {
+            return self.normal(st, held);
         }
         match projected(self.k, st, t).or_else(|| self.model_field(st, t)) {
             Some(u) => self.normal(st, u),
@@ -2044,6 +2035,26 @@ fn powers(st: &mut Store, facts: &[Fact]) -> Vec<Fact> {
         out.extend([Fact::Le(t, v, refl), Fact::Le(v, t, refl)]);
     }
     out
+}
+
+/// What the read `r.get()` of a register or flag gives where `r` is `Set(e)`
+/// written out: `e` (`asm.reg.facts`). The name only selects a candidate: the
+/// kernel computes the read.
+fn register_read(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+) -> Option<Tm> {
+    let (name, args) = spine(st, t)?;
+    if !(name.starts_with("foundation::arch::")
+        && name.ends_with("::get")
+        && args.last().is_some_and(|r| written_case(st, *r)))
+    {
+        return None;
+    }
+    let name = name.to_string();
+    k.unfold_head(st, l, &t, &name)
 }
 
 /// A proof of `goal` by `linear`, or why not. Goals: `a <= b` (so also

@@ -428,26 +428,26 @@ fn jmp(to: Label) -> !;
 pub trusted "Intel SDM, Jcc"
 fn je(to: Label) -> (taken: bool)
     needs(z: Zero, @(matches!(z, Flag::Set(_))))
-    gives(@(taken === z.get()));
+    gives(@(taken ==> z.get()), @(!taken ==> !z.get()));
 
 #[instruction("jne {to}")]
 pub trusted "Intel SDM, Jcc"
 fn jne(to: Label) -> (taken: bool)
     needs(z: Zero, @(matches!(z, Flag::Set(_))))
-    gives(@(taken === !z.get()));
+    gives(@(taken ==> !z.get()), @(!taken ==> z.get()));
 
 // Jumps if the first side was below the second, as numbers without a sign.
 #[instruction("jb {to}")]
 pub trusted "Intel SDM, Jcc"
 fn jb(to: Label) -> (taken: bool)
     needs(c: Carry, @(matches!(c, Flag::Set(_))))
-    gives(@(taken === c.get()));
+    gives(@(taken ==> c.get()), @(!taken ==> !c.get()));
 
 #[instruction("jae {to}")]
 pub trusted "Intel SDM, Jcc"
 fn jae(to: Label) -> (taken: bool)
     needs(c: Carry, @(matches!(c, Flag::Set(_))))
-    gives(@(taken === !c.get()));
+    gives(@(taken ==> !c.get()), @(!taken ==> c.get()));
 
 // Jumps if the first side was above the second.
 #[instruction("ja {to}")]
@@ -467,13 +467,13 @@ fn jbe(to: Label) -> (taken: bool)
 pub trusted "Intel SDM, Jcc"
 fn js(to: Label) -> (taken: bool)
     needs(g: Sign, @(matches!(g, Flag::Set(_))))
-    gives(@(taken === g.get()));
+    gives(@(taken ==> g.get()), @(!taken ==> !g.get()));
 
 #[instruction("jns {to}")]
 pub trusted "Intel SDM, Jcc"
 fn jns(to: Label) -> (taken: bool)
     needs(g: Sign, @(matches!(g, Flag::Set(_))))
-    gives(@(taken === !g.get()));
+    gives(@(taken ==> !g.get()), @(!taken ==> g.get()));
 
 // `rcx = rcx - 1`, and jumps if it is not 0 then. No flag is written or read.
 #[instruction("loop {to}")]
