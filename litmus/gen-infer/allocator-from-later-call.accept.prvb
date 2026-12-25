@@ -1,0 +1,15 @@
+//~ question: Is a later call that takes the whole type enough to say which allocator a new `Vec` uses?
+//~ spec: gen.infer.known
+//~ rfc: 0139
+use std::perm::Heap;
+
+fn is_empty(v: &Vec<u32, Malloc>) -> bool {
+    v.len() == 0
+}
+
+fn main() -> u32 needs(Heap) {
+    let v = Vec::new();
+    let empty = is_empty(&v);
+    v.deinit();
+    if empty { 0 } else { 1 }
+}

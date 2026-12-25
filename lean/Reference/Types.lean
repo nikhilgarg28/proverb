@@ -352,7 +352,8 @@ def visibility (f : SFile) (n : Nat) : Nat :=
   | none => 0
   | some v =>
     let words := (f.children v).map f.text
-    if words.contains "mod" then 1 else if words.contains "pkg" then 2 else 3
+    if words.contains "mod" then 1
+    else if words.contains "pkg" || words.contains "crate" then 2 else 3
 
 structure Field where
   vis : Nat
@@ -1814,6 +1815,15 @@ def boundApplication (w : World) (sc : TyScope) (receiver : Ty) (b : Nat) : Opti
   guard (w.kinds[key]? == some "TraitItem")
   return { key, receiver, arguments := readTraitArguments w sc key (argNodes f args) receiver }
 
+/-- The type parameters a type names. -/
+partial def parameterNames : Ty → List Nat
+  | .param i => [i]
+  | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.flatMap parameterNames
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => parameterNames e
+  | .arrow a b => parameterNames a ++ parameterNames b
+  | .fnPtr ps r _ => ps.flatMap parameterNames ++ parameterNames r
+  | _ => []
+
 /-- The trait bounds of a declaration: its generic parameters' bounds, then
 the predicates of its `where` clause, whatever their receiver
 (`gen.trait.assoc-bound`). -/
@@ -2220,6 +2230,11 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
             else unusedReceiverIndices tf selfNode m gens
           let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementsTrait := iface, implementedTrait, unusedIndices }
+          -- the implementation's `where` clause holds in its members, as
+          -- the bounds on its parameters do
+          let implScope := {sc with selfTy := some selfTy, traitContext}
+          sig := { sig with bounds := sig.bounds ++
+            (declarationBounds w implScope n).extract (boundsOf w implScope).size }
           if iface then
             if let some ip := tys[0]? then
               if let some tok := (segments f ip).1.back? then

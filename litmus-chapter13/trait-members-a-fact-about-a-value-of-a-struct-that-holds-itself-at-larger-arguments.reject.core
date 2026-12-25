@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -17,7 +17,7 @@ struct LinTok { _seal: () }
 
 struct Held<T> { at: Ptr<T>, value: T }
 
-struct Grow<T> { v: u8, left: Held<Grow<(T, T)>>, right: Held<Grow<(T, T)>> }
+struct Grow<T> { v: u8, item: T, left: Held<Grow<(T, T)>>, right: Held<Grow<(T, T)>> }
 
 enum Opt { None, Some(bool) }
 

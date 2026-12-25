@@ -335,7 +335,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         }}
     }))
     .unwrap();
-    let mut p = fixture.program.after(c::prelude());
+    let mut p = fixture.program.complete_after(&mut st, c::prelude());
     let leaf = p
         .bodies
         .iter()
@@ -826,7 +826,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         p.definitions.push(Definition {
             name: name.into(),
             r#type: term("Bool"),
-            value: term("Bool.true").into(),
+            value: term("Bool.true"),
             opaque_body: false,
         });
     }
@@ -842,7 +842,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         ("alias", 1),
         ("Bool.true", 0),
     ] {
-        p.definitions[1].value = term(value).into();
+        p.definitions[1].value = term(value);
         let mut input = p.clone().after(c::prelude());
         let mut clean = input.clone();
         let fresh = Checked13::filling_after(&mut st, &mut clean, &NoFacts, None);

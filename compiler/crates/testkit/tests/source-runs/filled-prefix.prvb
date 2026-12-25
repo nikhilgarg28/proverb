@@ -1,0 +1,45 @@
+//~ exit 42
+// Fills a slice from the front. After each write, `std::logical::modified_at`
+// says what the list has at any index, and the fact about the elements written
+// so far follows by cases.
+use std::logical::{length, modified_at, snapshots};
+use std::proof::Goal;
+
+// Writes `2 * i` at each index `i`.
+fn doubles(out: &mut [usize])
+    needs(@(out.len() < 1000))
+    gives(
+        @(final!(out).len() === out.len()),
+        @(forall |j: Nat| j < final!(out).len() ==> final!(out)[j] === 2 * j),
+    )
+{
+    let n = out.len();
+    let mut i = 0usize;
+    let mut same: @(out.len() === n) = _;
+    let mut done: @(forall |j: Nat| j < out.len() ==> j < i ==> out[j] === 2 * j) =
+        |_j, _b, _h| unreachable(_);
+    while i < n {
+        let k = model!(i);
+        let old = snapshots<usize>(snap!(out));
+        let v = 2 * i;
+        let _size: @(length(old) === out.len()) = _;
+        out[i] = v;
+        same = _;
+        i += 1;
+        done = |j, b, _h| {
+            let _at = modified_at(old, k, snap!(v), j, b, _);
+            prove!(_) by |g: Goal| g.search(names!())
+        };
+    }
+    let _all: @(forall |j: Nat| j < out.len() ==> out[j] === 2 * j) = |j, b| done(j, b, _);
+}
+
+fn main() -> u32 {
+    let mut xs = [0usize; 22];
+    doubles(&mut xs[..]);
+    if xs[21] == 42 && xs[1] == 2 {
+        42
+    } else {
+        1
+    }
+}
