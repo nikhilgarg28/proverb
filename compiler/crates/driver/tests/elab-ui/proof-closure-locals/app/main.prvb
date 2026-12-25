@@ -1,0 +1,19 @@
+// A closure that proves a `forall` is no value at run time, so it uses
+// locals without a capture list, whether a `let` or an assignment takes it.
+fn declared(n: usize) {
+    let i = n;
+    let _split: @(forall |j: Nat| j < i ==> j <= i) = |j, _h| if decide!(j === i) { _ } else { _ };
+}
+
+fn counted(n: usize) {
+    let mut i = 0usize;
+    let mut done: @(forall |j: Nat| j < i ==> j < n) = |_j, _h| unreachable(_);
+    while i < n {
+        let more: @(forall |j: Nat| j < i + 1 ==> j < n) = |_j, _h| _;
+        i += 1;
+        done = more;
+    }
+    let _all: @(forall |j: Nat| j < i ==> j < n) = |j, h| done(j, h);
+}
+
+fn main() -> i32 { 0i32 }
