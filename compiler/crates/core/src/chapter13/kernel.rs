@@ -1958,6 +1958,9 @@ pub struct Kernel<'p> {
     tele: Rc<RefCell<Telescope>>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
+    /// What the proof search found for the hole it is at, `None` between
+    /// holes ([`Kernel::keeping_found`]). No judgement reads it.
+    found: RefCell<Option<Found>>,
     /// The images of types found so far, under this `scope`.
     images: Images,
     pub scope: Vec<TyParam>,
@@ -2058,6 +2061,10 @@ fn image_once<T: Copy>(
     image
 }
 
+/// What a proof search found for each goal it asked for, by the scope it
+/// asked in: a proof, or that it has none.
+type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>;
+
 /// The snapshots of the scalar constants met so far, each built once in the
 /// store numbered `store`. An integer or a `char` carries the proof that it
 /// is in range, which is large next to the constant it is for, and the same
@@ -2104,6 +2111,7 @@ impl<'p> Shared<'_, 'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            found: RefCell::default(),
             images: Images::default(),
             scope: vec![],
         }
@@ -4388,6 +4396,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            found: RefCell::default(),
             images: Images::default(),
             scope: vec![],
         }
@@ -4444,6 +4453,14 @@ impl<'p> Kernel<'p> {
             .fork()
     }
 
+    /// Names what the judgements asked next are for, where they are kept
+    /// ([`CheckedLogicEnv::record`]).
+    pub(super) fn checking(&self, name: &str) {
+        if let Ok(env) = &*self.env.borrow() {
+            env.recording(name);
+        }
+    }
+
     /// This kernel, for the workers of a pass to each make their own copy
     /// of. Call it only after the global checks. Nothing can be admitted
     /// while it is held.
@@ -4471,8 +4488,41 @@ impl<'p> Kernel<'p> {
             head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
+            found: RefCell::default(),
             images: Images::default(),
             scope,
+        }
+    }
+
+    /// `search`, which fills one hole, with a table for what it finds. A
+    /// search reaches the same goal along many ways, and what it finds
+    /// depends on nothing but this kernel, the scope and the goal. Those are
+    /// the same for one hole only: a definition admitted later may prove what
+    /// had no proof before.
+    pub fn keeping_found<T>(&self, search: impl FnOnce() -> T) -> T {
+        let before = self.found.replace(Some(Found::default()));
+        let out = search();
+        self.found.replace(before);
+        out
+    }
+
+    /// What the search of this hole found for `goal` in the scope `l`, if it
+    /// asked before.
+    pub fn found(&self, l: &[(String, LogicalTy)], goal: Tm) -> Option<Option<Tm>> {
+        let found = self.found.borrow();
+        found.as_ref()?.get(l)?.get(&goal).copied()
+    }
+
+    /// Keep what the search of this hole found for `goal` in the scope `l`.
+    pub fn keep_found(&self, l: &[(String, LogicalTy)], goal: Tm, proof: Option<Tm>) {
+        let mut found = self.found.borrow_mut();
+        let Some(found) = found.as_mut() else {
+            return;
+        };
+        if let Some(goals) = found.get_mut(l) {
+            goals.insert(goal, proof);
+        } else {
+            found.insert(l.into(), [(goal, proof)].into_iter().collect());
         }
     }
 
@@ -5460,20 +5510,11 @@ impl<'p> Kernel<'p> {
                 let v = mk::var(st, name);
                 scalar(st, v)
             }
-            // a pointer names its target's model type, its snapshot type
-            // where it has no model: a logic fn's type parameter stands for
-            // the model, so `Ptr<T>` is one type in logic and in a field
-            Ty::Ptr { target } if at.fuel > 0 => {
-                let inner = match self.model_within(st, next, target) {
-                    Some(m) => m,
-                    None => {
-                        let inner = self.shape_within(st, next, target);
-                        Shape::as_type(st, inner)
-                    }
-                };
+            // one type of pointers, whatever the target
+            // (`core.check.snapshot.ptr`)
+            Ty::Ptr { .. } => {
                 let ptr = c(st, "Ptr", &[]);
-                let t = app(st, ptr, inner);
-                scalar(st, t)
+                scalar(st, ptr)
             }
             // the telescope of its elements: element `i`, already under the
             // binders of the elements before it, is not moved; a proof's
@@ -8121,10 +8162,10 @@ mod graph_tests {
         let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.mk"),
-                r#type: over(field, c(name, &[])),
+                r#type: over(field, c(name, &[])).into(),
             }],
             after: after.map(str::to_string),
         };
