@@ -9,3 +9,4 @@ pub mod intern;
 pub use proverb_layered as layered;
 pub mod proof_kernel;
 pub mod runtime_model;
+pub mod shared;
