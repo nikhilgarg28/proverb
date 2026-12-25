@@ -45,7 +45,7 @@ use num_traits::{One, Signed, Zero};
 use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::Store;
+use proverb_store::terms::{Store, Sym};
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
 /// above what ordinary code needs.
@@ -897,11 +897,18 @@ fn search(
 }
 
 /// The comparisons a fact states, over `Nat`: `s <= t` facts (with their
-/// proofs) and `!(s = t)`.
+/// proofs) and `!(s = t)`. A range (`uW.fits s`) states one too.
 fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
     let mut out = vec![];
     let refuted = term::negation(st, prop);
     let no = refuted.is_some();
+    // a range the prelude names: that a const parameter fits `usize`
+    if !no
+        && let View::App { f, a } = st.tm_view(prop)
+        && let Some(bound) = unsigned_range_bound(st, f)
+    {
+        return vec![Fact::Le(a, bound, h)];
+    }
     let Some((head, args)) = spine(st, refuted.unwrap_or(prop)) else {
         return out;
     };
@@ -1253,6 +1260,13 @@ impl<'a, 'k> Scope<'a, 'k> {
             // unfolds the fields under it.
             View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.read(st, t),
             View::Model { r, .. } if is_const(st, r, "Nat") => self.read(st, t),
+            // A variable defined as another one, as a captured local is, is
+            // that one: the kernel reads it so (zeta), and facts about either
+            // name one atom.
+            View::Var { x } => match alias(st, self.l, x) {
+                Some(y) => self.normal(st, y),
+                None => t,
+            },
             _ => t,
         };
         self.normal.insert(t, r);
@@ -1275,7 +1289,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         // wrapper. Its name only selects a candidate. Require conversion in
         // this context, without opening arbitrary client definitions.
         if let View::App { f, a } = st.tm_view(t)
-            && is_const(st, f, "std::logical::pow2")
+            && is_const(st, f, "foundation::logical::pow2")
             && let Some(value) = power_of_two(st, a)
         {
             let value = num(st, value);
@@ -1342,7 +1356,8 @@ impl<'a, 'k> Scope<'a, 'k> {
         Some(self.normal(st, value))
     }
 
-    /// A `Nat` atom's own facts: an integer snapshot's bound, what the
+    /// A `Nat` atom's own facts: an integer snapshot's bound and that of a
+    /// const parameter, what the
     /// natural of an `Int` is ([`to_nat_facts`]), and the model of a defined
     /// variable (`core.ctx`) equal to that of its value, one definition at a
     /// time (`Eq.refl`: the kernel unfolds the definition).
@@ -1353,6 +1368,15 @@ impl<'a, 'k> Scope<'a, 'k> {
         };
         if let Some(value) = self.definition(st, a) {
             same(st, value, taken);
+        }
+        if let View::Var { x } = st.tm_view(a) {
+            let name = st.name(x).to_owned();
+            if let Some((fits, range)) = self.k.const_param_fits(st, &name)
+                && let Some(bound) = unsigned_range_bound(st, range)
+            {
+                taken.push(Fact::Le(a, bound, fits));
+            }
+            return;
         }
         let Some((head, args)) = spine(st, a) else {
             return;
@@ -1473,6 +1497,21 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
         case = c::terms::instantiate(st, body, *field);
     }
     Some(case)
+}
+
+/// What the variable `x` is defined as, where its definition is a path:
+/// a variable or a field of one, as a pattern's binders are.
+fn alias(st: &Store, l: &[(String, c::LogicalTy)], x: Sym) -> Option<Tm> {
+    let x = st.name(x);
+    let (_, a) = l.iter().rev().find(|(y, _)| y == x)?;
+    let c::LogicalTy::Defined { value, .. } = a else {
+        return None;
+    };
+    let mut p = *value;
+    while let View::Field { t, .. } = st.tm_view(p) {
+        p = t;
+    }
+    mk::as_var(st, p).map(|_| *value)
 }
 
 /// Whether a field of constructor `j` of `ind` mentions `ind` itself.
