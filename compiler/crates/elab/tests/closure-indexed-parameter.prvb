@@ -1,0 +1,63 @@
+// A closure whose parameter has a type with a logical argument: the key of a
+// `using` block, a number, or a logical parameter of the enclosing function.
+// The closure may also hold a value of such a type (`fn.capture.call`).
+pub struct Tag<n: Nat> { v: u32 }
+
+fn test<A>(x: A, f: |&A| -> bool) -> bool { f(&x) }
+fn change<A>(x: A, f: |A| -> A) -> A { f(x) }
+fn pair<A, B>(x: A, y: B, f: |&A, &B| -> bool) -> bool { f(&x, &y) }
+
+fn key(n: &u32, limit: u32) -> bool {
+    let mut ok = false;
+    using n.lend() as r { ok = test(r, [limit] |_x| limit == 5); }
+    ok
+}
+
+fn same_key_held(n: &u32) -> u32 {
+    let mut out = 0;
+    using n.lend() as r {
+        let kept = change(r, [r] |_x| r);
+        out = kept.get();
+    }
+    out
+}
+
+fn two_keys(a: &u32, b: &u32) -> bool {
+    let mut ok = false;
+    using a.lend() as r {
+        using b.lend() as s { ok = pair(r, s, |_x, _y| true); }
+    }
+    ok
+}
+
+fn other_key_held(a: &u32, b: &u32) -> u32 {
+    let mut out = 0;
+    using a.lend() as r {
+        using b.lend() as s {
+            let kept = change((r, 1u32), [s] |x| { let _s = s; (x.0, 2u32) });
+            out = kept.0.get().wrapping_add(kept.1);
+        }
+    }
+    out
+}
+
+fn number(t: Tag<3>) -> bool { test(t, |x| x.v == 3) }
+
+fn parameter<k: Nat>(t: Tag<k>) -> bool { test(t, |x| x.v == 7) }
+
+fn parameter_and_type<k: Nat, T: Copy>(t: Tag<k>, u: T) -> bool {
+    pair(t, u, |x, _y| x.v == 7)
+}
+
+fn main() -> u32 {
+    let (one, two) = (1u32, 2u32);
+    if !key(&one, 5) { return 1; }
+    if key(&one, 6) { return 2; }
+    if same_key_held(&two) != 2 { return 3; }
+    if !two_keys(&one, &two) { return 4; }
+    if other_key_held(&one, &two) != 3 { return 5; }
+    if !number(Tag { v: 3 }) { return 6; }
+    if !parameter<8>(Tag { v: 7 }) { return 7; }
+    if !parameter_and_type<8, u32>(Tag { v: 7 }, 1) { return 8; }
+    42
+}

@@ -20,6 +20,13 @@ fn a_known_run_time_number_is_read_into_the_facts() {
 }
 
 #[test]
+fn a_matches_fact_is_read_at_a_value_that_is_known() {
+    assert_source_returns_42(include_str!(
+        "source-runs/opened-facts-at-known-values.prvb"
+    ));
+}
+
+#[test]
 fn an_inherent_implementation_can_ask_more_than_its_type() {
     assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
 }
@@ -32,6 +39,26 @@ fn a_loop_indexes_beside_its_counter() {
 #[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn a_copied_argument_is_read_before_the_call_takes_its_place() {
+    assert_source_returns_42(include_str!("source-runs/argument-read-first.prvb"));
+    // An element that is only borrowed is not copied: `i !== j` needs a proof.
+    let borrowed = |needs: &str| {
+        let source = format!(
+            "fn copy(to: &mut u32, from: &u32) {{ to = from; }}
+fn element(v: &mut [u32], i: usize, j: usize)
+    needs(@(i < v.len()), @(j < v.len()), @({needs}))
+{{
+    copy(&mut v[i], &v[j]);
+}}
+fn main() -> u32 {{ 42 }}"
+        );
+        proverb_testkit::checked::with_program(&source, proverb_target::Target::host(), |_, _| ())
+    };
+    borrowed("i !== j").unwrap();
+    assert!(borrowed("i <= j").is_err());
 }
 
 #[test]
@@ -776,6 +803,11 @@ fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
 #[test]
 fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
     assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
+}
+
+#[test]
+fn a_proof_reads_a_difference_that_a_proof_in_the_goal_names() {
+    assert_source_returns_42(include_str!("source-runs/subtraction-in-a-proof.prvb"));
 }
 
 #[test]
