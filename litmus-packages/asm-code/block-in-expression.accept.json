@@ -1,0 +1,27 @@
+{
+  "question": "On x86-64, is an `asm` block an expression whose value is what its registers hold at its end?",
+  "spec": [
+    "syntax.asm",
+    "syntax.stmt",
+    "syntax.lex.names",
+    "asm.block.facts",
+    "asm.block",
+    "asm.input",
+    "asm.reg",
+    "asm.operand.order",
+    "values.exclusive",
+    "values.exclusive.extent",
+    "ops.union",
+    "values.drop.union"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::add;\nfn double(x: u64) -> (r: u64)\n    gives(@(r === 2 * x % 18446744073709551616))\n{\n    let twice = asm x86_64 [rax = x] {\n        add(&mut rax, rax);\n        rax.get()\n    };\n    twice\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

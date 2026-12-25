@@ -1,0 +1,17 @@
+{
+  "question": "May a `try` block hold a labeled block that a `?` leaves?",
+  "spec": [
+    "ops.block.label",
+    "ops.try.control"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(o: Option<u32>) -> Option<u32> {\n    try {\n        let mut n = 1u32;\n        'a: {\n            let y = o?;\n            if y == 3 { break 'a; }\n            n = 2;\n        }\n        n\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

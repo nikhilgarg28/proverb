@@ -1,0 +1,20 @@
+{
+  "question": "May the type of a result speak of the address of a parameter that is passed by value?",
+  "spec": [
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn at(x: u64) -> (r: usize, h: @(r === x.ptr().addr())) {\n    let r = asm x86_64 [rax = x.ptr()] {\n        rax.usize()\n    };\n    (r, _)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the caller has no place whose address this is: `x` is passed by value"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

@@ -42,7 +42,6 @@ struct Published {
     structs: Vec<c::StructDecl>,
     enums: Vec<c::EnumDecl>,
     entries: FxMap<Key, Arc<Unlinked>>,
-    closed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -51,32 +50,6 @@ struct Extension<'a> {
     program: &'a c::Program,
     cache: &'a LibraryInstances,
     prior: Option<&'a Published>,
-}
-
-impl Published {
-    // A closed library needs no client to lower any of its concrete
-    // roots. Check the complete import graph in the filtered publication,
-    // including exact logical inputs. Decline witness recipes for now.
-    fn covers(base: &c::Program, entries: &FxMap<Key, Arc<Unlinked>>) -> bool {
-        let mut pending: Vec<_> = base
-            .fns
-            .iter()
-            .filter_map(|(name, sig)| Instance::root(name, sig))
-            .collect();
-        let mut seen = HashSet::new();
-        while let Some(input) = pending.pop() {
-            let Some(entry) = entries.get(&input.key) else {
-                return false;
-            };
-            if entry.input != input || !entry.body.slots.tables.is_empty() {
-                return false;
-            }
-            if seen.insert(input.key) {
-                pending.extend(entry.body.slots.callees.iter().cloned());
-            }
-        }
-        true
-    }
 }
 
 impl Extension<'_> {
@@ -101,14 +74,10 @@ impl Extension<'_> {
         })
     }
     fn publish(&self, entries: impl FnOnce() -> FxMap<Key, Arc<Unlinked>>) {
-        self.cache.instances.get_or_init(|| {
-            let entries = entries();
-            Published {
-                structs: self.structs().cloned().collect(),
-                enums: self.enums().cloned().collect(),
-                closed: Published::covers(self.base, &entries),
-                entries,
-            }
+        self.cache.instances.get_or_init(|| Published {
+            structs: self.structs().cloned().collect(),
+            enums: self.enums().cloned().collect(),
+            entries: entries(),
         });
     }
 }
@@ -226,12 +195,14 @@ impl LibraryInstances {
             && input.evidence.iter().all(evidence_independent)
     }
 
-    /// Collect a one-shot target. Share only closed library instances, keeping
+    /// Collect a one-shot target, all of it or only what it reaches of its
+    /// library (`beside`). Share only closed library instances, keeping
     /// client functions and link state out of the cache. Return the number
     /// of local functions reused. All imports are linked in this target.
     pub fn collect(
         &self,
         checked: &Checked13<'_>,
+        beside: bool,
         target: Target,
         policy: impl Into<Policy>,
         threads: usize,
@@ -242,7 +213,8 @@ impl LibraryInstances {
             Candidate(Arc<Unlinked>),
             Hit(&'a LocalSlots),
         }
-        let mut plan = Erasure::new(checked, target, policy)?;
+        let mut plan =
+            Erasure::new(checked, target, policy)?.beside(beside.then_some(&*self.library));
         let Some(extension) = self.lookup(&plan.cx, policy) else {
             return Ok((plan.collect(threads)?, 0));
         };
@@ -772,8 +744,6 @@ pub struct Revision<'p> {
     pub lowered_instances: usize,
     /// Functions relocated on this revision, including full rediscovery.
     pub linked_instances: usize,
-    /// Positive evidence from a complete link, before interface verification.
-    pub closed_library: bool,
 }
 
 impl<'p> Revision<'p> {
@@ -887,6 +857,7 @@ pub struct PendingRevision<'s, 'p> {
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
     projected: bool,
+    prebuilt: usize,
 }
 
 /// Compare parameters separately. Elsewhere only logical term payloads
@@ -952,6 +923,7 @@ impl LinkSession {
             last: self.last.take(),
             publish: &mut self.last,
             projected: false,
+            prebuilt: 0,
         }
     }
 }
@@ -970,9 +942,15 @@ impl<'p> PendingRevision<'_, 'p> {
         self.erase_with_library(target, policy, schedule, None)
     }
 
-    /// Collect every client root and its imports. Only for a body
-    /// projection of a previously verified target with a closed library.
-    /// Never apply or publish a whole-program patch across that boundary.
+    /// Take from a library that was translated when it was made only what
+    /// the program reaches ([`Erasure::beside`]).
+    pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {
+        self.prebuilt = link::prebuilt(self.checked.st, self.checked.program, library);
+        self
+    }
+
+    /// For a body projection of a previously verified target. Never apply or
+    /// publish a whole-program patch across that boundary.
     pub fn project_client(mut self) -> Self {
         self.last = None;
         self.projected = true;
@@ -996,6 +974,7 @@ impl<'p> PendingRevision<'_, 'p> {
             last,
             publish,
             projected,
+            prebuilt,
             ..
         } = self;
         let mut last =
@@ -1030,7 +1009,6 @@ impl<'p> PendingRevision<'_, 'p> {
                 retained_instances: old.slots.iter().flatten().count(),
                 lowered_instances: 0,
                 linked_instances: 0,
-                closed_library: false,
                 patch: Some((base, LinkedPatch::of(&old.ir))),
             };
             *publish = last;
@@ -1043,6 +1021,7 @@ impl<'p> PendingRevision<'_, 'p> {
             .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
         let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
         plan.cx.track_reads = true;
+        plan.cx.prebuilt = prebuilt;
         let cx = &plan.cx;
         if let (Some(old), Some(delta)) = (last.as_mut(), edits) {
             let base = Arc::downgrade(&old.ir);
@@ -1056,7 +1035,6 @@ impl<'p> PendingRevision<'_, 'p> {
                     retained_instances: old.slots.iter().flatten().count() - lowered,
                     lowered_instances: lowered,
                     linked_instances: linked.functions.len(),
-                    closed_library: false,
                     patch: Some((base, linked)),
                 };
                 old.constraints = plan.cx.constraints.into_complete();
@@ -1081,13 +1059,9 @@ impl<'p> PendingRevision<'_, 'p> {
         let mut readers = Readers::default();
         let mut mentions = Mentions::default();
         let mut retained_instances = 0;
-        let roots = match shared {
-            Some(ext) if projected => link::Roots::Client(ext.base.fns.len()),
-            _ => link::Roots::All(None),
-        };
         let (ir, index) = link::link_with(
             cx,
-            (roots, policy.entries),
+            (link::Roots::All(None), policy.entries),
             schedule,
             |input| {
                 let old = instances?.get(&input.key)?;
@@ -1158,8 +1132,6 @@ impl<'p> PendingRevision<'_, 'p> {
             retained_instances,
             lowered_instances,
             linked_instances,
-            closed_library: !projected
-                && shared.is_some_and(|ext| ext.cache.instances.get().is_some_and(|p| p.closed)),
             patch: None,
         })
     }

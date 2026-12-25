@@ -1,0 +1,22 @@
+{
+  "question": "On x86-64, may asm code read an element of stack data that it has not written?",
+  "spec": [
+    "asm.stack",
+    "values.local",
+    "core.check.element"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{add, mov_mem};\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        let mut s: [u64; 2];\n        mov_mem(&mut s[0], rax);\n        add(&mut rax, s[1]);\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`s[1]` has no value here"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

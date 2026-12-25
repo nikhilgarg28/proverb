@@ -873,7 +873,7 @@ the bounds toggle between 10 and 11 at positions 0, 199, 199, 0 in
 each group of four edits. Group rows by `predicate_index` and mode.
 Sum `chapter13-check` and `generic-growth` separately across the two
 targets. Check `admitted-definition` for the length of the retained
-prefix and `finite-instantiation` for reuse of the unchanged graph.
+prefix and `finite-instantiation` for the instances followed again.
 
 To measure reuse of the generic growth check, change a literal passed
 to a generic function while keeping its type and call target fixed.
@@ -882,8 +882,9 @@ to a generic function while keeping its type and call target fixed.
 python3 perf/session.py /path/to/proverb --edit-generic-body --functions 128 --samples 15
 ```
 
-Sum `generic-growth` across both targets. Each warm request should have
-two `finite-instantiation` hits, and the test must return the new literal.
+Sum `generic-growth` across both targets. No warm request should follow
+an instance again (`finite-instantiation`), and the test must return the
+new literal.
 
 To exercise a long session with deferred calls, run beyond the store's
 64-layer fallback threshold.
@@ -1319,9 +1320,7 @@ production and seven test items in the local layer.
 
 The prelude counts the compiler’s embedded Lean definitions separately from
 the mapped target library. The two-module fresh method edit must read zero
-embedded definitions. The `growth-prefix` interval records the dependencies
-of the finite-instantiation check made when shipping the library. Neither
-target may rebuild the generic graph on that edit. A target library built in this process has no mapped
+embedded definitions. A target library built in this process has no mapped
 rows. The `index-definitions` interval covers verifying and indexing the
 closed definitions. `validate-program` verifies a shared digest and splits
 the declarations and ordinary bodies. `decode-program` now measures only

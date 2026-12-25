@@ -1,0 +1,20 @@
+{
+  "question": "May a labeled block inside a loop not take the loop's label?",
+  "spec": [
+    "ops.loop.label.distinct"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) {\n    'a: loop {\n        'a: { if c { break 'a; } }\n        break;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is already a label around this one"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

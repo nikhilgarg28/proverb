@@ -1,0 +1,11 @@
+//~ question: May logical types contain each other with different type parameters?
+//~ spec: types.group.params
+//~ rfc: 0127
+
+#[derive(Logical)]
+enum Expr<A: Logical> { Lit(A), Block(Statement<A, Nat>) } //~ error[P0239]: `Expr` and `Statement` contain each other and have different parameters
+
+#[derive(Logical)]
+enum Statement<A: Logical, L: Logical> { Skip(L), Let(Expr<A>) } //~ error[P0239]: `Statement` and `Expr` contain each other and have different parameters
+
+fn main() {}

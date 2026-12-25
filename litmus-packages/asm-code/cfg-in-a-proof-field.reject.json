@@ -1,0 +1,17 @@
+{
+  "question": "May the type of a field ask for the configuration with `cfg!`?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Row {\n    cells: u32,\n    few: @(cfg!(debug_assertions) ==> cells === 4),\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration cannot change a signature"
+  }
+}

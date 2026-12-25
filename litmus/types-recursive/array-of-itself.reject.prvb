@@ -1,0 +1,14 @@
+//~ question: Is a fact rejected about a struct that holds itself through an array?
+//~ spec: types.snapshot.recursive.held
+//~ rfc: 0108
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Quad { value: u32, parts: [Option<Box<Quad>>; 4] }
+
+fn value(q: &Quad) -> (v: u32) gives(@(v === q.value)) { //~ error[P0291]: `Quad` has no value in proofs, because its field `parts` is an array
+    q.value
+}
+
+fn main() {}

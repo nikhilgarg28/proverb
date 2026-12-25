@@ -28,6 +28,21 @@ impl Uses {
         &rows[..rows.partition_point(|u| u.at < nodes.end)]
     }
 
+    /// What the name at this node means. Of the library's names it decodes
+    /// only those that the search meets, unless all of the file's are.
+    pub fn def(&self, at: u32) -> Option<Def> {
+        if let Storage::Image(table) = &self.0
+            && table.decoded.get().is_none()
+        {
+            let (rows, _) = table.bytes.as_chunks::<WIDTH>();
+            let place = |row: &[u8; WIDTH]| u32::from_le_bytes(row[1..5].try_into().unwrap());
+            let found = rows.binary_search_by_key(&at, place).ok()?;
+            return Some(decode(&rows[found]).expect("validated immutable use").def);
+        }
+        let found = self.binary_search_by_key(&at, |u| u.at).ok()?;
+        Some(self[found].def)
+    }
+
     pub(crate) fn image_work(&self) -> (usize, usize) {
         match &self.0 {
             Storage::Live(_) => (0, 0),

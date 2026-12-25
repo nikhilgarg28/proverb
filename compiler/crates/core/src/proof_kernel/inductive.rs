@@ -864,7 +864,7 @@ impl Kernel {
         if self.inductives[&t].is_prop() {
             return Ok(None);
         }
-        let a = self.inductives[&t].clone();
+        let a = Arc::clone(&self.inductives[&t]);
         let n = a.params as usize;
         let blocks = a.blocks() as usize;
         let m = a.all_ctors() as usize;

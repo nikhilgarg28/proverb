@@ -32,9 +32,41 @@ impl<'a> Declaration<'a> {
         quote!([name][generic_list(&self.params, self.text, None)])
     }
 
+    /// The variants without fields, where the derived `eq` compares their
+    /// numbers ([`Numbers`]).
+    ///
+    /// A `match` in a `match` has an arm for each pair of variants, and
+    /// checking it takes time in proportion to them. To compare numbers
+    /// costs a few functions and lemmas for the enum, and then each variant
+    /// is matched once. That pays from four variants on.
+    pub(super) fn numbered(&self) -> bool {
+        self.units().len() >= 4
+    }
+
+    fn units(&self) -> Vec<Tokens> {
+        let variants = self.decl.child(K::VariantList);
+        variants
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|n| n.kind() == K::Variant && fields_of(*n) == 0)
+            .filter_map(|n| Some(Tokens::capture(n.child(K::Ident)?, self.text)))
+            .collect()
+    }
+
+    /// Whether a law of the language item `relation` compares two different
+    /// variants, and so names [`Laws::refute`].
+    pub(super) fn refutes(&self, relation: &str) -> bool {
+        matches!(relation, "logic.partial_equiv" | "logic.exact_equiv")
+            && self
+                .decl
+                .child(K::VariantList)
+                .is_some_and(|l| l.children().filter(|n| n.kind() == K::Variant).count() > 1)
+    }
+
     /// The implementation of the trait at `path`, the language item
     /// `relation`, for `receiver`. `laws` names how the law proofs read
-    /// the relation and the parts' own laws (`gen.std.logical.laws`).
+    /// the relation and the parts' own laws (`gen.std.logical.laws`), and
+    /// `numbers` what a numbered enum's `eq` compares.
     pub(super) fn expand(
         &self,
         relation: &str,
@@ -42,6 +74,7 @@ impl<'a> Declaration<'a> {
         receiver: &Tokens,
         bound: &Tokens,
         laws: &Laws<'_>,
+        numbers: Option<&Numbers<'_>>,
     ) -> Tokens {
         let Self { decl, text, params } = self;
         let decl = *decl;
@@ -52,11 +85,14 @@ impl<'a> Declaration<'a> {
             .unwrap_or_default();
         let method = match relation {
             "cmp.partial_eq" => {
-                let body = compare(decl, text, Some(path));
+                let body = match numbers {
+                    Some(names) => self.numbered_eq(path, names),
+                    None => compare(decl, text, Some(path), &|_| None),
+                };
                 quote!("fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {" [body] "}")
             }
             "logic.partial_equiv" => {
-                let body = compare(decl, text, None);
+                let body = compare(decl, text, None, &|_| None);
                 let symm = law(decl, text, laws, path, Law::Symm);
                 let trans = law(decl, text, laws, path, Law::Trans);
                 quote!(
@@ -77,13 +113,130 @@ impl<'a> Declaration<'a> {
         };
         quote!("impl" [generics] [path] "for" [receiver] [constraints] "{" [method] "}")
     }
+
+    /// The body of a numbered enum's `eq`. For `enum E { A, B, C(u8) }`, if
+    /// two variants were enough:
+    ///
+    /// ```text
+    /// logic fn number(a: ModelOf<E>) -> Int { match a { E::A => 0, E::B => 1, _ => 2 } }
+    /// fn read(x: &E) -> (r: u32) gives(@(r === unfold!(number(x)))) {
+    ///     match &x { E::A => 0, E::B => 1, _ => 2 }
+    /// }
+    /// logic fn compare(a: ModelOf<E>, b: ModelOf<E>, i: Int, h: @(i < 2), hi: @(i === unfold!(number(a))))
+    ///     -> @(decide!(unfold!(number(a)) === unfold!(number(b))) <==> a == b)
+    /// { .. }
+    /// match &self {
+    ///     E::A => {
+    ///         let j = read(&other);
+    ///         let hi: @(0 === unfold!(number(self))) = _;
+    ///         let _e = renumber(compare(self, other, 0, _, hi), 0, j, hi, _);
+    ///         0 == j
+    ///     }
+    ///     ..
+    ///     E::C(a0) => match &other { E::C(b0) => PartialEq::eq(&a0, &b0), _ => false },
+    /// }
+    /// ```
+    ///
+    /// The variants with fields share the number after the last. Without
+    /// them `compare` needs no `i`, and `self` is read too, not matched.
+    fn numbered_eq(&self, path: &Tokens, names: &Numbers<'_>) -> Tokens {
+        let Self { decl, text, params } = self;
+        let generics = generic_list(params, text, Some(path));
+        let args = generic_list(params, text, None);
+        let constraints = decl
+            .child(K::WhereClause)
+            .map(|n| Tokens::capture(n, text))
+            .unwrap_or_default();
+        let receiver = self.receiver();
+        let name = Tokens::capture(decl.child(K::Ident).unwrap(), text);
+        let units = self.units();
+        let after = Tokens::index(units.len());
+        let mixed = self.mixed();
+        let Numbers {
+            number,
+            read,
+            compare: compare_to,
+            renumber,
+            model_of,
+        } = names;
+        let of = |x: Tokens| quote!("unfold!(" [number] [args] "(" [x] "))");
+
+        let mut arms = Tokens::default();
+        let mut pairs = Tokens::default();
+        for (i, unit) in units.iter().enumerate() {
+            let pattern = quote!([name] "::" [unit]);
+            arms.splice(&quote!([pattern] "=>" [Tokens::index(i)] ","));
+            pairs.splice(&quote!(
+                [pattern] "=> match b {" [pattern] "=> prove!(true <==> true), _ => prove!(false <==> false) },"
+            ));
+        }
+        let mut own = Tokens::default();
+        if mixed {
+            arms.splice(&quote!("_ =>" [after] ","));
+            pairs.splice(&quote!("_ => { let _hi: @(i ===" [after] ") = hi; unreachable(_) }"));
+            own = quote!(", i: Int, h: @(i <" [after] "), hi: @(i ===" [of(quote!("a"))] ")");
+        }
+        let model = quote!([model_of] "<" [receiver] ">");
+        let body = if mixed {
+            compare(*decl, text, Some(path), &|unit| {
+                let own = Tokens::index(unit);
+                Some(quote!(
+                    "let j =" [read] [args] "(&other);"
+                    "let hi: @(" [own] "===" [of(quote!("self"))] ") = _;"
+                    "let _e =" [renumber] "(" [compare_to] [args] "(self, other," [own] ", _, hi)," [own] ", j, hi, _);"
+                    [own] "== j"
+                ))
+            })
+        } else {
+            quote!(
+                "let i =" [read] [args] "(&self);"
+                "let j =" [read] [args] "(&other);"
+                "let _e =" [renumber] "(" [compare_to] [args] "(self, other), i, j, _, _);"
+                "i == j"
+            )
+        };
+        quote!(
+            "logic fn" [number] [generics] "(a:" [model] ") -> Int" [constraints] "{ match a {" [arms] "} }"
+            "fn" [read] [generics] "(x: &" [receiver] ") -> (r: u32) gives(@(r ===" [of(quote!("x"))] "))" [constraints]
+            "{ match &x {" [arms] "} }"
+            "logic fn" [compare_to] [generics] "(a:" [model] ", b:" [model] [own] ") -> @(decide!(" [of(quote!("a"))] "===" [of(quote!("b"))] ") <==> a == b)" [constraints]
+            "{ match a {" [pairs] "} }"
+            [body]
+        )
+    }
+
+    /// Whether some variants have fields.
+    fn mixed(&self) -> bool {
+        let variants = self.decl.child(K::VariantList);
+        variants
+            .into_iter()
+            .flat_map(|l| l.children())
+            .any(|n| n.kind() == K::Variant && fields_of(n) != 0)
+    }
 }
 
-/// How a derived law proof names what it uses: the `PartialEquiv` trait,
-/// whose `equiv` it opens, and for a model's relation the `ModelOf` alias,
-/// at which each part's own law is read.
+/// The names of the functions in a numbered enum's `eq`
+/// ([`Declaration::numbered_eq`]), and of std's `renumber` and `ModelOf`.
+pub(super) struct Numbers<'a> {
+    pub(super) number: &'a Tokens,
+    pub(super) read: &'a Tokens,
+    pub(super) compare: &'a Tokens,
+    pub(super) renumber: &'a Tokens,
+    pub(super) model_of: &'a Tokens,
+}
+
+/// How many fields a variant has.
+fn fields_of(variant: Node<'_>) -> usize {
+    variant
+        .child(K::TupleType)
+        .map_or(0, |t| t.children().filter(|c| !c.is_token()).count())
+}
+
+/// How a derived law proof names what it uses: std's `refute`, and for a
+/// model's relation the `ModelOf` alias, at which each part's own law is
+/// read.
 pub(super) struct Laws<'a> {
-    pub(super) partial_equiv: &'a Tokens,
+    pub(super) refute: &'a Tokens,
     pub(super) model_of: Option<&'a Tokens>,
 }
 
@@ -120,17 +273,6 @@ impl Law {
         }
     }
 
-    /// The proposition the law proves.
-    fn goal(self) -> Tokens {
-        match self.relations().1 {
-            Some((x, y)) => {
-                let (x, y) = (Tokens::ident(x), Tokens::ident(y));
-                quote!([x] "==" [y])
-            }
-            None => quote!("a === b"),
-        }
-    }
-
     /// The part's own law at the parts `xs`, one from each side.
     fn of_part(self, ty: &Tokens, path: &Tokens, xs: &[Tokens]) -> Tokens {
         let mut args = Tokens::default();
@@ -149,18 +291,23 @@ impl Law {
     }
 }
 
-/// What `x == y` says of the parts:
-/// `unfold!(<Self as PartialEquiv>::equiv(x, y))`.
-fn unfolded(laws: &Laws<'_>, x: &str, y: &str) -> Tokens {
-    let (x, y) = (Tokens::ident(x), Tokens::ident(y));
-    let pe = laws.partial_equiv;
-    quote!("unfold!(<Self as" [pe] ">::equiv(" [x] "," [y] "))")
+/// What a relation says of the `n` parts of its sides, as [`compare`] writes
+/// it: `part(x, i)` is part `i` of side `x`.
+fn related(x: &str, y: &str, n: usize, part: &dyn Fn(&str, usize) -> Tokens) -> Tokens {
+    and((0..n).map(|i| quote!([part(x, i)] "==" [part(y, i)])))
 }
 
-/// An assumed relation, opened: `let _h: @(unfold!(..)) = h;`
-fn open(laws: &Laws<'_>, (x, y, h): Assumed) -> Tokens {
-    let (opened, h) = (Tokens::ident(format!("_{h}")), Tokens::ident(h));
-    quote!("let" [opened] ": @(" [unfolded(laws, x, y)] ") =" [h] ";")
+/// The assumed relations, each as what it says of the parts:
+/// `let _h: @(a.x == b.x && ..) = h;`. A derived relation computes
+/// (`gen.derive.model.relations`), so its proof is one of that.
+fn opened(assumed: &[Assumed], n: usize, part: &dyn Fn(&str, usize) -> Tokens) -> Tokens {
+    let mut out = Tokens::default();
+    for (x, y, h) in assumed {
+        let (name, h) = (Tokens::ident(format!("_{h}")), Tokens::ident(*h));
+        out.splice(&quote!("let" [name] ": @(" [related(x, y, n, part)] ") =" [h] ";"));
+    }
+    out.splice(&prefixes(assumed, n, part));
+    out
 }
 
 /// The type at which a part's law is read: the part's own type, or for a
@@ -173,24 +320,17 @@ fn part_type(laws: &Laws<'_>, ty: Tokens) -> Tokens {
 }
 
 /// A law's proof by the parts' own laws (`gen.std.logical.laws`): for a
-/// struct, the relation opened on each side and each field's law; for an
-/// enum, a `match` on each value in turn, the relation opened in each arm
-/// with the same variant on every side and each payload's law there, and
-/// in an arm with another variant, the assumed relation opened to `false`.
+/// struct, what each relation says of the fields and each field's law; for an
+/// enum, a `match` on each value in turn, the same of the payload in each arm
+/// with the same variant on every side, and in an arm with another variant,
+/// the assumed relation, which is `false` there.
 fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law) -> Tokens {
     // `PartialEquiv`'s own laws are read through its path; `Equiv`'s
     // `refl` through `Equiv`'s
     let (assumed, proved) = l.relations();
-    let opened = || {
-        let mut out = Tokens::default();
-        for a in assumed {
-            out.splice(&open(laws, *a));
-        }
-        out
-    };
     // the law from its parts' laws, all in scope
-    let close = match proved {
-        Some((x, y)) => quote!("prove!(" [unfolded(laws, x, y)] ")"),
+    let close = |n: usize, part: &dyn Fn(&str, usize) -> Tokens| match proved {
+        Some((x, y)) => quote!("prove!(" [related(x, y, n, part)] ")"),
         None => quote!("_"),
     };
     if let Some(variants) = decl.child(K::VariantList) {
@@ -225,14 +365,11 @@ fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law)
             pat
         };
         let sides = l.sides();
-        let goal = l.goal();
         let mut body = Tokens::default();
         for (tag, types) in &variants {
             // the same variant on every side: each payload's law
-            let mut same = opened();
-            same.splice(&prefixes(assumed, types.len(), |x, i| {
-                Tokens::ident(format!("{x}{i}"))
-            }));
+            let part = |x: &str, i: usize| Tokens::ident(format!("{x}{i}"));
+            let mut same = opened(assumed, types.len(), &part);
             for (i, ty) in types.iter().enumerate() {
                 let xs: Vec<Tokens> = sides
                     .iter()
@@ -241,17 +378,25 @@ fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law)
                 let e = Tokens::ident(format!("_e{i}"));
                 same.splice(&quote!("let" [e] "=" [l.of_part(ty, path, &xs)] ";"));
             }
-            same.splice(&close);
+            same.splice(&close(types.len(), &part));
             let mut arm = quote!("{" [same] "}");
             // inward from the last side: a `match` on each side after the
             // first, its other variants refuted by the relation before it
             for (k, side) in sides.iter().enumerate().skip(1).rev() {
                 let mut other = Tokens::default();
                 if several {
-                    // the opened relation is a `false` the search refutes
-                    other.splice(&open(laws, assumed[k - 1]));
-                    other.splice(&quote!("let g: @(" [goal] ") = unreachable(_); g"));
-                    other = quote!("_ => {" [other] "},");
+                    let (.., h) = assumed[k - 1];
+                    let h = Tokens::ident(h);
+                    // With all but the last side known to be alike, the
+                    // relation to prove is that same `false`. No arm leaves
+                    // a proof to search for: an enum has one for each pair
+                    // of variants.
+                    let proof = if proved.is_some() && k + 1 == sides.len() {
+                        h
+                    } else {
+                        quote!("unreachable(" [laws.refute] "(" [h] "))")
+                    };
+                    other = quote!("_ =>" [proof] ",");
                 }
                 let side_t = Tokens::ident(*side);
                 arm = quote!("match" [side_t] "{" [pattern(tag, types.len(), side)] "=>" [arm] "," [other] "}");
@@ -294,14 +439,13 @@ fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law)
             quote!([x] "." [key])
         }
     };
-    let mut out = opened();
-    out.splice(&prefixes(assumed, fields.len(), part));
+    let mut out = opened(assumed, fields.len(), &part);
     for (i, (_, ty)) in fields.iter().enumerate() {
         let xs: Vec<Tokens> = l.sides().iter().map(|s| part(s, i)).collect();
         let e = Tokens::ident(format!("_e{i}"));
         out.splice(&quote!("let" [e] "=" [l.of_part(ty, path, &xs)] ";"));
     }
-    out.splice(&close);
+    out.splice(&close(fields.len(), &part));
     if !bound {
         return out;
     }
@@ -362,7 +506,14 @@ fn generic_list(params: &[Node<'_>], text: &Input<'_>, bound: Option<&Tokens>) -
     quote!([out] ">")
 }
 
-fn compare(decl: Node<'_>, text: &Input<'_>, runtime_trait: Option<&Tokens>) -> Tokens {
+/// The parts of two values compared. `unit` gives another comparison for the
+/// arm of a variant without fields, by its place among those.
+fn compare(
+    decl: Node<'_>,
+    text: &Input<'_>,
+    runtime_trait: Option<&Tokens>,
+    unit: &dyn Fn(usize) -> Option<Tokens>,
+) -> Tokens {
     // Use the resolved derive path even if the type has an inherent eq.
     let comparison = |left: Tokens, right: Tokens| match runtime_trait {
         Some(path) => quote!([path] "::eq(&" [left] ", &" [right] ")"),
@@ -380,14 +531,13 @@ fn compare(decl: Node<'_>, text: &Input<'_>, runtime_trait: Option<&Tokens>) -> 
             .filter(|n| n.kind() == K::Variant)
             .collect();
         let mut arms = Tokens::default();
+        let mut units = 0..;
         for v in &variants {
             let Some(tag) = v.child(K::Ident) else {
                 continue;
             };
             let tag = Tokens::capture(tag, text);
-            let count = v
-                .child(K::TupleType)
-                .map_or(0, |t| t.children().filter(|c| !c.is_token()).count());
+            let count = fields_of(*v);
             let pattern = |side: &str| {
                 let mut pat = quote!([name] "::" [tag]);
                 if count != 0 {
@@ -399,6 +549,12 @@ fn compare(decl: Node<'_>, text: &Input<'_>, runtime_trait: Option<&Tokens>) -> 
                 }
                 pat
             };
+            if count == 0
+                && let Some(same) = units.next().and_then(unit)
+            {
+                arms.splice(&quote!([pattern("a")] "=> {" [same] "},"));
+                continue;
+            }
             let same = and((0..count).map(|i| {
                 comparison(
                     Tokens::ident(format!("a{i}")),
@@ -436,16 +592,13 @@ fn compare(decl: Node<'_>, text: &Input<'_>, runtime_trait: Option<&Tokens>) -> 
 fn prefixes(
     assumed: &[(&str, &str, &str)],
     n: usize,
-    part: impl Fn(&str, usize) -> Tokens,
+    part: &dyn Fn(&str, usize) -> Tokens,
 ) -> Tokens {
     let mut out = Tokens::default();
     for (x, y, _) in assumed {
         let mut k = n.saturating_sub(3);
         while k >= 2 {
-            let terms = join(
-                (0..k).map(|i| quote!([part(x, i)] "==" [part(y, i)])),
-                quote!("&&"),
-            );
+            let terms = related(x, y, k, part);
             let name = Tokens::ident(format!("_{x}{y}{k}"));
             out.splice(&quote!("let" [name] ": @(" [terms] ") = _;"));
             k = k.saturating_sub(3);

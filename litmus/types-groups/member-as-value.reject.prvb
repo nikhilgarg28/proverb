@@ -1,0 +1,17 @@
+//~ question: May a logic fn in a cycle pass another one of the cycle as a value?
+//~ spec: logic.fn.total.group
+//~ rfc: 0127
+
+logic fn apply(f: Nat -> Nat, n: Nat) -> Nat { f(n) }
+
+#[decreases(n)]
+logic fn first(n: Nat) -> Nat {
+    if decide!(n === 0) { 0 } else { apply(second, n - 1) } //~ error[P0326]: `first` and `second` call each other, so `second` must be called here with its argument
+}
+
+#[decreases(n)]
+logic fn second(n: Nat) -> Nat {
+    if decide!(n === 0) { 0 } else { first(n - 1) }
+}
+
+fn main() {}

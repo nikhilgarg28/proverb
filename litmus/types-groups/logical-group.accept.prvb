@@ -1,0 +1,67 @@
+//~ question: May two logical enums contain each other, with a lemma about both by induction?
+//~ spec: types.group, types.group.logical, types.group.size, logic.fn.total.group
+//~ rfc: 0127
+
+use std::proof::Goal;
+
+#[derive(Logical)]
+enum Expr { Lit(Nat), Block(Statements) }
+
+#[derive(Logical)]
+enum Statements { Nil, Cons(Expr, Statements) }
+
+#[decreases(Expr::size(e))]
+logic fn count(e: Expr) -> Nat {
+    match e {
+        Expr::Lit(_x) => 1,
+        Expr::Block(s) => {
+            let whole = Expr::size_eq_Block(s);
+            1 + count_all(s)
+        },
+    }
+}
+
+#[decreases(Statements::size(s))]
+logic fn count_all(s: Statements) -> Nat {
+    match s {
+        Statements::Nil => 0,
+        Statements::Cons(e, rest) => {
+            let whole = Statements::size_eq_Cons(e, rest);
+            count(e) + count_all(rest)
+        },
+    }
+}
+
+// a lemma for each type, each using the other
+#[decreases(Expr::size(e))]
+logic fn count_le(e: Expr) -> @(count(e) <= Expr::size(e)) {
+    match e {
+        Expr::Lit(x) => {
+            let whole = Expr::size_eq_Lit(x);
+            prove!(_) by |g: Goal| g.open(names!(count)).check()
+        },
+        Expr::Block(s) => {
+            let whole = Expr::size_eq_Block(s);
+            let inside = count_all_le(s);
+            prove!(_) by |g: Goal| g.open(names!(count)).check()
+        },
+    }
+}
+
+#[decreases(Statements::size(s))]
+logic fn count_all_le(s: Statements) -> @(count_all(s) <= Statements::size(s)) {
+    match s {
+        Statements::Nil => {
+            let whole = Statements::size_eq_Nil();
+            prove!(_) by |g: Goal| g.open(names!(count_all)).check()
+        },
+        Statements::Cons(e, rest) => {
+            let whole = Statements::size_eq_Cons(e, rest);
+            let first = count_le(e);
+            let others = count_all_le(rest);
+            prove!(_) by |g: Goal| g.open(names!(count_all)).check()
+        },
+    }
+}
+
+fn main() {}

@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may the alignment of a label be a number that is no power of two?",
+  "spec": [
+    "asm.label.align",
+    "syntax.attr"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{jmp};\nfn f() {\n    asm x86_64 {\n    #[align(3)]\n    'top:\n        jmp('top);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a label is aligned to a power of two from 2 to 128"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

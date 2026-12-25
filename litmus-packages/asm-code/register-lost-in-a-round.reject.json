@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a loop read, at its top, a register that a round writes, where the label does not ask for it?",
+  "spec": [
+    "asm.label.facts"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{add, jne, mul, sub};\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x, rdx = x, rcx = x] {\n    'next: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))))\n        add(&mut rax, rdx);\n        mul(rcx);\n        sub(&mut rcx, 1);\n        jne('next);\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves that `rdx` is `Set`: the way back from `jne('next)` changes it, and `'next` does not ask for it"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

@@ -2,8 +2,10 @@ import Proverb.GenericDeclarations
 
 namespace Proverb.Generics.Instantiation
 
-/- G4 is a conservative parameter-flow analysis, separate from G8. Extraction
-is weak: wrapping followed by extraction may be finite yet rejected. -/
+/- The check of the core before chapter 13 (`Check`), a conservative
+parameter-flow analysis, separate from G8. Extraction is weak: wrapping
+followed by extraction may be finite yet rejected. The model of
+`gen.recursion` as RFC 0124 has it is `CoreSpec.Instances`. -/
 private inductive Operation where
   | function (name : String)
   | member (traitName member : String)

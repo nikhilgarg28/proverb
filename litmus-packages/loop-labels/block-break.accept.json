@@ -1,0 +1,17 @@
+{
+  "question": "Does `break 'done` in an inner loop leave the block labeled `'done`, past the code after the loops?",
+  "spec": [
+    "syntax.loop.label",
+    "ops.block.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn missing(g: &[[u32; 4]; 3], k: u32) -> bool {\n    let mut miss = false;\n    'done: {\n        let mut i = 0usize;\n        while i < 3 {\n            let mut j = 0usize;\n            while j < 4 {\n                if g[i][j] == k { break 'done; }\n                j = j + 1;\n            }\n            i = i + 1;\n        }\n        miss = true;\n    }\n    miss\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

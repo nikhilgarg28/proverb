@@ -477,35 +477,80 @@ fn compiler_bug(e: &CoreError) -> Failure {
     )
 }
 
-pub fn growth(
-    growth: proverb_core::generics::chapter13::Growth<'_>,
+/// A program that needs a function at a type that nests too deep
+/// (`gen.recursion`), at the call that asks for it, or at the nearest one
+/// before it that the program wrote.
+pub fn too_deep(
+    found: &proverb_core::generics::instances::TooDeep,
     origins: &[FnOrigins],
     resolved: &proverb_resolve::Resolved,
 ) -> Result<(u32, Diagnostic), Failure> {
-    let message = format!(
-        "recursive calls can grow the type argument for `{}` without bound",
-        growth.parameter
-    );
+    use proverb_core::generics::instances::{Limit, NESTING, Needs, Step};
+    let last = |name: &str| name.rsplit("::").next().unwrap_or(name).to_string();
+    let at = |name: &str, types: &[String]| match types {
+        [] => format!("`{}`", last(name)),
+        types => format!("`{}<{}>`", last(name), types.join(", ")),
+    };
+    let nests = format!("nests more than {NESTING} deep");
+    let message = match (found.limit, found.steps.first().map(|s| &s.needs)) {
+        (Limit::Nesting, Some(Needs::Function { name, .. })) => {
+            format!("this needs `{}` at a type that {nests}", last(name))
+        }
+        (Limit::Nesting, Some(Needs::Drop { name, .. })) => {
+            format!("this ends a `{}` whose type {nests}", last(name))
+        }
+        (Limit::Nesting, Some(Needs::Members)) => {
+            format!("this needs the members of a type that {nests}")
+        }
+        (Limit::Nesting, None) => {
+            format!(
+                "`{}` is needed at a type that {nests}",
+                last(&found.function)
+            )
+        }
+        (Limit::Instances, _) => {
+            format!("`{}` is needed at a million types", last(&found.function))
+        }
+    };
     let help = "Keep the type argument unchanged on the recursive path, or move the changing part into a value.";
-    if let Some(origin) = origins.iter().find(|o| o.name == growth.function) {
-        let node = origin.origins.value_at(&growth.path).unwrap_or(origin.decl);
-        let span = resolved.world.files[origin.file as usize]
-            .parsed
-            .tree
-            .node(node.0)
-            .span();
-        let d = Diagnostic::new(
-            crate::codes::GROWING_RECURSION,
+    let place = found.steps.iter().enumerate().find_map(|(i, step)| {
+        let origin = origins.iter().find(|o| o.name == step.function)?;
+        Some((i, step, origin))
+    });
+    let Some((i, step, origin)) = place else {
+        return Err(Failure::new(
+            crate::codes::GROWING_RECURSION.0,
             message,
-            span,
-            "this call grows the type on a recursive path",
-        )
-        .help(help);
-        return Ok((origin.file, d));
-    }
-    Err(Failure::new(
-        crate::codes::GROWING_RECURSION.0,
-        message,
-        help,
-    ))
+            help,
+        ));
+    };
+    // The same need in the steps before this one shows how the type grows.
+    let named = |s: &Step| match &s.needs {
+        Needs::Function { name, types } => Some(("needs", name.clone(), at(name, types))),
+        Needs::Drop { name, types } => {
+            Some(("ends", name.clone(), format!("a {}", at(name, types))))
+        }
+        Needs::Members => None,
+    };
+    let (does, name) = named(step).map_or(("", None), |(does, name, _)| (does, Some(name)));
+    let before = found.steps[i..].iter();
+    let before = before.filter(|s| s.function == step.function && s.path == step.path);
+    let before = before.filter_map(named);
+    let before = before.filter(|(_, n, _)| Some(n) == name.as_ref());
+    let mut before: Vec<String> = before.map(|(_, _, at)| at).collect();
+    before.reverse();
+    before.dedup();
+    let label = match before.as_slice() {
+        [first, second, _, ..] => format!("this {does} {first}, then {second}, and so on"),
+        [.., one] => format!("this {does} {one}"),
+        [] => "the type's members are passed along here".to_string(),
+    };
+    let node = origin.origins.value_at(&step.path).unwrap_or(origin.decl);
+    let span = resolved.world.files[origin.file as usize]
+        .parsed
+        .tree
+        .node(node.0)
+        .span();
+    let d = Diagnostic::new(crate::codes::GROWING_RECURSION, message, span, label).help(help);
+    Ok((origin.file, d))
 }

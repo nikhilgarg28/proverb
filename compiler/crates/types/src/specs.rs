@@ -332,7 +332,8 @@ fn private_impls(reader: &Reader<'_>, sigs: &Sigs, diags: &mut Vec<(FileId, Diag
     let world = &resolved.world;
     let mut blocks = Vec::new();
     for imp in sigs.impls.iter() {
-        if !resolved.inside_implementation(imp.file) {
+        // a done file's errors are there already
+        if sigs.done(imp.file) || !resolved.inside_implementation(imp.file) {
             continue;
         }
         let head_inside = match sigs.interner.global_kind(imp.self_ty) {

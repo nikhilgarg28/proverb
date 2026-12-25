@@ -1153,10 +1153,7 @@ impl<'r> Reader<'r> {
     /// What the name at a token refers to.
     pub fn def(&self, file: FileId, tok: u32) -> Option<Def> {
         crate::record::record(crate::record::Dep::At(file, tok));
-        let uses = &self.resolved.files[file.0 as usize].uses;
-        uses.binary_search_by_key(&tok, |u| u.at)
-            .ok()
-            .map(|i| uses[i].def)
+        self.resolved.files[file.0 as usize].uses.def(tok)
     }
 }
 

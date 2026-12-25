@@ -5,7 +5,7 @@ use crate::pipeline::{self, Chapter13, Metadata, Result};
 use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
 use proverb_elab::from_typed::{FnOrigins, ProofSearch};
-use proverb_erase::chapter13::{LibraryInstances, LiveSession, Revision};
+use proverb_erase::chapter13::{Erasure, LibraryInstances, LiveSession, Revision};
 use proverb_sysroot::Library;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -329,7 +329,7 @@ impl Target<'_> {
         options: &Options,
         timings: &mut Timings,
         flags: &HarnessOptions,
-    ) -> Result<(VerifiedProgram, bool)> {
+    ) -> Result<VerifiedProgram> {
         let (tests, fns) = (&loaded.tests, &input.program.fns);
         let mut bridges = self.bridges.take();
         let bridges = match bridges.take_if(|known| known.follow(tests, fns)) {
@@ -408,17 +408,16 @@ impl Target<'_> {
         // reference independently discovers, lowers and links every instance.
         let reference = options.verify_incremental.then(|| {
             timings.measure("verify-erasure", || {
-                proverb_erase::chapter13::erase_with(
-                    admitted.checked(),
-                    options.target,
-                    options.erasure(),
-                    1,
-                )
+                Erasure::new(admitted.checked(), options.target, options.erasure())?
+                    .beside(self.library.kernel.as_deref())
+                    .collect(1)
             })
         });
         let before = source.requests.as_ref().map(|r| r.dispatched());
         let result = timings.measure("test-erase", || {
-            let admitted = if loaded.cache.as_ref().is_some_and(|c| c.project_library) {
+            let admitted = admitted.beside(self.library.kernel.as_deref());
+            // A program that is restored in part is no base for an edit.
+            let admitted = if loaded.restored_declarations.is_some() {
                 admitted.project_client()
             } else {
                 admitted
@@ -516,7 +515,7 @@ impl Target<'_> {
                 timings,
             )?;
         }
-        Ok((verified, revision.closed_library))
+        Ok(verified)
     }
 }
 

@@ -1,0 +1,29 @@
+//~ question: May a lemma's statement reach a logic fn that calls the lemma, through a third logic fn?
+//~ spec: logic.fn.total.group
+//~ rfc: 0127
+
+use std::proof::Goal;
+
+#[decreases(n)]
+logic fn half(n: Nat) -> Nat {
+    if decide!(n <= 1) {
+        0
+    } else {
+        let smaller = half_ok(n - 2);
+        1 + half(n - 2)
+    }
+}
+
+logic fn small(n: Nat) -> Prop { half(n) <= n }
+
+#[decreases(n)]
+logic fn half_ok(n: Nat) -> @(small(n)) { //~ error[P0326]: `half` calls `half_ok`, so the statement of `half_ok` cannot depend on `half`
+    if decide!(n <= 1) {
+        prove!(_) by |g: Goal| g.learn(names!(small)).open(names!(small, half)).simplify(names!()).check()
+    } else {
+        let before = half_ok(n - 2);
+        prove!(_) by |g: Goal| g.learn(names!(small)).open(names!(small, half)).simplify(names!()).check()
+    }
+}
+
+fn main() {}

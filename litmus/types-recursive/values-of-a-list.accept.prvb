@@ -1,0 +1,57 @@
+//~ question: Can a logic fn list the values of a linked list, and a function promise what they are?
+//~ spec: types.snapshot.size, types.snapshot.recursive
+//~ rfc: 0108
+
+use std::alloc::Global;
+use std::boxed::Box;
+use std::logical::{List, Snap};
+use std::perm::{Abort, Heap};
+use std::proof::Goal;
+
+#[derive(!Discard)]
+struct Node {
+    value: u32,
+    next: Option<Box<Node>>,
+}
+
+#[decreases(Node::size(n))]
+logic fn values(n: Snap<Node>) -> List<Snap<u32>> {
+    match n.next {
+        None => List::Cons(n.value, List::Nil),
+        Some(b) => {
+            // Node::size(n) is more than the size of its box ..
+            let node = Node::size_eq(n);
+            let some = Option::size_eq_Some(b, |b| Box::size_by(b, Node::size));
+            // .. which is more than the size of the node in it
+            let less = Box::smaller(b, Node::size);
+            List::Cons(n.value, values(Box::value(b)))
+        },
+    }
+}
+
+// what `values` says of a node with another behind it
+logic fn values_of(
+    v: Snap<u32>,
+    b: Snap<Box<Node>>,
+    n: Snap<Node>,
+    e: @(n.value === v),
+    next: @(n.next === Some(b)),
+) -> @(values(n) === List::Cons(v, values(Box::value(b)))) {
+    prove!(_) by |g: Goal| g.open(names!(values)).substitute().check()
+}
+
+fn push_front(list: Box<Node>, value: u32) -> (r: Box<Node>)
+    needs(&Heap, &Abort, &mut Global)
+    gives(
+        @(
+            values(Box::value(snap!(r)))
+                === List::Cons(snap!(value), values(Box::value(snap!(list))))
+        ),
+    )
+{
+    let r = Box::new(Node { value, next: Some(list) });
+    let p = values_of(snap!(value), snap!(list), Box::value(snap!(r)), _, _);
+    r
+}
+
+fn main() {}

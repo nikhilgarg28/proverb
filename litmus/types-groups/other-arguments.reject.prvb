@@ -1,0 +1,17 @@
+//~ question: Is a fact rejected about runtime types that contain each other at changed arguments?
+//~ spec: types.group.params, types.group.snapshot
+//~ rfc: 0127
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Dir<T> { tag: T, first: Option<Box<Entry<(T, T)>>> }
+
+#[derive(!Discard)]
+struct Entry<T> { tag: T, dir: Option<Box<Dir<T>>> }
+
+fn count(d: &Dir<u32>) -> (n: u32) gives(@(n === d.tag)) { //~ error[P0291]: `Dir` has no value in proofs, because its field `first` names `Entry` at other arguments
+    d.tag
+}
+
+fn main() {}

@@ -78,12 +78,6 @@ impl Query {
     }
 }
 
-/// Return the first growing edge on a cycle, retaining its source location
-/// through the caller's parallel list of origins.
-pub fn growing_edge(count: usize, flows: &[(usize, usize, bool)]) -> Option<usize> {
-    growing_edges(count, flows).1.first().copied()
-}
-
 /// Every growing edge on a cycle, in the order of `flows`, after the
 /// component of each parameter, which is empty when no edge grows.
 pub fn growing_edges(count: usize, flows: &[(usize, usize, bool)]) -> (Vec<usize>, Vec<usize>) {
@@ -114,6 +108,10 @@ pub fn growing_edges(count: usize, flows: &[(usize, usize, bool)]) -> (Vec<usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn growing_edge(count: usize, flows: &[(usize, usize, bool)]) -> Option<usize> {
+        growing_edges(count, flows).1.first().copied()
+    }
 
     #[test]
     fn deep_parameter_chain_is_finite_until_the_last_edge_closes_it() {

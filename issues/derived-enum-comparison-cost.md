@@ -42,3 +42,36 @@ written by hand.
 Found while measuring derived relations. The laws themselves are cheap: a
 logical enum of eight variants takes 0.6 s with all of `PartialEquiv`,
 `Equiv` and `ExactEquiv`.
+
+### 2026-12-24, laws without search, `eq` by numbers
+
+Time of `proverb check --threads 1` for one derived enum, std cached,
+release build. "Before" is main at 72ff69a1c; it takes 0.15 s for a file
+without derives.
+
+| Type | Before | After |
+|---|---|---|
+| 8 variants without fields | 0.45 s | 0.23 s |
+| 16 | 2.0 s | 0.36 s |
+| 32 | 14.4 s | 0.76 s |
+| 64 | not measured | 2.8 s |
+| 8 variants with up to three `u32` each | 0.59 s | 0.57 s |
+| 16 | 2.9 s | 1.9 s |
+| 32 | 24 s | 11 s |
+
+- In the laws, an arm with two different variants takes the assumed relation
+  itself as its proof, or `unreachable(refute(h))` with std's new `refute`.
+  Nothing is searched there. All laws of 64 variants, `ExactEquiv`'s
+  too, take 1.4 s.
+- `eq` numbers the variants without fields when there are at least four:
+  one function reads the number of a value, one lemma says that equal
+  numbers mean equal values, and `eq` compares two numbers. For three or
+  fewer the nested `match` is less work to check. The release code gets
+  smaller, because LLVM sees a comparison of two tags.
+- For small types, twenty of each in a file, the whole check takes between
+  1% (a struct) and 60% (four variants without fields) fewer instructions.
+
+Left: a variant with fields still has a leaf for every variant of the other
+side. Core's `case` has no default arm, so `_` is expanded once for each
+variant that is left. At each of those leaves the search moves the claim
+along `self === ..` and `other === ..`. That is nearly all of the 11 s.

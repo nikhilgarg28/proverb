@@ -243,6 +243,11 @@ pub(crate) fn check_chapter13<'p>(
     timings.proof_plans(&search);
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    if options.core {
+        // loading follows the instances of a source program
+        crate::core_io::follow_instances(checked.program(), source.library_kernel.is_some())
+            .map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    }
     finish_chapter13_check(source, loaded, options, &checked, &mut Default::default())?;
     Ok(checked)
 }
@@ -398,7 +403,13 @@ fn build(
             })?;
         executable = timings
             .measure("erase", || {
-                entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
+                entry.erase_foreign(
+                    options.target,
+                    policy,
+                    options.threads,
+                    source.library_kernel.as_deref(),
+                    &source.foreign,
+                )
             })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
@@ -406,6 +417,7 @@ fn build(
         ordinary = timings
             .measure("erase", || {
                 Erasure::new(&checked, options.target, policy)?
+                    .beside(source.library_kernel.as_deref())
                     .collect_foreign(options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
@@ -1129,7 +1141,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         if let Ok(loaded) = &loaded
             && let Some(cache) = &loaded.metadata.cache
         {
-            cache.publish_components(false);
+            cache.publish_components();
         }
         eprintln!(
             "Checked {}",

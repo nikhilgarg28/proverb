@@ -1,0 +1,18 @@
+{
+  "question": "Is a quoted name in a type still an error?",
+  "spec": [
+    "syntax.lex.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f<'a>(x: &'a u32) { }\n"
+  },
+  "error": {
+    "stage": "syntax",
+    "path": "app/src/lib.prvb",
+    "contains": "is not how a lifetime is written"
+  }
+}

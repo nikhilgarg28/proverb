@@ -109,12 +109,6 @@ fn chapter13_rejects_negative_inputs() {
             let new = check(path, &["--json"]);
             return (!new.status.success()).then(|| format!("{name} should consume every arm"));
         }
-        // Accepted until RFC 0124 is built, which must remove this case:
-        // today's check does not see growth through `drop`.
-        if name == "gen-recursion/drop-grows.reject.prvb" {
-            let new = check(path, &["--json"]);
-            return (!new.status.success()).then(|| format!("{name} is now rejected"));
-        }
         if marked(&name) {
             let new = check(path, &["--json"]);
             if new.status.code() == Some(1) {

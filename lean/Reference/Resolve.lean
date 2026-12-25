@@ -743,6 +743,9 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
     if let some i ← hidden here name ty then
       report "P0102" tok
       return some (.item i)
+  -- a module of `std` has the names it declares with no source
+  if let some d := c.w.byRule here name then
+    if ← fits d ty then return some d
   if ty && primitives.contains name then return some (.builtin "prim" name)
   if let some (_, d) := c.prelude.find? (·.1 == name) then
     if ← fits d ty then return some d

@@ -1,0 +1,13 @@
+//~ question: May a logical type hold the snapshot of a runtime type that holds it?
+//~ spec: types.group.logical
+//~ rfc: 0127
+
+use std::logical::Snap;
+
+#[derive(Logical)]
+enum History { Empty, Then(Snap<Node>, History) } //~ error[P0239]: `History` holds the value of `Node`, which contains `History`
+
+#[derive(!Discard)]
+struct Node { value: u32, past: History }
+
+fn main() {}

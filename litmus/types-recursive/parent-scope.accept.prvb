@@ -1,0 +1,16 @@
+//~ question: Can a scope that refers to its parent scope be read in proofs?
+//~ spec: types.snapshot.recursive.held, core.check.snapshot.ptr
+//~ rfc: 0108
+
+use std::lifetime::{Lifetime, Ref};
+
+struct Scope<k: Lifetime> {
+    depth: u32,
+    parent: Option<Ref<k, Scope<k>>>,
+}
+
+fn root<k: Lifetime>() -> (s: Scope<k>) gives(@(s.depth === 0u32), @(s.parent === None)) {
+    Scope { depth: 0, parent: None }
+}
+
+fn main() {}

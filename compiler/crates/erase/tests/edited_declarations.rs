@@ -5,6 +5,7 @@ mod random_edits;
 
 use proverb_codegen::VerifiedProgram;
 use proverb_core::chapter13 as c;
+use proverb_core::generics::instances;
 use proverb_erase::chapter13::{
     Checked13, Entries, LiveSession, Policy, Specialization, erase_with,
 };
@@ -38,8 +39,16 @@ fn every_declaration_comes_goes_and_changes_beside_kept_code() {
         for step in 0..40 {
             edits.next(&mut st);
             let (mut fresh, mut filled) = (edits.all.clone(), edits.all.clone());
-            let whole = Checked13::filling_after(&mut st, &mut fresh, &Intro, Some(&library))
-                .map(|checked| erase_with(&checked, target, policy, 1));
+            let checked = Checked13::filling_after(&mut st, &mut fresh, &Intro, Some(&library));
+            // The driver stops here too: to erase such a program never ends.
+            if checked
+                .as_ref()
+                .is_ok_and(|p| instances::check(p.program()).is_some())
+            {
+                edits.judged(false);
+                continue;
+            }
+            let whole = checked.map(|checked| erase_with(&checked, target, policy, 1));
             edits.judged(whole.is_ok());
             let revision = live.update_and_fill(&mut st, &mut filled, target, policy, 1);
             let (whole, revision) = match (whole, revision) {

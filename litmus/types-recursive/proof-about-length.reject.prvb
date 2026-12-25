@@ -1,0 +1,18 @@
+//~ question: Is a fact rejected about a tree whose container has a proof about its length?
+//~ spec: types.snapshot.recursive.held
+//~ rfc: 0108
+
+use std::logical::List;
+use std::vec::Vec;
+
+#[derive(!Discard)]
+struct NonEmpty<T: ?Discard> { items: Vec<T>, ok: @(!(Vec::elems(snap!(items)) === List::Nil)) }
+
+#[derive(!Discard)]
+struct Tree { value: u32, kids: Option<NonEmpty<Tree>> }
+
+fn value(t: &Tree) -> (v: u32) gives(@(v === t.value)) { //~ error[P0291]: `Tree` has no value in proofs, because `NonEmpty` has a proof about its `items`
+    t.value
+}
+
+fn main() {}
