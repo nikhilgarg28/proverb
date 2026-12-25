@@ -4305,8 +4305,16 @@ impl Types<'_> {
             };
             // `_` for a premise: a hole for the premise at the arguments
             // before it, which the statement's own domain states
-            // (`logic.prop.forall`, `logic.hole`)
+            // (`logic.prop.forall`, `logic.hole`). A premise that reads a
+            // place is read from the proof by the fill pass: the proof is
+            // about the value the place had when it was made
+            // (`logic.version`), and the statement read here about its
+            // value now.
             let mut t = match &a.kind {
+                t::ExprKind::Hole if s.holes.is_none() && super::reads_now(&domain) => {
+                    let id = self.fresh_hole(a.node, "", s)?;
+                    self.hole_at(id, a.node, s)?
+                }
                 t::ExprKind::Hole => self.hole(a.node, (*domain).clone(), "", s)?,
                 _ => {
                     // a proof written as a function proves the premise
