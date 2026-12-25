@@ -1485,7 +1485,13 @@ impl Env {
                     }
                     if matches!(
                         f.attrs.lang.as_deref(),
-                        Some("mem.via" | "mem.via_mut" | "mem.offset")
+                        Some(
+                            "mem.via"
+                                | "mem.via_mut"
+                                | "mem.offset"
+                                | "mem.range_slice"
+                                | "mem.range_slice_mut"
+                        )
                     ) {
                         env.semantic_access.insert(path.to_owned());
                     }
@@ -8283,6 +8289,8 @@ impl Types<'_> {
                         | "ref_mut.freeze"
                         | "own.get"
                         | "own.get_mut"
+                        | "mem.range_slice"
+                        | "mem.range_slice_mut"
                 ) && f.attrs.trusted
                     && f.body.is_none() =>
             {

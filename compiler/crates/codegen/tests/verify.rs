@@ -584,6 +584,17 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
         ),
         (
             Stmt::Assign(
+                Place::local(LocalId(5)),
+                Value::Range(
+                    Place::local(LocalId(0)),
+                    Index::Literal(0),
+                    Index::Literal(1),
+                ),
+            ),
+            "requires an array, a slice or a pointer",
+        ),
+        (
+            Stmt::Assign(
                 Place::local(LocalId(0)),
                 Value::Len(Place::local(LocalId(0)), 32),
             ),
