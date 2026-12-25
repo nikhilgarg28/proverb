@@ -121,7 +121,7 @@ perm-record/contract-record-output-key.accept.prvb P0312
 perm-record/exclusive-record-reborrow.accept.prvb P0312
 perm-record/local-records-pack-indices.accept.prvb P0312
 perm-record/mixed-results-transfer.accept.prvb P0300
-perm-record/omitted-record-requirements.accept.prvb P0300
+perm-record/omitted-record-requirements.accept.prvb P0312
 perm-record/owned-record-transfer-variant-2.accept.prvb P0312
 perm-record/owned-record-transfer-variant-3.accept.prvb P0312
 perm-record/owned-record-transfer-variant-4.accept.prvb P0312
