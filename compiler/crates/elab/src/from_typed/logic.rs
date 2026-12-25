@@ -6043,11 +6043,9 @@ impl Types<'_> {
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
-            // a pointer's snapshot names its target's model type, its
-            // snapshot type where it has no model, as a field's shape does
-            // (`Kernel.shapeOfTy`): a logic fn's type parameter stands for
-            // the model, so `Ptr<T>` is one type in logic and in a field
-            t::Ty::Ptr(target) => Ok(t_::app(t_::c("Ptr", &[]), self.model_type(node, *target)?)),
+            // one type of pointers, whatever the target
+            // (`core.check.snapshot.ptr`)
+            t::Ty::Ptr(_) => Ok(t_::c("Ptr", &[])),
             // a snapshot is logical: its own snapshot (`types.logical.snapshot`)
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             // so is a model, whatever type it is the model of: a call may
@@ -6619,12 +6617,7 @@ impl Types<'_> {
                 Some((_, s)) => Ok((*s).clone()),
                 None => scalar(c::TmTree::Var { x: name.clone() }),
             },
-            // its target's model type, its snapshot type where it has no
-            // model (`Kernel.shapeOfTy`)
-            c::Ty::Ptr { target } => {
-                let inner = self.core_seen_as(node, owner, target, sub, terms, active)?;
-                scalar(t_::app(t_::c("Ptr", &[]), inner))
-            }
+            c::Ty::Ptr { .. } => scalar(t_::c("Ptr", &[])),
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
                     .iter()
