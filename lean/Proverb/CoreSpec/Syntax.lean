@@ -478,6 +478,12 @@ inductive MemOp where
   the block by `&mut`: entering gives the address of that place, whose bytes
   are uninitialized from then on, and leaving has no run-time part. -/
   | enterInline | leaveInline
+  /-- The storage of a `static mut` (`static.mut.handle`), whose place each
+  takes by `&`. `staticMark<T>` marks the storage as held and tells whether
+  it was free; `staticStorage<T>` gives its address; `staticUnmark<T>` marks
+  it free again. A static's value does not say what its storage holds, so a
+  write to it through its address contradicts no borrow. -/
+  | staticMark | staticStorage | staticUnmark
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf

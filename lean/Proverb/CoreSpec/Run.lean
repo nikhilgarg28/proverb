@@ -98,6 +98,9 @@ structure Heap where
   each with its block of `machine`. Its bytes are a block of their own here,
   since a place has one cell per scalar and a block one per byte. -/
   entered : List (Loc × Nat) := []
+  /-- Each `static mut` (`static.mut.handle`) by its place: its block of
+  `machine`, for the reason `entered` gives, and whether it is held. -/
+  mutStatics : List (Loc × Nat × Bool) := []
   /-- Where each static is stored. -/
   statics : List (String × Binding) := []
   fuel : Nat
@@ -665,6 +668,18 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     modify fun h => { h with entered := h.entered.filter (·.1 != l) }
     free ⟨b, 0⟩
     return .ret []
+  if op matches .staticMark | .staticStorage | .staticUnmark then
+    let .at l _ _ :: _ := args | stuck "a step on a static mut without its place"
+    let some (b, held) := (← get).mutStatics.lookup l | stuck "a step on a place that is no static mut"
+    let mark (held : Bool) : M Unit := modify fun h =>
+      { h with mutStatics := h.mutStatics.map fun s => if s.1 == l then (l, b, held) else s }
+    if op == .staticMark then
+      mark true
+      return .ret [.bool !held]
+    if !held then stuck "a step on a static mut that is not held"
+    if op == .staticStorage then return .ret [.ptr b 0]
+    mark false
+    return .ret []
   if op == .returnSystem then
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
@@ -954,6 +969,14 @@ inductive Outcome where
 def allocStatics (P : Kernel.Program) : M Unit :=
   P.statics.forM fun d => do
     let cs := constCells d.init
+    if let some T := if d.mutable then staticMutOf P d.ty else none then
+      let (size, align) ← bytesM P T
+      let l ← alloc (List.replicate (← sizeM P d.ty) .empty)
+      let b := (← alloc (cs ++ List.replicate (size - cs.length) .empty)).block
+      modify fun h => { h with machine := (b, align) :: h.machine
+                               mutStatics := (l, b, false) :: h.mutStatics
+                               statics := h.statics ++ [(d.name, .at l d.ty none)] }
+      return
     let l ← alloc cs
     let b := match d.init with
       | .str _ => Binding.at l .str (some cs.length)

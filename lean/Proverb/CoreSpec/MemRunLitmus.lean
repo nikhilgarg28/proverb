@@ -43,6 +43,7 @@ def memSig (op : MemOp) : Sg :=
   | .copy | .move => one [("src", .val, ptr), ("dst", .val, ptr), ("n", .val, usize)] (.owned unit)
   | .writeBytes => one [("dst", .val, ptr), ("b", .val, u8), ("n", .val, usize)] (.owned unit)
   | .reserveSystem | .returnSystem | .enterInline | .leaveInline
+  | .staticMark | .staticStorage | .staticUnmark
   | .freshEmpty => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
   | .ptrCast =>
     { typeParams := [{ name := "T" }, { name := "U" }]
