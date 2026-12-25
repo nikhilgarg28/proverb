@@ -5,7 +5,8 @@
 // Equality compares the components in order; `partial_cmp` and `cmp`
 // are lexicographic, deciding at the first component that differs.
 
-use std::cmp::{PartialOrd, Ord, Ordering};
+use std::cmp::{PartialEq, PartialOrd, Ord, Ordering};
+use std::logical::{PartialEquiv, TotalOrder, ModelOf, sym};
 use std::option::Option;
 
 impl PartialOrd for () {
@@ -19,8 +20,14 @@ impl Ord for () {
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <() as TotalOrder>::le(self, other)
+                        && !<() as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <() as TotalOrder>::le(self, other)
+                        && <() as TotalOrder>::le(other, self),
+                    Ordering::Greater => <() as TotalOrder>::le(other, self)
+                        && !<() as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
@@ -44,17 +51,21 @@ impl<A0: ?Discard + Ord> Ord for (A0,) {
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <(ModelOf<A0>,) as TotalOrder>::le(self, other)
+                        && !<(ModelOf<A0>,) as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <(ModelOf<A0>,) as TotalOrder>::le(self, other)
+                        && <(ModelOf<A0>,) as TotalOrder>::le(other, self),
+                    Ordering::Greater => <(ModelOf<A0>,) as TotalOrder>::le(other, self)
+                        && !<(ModelOf<A0>,) as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0,) => match &other {
-                (b0,) => a0.cmp(&b0),
-            },
-        }
+        let r # h = self.0.cmp(&other.0);
+        return r # (h);
     }
 }
 
@@ -76,20 +87,21 @@ impl<A0: ?Discard + Ord, A1: ?Discard + Ord> Ord for (A0, A1) {
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
+                        && !<(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
+                        && <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self),
+                    Ordering::Greater => <(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(other, self)
+                        && !<(ModelOf<A0>, ModelOf<A1>) as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1) => match &other {
-                (b0, b1) => match a0.cmp(&b0) {
-                    Ordering::Equal => a1.cmp(&b1),
-                    c => c,
-                },
-            },
-        }
+        let r # h = compare_2(&self.0, &other.0, &self.1, &other.1);
+        return r # (h);
     }
 }
 
@@ -118,23 +130,26 @@ impl<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord> Ord for (A0, A1
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(
+                        self,
+                        other,
+                    )
+                        && !<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(self, other)
+                        && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(other, self),
+                    Ordering::Greater => <
+                        (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder
+                    >::le(other, self)
+                        && !<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2) => match &other {
-                (b0, b1, b2) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => a2.cmp(&b2),
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h = compare_3(&self.0, &other.0, &self.1, &other.1, &self.2, &other.2);
+        return r # (h);
     }
 }
 
@@ -172,26 +187,36 @@ impl<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord, A3: ?Discard + 
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder>::le(
+                            self,
+                            other,
+                        )
+                        && <(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder>::le(
+                            other,
+                            self,
+                        ),
+                    Ordering::Greater => <
+                        (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3) => match &other {
-                (b0, b1, b2, b3) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => a3.cmp(&b3),
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h =
+            compare_4(&self.0, &other.0, &self.1, &other.1, &self.2, &other.2, &self.3, &other.3);
+        return r # (h);
     }
 }
 
@@ -234,29 +259,81 @@ impl<
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                            ) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                            ) as TotalOrder
+                        >::le(other, self),
+                    Ordering::Greater => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                        ) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3, a4) => match &other {
-                (b0, b1, b2, b3, b4) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => match a3.cmp(&b3) {
-                                Ordering::Equal => a4.cmp(&b4),
-                                c => c,
-                            },
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h =
+            compare_5(
+                &self.0,
+                &other.0,
+                &self.1,
+                &other.1,
+                &self.2,
+                &other.2,
+                &self.3,
+                &other.3,
+                &self.4,
+                &other.4,
+            );
+        return r # (h);
     }
 }
 
@@ -304,32 +381,89 @@ impl<
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                            ) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                            ) as TotalOrder
+                        >::le(other, self),
+                    Ordering::Greater => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                        ) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3, a4, a5) => match &other {
-                (b0, b1, b2, b3, b4, b5) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => match a3.cmp(&b3) {
-                                Ordering::Equal => match a4.cmp(&b4) {
-                                    Ordering::Equal => a5.cmp(&b5),
-                                    c => c,
-                                },
-                                c => c,
-                            },
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h =
+            compare_6(
+                &self.0,
+                &other.0,
+                &self.1,
+                &other.1,
+                &self.2,
+                &other.2,
+                &self.3,
+                &other.3,
+                &self.4,
+                &other.4,
+                &self.5,
+                &other.5,
+            );
+        return r # (h);
     }
 }
 
@@ -382,35 +516,97 @@ impl<
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                            ) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                            ) as TotalOrder
+                        >::le(other, self),
+                    Ordering::Greater => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                        ) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => match a3.cmp(&b3) {
-                                Ordering::Equal => match a4.cmp(&b4) {
-                                    Ordering::Equal => match a5.cmp(&b5) {
-                                        Ordering::Equal => a6.cmp(&b6),
-                                        c => c,
-                                    },
-                                    c => c,
-                                },
-                                c => c,
-                            },
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h =
+            compare_7(
+                &self.0,
+                &other.0,
+                &self.1,
+                &other.1,
+                &self.2,
+                &other.2,
+                &self.3,
+                &other.3,
+                &self.4,
+                &other.4,
+                &self.5,
+                &other.5,
+                &self.6,
+                &other.6,
+            );
+        return r # (h);
     }
 }
 
@@ -468,38 +664,105 @@ impl<
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                            ) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                            ) as TotalOrder
+                        >::le(other, self),
+                    Ordering::Greater => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                        ) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => match a3.cmp(&b3) {
-                                Ordering::Equal => match a4.cmp(&b4) {
-                                    Ordering::Equal => match a5.cmp(&b5) {
-                                        Ordering::Equal => match a6.cmp(&b6) {
-                                            Ordering::Equal => a7.cmp(&b7),
-                                            c => c,
-                                        },
-                                        c => c,
-                                    },
-                                    c => c,
-                                },
-                                c => c,
-                            },
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h =
+            compare_8(
+                &self.0,
+                &other.0,
+                &self.1,
+                &other.1,
+                &self.2,
+                &other.2,
+                &self.3,
+                &other.3,
+                &self.4,
+                &other.4,
+                &self.5,
+                &other.5,
+                &self.6,
+                &other.6,
+                &self.7,
+                &other.7,
+            );
+        return r # (h);
     }
 }
 
@@ -562,41 +825,113 @@ impl<
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                            ) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                            ) as TotalOrder
+                        >::le(other, self),
+                    Ordering::Greater => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                        ) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7, a8) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7, b8) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => match a3.cmp(&b3) {
-                                Ordering::Equal => match a4.cmp(&b4) {
-                                    Ordering::Equal => match a5.cmp(&b5) {
-                                        Ordering::Equal => match a6.cmp(&b6) {
-                                            Ordering::Equal => match a7.cmp(&b7) {
-                                                Ordering::Equal => a8.cmp(&b8),
-                                                c => c,
-                                            },
-                                            c => c,
-                                        },
-                                        c => c,
-                                    },
-                                    c => c,
-                                },
-                                c => c,
-                            },
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h =
+            compare_9(
+                &self.0,
+                &other.0,
+                &self.1,
+                &other.1,
+                &self.2,
+                &other.2,
+                &self.3,
+                &other.3,
+                &self.4,
+                &other.4,
+                &self.5,
+                &other.5,
+                &self.6,
+                &other.6,
+                &self.7,
+                &other.7,
+                &self.8,
+                &other.8,
+            );
+        return r # (h);
     }
 }
 
@@ -664,44 +999,121 @@ impl<
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                            ) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                            ) as TotalOrder
+                        >::le(other, self),
+                    Ordering::Greater => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                        ) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => match a3.cmp(&b3) {
-                                Ordering::Equal => match a4.cmp(&b4) {
-                                    Ordering::Equal => match a5.cmp(&b5) {
-                                        Ordering::Equal => match a6.cmp(&b6) {
-                                            Ordering::Equal => match a7.cmp(&b7) {
-                                                Ordering::Equal => match a8.cmp(&b8) {
-                                                    Ordering::Equal => a9.cmp(&b9),
-                                                    c => c,
-                                                },
-                                                c => c,
-                                            },
-                                            c => c,
-                                        },
-                                        c => c,
-                                    },
-                                    c => c,
-                                },
-                                c => c,
-                            },
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h =
+            compare_10(
+                &self.0,
+                &other.0,
+                &self.1,
+                &other.1,
+                &self.2,
+                &other.2,
+                &self.3,
+                &other.3,
+                &self.4,
+                &other.4,
+                &self.5,
+                &other.5,
+                &self.6,
+                &other.6,
+                &self.7,
+                &other.7,
+                &self.8,
+                &other.8,
+                &self.9,
+                &other.9,
+            );
+        return r # (h);
     }
 }
 
@@ -776,47 +1188,129 @@ impl<
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                                ModelOf<A10>,
+                            ) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                                ModelOf<A10>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                                ModelOf<A10>,
+                            ) as TotalOrder
+                        >::le(other, self),
+                    Ordering::Greater => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                        ) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                                ModelOf<A10>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => match a3.cmp(&b3) {
-                                Ordering::Equal => match a4.cmp(&b4) {
-                                    Ordering::Equal => match a5.cmp(&b5) {
-                                        Ordering::Equal => match a6.cmp(&b6) {
-                                            Ordering::Equal => match a7.cmp(&b7) {
-                                                Ordering::Equal => match a8.cmp(&b8) {
-                                                    Ordering::Equal => match a9.cmp(&b9) {
-                                                        Ordering::Equal => a10.cmp(&b10),
-                                                        c => c,
-                                                    },
-                                                    c => c,
-                                                },
-                                                c => c,
-                                            },
-                                            c => c,
-                                        },
-                                        c => c,
-                                    },
-                                    c => c,
-                                },
-                                c => c,
-                            },
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
-            },
-        }
+        let r # h =
+            compare_11(
+                &self.0,
+                &other.0,
+                &self.1,
+                &other.1,
+                &self.2,
+                &other.2,
+                &self.3,
+                &other.3,
+                &self.4,
+                &other.4,
+                &self.5,
+                &other.5,
+                &self.6,
+                &other.6,
+                &self.7,
+                &other.7,
+                &self.8,
+                &other.8,
+                &self.9,
+                &other.9,
+                &self.10,
+                &other.10,
+            );
+        return r # (h);
     }
 }
 
@@ -897,49 +1391,3766 @@ impl<
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                            ModelOf<A11>,
+                        ) as TotalOrder
+                    >::le(self, other)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                                ModelOf<A10>,
+                                ModelOf<A11>,
+                            ) as TotalOrder
+                        >::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                                ModelOf<A10>,
+                                ModelOf<A11>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && <
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                                ModelOf<A10>,
+                                ModelOf<A11>,
+                            ) as TotalOrder
+                        >::le(other, self),
+                    Ordering::Greater => <
+                        (
+                            ModelOf<A0>,
+                            ModelOf<A1>,
+                            ModelOf<A2>,
+                            ModelOf<A3>,
+                            ModelOf<A4>,
+                            ModelOf<A5>,
+                            ModelOf<A6>,
+                            ModelOf<A7>,
+                            ModelOf<A8>,
+                            ModelOf<A9>,
+                            ModelOf<A10>,
+                            ModelOf<A11>,
+                        ) as TotalOrder
+                    >::le(other, self)
+                        && !<
+                            (
+                                ModelOf<A0>,
+                                ModelOf<A1>,
+                                ModelOf<A2>,
+                                ModelOf<A3>,
+                                ModelOf<A4>,
+                                ModelOf<A5>,
+                                ModelOf<A6>,
+                                ModelOf<A7>,
+                                ModelOf<A8>,
+                                ModelOf<A9>,
+                                ModelOf<A10>,
+                                ModelOf<A11>,
+                            ) as TotalOrder
+                        >::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11) => match a0.cmp(&b0) {
-                    Ordering::Equal => match a1.cmp(&b1) {
-                        Ordering::Equal => match a2.cmp(&b2) {
-                            Ordering::Equal => match a3.cmp(&b3) {
-                                Ordering::Equal => match a4.cmp(&b4) {
-                                    Ordering::Equal => match a5.cmp(&b5) {
-                                        Ordering::Equal => match a6.cmp(&b6) {
-                                            Ordering::Equal => match a7.cmp(&b7) {
-                                                Ordering::Equal => match a8.cmp(&b8) {
-                                                    Ordering::Equal => match a9.cmp(&b9) {
-                                                        Ordering::Equal => match a10.cmp(&b10) {
-                                                            Ordering::Equal => a11.cmp(&b11),
-                                                            c => c,
-                                                        },
-                                                        c => c,
-                                                    },
-                                                    c => c,
-                                                },
-                                                c => c,
-                                            },
-                                            c => c,
-                                        },
-                                        c => c,
-                                    },
-                                    c => c,
-                                },
-                                c => c,
-                            },
-                            c => c,
-                        },
-                        c => c,
-                    },
-                    c => c,
-                },
+        let r # h =
+            compare_12(
+                &self.0,
+                &other.0,
+                &self.1,
+                &other.1,
+                &self.2,
+                &other.2,
+                &self.3,
+                &other.3,
+                &self.4,
+                &other.4,
+                &self.5,
+                &other.5,
+                &self.6,
+                &other.6,
+                &self.7,
+                &other.7,
+                &self.8,
+                &other.8,
+                &self.9,
+                &other.9,
+                &self.10,
+                &other.10,
+                &self.11,
+                &other.11,
+            );
+        return r # (h);
+    }
+}
+
+// Unit has one value. A singleton uses its component's order.
+
+impl TotalOrder for () {
+    logic fn le(a: Self, b: Self) -> Prop {
+        a === b
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <() as TotalOrder>::le(a, b) || !<() as TotalOrder>::le(a, b)
+    ) {
+        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
+        _
+    }
+
+    logic fn le_refl(a: Self) -> @(<() as TotalOrder>::le(a, a)) {
+        rewrite <() as TotalOrder>::le(a, a) => unfold!(<() as TotalOrder>::le(a, a));
+        _
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <() as TotalOrder>::le(a, b) || <() as TotalOrder>::le(b, a)
+    ) {
+        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
+        _
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<() as TotalOrder>::le(a, b)),
+        bc: @(<() as TotalOrder>::le(b, c)),
+    ) -> @(<() as TotalOrder>::le(a, c)) {
+        rewrite <() as TotalOrder>::le(a, c) => unfold!(<() as TotalOrder>::le(a, c));
+        _
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<() as TotalOrder>::le(a, b)),
+        ba: @(<() as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        _
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <() as TotalOrder>::le(a, b) && <() as TotalOrder>::le(b, a)
+    ) {
+        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
+        rewrite <() as TotalOrder>::le(b, a) => unfold!(<() as TotalOrder>::le(b, a));
+        _
+    }
+}
+
+impl<A: ?Discard + TotalOrder> TotalOrder for (A,) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        A::le(a.0, b.0)
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        A::le_decidable(a.0, b.0)
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        A::le_refl(a.0)
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        A::le_total(a.0, b.0)
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        A::le_trans(a.0, b.0, c.0, ab, bc)
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        A::le_antisym(a.0, b.0, ab, ba)
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        A::le_of_equiv(a.0, b.0, eq)
+    }
+}
+
+// A pair compares its second components only when the first ones
+// compare in both directions. Keep the propositional case splits
+// separate from the component laws.
+impl<A: ?Discard + TotalOrder, B: ?Discard + TotalOrder> TotalOrder for (A, B) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        let p = A::le_decidable(a.0, b.0);
+        let q = A::le_decidable(b.0, a.0);
+        let r = B::le_decidable(a.1, b.1);
+        lex_decidable(A::le(a.0, b.0), A::le(b.0, a.0), B::le(a.1, b.1), p, q, r)
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        let x = A::le_refl(a.0);
+        let y = B::le_refl(a.1);
+        let result: @(A::le(a.0, a.0) && (A::le(a.0, a.0) ==> B::le(a.1, a.1))) = _;
+        result
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        let p = A::le_decidable(a.0, b.0);
+        let q = A::le_decidable(b.0, a.0);
+        let x = A::le_total(a.0, b.0);
+        let y = B::le_total(a.1, b.1);
+        lex_total(A::le(a.0, b.0), A::le(b.0, a.0), B::le(a.1, b.1), B::le(b.1, a.1), x, y, p, q)
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        let ab_parts: @(A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))) = ab;
+        let bc_parts: @(A::le(b.0, c.0) && (A::le(c.0, b.0) ==> B::le(b.1, c.1))) = bc;
+        let x = A::le_trans(a.0, b.0, c.0, _, _);
+        let y: @(A::le(c.0, a.0) ==> B::le(a.1, c.1)) =
+            |ca| {
+                let ba = A::le_trans(b.0, c.0, a.0, _, ca);
+                let cb = A::le_trans(c.0, a.0, b.0, ca, _);
+                let h: @(A::le(b.0, a.0) ==> B::le(a.1, b.1)) = _;
+                let k: @(A::le(c.0, b.0) ==> B::le(b.1, c.1)) = _;
+                B::le_trans(a.1, b.1, c.1, h(ba), k(cb))
+            };
+        let result: @(A::le(a.0, c.0) && (A::le(c.0, a.0) ==> B::le(a.1, c.1))) = _;
+        result
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        let ab_parts: @(A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))) = ab;
+        let ba_parts: @(A::le(b.0, a.0) && (A::le(a.0, b.0) ==> B::le(b.1, a.1))) = ba;
+        let x = A::le_antisym(a.0, b.0, _, _);
+        let h: @(A::le(b.0, a.0) ==> B::le(a.1, b.1)) = _;
+        let k: @(A::le(a.0, b.0) ==> B::le(b.1, a.1)) = _;
+        let y = B::le_antisym(a.1, b.1, h(_), k(_));
+        let both: @(a.0 == b.0 && a.1 == b.1) = _;
+        both
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        let both: @(a.0 == b.0 && a.1 == b.1) = eq;
+        let x = A::le_of_equiv(a.0, b.0, _);
+        let y = B::le_of_equiv(a.1, b.1, _);
+        let result: @(
+            (A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1)))
+                && (A::le(b.0, a.0) && (A::le(a.0, b.0) ==> B::le(b.1, a.1)))
+        ) = _;
+        result
+    }
+}
+
+logic fn lex_total(
+    p: Prop,
+    q: Prop,
+    r: Prop,
+    s: Prop,
+    x: @(p || q),
+    y: @(r || s),
+    u: @(p || !p),
+    v: @(q || !q),
+) -> @((p && (q ==> r)) || (q && (p ==> s))) {
+    match u {
+        Or::Left @ hp => match v {
+            Or::Left @ hq => match y {
+                Or::Left @ hr => _,
+                Or::Right @ hs => _,
             },
-        }
+            Or::Right @ nq => _,
+        },
+        Or::Right @ np => _,
+    }
+}
+
+logic fn lex_decidable(p: Prop, q: Prop, r: Prop, u: @(p || !p), v: @(q || !q), w: @(r || !r)) -> @(
+    (p && (q ==> r)) || !(p && (q ==> r))
+) {
+    match u {
+        Or::Left @ hp => match v {
+            Or::Left @ hq => match w {
+                Or::Left @ hr => _,
+                Or::Right @ nr => _,
+            },
+            Or::Right @ nq => _,
+        },
+        Or::Right @ np => _,
+    }
+}
+
+// Use the pair of the prefix and the last component. This grouping
+// preserves the left-associated conjunction in PartialEquiv::equiv.
+impl<A0: TotalOrder + Copy, A1: TotalOrder + Copy, A2: TotalOrder + Copy> TotalOrder for (
+    A0,
+    A1,
+    A2,
+) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1), A2) as TotalOrder>::le(((a.0, a.1), a.2), ((b.0, b.1), b.2))
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1), A2) as TotalOrder>::le_refl(((a.0, a.1), a.2))
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1), A2) as TotalOrder>::le_decidable(((a.0, a.1), a.2), ((b.0, b.1), b.2))
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1), A2) as TotalOrder>::le_total(((a.0, a.1), a.2), ((b.0, b.1), b.2))
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1), A2) as TotalOrder>::le_trans(
+            ((a.0, a.1), a.2),
+            ((b.0, b.1), b.2),
+            ((c.0, c.1), c.2),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1), A2) as TotalOrder>::le_antisym(((a.0, a.1), a.2), ((b.0, b.1), b.2), ab, ba)
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1), A2) as TotalOrder>::le_of_equiv(((a.0, a.1), a.2), ((b.0, b.1), b.2), eq)
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2), A3) as TotalOrder>::le(((a.0, a.1, a.2), a.3), ((b.0, b.1, b.2), b.3))
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2), A3) as TotalOrder>::le_refl(((a.0, a.1, a.2), a.3))
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2), A3) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2), a.3),
+            ((b.0, b.1, b.2), b.3),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2), A3) as TotalOrder>::le_total(((a.0, a.1, a.2), a.3), ((b.0, b.1, b.2), b.3))
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2), A3) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2), a.3),
+            ((b.0, b.1, b.2), b.3),
+            ((c.0, c.1, c.2), c.3),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2), A3) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2), a.3),
+            ((b.0, b.1, b.2), b.3),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2), A3) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2), a.3),
+            ((b.0, b.1, b.2), b.3),
+            eq,
+        )
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+    A4: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3, A4) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2, A3), A4) as TotalOrder>::le(
+            ((a.0, a.1, a.2, a.3), a.4),
+            ((b.0, b.1, b.2, b.3), b.4),
+        )
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2, A3), A4) as TotalOrder>::le_refl(((a.0, a.1, a.2, a.3), a.4))
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2, A3), A4) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2, a.3), a.4),
+            ((b.0, b.1, b.2, b.3), b.4),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3), A4) as TotalOrder>::le_total(
+            ((a.0, a.1, a.2, a.3), a.4),
+            ((b.0, b.1, b.2, b.3), b.4),
+        )
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2, A3), A4) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2, a.3), a.4),
+            ((b.0, b.1, b.2, b.3), b.4),
+            ((c.0, c.1, c.2, c.3), c.4),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2, A3), A4) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2, a.3), a.4),
+            ((b.0, b.1, b.2, b.3), b.4),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3), A4) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2, a.3), a.4),
+            ((b.0, b.1, b.2, b.3), b.4),
+            eq,
+        )
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+    A4: TotalOrder + Copy,
+    A5: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3, A4, A5) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2, A3, A4), A5) as TotalOrder>::le(
+            ((a.0, a.1, a.2, a.3, a.4), a.5),
+            ((b.0, b.1, b.2, b.3, b.4), b.5),
+        )
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2, A3, A4), A5) as TotalOrder>::le_refl(((a.0, a.1, a.2, a.3, a.4), a.5))
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2, A3, A4), A5) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2, a.3, a.4), a.5),
+            ((b.0, b.1, b.2, b.3, b.4), b.5),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4), A5) as TotalOrder>::le_total(
+            ((a.0, a.1, a.2, a.3, a.4), a.5),
+            ((b.0, b.1, b.2, b.3, b.4), b.5),
+        )
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2, A3, A4), A5) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2, a.3, a.4), a.5),
+            ((b.0, b.1, b.2, b.3, b.4), b.5),
+            ((c.0, c.1, c.2, c.3, c.4), c.5),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2, A3, A4), A5) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2, a.3, a.4), a.5),
+            ((b.0, b.1, b.2, b.3, b.4), b.5),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4), A5) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2, a.3, a.4), a.5),
+            ((b.0, b.1, b.2, b.3, b.4), b.5),
+            eq,
+        )
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+    A4: TotalOrder + Copy,
+    A5: TotalOrder + Copy,
+    A6: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3, A4, A5, A6) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2, A3, A4, A5), A6) as TotalOrder>::le(
+            ((a.0, a.1, a.2, a.3, a.4, a.5), a.6),
+            ((b.0, b.1, b.2, b.3, b.4, b.5), b.6),
+        )
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2, A3, A4, A5), A6) as TotalOrder>::le_refl(
+            ((a.0, a.1, a.2, a.3, a.4, a.5), a.6),
+        )
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2, A3, A4, A5), A6) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2, a.3, a.4, a.5), a.6),
+            ((b.0, b.1, b.2, b.3, b.4, b.5), b.6),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5), A6) as TotalOrder>::le_total(
+            ((a.0, a.1, a.2, a.3, a.4, a.5), a.6),
+            ((b.0, b.1, b.2, b.3, b.4, b.5), b.6),
+        )
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2, A3, A4, A5), A6) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2, a.3, a.4, a.5), a.6),
+            ((b.0, b.1, b.2, b.3, b.4, b.5), b.6),
+            ((c.0, c.1, c.2, c.3, c.4, c.5), c.6),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2, A3, A4, A5), A6) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2, a.3, a.4, a.5), a.6),
+            ((b.0, b.1, b.2, b.3, b.4, b.5), b.6),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5), A6) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2, a.3, a.4, a.5), a.6),
+            ((b.0, b.1, b.2, b.3, b.4, b.5), b.6),
+            eq,
+        )
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+    A4: TotalOrder + Copy,
+    A5: TotalOrder + Copy,
+    A6: TotalOrder + Copy,
+    A7: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2, A3, A4, A5, A6), A7) as TotalOrder>::le(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6), a.7),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6), b.7),
+        )
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2, A3, A4, A5, A6), A7) as TotalOrder>::le_refl(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6), a.7),
+        )
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6), A7) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6), a.7),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6), b.7),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6), A7) as TotalOrder>::le_total(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6), a.7),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6), b.7),
+        )
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2, A3, A4, A5, A6), A7) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6), a.7),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6), b.7),
+            ((c.0, c.1, c.2, c.3, c.4, c.5, c.6), c.7),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2, A3, A4, A5, A6), A7) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6), a.7),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6), b.7),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6), A7) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6), a.7),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6), b.7),
+            eq,
+        )
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+    A4: TotalOrder + Copy,
+    A5: TotalOrder + Copy,
+    A6: TotalOrder + Copy,
+    A7: TotalOrder + Copy,
+    A8: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2, A3, A4, A5, A6, A7), A8) as TotalOrder>::le(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7), a.8),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7), b.8),
+        )
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7), A8) as TotalOrder>::le_refl(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7), a.8),
+        )
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7), A8) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7), a.8),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7), b.8),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7), A8) as TotalOrder>::le_total(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7), a.8),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7), b.8),
+        )
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7), A8) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7), a.8),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7), b.8),
+            ((c.0, c.1, c.2, c.3, c.4, c.5, c.6, c.7), c.8),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7), A8) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7), a.8),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7), b.8),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7), A8) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7), a.8),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7), b.8),
+            eq,
+        )
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+    A4: TotalOrder + Copy,
+    A5: TotalOrder + Copy,
+    A6: TotalOrder + Copy,
+    A7: TotalOrder + Copy,
+    A8: TotalOrder + Copy,
+    A9: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8), A9) as TotalOrder>::le(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8), a.9),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8), b.9),
+        )
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8), A9) as TotalOrder>::le_refl(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8), a.9),
+        )
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8), A9) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8), a.9),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8), b.9),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8), A9) as TotalOrder>::le_total(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8), a.9),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8), b.9),
+        )
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8), A9) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8), a.9),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8), b.9),
+            ((c.0, c.1, c.2, c.3, c.4, c.5, c.6, c.7, c.8), c.9),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8), A9) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8), a.9),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8), b.9),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8), A9) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8), a.9),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8), b.9),
+            eq,
+        )
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+    A4: TotalOrder + Copy,
+    A5: TotalOrder + Copy,
+    A6: TotalOrder + Copy,
+    A7: TotalOrder + Copy,
+    A8: TotalOrder + Copy,
+    A9: TotalOrder + Copy,
+    A10: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), A10) as TotalOrder>::le(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9), a.10),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9), b.10),
+        )
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), A10) as TotalOrder>::le_refl(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9), a.10),
+        )
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), A10) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9), a.10),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9), b.10),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), A10) as TotalOrder>::le_total(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9), a.10),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9), b.10),
+        )
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), A10) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9), a.10),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9), b.10),
+            ((c.0, c.1, c.2, c.3, c.4, c.5, c.6, c.7, c.8, c.9), c.10),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), A10) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9), a.10),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9), b.10),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), A10) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9), a.10),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9), b.10),
+            eq,
+        )
+    }
+}
+
+impl<
+    A0: TotalOrder + Copy,
+    A1: TotalOrder + Copy,
+    A2: TotalOrder + Copy,
+    A3: TotalOrder + Copy,
+    A4: TotalOrder + Copy,
+    A5: TotalOrder + Copy,
+    A6: TotalOrder + Copy,
+    A7: TotalOrder + Copy,
+    A8: TotalOrder + Copy,
+    A9: TotalOrder + Copy,
+    A10: TotalOrder + Copy,
+    A11: TotalOrder + Copy,
+> TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), A11) as TotalOrder>::le(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10), a.11),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10), b.11),
+        )
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), A11) as TotalOrder>::le_refl(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10), a.11),
+        )
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), A11) as TotalOrder>::le_decidable(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10), a.11),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10), b.11),
+        )
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), A11) as TotalOrder>::le_total(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10), a.11),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10), b.11),
+        )
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), A11) as TotalOrder>::le_trans(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10), a.11),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10), b.11),
+            ((c.0, c.1, c.2, c.3, c.4, c.5, c.6, c.7, c.8, c.9, c.10), c.11),
+            ab,
+            bc,
+        )
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), A11) as TotalOrder>::le_antisym(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10), a.11),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10), b.11),
+            ab,
+            ba,
+        )
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), A11) as TotalOrder>::le_of_equiv(
+            ((a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10), a.11),
+            ((b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10), b.11),
+            eq,
+        )
+    }
+}
+
+// Whether `r` is how `a` and `b` compare, as the contract of `Ord::cmp`
+// states it. `same` is whether they are equal: `Ord` takes that from
+// `PartialEq`, not from the order.
+logic fn compares<T: TotalOrder + Copy>(a: T, b: T, same: Prop, r: ModelOf<Ordering>) -> Prop {
+    match r {
+        Ordering::Less => T::le(a, b) && !T::le(b, a) && !same,
+        Ordering::Equal => same && T::le(a, b) && T::le(b, a),
+        Ordering::Greater => T::le(b, a) && !T::le(a, b) && !same,
+    }
+}
+
+// How `a` and `b` compare, once the result is known to be `c`.
+logic fn at<T: TotalOrder + Copy>(
+    a: T,
+    b: T,
+    same: Prop,
+    r: ModelOf<Ordering>,
+    c: ModelOf<Ordering>,
+    h: @(compares<T>(a, b, same, r)),
+    e: @(r === c),
+) -> @(compares<T>(a, b, same, c)) {
+    rewrite c => r by sym(e);
+    h
+}
+
+// A longer tuple is ordered as the pair of its prefix and its last
+// component. Each case is proved once, on such a pair, where `s` says
+// that the prefixes are equal and `t` that the last components are.
+logic fn prefix_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+    p: P,
+    q: P,
+    x: L,
+    y: L,
+    s: Prop,
+    t: Prop,
+    first: ModelOf<Ordering>,
+    h: @(compares<P>(p, q, s, first)),
+    e: @(first === Ordering::Less),
+) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Less)) {
+    let prefix: @(P::le(p, q) && !P::le(q, p) && !s) = at<P>(p, q, s, first, Ordering::Less, h, e);
+    let both: @(
+        (P::le(p, q) && (P::le(q, p) ==> L::le(x, y)))
+            && !(P::le(q, p) && (P::le(p, q) ==> L::le(y, x)))
+            && !(s && t)
+    ) = _;
+    both
+}
+
+logic fn prefix_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+    p: P,
+    q: P,
+    x: L,
+    y: L,
+    s: Prop,
+    t: Prop,
+    first: ModelOf<Ordering>,
+    h: @(compares<P>(p, q, s, first)),
+    e: @(first === Ordering::Greater),
+) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Greater)) {
+    let prefix: @(P::le(q, p) && !P::le(p, q) && !s) =
+        at<P>(p, q, s, first, Ordering::Greater, h, e);
+    let both: @(
+        (P::le(q, p) && (P::le(p, q) ==> L::le(y, x)))
+            && !(P::le(p, q) && (P::le(q, p) ==> L::le(x, y)))
+            && !(s && t)
+    ) = _;
+    both
+}
+
+logic fn last_less<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+    p: P,
+    q: P,
+    x: L,
+    y: L,
+    s: Prop,
+    t: Prop,
+    first: ModelOf<Ordering>,
+    h: @(compares<P>(p, q, s, first)),
+    e: @(first === Ordering::Equal),
+    k: @(compares<L>(x, y, t, Ordering::Less)),
+) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Less)) {
+    let prefix: @(s && P::le(p, q) && P::le(q, p)) = at<P>(p, q, s, first, Ordering::Equal, h, e);
+    let last: @(L::le(x, y) && !L::le(y, x) && !t) = k;
+    let both: @(
+        (P::le(p, q) && (P::le(q, p) ==> L::le(x, y)))
+            && !(P::le(q, p) && (P::le(p, q) ==> L::le(y, x)))
+            && !(s && t)
+    ) = _;
+    both
+}
+
+logic fn last_equal<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+    p: P,
+    q: P,
+    x: L,
+    y: L,
+    s: Prop,
+    t: Prop,
+    first: ModelOf<Ordering>,
+    h: @(compares<P>(p, q, s, first)),
+    e: @(first === Ordering::Equal),
+    k: @(compares<L>(x, y, t, Ordering::Equal)),
+) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Equal)) {
+    let prefix: @(s && P::le(p, q) && P::le(q, p)) = at<P>(p, q, s, first, Ordering::Equal, h, e);
+    let last: @(t && L::le(x, y) && L::le(y, x)) = k;
+    let both: @(
+        (s && t) && (P::le(p, q) && (P::le(q, p) ==> L::le(x, y)))
+            && (P::le(q, p) && (P::le(p, q) ==> L::le(y, x)))
+    ) = _;
+    both
+}
+
+logic fn last_greater<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+    p: P,
+    q: P,
+    x: L,
+    y: L,
+    s: Prop,
+    t: Prop,
+    first: ModelOf<Ordering>,
+    h: @(compares<P>(p, q, s, first)),
+    e: @(first === Ordering::Equal),
+    k: @(compares<L>(x, y, t, Ordering::Greater)),
+) -> @(compares<(P, L)>((p, x), (q, y), s && t, Ordering::Greater)) {
+    let prefix: @(s && P::le(p, q) && P::le(q, p)) = at<P>(p, q, s, first, Ordering::Equal, h, e);
+    let last: @(L::le(y, x) && !L::le(x, y) && !t) = k;
+    let both: @(
+        (P::le(q, p) && (P::le(p, q) ==> L::le(y, x)))
+            && !(P::le(p, q) && (P::le(q, p) ==> L::le(x, y)))
+            && !(s && t)
+    ) = _;
+    both
+}
+
+// After a tie, the last component decides.
+logic fn last_decides<P: TotalOrder + Copy, L: TotalOrder + Copy>(
+    p: P,
+    q: P,
+    x: L,
+    y: L,
+    s: Prop,
+    t: Prop,
+    first: ModelOf<Ordering>,
+    r: ModelOf<Ordering>,
+    h: @(compares<P>(p, q, s, first)),
+    e: @(first === Ordering::Equal),
+    k: @(compares<L>(x, y, t, r)),
+) -> @(compares<(P, L)>((p, x), (q, y), s && t, r)) {
+    match r {
+        Ordering::Less => last_less<P, L>(p, q, x, y, s, t, first, h, e, k),
+        Ordering::Equal => last_equal<P, L>(p, q, x, y, s, t, first, h, e, k),
+        Ordering::Greater => last_greater<P, L>(p, q, x, y, s, t, first, h, e, k),
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_2<A0: Logical + Copy, A1: Logical + Copy>(a0: A0, a1: A1) -> (A0, A1) {
+    (a0, a1)
+}
+
+logic fn same_2<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+) -> Prop {
+    a0 == b0 && a1 == b1
+}
+
+fn compare_2<A0: ?Discard + Ord, A1: ?Discard + Ord>(a0: &A0, b0: &A0, a1: &A1, b1: &A1) -> (
+    r: Ordering,
+)
+    gives(@(compares<(ModelOf<A0>, ModelOf<A1>)>((a0, a1), (b0, b1), a0 == b0 && a1 == b1, r)))
+{
+    let first # h = a0.cmp(&b0);
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<ModelOf<A0>, ModelOf<A1>>(
+                    a0,
+                    b0,
+                    a1,
+                    b1,
+                    <ModelOf<A0> as PartialEquiv>::equiv(a0, b0),
+                    <ModelOf<A1> as PartialEquiv>::equiv(a1, b1),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a1.cmp(&b1);
+            let decided =
+                last_decides<ModelOf<A0>, ModelOf<A1>>(
+                    a0,
+                    b0,
+                    a1,
+                    b1,
+                    <ModelOf<A0> as PartialEquiv>::equiv(a0, b0),
+                    <ModelOf<A1> as PartialEquiv>::equiv(a1, b1),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<ModelOf<A0>, ModelOf<A1>>(
+                    a0,
+                    b0,
+                    a1,
+                    b1,
+                    <ModelOf<A0> as PartialEquiv>::equiv(a0, b0),
+                    <ModelOf<A1> as PartialEquiv>::equiv(a1, b1),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_3<A0: Logical + Copy, A1: Logical + Copy, A2: Logical + Copy>(
+    a0: A0,
+    a1: A1,
+    a2: A2,
+) -> (A0, A1, A2) {
+    (a0, a1, a2)
+}
+
+logic fn same_3<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard + PartialEq>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2
+}
+
+fn compare_3<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>)>(
+                (a0, a1, a2),
+                (b0, b1, b2),
+                a0 == b0 && a1 == b1 && a2 == b2,
+                r,
+            )
+        ),
+    )
+{
+    let first # h = compare_2(&a0, &b0, &a1, &b1);
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<(ModelOf<A0>, ModelOf<A1>), ModelOf<A2>>(
+                    models_2<ModelOf<A0>, ModelOf<A1>>(a0, a1),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(b0, b1),
+                    a2,
+                    b2,
+                    same_2<A0, A1>(a0, b0, a1, b1),
+                    <ModelOf<A2> as PartialEquiv>::equiv(a2, b2),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a2.cmp(&b2);
+            let decided =
+                last_decides<(ModelOf<A0>, ModelOf<A1>), ModelOf<A2>>(
+                    models_2<ModelOf<A0>, ModelOf<A1>>(a0, a1),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(b0, b1),
+                    a2,
+                    b2,
+                    same_2<A0, A1>(a0, b0, a1, b1),
+                    <ModelOf<A2> as PartialEquiv>::equiv(a2, b2),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<(ModelOf<A0>, ModelOf<A1>), ModelOf<A2>>(
+                    models_2<ModelOf<A0>, ModelOf<A1>>(a0, a1),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(b0, b1),
+                    a2,
+                    b2,
+                    same_2<A0, A1>(a0, b0, a1, b1),
+                    <ModelOf<A2> as PartialEquiv>::equiv(a2, b2),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_4<A0: Logical + Copy, A1: Logical + Copy, A2: Logical + Copy, A3: Logical + Copy>(
+    a0: A0,
+    a1: A1,
+    a2: A2,
+    a3: A3,
+) -> (A0, A1, A2, A3) {
+    (a0, a1, a2, a3)
+}
+
+logic fn same_4<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3
+}
+
+fn compare_4<A0: ?Discard + Ord, A1: ?Discard + Ord, A2: ?Discard + Ord, A3: ?Discard + Ord>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+    a3: &A3,
+    b3: &A3,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>)>(
+                (a0, a1, a2, a3),
+                (b0, b1, b2, b3),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3,
+                r,
+            )
+        ),
+    )
+{
+    let first # h = compare_3(&a0, &b0, &a1, &b1, &a2, &b2);
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>), ModelOf<A3>>(
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(a0, a1, a2),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(b0, b1, b2),
+                    a3,
+                    b3,
+                    same_3<A0, A1, A2>(a0, b0, a1, b1, a2, b2),
+                    <ModelOf<A3> as PartialEquiv>::equiv(a3, b3),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a3.cmp(&b3);
+            let decided =
+                last_decides<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>), ModelOf<A3>>(
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(a0, a1, a2),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(b0, b1, b2),
+                    a3,
+                    b3,
+                    same_3<A0, A1, A2>(a0, b0, a1, b1, a2, b2),
+                    <ModelOf<A3> as PartialEquiv>::equiv(a3, b3),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>), ModelOf<A3>>(
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(a0, a1, a2),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(b0, b1, b2),
+                    a3,
+                    b3,
+                    same_3<A0, A1, A2>(a0, b0, a1, b1, a2, b2),
+                    <ModelOf<A3> as PartialEquiv>::equiv(a3, b3),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_5<
+    A0: Logical + Copy,
+    A1: Logical + Copy,
+    A2: Logical + Copy,
+    A3: Logical + Copy,
+    A4: Logical + Copy,
+>(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4) -> (A0, A1, A2, A3, A4) {
+    (a0, a1, a2, a3, a4)
+}
+
+logic fn same_5<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+    A4: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+    a4: ModelOf<A4>,
+    b4: ModelOf<A4>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4
+}
+
+fn compare_5<
+    A0: ?Discard + Ord,
+    A1: ?Discard + Ord,
+    A2: ?Discard + Ord,
+    A3: ?Discard + Ord,
+    A4: ?Discard + Ord,
+>(a0: &A0, b0: &A0, a1: &A1, b1: &A1, a2: &A2, b2: &A2, a3: &A3, b3: &A3, a4: &A4, b4: &A4) -> (
+    r: Ordering,
+)
+    gives(
+        @(
+            compares<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>)>(
+                (a0, a1, a2, a3, a4),
+                (b0, b1, b2, b3, b4),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4,
+                r,
+            )
+        ),
+    )
+{
+    let first # h = compare_4(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3);
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>), ModelOf<A4>>(
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(a0, a1, a2, a3),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(b0, b1, b2, b3),
+                    a4,
+                    b4,
+                    same_4<A0, A1, A2, A3>(a0, b0, a1, b1, a2, b2, a3, b3),
+                    <ModelOf<A4> as PartialEquiv>::equiv(a4, b4),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a4.cmp(&b4);
+            let decided =
+                last_decides<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>), ModelOf<A4>>(
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(a0, a1, a2, a3),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(b0, b1, b2, b3),
+                    a4,
+                    b4,
+                    same_4<A0, A1, A2, A3>(a0, b0, a1, b1, a2, b2, a3, b3),
+                    <ModelOf<A4> as PartialEquiv>::equiv(a4, b4),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>), ModelOf<A4>>(
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(a0, a1, a2, a3),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(b0, b1, b2, b3),
+                    a4,
+                    b4,
+                    same_4<A0, A1, A2, A3>(a0, b0, a1, b1, a2, b2, a3, b3),
+                    <ModelOf<A4> as PartialEquiv>::equiv(a4, b4),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_6<
+    A0: Logical + Copy,
+    A1: Logical + Copy,
+    A2: Logical + Copy,
+    A3: Logical + Copy,
+    A4: Logical + Copy,
+    A5: Logical + Copy,
+>(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5) -> (A0, A1, A2, A3, A4, A5) {
+    (a0, a1, a2, a3, a4, a5)
+}
+
+logic fn same_6<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+    A4: ?Discard + PartialEq,
+    A5: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+    a4: ModelOf<A4>,
+    b4: ModelOf<A4>,
+    a5: ModelOf<A5>,
+    b5: ModelOf<A5>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5
+}
+
+fn compare_6<
+    A0: ?Discard + Ord,
+    A1: ?Discard + Ord,
+    A2: ?Discard + Ord,
+    A3: ?Discard + Ord,
+    A4: ?Discard + Ord,
+    A5: ?Discard + Ord,
+>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+    a3: &A3,
+    b3: &A3,
+    a4: &A4,
+    b4: &A4,
+    a5: &A5,
+    b5: &A5,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<
+                (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>),
+            >(
+                (a0, a1, a2, a3, a4, a5),
+                (b0, b1, b2, b3, b4, b5),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5,
+                r,
+            )
+        ),
+    )
+{
+    let first # h = compare_5(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4);
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>),
+                    ModelOf<A5>,
+                >(
+                    models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
+                        a0,
+                        a1,
+                        a2,
+                        a3,
+                        a4,
+                    ),
+                    models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
+                        b0,
+                        b1,
+                        b2,
+                        b3,
+                        b4,
+                    ),
+                    a5,
+                    b5,
+                    same_5<A0, A1, A2, A3, A4>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4),
+                    <ModelOf<A5> as PartialEquiv>::equiv(a5, b5),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a5.cmp(&b5);
+            let decided =
+                last_decides<
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>),
+                    ModelOf<A5>,
+                >(
+                    models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
+                        a0,
+                        a1,
+                        a2,
+                        a3,
+                        a4,
+                    ),
+                    models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
+                        b0,
+                        b1,
+                        b2,
+                        b3,
+                        b4,
+                    ),
+                    a5,
+                    b5,
+                    same_5<A0, A1, A2, A3, A4>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4),
+                    <ModelOf<A5> as PartialEquiv>::equiv(a5, b5),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>),
+                    ModelOf<A5>,
+                >(
+                    models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
+                        a0,
+                        a1,
+                        a2,
+                        a3,
+                        a4,
+                    ),
+                    models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
+                        b0,
+                        b1,
+                        b2,
+                        b3,
+                        b4,
+                    ),
+                    a5,
+                    b5,
+                    same_5<A0, A1, A2, A3, A4>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4),
+                    <ModelOf<A5> as PartialEquiv>::equiv(a5, b5),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_7<
+    A0: Logical + Copy,
+    A1: Logical + Copy,
+    A2: Logical + Copy,
+    A3: Logical + Copy,
+    A4: Logical + Copy,
+    A5: Logical + Copy,
+    A6: Logical + Copy,
+>(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6) -> (A0, A1, A2, A3, A4, A5, A6) {
+    (a0, a1, a2, a3, a4, a5, a6)
+}
+
+logic fn same_7<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+    A4: ?Discard + PartialEq,
+    A5: ?Discard + PartialEq,
+    A6: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+    a4: ModelOf<A4>,
+    b4: ModelOf<A4>,
+    a5: ModelOf<A5>,
+    b5: ModelOf<A5>,
+    a6: ModelOf<A6>,
+    b6: ModelOf<A6>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6
+}
+
+fn compare_7<
+    A0: ?Discard + Ord,
+    A1: ?Discard + Ord,
+    A2: ?Discard + Ord,
+    A3: ?Discard + Ord,
+    A4: ?Discard + Ord,
+    A5: ?Discard + Ord,
+    A6: ?Discard + Ord,
+>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+    a3: &A3,
+    b3: &A3,
+    a4: &A4,
+    b4: &A4,
+    a5: &A5,
+    b5: &A5,
+    a6: &A6,
+    b6: &A6,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<
+                (
+                    ModelOf<A0>,
+                    ModelOf<A1>,
+                    ModelOf<A2>,
+                    ModelOf<A3>,
+                    ModelOf<A4>,
+                    ModelOf<A5>,
+                    ModelOf<A6>,
+                ),
+            >(
+                (a0, a1, a2, a3, a4, a5, a6),
+                (b0, b1, b2, b3, b4, b5, b6),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6,
+                r,
+            )
+        ),
+    )
+{
+    let first # h = compare_6(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5);
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>),
+                    ModelOf<A6>,
+                >(
+                    models_6<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                    >(a0, a1, a2, a3, a4, a5),
+                    models_6<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                    >(b0, b1, b2, b3, b4, b5),
+                    a6,
+                    b6,
+                    same_6<A0, A1, A2, A3, A4, A5>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5),
+                    <ModelOf<A6> as PartialEquiv>::equiv(a6, b6),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a6.cmp(&b6);
+            let decided =
+                last_decides<
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>),
+                    ModelOf<A6>,
+                >(
+                    models_6<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                    >(a0, a1, a2, a3, a4, a5),
+                    models_6<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                    >(b0, b1, b2, b3, b4, b5),
+                    a6,
+                    b6,
+                    same_6<A0, A1, A2, A3, A4, A5>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5),
+                    <ModelOf<A6> as PartialEquiv>::equiv(a6, b6),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<
+                    (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>),
+                    ModelOf<A6>,
+                >(
+                    models_6<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                    >(a0, a1, a2, a3, a4, a5),
+                    models_6<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                    >(b0, b1, b2, b3, b4, b5),
+                    a6,
+                    b6,
+                    same_6<A0, A1, A2, A3, A4, A5>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5),
+                    <ModelOf<A6> as PartialEquiv>::equiv(a6, b6),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_8<
+    A0: Logical + Copy,
+    A1: Logical + Copy,
+    A2: Logical + Copy,
+    A3: Logical + Copy,
+    A4: Logical + Copy,
+    A5: Logical + Copy,
+    A6: Logical + Copy,
+    A7: Logical + Copy,
+>(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7) -> (
+    A0,
+    A1,
+    A2,
+    A3,
+    A4,
+    A5,
+    A6,
+    A7,
+) {
+    (a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+logic fn same_8<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+    A4: ?Discard + PartialEq,
+    A5: ?Discard + PartialEq,
+    A6: ?Discard + PartialEq,
+    A7: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+    a4: ModelOf<A4>,
+    b4: ModelOf<A4>,
+    a5: ModelOf<A5>,
+    b5: ModelOf<A5>,
+    a6: ModelOf<A6>,
+    b6: ModelOf<A6>,
+    a7: ModelOf<A7>,
+    b7: ModelOf<A7>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7
+}
+
+fn compare_8<
+    A0: ?Discard + Ord,
+    A1: ?Discard + Ord,
+    A2: ?Discard + Ord,
+    A3: ?Discard + Ord,
+    A4: ?Discard + Ord,
+    A5: ?Discard + Ord,
+    A6: ?Discard + Ord,
+    A7: ?Discard + Ord,
+>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+    a3: &A3,
+    b3: &A3,
+    a4: &A4,
+    b4: &A4,
+    a5: &A5,
+    b5: &A5,
+    a6: &A6,
+    b6: &A6,
+    a7: &A7,
+    b7: &A7,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<
+                (
+                    ModelOf<A0>,
+                    ModelOf<A1>,
+                    ModelOf<A2>,
+                    ModelOf<A3>,
+                    ModelOf<A4>,
+                    ModelOf<A5>,
+                    ModelOf<A6>,
+                    ModelOf<A7>,
+                ),
+            >(
+                (a0, a1, a2, a3, a4, a5, a6, a7),
+                (b0, b1, b2, b3, b4, b5, b6, b7),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6
+                    && a7 == b7,
+                r,
+            )
+        ),
+    )
+{
+    let first # h = compare_7(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5, &a6, &b6);
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    ),
+                    ModelOf<A7>,
+                >(
+                    models_7<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    >(a0, a1, a2, a3, a4, a5, a6),
+                    models_7<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    >(b0, b1, b2, b3, b4, b5, b6),
+                    a7,
+                    b7,
+                    same_7<A0, A1, A2, A3, A4, A5, A6>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                    ),
+                    <ModelOf<A7> as PartialEquiv>::equiv(a7, b7),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a7.cmp(&b7);
+            let decided =
+                last_decides<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    ),
+                    ModelOf<A7>,
+                >(
+                    models_7<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    >(a0, a1, a2, a3, a4, a5, a6),
+                    models_7<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    >(b0, b1, b2, b3, b4, b5, b6),
+                    a7,
+                    b7,
+                    same_7<A0, A1, A2, A3, A4, A5, A6>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                    ),
+                    <ModelOf<A7> as PartialEquiv>::equiv(a7, b7),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    ),
+                    ModelOf<A7>,
+                >(
+                    models_7<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    >(a0, a1, a2, a3, a4, a5, a6),
+                    models_7<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                    >(b0, b1, b2, b3, b4, b5, b6),
+                    a7,
+                    b7,
+                    same_7<A0, A1, A2, A3, A4, A5, A6>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                    ),
+                    <ModelOf<A7> as PartialEquiv>::equiv(a7, b7),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_9<
+    A0: Logical + Copy,
+    A1: Logical + Copy,
+    A2: Logical + Copy,
+    A3: Logical + Copy,
+    A4: Logical + Copy,
+    A5: Logical + Copy,
+    A6: Logical + Copy,
+    A7: Logical + Copy,
+    A8: Logical + Copy,
+>(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8) -> (
+    A0,
+    A1,
+    A2,
+    A3,
+    A4,
+    A5,
+    A6,
+    A7,
+    A8,
+) {
+    (a0, a1, a2, a3, a4, a5, a6, a7, a8)
+}
+
+logic fn same_9<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+    A4: ?Discard + PartialEq,
+    A5: ?Discard + PartialEq,
+    A6: ?Discard + PartialEq,
+    A7: ?Discard + PartialEq,
+    A8: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+    a4: ModelOf<A4>,
+    b4: ModelOf<A4>,
+    a5: ModelOf<A5>,
+    b5: ModelOf<A5>,
+    a6: ModelOf<A6>,
+    b6: ModelOf<A6>,
+    a7: ModelOf<A7>,
+    b7: ModelOf<A7>,
+    a8: ModelOf<A8>,
+    b8: ModelOf<A8>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7
+        && a8 == b8
+}
+
+fn compare_9<
+    A0: ?Discard + Ord,
+    A1: ?Discard + Ord,
+    A2: ?Discard + Ord,
+    A3: ?Discard + Ord,
+    A4: ?Discard + Ord,
+    A5: ?Discard + Ord,
+    A6: ?Discard + Ord,
+    A7: ?Discard + Ord,
+    A8: ?Discard + Ord,
+>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+    a3: &A3,
+    b3: &A3,
+    a4: &A4,
+    b4: &A4,
+    a5: &A5,
+    b5: &A5,
+    a6: &A6,
+    b6: &A6,
+    a7: &A7,
+    b7: &A7,
+    a8: &A8,
+    b8: &A8,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<
+                (
+                    ModelOf<A0>,
+                    ModelOf<A1>,
+                    ModelOf<A2>,
+                    ModelOf<A3>,
+                    ModelOf<A4>,
+                    ModelOf<A5>,
+                    ModelOf<A6>,
+                    ModelOf<A7>,
+                    ModelOf<A8>,
+                ),
+            >(
+                (a0, a1, a2, a3, a4, a5, a6, a7, a8),
+                (b0, b1, b2, b3, b4, b5, b6, b7, b8),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6
+                    && a7 == b7
+                    && a8 == b8,
+                r,
+            )
+        ),
+    )
+{
+    let first # h =
+        compare_8(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5, &a6, &b6, &a7, &b7);
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    ),
+                    ModelOf<A8>,
+                >(
+                    models_8<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7),
+                    models_8<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7),
+                    a8,
+                    b8,
+                    same_8<A0, A1, A2, A3, A4, A5, A6, A7>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                    ),
+                    <ModelOf<A8> as PartialEquiv>::equiv(a8, b8),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a8.cmp(&b8);
+            let decided =
+                last_decides<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    ),
+                    ModelOf<A8>,
+                >(
+                    models_8<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7),
+                    models_8<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7),
+                    a8,
+                    b8,
+                    same_8<A0, A1, A2, A3, A4, A5, A6, A7>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                    ),
+                    <ModelOf<A8> as PartialEquiv>::equiv(a8, b8),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    ),
+                    ModelOf<A8>,
+                >(
+                    models_8<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7),
+                    models_8<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7),
+                    a8,
+                    b8,
+                    same_8<A0, A1, A2, A3, A4, A5, A6, A7>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                    ),
+                    <ModelOf<A8> as PartialEquiv>::equiv(a8, b8),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_10<
+    A0: Logical + Copy,
+    A1: Logical + Copy,
+    A2: Logical + Copy,
+    A3: Logical + Copy,
+    A4: Logical + Copy,
+    A5: Logical + Copy,
+    A6: Logical + Copy,
+    A7: Logical + Copy,
+    A8: Logical + Copy,
+    A9: Logical + Copy,
+>(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9) -> (
+    A0,
+    A1,
+    A2,
+    A3,
+    A4,
+    A5,
+    A6,
+    A7,
+    A8,
+    A9,
+) {
+    (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+}
+
+logic fn same_10<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+    A4: ?Discard + PartialEq,
+    A5: ?Discard + PartialEq,
+    A6: ?Discard + PartialEq,
+    A7: ?Discard + PartialEq,
+    A8: ?Discard + PartialEq,
+    A9: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+    a4: ModelOf<A4>,
+    b4: ModelOf<A4>,
+    a5: ModelOf<A5>,
+    b5: ModelOf<A5>,
+    a6: ModelOf<A6>,
+    b6: ModelOf<A6>,
+    a7: ModelOf<A7>,
+    b7: ModelOf<A7>,
+    a8: ModelOf<A8>,
+    b8: ModelOf<A8>,
+    a9: ModelOf<A9>,
+    b9: ModelOf<A9>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7
+        && a8 == b8
+        && a9 == b9
+}
+
+fn compare_10<
+    A0: ?Discard + Ord,
+    A1: ?Discard + Ord,
+    A2: ?Discard + Ord,
+    A3: ?Discard + Ord,
+    A4: ?Discard + Ord,
+    A5: ?Discard + Ord,
+    A6: ?Discard + Ord,
+    A7: ?Discard + Ord,
+    A8: ?Discard + Ord,
+    A9: ?Discard + Ord,
+>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+    a3: &A3,
+    b3: &A3,
+    a4: &A4,
+    b4: &A4,
+    a5: &A5,
+    b5: &A5,
+    a6: &A6,
+    b6: &A6,
+    a7: &A7,
+    b7: &A7,
+    a8: &A8,
+    b8: &A8,
+    a9: &A9,
+    b9: &A9,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<
+                (
+                    ModelOf<A0>,
+                    ModelOf<A1>,
+                    ModelOf<A2>,
+                    ModelOf<A3>,
+                    ModelOf<A4>,
+                    ModelOf<A5>,
+                    ModelOf<A6>,
+                    ModelOf<A7>,
+                    ModelOf<A8>,
+                    ModelOf<A9>,
+                ),
+            >(
+                (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9),
+                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6
+                    && a7 == b7
+                    && a8 == b8
+                    && a9 == b9,
+                r,
+            )
+        ),
+    )
+{
+    let first # h =
+        compare_9(
+            &a0,
+            &b0,
+            &a1,
+            &b1,
+            &a2,
+            &b2,
+            &a3,
+            &b3,
+            &a4,
+            &b4,
+            &a5,
+            &b5,
+            &a6,
+            &b6,
+            &a7,
+            &b7,
+            &a8,
+            &b8,
+        );
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    ),
+                    ModelOf<A9>,
+                >(
+                    models_9<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8),
+                    models_9<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8),
+                    a9,
+                    b9,
+                    same_9<A0, A1, A2, A3, A4, A5, A6, A7, A8>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                    ),
+                    <ModelOf<A9> as PartialEquiv>::equiv(a9, b9),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a9.cmp(&b9);
+            let decided =
+                last_decides<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    ),
+                    ModelOf<A9>,
+                >(
+                    models_9<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8),
+                    models_9<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8),
+                    a9,
+                    b9,
+                    same_9<A0, A1, A2, A3, A4, A5, A6, A7, A8>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                    ),
+                    <ModelOf<A9> as PartialEquiv>::equiv(a9, b9),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    ),
+                    ModelOf<A9>,
+                >(
+                    models_9<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8),
+                    models_9<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8),
+                    a9,
+                    b9,
+                    same_9<A0, A1, A2, A3, A4, A5, A6, A7, A8>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                    ),
+                    <ModelOf<A9> as PartialEquiv>::equiv(a9, b9),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_11<
+    A0: Logical + Copy,
+    A1: Logical + Copy,
+    A2: Logical + Copy,
+    A3: Logical + Copy,
+    A4: Logical + Copy,
+    A5: Logical + Copy,
+    A6: Logical + Copy,
+    A7: Logical + Copy,
+    A8: Logical + Copy,
+    A9: Logical + Copy,
+    A10: Logical + Copy,
+>(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9, a10: A10) -> (
+    A0,
+    A1,
+    A2,
+    A3,
+    A4,
+    A5,
+    A6,
+    A7,
+    A8,
+    A9,
+    A10,
+) {
+    (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
+}
+
+logic fn same_11<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+    A4: ?Discard + PartialEq,
+    A5: ?Discard + PartialEq,
+    A6: ?Discard + PartialEq,
+    A7: ?Discard + PartialEq,
+    A8: ?Discard + PartialEq,
+    A9: ?Discard + PartialEq,
+    A10: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+    a4: ModelOf<A4>,
+    b4: ModelOf<A4>,
+    a5: ModelOf<A5>,
+    b5: ModelOf<A5>,
+    a6: ModelOf<A6>,
+    b6: ModelOf<A6>,
+    a7: ModelOf<A7>,
+    b7: ModelOf<A7>,
+    a8: ModelOf<A8>,
+    b8: ModelOf<A8>,
+    a9: ModelOf<A9>,
+    b9: ModelOf<A9>,
+    a10: ModelOf<A10>,
+    b10: ModelOf<A10>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7
+        && a8 == b8
+        && a9 == b9
+        && a10 == b10
+}
+
+fn compare_11<
+    A0: ?Discard + Ord,
+    A1: ?Discard + Ord,
+    A2: ?Discard + Ord,
+    A3: ?Discard + Ord,
+    A4: ?Discard + Ord,
+    A5: ?Discard + Ord,
+    A6: ?Discard + Ord,
+    A7: ?Discard + Ord,
+    A8: ?Discard + Ord,
+    A9: ?Discard + Ord,
+    A10: ?Discard + Ord,
+>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+    a3: &A3,
+    b3: &A3,
+    a4: &A4,
+    b4: &A4,
+    a5: &A5,
+    b5: &A5,
+    a6: &A6,
+    b6: &A6,
+    a7: &A7,
+    b7: &A7,
+    a8: &A8,
+    b8: &A8,
+    a9: &A9,
+    b9: &A9,
+    a10: &A10,
+    b10: &A10,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<
+                (
+                    ModelOf<A0>,
+                    ModelOf<A1>,
+                    ModelOf<A2>,
+                    ModelOf<A3>,
+                    ModelOf<A4>,
+                    ModelOf<A5>,
+                    ModelOf<A6>,
+                    ModelOf<A7>,
+                    ModelOf<A8>,
+                    ModelOf<A9>,
+                    ModelOf<A10>,
+                ),
+            >(
+                (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10),
+                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6
+                    && a7 == b7
+                    && a8 == b8
+                    && a9 == b9
+                    && a10 == b10,
+                r,
+            )
+        ),
+    )
+{
+    let first # h =
+        compare_10(
+            &a0,
+            &b0,
+            &a1,
+            &b1,
+            &a2,
+            &b2,
+            &a3,
+            &b3,
+            &a4,
+            &b4,
+            &a5,
+            &b5,
+            &a6,
+            &b6,
+            &a7,
+            &b7,
+            &a8,
+            &b8,
+            &a9,
+            &b9,
+        );
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    ),
+                    ModelOf<A10>,
+                >(
+                    models_10<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9),
+                    models_10<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
+                    a10,
+                    b10,
+                    same_10<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                        a9,
+                        b9,
+                    ),
+                    <ModelOf<A10> as PartialEquiv>::equiv(a10, b10),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a10.cmp(&b10);
+            let decided =
+                last_decides<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    ),
+                    ModelOf<A10>,
+                >(
+                    models_10<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9),
+                    models_10<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
+                    a10,
+                    b10,
+                    same_10<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                        a9,
+                        b9,
+                    ),
+                    <ModelOf<A10> as PartialEquiv>::equiv(a10, b10),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    ),
+                    ModelOf<A10>,
+                >(
+                    models_10<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9),
+                    models_10<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
+                    a10,
+                    b10,
+                    same_10<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                        a9,
+                        b9,
+                    ),
+                    <ModelOf<A10> as PartialEquiv>::equiv(a10, b10),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
+    }
+}
+
+// The model of a tuple whose components are lent one by one.
+logic fn models_12<
+    A0: Logical + Copy,
+    A1: Logical + Copy,
+    A2: Logical + Copy,
+    A3: Logical + Copy,
+    A4: Logical + Copy,
+    A5: Logical + Copy,
+    A6: Logical + Copy,
+    A7: Logical + Copy,
+    A8: Logical + Copy,
+    A9: Logical + Copy,
+    A10: Logical + Copy,
+    A11: Logical + Copy,
+>(
+    a0: A0,
+    a1: A1,
+    a2: A2,
+    a3: A3,
+    a4: A4,
+    a5: A5,
+    a6: A6,
+    a7: A7,
+    a8: A8,
+    a9: A9,
+    a10: A10,
+    a11: A11,
+) -> (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
+    (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
+}
+
+logic fn same_12<
+    A0: ?Discard + PartialEq,
+    A1: ?Discard + PartialEq,
+    A2: ?Discard + PartialEq,
+    A3: ?Discard + PartialEq,
+    A4: ?Discard + PartialEq,
+    A5: ?Discard + PartialEq,
+    A6: ?Discard + PartialEq,
+    A7: ?Discard + PartialEq,
+    A8: ?Discard + PartialEq,
+    A9: ?Discard + PartialEq,
+    A10: ?Discard + PartialEq,
+    A11: ?Discard + PartialEq,
+>(
+    a0: ModelOf<A0>,
+    b0: ModelOf<A0>,
+    a1: ModelOf<A1>,
+    b1: ModelOf<A1>,
+    a2: ModelOf<A2>,
+    b2: ModelOf<A2>,
+    a3: ModelOf<A3>,
+    b3: ModelOf<A3>,
+    a4: ModelOf<A4>,
+    b4: ModelOf<A4>,
+    a5: ModelOf<A5>,
+    b5: ModelOf<A5>,
+    a6: ModelOf<A6>,
+    b6: ModelOf<A6>,
+    a7: ModelOf<A7>,
+    b7: ModelOf<A7>,
+    a8: ModelOf<A8>,
+    b8: ModelOf<A8>,
+    a9: ModelOf<A9>,
+    b9: ModelOf<A9>,
+    a10: ModelOf<A10>,
+    b10: ModelOf<A10>,
+    a11: ModelOf<A11>,
+    b11: ModelOf<A11>,
+) -> Prop {
+    a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7
+        && a8 == b8
+        && a9 == b9
+        && a10 == b10
+        && a11 == b11
+}
+
+fn compare_12<
+    A0: ?Discard + Ord,
+    A1: ?Discard + Ord,
+    A2: ?Discard + Ord,
+    A3: ?Discard + Ord,
+    A4: ?Discard + Ord,
+    A5: ?Discard + Ord,
+    A6: ?Discard + Ord,
+    A7: ?Discard + Ord,
+    A8: ?Discard + Ord,
+    A9: ?Discard + Ord,
+    A10: ?Discard + Ord,
+    A11: ?Discard + Ord,
+>(
+    a0: &A0,
+    b0: &A0,
+    a1: &A1,
+    b1: &A1,
+    a2: &A2,
+    b2: &A2,
+    a3: &A3,
+    b3: &A3,
+    a4: &A4,
+    b4: &A4,
+    a5: &A5,
+    b5: &A5,
+    a6: &A6,
+    b6: &A6,
+    a7: &A7,
+    b7: &A7,
+    a8: &A8,
+    b8: &A8,
+    a9: &A9,
+    b9: &A9,
+    a10: &A10,
+    b10: &A10,
+    a11: &A11,
+    b11: &A11,
+) -> (r: Ordering)
+    gives(
+        @(
+            compares<
+                (
+                    ModelOf<A0>,
+                    ModelOf<A1>,
+                    ModelOf<A2>,
+                    ModelOf<A3>,
+                    ModelOf<A4>,
+                    ModelOf<A5>,
+                    ModelOf<A6>,
+                    ModelOf<A7>,
+                    ModelOf<A8>,
+                    ModelOf<A9>,
+                    ModelOf<A10>,
+                    ModelOf<A11>,
+                ),
+            >(
+                (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11),
+                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11),
+                a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6
+                    && a7 == b7
+                    && a8 == b8
+                    && a9 == b9
+                    && a10 == b10
+                    && a11 == b11,
+                r,
+            )
+        ),
+    )
+{
+    let first # h =
+        compare_11(
+            &a0,
+            &b0,
+            &a1,
+            &b1,
+            &a2,
+            &b2,
+            &a3,
+            &b3,
+            &a4,
+            &b4,
+            &a5,
+            &b5,
+            &a6,
+            &b6,
+            &a7,
+            &b7,
+            &a8,
+            &b8,
+            &a9,
+            &b9,
+            &a10,
+            &b10,
+        );
+    match first {
+        less: Ordering::Less => {
+            let decided =
+                prefix_less<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    ),
+                    ModelOf<A11>,
+                >(
+                    models_11<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10),
+                    models_11<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10),
+                    a11,
+                    b11,
+                    same_11<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                        a9,
+                        b9,
+                        a10,
+                        b10,
+                    ),
+                    <ModelOf<A11> as PartialEquiv>::equiv(a11, b11),
+                    first,
+                    h,
+                    less,
+                );
+            return Ordering::Less # (decided);
+        },
+        tie: Ordering::Equal => {
+            let second # k = a11.cmp(&b11);
+            let decided =
+                last_decides<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    ),
+                    ModelOf<A11>,
+                >(
+                    models_11<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10),
+                    models_11<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10),
+                    a11,
+                    b11,
+                    same_11<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                        a9,
+                        b9,
+                        a10,
+                        b10,
+                    ),
+                    <ModelOf<A11> as PartialEquiv>::equiv(a11, b11),
+                    first,
+                    second,
+                    h,
+                    tie,
+                    k,
+                );
+            return second # (decided);
+        },
+        greater: Ordering::Greater => {
+            let decided =
+                prefix_greater<
+                    (
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    ),
+                    ModelOf<A11>,
+                >(
+                    models_11<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10),
+                    models_11<
+                        ModelOf<A0>,
+                        ModelOf<A1>,
+                        ModelOf<A2>,
+                        ModelOf<A3>,
+                        ModelOf<A4>,
+                        ModelOf<A5>,
+                        ModelOf<A6>,
+                        ModelOf<A7>,
+                        ModelOf<A8>,
+                        ModelOf<A9>,
+                        ModelOf<A10>,
+                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10),
+                    a11,
+                    b11,
+                    same_11<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10>(
+                        a0,
+                        b0,
+                        a1,
+                        b1,
+                        a2,
+                        b2,
+                        a3,
+                        b3,
+                        a4,
+                        b4,
+                        a5,
+                        b5,
+                        a6,
+                        b6,
+                        a7,
+                        b7,
+                        a8,
+                        b8,
+                        a9,
+                        b9,
+                        a10,
+                        b10,
+                    ),
+                    <ModelOf<A11> as PartialEquiv>::equiv(a11, b11),
+                    first,
+                    h,
+                    greater,
+                );
+            return Ordering::Greater # (decided);
+        },
     }
 }

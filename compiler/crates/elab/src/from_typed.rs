@@ -66,12 +66,14 @@ mod found;
 mod logic;
 mod opening;
 mod order;
+mod projection;
 mod props;
 mod quotient;
 mod ranges;
 mod results;
 mod search;
 mod strategy;
+mod telescope;
 mod term;
 mod trees;
 mod unused;
@@ -214,6 +216,11 @@ pub struct Env {
     pub logic_fns: LayeredMap<String, LogicDef>,
     /// Each logic fn's type, lowered before any body.
     logic_types: LayeredMap<String, LogicSignature>,
+    /// The logic fns std declares without a body, by path: the prelude
+    /// definition each one is. Known from the headers, so a signature and
+    /// a body name such a fn alike.
+    #[serde(default)]
+    prelude_fns: LayeredMap<String, String>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: LayeredMap<String, GiveCounts>,
@@ -221,6 +228,8 @@ pub struct Env {
     /// (`elab.accessor-extent`).
     #[serde(default)]
     pub accessors: LayeredSet<String>,
+    #[serde(default)]
+    element_projections: LayeredSet<String>,
     /// The accessors that yield a tuple of places (`fn.accessor.one`): a
     /// call of one holds a tuple whose components are the places.
     #[serde(default)]
@@ -591,6 +600,12 @@ impl Env {
                 def.adapter = None;
             }
         }
+        self.share();
+    }
+
+    /// Makes what this view holds so far shared by its clones, and keeps
+    /// all of it: the library's own bodies are still to be elaborated.
+    fn share(&mut self) {
         self.adts.0.freeze();
         self.adts.1.freeze();
         self.model_inductives.freeze();
@@ -614,6 +629,7 @@ impl Env {
         self.logic_types.freeze();
         self.gives.freeze();
         self.accessors.freeze();
+        self.element_projections.freeze();
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
         self.statics.freeze();
@@ -1145,7 +1161,11 @@ impl Env {
     /// The view of a set of declarations, its terms in `st`, for a target
     /// that aligns scalars to their size.
     pub fn of(st: &mut Store, pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
-        Env::empty(pointer_width).with(st, decls)
+        // Clients extend a clone of the completed environment. Share its
+        // declarations even when the library was built directly from source.
+        let mut env = Env::empty(pointer_width).with(st, decls);
+        env.share();
+        env
     }
 
     /// The declared proposition Core names `name`.
@@ -1229,8 +1249,10 @@ impl Env {
             model_inductives: LayeredVec::new(),
             logic_fns: LayeredMap::new(),
             logic_types: LayeredMap::new(),
+            prelude_fns: LayeredMap::new(),
             gives: LayeredMap::new(),
             accessors: LayeredSet::new(),
+            element_projections: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
             statics: LayeredMap::new(),
@@ -1387,6 +1409,9 @@ impl Env {
                     }
                     if f.ret_mode != t::Mode::Val {
                         env.accessors.insert(path.to_string());
+                        if projection::element(f) {
+                            env.element_projections.insert(path.to_string());
+                        }
                         if !f.ret_places.is_empty() {
                             env.tuple_accessors.insert(path.to_string());
                         }
@@ -1421,6 +1446,13 @@ impl Env {
                     inputs.logic.insert(path, inputs.functions.len());
                     inputs.functions.push((d, f));
                     let path = path.to_string();
+                    if f.body.is_none()
+                        && let Some(name) = f.attrs.lang.as_deref().and_then(logic::logic_lang_item)
+                        // a layout's takes the target's largest size first
+                        && !name.starts_with("Layout.")
+                    {
+                        env.prelude_fns.insert(path.clone(), name.to_string());
+                    }
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
@@ -2120,6 +2152,12 @@ impl Env {
                 let path = d.path_of(*path);
                 self.perms.contains(path) || self.logical_adts.contains_key(path)
             }
+            // ModelOf<T> lowers to a logical field even for a runtime T.
+            t::Ty::Assoc { r#trait, args, .. }
+                if d.path_of(*r#trait) == MODEL && args.len() == 1 =>
+            {
+                true
+            }
             // a parameter bound `Logical`, as `C: Charter` is, stands for a
             // logical type (`types.logical`), as for a function's parameter
             t::Ty::Param(a) => {
@@ -2656,6 +2694,7 @@ fn elaborate_with_reads(
                         Origins {
                             chain,
                             bounds: body.bounds,
+                            ranges: body.ranges,
                             strategies: body.strategies,
                             returned: body.returned,
                             guarantees: body.guarantees,
@@ -3478,6 +3517,12 @@ fn build_interface(
         return None;
     };
     let path = d.path_of(d.path).to_string();
+    // Model projections have dedicated lowering. Core emits no trait
+    // declaration for Model, so generic logic definitions and calls
+    // must not bind or pass a dictionary for this universal bound.
+    if path == MODEL {
+        return None;
+    }
     // a trait bound to Core's by language item has Core's name
     let core = env
         .bound
@@ -6325,6 +6370,16 @@ impl Element {
     }
 }
 
+/// A range `array[0..hi]` that covers its array.
+#[derive(Clone)]
+struct Covering {
+    array: c::Place,
+    hi: c::Operand,
+    /// the snapshot type of the array's elements
+    snapshot: c::TmTree,
+    len: c::TmTree,
+}
+
 #[derive(Clone, Copy)]
 struct Types<'a> {
     env: &'a Env,
@@ -6717,7 +6772,10 @@ impl Types<'_> {
             *id == interface
                 && matches!(
                     name.as_str(),
-                    "logic.partial_equiv" | "logic.equiv" | "logic.exact_equiv"
+                    "logic.partial_equiv"
+                        | "logic.equiv"
+                        | "logic.exact_equiv"
+                        | "logic.total_order"
                 )
         }) {
             match self.d.ty(id) {
@@ -7322,6 +7380,14 @@ impl Types<'_> {
             // std's `abort(&Abort) -> !` ends the run (RFC 0080 D7)
             Some(item) if item == ABORT && f.body.is_none() => Some(c::Intrinsic::Abort),
             Some(item) if item == UNREACHABLE => None,
+            // an ordinary Core function, whose mark type checking read
+            Some(item)
+                if t::PROJECTIONS.contains(&item.as_str())
+                    && f.attrs.trusted
+                    && f.body.is_some() =>
+            {
+                None
+            }
             // std's grant of the roots to the entry is a trusted erased fn
             Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
             Some(item)
@@ -7859,6 +7925,9 @@ pub struct Origin {
 pub struct Origins {
     /// Bounds obligations may occur inside operands of the same statement.
     pub bounds: BTreeMap<u32, t::NodeId>,
+    /// The ranges whose bounds are stated as facts, each fact's statement
+    /// having the range as its node.
+    pub ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
     /// The holes of written proofs a return compares with the declared
@@ -8227,7 +8296,17 @@ fn rebased(q: &c::Place, p: &c::Place, v: &str, xs: &[(String, c::Ty)]) -> Optio
 }
 
 fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
-    frames
+    // Frames wrap their continuation from last to first. Keep the
+    // origins reversed as well, so each statement costs one push
+    // instead of copying the entire suffix. Restore source order
+    // whenever the chain becomes a child or leaves this function.
+    fn reverse(mut chain: Vec<Origin>) -> Vec<Origin> {
+        chain.reverse();
+        chain
+    }
+
+    let tail = (tail.0, reverse(tail.1));
+    let closed = frames
         .into_iter()
         .rev()
         .fold(tail, |(rest, chain), (node, f)| {
@@ -8236,7 +8315,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Assign { value, .. } => *value,
                 _ => node,
             };
-            let (stmt, children, chain) = match f {
+            let (stmt, children, mut chain) = match f {
                 Frame::Var { x, ty } => (c::Stmt::Var { x, ty, rest }, vec![], chain),
                 Frame::Assign { p, r, .. } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
@@ -8327,7 +8406,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
                 Frame::Commit { o, h, v, arms } => {
-                    let mut live = Some((*rest, chain));
+                    let mut live = Some((*rest, reverse(chain)));
                     let mut stmts = vec![];
                     let mut children = vec![];
                     for (w, binds, closed) in arms {
@@ -8349,7 +8428,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     continues_on_true,
                     exit,
                 } => {
-                    let live = (*rest, chain);
+                    let live = (*rest, reverse(chain));
                     let (stmt, children) = if continues_on_true {
                         bool_case(o, h, live, exit)
                     } else {
@@ -8370,7 +8449,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         body: rest,
                         rest: Box::new(r),
                     },
-                    vec![chain, rchain],
+                    vec![reverse(chain), rchain],
                     vec![],
                 ),
                 Frame::Shared {
@@ -8408,18 +8487,18 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         body: Box::new(b),
                         rest,
                     },
-                    vec![bchain, chain],
+                    vec![bchain, reverse(chain)],
                     vec![],
                 ),
             };
-            let mut out = vec![Origin {
+            chain.push(Origin {
                 node,
                 value,
                 children,
-            }];
-            out.extend(chain);
-            (stmt, out)
-        })
+            });
+            (stmt, chain)
+        });
+    (closed.0, reverse(closed.1))
 }
 
 /// Explicit arguments reserve their places before any implicit choice.
@@ -8999,6 +9078,8 @@ struct Body<'a> {
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
     bounds: BTreeMap<u32, t::NodeId>,
+    /// The ranges whose bounds are facts of the block.
+    ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     strategies: BTreeMap<u32, t::NodeId>,
     /// The written-proof holes a return compares with the result.
@@ -9015,6 +9096,8 @@ struct Body<'a> {
     /// Each element place an alias was bound to, by its sequence's place
     /// and its frozen index: what logic reads the alias as.
     elements: Vec<(c::Place, c::Operand, Element)>,
+    /// Each range that covers an array (`core.check.element`).
+    covering: Vec<Covering>,
     /// Contract outputs in declaration order, including owned permissions.
     split_result: Option<results::Split>,
     /// The Core type of an owned result, which a result whose proof
@@ -9054,6 +9137,7 @@ struct Body<'a> {
     returning: BTreeMap<String, (c::Ty, t::NodeId)>,
     /// An accessor's body: its tails and returns yield places.
     accessor: bool,
+    mutable_results: usize,
     /// How many places it yields, where its result is a tuple of them
     /// (`fn.accessor.one`); 0 otherwise.
     places: usize,
@@ -9068,6 +9152,9 @@ struct Body<'a> {
     /// which mode: a later call's lookup leaves them as the hold left
     /// them until it is released (`fn.contract.find.choice`).
     hold_entries: BTreeMap<String, Vec<(t::LocalId, t::Mode)>>,
+    /// The locals each hold keeps for itself, a part or the whole: logic
+    /// cannot read them until it is released.
+    exclusive: BTreeMap<String, Vec<String>>,
     /// The locals the latest `value_args` took, for a hold to keep.
     lent: Vec<(t::LocalId, t::Mode)>,
     /// The accessor calls an alias names, each with the depth of the block
@@ -9380,6 +9467,7 @@ impl<'a> Body<'a> {
         let (prop, _) = self.settle(template);
         let value = match value.kind {
             t::ExprKind::Hole => self.hole_at(value.node)?,
+            t::ExprKind::Lambda { .. } => self.logic_with_goal(value, Some(prop.clone()))?.0,
             _ => self.logic_term(value)?,
         };
         let x = self.fresh_kept(h);
@@ -9812,18 +9900,24 @@ impl<'a> Body<'a> {
             drop_self,
             next_id: 0,
             bounds: BTreeMap::new(),
+            ranges: vec![],
             strategies: BTreeMap::new(),
             returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
+            covering: vec![],
             gives: &f.gives,
             result_gives,
             result_temp: None,
             returning: BTreeMap::new(),
             giving: None,
             accessor: f.ret_mode != t::Mode::Val,
+            mutable_results: match &sig.ret {
+                c::FnResult::Places { components } => components.iter().filter(|c| c.0).count(),
+                _ => 0,
+            },
             places: f.ret_places.len(),
             yields: if f.ret_places.is_empty() {
                 vec![f.ret_mode == t::Mode::Mut]
@@ -9838,6 +9932,7 @@ impl<'a> Body<'a> {
             wrapped: BTreeMap::new(),
             release_counts: BTreeMap::new(),
             hold_entries: BTreeMap::new(),
+            exclusive: BTreeMap::new(),
             lent: vec![],
             exits: BTreeMap::new(),
             used_up: BTreeMap::new(),
@@ -10122,8 +10217,9 @@ impl<'a> Body<'a> {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
         let ps = self.end_other_aliases(ps)?;
+        let entries = self.giving.take().unwrap_or_default();
+        let gives = self.return_entries(entries)?;
         self.drop_all()?;
-        let gives = self.return_entries(vec![])?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
     }
@@ -10149,8 +10245,9 @@ impl<'a> Body<'a> {
         let ps = ps
             .into_iter()
             .zip(modes)
-            .map(|(p, exclusive)| c::Place::Loc {
-                x: self.hold_place(p, exclusive),
+            .map(|(p, exclusive)| {
+                let (_, p) = self.hold_view(p, exclusive);
+                self.fresh_bounds(p)
             })
             .collect();
         self.release_holds(|_, h| !through.contains(h))?;
@@ -10201,7 +10298,7 @@ impl<'a> Body<'a> {
         args.extend(self.value_args(e.node, needs)?);
         self.alias_temps
             .extend(self.seg.flow.scope[start..].iter().cloned());
-        largs.extend(self.entries(e.node, needs)?);
+        largs.extend(self.entries(e.node, needs, false)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds: Vec<String> = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
@@ -10224,6 +10321,11 @@ impl<'a> Body<'a> {
         }
         self.hold_entries
             .insert(x.clone(), mem::take(&mut self.lent));
+        let kept = args.iter().filter_map(|a| match a {
+            c::Arg::Mut { p } => root(p).map(String::from),
+            _ => None,
+        });
+        self.exclusive.insert(x.clone(), kept.collect());
         self.held_from
             .insert(x.clone(), args.iter().flat_map(lent_roots).collect());
         self.push(Frame::HoldCall {
@@ -10335,9 +10437,13 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        // the old value has nothing to drop: it is cleared, then written
-        self.push(Frame::Clear { p: p.clone() });
-        self.write_at(e.node, p, c::RVal::Use { o });
+        if matches!(p, c::Place::Field { .. }) {
+            // Clearing a field would leave the accessor's aggregate partial.
+            self.replace_operand(e, place, p, o, Dest::Discard)?;
+        } else {
+            self.push(Frame::Clear { p: p.clone() });
+            self.write_at(e.node, p, c::RVal::Use { o });
+        }
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
             self.release_hold(h);
@@ -10848,6 +10954,9 @@ impl<'a> Body<'a> {
 
     /// An alias's next use has its own bound obligations, in a new context.
     fn fresh_bounds(&mut self, mut p: c::Place) -> c::Place {
+        if let Some(Covering { array, hi, .. }) = self.covering(&p) {
+            return self.covering_range(array, hi).unwrap_or(p);
+        }
         element_steps(&mut p, &mut |_, proof| {
             let id = self.next_id;
             self.next_id += 1;
@@ -10959,7 +11068,133 @@ impl<'a> Body<'a> {
                     .ok()
             }
             c::Place::Stat { x } => self.tys.static_decl(x)?.value.clone(),
+            c::Place::Range { .. } => {
+                let Covering {
+                    array,
+                    hi,
+                    snapshot,
+                    len,
+                } = self.covering(p)?;
+                let at = self.place_snapshot(&array)?;
+                let hi = self.integer_snapshot(&hi)?;
+                let width = self.tys.env.pointer_width;
+                Some(c::tree::whole_range(width, snapshot, len, at, hi))
+            }
             _ => None,
+        }
+    }
+
+    /// The array the range `p` covers, where it covers one.
+    fn covering(&self, p: &c::Place) -> Option<Covering> {
+        let c::Place::Range { p, hi, .. } = p else {
+            return None;
+        };
+        self.covering
+            .iter()
+            .find(|c| c.array == **p && c.hi == **hi)
+            .cloned()
+    }
+
+    /// Record that the range `p[lo..hi]` of `base` covers an array, if it
+    /// does: `lo` is 0, and `hi` the array's length, which it is where the
+    /// program leaves it out (`whole`).
+    fn note_covering(
+        &mut self,
+        base: &t::Expr,
+        p: &c::Place,
+        [lo, hi]: [&c::Operand; 2],
+        whole: bool,
+    ) -> R<Option<Covering>> {
+        use c::tree as tr;
+        let width = self.tys.env.pointer_width;
+        let t::Ty::Array { elem, len } = self.tys.d.ty(base.ty) else {
+            return Ok(None);
+        };
+        let (elem, len) = (*elem, logic::len_tm(len));
+        let (Some(lo), Some(end)) = (self.integer_snapshot(lo), self.integer_snapshot(hi)) else {
+            return Ok(None);
+        };
+        let [lo, end] = [lo, end].map(|n| tr::int_model_of(width, false, n));
+        let end = if whole { &len } else { &end };
+        if !tr::covers(&lo, end, &len) {
+            return Ok(None);
+        }
+        let covering = Covering {
+            array: p.clone(),
+            hi: hi.clone(),
+            snapshot: self.tys.snapshot_type(base.node, elem)?,
+            len,
+        };
+        if !self
+            .covering
+            .iter()
+            .any(|c| c.array == covering.array && c.hi == covering.hi)
+        {
+            self.covering.push(covering.clone());
+        }
+        Ok(Some(covering))
+    }
+
+    /// The length of a range that covers an array as a fact of the rest of
+    /// the block, as [`Self::range_length`] states another's.
+    fn covering_length(&mut self, covering: &Covering) {
+        use c::tree as tr;
+        let Covering {
+            array,
+            hi,
+            snapshot,
+            len,
+        } = covering;
+        if !root(array).is_some_and(|x| self.readable(x)) {
+            return;
+        }
+        let (Some(at), Some(hi)) = (self.place_snapshot(array), self.integer_snapshot(hi)) else {
+            return;
+        };
+        let hi = tr::int_model_of(self.tys.env.pointer_width, false, hi);
+        let list = tr::array_list(snapshot.clone(), len.clone(), at.clone());
+        let length = tr::list_len(snapshot.clone(), list);
+        let x = self.fresh("range");
+        self.known(
+            x,
+            &tr::eq(tr::c("Nat", &[]), length, hi),
+            &tr::array_length(snapshot.clone(), len.clone(), at),
+        );
+    }
+
+    /// The range `array[0..hi]`, which covers `array`: in bounds, since
+    /// `hi` is the array's length.
+    fn covering_range(&mut self, array: c::Place, hi: c::Operand) -> Option<c::Place> {
+        use c::tree as tr;
+        let width = self.tys.env.pointer_width;
+        let at = self.integer_snapshot(&hi)?;
+        let n = tr::int_model_of(width, false, at);
+        let proof = tr::apps(
+            tr::c("And.intro", &[]),
+            [
+                tr::nat_le(tr::nat(0), n.clone()),
+                tr::nat_le(n.clone(), n.clone()),
+                tr::app(tr::c("Nat.zero_le", &[]), n.clone()),
+                tr::app(tr::c("Nat.le.refl", &[]), n),
+            ],
+        );
+        Some(c::Place::Range {
+            p: Box::new(array),
+            lo: Box::new(self.index_constant(0)),
+            hi: Box::new(hi),
+            proof: self.id(&proof),
+        })
+    }
+
+    /// The constant index `n`.
+    fn index_constant(&self, n: u64) -> c::Operand {
+        c::Operand::Const {
+            c: c::Const::Int {
+                value: c::Integer::new(false, n.into()).expect("a length fits"),
+                width: self.tys.env.pointer_width,
+                signed: false,
+                size: true,
+            },
         }
     }
 
@@ -15005,7 +15240,12 @@ impl<'a> Body<'a> {
             }
             K::Local(l) => Ok(match self.aliases.get(l).cloned() {
                 // each use of an alias of an element proves its bound anew
-                Some(p) => self.fresh_bounds(p),
+                Some(p) => {
+                    if let Some(covering) = self.covering(&p) {
+                        self.covering_length(&covering);
+                    }
+                    self.fresh_bounds(p)
+                }
                 None => c::Place::Loc { x: self.local(*l) },
             }),
             // A text literal is an unsized constant place (text.lit.str).
@@ -15032,15 +15272,22 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
-            // `a[i]` of a built-in array or slice: the element place, its
-            // bound written explicitly or filled from the facts in scope
-            // (`core.check.element`).
+            // A selected transparent accessor and its underlying projection
+            // both require the same checked physical bound (core.check.element).
             K::Index {
                 base,
                 index,
-                via: None,
+                via,
                 proof,
             } => {
+                if let Some(member) = via
+                    && !self.tys.env.projects_element(self.tys.d, member)
+                {
+                    return unsupported(
+                        e.node,
+                        "an index accessor without an exact element projection",
+                    );
+                }
                 if !matches!(
                     self.tys.d.ty(base.ty),
                     t::Ty::Array { .. } | t::Ty::Slice(_)
@@ -15056,7 +15303,7 @@ impl<'a> Body<'a> {
                     proof,
                 })
             }
-            K::Index { .. } => unsupported(e.node, "an overloaded index"),
+
             // Core always takes a half-open range with both endpoints.
             K::IndexRange {
                 base,
@@ -15064,19 +15311,19 @@ impl<'a> Body<'a> {
                 end,
                 proof,
             } => {
+                // `s[..]` of a slice is `s`
+                if start.is_none()
+                    && end.is_none()
+                    && proof.is_none()
+                    && matches!(self.tys.d.ty(base.ty), t::Ty::Slice(_))
+                {
+                    return self.place(base);
+                }
                 let width = self.tys.env.pointer_width;
-                let constant = |n: u64| c::Operand::Const {
-                    c: c::Const::Int {
-                        value: c::Integer::new(false, n.into()).expect("a length fits"),
-                        width,
-                        signed: false,
-                        size: true,
-                    },
-                };
                 let p = self.place(base)?;
                 let lo = match start {
                     Some(start) => self.operand(start)?,
-                    None => constant(0),
+                    None => self.index_constant(0),
                 };
                 let hi = match (end, self.tys.d.ty(base.ty)) {
                     (Some(end), _) => self.operand(end)?,
@@ -15086,7 +15333,7 @@ impl<'a> Body<'a> {
                             len: t::LenKey::Lit(n),
                             ..
                         },
-                    ) => constant(*n),
+                    ) => self.index_constant(*n),
                     (
                         None,
                         t::Ty::Array {
@@ -15148,6 +15395,16 @@ impl<'a> Body<'a> {
                     }
                     _ => self.bounds_slot(e.node, proof.as_ref())?,
                 };
+                let covering = self.note_covering(base, &p, [&lo, &hi], end.is_none())?;
+                let at = mem::replace(&mut self.at, e.node);
+                let proof = match covering {
+                    Some(covering) => {
+                        self.covering_length(&covering);
+                        proof
+                    }
+                    None => self.range_length(base, &p, [&lo, &hi], proof),
+                };
+                self.at = at;
                 Ok(c::Place::Range {
                     p: Box::new(p),
                     lo: Box::new(lo),
@@ -15326,6 +15583,99 @@ impl<'a> Body<'a> {
         let mut target = (self.tys).call_target(self.st, node, callee, types, indices, selected)?;
         self.define_evidence(&mut target.evidence);
         Ok(target)
+    }
+
+    /// The length of the range `p[lo..hi]` as facts of the rest of the
+    /// block, where `p` is a path logic follows: its bounds `$range`, which
+    /// `proof` shows, and `len(p[lo..hi]) + lo = hi`, stated of the list
+    /// Core gives the range as its content (`core.check.element`). Returns
+    /// the proof for the range itself, so its bounds are found once. There
+    /// are no such facts where `p`'s local cannot be read now, since
+    /// another part of it is moved or held.
+    fn range_length(
+        &mut self,
+        base: &t::Expr,
+        p: &c::Place,
+        ends: [&c::Operand; 2],
+        proof: c::Tm,
+    ) -> c::Tm {
+        use c::tree as tr;
+        if !root(p).is_some_and(|x| self.readable(x)) {
+            return proof;
+        }
+        let width = self.tys.env.pointer_width;
+        let (elem, len) = match self.tys.d.ty(base.ty) {
+            t::Ty::Array { elem, len } => (*elem, Some(logic::len_tm(len))),
+            t::Ty::Slice(elem) => (*elem, None),
+            _ => return proof,
+        };
+        let Ok(elem) = self.tys.snapshot_type(base.node, elem) else {
+            return proof;
+        };
+        let (Some(at), Some(lo), Some(hi)) = (
+            self.place_snapshot(p),
+            self.integer_snapshot(ends[0]),
+            self.integer_snapshot(ends[1]),
+        ) else {
+            return proof;
+        };
+        let [lo, hi] = [lo, hi].map(|n| tr::int_model_of(width, false, n));
+        let nat = || tr::c("Nat", &[]);
+        // the content of `p`, its length, and that it has that length
+        let (list, len, fits) = match len {
+            Some(n) => {
+                let fits = tr::array_length(elem.clone(), n.clone(), at.clone());
+                (tr::array_list(elem.clone(), n.clone(), at), n, fits)
+            }
+            None => {
+                let list = tr::slice_list(width, elem.clone(), at);
+                let len = tr::list_len(elem.clone(), list.clone());
+                let same = tr::apps(tr::c("Eq.refl", &[1]), [nat(), len.clone()]);
+                (list, len, same)
+            }
+        };
+        let bounds = self.fresh("range");
+        let goal = tr::and_prop(
+            tr::nat_le(lo.clone(), hi.clone()),
+            tr::nat_le(hi.clone(), len.clone()),
+        );
+        let given = tr::tree(self.st, proof);
+        self.ranges.push(self.at);
+        self.known(bounds.clone(), &goal, &given);
+        let taken = tr::apps(
+            tr::c("List.take", &[]),
+            [elem.clone(), hi.clone(), list.clone()],
+        );
+        let range = tr::apps(tr::c("List.drop", &[]), [elem.clone(), lo.clone(), taken]);
+        let length = tr::nat_op("Nat.add", tr::list_len(elem.clone(), range), lo.clone());
+        let by = tr::apps(
+            tr::c("List.length_range", &[]),
+            [elem, list, lo, hi.clone(), len, tr::var(&bounds), fits],
+        );
+        let x = self.fresh("range");
+        self.known(x, &tr::eq(nat(), length, hi), &by);
+        self.id(&tr::var(&bounds))
+    }
+
+    /// Whether logic can read the local `x` now: it is whole, and no hold
+    /// in force keeps a part of it (`logic.capture`).
+    fn readable(&self, x: &str) -> bool {
+        self.seg.flow.whole.contains(x)
+            && self
+                .alias_holds
+                .iter()
+                .map(|(_, h)| h)
+                .chain(&self.holds)
+                .filter_map(|h| self.exclusive.get(h))
+                .all(|kept| kept.iter().all(|y| y != x))
+    }
+
+    /// [`Self::let_fact`], ending with the block it stands in.
+    fn known(&mut self, x: String, prop: &c::TmTree, value: &c::TmTree) {
+        if self.level > 0 {
+            self.scoped_facts.push((x.clone(), self.level));
+        }
+        self.let_fact(x, prop, value);
     }
 
     /// The implementation `met` that a call of a trait member at the types
@@ -16152,12 +16502,50 @@ impl<'a> Body<'a> {
             })
     }
 
-    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
+    /// Apply an accessor return proof to the future snapshots. Core
+    /// fills these slots at RetPlaces, using the fresh values with
+    /// which it restored the mutable places, in result order.
+    fn release_proof(&mut self, e: &t::Expr) -> R<c::Tm> {
+        let t::ExprKind::Lambda { params, body } = &e.kind else {
+            return self.logic_id(e);
+        };
+        if params.is_empty() || params.len() != self.mutable_results {
+            return unsupported(
+                e.node,
+                "a release proof without one snapshot per mutable result",
+            );
+        }
+        let parts = self.alias_parts();
+        let mut scope = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        scope.parts = parts;
+        scope.entry = self.entry_params();
+        scope.stated = &self.stated;
+        let mut proof = self.tys.lambda(params, body, &mut scope)?;
+        self.next_id = scope.next_id.unwrap_or(self.next_id);
+        for i in 0..params.len() {
+            let id = self.next_id;
+            self.next_id += 1;
+            proof = c::tree::app(
+                proof,
+                c::TmTree::Now {
+                    id,
+                    x: format!("$release{i}"),
+                },
+            );
+        }
+        Ok(self.id(&proof))
+    }
+
+    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry], yielding: bool) -> R<Vec<c::LArg>> {
         let mut out = vec![];
         for q in needs {
             out.push(match q {
                 t::Entry::Given(p) => c::LArg::Term {
-                    t: self.logic_id(p)?,
+                    t: if yielding {
+                        self.release_proof(p)?
+                    } else {
+                        self.logic_id(p)?
+                    },
                 },
                 t::Entry::Hole => {
                     let id = self.next_id;
@@ -16214,6 +16602,15 @@ impl<'a> Body<'a> {
             let prop = self.logic_term(self.tys.d.term(*p))?;
             let hole = self.hole_at(e.node)?;
             self.let_fact(x, &prop, &hole);
+            return Ok(());
+        }
+        if matches!(e.kind, t::ExprKind::Lambda { .. })
+            && let Some(ty) = written
+            && let t::Ty::Proof(p) = self.tys.d.ty(ty)
+        {
+            let prop = self.logic_term(self.tys.d.term(*p))?;
+            let value = self.logic_with_goal(e, Some(prop.clone()))?.0;
+            self.let_fact(x, &prop, &value);
             return Ok(());
         }
         let (prop, value, opened) = match &e.kind {
@@ -16503,7 +16900,7 @@ impl<'a> Body<'a> {
                 };
             }
         }
-        self.entries(self.at, &entries)
+        self.entries(self.at, &entries, self.accessor)
     }
 
     /// The logical term a `let` in run-time code binds, where it stands for
@@ -17018,7 +17415,15 @@ impl<'a> Body<'a> {
                 };
                 // Evaluate in source order. Core takes the resulting
                 // operands in declaration order (core.syntax.rvalues).
-                let last = fields.iter().rposition(|(_, e)| e.may_emit()).unwrap_or(0);
+                // Logical fields emit no statements. In particular, reading
+                // a captured model cannot require spilling a slice descriptor
+                // to a temporary of its logical pointer type.
+                let last = fields
+                    .iter()
+                    .rposition(|(name, e)| {
+                        e.may_emit() && decl.fields.iter().any(|(f, logical)| f == name && !logical)
+                    })
+                    .unwrap_or(0);
                 let mut runtime = vec![];
                 let mut logical = vec![];
                 if fields.len() != decl.fields.len() {
@@ -17154,7 +17559,7 @@ impl<'a> Body<'a> {
                 })?;
                 let mut args = args;
                 args.extend(self.value_args(e.node, needs)?);
-                largs.extend(self.entries(e.node, needs)?);
+                largs.extend(self.entries(e.node, needs, false)?);
                 let counts = self.tys.gives_count(&target);
                 if !results.is_empty() && results.len() != counts.results {
                     return unsupported(e.node, "a call's logical results bound to other parts");
@@ -17684,7 +18089,7 @@ impl<'a> Body<'a> {
                 self.push(Frame::Hold {
                     x: x.clone(),
                     exclusive: *mode == t::Mode::Mut,
-                    p: p.clone(),
+                    p: self.covering(&p).map_or_else(|| p.clone(), |c| c.array),
                 });
                 self.release_hold(x);
                 (p, false)
@@ -17709,9 +18114,7 @@ impl<'a> Body<'a> {
             // an element: its index is read once, where it is matched or
             // bound, so a later write to the index's local does not move a
             // binding by reference (`values.alias`)
-            K::Index {
-                index, via: None, ..
-            } => {
+            K::Index { index, .. } => {
                 let place = self.place(scrutinee)?;
                 let ty = self.ty(index)?;
                 let place = self.frozen_index(place, ty);
@@ -18147,10 +18550,11 @@ impl<'a> Body<'a> {
     fn hold_place(&mut self, place: c::Place, exclusive: bool) -> String {
         // Releasing an exclusive path writes its final snapshot back to
         // the parent, even on a link that fails before the first write.
+        let x = self.fresh(&HELD[1..]);
         if exclusive && let Some(parent) = root(&place) {
             self.wrote(parent.to_string());
+            self.exclusive.insert(x.clone(), vec![parent.to_string()]);
         }
-        let x = self.fresh(&HELD[1..]);
         self.held_from.insert(
             x.clone(),
             root(&place).map(str::to_string).into_iter().collect(),
@@ -18163,9 +18567,40 @@ impl<'a> Body<'a> {
         x
     }
 
+    /// Hold `place` under a name, and the place that name stands for: a
+    /// range that covers an array holds the array, and stands for the
+    /// range of the held name that covers it (`core.check.alias`).
+    fn hold_view(&mut self, place: c::Place, exclusive: bool) -> (String, c::Place) {
+        let Some(covering) = self.covering(&place) else {
+            let x = self.hold_place(place, exclusive);
+            return (x.clone(), c::Place::Loc { x });
+        };
+        // the bound lives as long as the alias
+        if let c::Operand::Copy {
+            p: c::Place::Loc { x },
+        } = &covering.hi
+            && is_temp(x)
+        {
+            self.alias_temps.insert(x.clone());
+        }
+        let x = self.hold_place(covering.array.clone(), exclusive);
+        let covering = Covering {
+            array: c::Place::Loc { x: x.clone() },
+            ..covering
+        };
+        let place = c::Place::Range {
+            p: Box::new(covering.array.clone()),
+            lo: Box::new(self.index_constant(0)),
+            hi: Box::new(covering.hi.clone()),
+            proof: self.id(&c::tree::nat(0)),
+        };
+        self.covering.push(covering);
+        (x, place)
+    }
+
     fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
-        let x = self.hold_place(place, exclusive);
-        self.aliases.insert(local, c::Place::Loc { x: x.clone() });
+        let (x, place) = self.hold_view(place, exclusive);
+        self.aliases.insert(local, place);
         x
     }
 

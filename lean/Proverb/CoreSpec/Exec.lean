@@ -777,6 +777,25 @@ def fresh (S : State Tm LT) : M Tm LT String := do
   set { g with next := g.next + 1 }
   if x ∈ S.names then throw (err "core.ctx" s!"the name {x} is taken") else pure x
 
+/-- `LentOk`: how the place `p`, resolved to `rp` of type `T`, is written
+after a call that takes it by `&mut`. -/
+def lent (S : State Tm LT) (p : Place Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) :
+    M Tm LT (Lent Tm LT) := do
+  let part : Lent Tm LT := { place := rp, ty := T, final := id }
+  let .range q o1 o2 _ := p | pure part
+  let (ra, A, c) ← place K D O S q
+  let .array _ _ := A | pure part
+  let .whole t := c | pure part
+  let some (_, n) := K.elems A t | pure part
+  let (T1, lo, _) ← operand K D O S o1
+  let (_, hi, _) ← operand K D O S o2
+  let some w := unsignedWidth T1 | pure part
+  let f := K.indexFits w hi
+  let (lo, hi) := (K.indexModel w lo, K.indexModel w hi)
+  if K.covers lo hi n then
+    pure { place := ra, ty := A, final := fun v => K.range A v lo hi f, whole := true }
+  else pure part
+
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
     M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
@@ -800,10 +819,11 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let .whole t := c | throw (err "core.check.call" s!"the place passed for {x} is not whole")
     need (canWrite K S rp) (err "core.check.hold" s!"the place passed for {x} is held, or is not exclusive")
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
+    let l ← lent K D O S p rp T
     let v ← fresh S
     let (S2, σ2, ws, used, held) ←
-      args (S.addLogic [(v, K.snap T)]) as ps ((σ.bind x t).bind (finalName x) (K.var v))
-    pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
+      args (S.addLogic [(v, K.snap l.ty)]) as ps ((σ.bind x t).bind (finalName x) (l.final (K.var v)))
+    pure (S2, σ2, (l.place, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
   | .shrs qs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -832,14 +852,16 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
       let (rp, T, c) ← place K D O S q
       let .whole t := c | throw (err "core.check.place-tuple" s!"a part passed for {x} is not whole")
       need (canWrite K S rp) (err "core.check.hold" s!"a part passed for {x} is held, or is not exclusive")
-      pure (rp, T, t)
+      pure (rp, T, t, ← lent K D O S q rp T)
     let T := CTy.tuple (parts.map (·.2.1))
     need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
+    let ls := parts.map (·.2.2.2)
     let v ← fresh S
     let (S2, σ2, ws, used, held) ←
-      args (S.addLogic [(v, K.snap T)]) as ps
-        ((σ.bind x (K.tuple T (parts.map (·.2.2)))).bind (finalName x) (K.var v))
-    pure (S2, σ2, parts.mapIdx (fun i e => (e.1, K.part (K.var v) (.field (toString i)))) ++ ws,
+      args (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
+        ((σ.bind x (K.tuple T (parts.map (·.2.2.1)))).bind (finalName x)
+          (lentTuple K (parts.map (·.2.1)) ls (K.var v)))
+    pure (S2, σ2, ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws,
       parts.map (fun e => (e.1, Mode.mut)) ++ used, parts.map (fun e => (e.1, Mode.mut)) ++ held)
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
 
@@ -1236,7 +1258,12 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
-    need T.unsized (err "core.check.len" "not a slice or text")
+    let sized := match T with
+      | .array _ (.lit n) => decide (n < 2^D.usize)
+      -- a const parameter is a `usize`
+      | .array _ (.param _) => true
+      | _ => false
+    need (T.unsized || sized) (err "core.check.len" "not a slice, array of known size or text")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
     pure (.int D.usize false true, K.len T t, S)
   | .replace p o => do
@@ -1434,8 +1461,16 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
     need (if ex then canWrite K S rp else canRead K S rp)
       (err "core.check.hold" "a yielded place is held")
     let (ts, rps, hs) ← yields sig S ps cs
+    let provenApart := fun a b =>
+      match placeSep K a b with
+      | some (.given P) => S.logic.any fun x => O.hasType S.logic (K.var x.1) P
+      | _ => false
     -- coexisting yielded places, one of them exclusive, are apart
-    need (rps.all fun (q, qex) => !(ex || qex) || !overlaps K rp q)
+    need (rps.all fun (q, qex) => !(ex || qex) || !overlaps K rp q || rp.adjacentRanges q ||
+      provenApart rp q || provenApart q rp ||
+      match rp.elementRange q with
+      | some (i, lo, hi) => O.same S.logic i hi || (K.nextIndex i).any (fun j => O.same S.logic j lo)
+      | none => false)
       (err "core.check.accessor-def" "an exclusive yielded place overlaps another")
     pure (t :: ts, (rp, ex) :: rps, hs1 ++ hs)
   | _, _ => throw (err "core.check.accessor.pass" "the places yielded differ in number from the result")

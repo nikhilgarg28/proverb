@@ -610,8 +610,29 @@ pub fn seq_ty(st: &mut Store, e: Tm, r: Tm) -> Tm {
     apps(st, f, [l, r])
 }
 
-/// The list of a sequence's snapshot `x`.
+/// The two parts of a sequence's snapshot written as a pair.
+fn seq_pair(st: &Store, x: Tm) -> Option<(Tm, Tm)> {
+    let app = |t: Tm| match st.tm_view(t) {
+        View::App { f, a } => Some((f, a)),
+        _ => None,
+    };
+    let (f, h) = app(x)?;
+    let (f, l) = app(f)?;
+    let (f, _) = app(f)?;
+    let (f, _) = app(f)?;
+    match st.tm_view(f) {
+        View::Const { name, .. } if st.name(name) == "PSigma.mk" => Some((l, h)),
+        _ => None,
+    }
+}
+
+/// The list of a sequence's snapshot `x`: of a pair its first part, so that
+/// the content of a place written over and over holds each earlier one once
+/// and not once for every projection of it.
 pub fn seq_list(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+    if let Some((l, _)) = seq_pair(st, x) {
+        return l;
+    }
     let f = c(st, "PSigma.fst", &[1, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r, x])
@@ -619,6 +640,9 @@ pub fn seq_list(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
 
 /// The proof a sequence's snapshot `x` carries, of `R` at its list.
 pub fn seq_proof(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+    if let Some((_, h)) = seq_pair(st, x) {
+        return h;
+    }
     let f = c(st, "PSigma.snd", &[1, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r, x])
@@ -654,6 +678,42 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     let len = list_len(st, e, b0);
     let body = app(st, fits, len);
     mk::lam(st, domain, body)
+}
+
+/// An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
+/// the numeral `n` (`indexNumeral`).
+fn index_numeral(st: &Store, t: Tm) -> Tm {
+    let app = |t: Tm| match st.tm_view(t) {
+        View::App { f, a } => Some((f, a)),
+        _ => None,
+    };
+    let value = || {
+        let (f, pair) = app(t)?;
+        let (f, _) = app(f)?;
+        let (f, _) = app(f)?;
+        match st.tm_view(f) {
+            View::Const { name, .. } if st.name(name) == "PSigma.fst" => seq_pair(st, pair),
+            _ => None,
+        }
+    };
+    value().map_or(t, |(n, _)| n)
+}
+
+/// The range `lo..hi` covers an array of length `n` (`rangeCovers`,
+/// `core.check.element`): `lo` is the numeral 0 and `hi` is `n`, by their
+/// form.
+pub fn covers(st: &mut Store, lo: Tm, hi: Tm, n: Tm) -> bool {
+    index_numeral(st, lo) == mk::nat(st, 0) && index_numeral(st, hi) == index_numeral(st, n)
+}
+
+/// `fits (len xs)` from `had : len xs = n` and `f : fits n`, by the
+/// prelude's lemmas, so that the proof holds `xs` only in its length.
+fn whole_fits(st: &mut Store, max: Tm, e: Tm, xs: Tm, n: Tm, had: Tm, f: Tm) -> Tm {
+    let len = list_len(st, e, xs);
+    let of_eq = c(st, "Nat.le_of_eq'", &[]);
+    let le = apps(st, of_eq, [len, n, had]);
+    let trans = c(st, "Nat.le_trans", &[]);
+    apps(st, trans, [len, n, max, le, f])
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.
@@ -1318,6 +1378,9 @@ impl Ty {
         }
     }
 
+    /// The type with type parameters replaced and the terms in it
+    /// substituted. A type put in for a parameter is the caller's own, so
+    /// nothing in it is replaced.
     pub fn subst(&self, st: &mut Store, types: &[(String, Ty)], s: &[(String, Tm)]) -> Ty {
         if s.is_empty() {
             return self.subst_types(types);
@@ -4492,6 +4555,7 @@ impl<'p> Kernel<'p> {
             return None;
         }
         let sig = lookup(&t.members, m)?;
+        let given = index_names(&t.indices, idx);
         // that the receiver implements the trait is the call's first piece
         // of evidence (`core.check.evidence`); every implementation names a
         // function for `m` or the trait a default (`core.check.trait`)
@@ -4499,7 +4563,7 @@ impl<'p> Kernel<'p> {
         types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
         let lead = lead(st, t);
         let evs = vec![("Self".to_string(), this.into_iter().cloned().collect())];
-        Some(self.subst_sig(st, &types, &lead, sig, &index_names(&t.indices, idx), &evs))
+        Some(self.subst_sig(st, &types, &lead, sig, &given, &evs))
     }
 
     /// A trait member call's receiver and trait arguments meet the bounds
@@ -6786,6 +6850,25 @@ impl<'p> Kernel<'p> {
     pub fn part_written(&self, st: &mut Store, ty: &Ty, t: &Tm, j: &RProj) -> Tm {
         match j {
             RProj::Elem(_) => mk::bound(st, 0),
+            RProj::Range(lo, hi) => {
+                let Some((e, r, _, _)) = self.seq_parts(st, ty) else {
+                    return mk::unrepresented(st, "a range of a non-sequence");
+                };
+                // RProj omits the proof that hi fits usize. Re-cap the
+                // prefix at usize::MAX as in Kernel.withPart, so nested
+                // writes have a well-typed old subview.
+                let l = seq_list(st, e, r, *t);
+                let top = mk::nat(st, self.usize_max());
+                let take = c(st, "List.take", &[]);
+                let prefix = apps(st, take, [e, *hi, l]);
+                let capped = apps(st, take, [e, top, prefix]);
+                let drop = c(st, "List.drop", &[]);
+                let sub = apps(st, drop, [e, *lo, capped]);
+                let bound = c(st, "List.range_le", &[]);
+                let h = apps(st, bound, [e, *lo, top, prefix]);
+                let sr = slice_range(st, self.usize(), e);
+                seq_mk(st, e, sr, sub, h)
+            }
             RProj::Payload(v) => match self.payload_shape(st, ty, v) {
                 Some((_, ps)) => {
                     let n = record_fields(st, ps).len();
@@ -6864,13 +6947,41 @@ impl<'p> Kernel<'p> {
                 let family = mk::lam(st, r, body);
                 mk::cases(st, s, *t, family, 1, &arms)
             }
-            _ => mk::unrepresented(st, "a range with a part replaced"),
+            RProj::Range(lo, hi) => match self.seq_parts(st, ty) {
+                Some((e, r, l, _)) => {
+                    let parent = seq_list(st, e, r, *t);
+                    let sr = slice_range(st, self.usize(), e);
+                    let xs = seq_list(st, e, sr, inner);
+                    let splice = c(st, "List.splice", &[]);
+                    let ys = apps(st, splice, [e, parent, *lo, *hi, xs]);
+                    let keeps = c(st, "List.splice_keeps", &[]);
+                    let h = seq_proof(st, e, r, *t);
+                    let h = apps(st, keeps, [e, l, parent, *lo, *hi, xs, h]);
+                    seq_mk(st, e, r, ys, h)
+                }
+                None => mk::unrepresented(st, "a range of a value that is not an array or a slice"),
+            },
+            RProj::Any => mk::unrepresented(st, "the payload of a trait value"),
         }
     }
 
     /// `len(&p)` of a slice of content `t`: its length, a `usize`.
     pub fn len(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
         match (ty, self.seq_parts(st, ty)) {
+            (
+                Ty::Array {
+                    len: Len::Param { name },
+                    ..
+                },
+                _,
+            ) => self.const_param(st, name),
+            (
+                Ty::Array {
+                    len: Len::Lit { n },
+                    ..
+                },
+                _,
+            ) => int_const(st, u128::from(*n).into(), self.usize(), false),
             (Ty::Slice { .. } | Ty::Str, Some((e, r, _, _))) => {
                 match int_parts(self.usize(), false) {
                     Ok((domain, range)) => {
@@ -6927,8 +7038,16 @@ impl<'p> Kernel<'p> {
     /// given `f`, a proof that `hi` fits `usize`.
     pub fn range(&self, st: &mut Store, ty: &Ty, t: &Tm, lo: &Tm, hi: &Tm, f: Tm) -> Tm {
         match self.seq_parts(st, ty) {
-            Some((e, r, _, _)) => {
+            Some((e, r, _, n)) => {
                 let xs = seq_list(st, e, r, *t);
+                // a range of the whole array has the array's own list
+                if let Some(n) = n.filter(|n| covers(st, *lo, *hi, *n)) {
+                    let had = seq_proof(st, e, r, *t);
+                    let max = mk::nat(st, self.usize_max());
+                    let h = whole_fits(st, max, e, xs, n, had, f);
+                    let sr = slice_range(st, self.usize(), e);
+                    return seq_mk(st, e, sr, xs, h);
+                }
                 let (take, drop) = (c(st, "List.take", &[]), c(st, "List.drop", &[]));
                 let taken = apps(st, take, [e, *hi, xs]);
                 let sub = apps(st, drop, [e, *lo, taken]);

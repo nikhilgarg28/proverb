@@ -636,7 +636,24 @@ fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec<&'t Ty>) {
     }
 }
 
+impl super::Bound {
+    /// The types the bound mentions (`Bound.tys`).
+    pub(super) fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.args.iter().chain(self.bindings.iter().map(|b| &b.1))
+    }
+}
+
 impl FnSig {
+    /// The types a call replaces the generic parameters in: those of the
+    /// parameters' bounds, then [`Self::signature_types`].
+    pub fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.type_params
+            .iter()
+            .flat_map(|q| &q.bounds)
+            .flat_map(super::Bound::types)
+            .chain(self.signature_types())
+    }
+
     /// Parameter types followed by the owned result or each place result.
     pub fn signature_types(&self) -> impl Iterator<Item = &Ty> {
         let (owned, places): (_, &[(bool, Ty)]) = match &self.ret {

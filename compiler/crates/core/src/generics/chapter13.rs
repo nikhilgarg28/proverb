@@ -381,3 +381,47 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
     }
     growing_edge(count, &flows).and_then(|i| origins[i].take())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A call at `[[T; 2]; 2]` may reach an implementation for `[U; N]`,
+    /// whose `U` is then larger than `T`, and no implementation for
+    /// `[U; 3]`.
+    #[test]
+    fn a_generic_length_matches_every_length() {
+        let param = |name: &str| TyParam {
+            name: name.into(),
+            bounds: vec![],
+            maybe_linear: false,
+            copy: false,
+            phantom: false,
+            r#const: name == "N",
+        };
+        let of = |elem: Ty, len| Ty::Array {
+            elem: Box::new(elem),
+            len,
+        };
+        let var = |name: &str| Ty::Param { name: name.into() };
+        let (caller, member) = ([param("T")], [param("U"), param("N")]);
+        let edges = |len| {
+            let two = || Len::Lit { n: 2 };
+            let actual = of(of(var("T"), two()), two());
+            Query {
+                actual: vec![pattern(&actual, &caller, 0).unwrap()],
+                formal: vec![pattern(&of(var("U"), len), &member, 1).unwrap()],
+                callers: 1,
+                callees: 2,
+                unknown: false,
+            }
+            .solve()
+        };
+        let any = [Len::Param { name: "N".into() }];
+        for len in any {
+            assert_eq!(edges(len), [(0, 0, true)]);
+        }
+        assert_eq!(edges(Len::Lit { n: 2 }), [(0, 0, true)]);
+        assert_eq!(edges(Len::Lit { n: 3 }), []);
+    }
+}

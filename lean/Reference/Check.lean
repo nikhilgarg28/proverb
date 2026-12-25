@@ -292,6 +292,16 @@ def modelTraitMember (w : World) (name : String) : Option Nat := do
   let key ← w.lang.get? "model"
   ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
 
+/-- Whether a type parameter is bounded `?Discard`. -/
+def genericMaybeLinear (tf : TFile) (g : Generic) : Bool :=
+  let f := tf.src
+  g.maybeLinear || g.boundNodes.any fun b =>
+    f.has b "Question" &&
+      ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
+        match tf.names[tok]? with
+        | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
+        | _ => false
+
 /-- `actual` is `pattern` with its parameters replaced, the replacements
 recorded. -/
 partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option Ty)) :=
@@ -391,6 +401,7 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
     match w.adts[k]? with
     | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
+  | .assoc .. => if (structuralSource w t).isSome then some t else none
   | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => some t
   -- a raw pointer is read as itself: its address and its location
   | .ptr _ => some t
@@ -639,6 +650,10 @@ partial def standsFor (found expected : Ty) : B Bool := do
     let sc ← scope
     let logical := genericLogical (← read).w sc.file
     return i == j || !((sc.generics[i]?).any logical && (sc.generics[j]?).any logical)
+  | .assoc key _ [.param _], .snap (.param _) =>
+    -- An abstract model may omit data in the snapshot. Other
+    -- associated outputs may still be resolved by elaboration.
+    return (← read).w.lang.get? "model" != some key
   | .assoc .., .assoc .. =>
     match ← modelView found, ← modelView expected with
     | some (i, _, .model), some (j, _, .model) => return i == j
@@ -1520,16 +1535,6 @@ def adtNotDiscard (w : World) (a : Adt) : Bool :=
         | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
         | _ => false
 
-/-- Whether a type parameter is bounded `?Discard`. -/
-def genericMaybeLinear (tf : TFile) (g : Generic) : Bool :=
-  let f := tf.src
-  g.maybeLinear || g.boundNodes.any fun b =>
-    f.has b "Question" &&
-      ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
-        match tf.names[tok]? with
-        | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
-        | _ => false
-
 /-- Whether values of a type must be used exactly once
 (`types.class.discard`). -/
 partial def linearTy (t : Ty) : B Bool := do
@@ -2121,11 +2126,31 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   -- `final!(x)`: what `x` holds when its exclusive borrow ends, of the
   -- type it holds (`logic.forms`)
   | "FinalExpr" =>
-    let t ← match parts[0]? with
-      | some e => expr e none
-      | none => pure .unknown
+    let some e := parts[0]? | return .unknown
+    let t ← expr e none
+    let sig := (← read).sig
+    let atExit := (f.child sig.node "Gives").any fun g => g ≤ n && n < f.elems[g]!.next
+    let mut wrongMode := false
+    if let some tok := (pathToks f e).back? then
+      if let .loc d _ ← nameOf tok then
+        wrongMode := sig.params.any (fun p => p.decl == d && p.mode != .mut) ||
+          sig.receiver.any (fun (m, ident) => ident == d && m != .mut)
+    if !atExit || wrongMode then report "P0202" n
     expect n t exp
     return t
+  -- `model!(x)` captures a place, including a final value. Resolve
+  -- a declared carrier before checking the other side of an equality.
+  | "ModelExpr" =>
+    let some e := parts[0]? | return .unknown
+    let t ← expr e none
+    if f.kind e != "FinalExpr" && !(← isPlaceExpr e) then report "P0220" e
+    let mut carrier := t
+    if let .adt .. := ← shallow t then
+      if ← modelPending t then
+        if let some model := (← read).w.lang.get? "model" then
+          carrier ← resolvedType (.assoc model "M" [t])
+    expect n carrier exp
+    return carrier
   -- `snap!(x)`: the snapshot of the place's value, a
   -- `Snap<T>` (`logic.capture`)
   | "SnapExpr" =>
@@ -2384,6 +2409,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
             | some t => pure (readTy cx.w (← scope) t)
             | none => fresh
+          if let some domain := proofAnnotation f p then proposition domain
           if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
             pattern pat ty .val
       if let some body := parts.find? (fun c => f.kind c != "Params") then
@@ -2471,7 +2497,6 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let isProof ← match exp with
       | some e => pure ((← shallow e) == .proof)
       | none => pure false
-    if !(← get).logic then return .unknown
     if let some e := exp then
       if ← asksForEvidence e then return ← evidenceClosure n e
     if isProof then
@@ -2493,6 +2518,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           let _ ← expr body (some .proof)
       modify fun st => { st with hypotheses := outer }
       return .proof
+    -- A runtime statement can pass a logical function to a proof.
+    if !(← get).logic then
+      let some e := exp | return .unknown
+      let .arrow .. ← shallow e | return .unknown
     logical do
       let mut expected := exp
       let mut params : Array Ty := #[]
@@ -4621,8 +4650,17 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           let sig := w.fns[i]!
           checkVisibility sig.vis sig.visFile last
           return ← callSig n sig true exp (#[app.receiver] ++ app.arguments)
-      if toks.size == 2 && (← nameOf toks[0]!) == .selfType then
-        if let some receiver := (← scope).selfTy then
+      -- Use the same candidates for Self::f and an explicitly named
+      -- scalar carrier. A logical primitive has no nominal item key.
+      if toks.size == 2 then
+        let sc ← scope
+        let concreteReceiver := match ← nameOf toks[0]! with
+          | .selfType => sc.selfTy
+          | .builtin "logical" "Nat" => some Ty.nat
+          | .builtin "logical" "Int" => some Ty.logicInt
+          | .builtin "prim" "bool" => some Ty.bool
+          | _ => none
+        if let some receiver := concreteReceiver then
           if let some segment := ((f.nodes callee).filter (fun c => f.kind c == "PathSeg"))[0]? then
             if (f.child segment "GenericArgs").isSome || (f.child segment "ValueArgs").isSome then
               report "P0201" segment
@@ -4631,7 +4669,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           let (own,legacy) := match receiver with
             | .adt key _ => (((w.methods[key]?).getD #[]), ((w.ifaceMethods[key]?).getD #[]))
             | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
-            | _ => (#[],#[])
+            | _ => (w.scalarMethods.getD receiver.text #[], #[])
           let candidates ← concreteMembers receiver (f.text last) own legacy true
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
@@ -4895,7 +4933,9 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     let owner := match rt, sig.writtenReceiver with
       | .snap t, some (.snap _) => t
       | _, _ => rt
-    let _ ← unify (selfTy.subst vs) owner
+    match selfTy with
+    | .array .. | .slice _ => expect recv owner (some (selfTy.subst vs))
+    | _ => let _ ← unify (selfTy.subst vs) owner
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changeable recv recv
   args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
@@ -4930,6 +4970,16 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let hasLength := match ← shallow rt with
     | .array .. | .slice _ | .str => true
     | _ => false
+  if (← get).logic && (name == "update" || name == "splice") then
+    let element := match ← shallow rt with
+      | .slice e | .array e _ => some e
+      | _ => none
+    if let some elem := element then
+      checkBuiltinArgs n
+      if name == "update" then args n #[(.val, .nat), (.val, elem)]
+      else args n #[(.val, .nat), (.val, .nat), (.val, .slice elem)]
+      expect n rt exp
+      return rt
   if hasLength && name == "len" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
     checkBuiltinArgs n
     let result := Ty.int "usize"
@@ -4995,6 +5045,17 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let result := sig.ret.subst vs
     expect n result exp
     return result
+  let sequence := match ← shallow rt with
+    | .array .. => some true
+    | .slice _ => some false
+    | _ => none
+  if let some array := sequence then
+    if let some candidates := w.sequenceMethods[(array, name)]? then
+      if candidates.size != 1 then
+        report "P0219" ((f.child n "Ident").getD n)
+        unknownArgs n
+        return .error
+      return ← concreteCall n recv rt (candidates[0]!, none) exp
   let primitive := match ← shallow rt with
     | .int _ | .bool | .char | .float _ | .tuple _ | .ptr _ => true
     | _ => false
@@ -5642,12 +5703,7 @@ private def hasTypedDeedPort (s : FnSig) : Bool :=
 them: none for a parameter or a projection. `ModelOf<S<..>>` for a runtime
 struct or enum with its structural model is that model's own constructor
 (`types.logical.model`, RFC 0044 T6); a replaced model is a projection. -/
-def unfoldHead (w : World) (t : Ty) : Option String :=
-  match structuralSource w t with
-  | some (.adt k _) => some ("model " ++ k)
-  | _ => unfoldHeadOf t
-where
-  unfoldHeadOf : Ty → Option String
+def unfoldHead (w : World) : Ty → Option String
   | .adt k _ => some ("adt " ++ k)
   | .tuple ts => some s!"tuple {ts.length}"
   | .array .. => some "array"
@@ -5655,7 +5711,10 @@ where
   | .ptr _ => some "ptr"
   | .snap _ => some "snap"
   | .fnPtr _ _ ext => some s!"fn {ext}"
-  | .param _ | .assoc .. | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
+  | t@(.assoc ..) => match structuralSource w t with
+    | some (.adt k _) => some ("model " ++ k)
+    | _ => none
+  | .param _ | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
   | t => some t.text
 
 /-- Whether file `here` is in the module of file `ancestor` or a module
@@ -6040,7 +6099,24 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       if w.implEqualities then
         for b in required do
           if !(← implEqualitiesHold b 16) then report "P0225" n
-    | .error reason => unsupported s!"generic call requirements use unrepresented metadata ({reason})"
+    | .error reason =>
+      -- A logical member whose only requirement is its receiver trait
+      -- can use the same implementation evidence as a header. The full
+      -- query can be unavailable for unrelated members of that trait.
+      let direct ← do
+        let some key := callee.traitOwner | pure false
+        let #[receiver] := actual | pure false
+        let #[goal] := callee.bounds | pure false
+        if !callee.logic || callee.generics.size != 1 || callee.generics[0]!.copyClass ||
+            !callee.equalities.isEmpty || goal.key != key || goal.receiver != .param 0 ||
+            !goal.arguments.isEmpty || (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
+          pure false
+        else
+          let declared ← bounds
+          let assumed := Founded.assume w tb s declared.toList #[]
+          pure (Founded.holdsWith (Queries.instanceClasses w (← scope) declared)
+            w tb s assumed {goal with receiver} 257)
+      unless direct do unsupported s!"generic call requirements use unrepresented metadata ({reason})"
     -- what the callee's bounds fix, `T: Tr<N = U>`, holds here
     for e in callee.equalities do
       let p ← resolvedType (e.projection.subst actual)
@@ -6181,6 +6257,12 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let (mode, ty) := modeTy w sc written
         let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
         modify fun st => { st with locals := st.locals.insert name l }
+    -- Resolution restricts named output proofs to later guarantees.
+    if let some gives := f.child s.node "Gives" then
+      for item in f.nodes gives do
+        if f.kind item != "ContractItem" || (proofAnnotation f item).isNone then continue
+        let some name := f.child item "Ident" | continue
+        modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
     if let some (m, tok) := s.receiver then
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt }
       modify fun st => { st with locals := st.locals.insert tok l }
@@ -6583,7 +6665,7 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let head := i.application.receiver :: i.application.arguments.toList
     -- A structural comparison is implemented on the nominal model.
     -- The carrier and every trait argument still have to be projection-free.
-    let relation := ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"].any fun key =>
+    let relation := ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.total_order"].any fun key =>
       w.lang.get? key == some i.application.key
     let receiver := i.application.receiver
     let carrier := if relation then (structuralSource w receiver).getD receiver else receiver

@@ -702,6 +702,29 @@ def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
     | none => .error (unsupported "a field of a value that is not a struct")
   | _ => .error (unsupported "a field of a value that is not a struct")
 
+/-- Whether a place of this type is held as a descriptor, the address of its
+data and a length: a slice, text, or a struct around one of them (the
+compiler's `Cx::descriptor`).
+
+A descriptor lives in a slot of some function, and the slot may end before
+the data does. So a place leaves a function as its descriptor, by value, and
+never as the address of the slot. A copy is the same place only if the
+descriptor is all there is: a write to another field of the struct would be
+lost. -/
+partial def descriptor (t : Kernel.Ty) : Except String Bool :=
+  match t with
+  | .slice _ | .str => pure true
+  | .named n .. => match P.structs.find? (·.name == n) with
+    | some d => do
+      if d.phantom then return false
+      let fields := (← structFields P t).map (·.2)
+      let around ← fields.anyM descriptor
+      if around && (← fields.filterM fun t => return (← rty P t).isRuntime).length != 1 then
+        .error (unsupported "a place that holds a slice next to other fields")
+      pure around
+    | none => pure false
+  | _ => pure false
+
 /-- The variants of an enum type, each with its payload as closed types. -/
 def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty)) :=
   match t with
@@ -1043,6 +1066,21 @@ partial def dropTargets (t : Kernel.Ty) : List (Target KTm KTy) :=
       ((enumVariants P t).toOption.getD []).flatMap fun v => v.2.flatMap dropTargets
   | none, _ => []
 
+-- A place with a descriptor is returned as the descriptor, including when it
+-- is the only result. The shared byte-pointer ABI cannot represent it.
+def returnsDescriptor : Result KTm KTy → Bool
+  | .places cs => cs.any fun e => match descriptor P e.2 with
+    | .ok d => d
+    | .error _ => true
+  | _ => false
+
+-- The shared table ABI has entries only for members with owned results.
+def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
+  sig.typeParams.any fun p => (boundTables P p).any fun family =>
+    match runtimeMembers P family with
+    | .ok members => members.any fun m => (m.2.ret matches .places _)
+    | .error _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
 given its value. A declaration without a body has only its declared
@@ -1063,7 +1101,8 @@ partial def forcedSpecialize : List String :=
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
     if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
+    else if hasAccessorTable P sig || returnsDescriptor P sig.ret ||
+        sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
     else match P.bodies.lookup n with
       | none => some n
       | some b => if (sigTys sig ++ stmtTys b).any (misaligned P) then some n else none
@@ -1998,7 +2037,8 @@ def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
   else pure ((params.map TyParam.name).zip args)
 
 /-- The runtime result of a function: its value, or a pointer per yielded
-place (a tuple of them for more than one). -/
+place, or the place's descriptor if it has one (a tuple of them for more than
+one). -/
 def resultRty : Result KTm KTy → Except String RTy
   | .owned t => do
     match ← rty P t with
@@ -2008,7 +2048,8 @@ def resultRty : Result KTm KTy → Except String RTy
     let mut ptrs := []
     for (_, t) in cs do
       let r ← rty P t
-      if r.isRuntime then ptrs := ptrs ++ [RTy.ptr r]
+      if r.isRuntime then
+        ptrs := ptrs ++ [if ← descriptor P t then r else RTy.ptr r]
     match ptrs with
     | [one] => pure one
     | _ => pure (.tuple ptrs)
@@ -2913,8 +2954,10 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     | some o => pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
   | .len p => do
-    let .whole path _ ← place P p
+    let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")
+    if let .array _ (.lit n) := source then
+      return some (.use (← liftM (wordC n)))
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
     pure (some (.len path.ir w))
   | .replace p o => do
@@ -3175,13 +3218,16 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
       pure (.call g as)
   emit (.assign ⟨tmp, []⟩ v)
   match comps with
-  | [(_, t)] => setName x (.place ⟨tmp, [.deref]⟩ t)
+  | [(_, t)] =>
+    setName x (.place ⟨tmp, if ← liftE (descriptor P t) then [] else [.deref]⟩ t)
   | _ => do
     let mut parts := []
     let mut i := 0
     for (_, t) in comps do
       if (← liftE (rty P t)).isRuntime then
-        parts := parts ++ [some (Path.mk tmp [.field i, .deref])]
+        let path : List Proj :=
+          if ← liftE (descriptor P t) then [.field i] else [.field i, .deref]
+        parts := parts ++ [some (Path.mk tmp path)]
         i := i + 1
       else parts := parts ++ [none]
     setName x (.split parts (.tuple (comps.map (·.2))))
@@ -3193,9 +3239,14 @@ def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
     | .whole path t => do
       let rt ← liftE (rty P t)
       if !rt.isRuntime then continue
-      let tmp ← liftM (temp (.ptr rt))
-      emit (.assign ⟨tmp, []⟩ (.address path.ir))
-      addrs := addrs ++ [(tmp, .ptr rt)]
+      if ← liftE (descriptor P t) then
+        let tmp ← liftM (temp rt)
+        emit (.assign ⟨tmp, []⟩ (.use (.read path.ir)))
+        addrs := addrs ++ [(tmp, rt)]
+      else
+        let tmp ← liftM (temp (.ptr rt))
+        emit (.assign ⟨tmp, []⟩ (.address path.ir))
+        addrs := addrs ++ [(tmp, .ptr rt)]
     | .erased _ => pure ()
     -- A dynamic place in a shared body: its address, as bytes.
     | .dyn l _ => addrs := addrs ++ [(l, bytePtr)]

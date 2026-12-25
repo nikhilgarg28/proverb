@@ -18,6 +18,7 @@
 //! `p <==> q` is `(p -> q) && (q -> p)`; `forall x: A. p` is `(x: A) -> p`.
 
 use super::props::{Recursion, Smaller};
+use super::telescope::Telescope;
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
@@ -854,6 +855,7 @@ impl Types<'_> {
                 t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
                 t::Ty::Int(_) | t::Ty::Char => Sort::Nat,
                 t::Ty::Bool => Sort::Bool,
+                t::Ty::Slice(_) | t::Ty::Array { .. } => Sort::Other(ty),
                 _ => match self.sort(node, x)? {
                     Sort::Other(_) => Sort::Other(ty),
                     s => s,
@@ -3199,8 +3201,18 @@ impl Types<'_> {
         let Some(iface) = self.env.interfaces.get(tr) else {
             return unsupported(node, "a bound whose trait has no interface");
         };
-        if !self.direct_bound(node, ty, tr)?
+        // A logical parameter is its own model. A law referring to a
+        // supertrait through a ModelOf<Self> clause uses the dictionary
+        // stored in that field. Use the same projection at the call site:
+        // an independent direct dictionary need not be definitionally equal.
+        // Keep associated types and their direct dictionaries together.
+        let direct = self.direct_bound(node, ty, tr)?;
+        let logical = iface.assocs.is_empty()
+            && matches!(self.d.ty(ty), t::Ty::Param(a)
+                if self.scope_params().iter().any(|q| q.name == *a && q.logical));
+        if (!direct || logical)
             && let Some((a, i, k, vals)) = self.where_source(node, ty, tr, &by.args)?
+            && (!direct || self.bound_param(ty) == Some(a.as_str()))
         {
             let owner = &self.env.interfaces[&i];
             let w = &owner.wheres[k];
@@ -4362,7 +4374,41 @@ impl Types<'_> {
                 // does not wrap such a read.
                 self.model(e, s)
             }
+            K::Model(inner)
+                if let t::Ty::Snap(word) = self.d.ty(inner.ty)
+                    && matches!(self.d.ty(*word), t::Ty::Int(t::IntTy::Usize))
+                    && matches!(self.d.ty(e.ty), t::Ty::Nat) =>
+            {
+                self.model_of(e.node, *word, self.term(inner, s)?)
+            }
             K::Model(inner) => self.model(inner, s),
+            // Array snapshots are dependent pairs. Both projections
+            // are ordinary terms checked by the proof kernel.
+            K::Builtin { name, args }
+                if matches!(name.as_str(), "array.snapshots" | "array.size") =>
+            {
+                let [base] = args.as_slice() else {
+                    return unsupported(e.node, "a malformed array projection");
+                };
+                let place = match &base.kind {
+                    K::Model(p) => &**p,
+                    _ => base,
+                };
+                let t::Ty::Array { elem, len } = self.d.ty(place.ty) else {
+                    return unsupported(e.node, "the snapshot of a non-array");
+                };
+                let elem = self.snapshot_type(e.node, *elem)?;
+                let n = len_tm(len);
+                let at = self.snapshot(place, s)?;
+                Ok(if name == "array.size" {
+                    t_::apps(
+                        t_::c("PSigma.snd", &[1, 0]),
+                        [t_::list_ty(elem.clone()), t_::array_range(elem, n), at],
+                    )
+                } else {
+                    t_::array_list(elem, n, at)
+                })
+            }
             K::ToInt(natural) => self.term(natural, s).map(t_::int_of_nat),
             K::Snap(inner) => self.snap(e, inner, s),
             K::Decide(p) => self.decide_written(p, s),
@@ -4671,6 +4717,11 @@ impl Types<'_> {
                 self.hole(e.node, goal, "", s)
             }
             K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
+            K::SequenceWrite { .. } | K::IndexRange { proof: None, .. } => {
+                let (elem, xs, _) = self.updated_list(e, s)?;
+                let ty = self.snapshot_type(e.node, elem)?;
+                self.element_models(e.node, elem, ty, xs)
+            }
             // `p.len()`: the number of elements of an array or a slice, a
             // `Nat`, as Core states a slice's `len` (`core.check.len`)
             K::Len { base } => {
@@ -4680,7 +4731,11 @@ impl Types<'_> {
                     K::Model(inner) => &**inner,
                     _ => &**base,
                 };
-                match self.d.ty(place.ty) {
+                let ty = match place.kind {
+                    K::Final(x) => self.final_snapshot(place, x, s)?.0,
+                    _ => place.ty,
+                };
+                match self.d.ty(ty) {
                     t::Ty::Array { len, .. } => Ok(len_tm(len)),
                     ty @ (t::Ty::Slice(_) | t::Ty::Str) => {
                         let at = self.snapshot(place, s)?;
@@ -4748,14 +4803,32 @@ impl Types<'_> {
     /// (`logic.forall`), with its proposition, `h`'s at the arguments. A
     /// `Nat` argument where the statement quantifies over `Int` is that
     /// `Int`.
+    ///
+    /// There is no proposition where only the fill pass knows what `h`
+    /// proves ([`Self::open_proof`]): `_` is then a hole with no goal
+    /// written, which the pass reads from the type of the proof it is an
+    /// argument of ([`super::holes::premise`]).
     fn apply_proof(
         &self,
         e: &t::Expr,
         proof: &t::Expr,
         args: &[t::Expr],
         s: &mut Scope,
-    ) -> R<(c::TmTree, c::TmTree)> {
+    ) -> R<(c::TmTree, Option<c::TmTree>)> {
         let mut value = self.term(proof, s)?;
+        if self.open_proof(proof, s) {
+            for a in args {
+                let t = match a.kind {
+                    t::ExprKind::Hole => {
+                        let id = self.fresh_hole(a.node, "", s)?;
+                        self.hole_at(id, a.node, s)?
+                    }
+                    _ => self.term(a, s)?,
+                };
+                value = t_::app(value, t);
+            }
+            return Ok((value, None));
+        }
         let mut ty = self.proof_type(proof, &value, s)?;
         for a in args {
             let c::TmTree::Pi { domain, body } = ty else {
@@ -4780,7 +4853,29 @@ impl Types<'_> {
             ty = super::holes::instantiate(&body, &t);
             value = t_::app(value, t);
         }
-        Ok((value, ty))
+        Ok((value, Some(ty)))
+    }
+
+    /// `e`, in a run-time body, names a proof whose proposition only the
+    /// fill pass knows: one a run-time call returned (`let () # (h) =
+    /// f(..)`), whose type Core reads from `f`'s contract where the call
+    /// stands (`core.check.call`), such a proof applied, or another name
+    /// of either.
+    fn open_proof(&self, e: &t::Expr, s: &Scope) -> bool {
+        match &e.kind {
+            t::ExprKind::ApplyProof { proof, .. } => self.open_proof(proof, s),
+            t::ExprKind::Local(_) | t::ExprKind::Use { .. } => {
+                s.next_id.is_some()
+                    && s.holes.is_none()
+                    && self.inferred_type(e, s).is_none()
+                    && matches!(self.d.ty(e.ty), t::Ty::Proof(p)
+                    if matches!(self.d.term(*p).kind, t::ExprKind::Hole)
+                        && s.stated.iter().find(|(q, _)| q == p).is_none_or(
+                            |(_, prop)| matches!(prop, c::TmTree::Hole { .. }),
+                        ))
+            }
+            _ => false,
+        }
     }
 
     /// The proposition of the proof `e`, whose term is `value`: its type's
@@ -4874,7 +4969,12 @@ impl Types<'_> {
                     Ok,
                 )
             }
-            t::ExprKind::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.1),
+            t::ExprKind::ApplyProof { proof, args } => {
+                self.apply_proof(e, proof, args, s)?.1.map_or_else(
+                    || unsupported(e.node, "a proof of a fact a call returned here"),
+                    Ok,
+                )
+            }
             t::ExprKind::If {
                 then,
                 els: Some(els),
@@ -4910,14 +5010,15 @@ impl Types<'_> {
         let mut spine = vec![];
         let mut head = value;
         while let c::TmTree::App { f, a } = head {
-            spine.push((**a).clone());
+            spine.push(&**a);
             head = f;
         }
+        spine.reverse();
         let path = match head {
             c::TmTree::Const { name, .. } if self.env.logic_types.contains_key(name) => name,
             _ => path,
         };
-        let (mut ty, args) = match (head, self.member_at_bound(path, value)) {
+        let (ty, args) = match (head, self.member_at_bound(path, value)) {
             // a definition opened where it is called says its type itself
             // (`specialized_lambda`)
             (c::TmTree::LetE { ty, body, .. }, _) if **body == (c::TmTree::Bound { i: 0 }) => {
@@ -4926,25 +5027,23 @@ impl Types<'_> {
             (_, Some(at_bound)) => at_bound,
             _ => (self.env.logic_types.get(path)?.at(symbolic).clone(), spine),
         };
-        for a in args.iter().rev() {
-            let c::TmTree::Pi { body, .. } = ty else {
-                return None;
-            };
-            ty = super::holes::instantiate(&body, a);
+        let mut ty = Telescope::new(Some(&ty));
+        for i in 0..args.len() {
+            ty.pass(&args[..i]);
         }
-        Some(ty)
+        ty.result(&args)
     }
 
     /// A trait member called through a bound projects its field from the
     /// bound's interface witness: `Tr.interface.rec params motive arm w
     /// args..`. The field's type is the motive at the witness, applied to
     /// the call's arguments (`core.check.trait`). Returns that type and the
-    /// arguments, last first, as `call_result_at` reads a spine.
-    fn member_at_bound(
+    /// arguments.
+    fn member_at_bound<'v>(
         &self,
         path: &str,
-        value: &c::TmTree,
-    ) -> Option<(c::TmTree, Vec<c::TmTree>)> {
+        value: &'v c::TmTree,
+    ) -> Option<(c::TmTree, Vec<&'v c::TmTree>)> {
         let (owner, _) = path.rsplit_once("::")?;
         let interface = self.env.interfaces.get(owner)?;
         let (head, _, args) = super::trees::spine(value)?;
@@ -4957,10 +5056,7 @@ impl Types<'_> {
             return None;
         };
         let ty = super::holes::instantiate(body, witness);
-        Some((
-            ty,
-            args[n + 3..].iter().rev().map(|a| (*a).clone()).collect(),
-        ))
+        Some((ty, args[n + 3..].to_vec()))
     }
 
     /// Apply the same scoped substitutions to a written proposition that
@@ -6423,13 +6519,18 @@ impl Types<'_> {
     /// where run-time code holds it (`types.logical.snapshot`).
     fn logical_value(&self, ty: t::TyId) -> bool {
         match self.d.ty(ty) {
+            t::Ty::Adt { path, .. } => self.env.logical_adts.contains_key(self.d.path_of(*path)),
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => true,
             // a value of a parameter bound `Logical` (`C: Charter`)
             t::Ty::Param(_) => self.env.logical(self.d, ty),
-            // and of an associated type declared so (`type Key: Logical`)
-            t::Ty::Assoc { r#trait, name, .. } => (self.env.logical_assocs)
-                .get(self.d.path_of(*r#trait))
-                .is_some_and(|names| names.contains(name)),
+            // and of an associated type declared so (`type Key: Logical`),
+            // or a model (`ModelOf<T>`), which is logical for every `T`
+            t::Ty::Assoc { r#trait, name, .. } => {
+                self.env.logical(self.d, ty)
+                    || (self.env.logical_assocs)
+                        .get(self.d.path_of(*r#trait))
+                        .is_some_and(|names| names.contains(name))
+            }
             _ => false,
         }
     }
@@ -6606,19 +6707,144 @@ impl Types<'_> {
                     t::Ty::Array { len, .. } => t_::array_list(e.clone(), len_tm(len), at),
                     _ => t_::slice_list(self.env.pointer_width, e.clone(), at),
                 };
-                let m = self.model_type(node, *elem)?;
-                if m == e {
-                    list
-                } else {
-                    let f = c::TmTree::Lam {
-                        domain: Box::new(e.clone()),
-                        body: Box::new(self.model_of(node, *elem, c::TmTree::Bound { i: 0 })?),
-                    };
-                    t_::list_map(e, m, f, list)
-                }
+                self.element_models(node, *elem, e, list)?
             }
             _ => return unsupported(node, "the model of a value of this type"),
         })
+    }
+
+    /// Keep writes on snapshots until the whole chain is complete.
+    /// Bound every write by the original length, preserved by both operations.
+    fn updated_list(&self, e: &t::Expr, s: &mut Scope) -> R<(t::TyId, c::TmTree, c::TmTree)> {
+        use t::ExprKind as K;
+        // A range can itself supply the replacement of a splice. As in
+        // Kernel::range, take and drop snapshots before mapping to models.
+        if let K::IndexRange {
+            base,
+            start,
+            end,
+            proof: None,
+        } = &e.kind
+        {
+            let (elem, xs, n) = self.updated_list(base, s)?;
+            let ty = self.snapshot_type(e.node, elem)?;
+            // `s[..]` of a slice is `s`, as the run-time place is. That of
+            // an array is a slice, whose content Core reads off a range.
+            if start.is_none() && end.is_none() && n == t_::list_len(ty.clone(), xs.clone()) {
+                return Ok((elem, xs, n));
+            }
+            let lo = match start {
+                Some(v) => self.term(v, s)?,
+                None => t_::nat(0),
+            };
+            let hi = match end {
+                Some(v) => self.term(v, s)?,
+                None => n.clone(),
+            };
+            // the whole of an array: its list, as Core has it
+            if n != t_::list_len(ty.clone(), xs.clone()) && t_::covers(&lo, &hi, &n) {
+                let length = t_::list_len(ty, xs.clone());
+                return Ok((elem, xs, length));
+            }
+            let goal = t_::and_prop(
+                t_::nat_le(lo.clone(), hi.clone()),
+                t_::nat_le(hi.clone(), n),
+            );
+            let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+            let taken = t_::apps(t_::c("List.take", &[]), [ty.clone(), hi, xs]);
+            let sub = t_::apps(t_::c("List.drop", &[]), [ty.clone(), lo, taken]);
+            let checked = t_::apps(
+                t_::lam(goal, t_::lam(t_::list_ty(ty.clone()), t_::bound(0))),
+                [proof, sub],
+            );
+            let length = t_::list_len(ty, checked.clone());
+            return Ok((elem, checked, length));
+        }
+        let K::SequenceWrite {
+            base,
+            start,
+            end,
+            value,
+        } = &e.kind
+        else {
+            let (ty, at) = match &e.kind {
+                K::Model(place) => (place.ty, self.snapshot(place, s)?),
+                K::Final(id) => self.final_snapshot(e, *id, s)?,
+                _ => return unsupported(e.node, "a write without a slice snapshot"),
+            };
+            let width = self.env.pointer_width;
+            return match self.d.ty(ty) {
+                t::Ty::Slice(elem) => {
+                    let ty = self.snapshot_type(e.node, *elem)?;
+                    let xs = t_::slice_list(width, ty.clone(), at);
+                    Ok((*elem, xs.clone(), t_::list_len(ty, xs)))
+                }
+                t::Ty::Array { elem, len } => {
+                    let ty = self.snapshot_type(e.node, *elem)?;
+                    let n = len_tm(len);
+                    Ok((*elem, t_::array_list(ty, n.clone(), at), n))
+                }
+                _ => unsupported(e.node, "a write to a non-sequence"),
+            };
+        };
+        let (elem, xs, n) = self.updated_list(base, s)?;
+        let ty = self.snapshot_type(e.node, elem)?;
+        let lo = self.term(start, s)?;
+        let (goal, ys) = if let Some(end) = end {
+            let hi = self.term(end, s)?;
+            let (_, part, _) = self.updated_list(value, s)?;
+            let goal = t_::and_prop(
+                t_::nat_le(lo.clone(), hi.clone()),
+                t_::nat_le(hi.clone(), n.clone()),
+            );
+            (
+                goal,
+                t_::apps(t_::c("List.splice", &[]), [ty.clone(), xs, lo, hi, part]),
+            )
+        } else {
+            let at = match &value.kind {
+                K::Model(place) => self.snapshot(place, s)?,
+                K::Final(id) => self.final_snapshot(value, *id, s)?.1,
+                K::Call {
+                    callee,
+                    args,
+                    needs,
+                } => {
+                    let path = self.d.path_of(callee.item);
+                    let Some((_, at)) = self.index_snapshot(value, path, args, needs, s)? else {
+                        return unsupported(value.node, "an update without an element snapshot");
+                    };
+                    at
+                }
+                _ => return unsupported(value.node, "an update without an element snapshot"),
+            };
+            let f = t_::lam(ty.clone(), super::holes::shift(&at, 1));
+            (
+                t_::nat_lt(lo.clone(), n.clone()),
+                t_::apps(t_::c("List.modify", &[]), [ty.clone(), xs, lo, f]),
+            )
+        };
+        let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+        let checked = t_::apps(
+            t_::lam(goal, t_::lam(t_::list_ty(ty), t_::bound(0))),
+            [proof, ys],
+        );
+        Ok((elem, checked, n))
+    }
+
+    fn element_models(
+        &self,
+        node: t::NodeId,
+        elem: t::TyId,
+        e: c::TmTree,
+        list: c::TmTree,
+    ) -> R<c::TmTree> {
+        let m = self.model_type(node, elem)?;
+        if m == e {
+            return Ok(list);
+        }
+        let f = t_::lam(e.clone(), self.model_of(node, elem, t_::bound(0))?);
+        Ok(t_::list_map(e, m, f, list))
     }
 
     /// `unfold!(f(args))` (`logic.unfold.application`, RFC 0046): the
@@ -6770,6 +6996,25 @@ impl Types<'_> {
     }
 
     fn final_snapshot(&self, e: &t::Expr, x: t::LocalId, s: &Scope) -> R<(t::TyId, c::TmTree)> {
+        // Core binds one final tuple for all yielded places. Project
+        // exactly the same field as the entry result, only for &mut.
+        if let t::DeclKind::Fn(f) = &self.d.kind
+            && let Some(i) = f.result_parts.iter().position(|p| *p == x)
+            && f.ret_places.get(i) == Some(&t::Mode::Mut)
+            && let t::Ty::Tuple(parts) = self.d.ty(f.ret)
+            && let Some((_, c::TmTree::Field { t, f })) = s.parts.iter().find(|(p, _)| *p == x)
+            && let c::TmTree::Var { x: result } = &**t
+        {
+            return Ok((
+                parts[i],
+                c::TmTree::Field {
+                    t: Box::new(c::TmTree::Var {
+                        x: k::final_name(result),
+                    }),
+                    f: f.clone(),
+                },
+            ));
+        }
         // A named exclusive result is also a place whose final value
         // the caller supplies at release (fn.accessor.final). Its binder
         // denotes the whole result only for a single-place accessor.
@@ -6910,7 +7155,7 @@ impl Types<'_> {
     }
 
     /// `|x: A, ..| e` in logic: one abstraction per parameter.
-    fn lambda(
+    pub(super) fn lambda(
         &self,
         params: &[(t::LocalId, t::TyId)],
         body: &t::Expr,
@@ -7008,8 +7253,14 @@ impl Types<'_> {
             return self.term(body, s);
         };
         let l = &self.d_fn_local(body.node, *x)?;
-        let domain = self.logical_type(l.node, l.ty)?;
+        let domain = self.entry_type(l.node, l.ty, s)?;
         let body = s.under(Some(*x), |s| self.forall(rest, body, s))?;
+        // A genuinely dependent proof binder remains distinguishable
+        // from an implication in Core. For a constant codomain we still
+        // need source provenance to prevent implicit instantiation.
+        if matches!(self.d.ty(l.ty), t::Ty::Proof(_)) && !mentions(&body, 0) {
+            return unsupported(l.node, "a nondependent quantifier over proof values");
+        }
         Ok(pi(domain, body))
     }
 
@@ -7080,7 +7331,7 @@ impl Types<'_> {
     fn logical_args(
         &self,
         e: &t::Expr,
-        ty: Option<c::TmTree>,
+        callee_ty: Option<&c::TmTree>,
         generic: &[c::TmTree],
         callee: &t::Callee,
         args: &[t::Expr],
@@ -7089,16 +7340,10 @@ impl Types<'_> {
         let mut lowered = generic.to_vec();
         // The callee's type at the arguments so far: each binder's domain
         // is in the caller's terms.
-        let mut ty = ty;
-        let next = |ty: Option<c::TmTree>, v: &c::TmTree| match ty {
-            Some(c::TmTree::Pi { body, .. }) => Some(super::holes::instantiate(&body, v)),
-            _ => None,
-        };
-        for g in lowered.clone() {
-            ty = next(ty, &g);
+        let mut ty = Telescope::new(callee_ty);
+        for i in 0..generic.len() {
+            ty.pass(&generic[..i]);
         }
-        // the callee's type before its logical arguments
-        let before_logical = ty.clone();
         // A logical argument written is taken; one left out is found from
         // the types of the arguments after it, by matching (`logic.fn`).
         let mut solved: Vec<(String, Option<c::TmTree>)> = generic
@@ -7158,34 +7403,37 @@ impl Types<'_> {
                 }
                 _ => self.term(l, s)?,
             };
-            ty = next(ty, &v);
+            ty.pass(&lowered);
             lowered.push(v);
         }
         for (j, a) in args.iter().enumerate() {
-            // A proof left to find is due at the callee's parameter.
-            let mut t = match (&a.kind, &ty) {
-                (t::ExprKind::Hole, Some(c::TmTree::Pi { domain, .. })) => {
-                    // at a parameter typed by a function argument, the
-                    // application reduced: `p(a)` at `|x| e` is `e` at `a`
-                    self.hole(a.node, super::trees::beta_head((**domain).clone()), "", s)?
-                }
+            let left = matches!(a.kind, t::ExprKind::Hole);
+            let goal = match left
+                || matches!(self.d.ty(a.ty), t::Ty::Proof(p)
+                    if matches!(self.d.term(*p).kind, t::ExprKind::Hole))
+            {
+                // at a parameter typed by a function argument, the
+                // application reduced: `p(a)` at `|x| e` is `e` at `a`
+                true => ty.domain(&lowered).map(super::trees::beta_head),
+                false => None,
+            };
+            let mut t = match goal {
+                // A proof left to find is due at the callee's parameter.
+                Some(goal) if left => self.hole(a.node, goal, "", s)?,
                 // a proof whose proposition is the one due here, as a
                 // block: it proves the callee's parameter
-                (_, Some(c::TmTree::Pi { domain, .. }))
-                    if matches!(self.d.ty(a.ty), t::Ty::Proof(p)
-                        if matches!(self.d.term(*p).kind, t::ExprKind::Hole)) =>
-                {
-                    s.goal = Some(super::trees::beta_head((**domain).clone()));
+                Some(goal) => {
+                    s.goal = Some(goal);
                     self.term(a, s)?
                 }
                 // a run-time value at a parameter of run-time type: its
                 // model, which the callee's binder holds (`logic.capture`)
-                _ if matches!(&a.kind, t::ExprKind::Use { place, .. }
+                None if matches!(&a.kind, t::ExprKind::Use { place, .. }
                     if !self.rooted_in_binder(place, s)) =>
                 {
                     self.model(a, s)?
                 }
-                _ => self.term(a, s)?,
+                None => self.term(a, s)?,
             };
             // a proof argument that found a logical parameter as another
             // term proves its parameter at that term: it is moved to the
@@ -7197,43 +7445,34 @@ impl Types<'_> {
                 .filter(|g| g.param as usize == j)
                 .collect();
             if !mine.is_empty() {
-                let logicals = &lowered[generic.len()..generic.len() + callee.logical.len()];
-                let before = &lowered[generic.len() + callee.logical.len()..];
-                t = self.agreed(
-                    a.node,
-                    t,
-                    &mine,
-                    before_logical.clone(),
-                    logicals,
-                    before,
-                    s,
-                )?;
+                t = self.agreed(a.node, t, &mine, callee_ty, &lowered, generic.len(), s)?;
             }
-            if let Some(c::TmTree::Pi { domain, .. }) = &ty {
-                // a written proof meets its parameter as compared along
-                // the rewrites in force (`logic.rewrite.compare`)
-                if !s.rewrites.is_empty()
-                    && solved.is_empty()
-                    && matches!(self.d.ty(a.ty), t::Ty::Proof(_))
-                    && !matches!(a.kind, t::ExprKind::Hole)
-                {
-                    let actual = match self.lemma_call(a) {
-                        true => Some(self.arg_type(a, &t, s)?),
-                        false => None,
-                    };
-                    let due = super::trees::beta_head((**domain).clone());
-                    t = self.along_rewrites(a.node, t, actual.as_ref(), &due, s)?;
-                }
-                // A `Nat` where the callee takes an `Int` is that `Int`.
-                if **domain == t_::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
-                    t = t_::int_of_nat(t);
-                }
-                if !solved.is_empty() {
-                    let given = self.arg_type(a, &t, s)?;
-                    first_order_match(domain, &given, &mut solved);
-                }
+            // a written proof meets its parameter as compared along
+            // the rewrites in force (`logic.rewrite.compare`)
+            if !s.rewrites.is_empty()
+                && solved.is_empty()
+                && !left
+                && matches!(self.d.ty(a.ty), t::Ty::Proof(_))
+                && let Some(due) = ty.domain(&lowered)
+            {
+                let actual = match self.lemma_call(a) {
+                    true => Some(self.arg_type(a, &t, s)?),
+                    false => None,
+                };
+                let due = super::trees::beta_head(due);
+                t = self.along_rewrites(a.node, t, actual.as_ref(), &due, s)?;
             }
-            ty = next(ty, &t);
+            // A `Nat` where the callee takes an `Int` is that `Int`.
+            if ty.takes(&lowered, &t_::c("Int", &[])) && self.sort(a.node, a.ty)? == Sort::Nat {
+                t = t_::int_of_nat(t);
+            }
+            if !solved.is_empty()
+                && let Some(domain) = ty.domain(&lowered)
+            {
+                let given = self.arg_type(a, &t, s)?;
+                first_order_match(&domain, &given, &mut solved);
+            }
+            ty.pass(&lowered);
             lowered.push(t);
         }
         let mut found = vec![];
@@ -7250,7 +7489,7 @@ impl Types<'_> {
                 }
                 None if s.holes.is_none()
                     && let Some(id) = s.next_id
-                    && ty.is_some() =>
+                    && ty.is_known() =>
                 {
                     s.next_id = Some(id + 1);
                     open = true;
@@ -7266,7 +7505,10 @@ impl Types<'_> {
             found.push((x, v));
         }
         let at = |t: c::TmTree| if found.is_empty() { t } else { t.subst(&found) };
-        let result = ty.filter(|_| open).map(at);
+        let result = match open {
+            true => ty.result(&lowered).map(at),
+            false => None,
+        };
         Ok((lowered.into_iter().map(at).collect(), result))
     }
 
@@ -7280,33 +7522,24 @@ impl Types<'_> {
         node: t::NodeId,
         mut value: c::TmTree,
         mine: &[&t::Agreement],
-        callee_ty: Option<c::TmTree>,
-        logicals: &[c::TmTree],
-        before: &[c::TmTree],
+        callee_ty: Option<&c::TmTree>,
+        args: &[c::TmTree],
+        generic: usize,
         s: &mut Scope,
     ) -> R<c::TmTree> {
         const AT: &str = "?agree";
-        let next = |ty: Option<c::TmTree>, v: &c::TmTree| match ty {
-            Some(c::TmTree::Pi { body, .. }) => Some(super::holes::instantiate(&body, v)),
-            _ => None,
-        };
-        // the domain after the logical arguments `at` and the arguments
-        // before this one; with it the domain of logical `i`
-        let walk = |at: &[c::TmTree]| -> (Option<c::TmTree>, Vec<Option<c::TmTree>>) {
-            let mut ty = callee_ty.clone();
-            let mut domains = vec![];
-            for v in at.iter().chain(before) {
-                domains.push(match &ty {
-                    Some(c::TmTree::Pi { domain, .. }) => Some((**domain).clone()),
-                    _ => None,
-                });
-                ty = next(ty, v);
+        // the domain of the argument after `args`, and that of the one at
+        // `i` among them
+        let domains = |args: &[c::TmTree], i: usize| {
+            let mut ty = Telescope::new(callee_ty);
+            let mut own = None;
+            for j in 0..args.len() {
+                if i == j {
+                    own = ty.domain(&args[..j]);
+                }
+                ty.pass(&args[..j]);
             }
-            let domain = match ty {
-                Some(c::TmTree::Pi { domain, .. }) => Some(super::trees::beta_head(*domain)),
-                _ => None,
-            };
-            (domain, domains)
+            Some((super::trees::beta_head(ty.domain(args)?), own?))
         };
         let mut found = Vec::with_capacity(mine.len());
         for g in mine {
@@ -7316,23 +7549,20 @@ impl Types<'_> {
             || unsupported(node, "a proof argument that finds a parameter in this form");
         let n = s.binders.len() as u32;
         for (k, g) in mine.iter().enumerate() {
-            let i = g.logical as usize;
+            let i = generic + g.logical as usize;
             // the ones before stand already, this one moves, the rest
             // are still the argument's own
-            let mut at = logicals.to_vec();
+            let mut at = args.to_vec();
             for (m, h) in mine.iter().enumerate() {
                 if m > k {
-                    at[h.logical as usize] = found[m].clone();
+                    at[generic + h.logical as usize] = found[m].clone();
                 }
             }
             at[i] = c::TmTree::Var { x: AT.into() };
-            let (Some(motive), domains) = walk(&at) else {
+            let Some((motive, ty)) = domains(&at, i) else {
                 return unsupported_form();
             };
-            let Some(Some(ty)) = domains.get(i).cloned() else {
-                return unsupported_form();
-            };
-            let standing = &logicals[i];
+            let standing = &args[i];
             let goal = c::tree::eq(ty.clone(), found[k].clone(), standing.clone());
             let h = self.hole(node, goal, "", s)?;
             let close = |t: &c::TmTree| close_binders(t, n);
@@ -7626,9 +7856,13 @@ impl Types<'_> {
     fn logical_constant(&self, path: &str) -> c::TmTree {
         // A language item std declares without a body is the prelude
         // definition it names (`logic_lang_item`): its calls name that
-        // definition, so the search meets one constant for it. A fn still
-        // to be written (`mod.std.pending`) is opaque: its value is only
-        // some inhabitant of its type, which no proof may see.
+        // definition, so the search and the inference of logical arguments
+        // meet one constant for it.
+        if let Some(name) = self.env.prelude_fns.get(path) {
+            return t_::c(name, &[]);
+        }
+        // A fn still to be written (`mod.std.pending`) is opaque: its value
+        // is only some inhabitant of its type, which no proof may see.
         match self.env.logic_fns.get(path) {
             Some(super::LogicDef {
                 value,
@@ -7648,27 +7882,28 @@ impl Types<'_> {
         }
     }
 
-    /// A call of a logic fn: the application of its definition, named by
-    /// its path (`logic.fn`).
-    fn logic_call(
+    fn index_snapshot(
         &self,
         e: &t::Expr,
-        callee: &t::Callee,
+        path: &str,
         args: &[t::Expr],
         needs: &[t::Entry],
         s: &mut Scope,
-    ) -> R<c::TmTree> {
-        let path = self.d.path_of(callee.item);
-        let goal = s.goal.take();
+    ) -> R<Option<(t::TyId, c::TmTree)>> {
         // Indexing a runtime place in logic reads the model of its
         // element snapshot. Keep logical lists (including logic fn
         // binders) and calls with written evidence on the normal path.
         if self.env.list_get.as_deref() == Some(path)
             && let [list, index] = args
-            && let t::ExprKind::Model(place) = &list.kind
-            && !self.rooted_in_binder(place, s)
+            && let Some((place, ty)) = match &list.kind {
+                t::ExprKind::Model(place) if !self.rooted_in_binder(place, s) => {
+                    Some((&**place, place.ty))
+                }
+                t::ExprKind::Final(x) => Some((list, self.final_snapshot(list, *x, s)?.0)),
+                _ => None,
+            }
             && matches!(needs, [t::Entry::Hole])
-            && let Some((elem, len)) = match self.d.ty(place.ty) {
+            && let Some((elem, len)) = match self.d.ty(ty) {
                 t::Ty::Array { elem, len } => Some((*elem, Some(len_tm(len)))),
                 t::Ty::Slice(elem) => Some((*elem, None)),
                 _ => None,
@@ -7683,7 +7918,35 @@ impl Types<'_> {
             let value = read.read(self.env.pointer_width, base, |bound| {
                 self.hole(e.node, bound, path, s)
             })?;
-            return self.model_of(e.node, elem, value);
+            return Ok(Some((elem, value)));
+        }
+        Ok(None)
+    }
+
+    /// A call of a logic fn: the application of its definition, named by
+    /// its path (`logic.fn`).
+    fn logic_call(
+        &self,
+        e: &t::Expr,
+        callee: &t::Callee,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let path = self.d.path_of(callee.item);
+        let goal = s.goal.take();
+        // Model is carried by every runtime type parameter as its
+        // snapshot type, model type and model function. A direct call
+        // on a logical snapshot uses that same function.
+        if path.strip_suffix("::model") == Some(super::MODEL)
+            && let [arg] = args
+            && let t::Ty::Snap(ty) = self.d.ty(arg.ty)
+            && needs.is_empty()
+        {
+            return self.model_of(e.node, *ty, self.term(arg, s)?);
+        }
+        if let Some((elem, at)) = self.index_snapshot(e, path, args, needs, s)? {
+            return self.model_of(e.node, elem, at);
         }
         // `unreachable(p)` in logic is the empty match on `p` at the type
         // expected where it stands (`logic.unreachable.logic`).
@@ -7737,7 +8000,7 @@ impl Types<'_> {
                 .interfaces
                 .get(&m.r#trait)
                 .and_then(|i| i.members.iter().find(|(n, _)| *n == m.name))
-                .map(|(_, t)| t.clone());
+                .map(|(_, t)| t);
             let (args, result) = self.logical_args(e, ty, &[], callee, args, s)?;
             return Ok(Self::call_at(f, args, result));
         }
@@ -7750,7 +8013,7 @@ impl Types<'_> {
             let (f, ty) = self.member_at(e.node, m, iface, callee, s.interface.as_deref())?;
             let f = self.at_binders(f, callee, s);
             let ty = ty.map(|ty| self.at_binders(ty, callee, s));
-            let (args, result) = self.logical_args(e, ty, &[], callee, args, s)?;
+            let (args, result) = self.logical_args(e, ty.as_ref(), &[], callee, args, s)?;
             return Ok(Self::call_at(f, args, result));
         }
         let path = self.d.path_of(callee.item);
@@ -7782,7 +8045,7 @@ impl Types<'_> {
             .env
             .logic_types
             .get(path)
-            .map(|ty| ty.at(s.width_predecessor.is_some()).clone());
+            .map(|ty| ty.at(s.width_predecessor.is_some()));
         let (args, result) = self.logical_args(e, ty, &generic, callee, args, s)?;
         let f = if self.env.funext_fn.as_deref() == Some(path)
             && args.get(1).is_some_and(|b| self.env.large(b))
@@ -9350,6 +9613,27 @@ impl Types<'_> {
                 };
                 t_::app(t_::c(&format!("{name}.mk"), &[]), t_::var(param))
             }
+            // Expose the same checked List.rec term used by element_models.
+            // Under xs and f, the cons step binds x, tail and the result.
+            (None, Some(item)) if item == "list.map" => {
+                let ([(e, _), (m, _)], [xs, f]) = (binders.as_slice(), domains.as_slice()) else {
+                    return unsupported(node, "a list map without its element types and function");
+                };
+                let body = t_::list_map(t_::var(e), t_::var(m), t_::bound(3), t_::bound(1));
+                t_::lam(xs.clone(), t_::lam(f.clone(), body))
+            }
+            (None, Some(item)) if item == "slice.snapshots" => {
+                // the element type's snapshot type, before its model
+                let [(x, _), ..] = binders.as_slice() else {
+                    return unsupported(node, "a slice projection without its element type");
+                };
+                let e = t_::var(x);
+                let width = self.env.pointer_width;
+                t_::lam(
+                    t_::slice_ty(width, e.clone()),
+                    t_::slice_list(width, e, t_::bound(0)),
+                )
+            }
             (None, Some(item)) => match logic_lang_item(item) {
                 // a layout at the target's largest size of a value,
                 // `isize::MAX` (`mach.value`, layout-bound-by-target)
@@ -10178,13 +10462,18 @@ fn default_vars(
 
 /// The prelude definition a logical language item is (`attr(Lang)`): the
 /// logic fns std declares with an elided body.
-fn logic_lang_item(item: &str) -> Option<&'static str> {
+pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
     Some(match item {
         "pow2" => "pow2",
         "shl" => "shl",
         "shr" => "shr",
         "int.to_nat" => "Int.toNat",
         "nat.pred" => "Nat.pred",
+        "list.length" => "List.length",
+        "list.read" => "List.get",
+        "list.modify" => "List.modify",
+        "list.take" => "List.take",
+        "list.drop" => "List.drop",
         "int.to_bits" => "Int.toBits",
         // of a type's layout (`mach.value`)
         "layout.size" => "Layout.size",

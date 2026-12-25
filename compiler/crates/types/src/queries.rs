@@ -1926,7 +1926,7 @@ pub(crate) fn extend_method_bounds(
 }
 
 /// The most requirements a closure over `where` clauses collects.
-const CLOSURE_LIMIT: usize = 256;
+pub(crate) const CLOSURE_LIMIT: usize = 256;
 
 /// Adds what each available bound requires (supertraits and `where`
 /// clauses, whatever their receiver), transitively, up to `limit` bounds.
@@ -1948,15 +1948,7 @@ fn close_bounds(
             .chain(bound.arguments.iter().copied())
             .collect();
         for parent in &tr.bounds {
-            let candidate = TraitApplication {
-                interface: parent.interface,
-                receiver: store.subst(parent.receiver, &arguments),
-                arguments: parent
-                    .arguments
-                    .iter()
-                    .map(|&t| store.subst(t, &arguments))
-                    .collect(),
-            };
+            let candidate = parent.instantiate(store, &arguments);
             if !available.contains(&candidate) {
                 available.push(candidate);
             }
@@ -1990,18 +1982,31 @@ pub(crate) fn fungible_projection(
         })
 }
 
-/// The full solver checks inherited bounds first, in the same environment.
+/// Check assumptions before collecting concrete implementations. The
+/// implicit Model bound on a parameter and a declared supertrait do not
+/// depend on the validity of unrelated implementations in the client.
 pub(crate) fn qualified_evidence(
     reader: &Reader<'_>,
     sigs: &Sigs,
-    store: &impl Store,
+    store: &mut impl Store,
     scope: &FnSig,
     goal: &TraitApplication,
     select_impl: bool,
 ) -> Result<bool> {
+    let mut available = scope.bounds.clone();
+    if !available.is_empty() {
+        extend_method_bounds(reader, sigs, store, &mut available)?;
+        if available.contains(goal) {
+            return Ok(true);
+        }
+    }
     let mut builder = Builder::new(reader, sigs, store);
     let context = builder.function_scope(scope, &scope.bounds)?;
-    let goal = builder.application(goal, scope.trait_owner.is_some())?;
+    let application = builder.application(goal, scope.trait_owner.is_some())?;
+    if context.bounds.contains(&application) {
+        return Ok(true);
+    }
+    let goal = application;
     builder.finish()?;
     let mut env = Environment::new(&builder.program);
     Ok(if select_impl {

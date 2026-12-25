@@ -399,6 +399,19 @@ impl Lo<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok((self.spelled(s), self.filled(k, &before)))
             }
+            // Element reads carry their snapshot type explicitly. The
+            // kernel still checks the list, index and bound of the read.
+            View::App { f, .. }
+                if let View::App { f, .. } = self.st.tm_view(f)
+                    && let View::App { f, .. } = self.st.tm_view(f)
+                    && let View::App { f, a } = self.st.tm_view(f)
+                    && let View::Const { name, levels } = self.st.tm_view(f)
+                    && self.st.name(name) == "List.get"
+                    && self.st.items(levels).is_empty()
+                    && let View::ShapeTy { s } = self.st.tm_view(a) =>
+            {
+                Ok((s, At::HERE))
+            }
             View::SetField { t, .. } => self.shape_of(ctx, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
             // a case into a snapshot type, as a payload write states it

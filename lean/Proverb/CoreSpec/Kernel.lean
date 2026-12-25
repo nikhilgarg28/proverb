@@ -3170,6 +3170,8 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     match s with
     | .scalar (.shapeTy inner) => pure inner
     | s => pure s
+  -- An indexed record has the element shape carried by the checked read.
+  | .app (.app (.app (.app (.const "List.get" []) (.shapeTy s)) _) _) _ => pure s
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
   -- a tuple's model, whose type is the snapshot type of its components'
@@ -3684,6 +3686,17 @@ def constArg (P : Program) (n : Len) : KTm :=
   let (domain, range) := intParts P.usize false
   apps (c "PSigma.mk" [1, 0]) ([embed domain, embed range] ++ (constVarTerms P "" n).map (·.2))
 
+/-- An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
+the numeral `n`. -/
+def indexNumeral : KTm → KTm
+  | .app (.app (.app (.const "PSigma.fst" _) _) _)
+      (.app (.app (.app (.app (.const "PSigma.mk" _) _) _) n) _) => n
+  | t => t
+
+/-- `Logic.covers`: `lo` is the numeral 0 and `hi` is `n`, by their form. -/
+def rangeCovers (lo hi n : KTm) : Bool :=
+  indexNumeral lo == .nat 0 && indexNumeral hi == indexNumeral n
+
 def logic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
@@ -3730,8 +3743,25 @@ def logic (P : Program) : Logic KTm KTy where
       match shapeOfTy P fuel T with
       | some s@(.enum _ _) => withPayload s t v g
       | _ => .unrepresented "a payload of a value that is not an enum"
-    | _, _, _, _ => .unrepresented "a range with a part replaced"
+    | T, t, .range lo hi, g =>
+      match seqParts P T with
+      | some (E, R, L, _) =>
+        let l := seqList E R t
+        -- A nested write needs the old subview. RProj erases the
+        -- endpoint proof. Capping the prefix again at usizeMax is
+        -- identity for every checked endpoint and recovers the bound.
+        let sr := sliceRange P.usize E
+        let top := KTm.nat P.usizeMax
+        let taken := apps (c "List.take") [E, hi, l]
+        let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, top, taken]]
+        let old := seqMk E sr sub (apps (c "List.range_le") [E, lo, top, taken])
+        let xs := seqList E sr (g old)
+        seqMk E R (apps (c "List.splice") [E, l, lo, hi, xs])
+          (apps (c "List.splice_keeps") [E, L, l, lo, hi, xs, seqProof E R t])
+      | none => .unrepresented "a range of a value that is not an array or a slice"
+    | _, _, .any, _ => .unrepresented "the payload of a trait value"
   len
+    | .array _ n, _ => constArg P n
     | T@(.slice _), t | T@(.str), t =>
       match seqParts P T with
       | some (E, R, _, _) =>
@@ -3758,13 +3788,21 @@ def logic (P : Program) : Logic KTm KTy where
     | none => .unrepresented "an element of a value that is not an array or a slice"
   range T t lo hi f :=
     match seqParts P T with
-    | some (E, R, _, _) =>
+    | some (E, R, _, n) =>
       let l := seqList E R t
+      -- a range that covers an array has the array's list, which is as
+      -- long as the array's type says
+      if let some n := n.filter (rangeCovers lo hi) then
+        seqMk E (sliceRange P.usize E) l
+          (apps (c "Nat.le_trans") [listLen E l, n, .nat P.usizeMax,
+            apps (c "Nat.le_of_eq'") [listLen E l, n, seqProof E R t], f])
+      else
       let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, hi, l]]
       -- the range is at most `hi` long, and `hi` fits `usize`
       seqMk E (sliceRange P.usize E) sub
         (apps (c "Nat.le_trans") [listLen E sub, hi, .nat P.usizeMax, apps (c "List.range_le") [E, lo, hi, l], f])
     | none => .unrepresented "a range of a value that is not an array or a slice"
+  covers := rangeCovers
   indexFits w t :=
     let (domain, range) := intParts w false
     let fits := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, t]
@@ -3830,6 +3868,7 @@ def logic (P : Program) : Logic KTm KTy where
   falseProp := .ty (c "False")
   primValue := primValue
   defined := .defined
+  nextIndex i := some (.app (c "Nat.succ") i)
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   eqAt L a b := (typeOfIn P L a).toOption.map fun (A, w) => .ty (apps (c "Eq" [w]) [A, a, b])
   cast L a b h motive w := (castIn P L a b h motive w).toOption
