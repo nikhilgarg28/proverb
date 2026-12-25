@@ -89,6 +89,15 @@ impl<'p> Erasure<'p> {
         Self::prepare(checked, target, policy.into(), None, false).map(|(plan, _)| plan)
     }
 
+    /// Take from a library that was translated when it was made only what
+    /// the program reaches.
+    pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {
+        self.cx.prebuilt = library
+            .and_then(|library| library.prefix(self.cx.st, self.cx.p))
+            .map_or(0, |library| library.fns.len());
+        self
+    }
+
     /// Without any specialization constraints yet.
     pub(super) fn with(
         checked: &Checked13<'p>,
@@ -155,7 +164,7 @@ impl<'p> Erasure<'p> {
         self.project(&roots.0, threads)
     }
 
-    /// From these functions, or from all of them.
+    /// From these functions, or from every one that can start a program.
     pub fn collect_from(&self, only: Option<&Roots>, threads: usize) -> Result<Program> {
         match only {
             Some(roots) => self.collect_roots(roots, threads),

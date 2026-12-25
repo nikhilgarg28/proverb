@@ -1442,7 +1442,7 @@ fn check(
     if let Some((session, key)) = live.zip(target.key.as_ref()) {
         let state = session.target(key);
         let wanted = crate::session::Wanted::Tests(flags);
-        let (verified, functions, _) = state.check(input, loaded, options, timings, wanted)?;
+        let (verified, functions) = state.check(input, loaded, options, timings, wanted)?;
         target.functions = Some(functions);
         return Ok(verified);
     }
@@ -1500,25 +1500,27 @@ fn check_rest(target: &Target, timings: &mut Timings, live: Option<&mut Session>
     let functions = target.functions.clone().expect("a target that is checked");
     let (input, loaded) = (&target.loaded.core, &target.loaded.metadata);
     let options = &target.options;
-    let publish = |closed| {
+    let publish = || {
         let cache = loaded.cache.as_ref();
-        cache.and_then(|cache| cache.publish_components(closed))
+        cache.and_then(|cache| cache.publish_components())
     };
     if let Some((session, key)) = live.zip(target.key.as_ref()) {
         let state = session.target(key);
-        let closed = state.check_rest(input, loaded, options, functions, timings)?;
-        let id = publish(closed);
+        state.check_rest(input, loaded, options, functions, timings)?;
+        let id = publish();
         state.frontend.modules.published(id, options.test_build);
         return Ok(());
     }
     let checked = Checked13::again(&input.store, &input.program, functions);
     let rest = timings.measure("erase-rest", || {
-        Erasure::new(&checked, options.target, options.erasure())?.collect(options.threads)
+        Erasure::new(&checked, options.target, options.erasure())?
+            .beside(input.source.library_kernel.as_deref())
+            .collect(options.threads)
     });
     let rest =
         rest.map_err(|e| crate::build::unsupported(e, &input.source, loaded, options.json))?;
     proverb_codegen::VerifiedProgram::new(rest, options.threads).map_err(backend_error)?;
-    publish(false);
+    publish();
     Ok(())
 }
 

@@ -30,7 +30,6 @@ impl SessionBodies {
 }
 
 pub struct TargetCache {
-    pub(crate) project_library: bool,
     pub(crate) component_builder: Option<crate::restart::Plan>,
     pub(crate) pending_components: Option<(Digest, Digest, Vec<u8>)>,
     prior: Option<proverb_types::replay::ResidentBodies>,
@@ -170,9 +169,9 @@ impl TargetCache {
         )
     }
 
-    pub(crate) fn publish_components(&self, closed_library: bool) -> Option<String> {
+    pub(crate) fn publish_components(&self) -> Option<String> {
         let (key, id, payload) = self.pending_components.as_ref()?;
-        let rows = crate::restart::archive::pack(*key, payload, *id, closed_library);
+        let rows = crate::restart::archive::pack(*key, payload, *id);
         let rows = rows.into_iter().map(|(id, bytes)| (id, bytes.into()));
         self.database()?.publish(rows);
         Some(blake3::Hash::from_bytes(*id).to_hex().to_string())
@@ -274,7 +273,6 @@ impl TargetCache {
         Some(Self {
             prior: None,
             pending_components: None,
-            project_library: false,
             component_builder: None,
             db: crate::kv::open(&resolution.cache_root),
             item_context: items,

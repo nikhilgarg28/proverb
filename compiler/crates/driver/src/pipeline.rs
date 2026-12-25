@@ -676,11 +676,8 @@ fn read_manifest_sources(
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         if let Some((omitted, restored, record, lookups, name_probes, available, decoded)) = work {
-            if let Some((_, cache)) = restart {
-                cache.project_library = record.closed_library;
-                if root.is_some() {
-                    restored_declarations = Some(restored);
-                }
+            if restart.is_some() && root.is_some() {
+                restored_declarations = Some(restored);
             }
             timings
                 .stages

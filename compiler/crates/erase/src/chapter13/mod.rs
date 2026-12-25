@@ -207,6 +207,9 @@ pub(crate) struct Cx<'p> {
     /// Concrete ABI requirements and their dynamic callers.
     constraints: Sharing,
     entries: Entries,
+    /// How many functions the program begins with that were translated when
+    /// its library was made. A program has them only where it reaches them.
+    prebuilt: usize,
     /// Found when a body first calls a member with a default at a receiver
     /// that only its caller knows.
     overridden: std::sync::OnceLock<Arc<Overridden>>,
@@ -343,6 +346,7 @@ impl<'p> Cx<'p> {
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
             entries: Entries::All,
+            prebuilt: 0,
             overridden: Default::default(),
         };
         for decl in &p.statics {

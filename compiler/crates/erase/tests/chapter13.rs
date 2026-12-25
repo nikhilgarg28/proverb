@@ -1768,9 +1768,36 @@ fn phantom_values_erase_to_nothing() {
     }
 }
 
+/// All that can start a program, those of its library included.
+fn every(checked: &Checked13<'_>) -> proverb_erase::chapter13::Roots {
+    let names = checked.program().fns.iter().map(|(name, _)| name.as_str());
+    let names = names.filter(|name| checked.roots([*name]).is_ok());
+    checked.roots(names).unwrap()
+}
+
+fn erase_every(
+    checked: &Checked13<'_>,
+    target: proverb_target::Target,
+    policy: proverb_erase::chapter13::Specialization,
+) -> Result<proverb_erase::Program, proverb_erase::Error> {
+    let plan = proverb_erase::chapter13::Erasure::new(checked, target, policy)?;
+    plan.collect_roots(&every(checked), 1)
+}
+
+trait Every {
+    fn every(self) -> Self;
+}
+
+impl Every for proverb_erase::chapter13::PendingRevision<'_, '_> {
+    fn every(self) -> Self {
+        let roots = every(self.checked());
+        self.only(roots)
+    }
+}
+
 #[test]
 fn share_only_frozen_roots_between_sibling_targets() {
-    use proverb_erase::chapter13::{LibraryInstances, LiveSession, Specialization::*, erase_with};
+    use proverb_erase::chapter13::{LibraryInstances, LiveSession, Specialization::*};
     use proverb_target::{Endian, PointerWidth, Target};
     use std::sync::Arc;
     let fixture = || {
@@ -1796,10 +1823,11 @@ fn share_only_frozen_roots_between_sibling_targets() {
         let rev = session
             .check_and_fill(&mut st, &mut p, 2)
             .unwrap()
+            .every()
             .erase_with_library(target, policy, 2, Some(&cache))
             .unwrap();
         rev.ir()
-            .matches(&erase_with(rev.checked(), target, policy, 1).unwrap())
+            .matches(&erase_every(rev.checked(), target, policy).unwrap())
             .unwrap();
         (rev.retained_instances, rev.lowered_instances)
     };
@@ -1822,10 +1850,16 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let reject = || {
         let mut st = Store::over_sealed(sealed.clone());
         let checked = Checked13::new(&mut st, &bad).unwrap();
-        let clean = erase_with(&checked, target, AlwaysSpecialize, 1).unwrap_err();
+        let clean = erase_every(&checked, target, AlwaysSpecialize).unwrap_err();
         assert_eq!(
             batch
-                .collect(&checked, None, target, AlwaysSpecialize, 2)
+                .collect(
+                    &checked,
+                    Some(&every(&checked)),
+                    target,
+                    AlwaysSpecialize,
+                    2
+                )
                 .unwrap_err(),
             clean
         );
@@ -1833,8 +1867,10 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let collect = |library: &LibraryInstances, p: &Program, policy| {
         let mut st = Store::over_sealed(sealed.clone());
         let checked = Checked13::new(&mut st, p).unwrap();
-        let (ir, hits) = library.collect(&checked, None, target, policy, 2).unwrap();
-        assert_eq!(ir, erase_with(&checked, target, policy, 1).unwrap());
+        let (ir, hits) = library
+            .collect(&checked, Some(&every(&checked)), target, policy, 2)
+            .unwrap();
+        assert_eq!(ir, erase_every(&checked, target, policy).unwrap());
         hits
     };
     // The two siblings extend the same prefix with a concrete layout.
@@ -1909,11 +1945,12 @@ fn share_only_frozen_roots_between_sibling_targets() {
             .check_and_fill(&mut st, &mut changed, 2)
             .unwrap()
             .project_client()
+            .every()
             .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
             .unwrap();
         assert_eq!(rev.lowered_instances, roots + 1);
         rev.ir()
-            .matches(&erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap())
+            .matches(&erase_every(rev.checked(), target, AlwaysSpecialize).unwrap())
             .unwrap();
     }
     assert_eq!(run(&sealed, client, target, AlwaysSpecialize).0, 0);
@@ -1930,6 +1967,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let original = session
         .check_and_fill(&mut st, &mut p, 2)
         .unwrap()
+        .every()
         .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
         .unwrap()
         .ir()
@@ -1947,12 +1985,13 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let edited = session
         .check_and_fill(&mut st, &mut p, 2)
         .unwrap()
+        .every()
         .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
         .unwrap();
     assert_ne!(*original, **edited.ir());
     edited
         .ir()
-        .matches(&erase_with(edited.checked(), target, AlwaysSpecialize, 1).unwrap())
+        .matches(&erase_every(edited.checked(), target, AlwaysSpecialize).unwrap())
         .unwrap();
     assert_eq!(run(&sealed, p, target, AlwaysSpecialize).0, 0);
     assert_eq!(run(&sealed, base, target, AlwaysSpecialize), (roots, 0));
@@ -1961,7 +2000,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
 #[test]
 fn a_client_supplied_string_length_never_enters_shared_library_ir() {
     use proverb_erase::chapter13::{
-        LibraryInstances, LiveSession, Specialization::AlwaysSpecialize, erase_with,
+        LibraryInstances, LiveSession, Specialization::AlwaysSpecialize,
     };
     use proverb_target::Target;
     use std::sync::Arc;
@@ -1990,12 +2029,12 @@ fn a_client_supplied_string_length_never_enters_shared_library_ir() {
         let rev = session
             .check_and_fill(&mut st, &mut p, 2)
             .unwrap()
+            .every()
             .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
             .unwrap();
         rev.ir()
-            .matches(&erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap())
+            .matches(&erase_every(rev.checked(), target, AlwaysSpecialize).unwrap())
             .unwrap();
-        assert!(!rev.closed_library);
         if i == 1 {
             assert!(rev.retained_instances > 0);
             assert_eq!(rev.lowered_instances, 1);
@@ -2121,9 +2160,7 @@ fn a_dropped_call_gives_the_one_value_of_its_result() {
 
 #[test]
 fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
-    use proverb_erase::chapter13::{
-        Erasure, LibraryInstances, LiveSession, Specialization::*, erase_with,
-    };
+    use proverb_erase::chapter13::{Erasure, LibraryInstances, LiveSession, Specialization::*};
     use proverb_target::Target;
     use std::sync::Arc;
 
@@ -2148,15 +2185,18 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .iter()
             .filter(|(n, _)| plan.root(n).is_some())
             .count();
-        let (cold, hits) = cache.collect(&checked, None, target, policy, 2).unwrap();
+        let (cold, hits) = cache
+            .collect(&checked, Some(&every(&checked)), target, policy, 2)
+            .unwrap();
         assert_eq!(hits, 0);
-        assert_eq!(cold, erase_with(&checked, target, policy, 1).unwrap());
+        assert_eq!(cold, erase_every(&checked, target, policy).unwrap());
         let mut sibling = Store::over_sealed(sealed.clone());
         let mut session = LiveSession::with_search(NoFacts, None);
         let mut program = base.clone();
         let rev = session
             .check_and_fill(&mut sibling, &mut program, 2)
             .unwrap()
+            .every()
             .erase_with_library(target, policy, 2, Some(&cache))
             .unwrap();
         rev.ir().matches(&cold).unwrap();
@@ -2166,17 +2206,16 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             rev.retained_instances
         );
         let (warm, hits) = cache
-            .collect(rev.checked(), None, target, policy, 2)
+            .collect(
+                rev.checked(),
+                Some(&every(rev.checked())),
+                target,
+                policy,
+                2,
+            )
             .unwrap();
         assert_eq!(warm, cold);
         assert_eq!(hits, rev.retained_instances);
-        if policy == AlwaysShare {
-            // The shared adapter requires a table recipe, for which
-            // there is no closed-root evidence yet.
-            assert!(!rev.closed_library);
-            continue;
-        }
-        assert!(rev.closed_library);
         // Simulate a restored edit that now calls a generic library
         // function. The reachable adapter and specialization must survive,
         // even with an empty process-local instance cache.
@@ -2202,18 +2241,18 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .collect_roots(&projected.checked().roots(["client"]).unwrap(), 1)
             .unwrap();
         projected.ir().matches(&expected).unwrap();
-        assert!(!projected.closed_library);
-        assert_eq!(projected.lowered_instances, 1 + extra);
+        assert_eq!(projected.lowered_instances, expected.functions.len());
         proverb_codegen::VerifiedProgram::new(expected, 1).unwrap();
 
         // No edit. A normal request must still rediscover all roots.
         let full = session
             .check_and_fill(&mut sibling, &mut program, 2)
             .unwrap()
+            .every()
             .erase_with_library(target, policy, 2, Some(&fresh))
             .unwrap();
         full.ir()
-            .matches(&erase_with(full.checked(), target, policy, 1).unwrap())
+            .matches(&erase_every(full.checked(), target, policy).unwrap())
             .unwrap();
         assert_eq!(full.ir().functions.len(), cold.functions.len() + 1);
     }
@@ -2406,7 +2445,7 @@ fn a_session_checks_what_nobody_asked_for() {
             let checked = || Checked13::again(&st, &p, functions.clone());
             let clean = Erasure::new(&checked(), target, policy).unwrap().collect(1);
             let how = (target, policy.into());
-            let found = session.check_rest(checked(), how, (false, keep), None, 2, |rest| {
+            let found = session.check_rest(checked(), how, keep, None, 2, |rest| {
                 if keep {
                     rest.ir().matches(clean.as_ref().unwrap()).unwrap();
                 }
@@ -2504,7 +2543,7 @@ fn the_rest_of_a_program_can_wait() {
         let clean = Erasure::new(&checked, target, AlwaysShare).unwrap();
         let clean = clean.collect(1).unwrap();
         let how = (target, AlwaysShare.into());
-        let found = session.check_rest(checked, how, (false, true), None, 2, |rest| {
+        let found = session.check_rest(checked, how, true, None, 2, |rest| {
             rest.ir().matches(&clean).unwrap();
             publication.publish(rest, 2).unwrap();
             Ok::<_, proverb_erase::Error>(rest.lowered_instances)

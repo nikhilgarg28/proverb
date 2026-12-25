@@ -12,7 +12,6 @@ type Page = jitter_store::GravelView;
 type Fetch = dyn Fn(Digest) -> Option<Page> + Send + Sync;
 pub(crate) struct Archive {
     pub len: usize,
-    pub closed_library: bool,
     root: Directory,
     fetch: Box<Fetch>,
     sibling: std::sync::Weak<Self>,
@@ -68,12 +67,7 @@ impl Entry {
     }
 }
 
-pub(crate) fn pack(
-    key: Digest,
-    data: &[u8],
-    revision: Digest,
-    closed_library: bool,
-) -> Vec<(Digest, Vec<u8>)> {
+pub(crate) fn pack(key: Digest, data: &[u8], revision: Digest) -> Vec<(Digest, Vec<u8>)> {
     let mut head = (data.len() as u64).to_le_bytes().to_vec();
     let mut puts = Vec::new();
     let mut level = Vec::new();
@@ -92,7 +86,6 @@ pub(crate) fn pack(
         level = parent;
     }
     head.extend(level);
-    head.push(u8::from(closed_library));
     head.extend(revision);
     head.extend(blake3::keyed_hash(&key, &head).as_bytes());
     puts.push((key, head));
@@ -117,12 +110,6 @@ impl Archive {
         {
             return None;
         }
-        let (&flag, bytes) = bytes.split_last()?;
-        let closed_library = match flag {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
         let (len, rest) = bytes.split_first_chunk::<8>()?;
         let len = usize::try_from(u64::from_le_bytes(*len)).ok()?;
         let count = len.div_ceil(PAGE);
@@ -132,7 +119,6 @@ impl Archive {
         }
         Some(Arc::new(Self {
             len,
-            closed_library,
             root: Directory::decode(rest, span, count)?,
             fetch: Box::new(fetch),
             sibling: sibling.map(Arc::downgrade).unwrap_or_default(),
@@ -140,7 +126,7 @@ impl Archive {
         }))
     }
     pub fn bytes_read(&self) -> usize {
-        73 + self.root.bytes_read()
+        72 + self.root.bytes_read()
     }
 
     pub fn shared_bytes(&self) -> usize {
@@ -266,7 +252,7 @@ mod tests {
         let key = [7; 32];
         let mut a = vec![1; PAGE * (FANOUT + 1)];
         a[PAGE] = 2;
-        let mut parts = pack(key, &a, [1; 32], true);
+        let mut parts = pack(key, &a, [1; 32]);
         let head = parts.pop().unwrap().1;
         let first = Archive::open(key, &head, None, None, move |id| {
             parts
@@ -280,7 +266,7 @@ mod tests {
         let before = first.bytes_read();
         a[PAGE] = 3;
         let other = [8; 32];
-        let mut parts = pack(other, &a, [2; 32], false);
+        let mut parts = pack(other, &a, [2; 32]);
         let head = parts.pop().unwrap().1;
         let second = Archive::open(other, &head, None, Some(&first), move |id| {
             parts
@@ -289,7 +275,6 @@ mod tests {
                 .map(|(_, v)| v.clone().into())
         })
         .unwrap();
-        assert!(first.closed_library && !second.closed_library);
         assert_eq!(second.array::<1>(0), Some([1]));
         assert_eq!(
             second.page(0).unwrap().as_ptr(),
@@ -310,9 +295,9 @@ mod tests {
         let key = [9; 32];
         let mut data = vec![1; PAGE * FANOUT * 2 + 3];
         data[0] = 8;
-        let mut parts = pack(key, &data, *blake3::hash(&data).as_bytes(), false);
+        let mut parts = pack(key, &data, *blake3::hash(&data).as_bytes());
         let header = parts.pop().unwrap().1;
-        assert_eq!(header.len(), 73 + 3 * 32);
+        assert_eq!(header.len(), 72 + 3 * 32);
         let mut changed = header.clone();
         changed[header.len() - 65] = 1;
         assert!(Archive::open(key, &changed, None, None, |_| None).is_none());
@@ -344,7 +329,7 @@ mod tests {
         let mut data = vec![1; PAGE * 5 + 11];
         data[PAGE * 2] = 2;
         let key = [7; 32];
-        let mut parts = pack(key, &data, *blake3::hash(&data).as_bytes(), false);
+        let mut parts = pack(key, &data, *blake3::hash(&data).as_bytes());
         let header = parts.pop().unwrap().1;
         let id = blake3::hash(&data).to_hex();
         let snapshot = Archive::open(key, &header, Some(&id), None, {

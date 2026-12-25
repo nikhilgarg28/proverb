@@ -451,6 +451,7 @@ fn build(
         let ir = timings
             .measure("erase", || {
                 Erasure::new(checked, options.target, options.erasure())?
+                    .beside(source.library_kernel.as_deref())
                     .collect_foreign(options.threads, &source.foreign)
             })
             .map_err(|e| unsupported(e, source, loaded, options.json))?;
@@ -463,11 +464,11 @@ fn build(
     };
     let verified = if let Some(target) = live.as_deref_mut() {
         let wanted = crate::session::Wanted::Program(&mut admit);
-        let (verified, _, closed) = target.check(input, loaded, options, timings, wanted)?;
+        let (verified, _) = target.check(input, loaded, options, timings, wanted)?;
         if options.mode == Mode::Check
             && let Some(cache) = &loaded.cache
         {
-            cache.publish_components(closed);
+            cache.publish_components();
         }
         verified
     } else {
