@@ -1,0 +1,20 @@
+error[P0282]: cannot derive `Ambient` for `Evidence`
+ --> app/main.prvb:6:1
+  |
+6 | #[derive(Ambient)]
+  | ^^^^^^^^^^^^^^^^^^ expected a public, fieldless runtime struct without indices, `!Discard` or `Drop`
+help: pass the permission through the caller's `needs` instead
+
+error[P0282]: cannot derive `Ambient` for `Private`
+ --> app/main.prvb:9:1
+  |
+9 | #[derive(Ambient)]
+  | ^^^^^^^^^^^^^^^^^^ expected a public, fieldless runtime struct without indices, `!Discard` or `Drop`
+help: pass the permission through the caller's `needs` instead
+
+error[P0282]: `Ambient` can only be derived
+  --> app/main.prvb:12:19
+   |
+12 | fn unsupported<T: Ambient>(_x: T) {}
+   |                   ^^^^^^^ use `#[derive(Ambient)]` on a public empty struct
+
