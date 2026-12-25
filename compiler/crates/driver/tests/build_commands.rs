@@ -11941,21 +11941,12 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "box-may-be-null.accept.json",
         "imported-struct-with-an-array.accept.json",
         "proverb-object.accept.json",
-        "right-beside-a-result.accept.json",
         "right-from-an-export.reject.json",
     ];
     // results of several parts, and objects told apart by logical arguments
     let named = [
         "object-ended-while-kept.reject.json",
         "object-that-keeps-another.accept.json",
-        "pointer-kept-over-a-change.reject.json",
-        "pointer-kept-until-a-change.accept.json",
-    ];
-    // refused, at an earlier mistake than the one they are about; the RFC's
-    // branch has them corrected
-    let corrected = [
-        "foreign-object-taken-apart.reject.json",
-        "own-built.reject.json",
     ];
     // `Option` and `Result` as results, `extern enum`, `CStr`
     let results = [
@@ -12026,7 +12017,6 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [
         &objects[..],
         &named,
-        &corrected,
         &results,
         &callbacks,
         &threads,
@@ -12035,7 +12025,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     .concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        63
+        68
     );
 }
 

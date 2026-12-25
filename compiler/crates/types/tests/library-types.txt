@@ -8769,6 +8769,9 @@ std/tuple.prvb:
   5000:17 decided: @(..)
   5078:9 greater: @(..)
   5079:17 decided: @(..)
+std/ffi.prvb:
+  65:20 s: Snap<Own<T>>
+  72:24 self: Own<T>
 std/iter/api.prvb:
   43:22 self: Self
   47:14 self: Self
