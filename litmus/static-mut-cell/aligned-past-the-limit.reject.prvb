@@ -2,7 +2,8 @@
 //~ spec: static.mut.align
 //~ rfc: 0128
 
-use std::mem::MemBlock;
+#[repr(align(8192))]
+struct Page { first: u8 }
 
-static mut POOL: MemBlock<8192, 8192> = MemBlock::new(); //~ error[P0901]: a static is aligned to at most 4096
-//~ if-run: `into_raw` proves an alignment that the loader may not have given
+static mut PAGE: Page = Page { first: 0 }; //~ error[P0901]: a static is aligned to at most 4096
+//~ if-run: a proof that the page is aligned to 8192 is false where the loader placed it

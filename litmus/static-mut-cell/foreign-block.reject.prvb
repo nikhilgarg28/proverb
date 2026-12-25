@@ -2,19 +2,19 @@
 //~ spec: static.mut.handle
 //~ rfc: 0128
 
-use foundation::corp::{AllocId, Fresh};
+use foundation::corp::Fresh;
 use foundation::mem::{Loc, aligned};
-use std::mem::MemBlock;
+use std::mem::{INLINE, MemBlock};
 
-static mut POOL: MemBlock<4096, 4096> = MemBlock::new();
+static mut POOL: MemBlock<4096, 4096> = MemBlock::UNINIT;
 
-fn bad<a: Loc, from: AllocId>(
+fn bad<a: Loc>(
     q: Ptr<u8>,
-    block: Fresh<a, 4096, 4096, from>,
+    block: Fresh<a, 4096, 4096, INLINE>,
     at: @(q.loc() === a),
     aligned: @(aligned(a, 4096)),
 ) {
     let (p, cell, _back) = MemBlock::from_raw(q, block);
-    POOL.release(p, cell); //~ error[P0312]: nothing shows that `from` is POOL's id
+    POOL.release(p, cell); //~ error[P0312]: nothing shows that `a` is POOL's location
 }
 //~ if-run: the block is lost, and POOL is marked free while it may be held

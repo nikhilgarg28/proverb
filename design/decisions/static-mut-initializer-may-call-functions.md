@@ -7,3 +7,4 @@
 - **Serves:** issues/static-mut-for-every-type.md
 - **Recorded in:** RFC 0128 (draft)
 - **Audit:** —
+- **Superseded by:** [static-mut-initializer-calls-no-function](static-mut-initializer-calls-no-function.md)

@@ -1,21 +1,19 @@
 //~ question: Can the Heap keep a static page, and does the static take it back?
-//~ spec: mem.block.raw, static.mut.init, static.mut.align
+//~ spec: mem.block.raw, static.mut.init, static.mut.align, mem.block.uninit
 //~ rfc: 0128
 
-use foundation::corp::AllocId;
 use std::alloc::Raw;
-use std::mem::MemBlock;
+use std::mem::{INLINE, MemBlock};
 use std::ops::abort;
 use std::perm::{Abort, Globals, Heap};
 
-static mut POOL: MemBlock<65536, 4096> = MemBlock::new();
+static mut POOL: MemBlock<65536, 4096> = MemBlock::UNINIT;
 
 fn main() -> u32 needs(Globals, Heap, Abort) {
-    let id: AllocId = POOL.id();
-    let Some((a, p, cell, _at)) = POOL.acquire<id>() else { abort() };
+    let Some((a, p, cell, _at)) = POOL.acquire() else { abort() };
     let (q, block, _raw) = MemBlock::into_raw(p, cell);
-    let page = Raw<a, 65536>::adopt<4096, id>(q);
-    let (q, block) = page.release<4096, id>();
+    let page = Raw<a, 65536>::adopt<4096, INLINE>(q);
+    let (q, block) = page.release<4096, INLINE>();
     let (p, cell, _back) = MemBlock::from_raw(q, block);
     POOL.release(p, cell);
     42

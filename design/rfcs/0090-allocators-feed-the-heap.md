@@ -93,14 +93,17 @@ of it, so two `Fresh` of one type are equal, and `needs` may name one. A locatio
 `a` of a new block is new even where its address was used before.
 
 The machine's invariant (`mach.model`) gains one clause: every live block
-is either tagged by exactly one Corp or held by exactly one `Fresh`, whose
-size and alignment are the block's.
+is either tagged by exactly one Corp or held by exactly one `Fresh`. The
+block is at least as large and as strictly aligned as that `Fresh` says.
 
 `env.fresh`: a trusted declaration in any module may give a `Fresh` in its
 results or `gives`; giving one states that the block is fresh, with the
 size, alignment and origin its type names. A trusted declaration may take
-a `Fresh` by value, as a parameter or in `needs`, and must then name its origin with a declared constant: that is
-the C function's statement of which allocator it returns memory to. No trusted
+a `Fresh` by value, as a parameter or in `needs`. One without a body must
+then name its origin with a constant whose initializer is a call of
+`AllocId::named`, or the name of another such constant: that is the C
+function's statement of which allocator it returns memory to. `INLINE`, the
+origin of a stack block, is no such constant under any name. No trusted
 declaration takes a `&mut Fresh`. `Fresh` is the only sealed type a
 trusted declaration outside its declaring module may give, and that is
 safe because a `Fresh` holds no Corp's Shares, so no Corp's books depend
@@ -133,7 +136,7 @@ their own ledger (`mem.alloc.ledger`).
 ### Memory of the program's own (`mem.block`)
 
 C is not the only source of a block. A value is memory too, and an arena may
-want one as its first page: in the current frame, or in a static.
+want one as its first page.
 
 **A value.** `MemBlock` is uninitialized storage that lies in the value
 itself: in the function's frame for a local, on the heap for a field of a
@@ -186,23 +189,10 @@ A frame larger than a page must touch each of its pages in order
 (`mem.block`), so that it reaches the guard page and does not
 pass over it.
 
-**A static.** A static page is the same type in a `static mut`, with no type
-of its own:
-
-```
-static mut POOL: MemBlock<{1 << 20}, 4096> = MemBlock::new();
-```
-
-`acquire` and `release` are then those of every `static mut`. A `using` block
-over the acquired value lends its bytes as above. A page that is kept for
-the whole run cannot be lent by a block, so its owner exchanges the
-permission for the value for a `Fresh` over its bytes, and back before it
-releases the static.
-
-This RFC does not state those operations. RFC 0128 does, with the permission
-that `acquire` gives for a `static mut` of any type. Until it is accepted and
-built, an arena's first page is a mem block, memory from C or a block of
-another allocator.
+**A static.** This RFC says nothing about static memory, except that a
+static's bytes get no type of their own. RFC 0128 states `static mut` and how
+an arena starts on a static page. Until it is accepted and built, an arena's
+first page is a mem block, memory from C or a block of another allocator.
 
 ### Adoption (`corp.adopt`)
 
@@ -742,7 +732,7 @@ carries the Corp too.
 | Rule | Examples |
 |---|---|
 | `mach.model` | `litmus/machine/cell-fits.accept.prvb`, `litmus/machine/cell-misaligned.reject.prvb`, `litmus/machine/cell-past-end.reject.prvb`, `litmus/machine/cell-weak-block.reject.prvb`, `litmus/machine/store-only-live.reject.prvb`, `litmus/machine/store-over-linear.reject.prvb`, `litmus/machine/store-spares-linear.accept.prvb` |
-| `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb` |
+| `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb`, `litmus/allocator/origin-alias-of-inline.reject.prvb`, `litmus/allocator/origin-alias-in-parens.reject.prvb`, `litmus/allocator/origin-from-logic-fn.reject.prvb`, `litmus/allocator/origin-associated-const.reject.prvb`, `litmus/allocator/origin-alias-of-named.accept.prvb` |
 | `mem.block` | `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/mem-block-in-use.reject.prvb`, `litmus/allocator/mem-block-early-return.reject.prvb` |
 | `mem.alloc.arena` | `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb` |
 | `corp.adopt` | `litmus/allocator/adopt-any-corp.accept.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |
@@ -771,7 +761,7 @@ shown here.
 
 | Rule | Revision |
 |---|---|
-| `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, whose size and alignment are the block's. |
+| `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, which says no more bytes and no stricter alignment than the block has. |
 | `perm.fungible` | `Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values held at once have the same snapshot. The two arguments may be one value. Replaces the law over every two snapshots (RFC 0080, D22). |
 | `perm.fungible.same.kind` | Retired. `same` is an ordinary function whatever the receiver, so logical code never calls it. |
 | `fn.contract.fungible` | "Any two values of the type are equal" reads "any two values of the type held at once are equal". |

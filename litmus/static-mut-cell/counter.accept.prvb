@@ -2,15 +2,13 @@
 //~ spec: static.mut.handle, static.mut.cell
 //~ rfc: 0128
 
-use foundation::corp::AllocId;
 use std::ops::abort;
 use std::perm::{Abort, Globals};
 
 static mut COUNT: u32 = 40;
 
 fn bump() -> u32 needs(&Globals, &Abort) {
-    let id: AllocId = COUNT.id();
-    let Some((_a, p, mut cell, _at)) = COUNT.acquire<id>() else { abort() };
+    let Some((_a, p, mut cell, _at)) = COUNT.acquire() else { abort() };
     let n = cell.get(p).wrapping_add(1);
     cell.get_mut(p) = n;
     COUNT.release(p, cell);

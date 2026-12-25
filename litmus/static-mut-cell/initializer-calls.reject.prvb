@@ -1,0 +1,7 @@
+//~ question: May the initializer of a static mut call a function?
+//~ spec: static.mut.init, const.expr
+//~ rfc: 0128
+
+fn first() -> u32 { 1 }
+
+static mut COUNT: u32 = first(); //~ error[P0901]: an initializer is a constant expression, which calls no function
