@@ -2,13 +2,13 @@
   "path": 0,
   "paths": [
     "slice_of_slice::sum2",
-    "std::logical::List",
+    "foundation::logical::List",
     "std::ops::Index::index",
     "std::ops::Proved",
     "std::slice::impl#8a5aa8bc46b00e2a467b354e5694e3abeff8da6353035560974f3158c0626a0e",
     "std::ops::impl#d862a723e940ff2abccc33503afe299e67c1bdb14e500e53ff0e0c64b9560105"
   ],
-  "file": 37,
+  "file": 62,
   "module": "slice_of_slice",
   "node": 1,
   "tys": [
@@ -285,10 +285,10 @@
   "path": 0,
   "paths": [
     "slice_of_slice::middle",
-    "std::logical::List",
+    "foundation::logical::List",
     "slice_of_slice::sum2"
   ],
-  "file": 37,
+  "file": 62,
   "module": "slice_of_slice",
   "node": 68,
   "tys": [
@@ -487,7 +487,7 @@
     "slice_of_slice::main",
     "slice_of_slice::middle"
   ],
-  "file": 37,
+  "file": 62,
   "module": "slice_of_slice",
   "node": 138,
   "tys": [
