@@ -4,7 +4,7 @@
     "logic.hole.fact",
     "logic.hole.principle"
   ],
-  "rfc": "0104",
+  "rfc": "0141",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
