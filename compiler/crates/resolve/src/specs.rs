@@ -794,11 +794,8 @@ fn private_impl(
 ) -> Vec<Diagnostic> {
     let f = world.file(file);
     let n = f.parsed.tree.node(node);
-    let uses: FastMap<u32, Def> = files[file.0 as usize]
-        .uses
-        .iter()
-        .map(|u| (u.at, u.def))
-        .collect();
+    let uses = files[file.0 as usize].uses.within(n.index()..n.end_index());
+    let uses: FastMap<u32, Def> = uses.iter().map(|u| (u.at, u.def)).collect();
     let declared_inside_item = |id: ItemId| {
         !world.spec_declarations.contains_key(&id) && inside.contains(&world.item(id).file)
     };
