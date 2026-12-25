@@ -1080,23 +1080,23 @@ pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> 
     }
 }
 
-// Filling a list from the front: once element `i` is written, what held of
-// each element before it holds of each element up to and with it.
-pub logic fn written_prefix<T: Logical + Copy>(
+// Writing element `i` keeps what is known of each other element: `good` may
+// say more of the elements than before, as `j < i + 1 ==> ..` does where a
+// loop fills a slice from the front.
+pub logic fn put<T: Logical + Copy>(
     xs: List<T>,
     i: Nat,
     x: T,
     good: Nat -> T -> Prop,
-    within: @(i < length(xs)),
     here: @(good(i, x)),
-    before: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| good(j, read_at(xs, j, b))),
+    others: @(forall |j: Nat| forall |b: @(j < length(xs))| !(j === i) ==> good(j, read_at(xs, j, b))),
 ) -> @(
     forall |j: Nat|
-        j < i + 1
-            ==> forall |a: @(j < length(modify(xs, i, |_old: T| x)))|
-                good(j, read_at(modify(xs, i, |_old: T| x), j, a))
+        forall |a: @(j < length(modify(xs, i, |_old: T| x)))|
+            good(j, read_at(modify(xs, i, |_old: T| x), j, a))
 ) {
-    |j, _le| if decide!(j === i) {
+    let size = modified_length(xs, i, |_old: T| x);
+    |j| if decide!(j === i) {
         transfer_index(
             |n: Nat| forall |a: @(n < length(modify(xs, i, |_old: T| x)))|
                 good(n, read_at(modify(xs, i, |_old: T| x), n, a)),
@@ -1104,16 +1104,18 @@ pub logic fn written_prefix<T: Logical + Copy>(
             j,
             _,
             |a| {
+                let b: @(i < length(xs)) = _;
                 let e: @(read_at(modify(xs, i, |_old: T| x), i, a) === x) =
-                    written(xs, i, |_old: T| x)(_, a);
+                    written(xs, i, |_old: T| x)(b, a);
                 prove!(_) by |g: Goal| g.substitute().check()
             },
         )
     } else {
         |a| {
-            let e: @(read_at(modify(xs, i, |_old: T| x), j, a) === read_at(xs, j, _)) =
-                kept(xs, i, |_old: T| x, j)(_, _, a);
-            let p = before(j, _, _);
+            let b: @(j < length(xs)) = _;
+            let e: @(read_at(modify(xs, i, |_old: T| x), j, a) === read_at(xs, j, b)) =
+                kept(xs, i, |_old: T| x, j)(_, b, a);
+            let p = others(j, b, _);
             prove!(_) by |g: Goal| g.substitute().check()
         }
     }

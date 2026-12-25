@@ -1,7 +1,7 @@
 //~ exit 42
 // Fills a slice from the front, and keeps the fact about the elements written
-// so far with `std::logical::written_prefix`.
-use std::logical::{List, length, read_at, snapshots, written_prefix};
+// so far with `std::logical::put`.
+use std::logical::{List, length, put, read_at, snapshots};
 
 logic fn all_done(
     xs: List<Snap<usize>>,
@@ -9,10 +9,10 @@ logic fn all_done(
     end: @(length(xs) <= i),
     done: @(
         forall |j: Nat|
-            j < i ==> forall |b: @(j < length(xs))| usize::model(read_at(xs, j, b)) === 2 * j
+            forall |b: @(j < length(xs))| j < i ==> usize::model(read_at(xs, j, b)) === 2 * j
     ),
 ) -> @(forall |j: Nat| forall |b: @(j < length(xs))| usize::model(read_at(xs, j, b)) === 2 * j) {
-    |j, b| done(j, _, b)
+    |j, b| done(j, b, _)
 }
 
 // Writes `2 * i` at each index `i`.
@@ -26,21 +26,18 @@ fn doubles(out: &mut [usize])
     let n = out.len();
     let mut i = 0usize;
     let mut same: @(out.len() === n) = _;
-    let mut done: @(forall |j: Nat| j < i ==> j < out.len() ==> out[j] === 2 * j) =
-        |_j, _h, _b| unreachable(_);
+    let mut done: @(forall |j: Nat| j < out.len() ==> j < i ==> out[j] === 2 * j) =
+        |_j, _b, _h| unreachable(_);
     while i < n {
         let v = 2 * i;
-        let old: List<Snap<usize>> = snapshots<usize>(snap!(out));
-        let hi: @(i < out.len()) = _;
         let more =
-            written_prefix(
-                old,
+            put(
+                snapshots<usize>(snap!(out)),
                 model!(i),
                 snap!(v),
-                |j: Nat, x: Snap<usize>| usize::model(x) === 2 * j,
-                hi,
+                |j: Nat, x: Snap<usize>| j < i + 1 ==> usize::model(x) === 2 * j,
                 _,
-                done,
+                |j, b, _other, _h| done(j, b, _),
             );
         out[i] = v;
         i += 1;
