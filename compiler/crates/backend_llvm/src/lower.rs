@@ -482,6 +482,14 @@ impl Lower<'_> {
         };
         Val { ty: result, v }
     }
+    /// What C sees of a value (`Program::c_value`), which starts at the
+    /// value's address.
+    fn as_c(&mut self, v: Val) -> Val {
+        match self.p.c_value(v.ty) {
+            (path, seen) if !path.is_empty() => self.load(&v.v, seen),
+            _ => v,
+        }
+    }
     fn return_(&mut self, v: Val) {
         match self.abi.result.clone() {
             Pass::Void => self.ins("ret void"),
@@ -1234,6 +1242,12 @@ impl Lower<'_> {
             }
             match pass {
                 Pass::Scalar(_) | Pass::Pointer | Pass::Stack(_) => {
+                    // what C sees of a value starts at the value's address
+                    let ty = if self.abi.foreign {
+                        self.p.c_value(ty).1
+                    } else {
+                        ty
+                    };
                     self.store(
                         &ptr,
                         &Val {
@@ -1398,15 +1412,12 @@ pub(crate) fn function(
                 }
             }
             Binding::External(s) => {
-                // What C sees of a value starts at the value's address.
                 let args = args
-                    .iter()
+                    .into_iter()
                     .zip(&f.params)
-                    .map(|(arg, param)| match p.c_value(arg.ty) {
-                        (path, seen) if param.mode == Mode::Value && !path.is_empty() => {
-                            l.load(&arg.v, seen)
-                        }
-                        _ => arg.clone(),
+                    .map(|(arg, param)| match param.mode {
+                        Mode::Value => l.as_c(arg),
+                        _ => arg,
                     })
                     .collect::<Vec<_>>();
                 let abi = Abi::function(p, layouts, id, true);
@@ -1434,6 +1445,7 @@ pub(crate) fn function(
             f.result,
             &args,
         );
+        let v = l.as_c(v);
         l.return_(v);
         let (name, linkage) = match &f.linkage {
             Linkage::Export(n) => (format!("@{n}"), ""),

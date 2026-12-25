@@ -877,6 +877,14 @@ impl Lower<'_, '_> {
         let aligned = self.b.ins().iconst(types::I64, align);
         self.b.ins().select(elements, elements, aligned)
     }
+    /// What C sees of a value (`Program::c_value`), which starts at the
+    /// value's address.
+    fn as_c(&mut self, value: Value) -> Value {
+        match self.shared.p.c_value(value.ty) {
+            (path, seen) if !path.is_empty() => self.load(value.value, seen),
+            _ => value,
+        }
+    }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
             Pass::Scalar(_) => vec![value.value],
@@ -1598,14 +1606,11 @@ impl Lower<'_, '_> {
             }
             Binding::External(_) => {
                 let p = self.shared.p;
-                // What C sees of a value starts at the value's address.
                 let args = args
                     .iter()
                     .zip(&self.f.params)
-                    .map(|(&arg, param)| match p.c_value(arg.ty) {
-                        (path, seen) if param.mode == Mode::Value && !path.is_empty() => {
-                            self.load(arg.value, seen)
-                        }
+                    .map(|(&arg, param)| match param.mode {
+                        Mode::Value => self.as_c(arg),
                         _ => arg,
                     })
                     .collect::<Vec<_>>();
@@ -1685,6 +1690,12 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         match pass {
             Pass::Scalar(_) => {
+                // what C sees of a value starts at the value's address
+                let ty = if matches!(job.kind, Kind::Export(_)) {
+                    shared.p.c_value(ty).1
+                } else {
+                    ty
+                };
                 lower.store(
                     ptr,
                     Value {
@@ -1746,6 +1757,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         Kind::Export(id) => {
             let args = lower.arguments();
             let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &args)?;
+            let value = lower.as_c(value);
             lower.return_(value)?;
         }
     }
