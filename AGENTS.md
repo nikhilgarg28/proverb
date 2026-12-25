@@ -19,6 +19,13 @@ Explicit syntax is a good trade when it makes checking simpler or contracts
 clearer. These priorities guide decisions; they do not replace accepted
 language rules or authorize agents to settle open semantics.
 
+`needs` and `gives` are sugar for a longer parameter list and a longer
+result list, so that values need not be threaded through every call. The
+only extra requirement on an entry is that its type is `Fungible`. In every
+other regard the language treats an entry consistently with a parameter or
+result. The two are still written differently: with `f(a) needs(b)`, a call is
+`f(a) # (b)` and never `f(a, b)`.
+
 ## The map
 
 | Path | What it holds | Authority |

@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### What `needs` and `gives` are
+
+- Chapter 4 says that they are sugar for a longer parameter and result list, and
+  that `Fungible` is the only extra requirement on an entry. No rule changes. The
+  rules that differ are in `issues/contracts-differ-from-parameters.md`.
+
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
 - A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
