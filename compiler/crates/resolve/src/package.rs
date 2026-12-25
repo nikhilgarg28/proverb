@@ -834,6 +834,18 @@ impl World {
         self.module(module).names.get(name)?.first().copied()
     }
 
+    /// The type of an instruction's parameter for the label that it jumps to
+    /// (`asm.jump`), if this build has the architecture.
+    pub fn label_type(&self, arch: &str) -> Option<ItemId> {
+        self.register_type(arch, "Label")
+    }
+
+    /// Whether an item is the type of the labels of an architecture.
+    pub fn is_label(&self, id: ItemId) -> bool {
+        let item = self.item(id);
+        item.name == "Label" && self.in_arch(item.module)
+    }
+
     /// `foundation::arch::x86_64`, if this build has the architecture.
     pub fn arch_module(&self, arch: &str) -> Option<ModuleId> {
         let root = self.packages[self.foundation?.0 as usize].root;

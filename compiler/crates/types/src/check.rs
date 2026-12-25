@@ -11,6 +11,7 @@ use crate::exposure::Use;
 use crate::queries::ScopeEntry;
 
 mod asm;
+pub(crate) mod asm_jump;
 mod by;
 pub(crate) mod chain;
 mod patterns;
@@ -751,6 +752,8 @@ struct Fcx<'c, 'r> {
     logic: bool,
     /// checking what stands between the braces of an `asm` block
     asm_code: bool,
+    /// Its architecture.
+    asm_arch: Option<&'static str>,
     /// the types of the parameters written without one of each proof closure
     /// being checked (`logic.prop.forall`)
     hypotheses: Vec<Ty>,
@@ -1106,6 +1109,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             default_notes: FastMap::default(),
             logic: false,
             asm_code: false,
+            asm_arch: None,
             hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
@@ -5153,9 +5157,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let mut terminator: Option<Span> = None;
         let mut reported = false;
         let mut refused = false;
+        // in asm code, jumps say what is reached (`asm.jump`)
+        let asm = self.asm_code && !self.logic;
+        let mut items = vec![];
         let last_index = stmts.len().saturating_sub(1);
         for (i, s) in stmts.iter().enumerate() {
             if let Some(end) = terminator
+                && !asm
                 && !reported
                 && runs(*s)
             {
@@ -5167,7 +5175,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             let t = self.statement(*s, i == last_index);
             refused |= matches!(self.kind(t), Kind::Error);
-            if matches!(self.kind(t), Kind::Never) {
+            let never = matches!(self.kind(t), Kind::Never);
+            if asm {
+                items.push((*s, never));
+            }
+            if never {
                 diverges = true;
                 terminator.get_or_insert(s.span());
             }
@@ -5178,9 +5190,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if !self.stands_in_asm(e, true) {
                     return self.error_ty();
                 }
-                self.check(e, exp)
+                let ty = self.check(e, exp);
+                if asm && !refused {
+                    items.extend(tail.map(|s| (s, matches!(self.kind(ty), Kind::Never))));
+                    self.asm_flow(&items);
+                }
+                ty
             }
             None => {
+                if asm && !refused {
+                    diverges = !self.asm_flow(&items);
+                }
                 if diverges {
                     return self.never();
                 }
@@ -5267,6 +5287,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.check(e, None)
             }
             K::RewriteStmt => self.rewrite_stmt(s),
+            K::LabelStmt => {
+                self.label_statement(s);
+                self.unit()
+            }
             // a declaration inside a block: not this stage's
             _ => self.unit(),
         }
@@ -7261,7 +7285,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if let Some((_, target, types)) = self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
-                        if !signature.needs.is_empty() {
+                        if !signature.needs.is_empty() || self.jumps(signature) {
                             let types = types.clone();
                             let values = self.call_values.get(&e.index()).cloned();
                             self.check_contract_arguments(
@@ -7278,6 +7302,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unknown()
             }
             K::RangeExpr => self.range_value(n),
+            K::LabelExpr => self.label_expr(n),
             // logical code and closures: not this stage's
             K::ClosureExpr | K::QuantExpr | K::TakeExpr | K::Hole => self.unknown(),
             _ => self.unknown(),
@@ -9689,6 +9714,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // and the names of `let y # (..) = f(..)`
             self.calls.push((n.index(), fid, targs.clone()));
         }
+        // whether a jump jumped is no value (`asm.jump`)
+        if self.asm_code && self.jumps(f) && !matches!(self.tys.kind(f.ret), Kind::Never) {
+            return self.unit();
+        }
         let ret = self.tys.subst(f.ret, &targs);
         // a named result written as a later one's logical type argument
         // stays `Component`: that part of this same value
@@ -10095,13 +10124,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // The common contract elaborator reports invalid labels.
             return;
         };
+        let at_label = first_expr(call)
+            .filter(|e| self.asm_code && e.kind() == K::CallExpr)
+            .map(|jump| self.entries_at_label(jump))
+            .unwrap_or_default();
         if let Some(list) = call.child(K::Args) {
             let expected = f.needs.len();
-            if arguments.len() != expected {
-                let count = if expected == 2 {
-                    "two".to_owned()
-                } else {
-                    expected.to_string()
+            // those of the label may follow, all of them
+            let whole = expected + at_label.len();
+            if arguments.len() != expected && arguments.len() != whole {
+                let count = match (expected, at_label.len()) {
+                    (2, 0) => "two".to_owned(),
+                    (_, 0) => expected.to_string(),
+                    _ => format!("{expected} or, with those of the label, {whole}"),
                 };
                 self.report(
                     Diagnostic::new(
@@ -10116,6 +10151,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .help("supply every entry in declaration order in a positional list"),
                 );
                 return;
+            }
+        }
+        let given = arguments.get(f.needs.len()..).unwrap_or_default();
+        for (&entry, arg) in at_label.iter().zip(given) {
+            if let Some(arg) = *arg {
+                self.label_argument(arg, &f.name, entry);
             }
         }
         // a proof entry takes a proof; which proposition it proves is the
@@ -10185,6 +10226,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && !self.logic
             && mode == Mode::Val
             && written == Mode::Val
+            && !matches!(self.kind(ty), Kind::Proof)
             && let Some(e) = inner
             && let Some(read) = self.asm_operand(e, ty)
         {

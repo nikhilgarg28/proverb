@@ -1,0 +1,136 @@
+use foundation::arch::x86_64::{Gpr, Label, add, cmp, dec, je, jmp, jne, mov, nop};
+
+// Right: a loop, code that jumps skip, named entries, a jump over nothing, a
+// name declared before the jump, and what follows a jump named.
+fn sum(n: u64) -> u64 {
+    asm x86_64 [rcx = n, rax = 0] {
+    'next: needs(@(matches!(rax, Gpr::Set(_))), @(matches!(rcx, Gpr::Set(_))))
+        add(&mut rax, 1);
+        dec(&mut rcx);
+        jne('next);
+        rax.get()
+    }
+}
+
+fn skipped(n: u64) -> u64 {
+    asm x86_64 [rax = n] {
+        let start = snap!(rax);
+        cmp(rax, 1);
+        let () # (h) = je('end) # (_, _);
+        jne('end) # (_, _, _);
+        nop();
+    'end: needs(same: @(snap!(rax) === start))
+        prove!(snap!(rax) === start) by same;
+        rax.get()
+    }
+}
+
+fn crossed(n: u64) {
+    asm x86_64 [rax = n] {
+        jmp('test);
+    'body:
+        dec(&mut rax);
+    'test:
+        cmp(rax, 0);
+        jne('body);
+    }
+}
+
+fn forever() -> ! {
+    asm x86_64 {
+    'again:
+        nop();
+        jmp('again);
+    }
+}
+
+// Wrong.
+fn after_a_jump(n: u64) -> u64 {
+    asm x86_64 [rax = n] {
+        jmp('end);
+        nop();
+        nop();
+    'end:
+        rax.get()
+    }
+}
+
+fn only_from_itself(n: u64) -> u64 {
+    asm x86_64 [rax = n] {
+        jmp('end);
+    'round:
+        nop();
+        jmp('round);
+    'end:
+        rax.get()
+    }
+}
+
+fn never_ends() -> u64 {
+    asm x86_64 [rax = 0] {
+    'again:
+        jmp('again);
+        rax.get()
+    }
+}
+
+fn kept_result(n: u64) {
+    asm x86_64 [rax = n] {
+        cmp(rax, 1);
+        let taken = je('end);
+    'end:
+    }
+}
+
+fn skipped_name(n: u64) {
+    asm x86_64 [rax = n] {
+        cmp(rax, 1);
+        je('end);
+        let s = snap!(rax);
+        prove!(s === s);
+    'end: needs(@(s === s))
+        prove!(s === s);
+    }
+}
+
+fn entry_before_its_label(n: u64) {
+    asm x86_64 [rax = n] {
+        cmp(rax, 1);
+        je('end) # (_, _, h);
+    'end: needs(h: @(1 === 1))
+        prove!(1 === 1) by h;
+    }
+}
+
+fn wrong_count(n: u64) {
+    asm x86_64 [rax = n] {
+        cmp(rax, 1);
+        je('end) # (_);
+        jmp('end) # (_, _);
+    'end: needs(@(1 === 1))
+    }
+}
+
+fn no_proof(n: u64) {
+    asm x86_64 [rax = n] {
+        cmp(rax, 1);
+        je('end) # (_, _, n);
+    'end: needs(@(1 === 1))
+    }
+}
+
+fn number_for_a_label() {
+    asm x86_64 { jmp(1); }
+}
+
+fn label_for_a_number() {
+    asm x86_64 {
+        mov(&mut rax, 'end);
+        jmp('end);
+    'end:
+    }
+}
+
+fn takes_a_label(to: Label) {}
+
+fn gives_a_label() -> Label { gives_a_label() }

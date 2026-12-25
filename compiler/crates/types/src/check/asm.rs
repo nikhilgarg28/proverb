@@ -55,9 +55,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.asm_input(arch, input);
         }
         self.registers(arch, body);
-        let outside = std::mem::replace(&mut self.asm_code, true);
+        let outside = (self.asm_code, self.asm_arch);
+        (self.asm_code, self.asm_arch) = (true, Some(arch.name));
         let ty = self.block(body, exp, false);
-        self.asm_code = outside;
+        (self.asm_code, self.asm_arch) = outside;
         ty
     }
 
@@ -358,6 +359,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logical_type(ty) || s.child(K::PermBinds).is_some() {
             return;
         }
+        if super::asm_jump::statement_call(s).is_some_and(|call| self.jump_target(call).is_some()) {
+            self.report(
+                Diagnostic::new(
+                    codes::ASM_CODE,
+                    "the result of a jump is known at the next statement and at its label, and is no value",
+                    init.span(),
+                    "a jump",
+                )
+                .help(format!("write the jump alone: `{};`", init.text(self.text))),
+            );
+            return;
+        }
         let name = s
             .child(K::IdentPat)
             .and_then(|p| p.child(K::Ident))
@@ -396,7 +409,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.register_holds(register)
             }
             K::MethodCall if self.read_of(a).is_some() => None,
-            K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr => None,
+            K::PathExpr
+            | K::Lit
+            | K::FieldExpr
+            | K::IndexExpr
+            | K::RefExpr
+            | K::LabelExpr => None,
             _ => {
                 self.asm_other(a);
                 let t = self.check(a, None);
@@ -505,7 +523,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let params = f.params.iter().map(|p| (p.ty, p.span));
         let result = f.ret_span.map(|span| (f.ret, span));
+        let world = &self.cx.reader.unrecorded().world;
         for (ty, span) in params.chain(result).collect::<Vec<_>>() {
+            if matches!(self.tys.kind(ty), Kind::Adt(id, _) if world.is_label(id)) {
+                self.report(
+                    Diagnostic::new(
+                        codes::ASM_CODE,
+                        "only an instruction takes a `Label`",
+                        span,
+                        "a label is a place in one `asm` block",
+                    )
+                    .help("write the block and its jumps in one function"),
+                );
+            }
             if self.contains_register(ty) {
                 self.report(
                     Diagnostic::new(

@@ -1,0 +1,111 @@
+error[P0100]: nothing named `h` is in scope
+  --> app/main.prvb:99:27
+   |
+99 |         je('end) # (_, _, h);
+   |                           ^ not found
+
+error[P0255]: this statement is never reached
+  --> app/main.prvb:51:9
+   |
+50 |         jmp('end);
+   |         ---------- this never finishes
+51 |         nop();
+   |         ^^^^^^ control never gets here
+help: remove the statements after it
+
+error[P0255]: no path from the start of the block reaches `'round`
+  --> app/main.prvb:61:5
+   |
+61 |     'round:
+   |     ^^^^^^ control never gets here
+help: jump to it from code that runs, or remove the label and what is after it
+
+error[P0255]: this statement is never reached
+  --> app/main.prvb:73:9
+   |
+72 |         jmp('again);
+   |         ------------ this never finishes
+73 |         rax.get()
+   |         ^^^^^^^^^ control never gets here
+help: remove the statements after it
+
+warning[W0003]: `taken` is never used
+  --> app/main.prvb:80:13
+   |
+80 |         let taken = je('end);
+   |             ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+80 |         let _taken = je('end);
+
+error[P0299]: the result of a jump is known at the next statement and at its label, and is no value
+  --> app/main.prvb:80:21
+   |
+80 |         let taken = je('end);
+   |                     ^^^^^^^^ a jump
+help: write the jump alone: `je('end);`
+
+error[P0299]: no `s` is in scope here
+  --> app/main.prvb:91:19
+   |
+91 |     'end: needs(@(s === s))
+   |     ---- a jump to `'end` goes past where `s` is declared
+   |                   ^ not declared on every path to here
+help: declare it before the jump, or ask for it in the `needs` of the label
+
+error[P0201]: `je` expects 2 or, with those of the label, 3 contract arguments
+   --> app/main.prvb:108:20
+    |
+108 |         je('end) # (_);
+    |                    ^^^ expected 2 or, with those of the label, 3 contract arguments, got 1
+help: supply every entry in declaration order in a positional list
+
+error[P0201]: `jmp` expects 0 or, with those of the label, 1 contract arguments
+   --> app/main.prvb:109:21
+    |
+109 |         jmp('end) # (_, _);
+    |                     ^^^^^^ expected 0 or, with those of the label, 1 contract arguments, got 2
+help: supply every entry in declaration order in a positional list
+
+error[P0200]: expected `@(..)`, found `u64`
+   --> app/main.prvb:117:27
+    |
+117 |         je('end) # (_, _, n);
+    |                           ^ this is `u64`
+118 |     'end: needs(@(1 === 1))
+    |                 ---------- the parameter `proof` is `@(..)`
+
+error[P0200]: expected `Label`, found `{integer}`
+   --> app/main.prvb:123:22
+    |
+123 |     asm x86_64 { jmp(1); }
+    |                      ^ this is `{integer}`
+   ::: foundation/arch/x86_64.prvb:423:12
+    |
+423 | fn jmp(to: Label) -> !;
+    |            ----- the parameter `to` is `Label`
+
+error[P0200]: expected `u64`, found `Label`
+   --> app/main.prvb:128:23
+    |
+128 |         mov(&mut rax, 'end);
+    |                       ^^^^ this is `Label`
+   ::: foundation/arch/x86_64.prvb:179:39
+    |
+179 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+    |                                       --- the parameter `s` is `u64`
+
+error[P0299]: only an instruction takes a `Label`
+   --> app/main.prvb:134:22
+    |
+134 | fn takes_a_label(to: Label) {}
+    |                      ^^^^^ a label is a place in one `asm` block
+help: write the block and its jumps in one function
+
+error[P0299]: only an instruction takes a `Label`
+   --> app/main.prvb:136:23
+    |
+136 | fn gives_a_label() -> Label { gives_a_label() }
+    |                       ^^^^^ a label is a place in one `asm` block
+help: write the block and its jumps in one function
+

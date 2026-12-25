@@ -409,3 +409,82 @@ fn mul(b: u64)
 #[instruction("nop")]
 pub trusted "Intel SDM, NOP"
 fn nop();
+
+// A label of the asm code that a jump goes to (RFC 0121 `asm.jump`). Only an
+// instruction takes one.
+pub struct Label {
+    addr: u64,
+}
+
+// The result of a jump says whether it jumps: `true` on the way into its label,
+// `false` at the next statement.
+#[instruction("jmp {to}")]
+pub trusted "Intel SDM, JMP"
+fn jmp(to: Label) -> !;
+
+// Jumps if the last comparison found its two sides equal, or the last result
+// was 0.
+#[instruction("je {to}")]
+pub trusted "Intel SDM, Jcc"
+fn je(to: Label) -> (taken: bool)
+    needs(z: Zero, @(matches!(z, Flag::Set(_))))
+    gives(@(taken === z.get()));
+
+#[instruction("jne {to}")]
+pub trusted "Intel SDM, Jcc"
+fn jne(to: Label) -> (taken: bool)
+    needs(z: Zero, @(matches!(z, Flag::Set(_))))
+    gives(@(taken === !z.get()));
+
+// Jumps if the first side was below the second, as numbers without a sign.
+#[instruction("jb {to}")]
+pub trusted "Intel SDM, Jcc"
+fn jb(to: Label) -> (taken: bool)
+    needs(c: Carry, @(matches!(c, Flag::Set(_))))
+    gives(@(taken === c.get()));
+
+#[instruction("jae {to}")]
+pub trusted "Intel SDM, Jcc"
+fn jae(to: Label) -> (taken: bool)
+    needs(c: Carry, @(matches!(c, Flag::Set(_))))
+    gives(@(taken === !c.get()));
+
+// Jumps if the first side was above the second.
+#[instruction("ja {to}")]
+pub trusted "Intel SDM, Jcc"
+fn ja(to: Label) -> (taken: bool)
+    needs(c: Carry, z: Zero, @(matches!(c, Flag::Set(_))), @(matches!(z, Flag::Set(_))))
+    gives(@(taken ==> !c.get() && !z.get()), @(!taken ==> c.get() || z.get()));
+
+#[instruction("jbe {to}")]
+pub trusted "Intel SDM, Jcc"
+fn jbe(to: Label) -> (taken: bool)
+    needs(c: Carry, z: Zero, @(matches!(c, Flag::Set(_))), @(matches!(z, Flag::Set(_))))
+    gives(@(taken ==> c.get() || z.get()), @(!taken ==> !c.get() && !z.get()));
+
+// Jumps if the highest bit of the last result was 1.
+#[instruction("js {to}")]
+pub trusted "Intel SDM, Jcc"
+fn js(to: Label) -> (taken: bool)
+    needs(g: Sign, @(matches!(g, Flag::Set(_))))
+    gives(@(taken === g.get()));
+
+#[instruction("jns {to}")]
+pub trusted "Intel SDM, Jcc"
+fn jns(to: Label) -> (taken: bool)
+    needs(g: Sign, @(matches!(g, Flag::Set(_))))
+    gives(@(taken === !g.get()));
+
+// `rcx = rcx - 1`, and jumps if it is not 0 then. No flag is written or read.
+#[instruction("loop {to}")]
+pub trusted "Intel SDM, LOOP"
+fn loop_(to: Label) -> (taken: bool)
+    needs(n: &mut Rcx, @(matches!(n, Gpr::Set(_))))
+    gives(
+        @(matches!(final!(n), Gpr::Set(_))),
+        @(final!(n).get() < 18446744073709551616),
+        @(0 < n.get() ==> final!(n).get() + 1 === n.get()),
+        @(n.get() === 0 ==> final!(n).get() === 18446744073709551615),
+        @(taken ==> 0 < final!(n).get()),
+        @(!taken ==> final!(n).get() === 0),
+    );

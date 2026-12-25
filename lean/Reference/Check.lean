@@ -58,6 +58,8 @@ structure BCx where
 structure BSt where
   /-- in the braces of an `asm` block (`asm.code`) -/
   asmCode : Bool := false
+  /-- the architecture of that block -/
+  asmArch : String := ""
   vars : Array (Option Ty) := #[]
   vkinds : Array VKind := #[]
   /-- numerals of logical code that no arithmetic used: they may be values
@@ -189,6 +191,39 @@ def checkVisibility (vis : Nat) (declFile : Nat) (tok : Nat) : B Unit := do
 
 def unsupported (why : String) : B Unit :=
   modify fun s => if s.unsupported.isSome then s else { s with unsupported := some why }
+
+/-- Whether this is the type of the labels of an architecture (`asm.jump`). -/
+def isLabel (w : World) (a : Adt) : Bool :=
+  let tf := w.files[a.file]!
+  a.name == "Label" && tf.standard && tf.src.dirs.head? == some "arch"
+
+def isLabelType (w : World) : Ty → Bool
+  | .adt key _ => (w.adts[key]?).any (isLabel w)
+  | _ => false
+
+/-- Which parameter of an instruction is the label it jumps to, for one that
+is a jump (`asm.jump`). -/
+def labelParam (w : World) (s : FnSig) : Option Nat :=
+  if s.instruction then s.params.findIdx? (fun p => isLabelType w p.ty) else none
+
+/-- The entries of the `needs` of a label. -/
+def labelNeeds (f : SFile) (label : Nat) : Array Nat :=
+  match f.child label "Needs" with
+  | some needs => (f.nodes needs).filter (f.kind · == "ContractItem")
+  | none => #[]
+
+/-- The call that a statement of asm code is, if it is one. -/
+partial def statementCall (f : SFile) (s : Nat) : Option Nat := do
+  let e ← match f.kind s with
+    | "ExprStmt" => (f.nodes s)[0]?
+    | "LetStmt" =>
+      ((f.children s).toList.dropWhile (fun c => f.kind c != "Eq")).find? (fun c => !f.isToken c)
+    | _ => none
+  inside e
+where
+  inside (e : Nat) : Option Nat := do
+    if ["WithPerms", "ParenExpr"].contains (f.kind e) then inside (← (f.nodes e)[0]?)
+    else if f.kind e == "CallExpr" then some e else none
 
 def record (n : Nat) (t : Ty) : B Unit :=
   modify fun s => { s with exprs := s.exprs.push (n, t) }
@@ -818,11 +853,12 @@ partial def occurs (i : Nat) : Ty → Bool
 
 /-- Align written arguments with declaration order for both default
 selection and checking. A missing label never supplies evidence. -/
-def contractSlots (f df : SFile) (n : Nat) (entries : Array Nat) :
+def contractSlots (f df : SFile) (n : Nat) (entries : Array Nat) (atLabel : Nat := 0) :
     Option (Array (Option Nat)) := do
   if let some list := f.child n "Args" then
     let given := f.nodes list
-    guard (given.size == entries.size)
+    -- a jump's list may go on with the entries of its label
+    guard (given.size == entries.size || given.size == entries.size + atLabel)
     return given.map some
   let list ← f.child n "NamedPerms"
   let labels := entries.map fun e => (df.child e "Ident").map df.text
@@ -2581,6 +2617,15 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       return ty
   | "TakeExpr" => return .unknown
   | "WitnessExpr" => buildProof n
+  -- `'next` where an instruction takes a label (`asm.jump`)
+  | "LabelExpr" =>
+    let w := (← read).w
+    let arch := (← get).asmArch
+    let label := w.adts.toList.find? fun (_, a) =>
+      w.files[a.file]!.src.dirs == ["arch", arch] && isLabel w a
+    let t := (label.map fun (key, _) => Ty.adt key []).getD .error
+    expect n t exp
+    return t
   -- `e # (p, q)`: the call, with what the logic passes it
   | "WithPerms" =>
     -- `v # (p)` returning `v`: the function's `gives` (`fn.contract.return`)
@@ -3197,6 +3242,9 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   let mut diverges := false
   let mut refused := false
   let mut unreached := false
+  -- in asm code, jumps say what is reached (`asm.jump`)
+  let asm := (← get).asmCode && !(← get).logic
+  let mut items : Array (Nat × Bool) := #[]
   for i in [0:stmts.size] do
     let s := stmts[i]!
     let last := i + 1 == stmts.size
@@ -3204,12 +3252,17 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let runs := match f.kind s with
       | "ExprStmt" => (f.nodes s).size > 0
       | _ => true
-    if diverges && runs && !unreached then
+    if diverges && runs && !unreached && !asm then
       unreached := true
       report "P0255" s
     match f.kind s with
     | "LetStmt" =>
-      if ← letStmt s then diverges := true
+      let never ← letStmt s
+      items := items.push (s, never)
+      if never then diverges := true
+    | "LabelStmt" =>
+      items := items.push (s, false)
+      labelStmt s
     | "ExprStmt" =>
       let some e := (f.nodes s)[0]? | continue
       let semi := f.has s "Semi"
@@ -3218,14 +3271,17 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         if last && !semi then value := .error
       else if last && !semi then
         value ← exprR e exp res
+        items := items.push (s, (← shallow value) == .never)
       else
         let t ← expr e none
+        items := items.push (s, (← shallow t) == .never)
         if !semi && blockLike.contains (f.kind e) then expect e t (some unit)
         if (← shallow t) == .never then diverges := true
     | k => unsupported k
   let lastIsValue := match stmts.back? with
     | some s => f.kind s == "ExprStmt" && !f.has s "Semi"
     | none => false
+  if asm && !refused then diverges := !(← asmFlow items)
   if lastIsValue then return value
   -- what cannot stand in asm code may be what was to end it
   if refused then return .error
@@ -3707,12 +3763,110 @@ partial def asmBlock (n : Nat) (exp : Option Ty) : B Ty := do
       if let #[tok] := pathToks f i then
         if let .loc d "register" ← nameOf tok then
           if !(← get).locals.contains d then let _ ← asmRegister arch d
-  let outside := (← get).asmCode
-  modify fun st => { st with asmCode := true }
+  let outside ← get
+  modify fun st => { st with asmCode := true, asmArch := arch }
   let t ← block body exp
   record body t
-  modify fun st => { st with asmCode := outside }
+  modify fun st => { st with asmCode := outside.asmCode, asmArch := outside.asmArch }
   return t
+
+/-- `'next: needs(h: @(P), ..)`: each entry is known after the label, by its
+name if it has one (`asm.label`). -/
+partial def labelStmt (s : Nat) : B Unit := do
+  let f ← file
+  for entry in labelNeeds f s do
+    let some t := proofAnnotation f entry | unsupported "a label's entry that is no proof"
+    propositions t
+    if let some tok := f.child entry "Ident" then
+      modify fun st => { st with
+        stated := st.stated.insert tok t
+        locals := st.locals.insert tok { ty := .proof, mode := .val, mutable := false } }
+
+/-- The label that a call jumps to, by the token that declares it, if it is a
+call of a jump. The inner `none`: no label is written there. -/
+partial def jumpTarget (call : Nat) : B (Option (Option Nat)) := do
+  let f ← file
+  let w := (← read).w
+  let some callee := (f.nodes call)[0]? | return none
+  let some last := (pathToks f callee).back? | return none
+  let .item key ← nameOf last | return none
+  let some i := w.fnOf[key]? | return none
+  let some at_ := labelParam w w.fns[i]! | return none
+  let some args := f.child call "Args" | return some none
+  let some label := (f.nodes args)[at_]? | return some none
+  if f.kind label != "LabelExpr" then return some none
+  let some tok := f.child label "Label" | return some none
+  match ← nameOf tok with
+  | .loc d "label" => return some (some d)
+  | _ => return some none
+
+/-- The statement that declares the label whose token is `d`. -/
+partial def labelOf (d : Nat) : B (Option Nat) := do
+  let f ← file
+  return (List.range f.elems.size).find? fun n => f.kind n == "LabelStmt" && f.child n "Label" == some d
+
+/-- Where control goes in the statements of a block's asm code, each with
+whether it is known not to finish: report the first that control does not
+reach (`ops.reachable`) and each name used where it is not in scope
+(`asm.label.facts`). Gives whether control reaches the end. -/
+partial def asmFlow (items : Array (Nat × Bool)) : B Bool := do
+  let f ← file
+  let n := items.size
+  -- the point before statement `i` is `2 * i`, and that where the ways into
+  -- a label meet is `2 * i + 1`; the end of the code is `2 * n`
+  let mut next : Array (List Nat) := #[]
+  for i in [0:n] do
+    let (s, never) := items[i]!
+    if f.kind s == "LabelStmt" then
+      next := next.push [2 * i + 1] |>.push [2 * i + 2]
+      continue
+    let target ← match statementCall f s with
+      | some call => jumpTarget call
+      | none => pure none
+    let on := if never then [] else [2 * i + 2]
+    match target with
+    | some label =>
+      -- a jump with no label to go to is an error already
+      let some label := label | return true
+      let some to := items.findIdx? fun (l, _) =>
+        f.kind l == "LabelStmt" && f.child l "Label" == some label | return true
+      next := next.push ((2 * to + 1) :: on) |>.push []
+    | none => next := next.push on |>.push []
+  next := next.push []
+  -- the points that control reaches without passing the point `cut`
+  let reached (cut : Option Nat) : Array Bool := Id.run do
+    let mut seen := next.map fun _ => false
+    let mut work := [0]
+    for _ in [0:3 * next.size] do
+      match work with
+      | [] => break
+      | p :: rest =>
+        work := rest
+        if seen[p]! || some p == cut then continue
+        seen := seen.set! p true
+        work := next[p]! ++ rest
+    return seen
+  let all := reached none
+  let runs := fun (i : Nat) =>
+    all[2 * i]! || (i < n && f.kind items[i]!.1 == "LabelStmt" && all[2 * i + 1]!)
+  if let some i := (List.range n).find? (!runs ·) then report "P0255" items[i]!.1
+  if items.any (f.kind ·.1 == "LabelStmt") then
+    let itemOf := fun (tok : Nat) => items.findIdx? fun (s, _) => s ≤ tok && tok < f.elems[s]!.next
+    let mut reported : Array Nat := #[]
+    for use in [0:n] do
+      let s := items[use]!.1
+      if !runs use then continue
+      let here := if all[2 * use + 1]! then 2 * use + 1 else 2 * use
+      for tok in [s : f.elems[s]!.next] do
+        let .loc d kind ← nameOf tok | continue
+        if kind == "register" || kind == "label" then continue
+        let some declares := itemOf d | continue
+        -- in scope where every path here has passed the end of its declaration
+        if declares != use && !reported.contains d
+            && (reached (some (2 * declares + 2)))[here]! then
+          reported := reported.push d
+          report "P0299" tok
+  return runs n
 
 /-- Whether a statement of asm code, or the value at its end, may stand
 there (`asm.code`). -/
@@ -4428,7 +4582,7 @@ partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Ty := do
       let held := (← registerHolds register).getD .error
       expect g held (some t)
       return held
-    let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr"]
+    let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr"]
     if !operands.contains (f.kind g) && !(← readsRegister g) then
       asmOther g
       let _ ← expr g (some .unknown)
@@ -4471,18 +4625,37 @@ partial def groundTy : Ty → Bool
   | _ => false
 
 
+/-- What the label that `call` jumps to asks for, if it is a jump. -/
+partial def entriesAtLabel (call : Nat) : B (Array Nat) := do
+  let f ← file
+  if f.kind call != "CallExpr" then return #[]
+  let some (some d) ← jumpTarget call | return #[]
+  let some label ← labelOf d | return #[]
+  return labelNeeds f label
+
 /-- `f(..) # (..)`: what is written for each entry of `f`'s `needs`, in
 order or by label. A proof entry takes a proof; which proposition it proves
 is the kernel's (`fn.contract`). -/
 partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
   let f ← file
   let df := (← read).w.files[s.file]!.src
-  let some needs := df.child s.node "Needs" | return
-  let entries := (df.nodes needs).filter (df.kind · == "ContractItem")
-  if entries.isEmpty then return
+  let entries := match df.child s.node "Needs" with
+    | some needs => (df.nodes needs).filter (df.kind · == "ContractItem")
+    | none => #[]
+  if entries.isEmpty && (labelParam (← read).w s).isNone then return
+  let atLabel := (← entriesAtLabel call).size
   if let some list := f.child n "Args" then
-    if (f.nodes list).size != entries.size then report "P0201" list; return
-  let some slots := contractSlots f df n entries | return
+    let written := (f.nodes list).size
+    -- a jump's list may go on with the entries of its label
+    -- (`asm.label.facts`)
+    if written != entries.size && written != entries.size + atLabel then
+      report "P0201" list
+      return
+    for g in (f.nodes list).toList.drop entries.size do
+      let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+      if f.kind g == "RefExpr" then report "P0202" g
+      let _ ← expr inner (some .proof)
+  let some slots := contractSlots f df n entries atLabel | return
   for (entry, slot) in entries.toList.zip slots.toList do
     let some g := slot | continue
     -- a unit entry takes `()`, or borrows a place, in its mode
@@ -4558,6 +4731,8 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
   let t := (applyLengths ls s.ret).subst vs
+  -- whether a jump jumped is no value (`asm.jump`)
+  let t := if (labelParam (← read).w s).isSome && t != .never then unit else t
   expect n t exp
   return t
 
@@ -6415,8 +6590,8 @@ def asmSignature (w : World) (s : FnSig) : Array Nat :=
     else #[((tf.src.child s.node "Attr").getD s.node)]
   else if s.logic || s.erase then #[]
   else
-    (s.params.filter (fun p => containsRegister w p.ty)).map (·.decl)
-      ++ (if containsRegister w s.ret then #[(tf.src.child s.node "Ret").getD s.node] else #[])
+    (s.params.filter (fun p => containsRegister w p.ty || isLabelType w p.ty)).map (·.decl)
+      ++ (if containsRegister w s.ret || isLabelType w s.ret then #[(tf.src.child s.node "Ret").getD s.node] else #[])
 
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except String BSt) := do
