@@ -306,8 +306,8 @@ def externNameErrors (w : World) : Array (Nat × Nat) := Id.run do
         for (mode, ty, pos) in s.params.toList.map (fun p => (p.mode, p.ty, at_ p)) ++ [(s.retMode, s.ret, ret)] do
           -- the object that a box holds is named as a borrowed one
           let (seen, ty) := match ty with
-            | .adt key (t :: _) => if isLang w (.item key) "box" then (true, t) else (mode != .val, ty)
-            | _ => (mode != .val, ty)
+            | .adt key (t :: _) => if isLang w (.item key) "box" then (true, t) else (mode != Mode.val, ty)
+            | _ => (mode != Mode.val, ty)
           if !seen then continue
           if let .adt key [] := ty then
             if let some a := object w key then taken := taken.push (pos, a.name, key, true, false)
