@@ -1001,6 +1001,10 @@ fn instructions(exe: &Path, file: &Path, which: &str) -> Option<u64> {
     // a program that does not know `bench-one`, or cannot read the file,
     // fails or counts nothing: that is no measurement
     if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        let last: Vec<_> = said.lines().rev().take(5).collect();
+        eprintln!("counting `{which}` ended with {}:", out.status);
+        last.iter().rev().for_each(|l| eprintln!("  {l}"));
         return None;
     }
     let per = serde_json::from_slice::<Value>(&out.stdout)
