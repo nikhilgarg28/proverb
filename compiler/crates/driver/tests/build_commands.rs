@@ -12788,6 +12788,57 @@ fn a_closure_that_asserts_borrows_abort() {
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 }
 
+/// A slice is an address and a length, so a generic function that takes one
+/// by `&T` is not compiled through its shared body.
+#[test]
+fn closures_borrow_slices_and_text() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"borrows_slice\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-borrows-slice.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// A place whose type has no value at run time is returned as nothing, from
+/// a shared body too.
+#[test]
+fn a_function_returns_a_borrowed_permission() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"returned_permission\"\n",
+    );
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/returned-permission.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// The key of a `using` block, a number and a logical parameter in the type
 /// of what a closure takes or holds.
 #[test]

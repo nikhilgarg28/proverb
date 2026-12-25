@@ -729,7 +729,7 @@ pub enum Compile {
 
 /// Which instances of generic functions are specialized and which go
 /// through their function's shared body (issues/witness-table-dictionaries.md,
-/// P1). The choice is made per generic function from the program alone, so
+/// P1). The choice is made from the program and the type arguments alone, so
 /// it is the same on every thread and for every thread count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Specialization {
@@ -772,13 +772,20 @@ impl From<Specialization> for Policy {
 }
 
 impl Specialization {
-    /// How an instance of the generic function `name` is compiled.
+    /// How an instance of a generic function is compiled.
     /// A function forced by [`Cx::constraints`] is compiled once per argument
     /// whatever the policy, and so is one without type parameters, whose
-    /// instances differ only in the lengths of arrays.
-    pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
+    /// instances differ only in the lengths of arrays. So is an instance at a
+    /// slice, text, or a struct around one: a shared body holds a place of its
+    /// parameter's type as one address, and such a place is an address and a
+    /// length.
+    pub(crate) fn compile(self, cx: &Cx<'_>, inst: &Instance) -> Compile {
+        let name = &*inst.name;
         let generic = |sig: std::borrow::Cow<'_, c::FnSig>| !sig.type_params.is_empty();
-        if !cx.signature(name).is_some_and(generic) || cx.forced(name) {
+        if !cx.signature(name).is_some_and(generic)
+            || cx.forced(name)
+            || inst.types.iter().any(|t| cx.descriptor(t).unwrap_or(true))
+        {
             return Compile::Specialized;
         }
         match self {

@@ -32,11 +32,11 @@ fn capture_name(n: Node<'_>, src: &Input<'_>, prefix: &str) -> Tokens {
 
 fn scalar(kind: Kind) -> Option<Tokens> {
     Some(match kind {
-        Kind::Str => Tokens::literal("str"),
         Kind::Never => Tokens::literal("!"),
         Kind::Int(i) => Tokens::ident(i.name()),
         Kind::Bool => Tokens::literal("bool"),
         Kind::Char => Tokens::literal("char"),
+        Kind::Str => Tokens::literal("str"),
         Kind::Float(32) => Tokens::literal("f32"),
         Kind::Float(64) => Tokens::literal("f64"),
         _ => return None,
