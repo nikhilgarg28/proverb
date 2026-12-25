@@ -231,6 +231,7 @@ gen-recursion/growing-argument.reject.prvb:9 P0237: reported
 gen-recursion/grows-two-ways.reject.prvb:15 P0237: wrong: reported on line 13
 gen-recursion/grows-whatever-the-caller.reject.prvb:16 P0237: reported
 gen-recursion/implementation-for-all-types-grows.reject.prvb:15 P0237: reported
+gen-recursion/inherited-default-bound-by-array.reject.prvb:15 P0237: reported
 gen-recursion/inherited-default-grows.reject.prvb:9 P0237: reported
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
 gen-recursion/length-parameter-grows.reject.prvb:9 P0237: reported

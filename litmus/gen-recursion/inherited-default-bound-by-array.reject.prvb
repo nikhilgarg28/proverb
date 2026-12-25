@@ -1,6 +1,5 @@
 //~ question: Is an inherited default method followed where its bound is met by arrays of every length?
 //~ spec: gen.recursion
-//~ rfc: 0124
 
 struct Row<T> { value: T }
 
