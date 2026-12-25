@@ -620,6 +620,44 @@ mod tests {
 
     use super::*;
 
+    /// The checker starts from the logic elaboration admitted only if both
+    /// declare the same, in the same places. Otherwise it admits every
+    /// definition again, which for the standard library is a second or two.
+    #[test]
+    fn logic_left_by_elaboration_declares_what_the_program_does() {
+        let text = "
+            logic fn twice(n: Nat) -> Nat { n + n }
+            prop Even(n: Nat) { Of(k: Nat) => { twice(k) === n } }
+            logic fn four() -> @(Even(twice(2))) { Even::Of(2) @ _ }
+            prop Both(n: Nat, m: Nat) { Of => { Even(n) && Even(m) } }
+            prop Plain(n: Nat) { Of => { n === n } }
+            logic fn both() -> @(Both(twice(2), twice(2))) { Both::Of @ (four(), four()) }
+            fn main() -> u32 { 0 }
+        ";
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).unwrap();
+        let st = &mut c::new_store();
+        let env = Env::empty(64).source(&own).with(st, &own);
+        let (p, _, logic) =
+            elaborate_program_over(st, &env, &own, c::prelude(), 1.into(), None, None).unwrap();
+        let p = p.after(c::prelude());
+        let follows = |name: &str| {
+            let i = p.inductives.iter().find(|i| i.name.ends_with(name));
+            i.unwrap()
+                .after
+                .clone()
+                .map(|d| d.rsplit("::").next().unwrap().to_string())
+        };
+        assert_eq!(follows("::Even").as_deref(), Some("twice"));
+        assert_eq!(follows("::Both").as_deref(), Some("twice"));
+        assert_eq!(follows("::Plain"), None);
+        let logic = logic.unwrap();
+        assert!(logic.declared_after(st, p.inductives.iter(), p.reserved.iter()));
+    }
+
     #[test]
     fn never_result_has_no_core_constructor() {
         use c::error::Rule;
@@ -650,6 +688,11 @@ mod tests {
             .find_mut(|d| d.name.ends_with("::NoEvent"))
             .unwrap();
         decl.variants.push(("Present".into(), vec![]));
+        // its snapshot type would be another
+        let of = |c: &str| c::snaps::owner(c).is_some_and(|n| n.ends_with("::NoEvent"));
+        (inhabited.snaps.make_mut()).retain(|d| !d.name.ends_with("::NoEvent"));
+        (inhabited.inductives.make_mut()).retain(|i| !of(&i.name));
+        (inhabited.definitions.make_mut()).retain(|d| !of(&d.name));
         assert_eq!(
             c::check::check_program(st, &inhabited).unwrap_err().rule,
             Rule::CheckCase
@@ -1911,7 +1954,7 @@ logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
         let bad = source
             .replace("pack<n: Nat>", "pack<n: Nat, m: Nat>")
             .replace("Snap<Packet<n>>", "Snap<Packet<m>>");
-        assert!(check_example(&bad).is_err());
+        rejected_proof(&bad);
     }
 
     #[test]
@@ -2065,7 +2108,7 @@ impl Test for S {
         let different = written
             .replace("n === 7", "n === 8")
             .replace("Prop { n === 8 }", "Prop { n === 7 }");
-        assert!(check_example(&different).is_err());
+        rejected_proof(&different);
     }
 
     #[test]

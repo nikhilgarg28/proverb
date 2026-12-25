@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -15,10 +15,17 @@ struct Tok { _seal: () }
 #[linear]
 struct LinTok { _seal: () }
 
-#[plain]
-struct Wrap<T> { v: T }
+struct Held<T> { at: Ptr<T>, value: T }
+
+struct Chain { v: u8, next: Maybe<Held<Chain>> }
+
+struct BadFn { v: u8, f: (_: Snap(BadFn)) -> Nat }
 
 enum Opt { None, Some(bool) }
+
+enum Maybe<T> { None, Some(T) }
+
+enum Bush { Leaf(u8), Fork(Held<Bush>, Held<Bush>) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
@@ -52,6 +59,6 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: Ptr<Wrap<Ptr<u8>>>) -> (result: val bool; pf: Eq.{1} (Ptr Snap(Wrap)) x x) {
-    return (true; Eq.refl.{1} (Ptr Snap(Wrap)) x)
+fn main(x: &BadFn) -> (result: val bool; p0: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x.v x.v) {
+    return (true; Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) x.v)
 }

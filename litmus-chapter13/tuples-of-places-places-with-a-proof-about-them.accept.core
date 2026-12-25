@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -15,22 +15,12 @@ struct Tok { _seal: () }
 #[linear]
 struct LinTok { _seal: () }
 
-struct Held<T> { at: Ptr<T>, value: T }
-
-struct Tree { v: u8, left: Held<Tree>, right: Held<Tree> }
-
 enum Opt { None, Some(bool) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
     type Out;
     fn get(x: &Self) -> (result: val bool);
-}
-
-impl Flag for Pair {
-    witness := Bool.true;
-    type Out = bool;
-    get = pair_get;
 }
 
 fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
@@ -49,10 +39,18 @@ fn abort(_: &Abort) -> (result: val !);
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
 
-fn pair_get(x: &Pair) -> (result: val bool) {
-    return (copy x.a)
-}
+fn same(t: &(bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
-fn main(x: &Tree) -> (result: val bool; pf: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x.v x.v) {
-    return (true; Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) x.v)
+fn same_inner(t: &(bool, (bool, Eq.{1} Bool #1 #0))) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn ghost(t: &(bool, Nat)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn main(y: bool) -> (result: val bool; pf: Eq.{1} Bool result Bool.true) {
+    var a: bool;
+    var b: bool;
+    a := true;
+    b := true;
+    var r: bool;
+    r := same(&(a, b; Eq.refl.{1} Bool Bool.true)) -> (h);
+    return (copy r; h)
 }

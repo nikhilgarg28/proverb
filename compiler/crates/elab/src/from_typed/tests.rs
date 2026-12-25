@@ -1002,7 +1002,7 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     assert!(arms[1].1.0.is_none(), "Empty binds nothing");
     // `s` is moved in the `Dot` arm only; its enum is plain, so the join
     // after the match takes it as unavailable (`values.open.join`).
-    fill_check(&p).expect("a plain scrutinee merges at the join");
+    fill_check(&p.after(c::prelude())).expect("a plain scrutinee merges at the join");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.
@@ -3262,25 +3262,25 @@ fn logical_types_are_inductive_types() {
             Inductive {
                 name: "app::Credits".into(),
                 params: 0,
-                r#type: s1(),
+                r#type: s1().into(),
                 ctors: vec![Ctor {
                     name: "app::Credits.mk".into(),
-                    r#type: pi(ty("Nat"), ty("app::Credits")),
+                    r#type: pi(ty("Nat"), ty("app::Credits")).into(),
                 }],
                 after: None,
             },
             Inductive {
                 name: "app::Opt".into(),
                 params: 1,
-                r#type: pi(s1(), s1()),
+                r#type: pi(s1(), s1()).into(),
                 ctors: vec![
                     Ctor {
                         name: "app::Opt.None".into(),
-                        r#type: pi(s1(), opt_at(0)),
+                        r#type: pi(s1(), opt_at(0)).into(),
                     },
                     Ctor {
                         name: "app::Opt.Some".into(),
-                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))),
+                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))).into(),
                     },
                 ],
                 after: None,
@@ -4060,7 +4060,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         name: "lib::Holding".into(),
         c_abi: false,
         type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
-        indices: vec!["x".into()],
+        indices: vec![("x".into(), c::LogicalTy::None)],
         fields: vec![("_seal".into(), c::Ty::unit())],
         proofs: vec![],
         plain: true,

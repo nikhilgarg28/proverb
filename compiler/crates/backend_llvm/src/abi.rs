@@ -28,8 +28,9 @@ pub(crate) enum Pass {
     Void,
     Scalar(String),
     Pointer,
-    /// A borrowed slice: the address of its elements, then its length.
-    Slice,
+    /// A borrowed slice: the address of its elements, then its length and
+    /// what [`length_end`] says of it.
+    Slice(Option<i64>),
     /// A small value between Proverb functions.
     Words(Vec<Word>),
     Chunks(usize),
@@ -46,7 +47,7 @@ pub(crate) struct Abi {
     ret_ext: &'static str,
 }
 /// The words of a value that travels between Proverb functions, if it is small.
-fn small(p: &Program, layouts: &[Layout], t: TypeId) -> Pass {
+pub(crate) fn small(p: &Program, layouts: &[Layout], t: TypeId) -> Pass {
     words(p, layouts, t).map_or(Pass::Pointer, |words| {
         let ty = |kind| match kind {
             WordKind::Address => "ptr".into(),
@@ -132,7 +133,7 @@ impl Abi {
                     return Pass::Void;
                 }
                 if borrowed_slice(mode, t) {
-                    return Pass::Slice;
+                    return Pass::Slice(length_end(p, layouts, t));
                 }
                 if mode != Mode::Value || scalar(p, t).is_some() {
                     gprs = (gprs + 1).min(6);
@@ -247,7 +248,13 @@ impl Abi {
                 Pass::Void => (),
                 Pass::Scalar(s) => ps.push(format!("{s} {ext}").trim().into()),
                 Pass::Pointer => ps.push("ptr".into()),
-                Pass::Slice => ps.extend([format!("ptr {ext}"), "i32".into()]),
+                Pass::Slice(end) => {
+                    ps.push(format!("ptr {ext}"));
+                    ps.push(match end {
+                        Some(end) => format!("i64 range(i64 0, {end})"),
+                        None => "i64".into(),
+                    });
+                }
                 Pass::Words(words) => ps.extend(words.iter().map(|w| w.ty.clone())),
                 Pass::Chunks(n) => ps.extend((0..*n).map(|_| "i64".into())),
                 Pass::Stack(n) => ps.push(format!("ptr byval([{n} x i8]) align 8")),
@@ -255,6 +262,17 @@ impl Abi {
         }
         ps
     }
+}
+/// One more than the most elements a slice can have, as LLVM's ranges end. No
+/// object has more than `isize::MAX` bytes, so neither do a slice's elements.
+/// Only `usize` limits the number of elements that have no bytes.
+pub fn length_end(p: &Program, layouts: &[Layout], slice: TypeId) -> Option<i64> {
+    let Type::Slice(element) = p.types[slice.0] else {
+        unreachable!("the length of a slice")
+    };
+    let most = i64::MAX.checked_div(layouts[element.0].size.into())?;
+    // After `i64::MAX` comes the same bits as 2^63, which LLVM takes unsigned.
+    Some(most.wrapping_add(1))
 }
 /// LLVM's `range` ends just after `most`, and after the largest value at 0.
 fn range(bits: u32, Limits { least, most }: Limits) -> String {

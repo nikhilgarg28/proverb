@@ -100,6 +100,12 @@ pub logic fn linear(g: Goal) -> Option<Proof> {
     g.linear()
 }
 
+// Searches with the facts in scope, and with no definition or lemma
+// (`logic.strategy.search`).
+pub logic fn search(g: Goal) -> Option<Proof> {
+    g.search(List::Nil)
+}
+
 impl Goal {
     pub logic fn want(self) -> Term {
         self.want

@@ -5,6 +5,23 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### `by search` (RFC 0144, accepted, being built)
+
+- `search` is in the prelude beside `check`, `compute` and `linear`, so
+  `prove!(_) by search` replaces `prove!(_) by |g: Goal| g.search(names!())`
+  (`logic.prove.strategy`).
+
+### Equal structs have equal fields (RFC 0141, accepted, not on main yet)
+
+- From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
+  goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
+### What `needs` and `gives` are
+
+- Chapter 4 says that they are sugar for a longer parameter and result list, and
+  that `Fungible` is the only extra requirement on an entry. No rule changes. The
+  rules that differ are in `issues/contracts-differ-from-parameters.md`.
+
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
 - A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
@@ -20,6 +37,19 @@ only the current rules; the history lives here.
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
 
+### Asm code in the core (RFC 0140, accepted, not built)
+
+- A `match` on a union by `&` or `&mut` tells what the union holds, as a `match` on an enum does
+  ([chapter 140](spec/140-proposed-asm-core.md)). Before, the arm could use the payload and knew
+  nothing about the union.
+- The core writes an asm block as two statements, and its labels as a group of join points.
+
+### Memory operands of asm code in the core (RFC 0142, accepted, not built)
+
+- The core writes an instruction's operand in memory as a kind of argument of its own, for places in
+  the function's own frame ([chapter 142](spec/142-proposed-asm-memory-operands.md)). Nothing changes
+  in what a source program means.
+
 ### Labels in asm code (RFC 0130, accepted, not built)
 
 - Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
@@ -27,6 +57,14 @@ only the current rules; the history lives here.
 - An entry of a label's `needs` may have a name, and may be an erased value that is not a
   proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
 - A label that nothing names is reported with a warning. Before, it was an error.
+
+### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+
+- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
+  lost asks that no other claim owns a part of the place (`corp.owns`). A program
+  can then no longer lose such a value through a Corp it writes itself.
+- A place that several claims own, like the inside of a lock, can't take such a
+  value until a later RFC. std has no such type.
 
 ### Asm code (RFC 0121, accepted, not built)
 
@@ -40,6 +78,12 @@ only the current rules; the history lives here.
   contract could contain it.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
+
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
 
 ### Small values travel in registers (RFC 0129, accepted, not built)
 

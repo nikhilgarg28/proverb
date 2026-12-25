@@ -225,11 +225,12 @@ pub(super) fn decider_name(path: &str) -> String {
     format!("{path}.decide")
 }
 
-/// `path` as a message shows it: the decider of `f` as `decide!(f(..))`.
+/// `path` as a message shows it: the decider of `f` as `decide!(f(..))`, and
+/// a proof in the signature of `f` as `f`.
 pub(super) fn shown(path: &str) -> String {
     match path.strip_suffix(".decide") {
         Some(f) => format!("decide!({f}(..))"),
-        None => path.to_string(),
+        None => super::holes::signature_of(path).to_string(),
     }
 }
 
@@ -610,7 +611,7 @@ mod tests {
         let node = pi(tree(), pi(konst("Nat"), pi(tree(), tree())));
         let ctor = |name: &str, ty: Tm| proverb_core::proof_kernel::Ctor {
             name: format!("test::Tree.{name}"),
-            r#type: (*lower(&ty)).clone(),
+            r#type: lower(&ty),
         };
         let mut program = c::prelude().clone();
         program
@@ -619,7 +620,7 @@ mod tests {
                 name: "test::Tree".into(),
                 params: 0,
                 after: None,
-                r#type: (*lower(&Tm::Sort { u: 1 })).clone(),
+                r#type: lower(&Tm::Sort { u: 1 }),
                 ctors: vec![ctor("Leaf", tree()), ctor("Node", node)],
             });
         program
