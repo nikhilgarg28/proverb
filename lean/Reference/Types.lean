@@ -1981,6 +1981,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if tf.src.kind n == "StructItem" &&
               (tf.src.child n "Ident").map tf.src.text == some (spec.src.text tok) then
             w := {w with structSpecs := w.structSpecs.insert (fi,n) (si,d)}
+            -- the language item written on the spec is this declaration
+            if let some item := spec.src.langAttr d then
+              w := {w with lang := w.lang.insert item (keyOf tf n)}
   -- the structs, enums and unions, with placeholders so that types refer
   -- to one another
   for fi in [0:files.size] do
@@ -2181,6 +2184,10 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         let sc : TyScope := { file := fi, generics := #[], selfTy := none }
         if let some t := (f.nodes n).find? (fun c => isType (f.kind c)) then
           let ty := readTy w sc t
+          -- the name of a `static mut` is its handle (`static.mut.handle`)
+          let ty := match w.lang.get? "mem.static_mut" with
+            | some handle => if f.kind n == "StaticItem" && f.has n "Mut" then .adt handle [ty] else ty
+            | none => ty
           w := { w with values := w.values.insert (keyOf tf n) ty }
           -- a constant of a logical type is a logical constant
           -- (`const.logical`): a logic fn with no parameters

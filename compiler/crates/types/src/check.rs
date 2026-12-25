@@ -6362,8 +6362,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// `static.read`: a `static` is never written, so no place in one is
-    /// assigned or borrowed by `&mut`. A `static mut` is not a place at all:
-    /// its storage is reached through its permission (`static.mut`).
+    /// assigned or borrowed by `&mut`. Neither is the handle that a
+    /// `static mut` names (`static.mut.handle`).
     fn written_static(&mut self, base: Node<'r>, doing: &str) -> bool {
         if base.kind() != K::PathExpr {
             return false;
@@ -6380,18 +6380,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return false;
         }
         let decl = self.cx.reader.node(item.file, item.node);
-        if decl.child(K::Mut).is_some() {
-            return false;
-        }
         let name = last.text(self.text);
+        let (kind, why, help) = if decl.child(K::Mut).is_some() {
+            (
+                "a static mut",
+                "only the cell that `acquire` returns can change its value",
+                format!("take the cell with `{name}.acquire()`, and change the value through `get_mut`"),
+            )
+        } else {
+            (
+                "a static",
+                "a static is never written",
+                "borrow it by `&`, or declare it `static mut` and write it through the cell that `acquire` returns".to_string(),
+            )
+        };
         self.report(
             Diagnostic::new(
                 codes::STATIC_WRITTEN,
-                format!("`{name}` is a static, so it cannot be {doing}"),
+                format!("`{name}` is {kind}, so it cannot be {doing}"),
                 base.span(),
-                "a static is never written",
+                why,
             )
-            .help("borrow it by `&`, or declare it `static mut` and write it through the permission `acquire` gives"),
+            .help(help),
         );
         true
     }

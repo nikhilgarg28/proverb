@@ -9455,13 +9455,13 @@ std/lifetime.prvb:
   1464:79 mid: usize
   1470:12 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
 std/mem.prvb:
-  24:29 dest: T, held by `&mut`
-  24:43 value: T
-  24:57 old: T
-  27:9 old: T
-  33:26 a: T, held by `&mut`
-  33:37 b: T, held by `&mut`
-  34:9 x: T
+  25:29 dest: T, held by `&mut`
+  25:43 value: T
+  25:57 old: T
+  28:9 old: T
+  34:26 a: T, held by `&mut`
+  34:37 b: T, held by `&mut`
+  35:9 x: T
 std/representation.prvb:
   24:5 x: Snap<R>
   25:5 y: Snap<R>
@@ -25630,6 +25630,31 @@ std/num/body.prvb:
   1164:16 value: T
   1165:22 n: NonZero<T>
   1168:17 e: IntErrorKind
+std/static_mut_impl.prvb:
+  41:18 self: Snap<StaticMut<T>>
+  45:17 self: StaticMut<T>, held by `&`
+  45:27 r: Option<StaticCell<T>>
+  50:34 cell: Snap<StaticCell<T>>
+  56:14 was: bool
+  56:19 free: bool
+  56:25 turn: Turn<_, was>
+  56:31 same: @(..)
+  58:18 a: Loc
+  58:21 ptr: Ptr<T>
+  58:26 claim: Claim<T, a>
+  58:33 at: @(..)
+  65:17 self: StaticMut<T>, held by `&`
+  65:23 cell: StaticCell<T>
+  68:34 a: Loc
+  68:37 claim: Claim<T, a>
+  74:18 self: Snap<StaticCell<T>>
+  78:20 self: Snap<StaticCell<T>>
+  82:13 self: StaticCell<T>, held by `&`
+  82:23 e: T
+  83:13 out: T, held by `&`
+  87:21 self: StaticCell<T>, held by `&mut`
+  87:31 e: T
+  94:13 out: T, held by `&mut`
 std/vec_impl.prvb:
   37:25 h: @(..)
   42:36 same: @(..)
