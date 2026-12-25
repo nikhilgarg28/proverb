@@ -5,6 +5,7 @@ use crate::build_options::{Backend, Mode, Options};
 use crate::exit::ExitCode;
 use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
+use crate::pipeline::additions;
 use crate::pipeline::{self, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_core::chapter13::check::FunctionPositions;
@@ -278,7 +279,7 @@ fn ignored_test(item: Node<'_>, text: &proverb_syntax::SourceText) -> bool {
         })
 }
 
-fn has_attr(item: Node<'_>, text: &proverb_syntax::SourceText, name: &str) -> bool {
+pub(crate) fn has_attr(item: Node<'_>, text: &proverb_syntax::SourceText, name: &str) -> bool {
     item.children().any(|child| {
         child.kind() == Kind::Attr
             && child
@@ -791,45 +792,6 @@ fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCod
     }
 }
 
-/// The test frontend needs production's portable type candidates and
-/// archive pages, but no result from verification. Split the job budget
-/// until both lanes finish. Only production can publish during this window.
-fn overlap<T: Send>(
-    production: &Options,
-    target: &Options,
-    timings: &mut Timings,
-    verify: impl FnOnce(&Options, &mut Timings) -> Result<()>,
-    load: impl FnOnce(&Options, &mut Timings) -> Result<T> + Send,
-) -> Result<Option<T>> {
-    let workers = proverb_work::workers(production.threads);
-    let mut test = target.clone();
-    test.threads = workers / 2;
-    let mut prod = production.clone();
-    prod.threads = workers - test.threads;
-    let mut work = timings.sibling();
-    let mut diagnostics = pipeline::Diagnostics::new();
-    thread::scope(|scope| {
-        let worker = thread::Builder::new()
-            .stack_size(8 << 20)
-            .spawn_scoped(scope, move || {
-                work.mark("start");
-                let outcome = diagnostics.collect(|| load(&test, &mut work));
-                work.mark("test-load");
-                (outcome, diagnostics, work)
-            });
-        let Ok(worker) = worker else {
-            verify(production, timings)?;
-            return Ok(None);
-        };
-        let production = verify(&prod, timings);
-        let (outcome, diagnostics, work) = worker.join().expect("test frontend panicked");
-        production?;
-        timings.join_sibling(work);
-        diagnostics.publish();
-        outcome.map(Some)
-    })
-}
-
 /// Loads the targets of one command.
 struct Loader<'a> {
     resolution: &'a Resolution,
@@ -838,6 +800,9 @@ struct Loader<'a> {
     /// Shared only across adjacent loads. A live target keeps its own
     /// successful graph inputs even if a sibling has different generics.
     instances: Option<Instances>,
+    /// The packages that the targets with tests are built from, each the
+    /// root of the unit at its place.
+    tested: Option<PackageGraph>,
 }
 
 impl Loader<'_> {
@@ -886,13 +851,76 @@ impl Loader<'_> {
             timings.mark("test-load");
             pending.push(Pending { target, directory });
         }
+        self.tested = Some(graph);
         Ok(pending)
     }
 
-    /// Load and check the targets as others use them, without their tests.
+    /// Whether the check of a library with its tests was also that of the
+    /// library without them, the unit `root` of `graph`: the tests only add
+    /// to it. A dump, an audit and a build that keeps nothing check both.
+    fn is_checked(
+        &mut self,
+        (graph, root): (&PackageGraph, usize),
+        options: &Options,
+        tests: &[Pending],
+        timings: &mut Timings,
+        live: Option<&mut Session>,
+    ) -> Result<bool> {
+        let (Some(session), Some(tested)) = (live, &self.tested) else {
+            return Ok(false);
+        };
+        let unit = &graph.units[root];
+        if !unit.library
+            || options.verify_incremental
+            || options.types
+            || options.trust_report.is_some()
+        {
+            return Ok(false);
+        }
+        let same = |at: &usize| {
+            let other = &tested.units[*at];
+            other.library && (&other.manifest, &other.root) == (&unit.manifest, &unit.root)
+        };
+        let Some(at) = (0..tests.len()).find(same) else {
+            return Ok(false);
+        };
+        let Some(build) = &tests[at].target.loaded.metadata.additions else {
+            return Ok(false);
+        };
+        if !additions::same_packages(&tested.reachable(at), &graph.reachable(root)) {
+            return Ok(false);
+        }
+        let package = PackageInput {
+            resolution: self.resolution,
+            graph,
+            root,
+        };
+        let key = Key::new(options, &package);
+        let state = &mut session.target(&key).frontend;
+        let inputs = &mut self.inputs;
+        // Both builds of a library that a restart can restore a part of
+        // select the same files, and only tests set them apart.
+        let restored = tests[at].target.loaded.metadata.restored_declarations;
+        let files = (restored.is_none())
+            .then(|| pipeline::selected_files(options, package, state, timings, inputs));
+        let files = files.transpose()?;
+        let kept = &mut state.additions;
+        let compare = || build.only_adds_to(files.as_ref(), kept, options.threads);
+        let found = timings.measure("test-additions", compare);
+        timings.reuse("compared-files", kept.compared.0, kept.compared.1);
+        let Some(unused) = found else {
+            return Ok(false);
+        };
+        build.report(&unused, options)?;
+        Ok(true)
+    }
+
+    /// Load and check the targets as others use them, without their tests,
+    /// but for those that `tests` have covered.
     fn production(
         &mut self,
         configs: &[Options],
+        tests: &[Pending],
         timings: &mut Timings,
         mut live: Option<&mut Session>,
     ) -> Result<Vec<Target>> {
@@ -903,7 +931,13 @@ impl Loader<'_> {
         timings.mark("production-graph");
         let mut checked = vec![];
         for (root, config) in configs.iter().enumerate() {
-            let mut target = self.load((&graph, root), config, timings, live.as_deref_mut())?;
+            let package = (&graph, root);
+            let known = self.is_checked(package, config, tests, timings, live.as_deref_mut())?;
+            timings.reuse("library-check", usize::from(known), usize::from(!known));
+            if known {
+                continue;
+            }
+            let mut target = self.load(package, config, timings, live.as_deref_mut())?;
             timings.mark("production-load");
             let live = live.as_deref_mut();
             check(&mut target, config, timings, live, None, self.flags)?;
@@ -911,76 +945,6 @@ impl Loader<'_> {
             checked.push(target);
         }
         Ok(checked)
-    }
-
-    /// Both targets of a library in a pinned revision. Production comes
-    /// first: the test target is restored from the pages that it has read.
-    /// The latter is still to load where the two cannot overlap.
-    fn pinned(
-        &mut self,
-        config: &Options,
-        (test, directory): (&Options, &Path),
-        timings: &mut Timings,
-        session: &mut Session,
-    ) -> Result<(Target, Option<Pending>)> {
-        let graph = PackageGraph::load(std::slice::from_ref(config), self.resolution)?;
-        timings.mark("production-graph");
-        let mut target = self.load((&graph, 0), config, timings, Some(session))?;
-        timings.mark("production-load");
-        // Keep serial and audit paths intact.
-        let fork = proverb_work::workers(config.threads) > 1
-            && !config.verify_incremental
-            && !config.types
-            && !config.core
-            && config.trust_report.is_none()
-            && std::env::var_os("PROVERB_WIDE_READS").is_none();
-        let mut frontend = fork.then(|| {
-            let key = target.key.as_ref().expect("a target of a package");
-            session.fork(key)
-        });
-        let flags = self.flags;
-        let mut verify = |options: &Options, timings: &mut Timings| {
-            let live = Some(&mut *session);
-            check(&mut target, options, timings, live, None, flags)?;
-            timings.mark("production-check");
-            Ok::<_, Failure>(())
-        };
-        let Some(frontend) = &mut frontend else {
-            verify(config, timings)?;
-            return Ok((target, None));
-        };
-        let result = overlap(config, test, timings, verify, |test, work| {
-            let graph = PackageGraph::load(std::slice::from_ref(test), self.resolution)?;
-            work.mark("test-graph");
-            let package = PackageInput {
-                resolution: self.resolution,
-                graph: &graph,
-                root: 0,
-            };
-            let key = Key::new(test, &package);
-            let loaded = pipeline::load_in(
-                test,
-                work,
-                &mut self.inputs,
-                Some(package),
-                Some((Some(flags), frontend)),
-                self.instances.as_mut(),
-                pipeline::Consumer::TestRunner,
-            )?;
-            Ok((loaded, key))
-        });
-        // A rejected speculative request cannot seed a later edit.
-        if result.is_err() {
-            session.modules.finish(true);
-        }
-        let pending = result?.map(|(loaded, key)| {
-            std::mem::swap(&mut session.target(&key).frontend, frontend);
-            Pending {
-                target: Target::new(loaded, Some(key), test.clone()),
-                directory: directory.to_owned(),
-            }
-        });
-        Ok((target, pending))
     }
 }
 
@@ -1006,7 +970,9 @@ fn run_targets(
             target: Target::new(loaded, None, options.clone()),
             directory: directory.parent().unwrap().to_owned(),
         };
-        return run_loaded(vec![pending], flags, timings, None, None, |_, _| Ok(vec![]));
+        return run_loaded(vec![pending], flags, timings, None, None, |_, _, _| {
+            Ok(vec![])
+        });
     }
     let resolution = Resolution::load(options)?.ok_or_else(|| {
         Failure::new(
@@ -1030,10 +996,8 @@ fn run_targets(
             "Check the package and target selectors.",
         ));
     }
-    let pinned = live
-        .as_deref_mut()
-        .filter(|session| session.modules.pinned());
-    if pinned.is_some() && (production.len() != 1 || targets.len() != 1) {
+    let pinned = (live.as_deref()).is_some_and(|session| session.modules.pinned());
+    if pinned && (production.len() != 1 || targets.len() != 1) {
         return Err(Failure::new(
             903,
             "saved edits require one production and test target",
@@ -1046,26 +1010,21 @@ fn run_targets(
         flags,
         inputs: Vec::new(),
         instances: (production.len() + targets.len() > 1).then(Default::default),
+        tested: None,
     };
-    let mut checked = None;
-    let mut pending = vec![];
-    if let Some(session) = pinned {
-        let (test, directory) = &targets[0];
-        let test = (test, &**directory);
-        let (target, tests) = loader.pinned(&production[0], test, timings, session)?;
-        checked = Some(vec![target]);
-        pending.extend(tests);
-    }
-    if pending.is_empty() {
-        pending = loader.tests(targets, timings, live.as_deref_mut())?;
-    }
+    let pending = loader.tests(targets, timings, live.as_deref_mut())?;
     let library = (live.is_none() && pending.len() > 1).then(std::cell::OnceCell::new);
     // Production and test targets have separate feature unions, so each is
     // checked for itself. What is wrong with the library is mostly wrong with
     // its tests too, so these come first, and their results do not wait.
-    run_loaded(pending, flags, timings, live, library, |timings, live| {
-        checked.map_or_else(|| loader.production(&production, timings, live), Ok)
-    })
+    run_loaded(
+        pending,
+        flags,
+        timings,
+        live,
+        library,
+        |tests, timings, live| loader.production(&production, tests, timings, live),
+    )
 }
 
 /// A target that is loaded.
@@ -1105,7 +1064,7 @@ fn run_loaded(
     timings: &mut Timings,
     mut live: Option<&mut Session>,
     library: Option<std::cell::OnceCell<LibraryInstances>>,
-    production: impl FnOnce(&mut Timings, Option<&mut Session>) -> Result<Vec<Target>>,
+    production: impl FnOnce(&[Pending], &mut Timings, Option<&mut Session>) -> Result<Vec<Target>>,
 ) -> Result<bool> {
     let mut programs = Vec::with_capacity(pending.len());
     for Pending { target, .. } in &mut pending {
@@ -1117,11 +1076,12 @@ fn run_loaded(
     }
     drop(library);
     let passed = run_checked(&pending, programs, flags, timings, live.as_deref())?;
-    let checked = production(timings, live.as_deref_mut())?;
+    let checked = production(&pending, timings, live.as_deref_mut())?;
     if !flags.list {
         let tested = pending.iter().map(|pending| &pending.target);
+        let alone = checked.is_empty();
         for target in checked.iter().chain(tested) {
-            check_rest(target, timings, live.as_deref_mut())?;
+            check_rest(target, alone, timings, live.as_deref_mut())?;
         }
         timings.mark("rest");
     }
@@ -1496,8 +1456,14 @@ fn check(
 }
 
 /// Translate what the tests that were asked for do not reach. Only after
-/// that can future requests reuse what is known of a target.
-fn check_rest(target: &Target, timings: &mut Timings, live: Option<&mut Session>) -> Result<()> {
+/// that can future requests reuse what is known of a target. `alone` says
+/// that no other target of the request was checked than those with tests.
+fn check_rest(
+    target: &Target,
+    alone: bool,
+    timings: &mut Timings,
+    live: Option<&mut Session>,
+) -> Result<()> {
     let functions = target.functions.clone().expect("a target that is checked");
     let (input, loaded) = (&target.loaded.core, &target.loaded.metadata);
     let options = &target.options;
@@ -1509,7 +1475,10 @@ fn check_rest(target: &Target, timings: &mut Timings, live: Option<&mut Session>
         let state = session.target(key);
         state.check_rest(input, loaded, options, functions, timings)?;
         let id = publish();
-        state.frontend.modules.published(id, options.test_build);
+        state
+            .frontend
+            .modules
+            .published(id, options.test_build && !alone);
         return Ok(());
     }
     let checked = Checked13::again(&input.store, &input.program, functions);

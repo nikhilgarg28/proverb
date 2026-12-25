@@ -24,6 +24,7 @@ pub use image::LibrarySignatures;
 pub mod items;
 pub mod keys;
 mod live;
+pub use live::MadeCalls;
 pub mod logical_access;
 mod members;
 mod projection;

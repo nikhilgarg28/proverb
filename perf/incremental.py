@@ -7,17 +7,25 @@ import subprocess
 import sys
 
 
-def records(row, name, count=2):
-    """The records of a stage. Two are production's and the test target's."""
+def records(row, name, count=None):
+    """The records of a stage, by default the one of the test target. A
+    comparison goes over the library without its tests too, and that comes
+    first here."""
     stages = [s for s in row["stages"] if s["stage"] == name]
+    count = count if count is not None else targets(row)
     if len(stages) != count:
         raise RuntimeError(f"{name} expected {count} records, got {len(stages)}")
-    # The test target goes first, but for one restored from the pages of the other.
-    restored = row["fresh"] and row["sample"] and row.get("ranges")
-    return stages[::-1] if count == 2 and not restored else stages
+    return stages[::-1] if count == 2 else stages
+
+
+def targets(row):
+    return 2 if row.get("verify_incremental") else 1
 
 
 def budget(row, name, limits, field="recomputed"):
+    """Hold a stage to its limit. Two are the library's and the test target's."""
+    if len(limits) == 2:
+        limits = limits[-targets(row):]
     actual = [s[field] for s in records(row, name, len(limits))]
     if any(not isinstance(v, int) or v < 0 or v > limit
            for v, limit in zip(actual, limits, strict=True)):
@@ -116,26 +124,26 @@ def check_timeline(row):
                 # Indexed syntax reads should never request a whole-file array.
                 budget(row, "library-syntax", (0,), "decoded")
                 budget(row, "identity-items", (4, 7), "local")
-                prod, test = records(row, "identity-items")
-                if prod["shared"] <= 0 or prod["shared"] != test["shared"]:
-                    raise RuntimeError(f"missing shared identity index {prod} {test}")
+                for table in records(row, "identity-items"):
+                    if table["shared"] <= 0:
+                        raise RuntimeError(f"missing shared identity index {table}")
             if names.intersection(("resolve-prefix", "types-prefix")):
                 raise RuntimeError("recomputed bundled frontend with a prepared sysroot")
         if required - names or row["startup"]["covered_ms"] <= 0:
             raise RuntimeError(f"incomplete startup trace {required - names}")
-    # Only the pinned first edit can pipeline the test frontend. Never
-    # require a particular scheduler interleaving or a minimum wall saving.
-    fork = row["fresh"] and row["sample"] and row.get("ranges") and row["jobs"] > 1
-    for lane in records(row, "sibling-load", int(bool(fork))):
-        span = lane["end_ns"] - lane["start_ns"]
-        if not 0 <= lane["overlap_ns"] <= span:
-            raise RuntimeError(f"invalid sibling frontend interval {lane}")
+    # The library has a check of its own only where the tests do more than
+    # add to it, or for a comparison.
+    known, = records(row, "library-check", 1)
+    if known["reused"] != 2 - targets(row):
+        raise RuntimeError(f"unexpected check of the library {known}")
     # Executing a checked test should never enumerate pending standard
     # declarations to prepare a possible missing-binding diagnostic.
     records(row, "pending-declarations", 0)
     phases = row["phases_ms"]
-    required = {"request", "manifest", "production-load", "test-load",
-                "test-check", "children", "runner-finish", "report", "cleanup", "summary"}
+    required = {"request", "manifest", "test-load", "test-check", "children",
+                "runner-finish", "report", "cleanup", "summary"}
+    if targets(row) == 2:
+        required.add("production-load")
     records(row, "jitter-prestart", int(starts and row["mode"] == "jitter"))
     if row["mode"] == "jitter":
         lookup, = records(row, "runner-lookup", 1)
@@ -168,11 +176,9 @@ def check(row, workload):
         return
     if row["fresh"]:
         cache = row["cache"]
-        # The second target rechecks candidates from the first target.
-        # Count those separately from the remaining cold store hits.
         n = row["functions"]
         if not row.get("verify_incremental"):
-            # Two independent processes, one checked source base per target.
+            # Two independent processes with one checked source base.
             # Only the active method, test, helpers and fixed headers survive.
             for stage in records(row, "checked-components"):
                 if stage["pass_threads"] != 1:
@@ -184,13 +190,6 @@ def check(row, workload):
             budget(row, "typed-body", (1, 2))
             budget(row, "elaboration-ready", (8, 10), "materialized")
             budget(row, "admission-work", (5, 7), "body_jobs")
-            # Both projections have the same admitted logic. Only
-            # production should discharge the library integer bounds.
-            if workload == "edit-method" and row.get("ranges"):
-                first, second = records(row, "primitive-bound")
-                if (first["reused"] or not first["recomputed"] or second["recomputed"]
-                        or second["reused"] != first["recomputed"]):
-                    raise RuntimeError(f"lost primitive bound reuse {first} {second}")
             # Account for eager admission rows too. A directory containing
             # just a handful of deferred rows cannot satisfy this bound.
             table, = records(row, "library-bodies", 1)
@@ -198,12 +197,11 @@ def check(row, workload):
                     or table["eager"] + table["decoded"] > 12):
                 raise RuntimeError(f"unrelated library statements decoded {table}")
             # Only what the test reaches is lowered, however large the
-            # program is. No test is in the library as others use it.
+            # program is.
             for name in ("erased-instance", "linked-instance", "verified-ir-body"):
-                library, tests = (work["recomputed"] + work["reused"]
-                                  for work in records(row, name))
-                if library or not 1 <= tests <= 16:
-                    raise RuntimeError(f"unexpected closure {name} {library} {tests}")
+                work, = records(row, name)
+                if not 1 <= work["recomputed"] + work["reused"] <= 16:
+                    raise RuntimeError(f"unexpected closure {name} {work}")
             extra_reads = 0
             if row.get("ranges"):
                 for stage in records(row, "checked-components"):
@@ -216,29 +214,18 @@ def check(row, workload):
                             or source["read_bytes"] > 96 * 1024):
                         raise RuntimeError(f"read unrelated source pages {source}")
                     extra_reads += 12
-            production, tests = records(row, "checked-components")
-            shared = tests["shared_bytes"]
-            # Only a pinned sibling can reuse an already validated leaf.
-            # The physical read count must still cover all other bytes.
-            if production["shared_bytes"] or not 0 <= shared <= tests["record_bytes"]:
-                raise RuntimeError(f"invalid shared archive work {production} {tests}")
+            tests, = records(row, "checked-components")
             if row.get("ranges"):
-                if shared < 2 * 8192:
-                    raise RuntimeError(f"lost sibling page reuse {tests}")
                 # The initial body consults only names already in the
                 # directory. The alternate body adds right and x.
-                for stage in (production, tests):
-                    if not 0 <= stage["name_probes"] <= 2 * (row["sample"] % 2):
-                        raise RuntimeError(f"repeated full name lookup {stage}")
+                if not 0 <= tests["name_probes"] <= 2 * (row["sample"] % 2):
+                    raise RuntimeError(f"repeated full name lookup {tests}")
                 if cache["pinned_bytes"] > 80 * 1024:
                     raise RuntimeError(f"excessive pinned archive reads {cache}")
-            elif shared:
-                raise RuntimeError(f"unexpected unpinned page reuse {tests}")
-            observed = production["record_bytes"] + tests["record_bytes"] - shared
-            if not observed <= cache["pinned_bytes"] <= cache["payload_bytes"]:
-                raise RuntimeError(f"lost pinned archive views {observed} {cache}")
-            # Each target asks for the records of its functions at once, and
-            # then for the bodies that they name.
+            if not tests["record_bytes"] <= cache["pinned_bytes"] <= cache["payload_bytes"]:
+                raise RuntimeError(f"lost pinned archive views {tests} {cache}")
+            # The target asks for the records of its functions at once, and then
+            # for the bodies that they name.
             if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 4:
                 raise RuntimeError(f"unbounded component reads {cache}")
             return

@@ -1,3 +1,4 @@
+pub(crate) mod additions;
 mod callbacks;
 mod crates;
 mod disk;
@@ -18,7 +19,7 @@ use proverb_elab::from_typed::FnOrigins;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
 use proverb_resolve::{Inputs, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
-pub(crate) use reports::{Diagnostics, Reports, emit, once, report};
+pub(crate) use reports::{Reports, emit, once, report};
 use sources::PackageFiles;
 pub(crate) use sources::{ModuleParses, SourceEdit};
 use std::borrow::Borrow;
@@ -165,6 +166,8 @@ pub struct Metadata {
     pub inputs: Vec<PathBuf>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
+    /// What tells whether the target without its tests needs its own check.
+    pub(crate) additions: Option<additions::TestBuild>,
 }
 /// Only a missing runtime binding needs a pending declaration's span.
 /// Live sessions already retain the resolution snapshot. One-shot builds
@@ -497,6 +500,8 @@ struct ManifestSources {
     crates: Inputs,
     inputs: Vec<PathBuf>,
     report_wrappers: crate::testing::ReportWrappers,
+    /// The files of the root package as they were selected.
+    source: Rows,
 }
 
 /// The files of a crate that a restart restored a part of. The package is
@@ -539,6 +544,7 @@ fn read_manifest_sources(
         ..Default::default()
     };
     let mut report_wrappers = crate::testing::ReportWrappers::default();
+    let mut source = Rows::default();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
     let pinned = live.as_ref().and_then(|s| s.modules.pin());
@@ -581,7 +587,6 @@ fn read_manifest_sources(
                     && root.as_ref().is_none_or(|r| r.is_new())
             })
             .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
-        let sibling = raw.as_ref().and_then(|raw| raw.archive());
         let mut work = None;
         let mut loaded = None::<Work>;
         let parsed_before = parse_recomputed;
@@ -590,7 +595,7 @@ fn read_manifest_sources(
         let files = timings
             .measure("load-modules", || {
                 if let Some((key, cache)) = &restart
-                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()),sibling.as_ref())
+                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()))
                     && let Some(slice) = crate::restart::restore(record.clone(),pinned.as_deref(), |path| {
                         if !path.starts_with(dir) {
                             return None;
@@ -683,7 +688,7 @@ fn read_manifest_sources(
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"pass_threads":projection_threads(options.threads,restored_declarations),"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":files.len(),"available_modules":available,"module_records":decoded}));
+                "omitted":omitted,"restored":restored,"pass_threads":projection_threads(options.threads,restored_declarations),"record_bytes":record.bytes_read(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":files.len(),"available_modules":available,"module_records":decoded}));
         } else if let Some((key, cache)) = restart
             && builder.0.len() == files.len()
         {
@@ -708,6 +713,9 @@ fn read_manifest_sources(
         }?;
         if tests {
             report_wrappers.files = bridged.wrappers;
+        }
+        if index == 0 {
+            source = bridged.source;
         }
         trusted.push(bridged.trusted);
         inputs.extend(
@@ -752,7 +760,22 @@ fn read_manifest_sources(
         crates,
         inputs,
         report_wrappers,
+        source,
     })
+}
+
+/// The files of a root package as a build of it selects them.
+pub(crate) fn selected_files(
+    options: &Options,
+    package: PackageInput<'_>,
+    state: &mut FrontendSession,
+    timings: &mut Timings,
+    protected: &mut Vec<PathBuf>,
+) -> Result<Rows> {
+    let graph = package.graph.reachable(package.root);
+    let state = Some(state);
+    let read = read_manifest_sources(None, state, options, &package, &graph, timings, protected)?;
+    Ok(read.source)
 }
 
 /// Whether both loads of a crate found the same.
@@ -897,6 +920,8 @@ pub struct FrontendSession {
     pub(super) bodies: crate::cache::SessionBodies,
     pub(super) terms: Option<proverb_store::terms::Store>,
     elaboration: proverb_elab::from_typed::ElaborationCache,
+    /// Of a target without its tests: how the build with them compares.
+    pub(crate) additions: additions::Kept,
 }
 
 impl FrontendSession {
@@ -997,6 +1022,7 @@ pub fn load_in(
                 inputs: vec![path.clone()],
                 cache: None,
                 frontend_key: None,
+                additions: None,
             },
         });
     }
@@ -1013,6 +1039,8 @@ pub fn load_in(
     // that a program loaded beside it starts from; not for a library that
     // `--std` names
     let mut prefix = None;
+    // the root package as it was selected, and how many files all have
+    let mut added_from = None;
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         // The cache keys on the compiler, whose standard library `--std`
@@ -1032,6 +1060,7 @@ pub fn load_in(
             inputs,
             restored_declarations: restored,
             report_wrappers: wrappers,
+            source,
         } = read_manifest_sources(
             // Consumers requiring full output (including core dumps)
             // must not observe a projected program.
@@ -1050,6 +1079,7 @@ pub fn load_in(
         restored_declarations = restored;
         pass_threads = projection_threads(options.threads, restored);
         report_wrappers = wrappers;
+        added_from = Some((source, crates.files.len()));
         cacheable_sources = cache.is_some()
             && !options.types
             && crates.files.iter().all(|f| f.parsed.diags.is_empty());
@@ -1335,6 +1365,18 @@ pub fn load_in(
         }
     }
     source_entry(&resolved, &checked, options)?;
+    let additions = match (&session, added_from, proverb_types::MadeCalls::of(&checked)) {
+        (Some((_, state)), Some((source, files)), Some(calls)) if options.test_build => {
+            Some(additions::TestBuild {
+                resolved: resolved.clone(),
+                files,
+                source,
+                places: state.expansion.places(),
+                calls,
+            })
+        }
+        _ => None,
+    };
     let tests = if options.test_build {
         let mut fresh = Default::default();
         let known = match &mut session {
@@ -1620,6 +1662,7 @@ pub fn load_in(
             inputs,
             cache,
             frontend_key,
+            additions,
         },
     })
 }

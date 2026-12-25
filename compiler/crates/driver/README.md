@@ -277,10 +277,22 @@ forwarding edges with the requesting target and manifest table. Use
 output.
 
 `proverb test` checks unit and integration targets with cfg(test) and runs
-the selected tests. After their results it checks the production targets
-independently, including when listing or filtering tests. A mistake there
-fails the command. If a target with tests has an error, the command stops
-at it. A diagnostic that several targets have is printed once.
+the selected tests. After their results it checks the production targets,
+including when listing or filtering tests. A mistake there fails the
+command. If a target with tests has an error, the command stops at it. A
+diagnostic that several targets have is printed once.
+
+The check of a library with its tests is also that of the library without
+them where the tests only add to it. `pipeline/additions.rs` decides this
+from the names of both selections: every declaration of the library is also
+in the test build, none of them names something that is only there, itself or
+through what the compiler generated for it, and the tests implement only
+traits or types of their own. The command then prints the warnings that only
+the library has, about imports that only tests use. In all other cases, and
+for a binary, for a library with other dependencies in its tests and with
+`--verify-incremental`, the library gets a check of its own. `library-check`
+in the timings counts one reused or one recomputed, and `compared-files` the
+files that were looked at. A session keeps what each file says of this.
 The runner builds one executable per target and invokes selected tests in
 fresh children. A passing test needs a successful outcome and exit. The
 runner finishes the selected tests in a failing target. Use `--no-fail-fast` to
@@ -307,8 +319,7 @@ Manifest commands keep local artifacts in `target/proverb-cache` at the
 workspace or standalone package root. Each process parses the files of the
 package, all of them at the same time. Test invocations reuse typed
 bodies and test registration when their inputs agree.
-Production and test contexts select separate declaration sets. A fresh
-test process checks both sets before consulting the runner cache. A live
+Production and test contexts select separate declaration sets. A live
 session can also reuse elaboration and proof results across requests.
 
 On Linux x86-64, development tests compile the target with Cranelift and link
@@ -459,7 +470,7 @@ run {"base":1,"path":"src/lib.prvb","start":19,"end":20,"text":"123"}
 ```
 
 The half-open byte range refers to the preceding request's clean raw
-parse. Paths resolve from the driver's working directory. Both targets
+parse. Paths resolve from the driver's working directory. All targets
 use the replacement and the source file stays untouched. Further range
 requests can edit that same module again. Each request overrides just one
 path. Other paths and a plain `run` read from disk. Scripts with embedded
@@ -468,7 +479,7 @@ range or a boundary inside a UTF-8 character is a protocol error (exit 2).
 After a syntax error, resume with a plain request.
 
 With Gravel enabled, an eligible complete run also returns a `snapshot`
-ID after both targets publish the same checked source revision. In a
+ID after its targets publish the same checked source revision. In a
 new process using the same package, compiler, configuration and store,
 the first request can edit that saved revision. Substitute the returned
 64-digit hex ID and use byte positions from the saved source.
@@ -696,13 +707,11 @@ ID to the configuration key.
 The v7 layout places variable-length dependency edges after the name
 index and source text. Changing the number of test edges leaves those
 tables at the same offsets. Older archives require a new complete run.
-On an explicit edit each target opens its own root and branches. A test
-lookup can borrow a production leaf at the same slot only if it is
-already resident and its verified digest and length match the test
-directory. The lookup never loads a production branch or leaf on behalf
-of the test target. Each borrowed leaf retains its own storage reference.
-The sibling link is weak so retaining a diagnostic does not keep the
-other archive alive.
+A restart or an explicit edit restores a part of the test target. The
+library has no archive of its own if its tests only add to it. What a restart
+can restore has no attribute but `#[test]`, so the restored part shows whether
+that is still so. If it is not, the library is checked from its source, which
+an explicit edit of a saved revision refuses.
 
 Readers verify requested page contents. Missing data on an ordinary run
 causes a cache miss. A plain disk run reads the current source bytes,
@@ -753,8 +762,7 @@ or one with fewer than half its eligible inputs matching is repacked.
 Pages above 1 MiB are skipped. A warm target bypasses the page directory.
 
 The first load of a production target can seed its portable body directory
-from the corresponding test target, or the other way round in a session
-that starts from saved edits. Both use the same item
+from the corresponding test target. Both use the same item
 namespace in the database. Each lookup checks the archive, declaration, content and
 current dependency answers, then decodes in the test namespace. The
 sibling supplies no numbered exports, source positions, signature tables

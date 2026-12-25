@@ -5,44 +5,6 @@ use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
-// The test frontend can finish before production verification. Only its
-// coordinator renders diagnostics. Keep them private until production accepts.
-pub(crate) struct Diagnostics {
-    lines: Vec<(bool, String)>,
-    /// what the coordinator printed before, and later what these print
-    printed: Option<HashSet<String>>,
-}
-thread_local! {
-    static PENDING: RefCell<Option<Vec<(bool, String)>>> = const { RefCell::new(None) };
-}
-impl Diagnostics {
-    /// Made by the coordinator, for a thread that it starts.
-    pub(crate) fn new() -> Self {
-        Self {
-            lines: vec![],
-            printed: PRINTED.with_borrow(Clone::clone),
-        }
-    }
-    pub(crate) fn collect<T>(&mut self, f: impl FnOnce() -> T) -> T {
-        PRINTED.set(self.printed.take());
-        assert!(PENDING.replace(Some(vec![])).is_none());
-        let result = f();
-        self.lines = PENDING.take().unwrap();
-        self.printed = PRINTED.take();
-        result
-    }
-    pub(crate) fn publish(self) {
-        for (json, message) in self.lines {
-            emit(json, message);
-        }
-        PRINTED.with_borrow_mut(|printed| {
-            if let (Some(printed), Some(more)) = (printed, self.printed) {
-                printed.extend(more);
-            }
-        });
-    }
-}
-
 thread_local! {
     /// What was printed about files in [`once`].
     static PRINTED: RefCell<Option<HashSet<String>>> = const { RefCell::new(None) };
@@ -79,18 +41,12 @@ impl std::ops::AddAssign for Warnings {
 
 /// Print a message and end its line, in one write.
 pub(crate) fn emit(json: bool, mut message: String) {
-    PENDING.with_borrow_mut(|pending| {
-        if let Some(lines) = pending {
-            lines.push((json, message));
-            return;
-        }
-        message.push('\n');
-        if json {
-            print!("{message}");
-        } else {
-            eprint!("{message}");
-        }
-    });
+    message.push('\n');
+    if json {
+        print!("{message}");
+    } else {
+        eprint!("{message}");
+    }
 }
 
 /// Print diagnostics about a program's files, and count the warnings among

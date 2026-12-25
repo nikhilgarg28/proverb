@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Raw parses have no target configuration, ordinals or generated wrappers.
-/// During a pinned edit the test frontend consults the source archive while
-/// production publishes its base. Never hold this lock across a worker join.
+/// Never hold this lock across a worker join.
 #[derive(Default, Clone)]
 pub(crate) struct ModuleParses(Arc<Mutex<ModuleInputs>>);
 
@@ -121,12 +120,6 @@ impl ModuleParses {
 
     pub(crate) fn snapshot(&self) -> Option<String> {
         self.0.lock().unwrap().base.clone()
-    }
-
-    /// The archive that another target of this request was restored from.
-    pub(super) fn archive(&self) -> Option<Arc<Archive>> {
-        let state = self.0.lock().unwrap();
-        state.archives.first().map(|(archive, _)| archive.clone())
     }
 
     /// Take the files that a restart read from an archive.

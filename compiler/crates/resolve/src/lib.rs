@@ -106,6 +106,64 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    /// The warnings about module-level imports of `files` that a build
+    /// without some of their declarations has and this one does not have.
+    /// `is_left_out` tells of a node whether it is in one of these. `called`
+    /// is given traits, each with a module, and returns those of which the
+    /// other declarations call a method in that module.
+    pub fn imports_unused_without(
+        &self,
+        files: &[FileId],
+        is_left_out: impl Fn(FileId, u32) -> bool,
+        called: impl FnOnce(&FastSet<(ModuleId, ItemId)>) -> FastSet<(ModuleId, ItemId)>,
+    ) -> Vec<(FileId, Diagnostic)> {
+        let imports = &self.world.imports;
+        let (mut left_out, mut others) = (FastSet::default(), FastSet::default());
+        for &file in files {
+            for &(at, leaf) in &self.files[file.0 as usize].used_imports {
+                let uses = if is_left_out(file, at) {
+                    &mut left_out
+                } else {
+                    &mut others
+                };
+                uses.insert(leaf);
+            }
+        }
+        let named = left_out
+            .difference(&others)
+            .filter(|&&leaf| imports.watched[leaf]);
+        let named = named.filter_map(|&leaf| {
+            let place = imports.places[leaf];
+            let names = self.files.get(place.0.0 as usize)?;
+            let (of_trait, warning) = imports::note(&self.world, &names.uses, place)?;
+            Some((place.0, of_trait, warning))
+        });
+        let traits = self
+            .trait_imports
+            .iter()
+            .filter(|import| import.within.is_none());
+        let traits =
+            traits.map(|import| (import.file, Some(import.trait_id), import.warning.clone()));
+        let mut unused: Vec<_> = named.chain(traits).collect();
+        unused.retain(|(file, _, warning)| {
+            let tree = &self.world.file(*file).parsed.tree;
+            let at = warning.primary.span.start;
+            let mut items = tree.root().children();
+            let item = items.find(|n| (n.span().start..n.span().end).contains(&at));
+            files.contains(file) && item.is_some_and(|item| !is_left_out(*file, item.index()))
+        });
+        let place = |(file, of_trait, _): &(FileId, Option<ItemId>, _)| {
+            Some((self.world.file(*file).module, (*of_trait)?))
+        };
+        let called = called(&unused.iter().filter_map(place).collect());
+        unused.retain(|import| place(import).is_none_or(|place| !called.contains(&place)));
+        unused.sort_by_key(|(file, _, warning)| (*file, warning.primary.span.start));
+        unused
+            .into_iter()
+            .map(|(file, _, warning)| (file, warning))
+            .collect()
+    }
+
     /// Module import leaves retained and resolved in the last import pass.
     pub fn import_work(&self) -> (usize, usize) {
         let imports = &self.world.imports;

@@ -14,8 +14,6 @@ pub(crate) struct Archive {
     pub len: usize,
     root: Directory,
     fetch: Box<Fetch>,
-    sibling: std::sync::Weak<Self>,
-    shared_bytes: std::sync::atomic::AtomicUsize,
 }
 
 struct Directory {
@@ -97,7 +95,6 @@ impl Archive {
         key: Digest,
         head: &[u8],
         expected: Option<&str>,
-        sibling: Option<&Arc<Self>>,
         fetch: impl Fn(Digest) -> Option<Page> + Send + Sync + 'static,
     ) -> Option<Arc<Self>> {
         let (bytes, sum) = head.split_last_chunk::<32>()?;
@@ -121,19 +118,13 @@ impl Archive {
             len,
             root: Directory::decode(rest, span, count)?,
             fetch: Box::new(fetch),
-            sibling: sibling.map(Arc::downgrade).unwrap_or_default(),
-            shared_bytes: Default::default(),
         }))
     }
     pub fn bytes_read(&self) -> usize {
         72 + self.root.bytes_read()
     }
 
-    pub fn shared_bytes(&self) -> usize {
-        self.shared_bytes.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    fn entry(&self, mut index: usize, fetch: bool) -> Option<&Entry> {
+    fn entry(&self, mut index: usize) -> Option<&Entry> {
         let mut dir = &self.root;
         let mut count = self.len.div_ceil(PAGE);
         loop {
@@ -145,9 +136,6 @@ impl Archive {
             index %= dir.span;
             count = dir.span.min(count.checked_sub(slot * dir.span)?);
             if entry.value.get().is_none() {
-                if !fetch {
-                    return None;
-                }
                 let span = dir.span / FANOUT;
                 let bytes = entry.load(&self.fetch, count.div_ceil(span) * 32)?;
                 let child = Directory::decode(&bytes, span, count)?;
@@ -160,34 +148,11 @@ impl Archive {
         }
     }
 
-    // Never fault in a sibling branch. The slot is only a hint. Both
-    // archives independently validate their directories, and only a
-    // checked leaf with the exact requested digest and length can match.
-    fn resident(&self, index: usize, key: Digest, len: usize) -> Option<Page> {
-        let entry = self.entry(index, false)?;
-        let Value::Page(bytes) = entry.value.get()? else {
-            return None;
-        };
-        (entry.key == key && bytes.len() == len).then(|| bytes.clone())
-    }
-
     fn page(&self, index: usize) -> Option<&[u8]> {
-        let entry = self.entry(index, true)?;
+        let entry = self.entry(index)?;
         if entry.value.get().is_none() {
-            let len = PAGE.min(self.len - index * PAGE);
-            if let Some(bytes) = self
-                .sibling
-                .upgrade()
-                .and_then(|old| old.resident(index, entry.key, len))
-            {
-                if entry.value.set(Value::Page(bytes)).is_ok() {
-                    self.shared_bytes
-                        .fetch_add(len, std::sync::atomic::Ordering::Relaxed);
-                }
-            } else {
-                let bytes = entry.load(&self.fetch, len)?;
-                let _ = entry.value.set(Value::Page(bytes));
-            }
+            let bytes = entry.load(&self.fetch, PAGE.min(self.len - index * PAGE))?;
+            let _ = entry.value.set(Value::Page(bytes));
         }
         let Value::Page(bytes) = entry.value.get()? else {
             return None;
@@ -207,7 +172,7 @@ impl Archive {
             let pos = at + done;
             let n = (PAGE - pos % PAGE).min(bytes.len() - done);
             let part = &bytes[done..done + n];
-            if n != PAGE || *blake3::hash(part).as_bytes() != self.entry(pos / PAGE, true)?.key {
+            if n != PAGE || *blake3::hash(part).as_bytes() != self.entry(pos / PAGE)?.key {
                 let stored = self.read(pos, n)?;
                 if let Some(diff) = stored.iter().zip(part).position(|(a, b)| a != b) {
                     return Some(done + diff);
@@ -248,49 +213,6 @@ impl Archive {
 mod tests {
     use super::*;
     #[test]
-    fn sibling_reuses_only_resident_matching_leaves() {
-        let key = [7; 32];
-        let mut a = vec![1; PAGE * (FANOUT + 1)];
-        a[PAGE] = 2;
-        let mut parts = pack(key, &a, [1; 32]);
-        let head = parts.pop().unwrap().1;
-        let first = Archive::open(key, &head, None, None, move |id| {
-            parts
-                .iter()
-                .find(|(k, _)| *k == id)
-                .map(|(_, v)| v.clone().into())
-        })
-        .unwrap();
-        assert_eq!(first.array::<1>(0), Some([1]));
-        assert_eq!(first.array::<1>(PAGE), Some([2]));
-        let before = first.bytes_read();
-        a[PAGE] = 3;
-        let other = [8; 32];
-        let mut parts = pack(other, &a, [2; 32]);
-        let head = parts.pop().unwrap().1;
-        let second = Archive::open(other, &head, None, Some(&first), move |id| {
-            parts
-                .iter()
-                .find(|(k, _)| *k == id)
-                .map(|(_, v)| v.clone().into())
-        })
-        .unwrap();
-        assert_eq!(second.array::<1>(0), Some([1]));
-        assert_eq!(
-            second.page(0).unwrap().as_ptr(),
-            first.page(0).unwrap().as_ptr()
-        );
-        assert_eq!(second.array::<1>(PAGE), Some([3]));
-        assert_eq!(second.array::<1>(FANOUT * PAGE), Some([1]));
-        assert_eq!(first.bytes_read(), before);
-        assert_eq!(second.shared_bytes(), PAGE);
-        drop(first);
-        assert_eq!(second.array::<1>(0), Some([1]));
-        assert_eq!(second.array::<1>(2 * PAGE), Some([1]));
-        assert_eq!(second.shared_bytes(), PAGE);
-    }
-
-    #[test]
     fn opens_only_the_requested_hash_branches() {
         let key = [9; 32];
         let mut data = vec![1; PAGE * FANOUT * 2 + 3];
@@ -300,12 +222,12 @@ mod tests {
         assert_eq!(header.len(), 72 + 3 * 32);
         let mut changed = header.clone();
         changed[header.len() - 65] = 1;
-        assert!(Archive::open(key, &changed, None, None, |_| None).is_none());
+        assert!(Archive::open(key, &changed, None, |_| None).is_none());
         // Withhold the first branch. The final partial branch and the
         // adjacent interior page must remain readable independently.
         let missing = &header[8..40];
         parts.retain(|(k, _)| k != missing);
-        let snapshot = Archive::open(key, &header, None, None, move |id| {
+        let snapshot = Archive::open(key, &header, None, move |id| {
             parts
                 .iter()
                 .find(|(k, _)| *k == id)
@@ -332,7 +254,7 @@ mod tests {
         let mut parts = pack(key, &data, *blake3::hash(&data).as_bytes());
         let header = parts.pop().unwrap().1;
         let id = blake3::hash(&data).to_hex();
-        let snapshot = Archive::open(key, &header, Some(&id), None, {
+        let snapshot = Archive::open(key, &header, Some(&id), {
             let parts = parts.clone();
             move |id| {
                 parts
@@ -348,17 +270,10 @@ mod tests {
         assert_eq!(snapshot.common_prefix(0, &data), Some(2 * PAGE + 3));
         assert_eq!(snapshot.array::<3>(2 * PAGE - 1), Some([1, 2, 1]));
         assert!(
-            Archive::open(
-                key,
-                &header,
-                Some(&blake3::hash(&data).to_hex()),
-                None,
-                |_| None
-            )
-            .is_none()
+            Archive::open(key, &header, Some(&blake3::hash(&data).to_hex()), |_| None).is_none()
         );
-        assert!(Archive::open([9; 32], &header, None, None, |_| None).is_none());
-        let bad = Archive::open(key, &header, None, None, |_| Some(vec![0; PAGE].into())).unwrap();
+        assert!(Archive::open([9; 32], &header, None, |_| None).is_none());
+        let bad = Archive::open(key, &header, None, |_| Some(vec![0; PAGE].into())).unwrap();
         assert!(bad.array::<1>(0).is_none());
     }
 }

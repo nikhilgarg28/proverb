@@ -169,11 +169,6 @@ impl Session {
         Some(new)
     }
 
-    /// The front end of a target that is loaded while this one is checked.
-    pub(crate) fn fork(&self, key: &Key) -> FrontendSession {
-        FrontendSession::new(self.modules.clone(), self.candidates(key))
-    }
-
     /// What another target of the same package knows of functions. They
     /// may have different feature selections and numbering, so this shares
     /// candidates only.

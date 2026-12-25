@@ -1012,8 +1012,9 @@ Check library method sharing directly from `compiler/` with
 A new implementation on one primitive must leave an unrelated receiver's
 table shared. A sibling client still sees the original overloads.
 
-Work budgets run on warm requests. They check the production and test
-targets separately. A repeated unchanged request must reuse its work.
+Work budgets run on warm requests. The fixtures' tests only add to their
+library, so one check covers both. A comparison checks both, and each has its
+own budget. A repeated unchanged request must reuse its work.
 Changing a leaf, caller, generic edge, predicate, signature, static or many
 bodies has a distinct budget. The native budget permits the first use of
 a newly reached callee. Returning to the previous callee must reuse it.
@@ -1038,13 +1039,11 @@ a lookup across a page boundary and change the number of reads.
 
 For fresh-process free function and method edits at 100 and 1,024
 functions, Gravel must skip disconnected private functions before
-resolution. Both the production and test target report `checked-components`
+resolution. The test target reports `checked-components`
 with top-level item counts and total bytes read for the index. At most
-seven source items may be restored per target. Check that both projections
-report one frontend worker in `pass_threads`. The driver uses the current
-lane for passes on up to eight restored items. It applies that decision
-to each phase's own worker budget, since the test frontend shares its
-budget with production checking. Larger closures and unprojected builds
+seven source items may be restored. Check that the projection
+reports one frontend worker in `pass_threads`. The driver uses the current
+lane for passes on up to eight restored items. Larger closures and unprojected builds
 keep their normal budgets. The suite also limits the
 number of typed declarations visited, elaborations, Core jobs, erased
 instances and store requests. Each omitted function in these fixtures
@@ -1198,14 +1197,7 @@ CPU usage or identify the critical path on its own.
 
 The client completion time consists of startup, coordinator phases and
 outside_session_ms (including launch and transport). In live requests
-after startup, outside_ms is the residual. On a pinned first edit with at least two jobs, the test frontend can
-start after production loading. Its `sibling-load` record gives
-`start_ns` and `end_ns` on the request clock. `overlap_ns` counts
-the portion hidden by production checking. The coordinator charges
-that portion to `production-check` alone. `test-graph` and `test-load`
-show only the remaining tail, possibly zero. Individual frontend
-stage timers and cache requests still cover the full work. A single
-job or an ordinary disk request uses serial target ordering.
+after startup, outside_ms is the residual.
 
 The `cache` record counts what the request read from the database and what
 the driver wrote to it after the request before. `payload_bytes` counts
@@ -1213,11 +1205,7 @@ verified value bytes delivered to the consumer, including duplicates.
 `pinned_bytes` counts the subset returned as retained slices
 of Gravel response buffers. Each `checked-components.record_bytes` counts
 logical bytes visited in that target's archive. On projected fresh edits,
-`pinned_bytes` must cover their sum less `shared_bytes`, the validated
-pages already resident in production and used again by the test target.
-Only explicit revisions can share leaves. The two-module range suites
-require reuse of at least two pages. Avoiding a lookup can remove the
-page from both targets. Gate physical reads as well as shared pages.
+`pinned_bytes` must cover their sum.
 
 The checked directory retains up to 64 prior name queries from ordinary
 functions and impls within that generation. It stores only absent and

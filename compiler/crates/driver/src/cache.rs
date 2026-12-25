@@ -157,16 +157,11 @@ impl TargetCache {
         &self,
         key: Digest,
         expected: Option<&str>,
-        sibling: Option<&std::sync::Arc<crate::restart::archive::Archive>>,
     ) -> Option<std::sync::Arc<crate::restart::archive::Archive>> {
         let db = self.database()?.clone();
-        crate::restart::archive::Archive::open(
-            key,
-            &db.read_pinned(key)?,
-            expected,
-            sibling,
-            move |id| db.read_pinned(id),
-        )
+        crate::restart::archive::Archive::open(key, &db.read_pinned(key)?, expected, move |id| {
+            db.read_pinned(id)
+        })
     }
 
     pub(crate) fn publish_components(&self) -> Option<String> {

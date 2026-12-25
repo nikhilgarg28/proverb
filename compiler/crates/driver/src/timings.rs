@@ -35,34 +35,6 @@ impl Timings {
             wall.push((phase, self.started.elapsed().as_nanos() as u64));
         }
     }
-    /// Use the coordinator clock for both lanes. Keep the worker's full
-    /// interval for attribution, but charge only its exposed tail to wall time.
-    pub fn sibling(&self) -> Self {
-        Self {
-            started: self.started,
-            wall: self.wall.as_ref().map(|_| Vec::new()),
-            stages: vec![],
-        }
-    }
-
-    pub fn join_sibling(&mut self, worker: Self) {
-        if let (Some(wall), Some(events)) = (&mut self.wall, worker.wall) {
-            let checked = wall.last().unwrap().1;
-            let mut marks = events.into_iter();
-            let (_, start) = marks.next().unwrap();
-            let mut end = start;
-            for (phase, at) in marks {
-                end = at;
-                wall.push((phase, at.max(checked)));
-            }
-            self.stages.push(json!({
-                "stage":"sibling-load", "ms":0.0, "start_ns":start,
-                "end_ns":end, "overlap_ns":end.min(checked).saturating_sub(start),
-            }));
-        }
-        self.stages.extend(worker.stages);
-    }
-
     pub fn measure<T>(&mut self, stage: &str, f: impl FnOnce() -> T) -> T {
         let started = Instant::now();
         let value = f();

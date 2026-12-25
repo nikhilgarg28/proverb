@@ -1128,6 +1128,32 @@ pub(crate) fn imported_names(world: &World, id: FileId) -> Vec<(u32, String, boo
         .collect()
 }
 
+/// What a build without some declarations says of an import that only these
+/// use, by the file and the node of its entry, and the trait that it imports
+/// if it does. None for one that no build reports.
+pub(crate) fn note(
+    world: &World,
+    uses: &crate::Uses,
+    (id, node): (FileId, u32),
+) -> Option<(Option<ItemId>, Diagnostic)> {
+    let mut found = Vec::new();
+    file_leaves(world, id, &mut found);
+    let leaf = found.iter().find(|leaf| leaf.at.index() == node)?;
+    if leaf.reexport || leaf.glob {
+        return None;
+    }
+    let name = *leaf.path.last()?;
+    let note = ImportNote {
+        file: id,
+        trait_id: trait_id(world, uses.def(name.index())?),
+        at: leaf.span(),
+        imported: name.span(),
+        anonymous: leaf.bound_name(world)? == "_",
+        removal: leaf.removal,
+    };
+    Some((note.trait_id, note.warning(world)))
+}
+
 /// The names that a file's module-level imports bind through a path with
 /// this name in it.
 pub(crate) fn imported_through(

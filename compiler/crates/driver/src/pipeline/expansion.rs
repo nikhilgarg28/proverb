@@ -44,7 +44,7 @@ struct Expansion {
 
 /// Where each declaration of a file that was rewritten started and where it
 /// starts now, and last where its source ended. The generated items follow.
-type Places = Arc<Vec<(u32, u32)>>;
+pub(super) type Places = Arc<Vec<(u32, u32)>>;
 
 /// What an edit is compared with, to tell that it leaves an expansion alone.
 #[derive(Clone, Default)]
@@ -389,6 +389,14 @@ fn same_parse(a: &Parsed, b: &Parsed) -> bool {
 }
 
 impl ExpansionSession {
+    /// Where the last expansion put the declarations of each file, without
+    /// an entry for one that it did not rewrite.
+    pub(super) fn places(&self) -> Vec<Option<Places>> {
+        self.0
+            .as_ref()
+            .map_or_else(Vec::new, |last| last.trace.places.clone())
+    }
+
     /// Expand beside the shipped library, or follow the last expansion.
     pub(super) fn expand(
         &mut self,

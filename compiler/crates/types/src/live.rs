@@ -122,6 +122,61 @@ fn through<'a>(sigs: &'a Sigs, calls: &'a Calls) -> impl Iterator<Item = (u32, I
     })
 }
 
+/// The calls that each function of a program makes.
+#[derive(Clone)]
+pub struct MadeCalls {
+    sigs: Arc<Sigs>,
+    calls: Pages<Vec<(u32, FnId)>>,
+}
+
+impl MadeCalls {
+    /// Those of a program that was checked for export.
+    pub fn of(checked: &crate::Checked) -> Option<Self> {
+        Some(Self {
+            sigs: checked.sigs.clone(),
+            calls: checked.exported_calls.clone()?,
+        })
+    }
+
+    /// Those of `traits`, each with a module, of which a method is called in
+    /// that module. `counts` tells of a function, by its file and node,
+    /// whether its calls do.
+    pub fn through(
+        &self,
+        resolved: &Resolved,
+        traits: &FastSet<(ModuleId, ItemId)>,
+        counts: impl Fn(FileId, u32) -> bool + Sync,
+        threads: usize,
+    ) -> FastSet<(ModuleId, ItemId)> {
+        if traits.is_empty() {
+            return FastSet::default();
+        }
+        let modules: FastSet<ModuleId> = traits.iter().map(|(module, _)| *module).collect();
+        const RUN: usize = 1024;
+        let found = proverb_work::map_items(self.calls.len().div_ceil(RUN), threads, |run| {
+            let mut found = FastSet::default();
+            for i in run * RUN..self.calls.len().min((run + 1) * RUN) {
+                let made = &self.calls[i];
+                if made.is_empty() {
+                    continue;
+                }
+                let function = &self.sigs.fns[i];
+                let module = resolved.world.file(function.file).module;
+                if !modules.contains(&module) {
+                    continue;
+                }
+                let called = through(&self.sigs, made).map(|(_, id)| (module, id));
+                let mut called = called.filter(|call| traits.contains(call)).peekable();
+                if called.peek().is_some() && counts(function.file, function.node) {
+                    found.extend(called);
+                }
+            }
+            found
+        });
+        found.into_iter().flatten().collect()
+    }
+}
+
 impl TraitImports {
     /// `callees` holds the calls of each function.
     pub fn new<'a>(

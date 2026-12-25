@@ -162,15 +162,21 @@ def mixed_edits(args):
         yield gap + functions + caller + report, values[chosen], None
 
 
+def targets(row, counts):
+    """Of the test target and of the library, the counts that a run has: the
+    library has a check of its own only for a comparison."""
+    return counts if row.get("verify_incremental") else counts[:1]
+
+
 def check_mixed_replay(row):
     # On edits that change only a literal, even a Core store reset
-    # should leave the other typed exports reusable in both targets.
+    # should leave the other typed exports reusable.
     i = row["sample"]
     if i % 4 and i % 7 and i % 13:
         counts = [(s["reused"], s["recomputed"]) for s in row["stages"]
                   if s["stage"] == "typed-export"]
         n = row["functions"]
-        if counts != [(n, 1), (n - 2, 1)]:
+        if counts != targets(row, [(n, 1), (n - 2, 1)]):
             raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
 
 
@@ -182,12 +188,12 @@ def check_moving_replay(row):
     n = row["functions"]
     bodies = [(s["visited"], s["relocated_exports"], s["declarations_reused"])
               for s in row["stages"] if s["stage"] == "resident-bodies"]
-    if bodies != [(1, n, True), (1, n - 2, True)]:
+    if bodies != targets(row, [(1, n, True), (1, n - 2, True)]):
         raise RuntimeError(f"sample {row['sample']} unexpected relocation counts {bodies}")
 
 
 def check_leaf_replay(row):
-    """Check both the test target and the library, independently of wall time."""
+    """Check what an edit costs, independently of wall time."""
     if not row["sample"]:
         return
     n = row["functions"]
@@ -203,11 +209,16 @@ def check_leaf_replay(row):
     # The first edit is the first to call its helper.
     calls = row.get("edit_method") or row.get("edit_body")
     erased = 2 if calls and row["sample"] == 1 else 1
-    for stage, expected in [
+    # The files of the library without its tests are selected in any case.
+    selected = [
         ("module-revisions", [(other_files, 1), (other_files + 1, 0)]),
         ("selected-source-groups", [(groups, 1)]),
         ("root-projections", [(1, 0), (1, 0)]),
         ("external-projections", [(other_files, 0)] * 2),
+    ]
+    if not row.get("verify_incremental"):
+        selected.append(("compared-files", [(other_files, 1)]))
+    checked = [
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("resolved-environment", [(1, 0), (1, 0)]),
         ("typed-export", [(n, 1), (n - 2, 1)]),
@@ -217,7 +228,8 @@ def check_leaf_replay(row):
         ("resident-bodies", [(True, True, 1)] * 2),
         ("elaboration-ready", [(True, 1)] * 2),
         ("admission-work", [(True, 1)] * 2),
-    ]:
+    ]
+    for stage, expected in selected + [(stage, targets(row, both)) for stage, both in checked]:
         rows = [s for s in row["stages"] if s["stage"] == stage]
         if stage == "resident-bodies":
             actual = [(s["declarations_reused"], s["sparse"], s["visited"]) for s in rows]
