@@ -216,7 +216,7 @@ def wrapOptBody (proof : KTm) : S :=
 /-! ## Pointers (`core.syntax.types`: `Ptr T` is `Copy` and plain) -/
 
 def ptrBool : Ty := .ptr .bool
-def ptrSnap : KTm := .app (c "Ptr" []) boolTy
+def ptrSnap : KTm := c "Ptr" []
 
 /-- `fn same(p: Ptr<bool>) -> (Ptr<bool>; pf: @(result = p))`: a pointer
 copied twice, the second copy returned. -/
@@ -231,10 +231,10 @@ def samePtrBody : S :=
 returns `p`, so nothing proves it; distinct parameters are not known equal. -/
 def addrSig : Sig :=
   { params := [("p", .val, ptrBool), ("q", .val, ptrBool)], ret := .owned ptrBool
-    gives := [("pf", .ty (eq (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "result"])
-      (apps (c "Ptr.addr" []) [boolTy, v "q"])))] }
+    gives := [("pf", .ty (eq (c "Addr" []) (.app (c "Ptr.addr" []) (v "result"))
+      (.app (c "Ptr.addr" []) (v "q"))))] }
 def addrBody : S :=
-  .ret (.copy (loc "p")) [.term (refl (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "q"]))]
+  .ret (.copy (loc "p")) [.term (refl (c "Addr" []) (.app (c "Ptr.addr" []) (v "q")))]
 
 /-! ## Trait members (`core.check.trait`) -/
 
@@ -1395,21 +1395,29 @@ def genericModelCases : List TraitCase :=
   let pick (w : KTm) (expect name : String) : TraitCase :=
     { pickOwn w expect name (decl := wrapModelDecl) with inductives := [wrapModelInductive] }
   -- a pointer has no model, so `Wrap<Ptr<u8>>`'s takes its snapshot type
-  -- twice; a pointer to the wrapper names that model
-  let pointed (target : KTm) (expect name : String) : TraitCase :=
-    let P : KTm := .app (c "Ptr") target
+  -- twice
+  let pointers : TraitCase :=
+    let M := apps (c "WrapM") [c "Ptr", c "Ptr"]
+    let m := KTm.model (v "x") M
+    { name := "a generic struct's model takes a pointer argument's snapshot type as its model"
+      structs := [wrapModelDecl], inductives := [wrapModelInductive], expect := "ok"
+      body := .ret (.const (.bool true)) [.term (refl M m)]
+      sig := { params := [("x", .val, wrapOf (.ptr u8))], ret := .owned .bool
+               gives := [("pf", .ty (eq M m m))] } }
+  -- `core.check.snapshot.ptr`: pointers to two types are of one type in the
+  -- logic, and still two types of runtime value
+  let two (target : Ty) (expect name : String) : TraitCase :=
     { name, structs := [wrapModelDecl], inductives := [wrapModelInductive], expect
-      body := .ret (.const (.bool true)) [.term (refl P (v "x"))]
-      sig := { params := [("x", .val, .ptr (wrapOf (.ptr u8)))], ret := .owned .bool
-               gives := [("pf", .ty (eq P (v "x") (v "x")))] } }
-  let bytePtr : KTm := .app (c "Ptr") (c "Nat")
-  let wrapped : Shape := .record "Wrap" (.ofList [("v", .scalar bytePtr)])
+      body := .ret (.copy (.loc "y")) [.term (.lam (eq (c "Ptr") (v "x") (v "y")) (.bound 0))]
+      sig := { params := [("x", .val, .ptr (wrapOf u8)), ("y", .val, .ptr .bool)]
+               ret := .owned (.ptr target)
+               gives := [("pf", .ty (.pi (eq (c "Ptr") (v "x") (v "y"))
+                 (eq (c "Ptr") (v "x") (v "y"))))] } }
   [case (apps (c "WrapM") [intTy 8 false, c "Nat"]) "ok"
      "a generic struct's model takes its argument's snapshot type and model",
-   pointed (apps (c "WrapM") [bytePtr, bytePtr]) "ok"
-     "a generic struct's model takes a pointer argument's snapshot type as its model",
-   pointed (.shapeTy wrapped) "core.check.join"
-     "a generic struct with a pointer argument is not seen by its snapshot",
+   pointers,
+   two .bool "ok" "a proposition compares pointers to two types",
+   two (wrapOf u8) "core.check.return" "a pointer is not one to another type",
    pick (apps (c "WrapM.mk") [intTy 8 false, c "Nat", .nat 0]) "ok"
      "a witness at a generic struct is a value of its model at the argument's snapshot type",
    pick (apps (c "WrapM.mk") [c "Nat", c "Nat", .nat 0]) "core.check.trait"

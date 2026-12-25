@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 proverb-target = { path = "../target_config" }
 proverb-syntax = { path = "../syntax" }
 proverb-std = { path = "../std" }

@@ -788,13 +788,34 @@ def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) :
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
 
+/-- Whether the logic holds a value of `t` only as a `t`: a logical type, or
+a run-time struct or enum with a structural model whose arguments are all
+such types, as `Option<Nat>` is. -/
+partial def heldAsItself (t : Ty) : B Bool := do
+  let t ← shallow t
+  if (← snapTy t) == t then return true
+  let .adt _ ts := t | return false
+  if ts.isEmpty then return false
+  for a in ts do
+    if !(← heldAsItself a) then return false
+  let w := (← read).w
+  let some model := w.lang.get? "model" | return false
+  let some m := modelMember w model | return false
+  return (← modelView (.assoc model m [t])).isSome
+
 /-- The arguments of struct or enum `key` built or matched where `exp` is
-expected: those of its structural model if `exp` is one, with `true`;
-fresh ones otherwise. -/
+expected: those of its structural model if `exp` is one, with the view;
+those of `exp` itself if it is that type and they are known; fresh ones
+otherwise. An argument with run-time values is fresh too: the logic may hold
+its model there. -/
 def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Option View) := do
   if let some e := exp then
     if let some (k, ts, v) ← modelView e then
       if k == key then return (ts.toArray, some v)
+    if let .adt k ts ← shallow e then
+      if k == key then
+        return (← ts.toArray.mapM fun t => do
+          if ← heldAsItself t then return t else fresh, none)
   return (← instantiate gens, none)
 
 /-- A part of a struct or enum as read in its structural model or its
@@ -811,12 +832,15 @@ def partModel (view : Option View) (t : Ty) : B Ty := do
       | none => return t
     | none => return t
 
-/-- What a constructor expects where logical code expects a structural
-model: that model; nothing otherwise. -/
+/-- What a constructor expects in logical code: the structural model or the
+struct or enum its value must have there; nothing otherwise. -/
 def modelExpected (exp : Option Ty) : B (Option Ty) := do
   let some e := exp | return none
   if !(← get).logic then return none
-  return if (← modelView e).isSome then some e else none
+  if (← modelView e).isSome then return some e
+  return match ← shallow e with
+    | .adt .. => some e
+    | _ => none
 
 /-- Whether a parameter occurs in an ordinary parameter's type, outside any
 associated type (`fn.contract.determined`). -/
@@ -1407,6 +1431,11 @@ def patternArm (p : Nat) : B (Option (String × PropDecl × Nat)) := do
 
 def takesProof (p : Nat) : B Bool := do
   return (← patternArm (armPattern (← file) p)).isSome
+
+/-- The pattern `p` takes a proof apart at an arm with witnesses. -/
+def takesWitness (p : Nat) : B Bool := do
+  let some (_, of, i) ← patternArm (armPattern (← file) p) | return false
+  return ((of.arms.getD #[])[i]?).any (!·.witnesses.isEmpty)
 
 /-- The arms of a `match` on a proof (`logic.prop.match`): one for each way
 the proposition is proved. -/
@@ -3195,11 +3224,11 @@ partial def block (n : Nat) (exp : Option Ty) (res : Bool := false) : B Ty := do
   let t ← blockInner n exp res
   modify fun st => { st with lexicalBlock := parent }
   let f ← file
-  -- `let P::Arm(w) @ h = e;` is a match whose arm is the rest
-  -- (`logic.prop.match.proof`)
+  -- `let P::Arm(w) @ h = e;` is a match whose arm is the rest; without
+  -- witnesses it only names proofs (`logic.prop.match.let`)
   if ← (f.nodes n).anyM (fun c => do
       if f.kind c != "LetStmt" then return false
-      (patternsIn f c).anyM takesProof) then
+      (patternsIn f c).anyM takesWitness) then
     proofGivesValue (((f.nodes n).back?).getD n) t
   endOpened n t (f.elems[n]!.next - 1)
   return t
@@ -4326,22 +4355,40 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   expect n unit exp
   return unit
 
-/-- One argument against a parameter of mode `m` and type `t`
-(`values.modes.call-site`). -/
-partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+/-- One argument, or one part of it, for a parameter of mode `m`: a value, or
+a borrow of a place in that mode (`values.modes.call-site`). Its type. -/
+partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   let f ← file
   let (written, inner) :=
     if f.kind g == "RefExpr" then
       (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
-    else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
+    else if m == .shr && exp == some .str && f.kind g == "Lit" && (f.child g "Str").isSome then
       (.shr, g)
     else (.val, g)
   if written != m then report "P0202" g
   if written == .mut && m == .mut then changeable inner g
   if written == .mut then changesPlace inner
-  let _ ← expr inner (some t)
+  let t ← expr inner exp
   -- only a place is borrowed (`P0220`)
   if f.kind g == "RefExpr" && !(← isPlaceExpr inner) then report "P0220" inner
+  return t
+
+/-- One argument against a parameter of mode `m` and type `t`: a value, a
+place, or a tuple of places, each lent in the parameter's mode
+(`values.place.tuple`). -/
+partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+  let f ← file
+  let parts := f.nodes g
+  if m == .val || f.kind g != "TupleExpr" || !parts.any (f.kind · == "RefExpr") then
+    let _ ← lentPlace g m (some t)
+    return
+  let expected : List (Option Ty) := match t with
+    | .tuple ts => if ts.length == parts.size then ts.map some else parts.toList.map fun _ => none
+    | _ => parts.toList.map fun _ => none
+  let ts ← (parts.toList.zip expected).mapM fun (p, e) => lentPlace p m e
+  let whole := Ty.tuple ts
+  expect g whole (some t)
+  record g whole
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/

@@ -1,0 +1,32 @@
+//~ question: Does the right side of `&&` and `==>` know its left side in the signature of a logic fn?
+//~ spec: logic.facts.flow, logic.hole
+
+use std::logical::{List, len};
+
+logic fn sub(a: Nat, b: Nat) -> Nat needs(@(b <= a)) { a - b }
+
+logic fn result(a: Nat, b: Nat) -> @(b <= a ==> sub(a, b) === sub(a, b)) { |_h| _ }
+
+logic fn parameter(a: Nat, b: Nat, h: @(b <= a && sub(a, b) === 1)) -> @(b <= a) { _ }
+
+logic fn one(a: Nat, b: Nat) -> Nat needs(@(b <= a && sub(a, b) === 1)) { sub(a, b) }
+
+logic fn decided(a: Nat, b: Nat, h: @(decide!(b <= a && sub(a, b) === 1) === true))
+    -> @(b <= a && sub(a, b) === 1)
+{
+    _
+}
+
+logic fn every(l: List<Nat>) -> @(forall |i: Nat| i < len(l) ==> l[i] === l[i]) { |_i, _h| _ }
+
+logic fn generic<T: Logical + Copy>(l: List<T>, i: Nat, x: T)
+    -> @(i < len(l) && l[i] === x ==> i < len(l) && l[i] === x)
+{
+    |h| h
+}
+
+logic fn caller(l: List<Nat>, i: Nat, h: @(i < len(l) && l[i] === 7)) -> @(i < len(l) && l[i] === 7) {
+    generic(l, i, 7)(h)
+}
+
+fn main() {}
