@@ -1,0 +1,29 @@
+//~ question: May a closure in a generic function pass a second closure to the same function?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+trait Sink { fn put(&self, x: u32) -> u32; }
+
+#[derive(Copy)]
+struct Plus { n: u32 }
+
+impl Sink for Plus { fn put(&self, x: u32) -> u32 { self.n.wrapping_add(x) } }
+
+fn each(n: u32, start: u32, f: |u32, u32| -> u32) -> u32 {
+    let mut i = 0u32;
+    let mut t = start;
+    while i < n {
+        t = f(t, i);
+        i = i.wrapping_add(1);
+    }
+    t
+}
+
+// `each` runs twice, each time with a closure type that holds `W` once.
+fn table<W: Copy + Sink>(w: W, rows: u32) -> u32 {
+    each(rows, 0, [w] |t, row| each(row, t, [w] |t, x| t.wrapping_add(w.put(x))))
+}
+
+fn main() -> u32 { table(Plus { n: 1 }, 4) }
+
+//~ run: main() => 10
