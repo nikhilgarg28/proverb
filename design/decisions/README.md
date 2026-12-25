@@ -12,10 +12,28 @@ when it is out of date.
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
+| [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
 | [A const usize length in an array receiver is fixed by the array type](array-trait-lengths.md) | 2026-12-21 | gen.impl.coherence, ops.index, core.check.trait | — |
+| [An address in asm code is written with methods, `rdi.index(rcx, 8).at(16)`, not with operators](asm-addresses-are-written-with-methods.md) | 2026-12-24 21:18Z | `asm.mem.address` (proposed) | — |
+| [Asm code calls only instructions, never ordinary functions; logical code is allowed in it](asm-code-calls-only-instructions.md) | 2026-12-22 20:30Z | `asm.code` (proposed) | — |
+| [Asm code is only the inside of `asm` blocks, which call only marked instructions: there are no functions of asm code](asm-code-is-only-blocks.md) | 2026-12-25 02:10Z | `syntax.asm`, `asm.code`, `asm.instr`, `asm.instr.params` (proposed) | — |
+| [Asm code runs only the instructions that it names](asm-code-runs-what-it-names.md) | 2026-12-24 21:32Z | `asm.code` (proposed) | — |
+| [Control flow in asm code is labels and jumps, with no `if` and no loops](asm-control-flow-is-jumps.md) | 2026-12-24 23:29Z | `asm.jump`, `asm.label`, `asm.label.facts`, `asm.label.table` (proposed) | — |
+| [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.instr.needs` (proposed) | — |
+| [The registers that an asm block starts with stand in brackets before it](asm-inputs-stand-in-brackets.md) | 2026-12-24 22:20Z | `syntax.asm`, `asm.input` (proposed) | — |
+| [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
+| [The asm RFC leaves atomics to an RFC with threads, and leaves out other rare instructions](asm-leaves-out-atomics.md) | 2026-12-24 23:37Z | `asm.instr` (proposed); threads | — |
+| [All that asm code is made of is in `foundation`, not `std`, and only `foundation` declares instructions for now](asm-library-in-foundation.md) | 2026-12-25 00:10Z | `asm.arch`, `asm.instr` (proposed); `mod.std.trusted` | — |
+| [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
+| [Asm code names its architecture, and `cfg` selects it](asm-names-its-architecture.md) | 2026-12-24 19:32Z | `syntax.asm`, `asm.arch` (proposed) | — |
+| [`asm` is a keyword, and running assembly code needs no permission](asm-needs-no-permission.md) | 2026-12-23 23:05Z | `syntax.asm` (proposed) | — |
+| [Asm code says so where an instruction uses only a part of a number, unless a proof shows that nothing is lost](asm-partial-reads-are-written.md) | 2026-12-24 16:32Z | `asm.reg.read`, `asm.operand` (proposed) | — |
+| [A register is a place of an ordinary union type, `Unset` or `Set`, with methods that read it as other types](asm-registers-are-unions.md) | 2026-12-24 18:10Z | `asm.reg`, `asm.reg.read` (proposed) | — |
+| [A register that assembly code has not given a value cannot be read until it is written](asm-registers-are-written-before-read.md) | 2026-12-24 04:09Z | `asm.reg.read` (proposed) | — |
+| [In asm code a register is a place with its bare name](asm-registers-have-bare-names.md) | 2026-12-24 19:02Z | `asm.reg` (proposed) | — |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
 | [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
 | [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |
@@ -133,6 +151,7 @@ when it is out of date.
 | [A step belongs in `_` only if there is nothing to tell it and it proves nothing twice; a solver only if it needs no input, has fixed limits and the operations of the language ask for what it proves](hole-steps-need-no-choice-and-no-repeat.md) | 2026-12-23 07:57Z | `logic.hole.principle`, `logic.hole.goal`, `logic.hole.narrow` (RFC 0104, H1, H3 and H5) | — |
 | [Nikhil: a `_` value that inference does not make a proof (or the expected proposition) is a user error, P0270: `let r = Some((0, _));` with no stated type asks for the type, since nothing is inferred at a join](hole-that-is-no-proof-is-p0270.md) | 2026-12-18 19:02Z | types.tuple.dependent | — |
 | [`_` uses a fact with two sides, `p \|\| q` or an `if`, only where the other facts rule one side out; it never proves a goal once for each side](hole-uses-a-side-only-when-the-other-is-impossible.md) | 2026-12-23 07:41Z | `logic.hole.ruled-out`, `logic.hole.fact` (RFC 0104, H2) | — |
+| [An `if` on `cfg!` leaves out the branch that is not selected, and no signature contains `cfg!`](if-cfg-leaves-out-the-other-branch.md) | 2026-12-24 19:39Z | `cfg.helpers`, `cfg.placement` (proposed revisions) | — |
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
@@ -140,6 +159,7 @@ when it is out of date.
 | [PROVISIONAL (agent): an indexed associated type of a type parameter (`type Inside<k: Self::Key>`) is a family over its indices' model types, as the trait's interface and a logical result of that type take them; an implementation's witness is checked the same way](indexed-associated-indices-at-models.md) | 2026-12-19 | Core `core.check.trait`, `Kernel.scopeContext`; RFC 0030 `gen.scope.tuple`, `ops.using` | — |
 | [Induction on a proof is recursion on a part that the pattern `Arm @ (h1, .., hn)` names](induction-recurses-on-a-named-part.md) | 2026-12-13 04:22Z | logic.prop.match.parts, logic.fn.total.prop | — |
 | [Initial design: places, modes, deeds, the logic layer, trust](initial-design.md) | before 2026-12-08 | whole language | D1 |
+| [`inline f(..)` and `jump f(..)` are planned as one later RFC about how a call is made](inline-and-jump-at-a-call.md) | 2026-12-24 20:44Z | calls (no rule yet) | — |
 | [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
@@ -251,6 +271,7 @@ when it is out of date.
 | [RFC 0109 (a `using` block may use up its permission, if it holds one again at every exit) accepted](rfc-0109-accepted.md) | 2026-12-23 10:28Z | `ops.using.deed`, `core.check.enter.pinned`, `core.check.enter.tuple`, `perm.tuple`, `core.ctx.content`, `core.check.hold.exit`, `core.check.release`, `core.sound.trusted`, `elab.hold` | — |
 | [RFC 0112 accepted: proofs compute the size and the alignment of every type without type parameters](rfc-0112-accepted.md) | 2026-12-24 00:20Z | `mach.value`, `mach.value.size` | — |
 | [RFC 0120 accepted: the language without `rewrite`; the build that removes it starts once std and the litmus files are converted](rfc-0120-accepted.md) | 2026-12-24 07:38Z | `logic.eq.replace`, `syntax.lex.rewrite`, `logic.eq`, `logic.eq.use`, `logic.transport`, `syntax.lex.names`, `syntax.stmt` | — |
+| [RFC 0121 accepted: asm code names registers as places and instructions as functions with contracts, and is proved like other code](rfc-0121-accepted.md) | 2026-12-25 00:13Z | `asm.code` and the rest of chapter 121; `cfg.helpers`, `cfg.placement` | — |
 | [RFC 0124 accepted: a program is rejected if it needs a generic function at a type nested more than 128 deep, and no package may raise the limit](rfc-0124-accepted.md) | 2026-12-24 20:24Z | `gen.recursion` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
