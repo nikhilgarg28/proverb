@@ -124,15 +124,18 @@ impl Tree {
 impl<'t> Node<'t> {
     /// Where this element is in its tree's array. With `Tree::node` it is
     /// a way to keep hold of an element without borrowing the tree.
+    #[inline]
     pub fn index(self) -> u32 {
         self.index
     }
 
     /// The index of the element after this one and everything inside it.
+    #[inline]
     pub fn end_index(self) -> u32 {
         self.elem().next
     }
 
+    #[inline]
     fn elem(self) -> &'t Elem {
         &self.tree.elems[self.index as usize]
     }
@@ -156,10 +159,12 @@ impl<'t> Node<'t> {
         }
     }
 
+    #[inline]
     pub fn kind(self) -> Kind {
         self.elem().kind
     }
 
+    #[inline]
     pub fn span(self) -> Span {
         Span::new(self.elem().start, self.elem().end)
     }
@@ -253,6 +258,7 @@ impl<'t> Node<'t> {
     }
 
     /// The nodes and tokens directly inside this node.
+    #[inline]
     pub fn children(self) -> impl Iterator<Item = Node<'t>> {
         let end = self.elem().next;
         let mut at = self.index + 1;
@@ -270,6 +276,7 @@ impl<'t> Node<'t> {
     }
 
     /// The first child of a kind.
+    #[inline]
     pub fn child(self, kind: Kind) -> Option<Node<'t>> {
         self.children().find(|c| c.kind() == kind)
     }

@@ -3,8 +3,8 @@
   "spec": [
     "elab.loop.writes"
   ],
-  "rfc": "0097",
-  "issue": "issues/loop-labels.md",
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",

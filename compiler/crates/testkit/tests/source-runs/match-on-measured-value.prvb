@@ -198,6 +198,38 @@ logic fn first(xs: List<Nat>, h: @(1 <= size(xs))) -> Nat {
         }
 }
 
+// a statement by `match` means the same beside a proof about its value
+logic fn known(xs: List<Nat>) -> @(
+    1 <= size(xs)
+        ==> match xs {
+            List::Nil => true === false,
+            List::Cons(_x, rest) => size(rest) < size(xs),
+        }
+) {
+    match xs {
+        List::Nil => {
+            |h: @(1 <= size(List::Nil))| {
+                prove!(size(List::Nil) === unfold!(size(List::Nil)));
+                unreachable(_)
+            }
+        },
+        List::Cons(x, rest) => {
+            |h: @(1 <= size(List::Cons(x, rest)))| smaller(x, rest)
+        },
+    }
+}
+
+logic fn beside(xs: List<Nat>, h: @(1 <= size(xs))) -> @(1 <= size(xs)) {
+    let says: @(
+        match xs {
+            List::Nil => true === false,
+            List::Cons(_x, rest) => size(rest) < size(xs),
+        }
+    ) =
+        known(xs)(h);
+    _
+}
+
 // the decider of such a fn matches as the fn does
 #[decidable]
 #[decreases(size(xs))]
