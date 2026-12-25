@@ -2460,11 +2460,20 @@ foundation/option/option.prvb:
   134:29 f2: @(..)
   144:19 a: <Option<T> as Model>::M
   149:18 x: <T as Model>::M
-  157:12 self: Option<T>, held by `&`
-  157:18 other: Option<T>, held by `&`
-  157:36 r: bool
-  163:18 a: T, held by `&`
-  165:22 b: T, held by `&`
+  158:20 a: <Option<T> as Model>::M
+  158:29 b: <Option<T> as Model>::M
+  158:38 h: @(..)
+  165:25 g: @(..)
+  169:18 x: <T as Model>::M
+  171:25 g: @(..)
+  174:22 y: <T as Model>::M
+  175:25 k: @(..)
+  176:25 e: @(..)
+  185:12 self: Option<T>, held by `&`
+  185:18 other: Option<T>, held by `&`
+  185:36 r: bool
+  191:18 a: T, held by `&`
+  193:22 b: T, held by `&`
   9:19 a: <Option<T> as Model>::M
   9:19 b: <Option<T> as Model>::M
   9:19 a0: <T as Model>::M
@@ -10237,90 +10246,105 @@ std/result.prvb:
   172:17 x: <E as Model>::M
   173:21 r: @(..)
   174:31 g: Goal
-  183:21 self: Result<T, E>, held by `&`
-  183:27 other: Result<T, E>, held by `&`
-  185:16 a: T, held by `&`
-  186:20 b: T, held by `&`
-  189:17 a: E, held by `&`
-  191:21 b: E, held by `&`
-  198:13 self: Result<T, E>, held by `&`
-  198:19 other: Result<T, E>, held by `&`
-  198:37 r: Ordering
-  216:16 a: T, held by `&`
-  217:20 b: T, held by `&`
-  220:17 a: E, held by `&`
-  222:21 b: E, held by `&`
-  230:17 a: <Result<T, E> as Model>::M
-  230:26 b: <Result<T, E> as Model>::M
-  232:17 x: <E as Model>::M
-  233:21 y: <E as Model>::M
-  236:16 x: <T as Model>::M
-  238:20 y: <T as Model>::M
-  243:22 a: <Result<T, E> as Model>::M
-  245:17 x: <E as Model>::M
-  246:16 x: <T as Model>::M
-  250:27 a: <Result<T, E> as Model>::M
-  250:36 b: <Result<T, E> as Model>::M
-  254:17 x: <E as Model>::M
-  255:21 y: <E as Model>::M
-  257:25 deny: @(..)
-  257:53 bad: @(..)
-  258:25 proof: @(..)
-  262:16 x: <T as Model>::M
-  264:25 proof: @(..)
-  267:20 y: <T as Model>::M
-  272:23 a: <Result<T, E> as Model>::M
-  272:32 b: <Result<T, E> as Model>::M
-  276:17 x: <E as Model>::M
-  277:21 y: <E as Model>::M
-  279:25 proof: @(..)
-  283:16 x: <T as Model>::M
-  285:25 proof: @(..)
-  288:20 y: <T as Model>::M
-  294:9 a: <Result<T, E> as Model>::M
-  295:9 b: <Result<T, E> as Model>::M
-  296:9 ab: @(..)
-  297:9 ba: @(..)
-  300:17 x: <E as Model>::M
-  301:21 y: <E as Model>::M
-  304:16 x: <T as Model>::M
-  306:20 y: <T as Model>::M
-  311:26 a: <Result<T, E> as Model>::M
-  311:35 b: <Result<T, E> as Model>::M
-  311:44 eq: @(..)
-  315:17 x: <E as Model>::M
-  316:21 y: <E as Model>::M
-  319:16 x: <T as Model>::M
-  321:20 y: <T as Model>::M
-  327:9 a: <Result<T, E> as Model>::M
-  328:9 b: <Result<T, E> as Model>::M
-  329:9 c: <Result<T, E> as Model>::M
-  330:9 ab: @(..)
-  331:9 bc: @(..)
-  334:17 x: <E as Model>::M
-  335:21 y: <E as Model>::M
-  336:25 z: <E as Model>::M
-  341:16 x: <T as Model>::M
-  344:29 proof: @(..)
-  349:20 y: <T as Model>::M
-  351:29 proof: @(..)
-  354:24 z: <T as Model>::M
-  372:19 s: <Result<T, E> as Model>::M
-  372:37 b: <Branch<T, ResultResidual<E>> as Model>::M
-  374:30 x: <T as Model>::M
-  375:27 e: <ResultResidual<E> as Model>::M
-  379:19 b: <Branch<T, ResultResidual<E>> as Model>::M
-  379:61 r: <Result<T, E> as Model>::M
-  381:30 x: <T as Model>::M
-  382:27 e: <ResultResidual<E> as Model>::M
-  386:15 self: Result<T, E>
-  386:25 b: Branch<T, ResultResidual<E>>
-  388:16 x: T
-  389:17 e: E
-  393:20 x: T
-  393:30 r: Result<T, E>
-  397:22 x: ResultResidual<E>
-  397:48 r: Result<T, E>
+  184:20 a: <Result<T, E> as Model>::M
+  184:29 b: <Result<T, E> as Model>::M
+  184:38 h: @(..)
+  186:16 x: <T as Model>::M
+  187:20 y: <T as Model>::M
+  188:25 k: @(..)
+  189:29 g: Goal
+  190:25 e: @(..)
+  194:35 g: Goal
+  197:17 x: <E as Model>::M
+  199:35 g: Goal
+  201:21 y: <E as Model>::M
+  202:25 k: @(..)
+  203:29 g: Goal
+  204:25 e: @(..)
+  215:21 self: Result<T, E>, held by `&`
+  215:27 other: Result<T, E>, held by `&`
+  217:16 a: T, held by `&`
+  218:20 b: T, held by `&`
+  221:17 a: E, held by `&`
+  223:21 b: E, held by `&`
+  230:13 self: Result<T, E>, held by `&`
+  230:19 other: Result<T, E>, held by `&`
+  230:37 r: Ordering
+  248:16 a: T, held by `&`
+  249:20 b: T, held by `&`
+  252:17 a: E, held by `&`
+  254:21 b: E, held by `&`
+  262:17 a: <Result<T, E> as Model>::M
+  262:26 b: <Result<T, E> as Model>::M
+  264:17 x: <E as Model>::M
+  265:21 y: <E as Model>::M
+  268:16 x: <T as Model>::M
+  270:20 y: <T as Model>::M
+  275:22 a: <Result<T, E> as Model>::M
+  277:17 x: <E as Model>::M
+  278:16 x: <T as Model>::M
+  282:27 a: <Result<T, E> as Model>::M
+  282:36 b: <Result<T, E> as Model>::M
+  286:17 x: <E as Model>::M
+  287:21 y: <E as Model>::M
+  289:25 deny: @(..)
+  289:53 bad: @(..)
+  290:25 proof: @(..)
+  294:16 x: <T as Model>::M
+  296:25 proof: @(..)
+  299:20 y: <T as Model>::M
+  304:23 a: <Result<T, E> as Model>::M
+  304:32 b: <Result<T, E> as Model>::M
+  308:17 x: <E as Model>::M
+  309:21 y: <E as Model>::M
+  311:25 proof: @(..)
+  315:16 x: <T as Model>::M
+  317:25 proof: @(..)
+  320:20 y: <T as Model>::M
+  326:9 a: <Result<T, E> as Model>::M
+  327:9 b: <Result<T, E> as Model>::M
+  328:9 ab: @(..)
+  329:9 ba: @(..)
+  332:17 x: <E as Model>::M
+  333:21 y: <E as Model>::M
+  336:16 x: <T as Model>::M
+  338:20 y: <T as Model>::M
+  343:26 a: <Result<T, E> as Model>::M
+  343:35 b: <Result<T, E> as Model>::M
+  343:44 eq: @(..)
+  347:17 x: <E as Model>::M
+  348:21 y: <E as Model>::M
+  351:16 x: <T as Model>::M
+  353:20 y: <T as Model>::M
+  359:9 a: <Result<T, E> as Model>::M
+  360:9 b: <Result<T, E> as Model>::M
+  361:9 c: <Result<T, E> as Model>::M
+  362:9 ab: @(..)
+  363:9 bc: @(..)
+  366:17 x: <E as Model>::M
+  367:21 y: <E as Model>::M
+  368:25 z: <E as Model>::M
+  373:16 x: <T as Model>::M
+  376:29 proof: @(..)
+  381:20 y: <T as Model>::M
+  383:29 proof: @(..)
+  386:24 z: <T as Model>::M
+  404:19 s: <Result<T, E> as Model>::M
+  404:37 b: <Branch<T, ResultResidual<E>> as Model>::M
+  406:30 x: <T as Model>::M
+  407:27 e: <ResultResidual<E> as Model>::M
+  411:19 b: <Branch<T, ResultResidual<E>> as Model>::M
+  411:61 r: <Result<T, E> as Model>::M
+  413:30 x: <T as Model>::M
+  414:27 e: <ResultResidual<E> as Model>::M
+  418:15 self: Result<T, E>
+  418:25 b: Branch<T, ResultResidual<E>>
+  420:16 x: T
+  421:17 e: E
+  425:20 x: T
+  425:30 r: Result<T, E>
+  429:22 x: ResultResidual<E>
+  429:48 r: Result<T, E>
   8:19 a: <Result<T, E> as Model>::M
   8:19 b: <Result<T, E> as Model>::M
   8:19 a0: <T as Model>::M

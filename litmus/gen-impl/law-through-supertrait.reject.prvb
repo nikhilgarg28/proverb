@@ -1,0 +1,9 @@
+//~ question: May a law come from a supertrait bound that leads back to it?
+//~ spec: core.check.generic-logic, logic.fn.total
+
+trait Claim { logic fn holds() -> @(0 === 1); }
+trait Sub: Claim {}
+struct Unit {}
+impl Sub for Unit {}
+logic fn take<T: Sub>() -> @(0 === 1) { <T as Claim>::holds() }
+impl Claim for Unit { logic fn holds() -> @(0 === 1) { take<Unit>() } } //~ error[P0326]: `holds` depends on itself

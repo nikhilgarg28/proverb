@@ -3,7 +3,7 @@
 // stay in `std`, which declares the orders.
 
 use foundation::cmp::{PartialEq, Eq};
-use foundation::logical::{DecidableEq, Equiv, False, ModelOf, PartialEquiv};
+use foundation::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv};
 
 #[attr(Lang { item: "option" })]
 #[derive(Literal, Model(derive(DecidableEq)))]
@@ -148,6 +148,34 @@ impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
             }
             Some(x) => {
                 <ModelOf<T> as Equiv>::refl(x)
+            },
+        }
+    }
+}
+
+// Two options are the same when what they hold is (`gen.std.exact-equiv`).
+impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: ExactEquiv {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        match a {
+            None => match b {
+                None => {
+                    _
+                },
+                Some(_) => {
+                    let g: @(a === b) = unreachable(h);
+                    g
+                },
+            },
+            Some(x) => match b {
+                None => {
+                    let g: @(a === b) = unreachable(h);
+                    g
+                },
+                Some(y) => {
+                    let k: @(x == y) = h;
+                    let e = <ModelOf<T> as ExactEquiv>::exact(x, y, k);
+                    _
+                },
             },
         }
     }

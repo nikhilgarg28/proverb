@@ -1,7 +1,7 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
-use crate::abi::{Abi, Pass, scalar};
+use crate::abi::{Abi, Pass, Word, scalar, together};
 use proverb_codegen::{
     Binding, Prepared, Result,
     native_layout::{Layout, align},
@@ -347,6 +347,44 @@ impl Lower<'_> {
             })
             .collect()
     }
+    /// The words of a small value, each read whole. Every byte that means
+    /// nothing is zero or left unwritten, never part of a `poison` number,
+    /// which would spoil the rest of its word: a new value starts as zeros, and
+    /// what is stored in it is what core proved.
+    fn words(&mut self, v: &Val, words: &[Word]) -> Vec<String> {
+        let mut read = vec![];
+        for Word { at, ty, pieces } in words {
+            if pieces.is_empty() {
+                let from = self.offset(&v.v, *at);
+                read.push(self.expr(format!("load {ty}, ptr {from}, align 1")));
+                continue;
+            }
+            let mut word = String::from("0");
+            for (start, size) in pieces {
+                let from = self.offset(&v.v, at + start);
+                let piece = self.expr(format!("load i{}, ptr {from}, align 1", size * 8));
+                let piece = self.expr(format!("zext i{} {piece} to {ty}", size * 8));
+                let piece = self.expr(format!("shl {ty} {piece}, {}", start * 8));
+                word = self.expr(format!("or {ty} {word}, {piece}"));
+            }
+            read.push(word);
+        }
+        read
+    }
+    fn store_words(&mut self, to: &str, words: &[Word], values: &[String]) {
+        for (Word { at, ty, pieces }, v) in words.iter().zip(values) {
+            if pieces.is_empty() {
+                let to = self.offset(to, *at);
+                self.ins(format!("store {ty} {v}, ptr {to}, align 8"));
+            }
+            for (start, size) in pieces {
+                let to = self.offset(to, at + start);
+                let piece = self.expr(format!("lshr {ty} {v}, {}", start * 8));
+                let piece = self.expr(format!("trunc {ty} {piece} to i{}", size * 8));
+                self.ins(format!("store i{} {piece}, ptr {to}, align 1", size * 8));
+            }
+        }
+    }
     fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
         let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
         let mut args = out.iter().cloned().collect::<Vec<_>>();
@@ -367,6 +405,7 @@ impl Lower<'_> {
                     let len = self.offset(&v.v, 8);
                     args.push(self.expr(format!("load i32, ptr {len}, align 1")));
                 }
+                Pass::Words(words) => args.extend(self.words(v, words)),
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
         }
@@ -377,13 +416,26 @@ impl Lower<'_> {
             .map(|(t, v)| format!("{t} {v}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let call = format!("call {} {name}({args})", abi.ret());
+        let call = format!("call {}{} {name}({args})", abi.convention(), abi.ret());
         let v = if abi.ret() == "void" {
             self.ins(call);
             out.unwrap_or_else(|| "null".into())
         } else {
             let returned = self.expr(call);
-            if let Pass::Chunks(n) = abi.result {
+            if let Pass::Words(words) = &abi.result {
+                let ptr = self.stack(result);
+                let values = match &words[..] {
+                    [_] => vec![returned],
+                    _ => (0..words.len())
+                        .map(|i| {
+                            let all = together(words);
+                            self.expr(format!("extractvalue {all} {returned}, {i}"))
+                        })
+                        .collect(),
+                };
+                self.store_words(&ptr, words, &values);
+                ptr
+            } else if let Pass::Chunks(n) = abi.result {
                 let ptr = self.stack(result);
                 for i in 0..n {
                     let chunk = if n == 1 {
@@ -409,6 +461,22 @@ impl Lower<'_> {
                 self.ins("ret void");
             }
             Pass::Scalar(t) => self.ins(format!("ret {t} {}", v.v)),
+            Pass::Words(words) => {
+                let values = self.words(&v, &words);
+                let all = together(&words);
+                let result = match &values[..] {
+                    [value] => value.clone(),
+                    _ => {
+                        let mut result = String::from("poison");
+                        for (i, (Word { ty, .. }, v)) in words.iter().zip(&values).enumerate() {
+                            result =
+                                self.expr(format!("insertvalue {all} {result}, {ty} {v}, {i}"));
+                        }
+                        result
+                    }
+                };
+                self.ins(format!("ret {all} {result}"));
+            }
             Pass::Chunks(n) => {
                 let chunks = self.chunks(&v, n);
                 if n == 1 {
@@ -858,7 +926,9 @@ impl Lower<'_> {
                 let ptr = self.stack(expected);
                 self.ins(format!("store ptr {base}, ptr {ptr}, align 8"));
                 let len = self.offset(&ptr, 8);
-                self.ins(format!("store i32 {n}, ptr {len}, align 4"));
+                // All of the length's word, which may travel as one.
+                let n = self.expr(format!("zext i32 {n} to i64"));
+                self.ins(format!("store i64 {n}, ptr {len}, align 8"));
                 Val {
                     ty: expected,
                     v: ptr,
@@ -1117,7 +1187,8 @@ impl Lower<'_> {
                     self.ins(format!("store ptr %a{next}, ptr {ptr}, align 8"));
                     let len = self.offset(&ptr, 8);
                     next += 1;
-                    self.ins(format!("store i32 %a{next}, ptr {len}, align 4"));
+                    let n = self.expr(format!("zext i32 %a{next} to i64"));
+                    self.ins(format!("store i64 {n}, ptr {len}, align 8"));
                     ptr
                 } else {
                     format!("%a{next}")
@@ -1141,6 +1212,13 @@ impl Lower<'_> {
                         },
                     );
                     next += 1;
+                }
+                Pass::Words(words) => {
+                    let values: Vec<_> = (next..next + words.len())
+                        .map(|i| format!("%a{i}"))
+                        .collect();
+                    self.store_words(&ptr, &words, &values);
+                    next += words.len();
                 }
                 Pass::Chunks(n) => {
                     for i in 0..n {
@@ -1184,7 +1262,8 @@ impl Lower<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "define {linkage} {} {name}({params}) {ATTRIBUTES} {{\nentry:\n{}{}\n}}\n",
+            "define {linkage} {}{} {name}({params}) {ATTRIBUTES} {{\nentry:\n{}{}\n}}\n",
+            self.abi.convention(),
             self.abi.ret(),
             self.allocas,
             self.body

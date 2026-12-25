@@ -8,7 +8,9 @@ use super::TmTree as Tm;
 use super::kernel::{int_parts, kapps, kc, knat, numeral_le};
 use super::terms::{TmId, intern};
 use crate::proof_kernel::Term;
+use crate::shared::SharedTerm;
 use proverb_store::terms::Store;
+use std::collections::BTreeSet;
 
 /// The tree in the store.
 pub fn id(st: &mut Store, t: &Tm) -> TmId {
@@ -645,6 +647,16 @@ impl Tm {
         }
     }
 
+    /// The names of the constants the term uses.
+    pub fn constants(&self) -> BTreeSet<&str> {
+        let mut names = BTreeSet::new();
+        self.any_const(&mut |name| {
+            names.insert(name);
+            false
+        });
+        names
+    }
+
     /// The hole that `self` is, alone or applied to its request: what the
     /// search is asked to find a proof with (`logic.prove.strategy`).
     pub fn hole(&self) -> Option<u32> {
@@ -962,14 +974,16 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 /// ([`super::kernel::lower_under`]), for a tree built outside a program's
 /// store: it is put in a store of its own for the lowering.
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
-    let mut st = super::new_store();
+    let mut st = Store::new();
     let t = intern(&mut st, t)?;
     super::kernel::lower_under(&mut st, names, t)
 }
 
-/// [`lower_under`] with no binder in scope.
-pub fn lower_closed(t: &Tm) -> Result<Term, String> {
-    lower_under(&[], t)
+/// The kernel term of the closed tree `t`, as [`lower_under`] reads it.
+pub fn lower_closed(t: &Tm) -> Result<SharedTerm, String> {
+    let mut st = Store::new();
+    let t = intern(&mut st, t)?;
+    super::kernel::lower_closed(&mut st, t)
 }
 
 /// [`lower_under`] in a program that declares `types`
@@ -979,15 +993,15 @@ pub fn lower_under_at(
     names: &[String],
     t: &Tm,
 ) -> Result<Term, String> {
-    let mut st = super::new_store();
+    let mut st = Store::new();
     let t = intern(&mut st, t)?;
     super::kernel::lower_under_at(&mut st, types, names, t)
 }
 
 /// [`lower_closed`] in a program that declares `types`
 /// ([`super::kernel::lower_closed_at`]).
-pub fn lower_closed_at(types: super::lower::TypeDecls<'_>, t: &Tm) -> Result<Term, String> {
-    let mut st = super::new_store();
+pub fn lower_closed_at(types: super::lower::TypeDecls<'_>, t: &Tm) -> Result<SharedTerm, String> {
+    let mut st = Store::new();
     let t = intern(&mut st, t)?;
     super::kernel::lower_closed_at(&mut st, types, t)
 }
