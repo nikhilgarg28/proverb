@@ -318,6 +318,48 @@ What is still long, and why:
   (P0232), and a proof of a declared proposition cannot be written there with its
   constructor (P0300). Both need a lemma that does only that.
 
+### The rules for local names of the real language
+
+[names/](names) states where every local name of Proverb is visible, over the
+compiler's own syntax tree, and compares that with the compiler.
+
+The tree is an array in source order, so a name is visible from one index up to
+another, and a use means the candidate whose stretch starts last. That gives 23
+rules, one for each way to declare a name (a `let`, a pattern of a `match` arm, a
+`let` link in a condition, a parameter, a generic, a named result, ..):
+
+- [names/rules.prvb](names/rules.prvb): the rules in Proverb, as one declared
+  proposition `Visible(t, d, a, b)` with one arm for each rule. About 250 lines.
+- [names/src/scopes.rs](names/src/scopes.rs): the same rules in Rust, so that they
+  can be run ([names/src/main.rs](names/src/main.rs)). That the two say the same is
+  only read, not proven.
+
+Results against the compiler's resolver on main at `81e16072e`:
+
+- No difference on 3,006 programs and std: 76,563 uses of local names, and 52,077
+  uses of other names, which no rule claims. 7 uses are left out, all in programs
+  that are wrong (listed by the tool).
+- Mixed-up names: with 3 versions of each program whose names are exchanged at
+  random, 7,473 programs, 391,810 uses of local names and 3 differences: all are
+  uses of a type parameter in one mixed-up version of `std/lifetime.prvb`, not
+  looked into further. The tool leaves out 570 uses, of names declared twice and
+  of parameters whose bounds became wrong.
+- Each of 14 rules broken on purpose shows a difference on
+  [names/every_rule.prvb](names/every_rule.prvb), a program that uses each kind of
+  declaration (`--rename 200`).
+- One bug found in the compiler: a pattern that names an imported variant bound a
+  new name (`use Color::Red; match c { Red => .. }` took every colour).
+
+What the rules leave to other specifications: what the name of an item, an import
+or a module means, visibility between modules, and the errors. Whether a use wants
+a type or a value, and whether a pattern's name is a constant, are inputs here
+(`fits`, `fixed`), because they can depend on declarations outside.
+
+One thing differs from the small resolvers above: stretches do not always nest. A
+`let` link in a condition is visible from the link to the end of the first block,
+but not in `else`, and the name of `h: c` in a chain of `&&` ends in the middle of
+such a stretch. An algorithm with one stack of blocks does not cover these.
+
 ### B. Lean checks the model and the code
 
 `proverb elab --core` already contains what Lean needs: every proof is a
