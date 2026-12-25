@@ -117,15 +117,6 @@
       }
     },
     "nat",
-    {
-      "adt": {
-        "path": 1,
-        "args": [
-          3
-        ],
-        "indices": []
-      }
-    },
     "prop",
     {
       "proof": 0
@@ -134,7 +125,7 @@
   "terms": [
     {
       "node": 77,
-      "ty": 5,
+      "ty": 4,
       "role": "prop",
       "kind": {
         "call": {
@@ -182,7 +173,7 @@
             },
             {
               "node": 82,
-              "ty": 4,
+              "ty": 1,
               "role": "term",
               "kind": {
                 "variant": {
@@ -232,7 +223,7 @@
         {
           "local": 2,
           "mode": "val",
-          "ty": 6,
+          "ty": 5,
           "after": null
         }
       ],
@@ -260,7 +251,7 @@
         },
         {
           "name": "h",
-          "ty": 6,
+          "ty": 5,
           "mutable": false,
           "node": 71
         }
