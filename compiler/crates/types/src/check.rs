@@ -9,6 +9,7 @@
 use crate::codes;
 use crate::exposure::{Use, implementor};
 use crate::queries::ScopeEntry;
+use crate::{closure_inputs, takes_closure};
 
 mod by;
 pub(crate) mod chain;
@@ -31,6 +32,7 @@ pub(crate) use patterns::{ConstValue, const_value, literal_initializer};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help, Invented};
+use proverb_syntax::expansion::is_closure_generic;
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 
 /// Own generic arguments, excluding arguments of the receiver or trait.
@@ -899,9 +901,12 @@ pub(crate) fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// Whether an argument is written as a tuple of places, `(&p, &q)`
-/// (`values.place.tuple`).
+/// (`values.place.tuple`). `()` is the one of no places.
 pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
-    argument.kind() == K::TupleExpr && exprs(argument).iter().any(|part| part.kind() == K::RefExpr)
+    argument.kind() == K::TupleExpr && {
+        let parts = exprs(argument);
+        parts.is_empty() || parts.iter().any(|part| part.kind() == K::RefExpr)
+    }
 }
 
 /// The first expression directly inside a node.
@@ -1764,12 +1769,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return vec![];
         };
         let mut result = vec![];
-        for (position, (actual, param)) in actuals
-            .children()
-            .filter(|c| !c.is_token())
-            .zip(&callee.params)
-            .enumerate()
-        {
+        let actuals = (actuals.children().filter(|c| !c.is_token())).collect::<Vec<_>>();
+        let implied = self.implied_places(callee, &actuals);
+        let params = callee.params.iter().enumerate();
+        let params = params.filter(|(position, _)| !implied.contains(position));
+        for ((position, param), actual) in params.zip(actuals) {
             if param.mode != Mode::Val || !matches!(self.kind(param.ty), Kind::Param(_)) {
                 continue;
             }
@@ -1811,7 +1815,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => None,
             });
             if let Some(method) = method
-                && let Some(d) = self.closure_count(c, method.params.len())
+                && let Some(d) = self.closure_count(
+                    c,
+                    closure_inputs(self.cx.sigs, callee, position, method).len(),
+                )
             {
                 let declared = self.cx.reader.node(callee.file, param.decl).span();
                 let label = format!("`{}` is called here", param.name);
@@ -1833,7 +1840,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 for (pat, p) in params
                     .children()
                     .filter(|n| n.kind() == K::ClosureParam)
-                    .zip(&method.params)
+                    .zip(closure_inputs(self.cx.sigs, callee, position, method))
                 {
                     if let Some(pattern) = pat.children().find(|p| is_pattern(p.kind())) {
                         let ty = self.tys.subst(p.ty, &sub);
@@ -1854,6 +1861,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             result.push((position, c.index(), inputs));
         }
         result
+    }
+
+    fn implied_places(&self, f: &FnSig, args: &[Node<'r>]) -> Vec<usize> {
+        crate::implied_places(self.cx.sigs, f, args, self.text)
     }
 
     /// The error for a closure that does not take the `given` arguments that
@@ -8272,14 +8283,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return arguments;
         };
         let offset = f.inherited_generics;
-        let own = f.generics.len() - offset;
+        // No list writes the types of closures, which come last.
+        let closures = f.generics.iter().rev();
+        let closures = closures.take_while(|g| is_closure_generic(&g.name));
+        let own = f.generics.len() - offset - closures.count();
         let given: Vec<_> = written.children().filter(|g| !g.is_token()).collect();
         // the parameters a call leaves out take their defaults
         // (`gen.param.default.call`)
         // a logic call's list may stop early, the rest found from its
         // proof arguments (`logic.call.infer`)
         let missing_default = !f.logic
-            && f.generics[offset + given.len().min(own)..]
+            && f.generics[offset + given.len().min(own)..offset + own]
                 .iter()
                 .any(|p| p.default.is_none());
         let written_count = given.len().min(own);
@@ -9738,7 +9752,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a parameter written as a logical type argument of a later one
         // is its argument there (`types.param.index`)
         let first = usize::from(receiver.is_none() && f.receiver.is_some());
-        let values = self.value_arguments(f, args.get(first..).unwrap_or_default());
+        let own = args.get(first..).unwrap_or_default();
+        let implied = self.implied_places(f, own);
+        let values = self.value_arguments(f, own, &implied);
         if f.contract_tys
             .iter()
             .any(|e| Self::mentions(&self.tys, e.ty, Named::Value))
@@ -9750,7 +9766,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map_or((f.name.as_str(), f.name_span, f.file), |(name, at)| {
                 (name, at, self.file)
             });
-        for p in &f.params {
+        for (i, p) in f.params.iter().enumerate() {
+            if implied.contains(&i) {
+                continue;
+            }
             params.push(match closure {
                 // a closure type's parameters have no names
                 Some(_) => ("", p.mode, p.ty, declared, declared_in),
@@ -9774,9 +9793,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = self.point(d, declared_in, declared, "declared here".to_string());
             self.report(d);
         }
-        for (pos, (&argument, &(name, mode, formal, span, file))) in
-            args.iter().zip(&params).enumerate()
-        {
+        // The interface of a closure fixes the types of the places it
+        // borrows, and any other argument can be a part of that interface.
+        let mut arguments = args.iter().zip(&params).enumerate().collect::<Vec<_>>();
+        if implied.is_empty() {
+            let closures = (0..f.params.len()).filter(|&i| takes_closure(self.cx.sigs, f, i));
+            let places = closures.flat_map(|i| [first + i + 1, first + i + 2]);
+            let places = places.collect::<Vec<_>>();
+            if !places.is_empty() {
+                arguments.sort_by_key(|(pos, _)| places.contains(pos));
+            }
+        }
+        for (pos, (&argument, &(name, mode, formal, span, file))) in arguments {
             let slot = self.array_length_slot(f, formal, &targs);
             let mut ty = self.tys.subst(formal, &targs);
             if pos >= first {
@@ -10133,7 +10161,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// (`types.param.index`): a numeral, a logical generic or a local in
     /// scope; any other argument is left to inference. Empty when no
     /// parameter is written as one.
-    fn value_arguments(&mut self, f: &FnSig, args: &[Node<'r>]) -> Vec<Ty> {
+    fn value_arguments(&mut self, f: &FnSig, args: &[Node<'r>], implied: &[usize]) -> Vec<Ty> {
         let used = |tys: &Types<'r>, t: Ty| Self::mentions(tys, t, Named::Value);
         if !f.params.iter().any(|p| used(&self.tys, p.ty))
             && !used(&self.tys, f.ret)
@@ -10141,8 +10169,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             return Vec::new();
         }
+        let mut args = args.iter().peekable();
         (0..f.params.len())
-            .map(|i| match args.get(i) {
+            .map(|i| match args.next_if(|_| !implied.contains(&i)) {
                 Some(&arg) => self.value_argument(arg),
                 None => self.unknown(),
             })

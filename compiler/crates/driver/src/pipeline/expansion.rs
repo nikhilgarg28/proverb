@@ -588,10 +588,9 @@ fn round(
         checked,
         names: &callbacks::Names::new(resolved, scope, &checked.sigs),
     };
-    let first = resolved.world.files.len() - files.len();
-    let (reports, immediate) = callbacks::diagnostics::validate(round, first);
+    let reports = callbacks::diagnostics::validate(round);
     if !reports.is_empty() {
         return Err(reports);
     }
-    Ok(callbacks::lower(round, files, wrappers, immediate, trace))
+    Ok(callbacks::lower(round, files, wrappers, trace))
 }

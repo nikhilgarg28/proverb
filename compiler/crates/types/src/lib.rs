@@ -2302,6 +2302,68 @@ pub(crate) fn snap_of<S: ty::Store>(
     }
 }
 
+/// Whether a parameter has the anonymous type of a closure parameter. The
+/// two parameters after it take the places that the closure borrows
+/// (`proverb_syntax::expansion::closure_parameter`).
+pub fn takes_closure(sigs: &Sigs, f: &FnSig, position: usize) -> bool {
+    let Some(param) = f.params.get(position) else {
+        return false;
+    };
+    let Kind::Param(i) = sigs.interner.global_kind(param.ty) else {
+        return false;
+    };
+    (f.generics.get(i as usize))
+        .is_some_and(|g| proverb_syntax::expansion::is_closure_generic(&g.name))
+}
+
+/// The parameters of `f` that a call with these arguments, without the
+/// receiver, leaves out: the places that a closure borrows, while the call
+/// still has to be expanded.
+pub fn implied_places(
+    sigs: &Sigs,
+    f: &FnSig,
+    args: &[proverb_syntax::Node<'_>],
+    text: &str,
+) -> Vec<usize> {
+    use proverb_syntax::{Kind as K, expansion::is_closure_places};
+    let mut implied = Vec::new();
+    if args.len() >= f.params.len() {
+        return implied;
+    }
+    let mut position = 0;
+    for (i, arg) in args.iter().enumerate() {
+        let closure = takes_closure(sigs, f, position);
+        position += 1;
+        let next = args.get(i + 1);
+        let alone = match arg.kind() {
+            K::ClosureExpr => true,
+            K::PathExpr => !next.is_some_and(|n| is_closure_places(n.text(text))),
+            _ => false,
+        };
+        if closure && alone {
+            implied.extend([position, position + 1]);
+            position += 2;
+        }
+    }
+    implied
+}
+
+/// What a callback passed at `position` of `f` is called with by `method`,
+/// the one method of its interface, without the places that it borrows.
+pub fn closure_inputs<'a>(
+    sigs: &Sigs,
+    f: &FnSig,
+    position: usize,
+    method: &'a FnSig,
+) -> &'a [items::ParamSig] {
+    let places = if takes_closure(sigs, f, position) {
+        2
+    } else {
+        0
+    };
+    method.params.get(places..).unwrap_or_default()
+}
+
 /// Whether values of a type may be used by value any number of times.
 /// `None`: not known here.
 pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {

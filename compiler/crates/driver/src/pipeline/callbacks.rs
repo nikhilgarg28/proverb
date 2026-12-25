@@ -9,14 +9,14 @@ use proverb_syntax::{
     quote,
 };
 use proverb_types::{
-    Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, View,
+    ArrayLen, Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std,
+    View, closure_inputs, takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub(super) mod diagnostics;
-pub(super) mod immediate;
-mod scoped;
+mod parameters;
 
 type Edit = (u32, Tokens, Tokens);
 
@@ -32,6 +32,8 @@ fn capture_name(n: Node<'_>, src: &Input<'_>, prefix: &str) -> Tokens {
 
 fn scalar(kind: Kind) -> Option<Tokens> {
     Some(match kind {
+        Kind::Str => Tokens::literal("str"),
+        Kind::Never => Tokens::literal("!"),
         Kind::Int(i) => Tokens::ident(i.name()),
         Kind::Bool => Tokens::literal("bool"),
         Kind::Char => Tokens::literal("char"),
@@ -94,15 +96,36 @@ fn item_path(
     path.splice(&Tokens::ident(&node.name));
     Some(path)
 }
+/// The file that generated source goes to.
+#[derive(Clone, Copy)]
+struct Site<'a> {
+    resolved: &'a Resolved,
+    file: FileId,
+}
+
+impl Site<'_> {
+    fn item(self, id: proverb_resolve::ItemId) -> Option<Tokens> {
+        item_path(self.resolved, self.file, id)
+    }
+
+    /// The name of an associated type of a trait.
+    fn member(self, interface: proverb_resolve::ItemId, token: u32) -> Tokens {
+        let world = &self.resolved.world;
+        let file = world.item(interface).file;
+        let source = world.file(file);
+        Tokens::capture(source.parsed.tree.node(token), &source.input(file))
+    }
+}
+
 // Reconstruct denotable input types in the generated implementation.
 // An unresolved projection must wait for an earlier callback to expand.
 fn input_type(
     view: &View<'_>,
     ty: proverb_types::Ty,
     scope: &[Generic],
-    path: &impl Fn(proverb_resolve::ItemId) -> Option<Tokens>,
+    site: Site<'_>,
 ) -> Option<Tokens> {
-    indexed_type(view, ty, scope, path, &mut |_, _| None)
+    indexed_type(view, ty, scope, site, &mut |_, _| None)
 }
 
 // A scoped index has no source spelling outside its introducing block.
@@ -112,7 +135,7 @@ fn indexed_type(
     view: &View<'_>,
     ty: proverb_types::Ty,
     scope: &[Generic],
-    path: &impl Fn(proverb_resolve::ItemId) -> Option<Tokens>,
+    site: Site<'_>,
     index: &mut impl FnMut(u32, proverb_resolve::ItemId) -> Option<Tokens>,
 ) -> Option<Tokens> {
     let kind = view.kind(ty);
@@ -121,7 +144,7 @@ fn indexed_type(
         Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
         Kind::Numeral(n) => return Some(Tokens::index(n.try_into().ok()?)),
         Kind::Adt(id, l) => {
-            let mut out = path(id)?;
+            let mut out = site.item(id)?;
             if view.list(l).is_empty() {
                 return Some(out);
             }
@@ -131,30 +154,59 @@ fn indexed_type(
         Kind::FnPtr(inputs, ret, false) => {
             let mut params = Tokens::default();
             for &t in view.list(inputs) {
-                let t = indexed_type(view, t, scope, path, index)?;
+                let t = indexed_type(view, t, scope, site, index)?;
                 params.splice(&quote!([t] ","));
             }
-            let ret = indexed_type(view, ret, scope, path, index)?;
+            let ret = indexed_type(view, ret, scope, site, index)?;
             return Some(quote!("fn(" [params] ") ->" [ret]));
         }
         Kind::Lent(inner, mutable) => {
-            let ty = indexed_type(view, inner, scope, path, index)?;
+            let ty = indexed_type(view, inner, scope, site, index)?;
             return Some(if mutable {
                 quote!("&mut"[ty])
             } else {
                 quote!("&"[ty])
             });
         }
+        Kind::Slice(elem) => {
+            let elem = indexed_type(view, elem, scope, site, index)?;
+            return Some(quote!("[" [elem] "]"));
+        }
+        Kind::Associated(interface, member, arguments, own) if view.list(own).is_empty() => {
+            let (&receiver, arguments) = view.list(arguments).split_first()?;
+            let receiver = indexed_type(view, receiver, scope, site, index)?;
+            let mut bound = site.item(interface)?;
+            if !arguments.is_empty() {
+                let mut list = Tokens::default();
+                for &argument in arguments {
+                    let argument = indexed_type(view, argument, scope, site, index)?;
+                    list.splice(&quote!([argument] ","));
+                }
+                bound.splice(&quote!("<" [list] ">"));
+            }
+            let member = site.member(interface, member);
+            return Some(quote!("<" [receiver] "as" [bound] ">::" [member]));
+        }
         Kind::Array(elem, Some(len)) => {
-            let elem = indexed_type(view, elem, scope, path, index)?;
-            let len = Tokens::index(len.literal()?.try_into().ok()?);
+            let elem = indexed_type(view, elem, scope, site, index)?;
+            let len = match len {
+                ArrayLen::Param(i) => Tokens::ident(&scope.get(i as usize)?.name),
+                _ => Tokens::index(len.literal()?.try_into().ok()?),
+            };
             return Some(quote!("[" [elem] ";" [len] "]"));
+        }
+        Kind::Std(std, l) => {
+            let name = match std {
+                Std::Ptr => quote!("::std::mem::Ptr<"),
+                Std::Snap => quote!("::std::logical::Snap<"),
+            };
+            (name, l, ">")
         }
         Kind::Tuple(l) => (Tokens::literal("("), l, ")"),
         _ => return scalar(kind),
     };
     for &arg in view.list(list) {
-        out.splice(&indexed_type(view, arg, scope, path, index)?);
+        out.splice(&indexed_type(view, arg, scope, site, index)?);
         out.splice(&Tokens::literal(","));
     }
     out.splice(&Tokens::literal(end));
@@ -195,11 +247,11 @@ impl Indices<'_> {
         view: &View<'_>,
         ty: proverb_types::Ty,
         scope: &[Generic],
-        path: &impl Fn(proverb_resolve::ItemId) -> Option<Tokens>,
+        site: Site<'_>,
         at: Node<'_>,
         place: Place,
     ) -> Option<Tokens> {
-        indexed_type(view, ty, scope, path, &mut |key, id| {
+        indexed_type(view, ty, scope, site, &mut |key, id| {
             let index = self.named.entry(key).or_insert_with(|| {
                 let name = format!("{}Index{}", self.prefix, key.wrapping_sub(self.owner.node));
                 Index {
@@ -229,22 +281,28 @@ struct Binders<'a> {
     formals: Tokens,
 }
 impl<'a> Binders<'a> {
-    fn of(owner: &'a FnSig, r: &Resolved) -> Self {
+    fn of(owner: &'a FnSig, r: &Resolved, sigs: &Sigs) -> Self {
         let file = r.world.file(owner.file);
         let item = file.parsed.tree.node(owner.node);
-        let Some(params) = item.child(K::Generics) else {
-            return Self::default();
-        };
-        if owner.inherited_generics != 0
-            || owner.generics.is_empty()
-            || owner.generics.iter().any(|g| g.kind == GenericKind::Const)
+        // Those of the implementation come first, as in the signature.
+        let mut lists = Vec::new();
+        if owner.inherited_generics != 0 {
+            let Some(id) = owner.owner else {
+                return Self::default();
+            };
+            let node = sigs.impls[id.0 as usize].node;
+            lists.extend(file.parsed.tree.node(node).child(K::Generics));
+        }
+        lists.extend(item.child(K::Generics));
+        if owner.generics.is_empty() || owner.generics.iter().any(|g| g.kind == GenericKind::Const)
         {
             return Self::default();
         }
         let src = &file.input(owner.file);
         let mut formals = Tokens::default();
         let mut arguments = Tokens::default();
-        for p in params.children().filter(|n| n.kind() == K::GenericParam) {
+        let params = lists.iter().flat_map(|l| l.children());
+        for p in params.filter(|n| n.kind() == K::GenericParam) {
             if p.child(K::Eq).is_some() {
                 return Self::default();
             }
@@ -263,6 +321,89 @@ impl<'a> Binders<'a> {
             formals,
         }
     }
+}
+
+/// A place that a closure borrows for as long as the function that it is
+/// passed to runs.
+struct Loan {
+    name: Tokens,
+    /// the place with its mode, as the call passes it
+    place: Tokens,
+    ty: Tokens,
+}
+
+/// The places that a closure borrows in one mode. They travel as one
+/// argument: a tuple of places, unless there is only one.
+#[derive(Default)]
+struct Group(Vec<Loan>);
+
+impl Group {
+    fn ty(&self) -> Tokens {
+        self.group(|loan| &loan.ty)
+    }
+
+    fn argument(&self) -> Tokens {
+        self.group(|loan| &loan.place)
+    }
+
+    fn group(&self, part: impl Fn(&Loan) -> &Tokens) -> Tokens {
+        if let [loan] = self.0.as_slice() {
+            return quote!([part(loan)]);
+        }
+        let mut parts = Tokens::default();
+        for loan in &self.0 {
+            parts.splice(&quote!([part(loan)] ","));
+        }
+        quote!("(" [parts] ")")
+    }
+}
+
+#[derive(Default)]
+struct Loans {
+    shared: Group,
+    exclusive: Group,
+}
+
+/// The integer literal that a captured binding holds, with its type. The
+/// closure takes it instead of a loan, and knows its value. Nothing else may
+/// use a binding that can change.
+fn literal(
+    round: Round<'_>,
+    owner: &FnSig,
+    enclosing: &Body,
+    closure: Node<'_>,
+    declaration: u32,
+) -> Option<Tokens> {
+    let file = round.resolved.world.file(owner.file);
+    let tree = &file.parsed.tree;
+    let local = enclosing.locals.get(&declaration)?;
+    let item = tree.node(owner.node);
+    let uses = &round.resolved.files[owner.file.0 as usize].uses;
+    let mut uses = uses.within(item.index()..item.end_index()).iter();
+    let inside = closure.index()..closure.end_index();
+    if local.mutable
+        && uses.any(|u| {
+            matches!(u.def, Def::Local(l) if l.decl == declaration) && !inside.contains(&u.at)
+        })
+    {
+        return None;
+    }
+    let statement = (item.index()..declaration).rev().map(|i| tree.node(i));
+    let mut statement = statement.take_while(|n| n.kind() != K::Block);
+    let statement = statement.find(|n| n.kind() == K::LetStmt && n.end_index() > declaration)?;
+    if statement.child(K::IdentPat)?.child(K::Ident)?.index() != declaration {
+        return None;
+    }
+    let value = statement.child(K::Lit)?.child(K::Int)?;
+    let view = View {
+        global: &round.checked.sigs.interner,
+        local: &enclosing.local,
+    };
+    let Kind::Int(int) = view.kind(local.ty) else {
+        return None;
+    };
+    let value = Tokens::capture(value, &file.input(owner.file));
+    Some(quote!([Tokens::ident(int.name())] "=" [value]))
 }
 
 struct Callback {
@@ -287,7 +428,7 @@ fn callback(
     } = round;
     let sigs = &checked.sigs;
     let file_id = owner.file;
-    let scope = Binders::of(owner, resolved);
+    let scope = Binders::of(owner, resolved, sigs);
     let view = View {
         global: &sigs.interner,
         local: &enclosing.local,
@@ -329,7 +470,11 @@ fn callback(
     let world = &resolved.world;
     let file = world.file(file_id);
     let src = &file.input(file_id);
-    let path = |id| item_path(resolved, file_id, id);
+    let site = Site {
+        resolved,
+        file: file_id,
+    };
+    let path = |id| site.item(id);
     let prefix = names.fresh("ProverbCallback", owner, closure.index());
     let interface = path(bound.interface)?;
     let mut children = closure.children().peekable();
@@ -347,11 +492,13 @@ fn callback(
         src,
         named: Default::default(),
     };
+    let borrows = takes_closure(sigs, callee, position);
+    let taken = closure_inputs(sigs, callee, position, method);
     let types = inputs
         .iter()
         .enumerate()
         .map(|(i, &t)| {
-            let spelled = indices.spell(&view, t, scope.params, &path, closure, Place::Input);
+            let spelled = indices.spell(&view, t, scope.params, site, closure, Place::Input);
             spelled.or_else(|| {
                 // A result-only type parameter can be constrained by the
                 // literal even if the caller does not otherwise mention it.
@@ -365,7 +512,7 @@ fn callback(
                     &view,
                     *enclosing.exprs.get(&expr.index())?,
                     scope.params,
-                    &path,
+                    site,
                 )
             })
         })
@@ -383,7 +530,7 @@ fn callback(
     // input types. The associated output can occur inside a return type.
     let signature_type = |t| match view.kind(t) {
         Kind::Param(i) if i > 0 => types.get(i as usize - 1).map(|t| quote!([t])),
-        _ => input_type(&view, t, scope.params, &path),
+        _ => input_type(&view, t, scope.params, site),
     };
     let inferred = enclosing.exprs.get(&expr.index()).copied();
     let mut result_type = |t, actual: Option<proverb_types::Ty>| {
@@ -397,7 +544,7 @@ fn callback(
                 Some(a) if t == method.ret => Tokens::capture(a, src),
                 _ => actual
                     .and_then(|u| {
-                        indices.spell(&view, u, scope.params, &path, closure, Place::Output)
+                        indices.spell(&view, u, scope.params, site, closure, Place::Output)
                     })
                     .or_else(|| types.first().map(|t| quote!([t])))?,
             };
@@ -430,9 +577,10 @@ fn callback(
     }
     let mut parameters = params.children().filter(|n| n.kind() == K::ClosureParam);
     let mut arguments = Tokens::default();
+    let mut given = Tokens::default();
     let mut inputs_named = Vec::new();
     let mut params_by_decl = Vec::new();
-    for input in &method.params {
+    for input in taken {
         let ty = signature_type(input.ty)?;
         let p = parameters.next()?;
         let name = p
@@ -459,6 +607,7 @@ fn callback(
             Mode::Shr => Tokens::literal("&"),
         };
         arguments.splice(&quote!("," [arg] ":" [mode] [ty]));
+        given.splice(&quote!([mode] [arg] ","));
         params_by_decl.push((input.decl, arg));
     }
     if parameters.next().is_some() {
@@ -501,7 +650,33 @@ fn callback(
     let mut bindings = Tokens::default();
     let mut state = std::collections::HashSet::new();
     let mut copy = true;
+    let mut loans = Loans::default();
     for entry in entries {
+        let borrowed = matches!(
+            entry.mode,
+            captures::Mode::Shared | captures::Mode::Exclusive
+        );
+        if borrowed && borrows {
+            let local = enclosing.locals.get(&entry.declaration)?;
+            let token = tree.node(entry.token);
+            let name = capture_name(token, src, &prefix);
+            let exclusive = entry.mode == captures::Mode::Exclusive;
+            if !exclusive
+                && let Some(value) = literal(round, owner, enclosing, closure, entry.declaration)
+            {
+                bindings.splice(&quote!("let" [name] ":" [value] ";"));
+                continue;
+            }
+            let ty = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
+            let place = Tokens::capture(token, src);
+            let (group, place) = if exclusive {
+                (&mut loans.exclusive, quote!("&mut"[place]))
+            } else {
+                (&mut loans.shared, quote!("&"[place]))
+            };
+            group.0.push(Loan { name, place, ty });
+            continue;
+        }
         if entry.mode != captures::Mode::Owned
             && !(entry.mode == captures::Mode::MutableOwned && method.receiver?.0 != Mode::Shr)
         {
@@ -514,7 +689,7 @@ fn callback(
         let token = tree.node(entry.token);
         let value = Tokens::capture(token, src);
         let field = capture_name(token, src, &prefix);
-        let t = indices.spell(&view, local.ty, scope.params, &path, token, Place::Field)?;
+        let t = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
         let field_copy = proverb_types::is_copy(view, sigs, scope.params, local.ty) == Some(true);
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
@@ -551,7 +726,7 @@ fn callback(
         .children()
         .filter(|n| matches!(n.kind(), K::Needs | K::Gives))
     {
-        let imports = immediate::paths(resolved, file_id, method.file, clause)?;
+        let imports = parameters::paths(resolved, file_id, method.file, clause)?;
         let rewritten = Tokens::capture_with(clause, def_src, |at| {
             if let Some(path) = imports.get(&at) {
                 return Some(quote!([path]));
@@ -608,7 +783,7 @@ fn callback(
                 Kind::Param(i) => *call.arguments.get(i as usize)?,
                 _ => eq.value,
             };
-            input_type(&view, ty, scope.params, &path)?
+            input_type(&view, ty, scope.params, site)?
         } else {
             let mut needs = Vec::new();
             let mut seen = std::collections::HashSet::new();
@@ -641,7 +816,7 @@ fn callback(
                         if seen.insert(ty) {
                             let mut internal = false;
                             let rendered =
-                                indexed_type(&view, ty, scope.params, &path, &mut |key, id| {
+                                indexed_type(&view, ty, scope.params, site, &mut |key, id| {
                                     // A loan opened in the body is supplied there, not by the caller.
                                     if (expr.index()..expr.end_index()).contains(&key) {
                                         internal = true;
@@ -700,19 +875,66 @@ fn callback(
     }
     // The implementation holds for every index that only its inputs have.
     let mut implementation = quote!([scope.declarations]);
+    let mut free = Tokens::default();
     if indices.named.values().any(|i| !i.held) {
-        let mut formals = quote!([scope.formals]);
+        let mut formals = Tokens::default();
         for index in indices.named.values().filter(|i| !i.held) {
             let ty = path(index.of)?;
             formals.splice(&quote!([index.name] ":" [ty] ","));
         }
-        implementation = quote!("<" [formals] ">");
+        implementation = quote!("<" [scope.formals] [formals] ">");
+        free = quote!("<" [formals] ">");
+    }
+    let mut inherent = Tokens::default();
+    let mut code = quote!([bindings][body]);
+    if borrows {
+        let Loans { shared, exclusive } = &loans;
+        associated
+            .splice(&quote!("type Shared =" [shared.ty()] "; type Excl =" [exclusive.ty()] ";"));
+        let made = |part: &str| Tokens::invented(format!("_{prefix}{part}"), closure, src);
+        let places = [
+            (shared, quote!("&"), made("Shared")),
+            (exclusive, quote!("&mut"), made("Excl")),
+        ];
+        let mut takes = Tokens::default();
+        let mut each = Tokens::default();
+        let mut passes = Tokens::default();
+        for (group, mode, all) in &places {
+            let one = match group.0.as_slice() {
+                [loan] => &loan.name,
+                _ => all,
+            };
+            takes.splice(&quote!("," [one] ":" [mode] [group.ty()]));
+            for (i, loan) in group.0.iter().enumerate() {
+                each.splice(&quote!("," [loan.name] ":" [mode] [loan.ty]));
+                let part = if group.0.len() == 1 {
+                    quote!([one])
+                } else {
+                    quote!([one] "." [Tokens::index(i)])
+                };
+                passes.splice(&quote!([mode] [part] ","));
+            }
+        }
+        // Each capture is a parameter of its own where the body stands, so
+        // that a borrowed permission is found there as in any function.
+        if shared.0.len().max(exclusive.0.len()) > 1 {
+            let run = Tokens::invented(format!("{prefix}Run"), closure, src);
+            inherent = quote!("impl" [scope.declarations] [record] [scope.arguments] "{ fn" [run]
+                [free] "(" [receiver] [each] [arguments] ") ->" [result] "{" [code] "} }");
+            code = quote!("self." [run] "(" [passes] [given] ")");
+        }
+        takes.splice(&arguments);
+        arguments = takes;
     }
     let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [implementation] [interface] [generics] "for" [record] [scope.arguments]
-        "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [bindings] [body] "} }");
+        "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
     let mut value = quote!([record] "{" [init] "}");
     if !scope.params.is_empty() && !held {
         value = quote!("{let callback:" [record] [scope.arguments] "=" [value] ";callback}");
+    }
+    if borrows {
+        let (shared, exclusive) = (loans.shared.argument(), loans.exclusive.argument());
+        value = quote!([value] "," [shared] "," [exclusive]);
     }
     let qualified =
         quote!("<" [record] [scope.arguments] "as" [interface] [generics] ">::" [apply]);
@@ -756,7 +978,10 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
     let params = c.child(K::Params)?;
     let mut actual = params.children().filter(|p| p.kind() == K::ClosureParam);
     let mut args = Tokens::default();
-    let path = |id| item_path(r, owner.file, id);
+    let site = Site {
+        resolved: r,
+        file: owner.file,
+    };
     for (i, &ty) in view.list(inputs).iter().enumerate() {
         let p = actual.next()?;
         let id = if let Some(n) = p.child(K::IdentPat) {
@@ -767,7 +992,7 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
         let ty = if p.child(K::Colon).is_some() {
             Tokens::capture(p.children().last()?, src)
         } else {
-            input_type(&view, ty, &owner.generics, &path)?
+            input_type(&view, ty, &owner.generics, site)?
         };
         args.splice(&quote!([id] ":" [ty] ","));
     }
@@ -777,10 +1002,10 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
     let ty = if let Some(arrow) = c.child(K::Arrow) {
         Tokens::capture(c.children().find(|n| n.index() > arrow.index())?, src)
     } else {
-        input_type(&view, result, &owner.generics, &path)?
+        input_type(&view, result, &owner.generics, site)?
     };
     let expr = Tokens::capture(c.children().last()?, src);
-    let scope = Binders::of(owner, r);
+    let scope = Binders::of(owner, r, &checked.sigs);
     let decl = quote!("fn" [name][scope.declarations] "(" [args] ") ->" [ty] "{" [expr] "}");
     // The expected pointer type instantiates generic function items.
     Some((c.index(), name, decl))
@@ -1012,7 +1237,6 @@ pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec
         let reads = |f: &FnSig| {
             let next = sites.partition_point(|&at| at < f.node);
             (sites.get(next)).is_some_and(|&at| at < tree.node(f.node).end_index())
-                || (0..f.params.len()).any(|i| immediate::takes_callback(sigs, f, i))
         };
         let functions = functions(file).filter(|(_, _, f)| reads(f));
         functions.map(|(at, id, _)| (at, id)).collect::<Vec<_>>()
@@ -1025,14 +1249,13 @@ pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec
 /// Rewrite the callbacks that one check has typed, and report whether any
 /// file changed. A function's callbacks are rewritten in steps, each after
 /// a check of the step before: pointers, then callbacks bound by a `let`,
-/// then closure-typed parameters, then borrowed captures, then the rest.
+/// then closure-typed parameters, then the rest.
 /// Every function takes its next step in every round, unless that step
 /// reads a function that the round also changes.
 pub(super) fn lower(
     round: Round<'_>,
     files: &mut [Arc<FileInput>],
     wrappers: &mut [crate::testing::FileWrappers],
-    immediate: Vec<immediate::Expansion>,
     trace: &mut super::expansion::Trace,
 ) -> bool {
     let Round {
@@ -1075,51 +1298,18 @@ pub(super) fn lower(
         busy.insert(id);
         edits[slot].extend(found);
     }
-    // A closure-typed parameter changes together with the calls of its
-    // function, so these wait until none of them has an earlier step left.
-    let scoped = scoped::Scoped::new(resolved, scope, checked, start);
-    let mut held = scoped.involved();
-    if !held.is_empty() && held.is_disjoint(&busy) {
-        let count = |edits: &[Vec<Edit>]| edits.iter().map(Vec::len).sum::<usize>();
-        let before = count(&edits);
-        scoped.lower(&mut edits, round);
-        // None of them can be rewritten. The later steps may still apply.
-        if count(&edits) == before {
-            held.clear();
-        }
-    }
-    busy.extend(held);
-    // Expansion treats these together with other functions. No edit reaches
-    // those of a library.
-    let shared = (immediate.iter())
-        .flat_map(|e| e.copied.iter().chain(&e.extended))
-        .chain(scoped.declaring());
-    for &id in shared {
+    // One without a body, in a trait or a specification, changes as well.
+    for &id in scope.functions {
         let f = &checked.sigs.fns[id.0 as usize];
-        if f.file.0 as usize >= start {
-            trace.name(&f.name);
-        }
-    }
-    // A helper copies the bodies it passes the places through, and a
-    // dispatch family is extended as whole methods.
-    let mut extended: HashSet<FnId> = HashSet::new();
-    let mut borrowed: HashSet<FnId> = HashSet::new();
-    for e in immediate {
-        let free = |id: &FnId| !busy.contains(id) && !extended.contains(id);
-        if !free(&e.owner)
-            || e.copied.iter().any(|id| busy.contains(id))
-            || (e.extended.iter()).any(|id| !free(id) || borrowed.contains(id) || *id == e.owner)
-        {
+        if f.logic || f.erase || busy.contains(&id) || !parameters::declares(resolved, f) {
             continue;
         }
-        borrowed.insert(e.owner);
-        extended.extend(e.extended);
-        for (file, edit) in e.edits {
-            edits[slot(file)].push(edit);
+        if let Some(edit) = parameters::lower(round, f) {
+            edits[slot(f.file)].push(edit);
         }
+        busy.insert(id);
+        trace.name(&f.name);
     }
-    busy.extend(extended);
-    busy.extend(borrowed);
     let last = each(&|id, f, body| {
         let mut edits: Vec<Edit> = Vec::new();
         if busy.contains(&id) {
