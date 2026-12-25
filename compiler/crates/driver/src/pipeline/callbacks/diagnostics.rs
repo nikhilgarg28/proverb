@@ -1,6 +1,7 @@
 //! Report invalid capture lists on the user's literal, before replacing
 //! it with a record. Place overlap and moves still go through Core.
 use super::{K, Node};
+use proverb_elab::codes::{NOT_YET, NOT_YET_HELP};
 use proverb_resolve::{
     Def, FileId, Resolved,
     captures::{self, Error, Mode},
@@ -42,6 +43,10 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
         && !f.erase
     {
         let tree = &resolved.world.file(f.file).parsed.tree;
+        let types = proverb_types::View {
+            global: &checked.sigs.interner,
+            local: &body.local,
+        };
         for (pos, p) in f.params.iter().enumerate() {
             if (super::parameters::declared(resolved, f, pos)
                 || takes_closure(&checked.sigs, f, pos))
@@ -79,14 +84,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
             let n = tree.node(i);
             if n.kind() == K::ClosureExpr
                 && let Some(&ty) = body.exprs.get(&i)
-                && matches!(
-                    (proverb_types::View {
-                        global: &checked.sigs.interner,
-                        local: &body.local
-                    })
-                    .kind(ty),
-                    proverb_types::Kind::FnPtr(..)
-                )
+                && matches!(types.kind(ty), proverb_types::Kind::FnPtr(..))
             {
                 if let Some(entry) = n.child(K::CaptureList).and_then(|l| l.child(K::Capture)) {
                     diags.push(
@@ -117,7 +115,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
         }
         literals.sort_by_key(|(n, _)| n.index());
         for (literal, stored) in literals {
-            diags.extend(diagnose(resolved, f.file, body, literal, stored));
+            diags.extend(diagnose(resolved, types, f.file, body, literal, stored));
         }
     }
     diags
@@ -126,6 +124,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
 /// `stored` tells of a closure that is kept, and by which function.
 fn diagnose(
     r: &Resolved,
+    types: proverb_types::View<'_>,
     file: FileId,
     body: &Body,
     literal: Node<'_>,
@@ -142,9 +141,14 @@ fn diagnose(
         .map(|n| n.text(src))
         .collect::<Vec<_>>();
     let uses = &r.files[file.0 as usize].uses;
+    // The keys of `using` blocks are not listed.
     let reads = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
-            Def::Local(l) if !inside.contains(&l.decl) && body.locals.contains_key(&l.decl) => {
+            Def::Local(l)
+                if !inside.contains(&l.decl)
+                    && body.locals.contains_key(&l.decl)
+                    && !super::parameters::is_key(tree, l.decl) =>
+            {
                 Some((u.at, l.decl))
             }
             _ => None,
@@ -209,6 +213,20 @@ fn diagnose(
         Ok(entries) => entries,
     };
     for entry in entries {
+        let listed = body.exprs.get(&entry.token);
+        if entry.declaration.is_none()
+            && listed.is_some_and(|&ty| types.kind(ty) == proverb_types::Kind::Proof)
+        {
+            return Some(
+                Diagnostic::new(
+                    NOT_YET,
+                    "the compiler does not support a fact in a closure's list yet",
+                    tree.node(entry.token).span(),
+                    "here",
+                )
+                .help(NOT_YET_HELP),
+            );
+        }
         if let Some(keeper) = stored
             && matches!(entry.mode, Mode::Shared | Mode::Exclusive)
         {
@@ -222,9 +240,13 @@ fn diagnose(
             } else {
                 ("lend", "handle", "&handle.deref()")
             };
-            let help = format!(
-                "lend `{name}` while the closure is in use, with `using {name}.{lend}() as handle {{ .. }}`. Capture `[{capture}]`, and begin the body with `let {name} = {open};`."
-            );
+            let help = if entry.declaration.is_some() {
+                format!(
+                    "lend `{name}` while the closure is in use, with `using {name}.{lend}() as handle {{ .. }}`. Capture `[{capture}]`, and begin the body with `let {name} = {open};`."
+                )
+            } else {
+                "Use the value in a `for` loop around this step, or pass the closure to a function that calls it and does not keep it.".to_owned()
+            };
             return error(
                 codes::BORROW_AS_VALUE,
                 entry.token,
@@ -246,7 +268,7 @@ fn diagnose(
                 continue;
             }
             if let Some(&(at, _)) = reads.iter().find(|(at, id)| {
-                *id == entry.declaration && (lhs.index()..lhs.end_index()).contains(at)
+                Some(*id) == entry.declaration && (lhs.index()..lhs.end_index()).contains(at)
             }) {
                 return if entry.mode == Mode::Shared {
                     error(

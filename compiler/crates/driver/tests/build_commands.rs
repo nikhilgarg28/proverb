@@ -12839,6 +12839,30 @@ fn a_function_returns_a_borrowed_permission() {
     }
 }
 
+/// An entry of a closure's list may be a type: `[&Abort]` holds a value of
+/// that type from around the closure (`fn.capture.by-type`).
+#[test]
+fn closures_list_values_by_type() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"entries\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-entries-by-type.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// A call takes a free value for an entry of `needs`, and says that the only
 /// one is held when there is no other.
 #[test]

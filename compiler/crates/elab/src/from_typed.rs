@@ -14249,12 +14249,12 @@ impl<'a> Body<'a> {
             if !self.tys.value_entry(*ty) {
                 continue;
             }
-            // With none free, take one that a borrow holds: the checker says
-            // that it is held.
+            // With none free, take one that a borrow or an accessor's call
+            // holds: the checker says that it is held.
             let found = match self.find_value(node, q, written[slot], &used)? {
                 None => {
                     let any = Reserved {
-                        entries: used.entries.clone(),
+                        entries: used.entries[held..].to_vec(),
                         places: vec![],
                     };
                     self.find_value(node, q, written[slot], &any)?
@@ -14621,9 +14621,12 @@ impl<'a> Body<'a> {
                 // shared: it stands while that local is in scope
                 let present = match self.aliases.get(&local) {
                     Some(p) => {
+                        // a `let` that borrows names its borrow
                         mode == t::Mode::Shr
-                            && root(p)
-                                .is_some_and(|base| self.seg.flow.scope.iter().any(|y| y == base))
+                            && root(p).is_some_and(|base| {
+                                self.seg.flow.scope.iter().any(|y| y == base)
+                                    || self.alias_holds.iter().any(|(_, h)| h == base)
+                            })
                     }
                     None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
                 };

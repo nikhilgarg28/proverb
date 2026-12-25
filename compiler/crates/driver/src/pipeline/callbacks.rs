@@ -30,13 +30,24 @@ fn capture_name(n: Node<'_>, src: &Input<'_>, prefix: &str) -> Tokens {
     Tokens::invented(format!("{prefix}Outer"), n, src)
 }
 
+/// The value that the capture entry with the type `ty` stands for, with its
+/// mode (`fn.capture.by-type`): what a call finds for an entry of `needs`.
+fn held(ty: Node<'_>, mode: captures::Mode, src: &Input<'_>) -> Tokens {
+    let ty = Tokens::capture(ty, src);
+    match mode {
+        captures::Mode::Shared => quote!("&std::perm::held<" [ty] ">()"),
+        captures::Mode::Exclusive => quote!("&mut std::perm::held_mut<" [ty] ">()"),
+        _ => quote!("std::perm::taken<" [ty] ">()"),
+    }
+}
+
 fn scalar(kind: Kind) -> Option<Tokens> {
     Some(match kind {
+        Kind::Str => Tokens::literal("str"),
         Kind::Never => Tokens::literal("!"),
         Kind::Int(i) => Tokens::ident(i.name()),
         Kind::Bool => Tokens::literal("bool"),
         Kind::Char => Tokens::literal("char"),
-        Kind::Str => Tokens::literal("str"),
         Kind::Float(32) => Tokens::literal("f32"),
         Kind::Float(64) => Tokens::literal("f64"),
         _ => return None,
@@ -580,7 +591,13 @@ fn callback(
     let mut given = Tokens::default();
     let mut inputs_named = Vec::new();
     let mut params_by_decl = Vec::new();
+    let mut given_types = Vec::new();
     for input in taken {
+        let ty = match view.kind(input.ty) {
+            Kind::Param(i) if i > 0 => inputs.get(i as usize - 1).copied(),
+            _ => Some(input.ty),
+        };
+        given_types.extend(ty.map(|ty| (ty, input.mode != Mode::Shr)));
         let ty = signature_type(input.ty)?;
         let p = parameters.next()?;
         let name = p
@@ -625,7 +642,9 @@ fn callback(
     let outer = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
             Def::Local(l)
-                if l.kind != proverb_resolve::LocalKind::Generic && !inside.contains(&l.decl) =>
+                if l.kind != proverb_resolve::LocalKind::Generic
+                    && !inside.contains(&l.decl)
+                    && !parameters::is_key(tree, l.decl) =>
             {
                 Some((u.at, l.decl))
             }
@@ -651,18 +670,60 @@ fn callback(
     let mut state = std::collections::HashSet::new();
     let mut copy = true;
     let mut loans = Loans::default();
+    // What the body has from its arguments and captures, and whether it can
+    // use each other than as shared.
+    let mut provided = given_types;
     for entry in entries {
         let borrowed = matches!(
             entry.mode,
             captures::Mode::Shared | captures::Mode::Exclusive
         );
+        // the body can use it other than as shared
+        let whole = match entry.mode {
+            captures::Mode::Owned => method.receiver?.0 == Mode::Val,
+            captures::Mode::Shared => false,
+            captures::Mode::MutableOwned | captures::Mode::Exclusive => true,
+        };
+        let Some(declaration) = entry.declaration else {
+            // An entry by type is a capture without a name.
+            let written = tree.node(entry.token);
+            let ty = *enclosing.exprs.get(&entry.token)?;
+            let at = entry.token - closure.index();
+            let spelled = indices.spell(&view, ty, scope.params, site, written, Place::Field)?;
+            let value = held(written, entry.mode, src);
+            provided.push((ty, whole));
+            if borrowed {
+                if !borrows {
+                    return None;
+                }
+                let group = match entry.mode {
+                    captures::Mode::Exclusive => &mut loans.exclusive,
+                    _ => &mut loans.shared,
+                };
+                group.0.push(Loan {
+                    name: Tokens::invented(format!("_{prefix}Held{at}"), written, src),
+                    place: value,
+                    ty: spelled,
+                });
+                continue;
+            }
+            copy &= proverb_types::is_copy(view, sigs, scope.params, ty) == Some(true);
+            let field = Tokens::invented(format!("_{prefix}Held{at}"), written, src);
+            fields.splice(&quote!([field] ":" [spelled] ","));
+            init.splice(&quote!([field] ":" [value] ","));
+            let by_value = method.receiver?.0 == Mode::Val;
+            let borrow = Tokens::literal(if by_value { "" } else { "&" });
+            bindings.splice(&quote!("let" [field] "=" [borrow] "self." [field] ";"));
+            continue;
+        };
+        let local = enclosing.locals.get(&declaration)?;
+        provided.push((local.ty, whole));
         if borrowed && borrows {
-            let local = enclosing.locals.get(&entry.declaration)?;
             let token = tree.node(entry.token);
             let mut name = capture_name(token, src, &prefix);
             let exclusive = entry.mode == captures::Mode::Exclusive;
             if !exclusive
-                && let Some(value) = literal(round, owner, enclosing, closure, entry.declaration)
+                && let Some(value) = literal(round, owner, enclosing, closure, declaration)
             {
                 bindings.splice(&quote!("let" [name] ":" [value] ";"));
                 let at = token.index() - closure.index();
@@ -683,7 +744,6 @@ fn callback(
         {
             return None;
         }
-        let local = enclosing.locals.get(&entry.declaration)?;
         if local.mode != Mode::Val {
             return None;
         }
@@ -699,7 +759,7 @@ fn callback(
             state.extend(
                 outer
                     .iter()
-                    .filter(|(_, decl)| *decl == entry.declaration)
+                    .filter(|(_, decl)| *decl == declaration)
                     .map(|(at, _)| *at),
             );
         } else if method.receiver?.0 == Mode::Val || field_copy {
@@ -789,6 +849,15 @@ fn callback(
             let mut needs = Vec::new();
             let mut seen = std::collections::HashSet::new();
             let mut abort = false;
+            let aborts = provided.iter().any(|&(ty, _)| {
+                matches!(view.kind(ty), Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort"))
+            });
+            // What a capture or an argument supplies is not asked of the caller.
+            let supplied = |ty, shared: bool| {
+                provided
+                    .iter()
+                    .any(|&(has, whole)| has == ty && (shared || whole))
+            };
             let mut i = expr.index();
             while i < expr.end_index() {
                 let node = tree.node(i);
@@ -797,7 +866,7 @@ fn callback(
                     continue;
                 }
                 if matches!(node.kind(), K::AssertExpr | K::AssertEqExpr | K::AbortExpr) {
-                    abort = true;
+                    abort |= !aborts;
                 }
                 if let Some(nested) = enclosing.calls.get(&i) {
                     let target = &sigs.fns[nested.function.0 as usize];
@@ -806,6 +875,9 @@ fn callback(
                             continue;
                         };
                         let ty = *nested.contract.get(index)?;
+                        if supplied(ty, target.contract_tys[index].mode == Mode::Shr) {
+                            continue;
+                        }
                         match view.kind(ty) {
                             Kind::Tuple(l) if view.list(l).is_empty() => continue,
                             Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort") => {
