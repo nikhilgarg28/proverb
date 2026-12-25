@@ -1386,6 +1386,39 @@ where
         | _, _ => .unknown
       out := out.push t
     return out.toList
+  /-- The arguments that `gargs` writes for the parameters `params`. -/
+  writtenArgs (w : World) (sc : TyScope) (params : Array Generic) (gargs : Option Nat)
+      (busy : List String) : List Ty :=
+    let tf := w.files[sc.file]!
+    let f := tf.src
+    -- a type argument; a constant one is not a type this stage follows
+    let arg (a : Nat) : Ty :=
+      if isType (f.kind a) then
+        match f.kind a, (segments f a).1.back? with
+        | "PathType", some t => match tf.names[t]? with
+          | some (.loc d "generic") =>
+            if (sc.generics.find? (·.decl == d)).any (·.kind matches .const | .other) then .unknown
+            else readTy w sc a busy
+          | _ => readTy w sc a busy
+        | _, _ => readTy w sc a busy
+      else .unknown
+    match gargs with
+      | some g =>
+        (f.nodes g).toList.mapIdx fun i node =>
+          if params[i]?.any (·.kind == .const) then constArg w sc node
+          else if params[i]?.any (·.kind == .logical) && f.kind node == "PathType" then
+            match (segments f node).1.back?.bind (tf.names[·]?) with
+            | some (.item k) => if logicalConstant w k then .indexConst k else arg node
+            | _ => (((countParameter w sc node).filter (sc.generics[·]!.kind == .const)).map
+                Ty.param).getD (arg node)
+          else arg node
+      | none => []
+  /-- The struct, enum or union `key` at the arguments that `gargs` writes. -/
+  adtTy (w : World) (sc : TyScope) (key : String) (gargs : Option Nat) (busy : List String) : Ty :=
+    match w.adts[key]? with
+    | some a =>
+      .adt key (withDefaults w a.file a.generics (writtenArgs w sc a.generics gargs busy) busy)
+    | none => .error
   pathTy (w : World) (sc : TyScope) (n : Nat) (busy : List String) : Ty :=
     let tf := w.files[sc.file]!
     let f := tf.src
@@ -1393,31 +1426,10 @@ where
     match segs.back? with
     | none => .error
     | some last =>
-      -- a type argument; a constant one is not a type this stage follows
-      let arg (a : Nat) : Ty :=
-        if isType (f.kind a) then
-          match f.kind a, (segments f a).1.back? with
-          | "PathType", some t => match tf.names[t]? with
-            | some (.loc d "generic") =>
-              if (sc.generics.find? (·.decl == d)).any (·.kind matches .const | .other) then .unknown
-              else readTy w sc a busy
-            | _ => readTy w sc a busy
-          | _, _ => readTy w sc a busy
-        else .unknown
-      let args : List Ty := match gargs with
-        | some g =>
-          let params := (tf.names[last]?.bind fun
-            | .item key => w.adts[key]?.map (·.generics)
-            | _ => none).getD #[]
-          (f.nodes g).toList.mapIdx fun i node =>
-            if params[i]?.any (·.kind == .const) then constArg w sc node
-            else if params[i]?.any (·.kind == .logical) && f.kind node == "PathType" then
-              match (segments f node).1.back?.bind (tf.names[·]?) with
-              | some (.item k) => if logicalConstant w k then .indexConst k else arg node
-              | _ => (((countParameter w sc node).filter (sc.generics[·]!.kind == .const)).map
-                  Ty.param).getD (arg node)
-            else arg node
-        | none => []
+      let params := (tf.names[last]?.bind fun
+        | .item key => w.adts[key]?.map (·.generics)
+        | _ => none).getD #[]
+      let args := writtenArgs w sc params gargs busy
       -- as many arguments as the declaration has parameters
       let fit (k : Nat) : List Ty := (args.take k) ++ List.replicate (k - args.length) .unknown
       match tf.names[last]?.getD .unresolved with
@@ -1459,7 +1471,7 @@ where
         | none => .unknown
       | .item key =>
         match w.adts[key]? with
-        | some a => .adt key (withDefaults w a.file a.generics args busy)
+        | some _ => adtTy w sc key gargs busy
         | none => match w.kinds[key]? with
           | some "TypeItem" =>
             if busy.contains key then .error
