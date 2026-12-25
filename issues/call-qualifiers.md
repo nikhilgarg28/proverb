@@ -66,7 +66,7 @@ proposal is that a development build checks the restrictions and makes an ordina
 Raised with RFC 0121, whose labels then took arguments that only proofs see. The owner agreed to
 keep those to asm code, and to look at tail calls in an RFC of their own.
 
-The owner asked whether `inline` should be offered before a call, and agreed to plan it with `become`
+The owner asked whether `inline` should be offered before a call, and agreed to plan it with `jump`
 in one later RFC. The owner then moved `inline` in asm code into RFC 0121, "and figure out if we
 want to bring it out to other functions later or not", and asked for this issue about the others.
 
@@ -77,9 +77,9 @@ alone, and matters more: a small helper with asm code is an ordinary function. I
 such helpers in a row took 23 ns inlined and 96 ns called, since their 32-byte numbers went through
 memory. The hint `inline(always)` covers a function that is always small. The word covers one call.
 
-RFC 0126 is drafted. The questions that stood here are answered in it: what is left to do at a tail call
+RFC 0126 is drafted. The questions that stood here are answered in it: what is left to do at a jump
 is an error (Q2), no storage of the function may be lent, a fact about every result is proved before
-the tail call, and arguments may have any number and size.
+the jump, and arguments may have any number and size.
 
 On 2026-12-25 the owner settled Q3, and the word is [`become`](../design/decisions/tail-calls-are-written-become.md)
 where drafts said `jump`: Rust reserves it for this, and `jump` is what asm code does with labels.
