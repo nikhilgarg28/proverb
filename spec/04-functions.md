@@ -316,31 +316,8 @@ to returns.
 
 r[fn.closure.type]
 A closure type is written `|A, &B, &mut C| -> R`. It carries no contract
-blocks. A permission a closure needs is an ordinary parameter of it, or is
-borrowed where the closure is written
-([fn.closure.permission](#closures-and-callbacks)). A permission it gives
-back is part of its result.
-
-r[fn.closure.permission]
-*(proposed, RFC 0123)* A closure written without `move` borrows each
-permission that a call in its body needs shared and that the closure does not
-have itself. It has a permission itself if a parameter, a capture or a local
-of the body has that type, or if a call in the body gives one. The borrow is
-shared and is not listed. The call that the closure is passed to makes it, as
-if the function called had the permission in its `needs`, and it ends with
-that call. For a closure bound with `let`, each call of the closure makes it.
-A permission that the body needs by `&mut` or by value is never borrowed this
-way. Neither the closure's type nor the signature of a function that takes
-the closure says what is borrowed. A closure used as a function pointer
-borrows nothing.
-
-```
-fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
-
-fn below<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&Alive<k>) {
-    both([r] |x| x < r.get())     // the call of `both` borrows Alive<k>
-}
-```
+blocks. A permission a closure needs is an ordinary parameter of it, and a
+permission it gives back is part of its result.
 
 r[fn.closure.move]
 `move |params| body` is a closure that owns what it captures. It is an

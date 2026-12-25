@@ -1,0 +1,17 @@
+{
+  "question": "Can a closure that is stored list an exclusive permission?",
+  "spec": [
+    "fn.capture.stored"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn exclusive() -> bool needs(&mut Abort) { true }\n\nfn big(end: u32) -> usize needs(&mut Abort) {\n    (0u32..end).filter([&mut Abort] |x| exclusive()).count()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "this callback cannot keep a borrowed capture"
+  }
+}
