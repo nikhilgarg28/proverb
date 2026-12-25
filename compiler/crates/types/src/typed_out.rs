@@ -3568,7 +3568,8 @@ impl<'a> Emit<'a> {
                     .ok_or_else(|| Unsupported::new(p.index(), "a binding with no name"))?;
                 match self.def_at(name) {
                     Some(Def::Variant(..)) => t::PatKind::Variant {
-                        variant: name.text(self.text).to_string(),
+                        // an import may give it another name
+                        variant: self.variant_of(p, ty)?.0,
                         fields: Vec::new(),
                     },
                     Some(Def::Item(id)) => t::PatKind::Lit(self.constant(p, id)?),
