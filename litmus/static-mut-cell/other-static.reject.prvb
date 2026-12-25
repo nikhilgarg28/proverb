@@ -1,0 +1,17 @@
+//~ question: Is a permission given back to a static mut that did not give it?
+//~ spec: static.mut.handle
+//~ rfc: 0128
+
+use foundation::corp::AllocId;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut COUNT: u32 = 0;
+static mut OTHER: u32 = 0;
+
+fn bad() needs(&Globals, &Abort) {
+    let id: AllocId = COUNT.id();
+    let Some((_a, p, cell, _at)) = COUNT.acquire<id>() else { abort() };
+    OTHER.release(p, cell); //~ error[P0312]: nothing shows that the id is OTHER's
+}
+//~ if-run: COUNT is never free again, and OTHER is marked free while it may be held

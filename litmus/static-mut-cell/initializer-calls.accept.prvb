@@ -1,0 +1,23 @@
+//~ question: May the initializer of a static mut call functions, and what value do they leave?
+//~ spec: static.mut.init
+//~ rfc: 0128
+
+use foundation::corp::AllocId;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+struct Range { from: u32, to: u32, order: @(from <= to) }
+
+fn up_to(to: u32) -> Range { Range { from: 0, to, order: _ } }
+
+static mut WINDOW: Range = up_to(42);
+
+fn main() -> u32 needs(Globals, Abort) {
+    let id: AllocId = WINDOW.id();
+    let Some((_a, p, cell, _at)) = WINDOW.acquire<id>() else { abort() };
+    let to = cell.get(p).to;
+    WINDOW.release(p, cell);
+    to
+}
+
+//~ run: main() => 42

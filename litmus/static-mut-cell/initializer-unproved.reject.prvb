@@ -1,0 +1,7 @@
+//~ question: Is the initializer of a static mut held to the contracts of what it calls?
+//~ spec: static.mut.init
+//~ rfc: 0128
+
+fn half(n: u32) -> u32 needs(@(n > 10)) { n / 2 }
+
+static mut COUNT: u32 = half(4); //~ error[P0312]: nothing shows 4 > 10

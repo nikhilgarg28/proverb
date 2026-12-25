@@ -1,0 +1,15 @@
+//~ question: May the permission of a static mut be lost?
+//~ spec: static.mut.cell
+//~ rfc: 0128
+
+use foundation::corp::AllocId;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut COUNT: u32 = 0;
+
+fn bad() -> u32 needs(&Globals, &Abort) {
+    let id: AllocId = COUNT.id();
+    let Some((_a, p, cell, _at)) = COUNT.acquire<id>() else { abort() };
+    cell.get(p) //~ error[P0311]: the permission is linear and still held
+}

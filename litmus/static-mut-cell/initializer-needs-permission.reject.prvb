@@ -1,0 +1,10 @@
+//~ question: May the initializer of a static mut call a function that needs a permission?
+//~ spec: static.mut.init
+//~ rfc: 0128
+
+use std::perm::Globals;
+
+fn first() -> u32 needs(&Globals) { 1 }
+
+static mut COUNT: u32 = first(); //~ error[P0224]: an initializer holds no permission
+//~ if-run: code that uses the program's permissions runs before main

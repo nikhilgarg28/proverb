@@ -1,0 +1,17 @@
+//~ question: Is anything known of the value in a static mut when it is acquired?
+//~ spec: static.mut.cell, static.mut.init
+//~ rfc: 0128
+
+use foundation::corp::AllocId;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut COUNT: u32 = 0;
+
+fn bad() needs(&Globals, &Abort) {
+    let id: AllocId = COUNT.id();
+    let Some((_a, p, cell, _at)) = COUNT.acquire<id>() else { abort() };
+    let n = cell.get(p);
+    let _zero: @(n === 0) = _; //~ error[P0312]: an earlier holder may have left another value
+    COUNT.release(p, cell);
+}
