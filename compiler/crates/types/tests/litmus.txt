@@ -449,4 +449,7 @@ values-match/sibling-tag-decisions.reject.prvb: P0214
 values-open/open-and-restore.accept.prvb: P0216
 values-open/open-at-end-of-borrow.reject.prvb: P0216
 values-open/states-differ-at-join.reject.prvb: P0216
+values-place-tuple/part-in-another-mode.reject.prvb: P0202 P0202
+values-place-tuple/part-not-a-place.reject.prvb: P0220 P0210
+values-place-tuple/taken-by-value.reject.prvb: P0211 P0211
 values-second-class/ref-not-storable.reject.prvb: P0217
