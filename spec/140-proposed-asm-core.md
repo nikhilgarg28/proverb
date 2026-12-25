@@ -53,7 +53,8 @@ Every other statement in a block runs nothing: `let`, `step`, `take`, `put`, `un
 `destruct`, `absurd`, `clear`, `select` of a place, `hold` of a place, `release` of such a hold made in
 the block, an assignment of a pure term to a logical place, and `var` and `end` of a local that is not
 one of the block's registers. `case`, `join`, `loop`, `enter`, `open` of a trait value, `select` of a
-value, and every assignment that computes or moves a runtime value are errors.
+value, and every other assignment, also one that
+moves an erased value, are errors.
 
 ## Labels
 
@@ -75,23 +76,23 @@ point as `join` does, with `x..` as its listed places and `y..` as its parameter
 A payload `p@V` that `select` made usable before the statement stays usable in a body only if the body's
 label lists no place that `p` may be part of.
 
-A label's name is not that of another join point in scope. A label is in scope only in its block, and in
+A label's name is not that of another label in scope. A label is in scope only in its block, and in
 a block `jump` goes only to a label.
 
 r[core.asm.jump]
 In `branch r as h { s1 }; s2`, `r` calls an instruction that jumps and whose result is `bool`. What
 the call gives is known in `s1` and in `s2`. Its result is `true` in `s1`, the way into the label,
 and `false` in `s2`, and `h` proves that. In `goto r { s1 }`, `r` calls an instruction that jumps and
-whose result is `!`. In both, `s1` contains no call of an instruction, no `labels` and no `end asm`, and it
+whose result is `!`. In both, `s1` contains no call, no `labels` and no `end asm`, and it
 ends in a `jump` to a label.
 
 r[core.asm.exact]
 Erasure turns a block into one statement of the runtime program: the instructions in the order of the
 source, each label before the first instruction of its body, what is loaded into each input before
-them, and what is stored from each register that is not in `end asm`'s list after them. The labels
-stand in the order of their numbers `n`. A body is followed by the label that follows it in the source,
+them, and what is stored from each register that an instruction takes by `&mut` and that is not in
+`end asm`'s list after them. The labels stand in the order of their numbers `n`, which are 1, 2 and so on. A body is followed by the label that follows it in the source,
 or ends in a jump. The compiler refuses the program if a block would come out in another form: with
-anything else inside, with more than one `end asm`, with a jump that goes to no label, or with a body
+anything else inside, with more than one `end asm` or one that is not last, with a jump that goes to no label, or with a body
 that would run on into another label than its own path says. The padding of `asm.label.align` is not built.
 
 ## Revisions
@@ -112,8 +113,8 @@ select p as V using t' as h; s
 `y..`. This is what `case p of { V => s }` gives on the place of an enum.
 
 `p@V` is usable until `p`, or a place that `p` may be part of, is written or moved from, or a join point,
-loop or label lists it. A write inside `p@V` keeps it usable, and `p` then holds `V(y..)` with that part
-replaced. `h` speaks of the content `t` that `p` had at the statement. It stays true, and says nothing
+loop or label lists it. After a write inside `p@V`, `p` holds `V(y..)` with that part replaced, and `p@V` ends too:
+another `select` makes it usable again. `h` speaks of the content `t` that `p` had at the statement. It stays true, and says nothing
 of a later content.
 
 A source `match` by `&` or `&mut` on a union elaborates to this form for its one live arm, so the arm

@@ -29,4 +29,7 @@ places where the text said less or more than the model does. Five of them let th
 program: an owned value could be lost at a label, a register could be taken over while a borrow still
 described it, a jump could be called with no label, a function with no parameters that runs code counted
 as erased, and nothing said when the payload of a matched union stops being usable. The text now says
-what the model checks. One more reader has to look at these repairs.
+what the model checks. 
+A second reader checked the repairs against the model and the step that erases proofs. Nothing serious
+was left. One repair was wrong, on what a write inside a matched payload ends, and five sentences were
+less exact than the code. All are corrected. Both reviews were reading only.

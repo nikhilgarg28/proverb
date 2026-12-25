@@ -1,6 +1,6 @@
 # RFC 0140: Asm code in the core
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/asm-in-the-core.md
 - **Supersedes:** none
 
