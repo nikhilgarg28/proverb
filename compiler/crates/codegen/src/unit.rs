@@ -271,6 +271,7 @@ enum ImageWord {
     Data([u8; 32]),
     Size(u32),
     Align(u32),
+    IsPointer(bool),
     Literal(Operand),
 }
 
@@ -308,6 +309,7 @@ impl ImageData {
                     Operand::Address(id) => ImageWord::Data(self.program().data_symbol(*id)),
                     Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
+                    Operand::IsPointer(t) => ImageWord::IsPointer(self.program().is_pointer(*t)),
                     other => ImageWord::Literal(other.clone()),
                 })
                 .collect(),
@@ -796,7 +798,9 @@ fn eligible_data(
     eligible_type(data.ty, p, layouts)?;
     for word in &data.init {
         match word {
-            Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, layouts)?,
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                eligible_type(*t, p, layouts)?
+            }
             Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
             // A static without storage has no address in an image.
             Operand::Address(id) => {
@@ -822,7 +826,9 @@ fn eligible_body(
     // Materializing a callback signature or a literal type can wait.
     let mut operand = |o: &Operand| {
         match o {
-            Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, layouts)?,
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                eligible_type(*t, p, layouts)?
+            }
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
             Operand::Read(_) => {}
             _ => literal(o).then_some(())?,
@@ -858,19 +864,21 @@ fn eligible_body(
                     | Value::ArrayRepeat(o)
                     | Value::Count(_, o)
                     | Value::CharConversion(o)
-                    | Value::FloatBitConversion(o) => operand(o)?,
+                    | Value::FloatBitConversion(o)
+                    | Value::IsNull(o) => operand(o)?,
                     Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
                     Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
+                    Value::EmptyPtr | Value::NullPtr => {}
                     Value::SlotMark => uses_slots = true,
                     Value::Slot(size, align) => {
                         uses_slots = true;
                         operand(size)?;
                         operand(align)?;
                     }
-                    Value::Prim(_, _, a, b) | Value::Offset(a, b) => {
+                    Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::TryAlloc(a, b) => {
                         operand(a)?;
                         operand(b)?;
                     }
@@ -897,6 +905,7 @@ fn eligible_body(
             | Stmt::Case(o, _)
             | Stmt::Return(o)
             | Stmt::Assert(o)
+            | Stmt::Free(o)
             | Stmt::Store(_, o) => operand(o)?,
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
             Stmt::Block(_)
@@ -935,6 +944,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
         | Operand::U32(_)
         | Operand::Char(_)
         | Operand::Bool(_)
+        | Operand::IsPointer(_)
         | Operand::Unit => None,
     }
 }
@@ -2076,6 +2086,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                align: None,
                 fields: (0..entries)
                     .map(|i| Field {
                         name: format!("get{i}"),
@@ -2274,6 +2285,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                align: None,
                 fields,
             });
             // Start at the pointer so localization must reuse the nominal

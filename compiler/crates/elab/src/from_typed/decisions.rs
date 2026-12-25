@@ -166,7 +166,7 @@ fn constructors(k: &Kernel<'_>, name: &str) -> Option<Constructors> {
                 Term::Constant { name: head, .. } if head == name => Some(true),
                 // a type inside another type of its own fields has more than
                 // one motive
-                _ if super::constants(ty).contains(name) => None,
+                _ if ty.constants().contains(name) => None,
                 _ => Some(false),
             }
         };

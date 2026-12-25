@@ -22,6 +22,11 @@ pub(super) struct Rows {
     pub definitions: Vec<Definition>,
     pub inductives: Vec<Inductive>,
     pub bound: Vec<(String, c::BoundDecl)>,
+    /// the traits that can have an instance at a large carrier beside them
+    pub candidates: Vec<c::TraitDecl>,
+    /// Whether it and the rest of its program make such instances together:
+    /// those are rows of no declaration ([`semantic_memory`]).
+    pub shared: bool,
     pub origins: Vec<FnOrigins>,
     /// the primitive operations that its body calls
     pub prims: BTreeMap<String, Arc<c::FnSig>>,
@@ -89,7 +94,7 @@ impl Rows {
                 rows.definitions.push(Definition {
                     name: restate::name(path),
                     r#type: lower(&adapter.0)?,
-                    value: lower(&adapter.1)?.into(),
+                    value: lower(&adapter.1)?,
                     opaque_body: true,
                 });
             }
@@ -123,9 +128,15 @@ impl Rows {
                 rows.fns.push((name, sig));
             }
             Elaborated::Static(s) => rows.statics.push(s),
-            Elaborated::Struct(s) => rows.structs.push(s),
+            Elaborated::Struct(s) => {
+                rows.structs.extend(env.semantic_record(&s));
+                rows.structs.push(s);
+            }
             Elaborated::Enum(e) => rows.enums.push(e),
             Elaborated::Trait(t, interface, deciders) => {
+                if env.semantic_traits.contains(path) {
+                    rows.candidates.push(t.clone());
+                }
                 rows.r#trait = Some(t);
                 rows.inductives.extend(interface);
                 rows.definitions.extend(deciders);
@@ -137,9 +148,21 @@ impl Rows {
             }
             Elaborated::Inductive(i) => rows.inductives.push(i),
             Elaborated::Prop(prop) => rows.unfilled.proposition = Some(*prop),
-            Elaborated::Bound(b) => rows.bound = b,
+            Elaborated::Bound(b) => {
+                if d.lang.as_deref() == Some("charter") {
+                    rows.candidates
+                        .extend(b.iter().filter_map(|(_, bound)| match bound {
+                            c::BoundDecl::Trait { d } => Some((**d).clone()),
+                            _ => None,
+                        }));
+                }
+                rows.bound = b;
+            }
             Elaborated::Nothing => {}
         }
+        rows.shared = !rows.candidates.is_empty()
+            || env.semantic_access.contains(path)
+            || (rows.r#impl.as_ref()).is_some_and(|(_, i)| i.r#trait.starts_with("$semantic."));
         Ok(rows)
     }
 }

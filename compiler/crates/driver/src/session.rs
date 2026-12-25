@@ -345,8 +345,6 @@ impl Target {
             "stage":"admission-work","ms":0.0,"sparse":admitted.sparse,
             "body_jobs":if admitted.sparse {bodies-admitted.retained_checks}else{bodies}
         }));
-        let (kept, checked) = admitted.primitive_reuse;
-        timings.reuse("primitive-bound", kept, checked);
         let reused = usize::from(admitted.admission_reused);
         timings.reuse("admitted-logic", reused, 1 - reused);
         let (kept, checked) = admitted.definition_reuse;

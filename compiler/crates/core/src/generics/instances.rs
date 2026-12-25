@@ -26,7 +26,7 @@ use declared::{
 };
 pub use declared::{InstanceUse, instance_uses};
 use std::sync::Arc;
-use types::{Head, Id, List, NONE, Size, Sym, Types, has};
+use types::{Head, Id, List, NONE, Sym, Types, has};
 
 #[cfg(test)]
 mod tests;
@@ -1400,7 +1400,7 @@ impl<'p> Follow<'p> {
         let n = self.kept.types.node(t);
         if !matches!(
             n.head,
-            Head::Named(_) | Head::Tuple | Head::Array(_) | Head::Any(_)
+            Head::Named(_) | Head::Tuple | Head::Array | Head::Any(_)
         ) {
             return;
         }
@@ -1640,9 +1640,9 @@ impl<'p> Follow<'p> {
             },
             Head::Ptr | Head::Fn(_) => true,
             Head::Slice => class == Class::Discard,
-            Head::Tuple | Head::Array(_) => {
-                parts.iter().all(|&t| self.class(t, scope, fuel, class))
-            }
+            Head::Array => self.class(parts[0], scope, fuel, class),
+            Head::Const(_) => true,
+            Head::Tuple => parts.iter().all(|&t| self.class(t, scope, fuel, class)),
             Head::Any(form) => {
                 let count = self.kept.forms[&form].0.len();
                 let hidden: Vec<Id> = (0..count)
@@ -1727,11 +1727,9 @@ fn kind(sig: &c::FnSig) -> Option<Kind> {
     }
 }
 
-/// A receiver's head without an array's length; none if it has no
-/// implementation of its own.
+/// A receiver's head; none if it has no implementation of its own.
 fn outer(head: Head) -> Option<Head> {
     match head {
-        Head::Array(_) => Some(Head::Array(Size::Known(0))),
         Head::Unknown(..)
         | Head::Undefined(_)
         | Head::Assoc(..)

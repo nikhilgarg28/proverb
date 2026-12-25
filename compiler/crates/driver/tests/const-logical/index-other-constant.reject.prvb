@@ -1,0 +1,15 @@
+//~ question: Are two logical constants with equal values still different type arguments, so that deciding type equality never evaluates?
+//~ spec: const.logical.index, types.param.index
+//~ rfc: 0094
+
+#[derive(Logical)]
+struct Pt { x: Nat, y: Nat }
+
+const ORIGIN: Pt = Pt { x: 0, y: 3 };
+const OTHER: Pt = Pt { x: 0, y: 3 };
+
+struct Tag<p: Pt> { v: u8 }
+
+fn same(t: Tag<ORIGIN>) -> Tag<OTHER> { t } //~ error[P0200]: expected `Tag<OTHER>`, found `Tag<ORIGIN>`
+
+fn main() {}

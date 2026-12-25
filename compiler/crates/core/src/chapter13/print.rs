@@ -278,6 +278,13 @@ fn int_width(width: u32, size: bool) -> String {
     }
 }
 
+fn const_arg(n: &Len) -> String {
+    match n {
+        Len::Lit { n } => n.to_string(),
+        Len::Param { name } => name.to_string(),
+    }
+}
+
 pub fn ty(st: &Store, t: &Ty) -> String {
     match t {
         Ty::Int {
@@ -289,14 +296,8 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Char => "char".into(),
         Ty::Float { width } => format!("f{width}"),
         Ty::Ptr { target } => format!("Ptr<{}>", ty(st, target)),
-        Ty::Array {
-            elem,
-            len: Len::Lit { n },
-        } => format!("[{}; {n}]", ty(st, elem)),
-        Ty::Array {
-            elem,
-            len: Len::Param { name } | Len::Word { name, .. },
-        } => format!("[{}; {name}]", ty(st, elem)),
+        Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(len)),
+        Ty::Const { arg } => const_arg(arg),
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
         Ty::Str => "str".into(),
         Ty::Tuple { elems, .. } if elems.len() == 1 => format!("({},)", ty(st, &elems[0])),
@@ -438,6 +439,7 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Copy { p } => format!("copy {}", place(st, p)),
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
+        Operand::Param { n } => n.clone(),
         Operand::FnAddr {
             g, types, indices, ..
         } => format!(
@@ -595,7 +597,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
-        RVal::Repeated { o, n } => format!("[{}; {n}]", operand(st, o)),
+        RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(n)),
         RVal::Transport { o, ty: t, proofs } => format!(
             "{} by ({}) as {}",
             operand(st, o),
@@ -934,6 +936,9 @@ pub fn bound(st: &Store, b: &Bound) -> String {
 }
 
 fn ty_param(st: &Store, p: &TyParam) -> String {
+    if p.r#const {
+        return format!("const {}: usize", p.name);
+    }
     let mut bounds: Vec<&str> = Vec::new();
     if p.maybe_linear {
         bounds.push("?Discard");
@@ -1032,6 +1037,13 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Copy => "copy",
             MemOp::Move => "move",
             MemOp::WriteBytes => "write_bytes",
+            MemOp::Offset => "offset",
+            MemOp::PtrCast => "ptr_cast",
+            MemOp::FreshEmpty => "fresh_empty",
+            MemOp::ReserveSystem => "reserve_system",
+            MemOp::ReturnSystem => "return_system",
+            MemOp::EnterInline => "enter_inline",
+            MemOp::LeaveInline => "leave_inline",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",

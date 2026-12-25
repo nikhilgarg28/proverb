@@ -1,4 +1,5 @@
 use super::model::*;
+use crate::ty::Kind;
 use std::convert::Infallible;
 
 /// What the parameters of one declaration stand for. A declaration has few,
@@ -85,9 +86,16 @@ impl Change for &Substitution {
     }
     fn term(&mut self, t: &Term) -> Option<Term> {
         match t {
-            Term::Var(p) => self.indices.get(*p).cloned(),
+            Term::Var(p) => self.indices.get(*p).cloned().or_else(|| {
+                // a const parameter written as a logical argument is its value
+                match self.types.get(*p)? {
+                    Ty::Param(q) => Some(Term::Var(*q)),
+                    Ty::Atom(Kind::Numeral(n)) => Some(Term::Number(*n)),
+                    _ => None,
+                }
+            }),
             Term::Part(j, k) => Some(Term::Part(*j, Box::new(Change::term(self, k)?))),
-            Term::Length(_) | Term::Scope(..) => None,
+            Term::Scope(..) | Term::Constant(_) | Term::Number(_) => None,
         }
     }
 }

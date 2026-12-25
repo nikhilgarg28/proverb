@@ -7,7 +7,7 @@ use proverb_resolve::ItemId;
 use std::sync::Arc;
 
 /// A type or index parameter of the declaration that is asked about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Param {
     /// a trait's `Self`
     Own,
@@ -19,22 +19,21 @@ pub enum Param {
     /// The key of the `using` block at a node, when that key is of a
     /// logical type that is not opaque.
     Key(u32),
-    /// a numeral written as a logical argument
-    Numeral(u64),
     /// an index argument that is no term here, which is only itself
     Unnamed(crate::ty::Ty),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
-    /// the length of an array type
-    Length(u64),
     Var(Param),
     /// A lending scope's key, of an opaque logical type.
     Scope(u32, ItemId),
     /// A component of a tuple's key, what the scope at that component is
     /// entered at (`gen.scope.tuple`).
     Part(usize, Box<Term>),
+    /// a named logical constant
+    Constant(ItemId),
+    Number(u64),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -53,17 +52,18 @@ pub enum Data {
 }
 
 /// Copies of a type share its parts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Param(Param),
     Apply(Data, List<Ty>, List<Term>),
     /// a trait's associated type, by its member token, with the terms its
     /// own logical parameters stand for
     Assoc(ItemId, Arc<Ty>, List<Ty>, List<Term>, u32, List<Term>),
-    /// a primitive type: a kind that holds no other type
+    /// a primitive type, or a const argument: a kind that holds no other type
     Atom(Kind),
     Ptr(Arc<Ty>),
-    Array(Arc<Ty>, Term),
+    /// its length stands as a type argument does
+    Array(Arc<Ty>, Arc<Ty>),
     Slice(Arc<Ty>),
     FnPtr(List<(Mode, Ty)>, Arc<Ty>),
     ExternFn(List<Ty>, Arc<Ty>),
@@ -150,9 +150,9 @@ pub trait Change {
             }
             Ty::Ptr(u) => self.ty(u)?.map(|u| Ty::Ptr(Arc::new(u))),
             Ty::Slice(u) => self.ty(u)?.map(|u| Ty::Slice(Arc::new(u))),
-            Ty::Array(u, n) => match (self.ty(u)?, self.term(n)) {
+            Ty::Array(u, n) => match (self.ty(u)?, self.ty(n)?) {
                 (None, None) => None,
-                (v, m) => Some(Ty::Array(or(v, u), m.unwrap_or_else(|| n.clone()))),
+                (v, m) => Some(Ty::Array(or(v, u), or(m, n))),
             },
             Ty::FnPtr(ps, r) => {
                 let qs = changed(ps, |(m, t)| Ok(self.ty(t)?.map(|t| (*m, t))))?;
@@ -191,7 +191,7 @@ pub struct TypeParameter {
     pub copy: bool,
     pub discard: bool,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TraitApplication {
     pub interface: ItemId,
     pub receiver: Ty,
@@ -216,6 +216,9 @@ pub struct TraitDecl {
     pub indices: Vec<Param>,
     pub bounds: Vec<TraitApplication>,
     pub associated: Vec<AssociatedDecl>,
+    /// `Typed` (`logic.typeid`): met by a type's structure, not by
+    /// implementations.
+    pub typed: bool,
 }
 impl TraitDecl {
     /// Whether the compiler implements it for a tuple of two or more types
@@ -242,6 +245,12 @@ pub struct ImplDecl {
     pub bounds: Vec<TraitApplication>,
     pub application: TraitApplication,
     pub associated: Vec<AssociatedDefinition>,
+    /// the positions of the projected bounds in `bounds`
+    /// (`core.check.impl.founded`): almost always none
+    pub projected: Vec<usize>,
+    /// the parameters that only a binding fixes, in the order they are
+    /// fixed, each with the associated type it stands for
+    pub fixed: Vec<(Param, Ty)>,
 }
 /// A struct or enum: what every value of it can hold.
 pub struct DataDecl {
@@ -254,4 +263,7 @@ pub struct DataDecl {
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,
+    /// No tag says which field it holds (`types.union`), so it is `Discard`
+    /// only where each has no cleanup (`values.drop.union`).
+    pub union: bool,
 }

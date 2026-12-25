@@ -941,7 +941,6 @@ dependencies = [
 name = "proverb-core"
 version = "0.0.0"
 dependencies = [
- "blake3",
  "hashbrown 0.16.1",
  "num-bigint",
  "num-traits",
@@ -949,6 +948,7 @@ dependencies = [
  "proverb-intern",
  "proverb-layered",
  "proverb-store",
+ "proverb-target",
  "proverb-work",
  "serde",
  "serde_json",
@@ -1052,6 +1052,7 @@ name = "proverb-intern"
 version = "0.0.0"
 dependencies = [
  "hashbrown 0.16.1",
+ "proverb-store",
  "serde",
  "serde_json",
 ]
@@ -1158,6 +1159,7 @@ dependencies = [
  "proverb-target",
  "proverb-types",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! What the check reads of a program's declarations: types as shared types
 //! over the declaration's own type parameters, and nothing logical.
 use super::Follow;
-use super::types::{Head, Id, List, NONE, Size, Sym, Types};
+use super::types::{Head, Id, List, NONE, Sym, Types};
 use crate::chapter13::{
     self as c, AnyBinder, Callee, Intrinsic, Len, Name, Operand, RVal, Stmt, Ty, TyParam, erase,
 };
@@ -133,6 +133,19 @@ impl<'p> Follow<'p> {
         self.kept.types.list(&ts)
     }
 
+    /// The type or const parameter `name` where it is written.
+    fn parameter(&mut self, name: &str, names: &Names<'_>) -> Id {
+        let head = match c::any_binder_parts(name) {
+            Some((d, i)) => Head::Binder(d as u32, i as u32),
+            None => match names.0.iter().position(|n| *n == name) {
+                Some(i) => Head::Param(i as u32),
+                // the check of the declaration refuses it
+                None => Head::Undefined(false),
+            },
+        };
+        self.kept.types.leaf(head)
+    }
+
     fn ty(&mut self, t: &Ty, names: &Names<'_>) -> Id {
         let types = &mut self.kept.types;
         let leaf = |types: &mut Types, name: &str| {
@@ -157,17 +170,13 @@ impl<'p> Follow<'p> {
             Ty::Str => return leaf(types, STR),
             Ty::Never => return leaf(types, NEVER),
             Ty::Logical { .. } => return leaf(types, "logical"),
-            Ty::Param { name } => {
-                let head = match c::any_binder_parts(name) {
-                    Some((d, i)) => Head::Binder(d as u32, i as u32),
-                    None => match names.0.iter().position(|n| n == name) {
-                        Some(i) => Head::Param(i as u32),
-                        // the check of the declaration refuses it
-                        None => Head::Undefined(false),
-                    },
-                };
-                return types.leaf(head);
-            }
+            Ty::Param { name }
+            | Ty::Const {
+                arg: Len::Param { name },
+            } => return self.parameter(name, names),
+            Ty::Const {
+                arg: Len::Lit { n },
+            } => return types.leaf(Head::Const(*n)),
             Ty::Named { name, args, .. } => {
                 let s = types.sym(name);
                 (Head::Named(s), self.list(args, names))
@@ -183,12 +192,12 @@ impl<'p> Follow<'p> {
                 (Head::Assoc(i, n), self.list(args, names))
             }
             Ty::Array { elem, len } => {
-                let len = match len {
-                    Len::Lit { n } => Size::Known(*n),
-                    Len::Word { name, .. } | Len::Param { name } => Size::Param(types.sym(name)),
-                };
                 let elem = self.ty(elem, names);
-                (Head::Array(len), self.kept.types.list(&[elem]))
+                let len = match len {
+                    Len::Lit { n } => self.kept.types.leaf(Head::Const(*n)),
+                    Len::Param { name } => self.parameter(name, names),
+                };
+                (Head::Array, self.kept.types.list(&[elem, len]))
             }
             Ty::Slice { elem } => {
                 let elem = self.ty(elem, names);

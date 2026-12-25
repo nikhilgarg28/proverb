@@ -4,7 +4,7 @@
 use super::{EnumDecl, Impl, Program, StaticDecl, StructDecl, TraitDecl, Ty};
 use crate::intern::FxHasher;
 use crate::layered::{Keyed, LayeredVec};
-use crate::proof_kernel::{DefinitionRef, Inductive};
+use crate::proof_kernel::{Definition, Inductive};
 use std::hash::{Hash, Hasher};
 
 fn key(parts: impl Hash) -> u64 {
@@ -48,9 +48,9 @@ impl Keyed for Inductive {
         self.ctors.iter().map(|ctor| key(ctor.name.as_str()))
     }
 }
-impl Keyed for DefinitionRef {
+impl Keyed for Definition {
     fn key(&self) -> u64 {
-        key(self.name())
+        key(self.name.as_str())
     }
 }
 impl Named for Inductive {

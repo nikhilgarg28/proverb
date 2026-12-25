@@ -54,6 +54,22 @@ impl<'a> From<&'a SavedUse> for InstanceUse<'a> {
     }
 }
 
+/// Whether a type is built from a declared type or an associated one.
+fn names_a_type(t: &Ty) -> bool {
+    match t {
+        Ty::Named { .. } | Ty::Assoc { .. } => true,
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+            names_a_type(t)
+        }
+        Ty::Any { body, .. } => names_a_type(body),
+        Ty::Tuple { elems, .. } => elems.iter().any(names_a_type),
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            names_a_type(ret) || params.iter().any(names_a_type)
+        }
+        _ => false,
+    }
+}
+
 /// A body with its name. Elaboration, the program and what a check knows of
 /// the program before it hold the same ones.
 #[derive(Clone)]
@@ -165,6 +181,14 @@ impl Uses<'_> {
     }
 }
 
+/// What is read of a mapped body without its statements.
+#[derive(Serialize, Deserialize)]
+struct Projection {
+    uses: Vec<SavedUse>,
+    /// The types it writes that name a declared type.
+    types: Vec<Ty>,
+}
+
 pub(crate) struct Mapped {
     name: String,
     bytes: Bytes,
@@ -172,7 +196,7 @@ pub(crate) struct Mapped {
     store: Arc<Frozen>,
     /// None if admission reads the statements in any case, which are
     /// there from the start then.
-    imports: Option<Vec<SavedUse>>,
+    projection: Option<Projection>,
     value: OnceLock<Box<Stmt>>,
 }
 
@@ -205,7 +229,7 @@ impl Row {
     fn inert(&self) -> bool {
         match self {
             Self::Local(v) => v.0.inert,
-            Self::Image(v) => v.imports.is_some(),
+            Self::Image(v) => v.projection.is_some(),
         }
     }
     fn shared(&self) -> SharedBody {
@@ -469,11 +493,25 @@ impl Bodies {
     pub fn uses(&self, i: usize) -> Uses<'_> {
         match &self.0[i] {
             Row::Local(v) => Uses::Of(v.read()),
-            Row::Image(v) => match &v.imports {
-                Some(imports) => Uses::Saved(imports),
+            Row::Image(v) => match &v.projection {
+                Some(projection) => Uses::Saved(&projection.uses),
                 None => Uses::Of(self.read(i)),
             },
         }
+    }
+    /// The types a body writes that name a declared type or an associated
+    /// one, in any order.
+    pub fn written_types(&self, i: usize, mut visit: impl FnMut(&Ty)) {
+        if let Row::Image(v) = &self.0[i]
+            && let Some(projection) = &v.projection
+        {
+            return projection.types.iter().for_each(visit);
+        }
+        self.read(i).written_types(&mut |t| {
+            if names_a_type(t) {
+                visit(t)
+            }
+        })
     }
     /// This table with no more than the library's rows.
     pub(crate) fn library(&self) -> Self {
@@ -491,7 +529,7 @@ impl Bodies {
         let mut work = (0, 0);
         for row in self.0.iter() {
             if let Row::Image(v) = row
-                && v.imports.is_some()
+                && v.projection.is_some()
             {
                 work.0 += 1;
                 work.1 += usize::from(v.value.get().is_some());
@@ -538,7 +576,7 @@ impl Ids for References {
 #[derive(Serialize, Deserialize)]
 struct Record<'a> {
     name: String,
-    projection: Option<(References, Vec<SavedUse>)>,
+    projection: Option<(References, Projection)>,
     // Always last. Its end is the start of the next record.
     #[serde(borrow)]
     bytes: &'a [u8],
@@ -554,15 +592,21 @@ impl Bodies {
             // body that takes a trait value apart: what it needs then is
             // not all that is read of it.
             let mut whole = !row.inert();
-            let mut imports = vec![];
+            let mut uses = vec![];
             asks(stmt, |ask, _| match ask {
                 Ask::Opens { .. } => whole = true,
-                Ask::Needs(request) => imports.push(request.into()),
+                Ask::Needs(request) => uses.push(request.into()),
             });
             let projection = (!whole).then(|| {
                 let mut ids = References::default();
                 stmt.clone().ids(&mut ids);
-                (ids, imports)
+                let mut types: Vec<Ty> = vec![];
+                stmt.written_types(&mut |t| {
+                    if names_a_type(t) && !exactly(|| types.contains(t)) {
+                        types.push(t.clone());
+                    }
+                });
+                (ids, Projection { uses, types })
             });
             let bytes = postcard::to_allocvec(stmt)?;
             out = postcard::to_extend(
@@ -601,7 +645,7 @@ impl Bodies {
                 bytes: bytes.clone(),
                 range: start..stop,
                 store: store.clone(),
-                imports: record.projection.map(|(_, imports)| imports),
+                projection: record.projection.map(|(_, projection)| projection),
                 value,
             })));
         }

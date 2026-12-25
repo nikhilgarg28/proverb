@@ -261,6 +261,7 @@ impl ImplSig {
             associated: Vec::new(),
             inherited: Vec::new(),
             derived: false,
+            consts: Vec::new(),
         }
     }
 
@@ -327,6 +328,13 @@ impl Sigs {
                     let id = *self.fn_of_item.unrecorded().get(&d.item?)?;
                     rows.fns.insert(at, id);
                     &[][..]
+                }
+                // a logical constant is a logic fn as well (`const.logical`)
+                K::ConstItem => {
+                    if let Some(&id) = self.fn_of_item.unrecorded().get(&d.item?) {
+                        rows.fns.insert(at, id);
+                    }
+                    &[]
                 }
                 K::ImplItem => {
                     let id = *positions.impls.get(&at)?;
@@ -454,10 +462,19 @@ impl Sigs {
         let trees = files.map(|file| (file, resolved.world.file(file).parsed.tree.clone()));
         self.fns.advance(positions.anchors.clone(), trees);
         let added: FastMap<_, _> = revised.added.iter().copied().collect();
-        for d in changes.collect.iter().filter(|d| d.kind == K::FnItem) {
+        let number = |at: (FileId, u32)| old.fns.get(&at).or_else(|| added.get(&at)).copied();
+        for d in &changes.collect {
             let at = (d.file, d.node);
-            let id = old.fns.get(&at).or_else(|| added.get(&at))?;
-            self.fn_of_item.insert(d.item?, *id);
+            if d.kind == K::FnItem {
+                self.fn_of_item.insert(d.item?, number(at)?);
+            } else if d.kind == K::ConstItem {
+                // a logic fn only where its type is logical (`const.logical`)
+                let gone = revised.gone.iter().any(|(a, _)| *a == at);
+                match number(at).filter(|_| !gone) {
+                    Some(id) => self.fn_of_item.insert(d.item?, id),
+                    None => self.fn_of_item.remove(&d.item?),
+                };
+            }
         }
         self.identities = identities;
         let impls: Vec<_> = pending.impls.clone();

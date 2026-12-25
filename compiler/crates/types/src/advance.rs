@@ -603,7 +603,9 @@ impl ResidentBodies {
         // What an earlier revision left can be gone by now.
         let lives = |job: &Job| match job {
             Job::Function(i) => sigs.fns.lives(*i),
-            Job::Header(_) | Job::Associated(..) | Job::Struct(_) => !left.contains(job),
+            Job::Header(_) | Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => {
+                !left.contains(job)
+            }
         };
         unchecked.written.retain(lives);
         unchecked.written.sort_unstable();

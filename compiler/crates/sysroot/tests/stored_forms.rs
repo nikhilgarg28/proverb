@@ -101,6 +101,7 @@ fn fields_left_out_of_json_read_back() {
                 own: None,
                 phantom: false,
                 sealed: None,
+                align: None,
             },
         );
     }

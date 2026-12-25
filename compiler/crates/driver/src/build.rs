@@ -331,11 +331,11 @@ pub(crate) fn unsupported(
     loaded: &Metadata,
     json: bool,
 ) -> Failure {
-    let failure = Failure::new(
+    let (code, help) = error.refusal().unwrap_or((
         proverb_elab::codes::NOT_YET.0,
-        error.message,
         proverb_elab::codes::NOT_YET_HELP,
-    );
+    ));
+    let failure = Failure::new(code, error.message, help);
     let function = error.function.as_deref();
     loaded.report_chapter13(source, function, Some(&error.path), failure, json)
 }

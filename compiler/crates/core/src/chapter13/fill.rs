@@ -108,7 +108,7 @@ impl Operand {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
             Operand::Copy { p } | Operand::Move { p } => p.map(m),
-            Operand::Const { .. } => {}
+            Operand::Const { .. } | Operand::Param { .. } => {}
             Operand::FnAddr {
                 g: _,
                 types: ts,

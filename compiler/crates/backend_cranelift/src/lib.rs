@@ -16,7 +16,7 @@ use cranelift_module::{
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use layout::Layout;
 use proverb_codegen::{Binding, Options, Prepared, Reference, Result};
-use proverb_erase::{Linkage, Program, Type, TypeId, map_items};
+use proverb_erase::{Linkage, Program, Stmt, Type, TypeId, map_items};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -94,6 +94,9 @@ struct Shared<'a> {
     functions: &'a Declared<Decl>,
     /// The C function that each function without a body calls, if any.
     imports: &'a HashMap<usize, Decl>,
+    /// Of the C library, where a body here takes or returns system memory.
+    aligned_alloc: Option<Decl>,
+    free: Option<Decl>,
     /// Writes a message to `stderr`. A unit reports it to its host instead.
     fputs: Option<Decl>,
     abort: Decl,
@@ -499,6 +502,7 @@ fn write_static<'a>(
             // A witness in a member table.
             proverb_erase::Operand::SizeOf(t) => u128::from(layout_of(*t)?.size),
             proverb_erase::Operand::AlignOf(t) => u128::from(layout_of(*t)?.align),
+            proverb_erase::Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
             _ => return Err("unsupported native static initializer".into()),
         };
         let word = bits.to_le_bytes();
@@ -721,6 +725,22 @@ fn emit_input(
         Some(_) => Some(imported(&mut module, "fputs", &[I64, I64], Some(I32))?),
         None => None,
     };
+    let bodies = || (function_ids.iter()).filter(|&&id| defines(id));
+    let statements = || bodies().flat_map(|&id| &p.functions[id].statements);
+    let allocates = |s: &Stmt| matches!(s, Stmt::Assign(_, proverb_erase::Value::TryAlloc(..)));
+    let aligned_alloc = match statements().any(allocates) {
+        true => Some(imported(
+            &mut module,
+            "aligned_alloc",
+            &[I64, I64],
+            Some(I64),
+        )?),
+        false => None,
+    };
+    let free = match statements().any(|s| matches!(s, Stmt::Free(_))) {
+        true => Some(imported(&mut module, "free", &[I64], None)?),
+        false => None,
+    };
     let mut imports = HashMap::new();
     for &id in &function_ids {
         let f = &p.functions[id];
@@ -882,6 +902,8 @@ fn emit_input(
         layouts,
         functions: &functions,
         imports: &imports,
+        aligned_alloc,
+        free,
         fputs,
         abort,
         wide_div_rem,

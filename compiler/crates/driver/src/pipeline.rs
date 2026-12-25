@@ -1519,7 +1519,6 @@ pub fn load_in(
         main,
         start,
     } = interface;
-    let width = options.target.pointer_width.bits();
     // An override was resolved and type checked together with the
     // user package. Elaborate those same trees, including their bodies.
     // Only the built-in library has a reusable checked prefix.
@@ -1564,6 +1563,7 @@ pub fn load_in(
             proverb_elab::entry::Refused
         })
     };
+    use proverb_elab::from_source::{OverrideError, chapter13_override};
     let elaborated = timings.measure("chapter13-frontend", || match &library {
         Some(library) => proverb_elab::from_source::chapter13_revision(
             st,
@@ -1574,15 +1574,27 @@ pub fn load_in(
             pass_threads,
             replay.as_deref_mut(),
             &mut host,
-        ),
-        None => proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width).map(
-            |(p, origins)| {
-                let mut p = p.after(proverb_core::chapter13::prelude());
-                let _ = proverb_elab::entry::add(&mut p, 0, &mut host);
-                (p, origins.into())
-            },
-        ),
+        )
+        .map_err(OverrideError::Source),
+        None => chapter13_override(st, &resolved, &checked).map(|(mut p, origins)| {
+            let _ = proverb_elab::entry::add(&mut p, 0, &mut host);
+            (p, origins.into())
+        }),
     });
+    let elaborated = match elaborated {
+        Ok(p) => Ok(p),
+        Err(OverrideError::Source(stop)) => Err(stop),
+        Err(OverrideError::Check(error, origins)) => {
+            let (file, diagnostic) =
+                proverb_elab::diagnostics::rejection(&error, &origins, |file| {
+                    let f = resolved.world.files.get(file as usize)?;
+                    Some((&f.parsed.tree, &f.text))
+                })?;
+            let at = [(file as usize, &diagnostic)];
+            report(&resolved.world.files, at, options.json);
+            return Err(Failure::reported());
+        }
+    };
     // Rebuild typed trees serially from the resolved package, bypassing
     // both worker exports and the live declaration cache. Intern into the
     // same store so terms, source origins and stops compare exactly.

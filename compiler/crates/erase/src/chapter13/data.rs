@@ -36,7 +36,7 @@ impl Given {
 
     /// The field of the trait's member tables that leads to them.
     pub(super) fn field(self, cx: &Cx<'_>, r#trait: &str) -> Result<usize> {
-        let records = 3 * trait_decl(cx, r#trait)?.assocs.len();
+        let records = 4 * trait_decl(cx, r#trait)?.assocs.len();
         Ok(runtime_members(cx, r#trait)?.len() + records + self as usize)
     }
 }
@@ -71,7 +71,7 @@ fn common(cx: &Cx<'_>, r#trait: &str, member: &str, e: &c::Ev) -> Option<Common>
     };
     let sig = cx.signature(g)?;
     let params = &sig.type_params;
-    if params.len() != lead.len() + own.len() || !cx.shares(g, &sig) {
+    if params.len() != lead.len() + own.len() || !cx.shares_any(g, &sig) {
         return None;
     }
     let tables = |p: &c::TyParam| -> Vec<_> {
@@ -174,6 +174,15 @@ impl Members {
     /// trait, can have one entry for.
     pub fn common(&self, cx: &Cx<'_>, member: &str) -> Option<Common> {
         common(cx, &self.family, member, self.evidence.first()?)
+    }
+
+    /// Whether a shared body can have the type arguments that it reads
+    /// through the table.
+    pub fn fits(&self, cx: &Cx<'_>, given: Given) -> bool {
+        match (given, self.evidence.first()) {
+            (Given::Implementation, Some(c::Ev::Impl { types, .. })) => cx.fits_shared(types),
+            _ => cx.fits_shared(&self.types),
+        }
     }
 
     /// The name of its implementation.
@@ -304,18 +313,21 @@ impl Recipe {
 
     fn record(&mut self, cx: &Cx<'_>, t: &Ty, rt: RTy) {
         let drop = record_drop(cx, t, &rt);
+        let mut pointer = Operand::Bool(false);
         if rt.is_runtime() {
             let id = TypeId(self.types.len());
             self.types.push(rt);
             self.item
                 .init
                 .extend([Operand::SizeOf(id), Operand::AlignOf(id)]);
+            pointer = Operand::IsPointer(id);
         } else {
             self.item
                 .init
                 .extend([cx.usize_const(0), cx.usize_const(1)]);
         }
         self.address(drop);
+        self.item.init.push(pointer);
     }
 }
 
@@ -355,8 +367,8 @@ pub(super) fn table(
     let mut out = Recipe::new(format!("{label} table for {rt}"), RTy::table(family));
     let entries = runtime_members(cx, family)?.len();
     let assocs = &trait_decl(cx, family)?.assocs;
-    // Three words for the record of each associated type.
-    out.item.init.reserve_exact(entries + 3 * assocs.len() + 2);
+    // Four words for the record of each associated type.
+    out.item.init.reserve_exact(entries + 4 * assocs.len() + 2);
     if entries > 0 {
         let members = Members {
             bound: bound.clone(),
@@ -388,7 +400,7 @@ pub(super) fn table(
 /// `rt`: its drop glue, or the entry that does nothing when `t` has no
 /// cleanup.
 fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
-    if rt.is_runtime() && !cx.classes().plain(t) {
+    if rt.is_runtime() && !cx.plain(t) {
         let key = InstanceKey::RecordDrop(Some(*rt));
         Instance::new(RECORD_DROP, vec![t.clone()], vec![], key)
     } else {
@@ -425,7 +437,7 @@ fn method_arguments(st: &proverb_store::terms::Store, args: &[Ty]) -> Result<Vec
         return Ok(vec![]);
     }
     let mut args = args.to_vec();
-    let mut local = c::new_store();
+    let mut local = proverb_store::terms::Store::new();
     let mut moved = c::ids::Moved::new(st, &mut local);
     for ty in &mut args {
         ty.ids(&mut moved);

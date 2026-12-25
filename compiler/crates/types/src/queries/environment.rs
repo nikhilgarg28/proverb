@@ -5,7 +5,9 @@ use super::catalog::Catalog;
 use super::matching::{self, Match};
 use super::model::*;
 use super::substitute::Substitution;
+use crate::founded::{BOUND_LIMIT, DEPTH_LIMIT, SIZE_LIMIT};
 use proverb_resolve::ItemId;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -23,6 +25,28 @@ pub struct Scope {
 pub struct Classes {
     pub copy: bool,
     pub discard: bool,
+    /// Dropping it runs nothing (`values.drop.union`).
+    pub plain: bool,
+}
+
+/// How many bounds the evidence of a goal follows, each occurrence counted:
+/// a property of the goal and its scope, kept with a remembered answer.
+#[derive(Default, Clone, Copy)]
+struct Cost {
+    /// the projected bounds, and every bound under one
+    counted: u32,
+    /// every bound
+    all: u32,
+    /// the most bounds that lie one under another
+    height: u32,
+}
+
+impl Cost {
+    fn add(&mut self, other: Cost) {
+        self.counted = self.counted.saturating_add(other.counted);
+        self.all = self.all.saturating_add(other.all);
+        self.height = self.height.max(other.height);
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -54,6 +78,9 @@ impl Change for Environment<'_> {
     type Error = String;
     fn ty(&mut self, t: &Ty) -> Result<Option<Ty>> {
         match t {
+            // Heads alone decide under a projected bound, and each definition
+            // names smaller types, so no cycle is possible.
+            Ty::Assoc(..) if self.counting => self.projection(t),
             Ty::Assoc(..) => self.query(Query::Projection(t.clone()), |this| this.projection(t)),
             _ => self.parts(t),
         }
@@ -67,7 +94,25 @@ pub struct Environment<'p> {
     queries: Vec<Query>,
     /// Only completed successful derivations: one in progress and one that
     /// failed never answer a later question.
-    proven: Vec<(TraitApplication, Evidence<'p>)>,
+    proven: Vec<(TraitApplication, Evidence<'p>, Cost)>,
+    /// the cost so far of the goal being answered
+    cost: Cost,
+    /// what the whole search has counted so far
+    spent: u32,
+    /// the search is under a projected bound, so every bound counts
+    counting: bool,
+    /// how many bounds, from the first projected one, the goal being
+    /// answered lies under
+    depth: u32,
+    /// The goals under a projected bound that this search has answered, and
+    /// those it is answering (`None`). A search meets many more goals there
+    /// than elsewhere, so these are found by hash.
+    counted: HashMap<TraitApplication, Option<(Evidence<'p>, Cost)>>,
+    /// the classes of the types met under a projected bound: each goal there
+    /// tends to hold the types of the one before
+    classed: HashMap<Ty, Classes>,
+    /// the search passed a limit: nothing it asks is answered any more
+    endless: bool,
 }
 impl<'p> Environment<'p> {
     /// The declarations that `scope` and the questions name must have been
@@ -78,9 +123,19 @@ impl<'p> Environment<'p> {
             scope,
             queries: vec![],
             proven: vec![],
+            cost: Cost::default(),
+            spent: 0,
+            counting: false,
+            depth: 0,
+            counted: HashMap::new(),
+            classed: HashMap::new(),
+            endless: false,
         }
     }
     fn query<T>(&mut self, q: Query, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.queries.is_empty() {
+            self.begin();
+        }
         if self.queries.contains(&q) {
             return Err("cyclic evidence, class or associated-type query".into());
         }
@@ -187,6 +242,33 @@ impl<'p> Environment<'p> {
         }
         candidates
     }
+    /// `Typed` by the type's structure (`logic.typeid`), as the type checker
+    /// decides it (`Sigs::typed_parts`): no logical indices, no function
+    /// pointers, and every type argument `Typed` in turn.
+    fn typed_evidence(&mut self, a: &TraitApplication) -> Result<Evidence<'p>> {
+        let parts: Vec<&Ty> = match &a.receiver {
+            Ty::Atom(kind) if !kind.logical() => vec![],
+            Ty::Ptr(t) | Ty::Slice(t) => vec![t],
+            Ty::Array(t, n) => vec![t, n],
+            Ty::Apply(Data::Tuple, types, _) => types.iter().collect(),
+            Ty::Apply(Data::Item(id), types, indices)
+                if indices.is_empty()
+                    && self.catalog.data(*id).is_some_and(|d| d.indices.is_empty()) =>
+            {
+                types.iter().collect()
+            }
+            // a parameter has one by a bound alone, which was looked for
+            // already with its supertraits (`Corp: Typed`)
+            _ => return Err("the receiver has no type key".into()),
+        };
+        for part in parts {
+            self.evidence(&TraitApplication {
+                receiver: part.clone(),
+                ..a.clone()
+            })?;
+        }
+        Ok(Evidence::Bound)
+    }
     pub fn bound_evidence(&self, goal: &TraitApplication) -> bool {
         if self.direct_bound_evidence(goal, self.scope.bounds.clone()) {
             return true;
@@ -245,51 +327,178 @@ impl<'p> Environment<'p> {
         (parts.len() >= 2 && self.catalog.interface(a.interface)?.componentwise())
             .then(|| parts.iter().map(component).collect())
     }
+    /// Whether the last search passed a limit, so that its goal is an error
+    /// rather than an unmet requirement.
+    pub fn endless(&self) -> bool {
+        self.endless
+    }
+    fn begin(&mut self) {
+        (self.cost, self.spent, self.endless) = (Cost::default(), 0, false);
+        self.depth = 0;
+        self.counted.clear();
+        self.classed.clear();
+    }
+    fn stop<T>(&mut self) -> Result<T> {
+        self.endless = true;
+        Err("the search for an implementation goes on too long".into())
+    }
+    /// Count `bounds` more, the deepest `height` under the goal being
+    /// answered.
+    fn spend(&mut self, bounds: u32, height: u32) -> Result<()> {
+        self.spent = self.spent.saturating_add(bounds);
+        if self.spent > BOUND_LIMIT
+            || (self.counting && self.depth.saturating_add(height) > DEPTH_LIMIT)
+        {
+            return self.stop();
+        }
+        Ok(())
+    }
+    /// Under a projected bound a type has a limited size, also while an
+    /// associated type is worked out.
+    fn sized<'t>(&mut self, types: impl IntoIterator<Item = &'t Ty>) -> Result<()> {
+        if !self.counting {
+            return Ok(());
+        }
+        let mut left = SIZE_LIMIT;
+        if types.into_iter().all(|t| fits(t, &mut left)) {
+            Ok(())
+        } else {
+            self.stop()
+        }
+    }
+    /// Follow one bound of an implementation, at the arguments found.
+    fn follow(&mut self, b: &TraitApplication, projected: bool) -> Result<Evidence<'p>> {
+        let outer = (self.cost, self.counting, self.depth);
+        self.cost = Cost::default();
+        self.counting |= projected;
+        let counted = if self.counting {
+            self.depth += 1;
+            self.spend(1, 0)
+                .and_then(|()| self.sized(std::iter::once(&b.receiver).chain(&b.types)))
+        } else {
+            Ok(())
+        };
+        let answer = counted.and_then(|()| self.evidence(b));
+        let under = self.cost;
+        (self.cost, self.counting, self.depth) = outer;
+        let all = under.all.saturating_add(1);
+        self.cost.add(Cost {
+            counted: if projected { all } else { under.counted },
+            all,
+            height: under.height.saturating_add(1),
+        });
+        answer
+    }
+    /// The implementation that matches `a` by its head alone. Its parameters
+    /// that only a binding fixes take the associated types they stand for
+    /// (`core.check.impl.founded`).
+    fn head(&mut self, a: &TraitApplication) -> Result<(&'p ImplDecl, Match)> {
+        let (d, mut m) = matching::select(self.catalog.candidates(a), a)?;
+        for (parameter, projection) in &d.fixed {
+            let counting = std::mem::replace(&mut self.counting, true);
+            let value = self.normalize(&m.substitution.ty(projection));
+            self.counting = counting;
+            m.substitution.types.insert(*parameter, value?);
+        }
+        Ok((d, m))
+    }
     pub fn evidence(&mut self, a: &TraitApplication) -> Result<Evidence<'p>> {
+        if self.queries.is_empty() {
+            self.begin();
+        } else if self.endless {
+            return self.stop();
+        }
         if self.bound_evidence(a) {
             return Ok(Evidence::Bound);
         }
-        if let Some((_, answer)) = self.proven.iter().find(|(goal, _)| goal == a) {
-            return Ok(answer.clone());
+        if self.counting {
+            return self.counted_evidence(a);
         }
-        let answer = self.query(Query::Evidence(a.clone()), |this| {
-            let a = this.normalize_application(a)?;
-            if this.bound_evidence(&a) || this.normalized_bound_evidence(&a) {
-                return Ok(Evidence::Bound);
-            }
-            if let Some(parts) = this.components(&a) {
-                let met = parts.iter().map(|part| this.evidence(part));
-                return Ok(Evidence::Components(met.collect::<Result<_>>()?));
-            }
-            let (d, m) = matching::select(this.catalog.candidates(&a), &a)?;
-            if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
-                return Err("logical indices do not agree".into());
-            }
-            for parameter in &d.parameters {
-                let t = m
-                    .substitution
-                    .types
-                    .get(parameter.name)
-                    .ok_or("an implementation parameter is undetermined")?;
-                this.meets_classes(parameter, t)?;
-            }
-            let nested = d.bounds.iter();
-            let nested = nested.map(|b| this.evidence(&m.substitution.application(b)));
-            Ok(Evidence::Implementation(Rc::new(Selected {
-                declaration: d,
-                nested: nested.collect::<Result<_>>()?,
-                matched: m,
-            })))
-        })?;
-        self.proven.push((a.clone(), answer.clone()));
+        if let Some((_, answer, cost)) = self.proven.iter().find(|(goal, ..)| goal == a) {
+            let (answer, cost) = (answer.clone(), *cost);
+            self.spend(cost.counted, 0)?;
+            self.cost.add(cost);
+            return Ok(answer);
+        }
+        let outer = std::mem::take(&mut self.cost);
+        let answer = self.query(Query::Evidence(a.clone()), |this| this.derive(a));
+        let cost = std::mem::replace(&mut self.cost, outer);
+        self.cost.add(cost);
+        let answer = answer?;
+        self.proven.push((a.clone(), answer.clone(), cost));
         Ok(answer)
+    }
+    /// Evidence for a goal under a projected bound. One that needs itself
+    /// follows bounds without end.
+    fn counted_evidence(&mut self, a: &TraitApplication) -> Result<Evidence<'p>> {
+        match self.counted.get(a) {
+            Some(None) => return self.stop(),
+            Some(Some((answer, cost))) => {
+                let (answer, cost) = (answer.clone(), *cost);
+                self.spend(cost.all, cost.height)?;
+                self.cost.add(cost);
+                return Ok(answer);
+            }
+            None => {}
+        }
+        self.counted.insert(a.clone(), None);
+        let outer = std::mem::take(&mut self.cost);
+        let answer = self.derive(a);
+        let cost = std::mem::replace(&mut self.cost, outer);
+        self.cost.add(cost);
+        match answer {
+            Ok(answer) => {
+                self.counted.insert(a.clone(), Some((answer.clone(), cost)));
+                Ok(answer)
+            }
+            Err(e) => {
+                self.counted.remove(a);
+                Err(e)
+            }
+        }
+    }
+    /// The evidence for `a` that its form gives: a bound in scope, or the one
+    /// implementation whose head matches, if each of its bounds is met.
+    fn derive(&mut self, a: &TraitApplication) -> Result<Evidence<'p>> {
+        let a = self.normalize_application(a)?;
+        if self.bound_evidence(&a) || self.normalized_bound_evidence(&a) {
+            return Ok(Evidence::Bound);
+        }
+        if let Some(parts) = self.components(&a) {
+            let met = parts.iter().map(|part| self.follow(part, false));
+            return Ok(Evidence::Components(met.collect::<Result<_>>()?));
+        }
+        if self.interface(a.interface)?.typed {
+            return self.typed_evidence(&a);
+        }
+        let (d, m) = self.head(&a)?;
+        if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
+            return Err("logical indices do not agree".into());
+        }
+        for parameter in &d.parameters {
+            let t = m
+                .substitution
+                .types
+                .get(parameter.name)
+                .ok_or("an implementation parameter is undetermined")?;
+            self.meets_classes(parameter, t)?;
+        }
+        let nested = d.bounds.iter().enumerate().map(|(i, b)| {
+            let b = m.substitution.application(b);
+            self.follow(&b, d.projected.contains(&i))
+        });
+        Ok(Evidence::Implementation(Rc::new(Selected {
+            declaration: d,
+            nested: nested.collect::<Result<_>>()?,
+            matched: m,
+        })))
     }
     /// Concrete declarations used by successful evidence queries, including
     /// prerequisites. A declared bound needs no concrete implementation here.
     pub fn selected_implementations(&self) -> impl Iterator<Item = &'p ImplDecl> + '_ {
         self.proven
             .iter()
-            .filter_map(|(_, evidence)| match evidence {
+            .filter_map(|(_, evidence, _)| match evidence {
                 Evidence::Bound | Evidence::Components(_) => None,
                 Evidence::Implementation(selected) => Some(selected.declaration),
             })
@@ -314,7 +523,27 @@ impl<'p> Environment<'p> {
         if self.associated(*id, *member)?.indices.len() != own.len() {
             return Err("wrong logical argument count".into());
         }
-        match self.evidence(&app)? {
+        // Under a projected bound the head alone decides: that the receiver
+        // implements the trait is a requirement of its own
+        // (`core.check.impl.founded.assoc`).
+        let evidence = if self.counting {
+            self.sized(std::iter::once(&app.receiver).chain(&app.types))?;
+            if self.bound_evidence(&app) || self.normalized_bound_evidence(&app) {
+                Evidence::Bound
+            } else if self.components(&app).is_some() {
+                Evidence::Components([].into())
+            } else {
+                let (declaration, matched) = self.head(&app)?;
+                Evidence::Implementation(Rc::new(Selected {
+                    declaration,
+                    matched,
+                    nested: vec![],
+                }))
+            }
+        } else {
+            self.evidence(&app)?
+        };
+        match evidence {
             Evidence::Bound => Ok(changed.then(|| {
                 Ty::Assoc(
                     *id,
@@ -352,9 +581,21 @@ impl<'p> Environment<'p> {
         }
     }
     pub fn classes(&mut self, t: &Ty) -> Result<Classes> {
+        if !self.counting {
+            return self.derive_classes(t);
+        }
+        if let Some(c) = self.classed.get(t) {
+            return Ok(*c);
+        }
+        let c = self.derive_classes(t)?;
+        self.classed.insert(t.clone(), c);
+        Ok(c)
+    }
+    fn derive_classes(&mut self, t: &Ty) -> Result<Classes> {
         const PLAIN: Classes = Classes {
             copy: true,
             discard: true,
+            plain: true,
         };
         self.query(Query::Classes(t.clone()), |this| {
             let ty = this.normalize(t)?;
@@ -364,6 +605,7 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: p.copy,
                         discard: p.discard,
+                        plain: p.copy,
                     }
                 }
                 Ty::Assoc(id, _, _, _, member, _) => {
@@ -371,6 +613,7 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: a.copy,
                         discard: a.discard,
+                        plain: a.copy,
                     }
                 }
                 Ty::Atom(_) | Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) => PLAIN,
@@ -383,6 +626,7 @@ impl<'p> Environment<'p> {
                         let part = this.classes(t)?;
                         c.copy &= part.copy;
                         c.discard &= part.discard;
+                        c.plain &= part.plain;
                     }
                     c
                 }
@@ -392,11 +636,16 @@ impl<'p> Environment<'p> {
                     let mut c = Classes {
                         copy: d.copy,
                         discard: d.discard,
+                        plain: d.discard && !d.drops,
                     };
                     for f in &d.fields {
                         let f = this.classes(&subst.ty(f))?;
                         c.copy &= f.copy;
                         c.discard &= d.drops || f.discard;
+                        c.plain &= f.plain;
+                    }
+                    if d.union {
+                        c.discard = c.plain;
                     }
                     c
                 }
@@ -463,7 +712,11 @@ impl<'p> Environment<'p> {
                 }
                 self.evidence(&a)?;
             }
-            Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => self.well_formed(u)?,
+            Ty::Ptr(u) | Ty::Slice(u) => self.well_formed(u)?,
+            Ty::Array(u, n) => {
+                self.well_formed(u)?;
+                self.well_formed(n)?;
+            }
             Ty::FnPtr(ps, r) => {
                 for (_, t) in ps {
                     self.well_formed(t)?;
@@ -499,6 +752,23 @@ impl<'p> Environment<'p> {
     }
 }
 
+/// Whether `t` has at most `left` names and parameters, those subtracted
+/// (the sizes of `core.check.impl.founded`).
+fn fits(t: &Ty, left: &mut usize) -> bool {
+    let Some(rest) = left.checked_sub(1) else {
+        return false;
+    };
+    *left = rest;
+    match t {
+        Ty::Apply(_, ts, _) => ts.iter().all(|t| fits(t, left)),
+        Ty::Assoc(_, s, ts, ..) => fits(s, left) && ts.iter().all(|t| fits(t, left)),
+        Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => fits(t, left),
+        Ty::FnPtr(ps, r) => ps.iter().all(|(_, t)| fits(t, left)) && fits(r, left),
+        Ty::ExternFn(ps, r) => ps.iter().all(|t| fits(t, left)) && fits(r, left),
+        Ty::Param(_) | Ty::Atom(_) => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -530,6 +800,7 @@ mod tests {
                 id: SHOW,
                 fungible: false,
                 scope: false,
+                typed: false,
                 parameters: vec![],
                 indices: vec![Param::At(0)],
                 bounds: vec![],
@@ -542,6 +813,8 @@ mod tests {
                 application: obligation(wrapper(0), var(1)),
                 bounds: vec![obligation(Ty::Param(Param::At(0)), var(1))],
                 associated: vec![],
+                projected: vec![],
+                fixed: vec![],
             }],
         );
         let key = Term::Scope(1, ItemId(2));

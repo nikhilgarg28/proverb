@@ -59,6 +59,19 @@ pub(crate) fn unsupported(what: &str) -> Error {
     }
 }
 
+/// The error of a program with a run-time type `t`, declared aligned to a
+/// number `n` that is no alignment (`layout.repr.align`).
+fn misaligned(t: &ty::RTy, n: u64) -> Error {
+    Error {
+        kind: ErrorKind::Refused,
+        function: None,
+        message: format!(
+            "`{t}` cannot be built: its alignment {n} is not a power of two of at most 2^28"
+        ),
+        path: vec![],
+    }
+}
+
 fn rejected(e: c::error::CoreError) -> Error {
     Error {
         kind: ErrorKind::Rejected,
@@ -185,6 +198,20 @@ impl<'p> Checked13<'p> {
         &self.functions
     }
 
+    /// The target the program was checked for, little-endian and with the
+    /// pointer-sized C model, which Core does not state.
+    pub fn target(&self) -> proverb_target::Target {
+        use proverb_target::{Endian, PointerWidth, Target};
+        let width = match self.program.pointer_width {
+            Some(32) => PointerWidth::W32,
+            _ => PointerWidth::W64,
+        };
+        Target {
+            scalar_align: self.program.scalar_align,
+            ..Target::new(width, Endian::Little)
+        }
+    }
+
     /// The store the program's terms are in.
     pub fn store(&self) -> &'p proverb_store::terms::Store {
         self.st
@@ -215,6 +242,8 @@ pub(crate) struct Cx<'p> {
     /// Found when a body first calls a member with a default at a receiver
     /// that only its caller knows.
     overridden: std::sync::OnceLock<Arc<Overridden>>,
+    /// [`Cx::may_misalign`], once it is asked for.
+    may_misalign: std::sync::OnceLock<FxSet<Name>>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -332,6 +361,23 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The number that a struct type is declared aligned to
+    /// (`Kernel.Program.alignNumber`).
+    fn align_number(&self, t: &c::Ty) -> Option<u64> {
+        let c::Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let d = declared(&self.p.structs, name)?;
+        d.align.as_ref()?;
+        d.align_number(&ty::bind(&d.type_params, args).ok()?)
+    }
+
+    /// The alignment in bytes that a struct type is declared with
+    /// (`layout.repr.align`, `Kernel.Program.declaredAlign`).
+    pub(crate) fn declared_align(&self, t: &c::Ty) -> Option<u64> {
+        self.align_number(t).and_then(proverb_target::alignment)
+    }
+
     fn new(
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
@@ -351,6 +397,7 @@ impl<'p> Cx<'p> {
             entries: Entries::All,
             prebuilt: 0,
             overridden: Default::default(),
+            may_misalign: Default::default(),
         };
         for decl in &p.statics {
             let storage = match &decl.init {
@@ -556,7 +603,7 @@ impl Instance {
             InstanceKey::Thunk { r#trait: name, .. }
             | InstanceKey::Entry { r#trait: name, .. }
             | InstanceKey::Uncalled { r#trait: name, .. }
-            | InstanceKey::SharedNamedGlue(name) => each(name),
+            | InstanceKey::SharedNamedGlue(name, _) => each(name),
             // Their types are among those of the instance.
             InstanceKey::Function { .. }
             | InstanceKey::Shared(_)
@@ -602,7 +649,8 @@ pub enum InstanceKey {
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
-    SharedNamedGlue(Name),
+    /// A struct or enum and its const arguments.
+    SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
 }
 
@@ -753,8 +801,8 @@ pub(crate) fn own_bound(cx: &Cx<'_>, b: &c::Bound, scope: &[c::TyParam]) -> c::B
 }
 
 /// The runtime members of a trait, in declaration order: the first entries
-/// of its member table. A size and an alignment per associated type follow
-/// them.
+/// of its member table. The words of a type record follow them for each
+/// associated type.
 pub(crate) fn runtime_members<'p>(
     cx: &Cx<'p>,
     r#trait: &str,
@@ -765,7 +813,7 @@ pub(crate) fn runtime_members<'p>(
 
 /// Which instances of generic functions are specialized and which go
 /// through their function's shared body (issues/witness-table-dictionaries.md,
-/// P1). The choice is made per generic function from the program alone, so
+/// P1). The choice is made from the program and the type arguments alone, so
 /// it is the same on every thread and for every thread count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Specialization {
@@ -810,17 +858,31 @@ impl From<Specialization> for Policy {
 }
 
 impl Cx<'_> {
-    /// Whether calls of the function `name`, declared `sig`, run its one
-    /// shared body. A call passes that body what it needs to know of the type
-    /// arguments, so it is another call than one of a specialized instance.
-    /// Only where a function of the instance's own signature is needed, as
-    /// for its address, an adapter calls the shared body.
+    /// Whether calls of the function `name`, declared `sig`, at these type
+    /// arguments run its one shared body. A call passes that body what it
+    /// needs to know of the type arguments, so it is another call than one of
+    /// a specialized instance. Only where a function of the instance's own
+    /// signature is needed, as for its address, an adapter calls the shared
+    /// body.
     ///
     /// A function forced by [`Cx::constraints`] is compiled once per argument
     /// whatever the policy, and so is one without type parameters, whose
-    /// instances differ only in the lengths of arrays. A primitive operation
-    /// has no body.
-    pub(crate) fn shares(&self, name: &str, sig: &c::FnSig) -> bool {
+    /// instances differ only in the lengths of arrays. So is an instance at a
+    /// slice, text, or a struct around one: a shared body holds a place of
+    /// its parameter's type as one address, and such a place is an address
+    /// and a length. A primitive operation has no body.
+    pub(crate) fn shares(&self, name: &str, sig: &c::FnSig, types: &[c::Ty]) -> bool {
+        self.shares_any(name, sig) && self.fits_shared(types)
+    }
+
+    /// Whether a shared body can have these type arguments.
+    pub(crate) fn fits_shared(&self, types: &[c::Ty]) -> bool {
+        !types.iter().any(|t| self.descriptor(t).unwrap_or(true))
+    }
+
+    /// [`Cx::shares`] at any type arguments that [`Cx::fits_shared`] holds
+    /// for.
+    pub(crate) fn shares_any(&self, name: &str, sig: &c::FnSig) -> bool {
         if sig.type_params.is_empty() || sig.intrinsic.is_some() {
             return false;
         }

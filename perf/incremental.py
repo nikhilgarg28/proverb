@@ -56,7 +56,7 @@ def check_timeline(row):
         if "build-library" not in names:
             required.update(("map", "container", "frozen-terms", "prefix-check",
                              "validate-program", "decode-program", "decode-bodies",
-                             "index-definitions", "index-signatures", "decode-env",
+                             "index-signatures", "decode-env",
                              "freeze-admit", "freeze", "admit",
                              "restore-resolved", "restore-types"))
             # Account for both halves exactly once. Worker overlap is
@@ -85,7 +85,7 @@ def check_timeline(row):
             signatures, = records(row, "library-signatures", 1)
             if not 0 < signatures["eager"] <= signatures["decoded"] <= signatures["rows"]:
                 raise RuntimeError(f"inconsistent library signature counts {signatures}")
-            for name in ("library-definitions", "library-elaboration", "library-prelude", "library-uses", "library-syntax"):
+            for name in ("library-elaboration", "library-uses", "library-syntax"):
                 table, = records(row, name, 1)
                 if not 0 <= table["decoded"] < table["rows"]:
                     raise RuntimeError(f"lost demand-driven loading {table}")
@@ -100,13 +100,11 @@ def check_timeline(row):
             elif typed["decoded"] == typed["rows"]:
                 raise RuntimeError(f"lost demand-driven typed headers {typed}")
             # This explicit edit uses primitive operations and no library
-            # logic helpers. Allow a small fixed prelude for checking it.
+            # logic helpers.
             if (row["fresh"] and row["sample"] and row.get("modules")
                     and row.get("ranges") and row.get("edit_method")):
                 # A new process follows what it restores of the program.
                 budget(row, "finite-instantiation", (3, 10))
-                budget(row, "library-prelude", (0,), "decoded")
-                budget(row, "library-definitions", (24,), "decoded")
                 # This projected closure needs no complete specialization
                 # graph. Do not decode the generic library to skip its roots.
                 budget(row, "library-signatures", (640,), "decoded")

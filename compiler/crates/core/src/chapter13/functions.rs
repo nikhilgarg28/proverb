@@ -19,6 +19,7 @@ pub(super) struct Function<'p> {
 /// It can be used again after the checker proves the same name, signature
 /// and body positions, and the same implementations. Ordinary construction
 /// still validates duplicates, and so does [`Directory::revise`].
+#[derive(Default)]
 pub struct Directory {
     names: Names,
     /// Where the body of each ordinary signature is.

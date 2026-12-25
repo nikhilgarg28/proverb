@@ -136,7 +136,7 @@ impl ResidentBodies {
         let site = |job| match job {
             Job::Function(i) => Some((sigs.fns[i].file, sigs.fns[i].node)),
             Job::Header(header) => Some(header.source(resolved, sigs)),
-            Job::Associated(..) | Job::Struct(_) => None,
+            Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => None,
         };
         let reached: Option<FastSet<_>> = jobs.map(site).collect();
         Some(reached?.into_iter().collect())
