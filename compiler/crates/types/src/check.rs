@@ -3574,9 +3574,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// one, with the view; those of `ty` itself if it is that type and
     /// they are known; fresh ones otherwise. An argument has to be checked
     /// against its type in the logic, not only inferred: `r - 1` is an
-    /// `Int`, and a `Nat` with a proof where a `Nat` is expected. One that
-    /// declares its own model is inferred: the logic may hold the type or
-    /// that model there.
+    /// `Int`, and a `Nat` with a proof where a `Nat` is expected. One with
+    /// run-time values is inferred: the logic may hold its model there.
     fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, Option<View>) {
         if let Some(ty) = ty
             && let Some((of, l, view)) = self.model_view(ty)
@@ -3592,10 +3591,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let args = known
                 .into_iter()
                 .map(|t| {
-                    if self.declares_model(t) {
-                        self.fresh(VarKind::Any)
-                    } else {
+                    if self.held_as_itself(t) {
                         t
+                    } else {
+                        self.fresh(VarKind::Any)
                     }
                 })
                 .collect();
@@ -3620,16 +3619,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(self.resolved_type(p))
     }
 
-    /// Whether `t` is a run-time struct or enum with a `Model` impl of its
-    /// own, not the structural one.
-    fn declares_model(&mut self, t: Ty) -> bool {
+    /// Whether the logic holds a value of `t` only as a `t`: a logical type,
+    /// or a run-time struct or enum with a structural model whose arguments
+    /// are all such types, as `Option<Nat>` is.
+    fn held_as_itself(&mut self, t: Ty) -> bool {
         let t = self.shallow(t);
-        let runtime = matches!(self.tys.kind(t), Kind::Adt(id, _)
-            if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical));
-        runtime
+        if self.snap(t) == t {
+            return true;
+        }
+        let Kind::Adt(_, l) = self.tys.kind(t) else {
+            return false;
+        };
+        let args = self.tys.list(l).to_vec();
+        !args.is_empty()
+            && args.into_iter().all(|a| self.held_as_itself(a))
             && self
                 .model_projection(t)
-                .is_some_and(|m| self.model_view(m).is_none())
+                .is_some_and(|m| self.model_view(m).is_some())
     }
 
     /// A runtime value whose model is not computed here yet: a struct,

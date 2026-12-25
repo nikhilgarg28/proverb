@@ -780,22 +780,26 @@ def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) :
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
 
-/-- Whether `t` is a run-time struct or enum with a `Model` impl of its own,
-not the structural one. -/
-def declaresModel (t : Ty) : B Bool := do
+/-- Whether the logic holds a value of `t` only as a `t`: a logical type, or
+a run-time struct or enum with a structural model whose arguments are all
+such types, as `Option<Nat>` is. -/
+partial def heldAsItself (t : Ty) : B Bool := do
+  let t ← shallow t
+  if (← snapTy t) == t then return true
+  let .adt _ ts := t | return false
+  if ts.isEmpty then return false
+  for a in ts do
+    if !(← heldAsItself a) then return false
   let w := (← read).w
-  let .adt k _ ← shallow t | return false
-  let some a := w.adts[k]? | return false
-  if hasClass w a.file a.node "Logical" then return false
   let some model := w.lang.get? "model" | return false
   let some m := modelMember w model | return false
-  return (← modelView (.assoc model m [t])).isNone
+  return (← modelView (.assoc model m [t])).isSome
 
 /-- The arguments of struct or enum `key` built or matched where `exp` is
 expected: those of its structural model if `exp` is one, with the view;
 those of `exp` itself if it is that type and they are known; fresh ones
-otherwise. An argument that declares its own model is fresh too: the logic
-may hold the type or that model there. -/
+otherwise. An argument with run-time values is fresh too: the logic may hold
+its model there. -/
 def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Option View) := do
   if let some e := exp then
     if let some (k, ts, v) ← modelView e then
@@ -803,7 +807,7 @@ def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Ar
     if let .adt k ts ← shallow e then
       if k == key then
         return (← ts.toArray.mapM fun t => do
-          if ← declaresModel t then fresh else return t, none)
+          if ← heldAsItself t then return t else fresh, none)
   return (← instantiate gens, none)
 
 /-- A part of a struct or enum as read in its structural model or its
