@@ -586,7 +586,9 @@ mod tests {
             .filter(|(name, _)| name.starts_with("std::alloc::"))
             .map(|(_, d)| d.clone());
         let part: Vec<_> = ids.iter().cloned().chain(selection).collect();
-        let part = Env::of(st, 64, &part);
+        // Built here, not as a finished library (`Env::of`): its models are
+        // this program's own.
+        let part = Env::empty(64).with(st, &part);
         env.freeze();
         let (p, _) = elaborate_program_with_origins(st, &part, &ids).unwrap();
         let mut library = p.after(c::prelude());

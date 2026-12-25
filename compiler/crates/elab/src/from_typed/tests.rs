@@ -336,8 +336,10 @@ fn fill_check(p: &c::Program) -> Result<(), c::error::CoreError> {
     check(&p)
 }
 
+/// The view of the program that is elaborated, not of a finished library
+/// (`Env::of`): its models are this program's own.
 fn env(decls: &[t::TypedDecl]) -> Env {
-    st(|st| Env::of(st, 64, decls))
+    st(|st| Env::empty(64).with(st, decls))
 }
 
 fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
