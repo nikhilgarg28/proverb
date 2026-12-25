@@ -133,6 +133,15 @@ theorem validate_two_borrowed {led : Ledger R} (h : Inv led) {l : Nat} {a b : R}
   have pair := (List.perm_cons_erase first).trans ((List.perm_cons_erase second_after_first).cons a)
   exact validate_two h pair
 
+/-- One-or-two: two borrowed deeds are one deed, which has one stake, or
+two whose stakes have a valid join. -/
+theorem one_or_two {led : Ledger R} (h : Inv led) {l : Nat} {a b : R}
+    (first : a ∈ led l) (second : b ∈ led l) : a = b ∨ valid (join a b) := by
+  classical
+  by_cases same : a = b
+  · exact .inl same
+  · exact .inr (validate_two_borrowed h first second same)
+
 /-- A wrapper proves agreement when equal stakes imply equal
 snapshots and a valid join of the two stakes also implies agreement.
 Only unequal stakes require evidence of two separate deeds. -/
