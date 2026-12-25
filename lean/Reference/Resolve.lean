@@ -618,6 +618,7 @@ def argumentSpaces (w : World) (d : Def) : Array Bool :=
     match f.child it.node "Generics" with
     | none => #[]
     | some g => (f.nodes g).map (fun p => w.genericType it.file g p)
+  | .builtin _ "Ptr" | .builtin _ "Snap" | .planned _ "ModelOf" => #[true]
   | .planned _ "Ref" | .planned _ "RefMut" | .planned _ "VecIn" => #[false, true]
   | .planned _ "Lent" | .planned _ "Alive" | .planned _ "Dead" | .planned _ "Allocator" | .planned _ "Raw" | .planned _ "StringIn" => #[false]
   | _ => #[]
