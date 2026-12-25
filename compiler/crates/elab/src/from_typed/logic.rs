@@ -860,14 +860,91 @@ impl Types<'_> {
     fn bound_param(&self, ty: t::TyId) -> Option<&str> {
         match self.d.ty(ty) {
             t::Ty::Param(a) => Some(a),
-            t::Ty::Assoc { r#trait, args, .. } if self.d.path_of(*r#trait) == super::MODEL => {
-                match args.first().map(|a| self.d.ty(*a)) {
-                    Some(t::Ty::Param(a)) => Some(a),
-                    _ => None,
-                }
-            }
-            _ => None,
+            _ => super::model_param(self.d, ty),
         }
+    }
+
+    /// The bounds of this logic fn or implementation on models of type
+    /// parameters, as [`super::Env::logic_wheres`] lists them.
+    fn own_wheres(&self) -> impl Iterator<Item = &t::WhereBound> {
+        let wheres = match &self.d.kind {
+            t::DeclKind::LogicFn(f) => &f.wheres[..],
+            t::DeclKind::Impl(i) => &i.wheres,
+            _ => &[],
+        };
+        wheres
+            .iter()
+            .filter(|w| super::model_param(self.d, w.ty).is_some())
+    }
+
+    /// For each bound `ModelOf<a>: tr` of the logic fn or implementation
+    /// `path`, in order, `tr` and the proof parameter that holds its
+    /// witness, or `None` where a bound of `a` already brings one (`T: Eq`
+    /// has `ModelOf<T>: Equiv`): a trait has one witness at a model, so
+    /// that every `==` there is the same relation.
+    fn where_vars(&self, path: &str) -> Vec<(String, Option<String>)> {
+        let Some(wheres) = self.env.logic_wheres.get(path) else {
+            return vec![];
+        };
+        let bounds = |a: &str| {
+            let generics = self.env.logic_generics.get(path);
+            let own = generics.and_then(|gs| gs.iter().find(|g| g.name == a));
+            own.map_or(&[][..], |g| &g.bounds[..])
+        };
+        wheres
+            .iter()
+            .enumerate()
+            .map(|(n, (a, tr))| {
+                let mut todo: Vec<&str> = bounds(a).iter().map(|(i, _)| i.as_str()).collect();
+                let mut at = 0;
+                let mut brought = wheres[..n].iter().any(|w| w.0 == *a && w.1 == *tr);
+                while let Some(&i) = todo.get(at) {
+                    at += 1;
+                    brought |= self.env.interfaces.get(i).is_some_and(|f| {
+                        f.wheres.iter().any(|w| {
+                            w.r#trait == *tr
+                                && w.args.is_empty()
+                                && matches!(&w.at, c::TmTree::Var { x } if *x == f.params[0])
+                        })
+                    });
+                    for s in self.env.simple_supers.get(i).into_iter().flatten() {
+                        if !todo.contains(&s.as_str()) {
+                            todo.push(s);
+                        }
+                    }
+                }
+                let var = k::dict_name(&k::model_name(a), &self.core_name(tr));
+                (tr.clone(), (!brought).then_some(var))
+            })
+            .collect()
+    }
+
+    /// The proof parameters of this declaration for its bounds on models
+    /// ([`Self::where_vars`]), each with its type: the trait's interface at
+    /// the model and its supertraits' witnesses in scope.
+    pub(super) fn where_binders(&self, node: t::NodeId) -> R<Vec<(String, c::TmTree)>> {
+        let vars = self.where_vars(self.d.path_of(self.d.path));
+        let mut open = vec![];
+        for (w, (tr, var)) in self.own_wheres().zip(vars) {
+            let (Some(var), Some(iface)) = (var, self.env.interfaces.get(&tr)) else {
+                continue;
+            };
+            let (args, _) = self.bound_witness(node, &w.bound, w.ty, None)?;
+            open.push((var, t_::apps(t_::c(&iface.name, &[]), args)));
+        }
+        // each after those its type names: its supertraits' witnesses
+        let mut out: Vec<(String, c::TmTree)> = vec![];
+        while !open.is_empty() {
+            let ready = open.iter().position(|(_, ty)| {
+                let waits = |x: &str| open.iter().any(|(y, _)| y == x);
+                !ty.any_var(&waits)
+            });
+            let Some(j) = ready else {
+                return unsupported(node, "bounds on a model that need each other");
+            };
+            out.push(open.remove(j));
+        }
+        Ok(out)
     }
 
     /// `<X as Model>::M` at a concrete `X`: `X`, which logic reads as its
@@ -3272,18 +3349,18 @@ impl Types<'_> {
 
     /// `ty`'s key (`logic.typeid`, `Kernel.typeIdOf`): its constructor's
     /// atom over its parts' keys, a type parameter's read from its bound
-    /// `by`'s dictionary.
-    fn type_key(&self, node: t::NodeId, by: &t::TraitRef, ty: t::TyId) -> R<c::TmTree> {
+    /// `tr`'s dictionary.
+    fn type_key(&self, node: t::NodeId, tr: &str, ty: t::TyId) -> R<c::TmTree> {
         use c::typeid::{atom, path, spine};
         let keys = |ts: &[t::TyId]| {
             ts.iter()
-                .map(|u| self.type_key(node, by, *u))
+                .map(|u| self.type_key(node, tr, *u))
                 .collect::<R<Vec<_>>>()
         };
         let flag = |b: bool| atom(b as u64);
         Ok(match self.d.ty(ty) {
             t::Ty::Param(a) => {
-                let (_, w) = self.bound_witness(node, by, ty, None)?;
+                let (_, w) = self.witness_in_scope(node, tr, &[], ty, None)?;
                 c::typeid::typed_key(&self.model_var(a), w)
             }
             t::Ty::Adt {
@@ -3305,8 +3382,8 @@ impl Types<'_> {
             t::Ty::Float { width } => spine(5, vec![atom(*width as u64)]),
             t::Ty::Str => atom(6),
             t::Ty::Never => atom(7),
-            t::Ty::Ptr(u) => spine(8, vec![self.type_key(node, by, *u)?]),
-            t::Ty::Slice(u) => spine(10, vec![self.type_key(node, by, *u)?]),
+            t::Ty::Ptr(u) => spine(8, vec![self.type_key(node, tr, *u)?]),
+            t::Ty::Slice(u) => spine(10, vec![self.type_key(node, tr, *u)?]),
             t::Ty::Tuple(ts) => spine(11, keys(ts)?),
             _ => return unsupported(node, "the key of this type"),
         })
@@ -3335,7 +3412,18 @@ impl Types<'_> {
         ty: t::TyId,
         interface: Option<&str>,
     ) -> R<(Vec<c::TmTree>, c::TmTree)> {
-        let tr = self.d.path_of(by.r#trait);
+        self.witness_in_scope(node, self.d.path_of(by.r#trait), &by.args, ty, interface)
+    }
+
+    /// [`Self::bound_witness`] for the trait `tr` at `targs`.
+    fn witness_in_scope(
+        &self,
+        node: t::NodeId,
+        tr: &str,
+        targs: &[t::TyId],
+        ty: t::TyId,
+        interface: Option<&str>,
+    ) -> R<(Vec<c::TmTree>, c::TmTree)> {
         let Some(iface) = self.env.interfaces.get(tr) else {
             return unsupported(node, "a bound whose trait has no interface");
         };
@@ -3349,7 +3437,7 @@ impl Types<'_> {
             && matches!(self.d.ty(ty), t::Ty::Param(a)
                 if self.scope_params().iter().any(|q| q.name == *a && q.logical));
         if (!direct || logical)
-            && let Some((a, i, k, vals)) = self.where_source(node, ty, tr, &by.args)?
+            && let Some((a, i, k, vals)) = self.where_source(node, ty, tr, targs)?
             && (!direct || self.bound_param(ty) == Some(a.as_str()))
         {
             let owner = &self.env.interfaces[&i];
@@ -3400,7 +3488,7 @@ impl Types<'_> {
         }
         // a key, from the type itself (`logic.typeid`, `Kernel.witnessOf`)
         if self.core_name(tr) == c::typeid::TYPED && self.bound_param(ty).is_none() {
-            let key = self.type_key(node, by, ty)?;
+            let key = self.type_key(node, tr, ty)?;
             let me = self.model_type(node, ty)?;
             let dict = c::tree::apps(c::tree::c("Typed.interface.mk", &[]), [me.clone(), key]);
             return Ok((vec![me], dict));
@@ -3408,15 +3496,34 @@ impl Types<'_> {
         let Some(a) = self.bound_param(ty) else {
             return unsupported(node, "a bound on something other than a type parameter");
         };
+        // this declaration's own bound on the parameter's model
+        if !direct
+            && let Some(var) = self
+                .where_vars(self.d.path_of(self.d.path))
+                .into_iter()
+                .zip(self.own_wheres())
+                .find_map(|((i, var), w)| var.filter(|_| i == tr && self.same_ty(w.ty, ty)))
+        {
+            if !targs.is_empty() || !iface.assocs.is_empty() {
+                return unsupported(node, "a bound on a model whose trait has parameters");
+            }
+            let mut args = vec![c::TmTree::Var {
+                x: self.model_var(a),
+            }];
+            for (s, _) in &iface.supers {
+                args.push(self.witness_in_scope(node, s, &[], ty, interface)?.1);
+            }
+            return Ok((args, c::TmTree::Var { x: var }));
+        }
         let mut args = vec![c::TmTree::Var {
             x: self.model_var(a),
         }];
-        for u in &by.args {
+        for u in targs {
             args.push(self.image(node, *u)?);
         }
         for n in &iface.assocs {
             // `Self::I::N` in the interface is `a::I::N` here.
-            args.push(self.assoc_term(node, a, tr, &by.args, n)?);
+            args.push(self.assoc_term(node, a, tr, targs, n)?);
         }
         args.extend(iface.super_dicts_at(self.env, a));
         Ok((
@@ -3424,10 +3531,7 @@ impl Types<'_> {
             c::TmTree::Var {
                 x: k::dict_name(
                     a,
-                    &k::slot_trait(
-                        &self.core_name(tr),
-                        self.bound_index(node, a, tr, &by.args)?,
-                    ),
+                    &k::slot_trait(&self.core_name(tr), self.bound_index(node, a, tr, targs)?),
                 ),
             },
         ))
@@ -3907,6 +4011,7 @@ impl Types<'_> {
                 out.push(k::dict_name(a, &k::slot_trait(&self.core_name(tr), index)));
             }
         }
+        out.extend(self.where_vars(path).into_iter().filter_map(|(_, x)| x));
         out
     }
 
@@ -3960,9 +4065,11 @@ impl Types<'_> {
             ) else {
                 return unsupported(node, "a generic implementation of this form");
             };
+            // a bound on a parameter's model names that model as `w` does
+            let domain = domain.subst(&named);
             ty = pi(domain.clone(), t);
             value = c::TmTree::Lam {
-                domain: Box::new(domain.clone()),
+                domain: Box::new(domain),
                 body: Box::new(v),
             };
         }
@@ -5807,11 +5914,7 @@ impl Types<'_> {
         if let (t::Lit::Int(digits), t::Ty::Snap(u)) = (l, self.d.ty(ty))
             && let t::Ty::Int(i) = self.d.ty(*u)
         {
-            let (width, signed) = self.int(*i);
-            let Ok(value) = digits.parse::<c::Integer>() else {
-                return unsupported(node, "an integer literal beyond 128 bits");
-            };
-            return Ok(t_::int_const(value, width, signed));
+            return self.int_snapshot(node, *i, digits);
         }
         let e = &t::Expr {
             node,
@@ -5863,6 +5966,11 @@ impl Types<'_> {
         let mut place = e;
         while let t::ExprKind::Use { place: p, .. } = &place.kind {
             place = p;
+        }
+        // a constant's number or truth value is the literal it stands for
+        // (`const.use`)
+        if let t::ExprKind::Lit(l) = &place.kind {
+            return self.lit(place, l);
         }
         if let t::ExprKind::ConstParam(_) = &place.kind {
             return self.term(place, s);
@@ -7484,6 +7592,29 @@ impl Types<'_> {
         Ok((ty, at))
     }
 
+    /// The value `digits` of the integer type `i`, with the proof that it is
+    /// in range.
+    fn int_snapshot(&self, node: t::NodeId, i: t::IntTy, digits: &str) -> R<c::TmTree> {
+        let (width, signed) = self.int(i);
+        let Ok(value) = digits.parse::<c::Integer>() else {
+            return unsupported(node, "an integer literal beyond 128 bits");
+        };
+        Ok(t_::int_const(value, width, signed))
+    }
+
+    /// The snapshot of a run-time literal: a bounded integer with the proof
+    /// that it is in range, a truth value, a character.
+    fn lit_snapshot(&self, e: &t::Expr, l: &t::Lit) -> R<c::TmTree> {
+        Ok(match (l, self.d.ty(e.ty)) {
+            (t::Lit::Int(digits), t::Ty::Int(i)) => self.int_snapshot(e.node, *i, digits)?,
+            (t::Lit::Bool(b), t::Ty::Bool) => {
+                t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[])
+            }
+            (t::Lit::Char(scalar), t::Ty::Char) => t_::char_const(u128::from(*scalar)),
+            _ => return unsupported(e.node, "this literal in logic"),
+        })
+    }
+
     /// What the declaration of the static `x` says of it.
     pub(super) fn static_at(&self, x: t::PathId) -> Option<&super::Static> {
         self.static_decl(self.d.path_of(x))
@@ -7581,6 +7712,8 @@ impl Types<'_> {
                 Some(value) => Ok(value),
                 None => unsupported(e.node, "a static of this type in logic"),
             },
+            // a constant is the literal it stands for (`const.use`)
+            K::Lit(l) => self.lit_snapshot(e, l),
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
@@ -8695,6 +8828,13 @@ impl Types<'_> {
                     if at == u && self.d.path_of(r.r#trait) == tr)
             })
         });
+        let wheres = self.env.logic_wheres.get(path).into_iter().flatten();
+        let bounds = bounds
+            && wheres.into_iter().all(|(a, tr)| {
+                matches!(impls.next(), Some(t::ImplRef::Bound(r, at))
+                    if super::model_param(self.d, *at) == Some(a)
+                        && self.d.path_of(r.r#trait) == tr)
+            });
         types && bounds && impls.next().is_none()
     }
 
@@ -8891,6 +9031,28 @@ impl Types<'_> {
                 out.append(&mut chunks[j]);
             }
         }
+        // the witnesses its proof parameters for bounds on models take
+        for (_, var) in self.where_vars(path) {
+            let Some(r) = impls.next() else {
+                return unsupported(node, "a call of a generic logic fn");
+            };
+            if var.is_none() {
+                continue;
+            }
+            out.push(match r {
+                t::ImplRef::Impl {
+                    path, args, impls, ..
+                } => {
+                    let path = self.d.path_of(*path);
+                    self.witness_selected(node, path, &[], args, impls, interface)?
+                        .0
+                }
+                t::ImplRef::Bound(by, ty) => self.bound_witness(node, by, *ty, interface)?.1,
+                t::ImplRef::Builtin { .. } => {
+                    return unsupported(node, "a logical member met by a built-in implementation");
+                }
+            });
+        }
         Ok(out)
     }
 
@@ -9040,6 +9202,7 @@ impl Types<'_> {
                 ));
             }
         }
+        out.extend(self.where_binders(node)?);
         Ok(out)
     }
 
