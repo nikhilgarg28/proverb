@@ -15,7 +15,7 @@ use proverb_erase::chapter13::{
 use proverb_syntax::configuration::Configuration;
 use proverb_sysroot::{Library, Startup};
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 /// How many targets stay that the last command did not use.
 const IDLE_TARGETS: usize = 8;
@@ -214,6 +214,7 @@ impl Session {
             live: None,
             bridges: None,
             published: Published::default(),
+            headers: Arc::default(),
             #[cfg(jit)]
             jitter: self.jitter.clone(),
         }
@@ -235,6 +236,8 @@ pub(crate) struct Target {
     live: Option<Admission>,
     bridges: Option<Bridges>,
     published: Published,
+    /// The C headers that its import blocks agree with.
+    pub(crate) headers: Arc<Mutex<proverb_c_headers::Confirmed>>,
     #[cfg(jit)]
     pub(crate) jitter: Arc<crate::jit::Resources>,
 }

@@ -11,6 +11,7 @@ pub(crate) use callbacks::is_generated;
 use crates::{BridgedCrate, LiveCrate};
 use expansion::{Expanded, ExpansionSession, Live, Outcome, Trace, expand_callbacks, expand_once};
 pub(crate) use per_file::PerFile;
+use proverb_c_headers::Concern;
 use proverb_core::chapter13::lookup::declared;
 use proverb_elab::from_typed::FnOrigins;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
@@ -267,24 +268,31 @@ struct InterfaceRevision {
 fn package_interface(
     resolved: &proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
-    foreign: &mut PerFile<bool>,
+    concerns: &mut PerFile<Concern>,
     options: &Options,
 ) -> Result<PackageInterface> {
-    let unbound_import = referenced_import(resolved);
+    // Only a test build looks at it.
+    let unbound_import = (options.test_build)
+        .then(|| referenced_import(resolved))
+        .flatten();
     let world = &resolved.world;
-    foreign.update(world, |i, file| {
-        let own = !world.beside_std(proverb_resolve::FileId(i as u32));
-        Ok::<_, Failure>(own && proverb_c_headers::concerns(file))
+    concerns.update(world, |i, file| {
+        let library = world.beside_std(proverb_resolve::FileId(i as u32));
+        Ok::<_, Failure>(match library {
+            true => Concern::default(),
+            false => Concern::of(file),
+        })
     })?;
-    let foreign: Vec<_> = foreign.values().copied().collect();
+    let concerns: Vec<_> = concerns.values().collect();
     let sigs = &checked.sigs;
-    let (headers, errors) = proverb_c_headers::probes(resolved, sigs, options.target.c, &foreign);
+    let (headers, errors) = proverb_c_headers::probes(resolved, sigs, options.target.c, &concerns);
     if !errors.is_empty() {
         let errors = errors.iter().map(|(file, d)| (*file, d));
         report(&resolved.world.files, errors, options.json);
         return Err(Failure::reported());
     }
-    let imports = proverb_c_headers::imports(resolved, sigs, &foreign);
+    let imports = proverb_c_headers::imports(resolved, sigs, &concerns);
+    let foreign: Vec<_> = concerns.iter().map(|concern| concern.any()).collect();
     let foreign = foreign_interface(resolved, sigs, &foreign, options.json)?;
     let main = root_main(resolved, checked)
         .map(|(id, _)| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
@@ -882,7 +890,7 @@ pub struct FrontendSession {
     /// Of name resolution and of type checking.
     reports: [Reports; 2],
     /// The files with a declaration that C can see or that is C's.
-    foreign: PerFile<bool>,
+    foreign: PerFile<Concern>,
     expansion: ExpansionSession,
     resolution: proverb_resolve::ResolutionSession,
     growth: Option<proverb_core::generics::chapter13::GrowthSession>,

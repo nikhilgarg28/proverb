@@ -537,6 +537,42 @@ fn a_program_in_memory_goes_on_from_the_last_one() {
 }
 
 #[test]
+fn an_import_is_checked_again_when_its_header_is_another_one() {
+    let main = |code: u32| {
+        format!(
+            "use \"local.h\" {{ trusted \"C standard\" fn abs(n: i32) -> i32; }}\n\
+             fn main() -> u32 {{ if abs(-5i32) == 5i32 {{ {code}u32 }} else {{ 1u32 }} }}\n"
+        )
+    };
+    let w = Workspace::new(&main(42));
+    let header = |text: &str| {
+        w.0.write("src/local.h", text);
+        // It has to be older than the check that is kept.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let run = |code: i32| {
+        let out = w.run(&["run"]);
+        assert_eq!(out.status.code(), Some(code), "{}", said(&out));
+        said(&out)
+    };
+    header("int abs(int);");
+    run(42);
+    w.0.write("src/main.prvb", main(43));
+    run(43);
+    header("long abs(long);");
+    assert!(run(1).contains("error[P0909]"));
+    header("int abs(int n);");
+    run(43);
+    w.0.write(
+        "src/main.prvb",
+        main(44)
+            .replace("-> i32;", "-> u32;")
+            .replace("== 5i32", "== 5u32"),
+    );
+    assert!(run(1).contains("error[P0909]"));
+}
+
+#[test]
 fn a_command_has_its_own_options() {
     let w = Workspace::new(
         "use std::perm::Abort;\n\

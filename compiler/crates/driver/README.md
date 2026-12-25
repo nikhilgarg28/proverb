@@ -378,6 +378,14 @@ do not look for one. The key has the normalized signed rows, and each saved
 step names two rows, a pivot and a result. A plan that does not work is
 replaced by a search. `--timings` reports these lookups under `linear-plan`.
 
+### C headers
+
+Each `use "x.h"` block is checked against its header by the C compiler. The
+daemon keeps what the host's compiler accepted, with the size and times of
+every file that it read, and runs it again when one of them is another file,
+or when a file is there now that it would have read instead. A toolchain
+from a lock file and `--verify-incremental` always run it.
+
 ### Tests in memory
 
 On Linux x86-64 a development build runs tests without an executable, with

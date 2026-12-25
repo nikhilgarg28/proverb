@@ -16,7 +16,10 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 pub(crate) fn preparation_error(
@@ -340,12 +343,20 @@ fn check_headers(
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
+    confirmed: Option<&Mutex<proverb_c_headers::Confirmed>>,
 ) -> Result<()> {
     if source.headers.is_empty() {
         return Ok(());
     }
     let errors = timings
         .measure("c-headers", || {
+            if toolchain.is_none()
+                && !options.verify_incremental
+                && let Some(confirmed) = confirmed
+            {
+                let mut confirmed = confirmed.lock().unwrap_or_else(|e| e.into_inner());
+                return confirmed.check(&source.headers);
+            }
             proverb_c_headers::check(&source.headers, |scratch, dir| match toolchain {
                 None => Ok(proverb_c_headers::host_compiler(scratch, dir)),
                 Some(pin) => {
@@ -418,8 +429,16 @@ fn build(
     let mut main = None;
     // A target links what C can see of it anew.
     let links = live.is_some();
+    let headers = live.as_ref().map(|target| target.headers.clone());
     let mut admit = |source: &Chapter13Source, checked: &Checked13<'_>, timings: &mut Timings| {
-        check_headers(source, loaded, options, timings, toolchain)?;
+        check_headers(
+            source,
+            loaded,
+            options,
+            timings,
+            toolchain,
+            headers.as_deref(),
+        )?;
         if options.needs_entry() {
             let entry = timings.measure("entry-check", || {
                 checked_main(source, checked, loaded, options)
