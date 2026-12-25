@@ -615,10 +615,10 @@ machine/claim-forge.reject.prvb:21 P0204: stopped: P0103 on line 5
 machine/claim-from-snapshot.reject.prvb:22 P0200: stopped: P0103 on line 5
 machine/claim-given-back-wrong.reject.prvb:22 P0312: wrong: reports P0100
 machine/claim-other-index.reject.prvb:21 P0200: stopped: P0103 on line 5
-machine/claim-stale-after-write.reject.prvb:101 P0312: stopped: P0103 on line 6
+machine/claim-stale-after-write.reject.prvb:103 P0312: stopped: P0103 on line 6
 machine/claim-swap-states.reject.prvb:21 P0313: wrong: reports P0100
 machine/claim-without-invariant.reject.prvb:22 P0312: wrong: reports P0100
-machine/claim-write-other-field.reject.prvb:101 P0312: stopped: P0103 on line 6
+machine/claim-write-other-field.reject.prvb:103 P0312: stopped: P0103 on line 6
 machine/claim-wrong-stake.reject.prvb:25 P0312: wrong: reports P0100
 machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5

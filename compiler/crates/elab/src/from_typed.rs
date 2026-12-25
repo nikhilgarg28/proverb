@@ -7784,6 +7784,10 @@ struct LoopCx {
     /// unlabeled `break` or `continue` is of the loop around it
     /// (`ops.try.control`).
     try_block: bool,
+    /// Whether the code being elaborated is the loop's `else` block, which
+    /// is outside the loop: an unlabeled `break` or `continue` there is of
+    /// the loop around it (`ops.loop.gives`).
+    in_else: bool,
     l: String,
     dest: Dest,
     depth: usize,
@@ -12824,11 +12828,13 @@ impl<'a> Body<'a> {
         // are made where they can name the block's proofs
         if let Some(b) = els {
             let dest = self.loops[i].dest.clone();
+            self.loops[i].in_else = true;
             let tail = self.statements(b, false)?;
             match &tail {
                 Some(e) => self.expr_into(e, dest)?,
                 None => self.unit_into(dest),
             }
+            self.loops[i].in_else = false;
             if self.ended() {
                 return Ok(());
             }
@@ -12908,7 +12914,7 @@ impl<'a> Body<'a> {
 
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
         let found = self.loops.iter().rposition(|cx| match label {
-            None => !cx.try_block,
+            None => !cx.try_block && !cx.in_else,
             Some(_) => cx.label == *label,
         });
         match found {
@@ -13338,12 +13344,24 @@ impl<'a> Body<'a> {
         let names = self.names.clone();
         let mut kept: Vec<t::LocalId> = vec![];
         let mut stale = Stale::new();
+        // the flows this loop's body adds to the loops around it, as its
+        // `else` block may, are those of the last time it is run
+        let around: Vec<(usize, usize)> = self
+            .loops
+            .iter()
+            .map(|cx| (cx.conts.len(), cx.breaks.len()))
+            .collect();
         let (stmt, cx, written, kept_params) = loop {
+            for (cx, &(conts, breaks)) in self.loops.iter_mut().zip(&around) {
+                cx.conts.truncate(conts);
+                cx.breaks.truncate(breaks);
+            }
             self.fresh = fresh;
             self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
                 try_block: once,
+                in_else: false,
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),
@@ -15690,7 +15708,45 @@ impl<'a> Body<'a> {
                 },
             });
         }
+        self.copies_first(es, &mut args)?;
         Ok(args)
+    }
+
+    /// Read each of the `args` copied out of a place that another one lends
+    /// by `&mut` into a temporary. Core reads a copied place as part of the
+    /// call, which has the exclusive access. In the source the read ends
+    /// with its expression, before the call (`values.exclusive.extent`).
+    fn copies_first<E: std::borrow::Borrow<t::Expr>>(
+        &mut self,
+        es: &[E],
+        args: &mut [c::Arg],
+    ) -> R<()> {
+        for i in 0..args.len() {
+            let c::Arg::Val {
+                o: c::Operand::Copy { p },
+            } = &args[i]
+            else {
+                continue;
+            };
+            let lent = args.iter().any(|a| match a {
+                c::Arg::Mut { p: q } => separation(p, q) != Separation::Disjoint,
+                c::Arg::Muts { ps } => ps.iter().any(|q| separation(p, q) != Separation::Disjoint),
+                _ => false,
+            });
+            if !lent {
+                continue;
+            }
+            let o = c::Operand::Copy { p: p.clone() };
+            let e = es[i].borrow();
+            let ty = self.ty(e)?;
+            let x = self.temp(ty);
+            let p = c::Place::Loc { x };
+            self.write_at(e.node, p.clone(), c::RVal::Use { o });
+            args[i] = c::Arg::Val {
+                o: c::Operand::Copy { p },
+            };
+        }
+        Ok(())
     }
 
     /// Whether `e` is a call of a function whose result has proof parts,
@@ -18694,7 +18750,7 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
     let mut n = 0;
     for (i, (p, pw)) in uses.iter().enumerate() {
         for (q, qw) in &uses[i + 1..] {
-            if (*pw || *qw) && parted_at_elements(p, q) {
+            if (*pw || *qw) && separation(p, q) == Separation::AtElements {
                 n += 1;
             }
         }
@@ -18702,12 +18758,23 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
     n
 }
 
-/// Whether two places of one root first differ at two elements or ranges
-/// (`PathSep`'s `Given` case).
-fn parted_at_elements(p: &c::Place, q: &c::Place) -> bool {
-    fn path(p: &c::Place, out: &mut Vec<c::Place>) -> Option<c::Place> {
+/// How two places lie to each other, as far as their paths tell (`PathSep`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Separation {
+    /// They have different roots or first differ at two fields.
+    Disjoint,
+    /// They first differ at two elements or ranges of one sequence, which
+    /// are apart where a proof says so.
+    AtElements,
+    /// One is the other or a part of it, or nothing tells them apart.
+    Overlap,
+}
+
+fn separation(p: &c::Place, q: &c::Place) -> Separation {
+    /// The root of `p`, and its steps from there in `out`.
+    fn path<'p>(p: &'p c::Place, out: &mut Vec<&'p c::Place>) -> &'p c::Place {
         let base = match p {
-            c::Place::Loc { .. } | c::Place::Stat { .. } => return Some(p.clone()),
+            c::Place::Loc { .. } | c::Place::Stat { .. } => return p,
             c::Place::Field { p: b, .. }
             | c::Place::Elem { p: b, .. }
             | c::Place::Range { p: b, .. }
@@ -18715,12 +18782,12 @@ fn parted_at_elements(p: &c::Place, q: &c::Place) -> bool {
             | c::Place::AnyPayload { p: b } => b,
         };
         let root = path(base, out);
-        out.push(p.clone());
+        out.push(p);
         root
     }
     let (mut ps, mut qs) = (vec![], vec![]);
     if path(p, &mut ps) != path(q, &mut qs) {
-        return false;
+        return Separation::Disjoint;
     }
     // A step compared without its proof, as the checker compares the
     // evaluated steps.
@@ -18735,12 +18802,11 @@ fn parted_at_elements(p: &c::Place, q: &c::Place) -> bool {
         _ => false,
     };
     let sequence = |a: &c::Place| matches!(a, c::Place::Elem { .. } | c::Place::Range { .. });
-    for (a, b) in ps.iter().zip(&qs) {
-        if !same(a, b) {
-            return sequence(a) && sequence(b);
-        }
+    match ps.into_iter().zip(qs).find(|(a, b)| !same(a, b)) {
+        Some((c::Place::Field { .. }, c::Place::Field { .. })) => Separation::Disjoint,
+        Some((a, b)) if sequence(a) && sequence(b) => Separation::AtElements,
+        _ => Separation::Overlap,
     }
-    false
 }
 
 /// `p[i; proof]`, `i` a `usize` of `width` bits.
