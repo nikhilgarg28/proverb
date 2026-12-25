@@ -35,6 +35,10 @@ root = "ProofKernelMain"
 name = "term-store"
 root = "TermStoreMain"
 
+[[lean_exe]]
+name = "proof-library"
+root = "ProofLibraryMain"
+
 [[lean_lib]]
 name = "ExeRoots"
 roots = ["Export", "ReferenceMain"]
