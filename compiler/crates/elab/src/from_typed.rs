@@ -5373,9 +5373,9 @@ fn fill_definitions(
         uses.extend(d.def.value.constants());
         items.push(order::Item::new([d.name.as_str()], uses));
     }
-    let impls: Vec<&c::Impl> = p.impls.iter().collect();
-    let groups = laws::law_groups(st, &impls);
-    laws::order_after_laws(&mut items, &groups);
+    // the search program has the library's definitions, not these
+    let relations = k.view().relations(|p| laws::relations(st, p, &ready));
+    laws::order_after_laws(&mut items, &relations);
     // a decider brings its proof and its lemmas, all admitted at its turn
     let read: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
     for (d, uses) in deciders.iter().zip(&read) {
