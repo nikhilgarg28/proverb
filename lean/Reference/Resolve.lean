@@ -1226,7 +1226,7 @@ partial def generics (n : Nat) : M Unit := do
       if let some (tok, _) := later then report "P0116" tok
       defaulted := true
     | none =>
-      let closure := (f.child p "Ident").any fun t => (f.text t).startsWith "$Closure"
+      let closure := (f.child p "Ident").any (isClosureGeneric <| f.text ·)
       if defaulted && !closure then report "P0116" p
 
 /-- Parameters in order: each type sees the parameters before it, and a
