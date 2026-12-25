@@ -1,0 +1,13 @@
+{
+  "question": "Does a fact proved through a named view hold of the view an accessor returns?",
+  "spec": [
+    "core.check.element",
+    "core.check.alias"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Buffer { items: [u32; 3] }\n\nfn copy_to(x: &mut [u32], y: &[u32]) gives(@(final!(x) === y)) {\n    loop {}\n}\n\nfn filled(b: &mut Buffer, from: &[u32]) -> (r: &mut [u32]) gives(@(r === from)) {\n    let v = &mut b.items[..];\n    copy_to(&mut v, &from);\n    v\n}\n"
+  }
+}

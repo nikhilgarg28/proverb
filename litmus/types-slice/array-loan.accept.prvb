@@ -1,0 +1,14 @@
+//~ question: Can a caller use an exact-length proof to lend a mutable slice as an array?
+//~ spec: types.slice.array-loan, core.check.array-loan
+//~ rfc: 0103
+
+use std::slice::as_mut_array;
+
+fn write(a: &mut [u32; 2]) {
+    a[1] = 42;
+}
+
+fn update(s: &mut [u32]) needs(@(s.len() === 2)) {
+    let a = &mut as_mut_array<u32, 2>(&mut s);
+    write(&mut a);
+}

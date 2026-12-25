@@ -12,6 +12,25 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
 }
 
+/// What a fact fixes a run-time number to is read into products and
+/// predicates, as it is for a logical variable.
+#[test]
+fn a_known_run_time_number_is_read_into_the_facts() {
+    assert_source_returns_42(include_str!("source-runs/known-run-time-numbers.prvb"));
+}
+
+#[test]
+fn a_matches_fact_is_read_at_a_value_that_is_known() {
+    assert_source_returns_42(include_str!(
+        "source-runs/opened-facts-at-known-values.prvb"
+    ));
+}
+
+#[test]
+fn an_inherent_implementation_can_ask_more_than_its_type() {
+    assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
+}
+
 #[test]
 fn a_loop_indexes_beside_its_counter() {
     assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
@@ -20,6 +39,11 @@ fn a_loop_indexes_beside_its_counter() {
 #[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn an_if_with_a_large_condition_is_read_by_its_condition() {
+    assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));
 }
 
 #[test]
@@ -65,6 +89,50 @@ fn consuming_a_generic_record_proves_the_extracted_field() {
 #[test]
 fn sibling_tag_matches_keep_guard_order_across_payloads() {
     assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
+}
+
+#[test]
+fn a_matches_anywhere_in_a_condition_tells_both_sides_what_it_came_to() {
+    assert_source_returns_42(include_str!("source-runs/matches-conditions.prvb"));
+}
+
+#[test]
+fn a_matches_in_a_condition_states_no_more_than_it_came_to() {
+    for (body, code) in [
+        (
+            "if matches!(o, Option::Some(k) if k < 5) { prove!(matches!(o, Option::Some(k) if k < 4)); }",
+            "P0312",
+        ),
+        (
+            "if !matches!(o, Option::Some(k) if k < 5) { prove!(!matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if n > 1 && matches!(o, Option::Some(_)) { } else { prove!(!matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if n > 1 || matches!(o, Option::Some(_)) { prove!(matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if matches!(o, Option::Some(_)) { o = Option::None; prove!(matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "while matches!(o, Option::Some(_)) { break; } prove!(!matches!(o, Option::Some(_)));",
+            "P0312",
+        ),
+        // a binding by reference holds the value while the guard runs
+        (
+            "if n > 1 && matches!(o, Option::Some(k) if { o = Option::None; k < 5 }) { }",
+            "P0307",
+        ),
+    ] {
+        let source =
+            format!("use std::option::Option;\nfn f(mut o: Option<u32>, n: u32) {{ {body} }}");
+        assert_eq!(first_code(&source), code, "{source}");
+    }
 }
 
 #[test]
@@ -219,6 +287,13 @@ fn erase_concrete_and_recursive_trait_evidence() {
     }
 }
 
+/// A logic fn with a measure opens at a value read from a run-time place,
+/// also one that a loop has written.
+#[test]
+fn a_measured_logic_fn_opens_at_run_time_values() {
+    assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
+}
+
 #[test]
 fn select_the_first_matching_borrowed_payload() {
     for text in [
@@ -332,6 +407,11 @@ fn generic_while_conditions_execute_in_both_profiles() {
 }
 
 #[test]
+fn a_supertrait_at_two_arguments_reaches_each_implementation() {
+    assert_source_returns_42(include_str!("source-runs/supertrait-at-two-arguments.prvb"));
+}
+
+#[test]
 fn erased_member_calls_select_the_override_or_default() {
     let laws = include_str!("../../elab/tests/charter-laws.prvb");
     let member = include_str!("../../elab/tests/deed-charter-member.prvb");
@@ -386,7 +466,125 @@ fn a_remainder_by_one_subtraction_is_the_remainder() {
     assert_source_returns_42(include_str!("source-runs/rem-once.prvb"));
 }
 
+/// The natural of an `Int` is what its own proof says it is, whatever bound
+/// the scope has.
 #[test]
+fn an_integer_passed_as_a_natural_is_that_number() {
+    assert_source_returns_42(include_str!("source-runs/naturals-of-integers.prvb"));
+}
+
+/// It is that number and no other: each bound is exact.
+#[test]
+fn an_integer_passed_as_a_natural_is_no_other_number() {
+    let callee = "logic fn f(x: Nat, y: Nat, h: @(x === y)) -> Nat { x }\n";
+    for source in [
+        "logic fn g(a: Nat, b: Nat, h: @(b <= a)) -> Nat { f(a - b, a - b + 1, _) }",
+        "logic fn g(z: Int, h: @(0 <= z)) -> Nat { f(z, 0, _) }",
+        "logic fn g(z: Int) -> Nat { f(z, z, _) }",
+        "logic fn g(a: Nat) -> Nat { f(a - 1, a - 1, _) }",
+    ] {
+        let report = proverb_testkit::litmus::report(&format!("{callee}{source}"));
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn logical_integer_order_proofs_erase_from_generic_comparisons() {
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/logical-order-client.prvb"),
+        r#"
+        fn main() -> u32 {
+            let x = 0u8;
+            let y = 255u8;
+            if ordered_pair(&x, &y) && ordered_pair(&y, &y) && !ordered_pair(&y, &x) {
+                42
+            } else {
+                0
+            }
+        }
+        "#
+    ));
+}
+
+#[test]
+fn tuple_lexicographic_order_matches_rust() {
+    let values = [(0u8, 255u8), (1, 0), (1, 1), (255, 0)];
+    let mut program = String::from("use std::cmp::Ordering;\nfn main() -> u32 {\n");
+    for (i, (a, b)) in values.iter().enumerate() {
+        program.push_str(&format!("let v{i} = ({a}u8, {b}u8);\n"));
+    }
+    for (i, x) in values.iter().enumerate() {
+        for (j, y) in values.iter().enumerate() {
+            let expected = x.cmp(y);
+            let le = expected.is_le();
+            program.push_str(&format!(
+                "if (v{i} <= v{j}) != {le} {{ return 0; }}\n\
+                 if !matches!(<(u8, u8) as Ord>::cmp(&v{i}, &v{j}), Ordering::{expected:?}) {{ return 0; }}\n"
+            ));
+        }
+    }
+    program.push_str("42 }");
+    assert_source_returns_42(&program);
+}
+
+#[test]
+fn comparison_direction_matches_rust_through_twelve_fields() {
+    let mut program = String::from(include_str!("../../elab/tests/comparison-direction.prvb"));
+    program.push_str("\nfn main() -> u32 {\n");
+    let examples = [
+        [0_u8; 12],
+        [1; 12],
+        [2; 12],
+        {
+            let mut last = [1; 12];
+            last[11] = 2;
+            last
+        },
+        {
+            let mut first = [0; 12];
+            first[0] = 2;
+            first
+        },
+    ];
+    for (i, values) in examples.iter().enumerate() {
+        let fields = values
+            .iter()
+            .map(|v| format!("{v}u8"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        program.push_str(&format!("let v{i} = ({fields});\n"));
+    }
+    let examples =
+        examples.map(|[a, b, c, d, e, f, g, h, i, j, k, l]| (a, b, c, d, e, f, g, h, i, j, k, l));
+    for (i, left) in examples.iter().enumerate() {
+        for (j, right) in examples.iter().enumerate() {
+            program.push_str(&format!(
+                "if ordered(&v{i}, &v{j}) != {} {{ return 0; }}\n\
+                 if strict(&v{i}, &v{j}) != {} {{ return 0; }}\n",
+                left <= right,
+                left < right,
+            ));
+        }
+    }
+    program.push_str("42\n}\n");
+    assert_source_returns_42(&program);
+}
+
+#[test]
+fn runtime_code_computes_the_numbers_of_the_logic_it_takes() {
+    assert_source_returns_42(include_str!("source-runs/numbers-of-the-logic.prvb"));
+}
+
+#[test]
+fn a_value_of_the_logic_is_assigned_as_a_proof_is() {
+    assert_source_returns_42(include_str!(
+        "source-runs/values-of-the-logic-assigned.prvb"
+    ));
+}
+
+#[test]
+
 fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/borrow-exclusive.prvb"));
 }
@@ -394,6 +592,24 @@ fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
 #[test]
 fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
     assert_source_returns_42(include_str!("source-runs/linear-definitions.prvb"));
+}
+
+#[test]
+fn linear_solves_the_equations_of_many_steps() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
+}
+
+/// A loop unrolled by hand names every step, and each is one more unknown for
+/// `linear`, up to its limit of 64.
+#[test]
+fn linear_follows_sixty_named_steps() {
+    let steps: String = (0..60)
+        .map(|k| format!("let i{} = i{k} + 1; ", k + 1))
+        .collect();
+    assert_source_returns_42(&format!(
+        "fn walk(i0: u32, n: u32) -> (r: u32) needs(@(i0 + 60 < n)) gives(@(r < n)) {{ {steps} i60 }}
+         fn main() -> u32 {{ walk(2, 100).wrapping_sub(20) }}"
+    ));
 }
 
 /// A definition adds only what it says: the bound is exact, and a variable
@@ -431,6 +647,29 @@ fn a_disequality_excludes_only_its_value() {
         let error = report.all().next().expect(source);
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
+}
+
+/// The function that makes a descriptor returns it by value: its own slot
+/// has ended when the caller reads the place.
+#[test]
+fn a_returned_slice_outlives_the_function_that_cut_it() {
+    assert_source_returns_42(include_str!("source-runs/lent-slice.prvb"));
+}
+
+/// A copy of the descriptor would lose a write to the field beside it.
+#[test]
+fn a_returned_struct_holds_a_slice_and_nothing_else() {
+    let source = "struct Tail { FIELD xs: [u32] }
+        fn same(t: &Tail) -> (r: &Tail) { t }
+        fn main() -> u32 { 42 }";
+    let alone = proverb_testkit::litmus::erased(&source.replace("FIELD", ""));
+    if let Some(error) = alone.all().next() {
+        panic!("{}", error.rendered);
+    }
+    let beside = proverb_testkit::litmus::erased(&source.replace("FIELD", "n: u32,"));
+    let error = beside.all().next().expect("a slice next to another field");
+    assert_eq!(error.code, "P0300", "{}", error.rendered);
+    assert!(error.message.contains("a slice next to other fields"));
 }
 
 #[test]
@@ -527,13 +766,33 @@ fn first_code(source: &str) -> String {
 }
 
 #[test]
+fn a_trait_s_logic_fn_takes_the_snapshot_of_a_struct_or_enum() {
+    assert_source_returns_42(include_str!("source-runs/law-over-snapshot.prvb"));
+}
+
+#[test]
 fn array_fills_store_the_value_in_every_element() {
     assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
 }
 
 #[test]
+fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
+    assert_source_returns_42(include_str!("source-runs/many-element-writes.prvb"));
+}
+
+#[test]
 fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
     assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
+}
+
+#[test]
+fn a_proof_reads_a_difference_that_a_proof_in_the_goal_names() {
+    assert_source_returns_42(include_str!("source-runs/subtraction-in-a-proof.prvb"));
+}
+
+#[test]
+fn a_law_denies_a_member_or_goes_on_from_it() {
+    assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
 }
 
 #[test]

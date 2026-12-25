@@ -20,6 +20,14 @@ fn-contract/unit-inputs-before-erasure.accept.prvb P0300
 gen-exact-equiv/option-model.accept.prvb P0312
 gen-exact-equiv/runtime-branch.accept.prvb P0312
 gen-instance/two-keys-one-instance.accept.prvb P0300
+gen-recursion/depth-limit.accept.prvb P0237
+gen-recursion/ends-as-used.accept.prvb P0237
+gen-recursion/leaf-with-own-chain.accept.prvb P0237
+gen-recursion/many-small-types.accept.prvb P0237
+gen-recursion/nested-closures.accept.prvb P0100
+gen-recursion/next-type-by-trait.accept.prvb P0237
+gen-recursion/receiver-shrinks.accept.prvb P0237
+gen-recursion/type-that-doubles.accept.prvb P0237
 gen-trait/typed-members-erased-permissions-variant-2.accept.prvb P0312
 gen-trait/typed-members-erased-permissions-variant-3.accept.prvb P0300
 gen-trait/typed-members-erased-permissions-variant-4.accept.prvb P0312
@@ -47,7 +55,6 @@ logic-decide/named-condition.accept.prvb P0300
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-hole/constructor-facts.accept.prvb P0017
 logic-match-refine/arm-states-variable.accept.prvb P0225
-logic-prop/witness-as-logical-result.accept.prvb P0312
 logic-prop/witness-used-in-proof.accept.prvb P0300
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0300
 machine/assign-replace-then-drop.accept.prvb P0103
@@ -186,6 +193,8 @@ types-logical/recursive-proof-of-other-field.accept.prvb P0300
 types-logical/size-equation.accept.prvb P0300
 types-logical/snapshot-numeral-inferred.accept.prvb P0225
 types-param/linear-elements-consumed.accept.prvb P0300
+types-slice/array-loan.accept.prvb P0100
+types-slice/empty-array-loan.accept.prvb P0100
 types-static/address-for-c.accept.prvb P0100
 types-static/empty-text-address.accept.prvb P0100
 types-static/form-literals.accept.prvb P0100

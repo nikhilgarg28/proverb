@@ -7,6 +7,7 @@ gen-impl/std-dictionary-selection.reject.prvb: P0103 Read Wrap Other
 gen-impl/std-member-contracts-variant-2.reject.prvb: P0103 Measure
 gen-impl/std-member-contracts.reject.prvb: P0103 Measure
 gen-member/qualified-unknown-trait-step.reject.prvb: Missing
+gen-recursion/nested-closures.accept.prvb: t row x
 gen-trait/bound-equality-contract-variant-2.reject.prvb: P0112 P0112 P0110
 gen-trait/bound-equality-contract-variant-3.reject.prvb: P0112 P0112 P0110
 gen-trait/bound-equality-contract.reject.prvb: P0112 P0112 P0110
@@ -150,6 +151,9 @@ types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
+types-slice/array-loan-width.reject.prvb: std::slice
+types-slice/array-loan.accept.prvb: std::slice
+types-slice/empty-array-loan.accept.prvb: std::slice
 types-static/address-for-c.accept.prvb: Static
 types-static/empty-text-address.accept.prvb: Static
 types-static/form-generic-unknown.reject.prvb: Literal Static

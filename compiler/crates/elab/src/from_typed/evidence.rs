@@ -4,7 +4,7 @@
 //! checks it by substitution and equality and selects nothing
 //! (`core.check.evidence`).
 
-use super::{MODEL, R, Types, unsupported};
+use super::{MODEL, R, TraitBound, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
 use proverb_typed as t;
@@ -33,21 +33,13 @@ impl Types<'_> {
             } => {
                 let name = self.d.path_of(*path).to_string();
                 let types = self.tys(st, node, args)?;
-                let mut indices = self.index_ids(st, node, indices)?;
-                if let Some(slots) = self.env.index_slots.get(&name) {
-                    let mut opaque = indices.into_iter();
-                    let read = slots.iter().map(|slot| match slot {
-                        Some(slot) => slot.read(recv?),
-                        None => opaque.next(),
-                    });
-                    let Some(all) = read.collect::<Option<_>>() else {
-                        return unsupported(
-                            node,
-                            "an implementation whose logical parameters its type does not fix",
-                        );
-                    };
-                    indices = all;
-                }
+                let indices = self.index_ids(st, node, indices)?;
+                let Some(indices) = self.impl_indices(st, &name, indices, recv) else {
+                    return unsupported(
+                        node,
+                        "an implementation whose logical parameters its type does not fix",
+                    );
+                };
                 let reqs = self.evidence_for_bounds(st, node, &name, impls, &types)?;
                 Ok(c::Ev::Impl {
                     name,
@@ -75,6 +67,28 @@ impl Types<'_> {
                 })
             }
         }
+    }
+
+    /// What the logical parameters of the implementation at `path` are where
+    /// it is for `recv`: the opaque ones as the type checker names them, in
+    /// `opaque`, the others read from `recv` ([`super::IndexSlot`]).
+    pub(super) fn impl_indices(
+        &self,
+        st: &mut Store,
+        path: &str,
+        opaque: Vec<c::Tm>,
+        recv: Option<&c::Ty>,
+    ) -> Option<Vec<c::Tm>> {
+        let Some(slots) = self.env.index_slots.get(path) else {
+            return Some(opaque);
+        };
+        let mut opaque = opaque.into_iter();
+        let width = self.env.pointer_width;
+        let read = slots.iter().map(|slot| match slot {
+            Some(slot) => slot.read(st, width, recv?),
+            None => opaque.next(),
+        });
+        read.collect()
     }
 
     /// The evidence for each bound Core sees of the type parameters of the
@@ -188,7 +202,9 @@ impl Types<'_> {
     /// of the associated type `ty` of one, among those its trait declares
     /// on it), and the supertraits from that bound's trait to `by`'s, each
     /// by its position among its trait's supertraits; the shortest path,
-    /// the first bound with one.
+    /// the first bound with one. A trait can be reached at several argument
+    /// lists: a path to `by`'s own is taken before one to others, which an
+    /// argument the type checker worked out further can differ from.
     fn bound_path(
         &self,
         st: &mut Store,
@@ -196,73 +212,81 @@ impl Types<'_> {
         ty: t::TyId,
         by: &t::TraitRef,
     ) -> R<Option<(usize, Vec<usize>)>> {
-        let want = self.d.path_of(by.r#trait);
-        // the traits of the bounds the receiver has, as Core lists them
-        let declared: Vec<(String, Option<&[t::TyId]>)> = match self.d.ty(ty) {
-            t::Ty::Param(a) => {
+        let traits = &self.env.trait_bounds;
+        // the types a trait's declaration names, where `me` meets it
+        let sigma = |tr: &str, me: &c::Ty, args: &[c::Ty]| {
+            let params = traits.get(tr).map_or(&[][..], |b| &b.params);
+            let mut sigma = vec![("Self".to_string(), me.clone())];
+            sigma.extend(params.iter().cloned().zip(args.iter().cloned()));
+            sigma
+        };
+        let recv = self.ty(st, node, ty)?;
+        // the bounds the receiver has, as Core lists them
+        let declared: Vec<TraitBound> = match (self.d.ty(ty), &recv) {
+            (t::Ty::Param(a), _) => {
                 let Some(q) = self.scope_params().iter().find(|q| q.name == *a) else {
                     return Ok(None);
                 };
-                q.bounds
-                    .iter()
-                    .filter(|b| self.d.path_of(b.r#trait) != MODEL)
-                    .map(|b| (self.d.path_of(b.r#trait).to_string(), Some(&b.args[..])))
+                let mut bounds = vec![];
+                for b in &q.bounds {
+                    let tr = self.d.path_of(b.r#trait);
+                    if tr != MODEL {
+                        bounds.push(TraitBound {
+                            r#trait: tr.to_string(),
+                            args: self.tys(st, node, &b.args)?,
+                        });
+                    }
+                }
+                bounds
+            }
+            (t::Ty::Assoc { r#trait, name, .. }, c::Ty::Assoc { args, .. })
+                if matches!(args.first(), Some(c::Ty::Param { .. })) =>
+            {
+                let tr = self.d.path_of(*r#trait);
+                let Some(bounds) = traits.get(tr) else {
+                    return Ok(None);
+                };
+                let sigma = sigma(tr, &args[0], &args[1..]);
+                (bounds.assocs.iter())
+                    .filter(|(n, _)| n == name)
+                    .map(|(_, b)| b.at(&sigma))
                     .collect()
             }
-            t::Ty::Assoc {
-                r#trait,
-                name,
-                args,
-                ..
-            } if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_))) => self
-                .env
-                .assoc_bounds
-                .get(self.d.path_of(*r#trait))
-                .into_iter()
-                .flatten()
-                .filter(|(n, _)| n == name)
-                .map(|(_, tr)| (tr.clone(), None))
-                .collect(),
             _ => return Ok(None),
         };
-        // a declared bound of the trait at the same arguments first
-        let wanted = self.tys(st, node, &by.args)?;
-        for (k, (tr, args)) in declared.iter().enumerate() {
-            if tr == want
-                && let Some(args) = args
-                && self.tys(st, node, args)? == wanted
-            {
-                return Ok(Some((k, vec![])));
-            }
-        }
-        // else the shortest path through supertraits
-        let mut todo: std::collections::VecDeque<(usize, String, Vec<usize>)> = declared
-            .iter()
+        let want = TraitBound {
+            r#trait: self.d.path_of(by.r#trait).to_string(),
+            args: self.tys(st, node, &by.args)?,
+        };
+        let mut todo: std::collections::VecDeque<_> = declared
+            .into_iter()
             .enumerate()
-            .map(|(k, (tr, _))| (k, tr.clone(), vec![]))
+            .map(|(k, b)| (k, b, vec![]))
             .collect();
-        let mut seen: Vec<(usize, String)> = vec![];
-        while let Some((k, tr, via)) = todo.pop_front() {
-            if tr == want {
+        let mut seen: Vec<(usize, TraitBound)> = vec![];
+        let mut at_others = None;
+        while let Some((k, b, via)) = todo.pop_front() {
+            if b == want {
                 return Ok(Some((k, via)));
             }
-            if seen.contains(&(k, tr.clone())) {
+            if b.r#trait == want.r#trait && at_others.is_none() {
+                at_others = Some((k, via.clone()));
+            }
+            // a path longer than there are traits repeats one, at arguments
+            // that may grow without end
+            if via.len() > traits.len() || seen.iter().any(|(j, s)| (*j, s) == (k, &b)) {
                 continue;
             }
-            seen.push((k, tr.clone()));
-            for (j, s) in self
-                .env
-                .supertraits
-                .get(&tr)
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                let mut next = via.clone();
-                next.push(j);
-                todo.push_back((k, s.clone(), next));
+            if let Some(bounds) = traits.get(&b.r#trait) {
+                let sigma = sigma(&b.r#trait, &recv, &b.args);
+                for (j, s) in bounds.supers.iter().enumerate() {
+                    let mut next = via.clone();
+                    next.push(j);
+                    todo.push_back((k, s.at(&sigma), next));
+                }
             }
+            seen.push((k, b));
         }
-        Ok(None)
+        Ok(at_others)
     }
 }

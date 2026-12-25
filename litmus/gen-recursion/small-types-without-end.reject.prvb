@@ -1,0 +1,35 @@
+//~ question: Are calls without end found where the types hardly grow?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+// Binary numbers, lowest digit first. `Inc` is the next number.
+trait Bin { type Inc: Bin; }
+
+struct End {}
+
+struct Zero<B> { rest: Option<B> }
+
+struct One<B> { rest: Option<B> }
+
+impl Bin for End { type Inc = One<End>; }
+
+impl<B: Bin> Bin for Zero<B> { type Inc = One<B>; }
+
+impl<B: Bin> Bin for One<B> { type Inc = Zero<B::Inc>; }
+
+trait Go { fn go<B: Bin, S: Go>(&self, b: Option<B>, next: &S) -> u32; }
+
+struct Count {}
+
+impl Go for Count {
+    fn go<B: Bin, S: Go>(&self, _b: Option<B>, next: &S) -> u32 {
+        let up: Option<B::Inc> = None;
+        next.go(up, &next) //~ error[P0237]: main needs Count::go at each binary number, without end
+    }
+}
+
+fn main() -> u32 {
+    let count = Count {};
+    let zero: Option<End> = None;
+    count.go(zero, &count)
+}

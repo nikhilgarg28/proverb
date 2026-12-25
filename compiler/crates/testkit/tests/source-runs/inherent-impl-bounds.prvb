@@ -1,0 +1,51 @@
+// An inherent implementation can ask more of a type parameter than its type
+// does, or name the bounds in another order. A value of the type still needs
+// only what the type asks (`elab.evidence`).
+trait A { fn a(&self) -> u32; }
+
+trait B { fn b(&self) -> u32; }
+
+struct Both {}
+
+impl A for Both { fn a(&self) -> u32 { 40u32 } }
+
+impl B for Both { fn b(&self) -> u32 { 2u32 } }
+
+struct OnlyA {}
+
+impl A for OnlyA { fn a(&self) -> u32 { 7u32 } }
+
+struct Wrap<T: A> { t: T }
+
+impl<T: B + A> Wrap<T> {
+    fn b(&self) -> u32 { self.t.b() }
+}
+
+enum Maybe<T: A> { One(T), Zero }
+
+impl<T: A + B> Maybe<T> {
+    fn b(&self) -> u32 {
+        match self {
+            Maybe::One(t) => t.b(),
+            Maybe::Zero => 0u32,
+        }
+    }
+}
+
+fn wrap<T: A>(t: T) -> Wrap<T> { Wrap { t: t } }
+
+fn first<T: A>(w: &Wrap<T>) -> u32 { w.t.a() }
+
+//~ exit 42
+fn main() -> u32 {
+    let w = wrap(Both {});
+    if first(&w) != 40u32 { return 1u32; }
+    if w.b() != 2u32 { return 2u32; }
+    let only = wrap(OnlyA {});
+    if first(&only) != 7u32 { return 3u32; }
+    let one: Maybe<Both> = Maybe::One(Both {});
+    if one.b() != 2u32 { return 4u32; }
+    let zero: Maybe<Both> = Maybe::Zero;
+    if zero.b() != 0u32 { return 5u32; }
+    42u32
+}
