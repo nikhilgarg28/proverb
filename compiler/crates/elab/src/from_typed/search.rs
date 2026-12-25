@@ -5913,7 +5913,7 @@ fn tag_certificate(
         tm!(st, [fun snap [pi from to]])
     };
     let arms = st.tms_items(arms);
-    let arms = variants(st, s)?
+    let arms = variants(k, st, s)?
         .into_iter()
         .zip(arms)
         .map(|((variant, fields), mut arm)| {
@@ -5924,6 +5924,7 @@ fn tag_certificate(
                 arm = body;
             }
             let accepted = bool_value(st, arm)?;
+            let variant = st.name(variant).to_string();
             let values: Vec<Tm> = (0..fields.len() as u32)
                 .rev()
                 .map(|i| mk::bound(st, i))
