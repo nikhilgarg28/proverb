@@ -146,11 +146,10 @@ impl<T: Tree> Shared<T> {
 
 impl SharedTm {
     /// The kernel term of this closed term, in a program that declares
-    /// `types` ([`kernel::lower_closed_at`]).
-    pub fn lowered(&self, types: TypeDecls<'_>) -> Result<SharedTerm, String> {
-        let mut st = Store::new();
-        let t = self.intern(&mut st)?;
-        kernel::lower_closed_at(&mut st, types, terms::TmId(t))
+    /// `types` ([`kernel::lower_closed_at`]), whose ids are `st`'s.
+    pub fn lowered(&self, st: &mut Store, types: TypeDecls<'_>) -> Result<SharedTerm, String> {
+        let t = self.intern(st)?;
+        kernel::lower_closed_at(st, types, terms::TmId(t))
     }
 }
 

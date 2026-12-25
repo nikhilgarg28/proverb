@@ -12,6 +12,7 @@ pub use foundation::proof::{
     check,
     compute,
     linear,
+    search,
     same,
     or_else,
     find,

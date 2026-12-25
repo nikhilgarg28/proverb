@@ -444,7 +444,7 @@ fn reaches<'p>(
 /// Whether the fields of the struct or enum `name` mention it, themselves
 /// or through the fields of the declarations they mention
 /// (`Program.mentionsItself`).
-pub(super) fn mentions_itself(p: &Program, name: &str) -> bool {
+pub fn mentions_itself(p: &Program, name: &str) -> bool {
     reaches(p, name, mentioned, |t| {
         let mut here = vec![];
         mentioned(t, &mut here);
