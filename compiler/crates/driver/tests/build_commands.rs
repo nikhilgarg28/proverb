@@ -12839,30 +12839,23 @@ fn a_function_returns_a_borrowed_permission() {
     }
 }
 
-/// A place whose type has no value at run time is returned as nothing, from
-/// a shared body too.
+/// A call takes a free value for an entry of `needs`, and says that the only
+/// one is held when there is no other.
 #[test]
-fn a_function_returns_a_borrowed_permission() {
+fn a_call_finds_a_free_value_for_an_entry() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
-    w.write(
-        "Proverb.toml",
-        "[package]\nname = \"returned_permission\"\n",
-    );
-    w.write(
-        "src/main.prvb",
-        include_str!("../../elab/tests/returned-permission.prvb"),
-    );
-    for backend in backends() {
-        for profile in ["dev", "release"] {
-            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
-            assert_eq!(
-                out.status.code(),
-                Some(42),
-                "{backend} {profile}: {}",
-                text(&out)
-            );
-        }
+    w.write("Proverb.toml", "[package]\nname = \"free_entry\"\n");
+    let source = include_str!("../../elab/tests/free-entry.prvb");
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    for body in ["let _held = &mut only; write();", "write_with(&mut only);"] {
+        let held = format!("{source}\nfn held() needs(only: &mut Book) {{ {body} }}\n");
+        w.write("src/main.prvb", &held);
+        let out = w.run(&["run"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains("P0307"), "{body}: {}", text(&out));
     }
 }
 
