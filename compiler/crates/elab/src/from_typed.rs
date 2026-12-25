@@ -16708,12 +16708,14 @@ impl<'a> Body<'a> {
             if !self.tys.value_entry(*ty) {
                 continue;
             }
-            // With none free, take one that a borrow or an accessor's call
-            // holds: the checker says that it is held.
+            // With none free, a borrow takes one that is held: the checker
+            // says what holds it. What an accessor's call took is no value
+            // to move, so there a move has none in scope.
             let found = match self.find_value(node, q, written[slot], &used)? {
                 None => {
+                    let from = if *m == t::Mode::Val { 0 } else { held };
                     let any = Reserved {
-                        entries: used.entries[held..].to_vec(),
+                        entries: used.entries[from..].to_vec(),
                         places: vec![],
                     };
                     self.find_value(node, q, written[slot], &any)?
