@@ -2581,7 +2581,7 @@ impl CheckedLogicEnv {
     /// Whether this environment was made in `st` or a store it extends,
     /// after exactly these inductive types and reserved names. A checker
     /// can then start from its definitions ([`Self::revise`]).
-    pub(crate) fn declared_after<'a>(
+    pub fn declared_after<'a>(
         &self,
         st: &Store,
         inductives: impl Iterator<Item = &'a Inductive>,
@@ -2733,12 +2733,21 @@ impl CheckedLogicEnv {
             before_trial: None,
         }
     }
-    /// Admit one more inductive type (RFC 0031) after what is admitted,
-    /// which its `after` then says. An error leaves the environment not to
-    /// be used again.
-    pub fn admit_inductive(&mut self, mut inductive: Inductive) -> Result<()> {
+    /// Admit one more inductive type (RFC 0031) after what is admitted. Its
+    /// `after` says which admitted definition is the last that it rests on. An
+    /// error leaves the environment not to be used again.
+    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
         self.own();
-        inductive.after = self.definitions.last().map(|d| d.name.clone());
+        let follows = match &inductive.after {
+            Some(d) => self.kernel.is_definition(d),
+            None => !self.kernel.rests_on_definition(&inductive),
+        };
+        if !follows {
+            return Err(format!(
+                "{} does not say which definition it follows",
+                inductive.name
+            ));
+        }
         self.kernel.admit_inductive(&inductive)?;
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
