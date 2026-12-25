@@ -1722,8 +1722,17 @@ def Path.ir (p : Path) : IPlace := { root := p.root, path := p.proj }
 /-- The storage of a static: for a `str`, its text's bytes as `[u8; n]`. -/
 def staticStorage (P : Kernel.Program) (d : Kernel.StaticDecl) : Except String RTy :=
   match d.init with
-  | Const.str text => pure (.array (.int 8 false) text.utf8ByteSize)
+  | .const (.str text) => pure (.array (.int 8 false) text.utf8ByteSize)
   | _ => rty P d.ty
+
+/-- The type of a static's value: for a `static mut`, of what its place
+stores. -/
+def staticStored (P : Kernel.Program) (d : Kernel.StaticDecl) : Except String Kernel.Ty :=
+  if d.mutable then
+    match staticMutOf P d.ty with
+    | some T => pure T
+    | none => .error (unsupported "a static mut whose place is not a `StaticMut`")
+  else pure d.ty
 
 def constant : Const → Except String IOperand
   | .int v 32 false _ => if v < 0 || v ≥ 2 ^ 32 then .error (unsupported "a u32 constant out of range")
@@ -1735,6 +1744,28 @@ def constant : Const → Except String IOperand
   | .unit => pure .unit
   -- Checked Core holds text only as a static's initializer.
   | .str _ => .error (unsupported "a string constant as an operand")
+
+/-- The initial value of a static of type `T`: the parts of the data that
+have a runtime value, as in a value a function builds. -/
+partial def datumInit (T : Kernel.Ty) (d : Datum) : Except String IInit := do
+  let T := normTy P T
+  let each (Us : List Kernel.Ty) (xs : List Datum) : Except String (List IInit) :=
+    (Us.zip xs).filterMapM fun (U, x) => do
+      if (← rty P (normTy P U)).isRuntime then some <$> datumInit U x else pure none
+  match d, T with
+  | .const (.str text), _ =>
+    pure (.parts (text.toUTF8.toList.map fun b => .value (.integer 8 false b.toNat)))
+  | .const c, _ => .value <$> constant c
+  | .fields xs, .tuple Us .. => .parts <$> each Us xs
+  | .fields xs, _ => return .parts (← each ((← structFields P T).map (·.2)) xs)
+  | .variant v xs, _ => do
+    let vs ← enumVariants P T
+    let some i := vs.findIdx? (·.1 == v)
+      | throw (unsupported "a variant its enum does not declare")
+    return .variant i (← each (vs[i]!).2 xs)
+  | .array xs, .array U _ => .parts <$> each (xs.map fun _ => U) xs
+  | .repeated x, .array U (.lit n) => return .parts (List.replicate n (← datumInit U x))
+  | _, _ => throw (unsupported "an array of a type that is not one")
 
 /-- A pointer `off` bytes past the address in local `l`, of type `*rt`. -/
 def offsetL (l : Nat) (off : IOperand) (rt : RTy) : LM Nat := do
@@ -1853,7 +1884,7 @@ partial def place : Place KTm KTy → LM PlaceL
     if !(← liftE (staticStorage P d)).isRuntime then
       throwE (unsupported "a static with no runtime value")
     match d.init with
-    | .str text =>
+    | .const (.str text) =>
       -- A `str` place is its bytes as a slice; the static stores them as
       -- an array.
       let tmp ← liftM (temp RTy.str)
@@ -4155,17 +4186,14 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     let conv : RM IType := do needed (← itype P storage)
     let (ty, r) ← conv.run reg
     reg := r
-    let init ← match d.init with
-      | .str text => pure (.parts (text.toUTF8.toList.map fun b => .value (.integer 8 false b.toNat)))
-      | c => do pure (.value (← constant c))
+    let stored ← staticStored P d
+    let runtime := (← rty P stored).isRuntime || d.init matches .const (.str _)
     -- a `static mut` starts out free
     let init ← if d.mutable then do
         let full (x : IInit) : IInit := .variant 1 [x]
-        let fs ← structFields P d.ty
-        let rts ← fs.mapM fun f => rty P f.2
         let free := full (.value (.bool false))
-        pure (.parts (if (rts.filter (·.isRuntime)).length == 2 then [full init, free] else [free]))
-      else pure init
+        if runtime then pure (.parts [full (← datumInit P stored d.init), free]) else pure (.parts [free])
+      else datumInit P stored d.init
     statics := statics ++ [(d.name, ty, init)]
   for (name, k, t, evs, entries) in tables do
     let conv : RM (IType × IInit) := do

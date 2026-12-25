@@ -160,6 +160,20 @@ inductive Const where
   | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- What a static starts with: a constant expression, evaluated
+(`const.expr`). It holds data only, and its type gives the types of its
+parts. -/
+inductive Datum where
+  | const (c : Const)
+  /-- A tuple's components or a struct's fields, in the type's order. -/
+  | fields (xs : List Datum)
+  /-- A variant of an enum or a union, with its payload. -/
+  | variant (v : String) (xs : List Datum)
+  | array (xs : List Datum)
+  /-- An array of one value at every index. -/
+  | repeated (x : Datum)
+  deriving Repr, Inhabited
+
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. Where every arrival leaves the
 place one value, `x -> v := t` defines the variable as that value, and each

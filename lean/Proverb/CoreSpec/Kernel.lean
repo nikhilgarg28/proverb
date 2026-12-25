@@ -1316,7 +1316,7 @@ structure StructDecl where
   align : Option Len := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
-its initializer is a constant. A string literal is a static of type `str`
+its initializer is data. A string literal is a static of type `str`
 with no name in the source.
 
 The type of a `static mut` is the one of its place, a `StaticMut<T>`
@@ -1324,7 +1324,7 @@ The type of a `static mut` is the one of its place, a `StaticMut<T>`
 structure StaticDecl where
   name : String
   ty : Ty
-  init : Const
+  init : Datum
   mutable : Bool := false
 
 /-- A trait, as far as the logic sees it: the family `Type → Type` of the
@@ -4310,6 +4310,47 @@ def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt 
   return ts.length == lead.length && es.length == reqs.length &&
     (reqs.zip es).all fun ((u, b), e) => checkEvidence P e u b
 
+/-- The value of `d` at the closed type `T`, or why it is none
+(`core.check.static`). Data has no logical part, and is of no sealed struct,
+whose values only its module makes. -/
+partial def datumValue (P : Program) (T : Ty) (d : Datum) : Except String KTm := do
+  let T := normTy P T
+  let K := logic P
+  let each (Us : List Ty) (xs : List Datum) : Except String (List KTm) := do
+    if Us.length != xs.length then throw "the initializer has another number of parts than its type"
+    if Us.any (·.isLogical) then throw "the initializer's type has a logical part"
+    (Us.zip xs).mapM fun (U, x) => datumValue P U x
+  match d with
+  | .const c => do
+    let U ← (constTy c : Chk Ty).mapError (·.detail)
+    if normTy P U != T then throw "the initializer has another type"
+    return K.const c
+  | .fields xs => do
+    let some fs := fieldsOf P T | throw "the initializer has another type"
+    if isSealedFrom P T none then throw "the initializer builds a sealed struct"
+    let ts ← each (fs.map (·.2)) xs
+    return if T matches .tuple .. then K.tuple T ts else K.struct T ((fs.map (·.1)).zip ts)
+  | .variant v xs => do
+    let .named n ts _ es := T | throw "the initializer has another type"
+    let some vs := (P.enums.find? (·.name == n)).bind
+        (·.variantsAt P (image P) (modelImage P) (modelFn P) ts es)
+      | throw "the initializer has another type"
+    let some Us := vs.lookup v | throw "the initializer's type has no such variant"
+    return K.variant T v (← each Us xs)
+  | .array xs => do
+    let .array U (.lit n) := T | throw "the initializer has another type"
+    return K.array U (← each (List.replicate n U) xs)
+  | .repeated x => do
+    let .array U n@(.lit _) := T | throw "the initializer has another type"
+    return K.repeated U (← datumValue P U x) n
+
+/-- The value of the immutable static `d`, which `check` has found to have
+one. -/
+def staticValue (P : Program) (d : StaticDecl) : KTm :=
+  match datumValue P d.ty d.init with
+  | .ok t => t
+  | .error why => .unrepresented why
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f, _ => P.sigs.lookup f
@@ -4339,7 +4380,7 @@ def decls (P : Program) : Decls KTm KTy where
       e.variantsAt P (image P) (modelImage P) (modelFn P) ts es
     | _ => none
   statics x := (P.statics.find? fun d => d.name == x).map fun d =>
-    (d.ty, if d.mutable then staticMutValue P d else (logic P).const d.init)
+    (d.ty, if d.mutable then staticMutValue P d else staticValue P d)
   scopeEnter := scopeMember P "enter"
   scopeExit := scopeMember P "exit"
   exitOf f k := scopeExitOf P f k
@@ -5312,15 +5353,16 @@ def Program.check (P : Program) : Chk Unit := do
     if sig.results > sig.gives.length then
       throw { decl := name, rule := "core.check.call", detail := "more logical results than gives" }
   for d in P.statics do
-    let T ← (constTy d.init : Chk Ty)
     let ty := normTy P d.ty
     let some stored := if d.mutable then staticMutOf P ty else some ty
       | throw { decl := d.name, rule := "core.check.static-mut", detail := "its place is not a `StaticMut`" }
     -- a copy would be another static with the same value
     if d.mutable && isCopy P ty then
       throw { decl := d.name, rule := "core.check.static-mut", detail := "its place can be copied" }
-    unless normTy P T == normTy P stored do
-      throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
+    unless isDiscardF P 64 stored do
+      throw { decl := d.name, rule := "core.check.static", detail := "its value would never be consumed" }
+    if let .error detail := datumValue P stored d.init then
+      throw { decl := d.name, rule := "core.check.static", detail }
   let mut erasedBodies := []
   for (name, sig, body) in P.erasedFns do
     unless sig.erased do

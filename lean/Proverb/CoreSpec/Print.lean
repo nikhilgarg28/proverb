@@ -171,6 +171,13 @@ def const : CoreSpec.Const → String
   | .unit => "()"
   | .str s => quote s
 
+partial def datum : Datum → String
+  | .const c => const c
+  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
+  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
+  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
+  | .repeated x => "[" ++ datum x ++ "; _]"
+
 mutual
 partial def place : Place KTm KTy → String
   | .loc x => x
@@ -427,7 +434,7 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ "}\n"
 
 def staticDecl (s : Kernel.StaticDecl) : String :=
-  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ const s.init ++ ";\n"
+  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
 
 /-- FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8
 hex digits. -/

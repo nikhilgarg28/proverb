@@ -965,11 +965,31 @@ inductive Outcome where
   | outOfFuel
   deriving Inhabited
 
+/-- The cells of the data `d` of type `T`, as those of the value a function
+builds. -/
+partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List Cell)
+  | .const c => pure (constCells c)
+  | .fields xs => do
+    let some fs := fieldsOf P T | stuck "a static of a type that has no fields"
+    return (← (fs.zip xs).mapM fun (f, x) => datumCells P f.2 x).flatten
+  | .variant v xs => do
+    let some vs := variantsOf P T | stuck "a static of a type that has no variants"
+    let some i := vs.findIdx? (·.1 == v) | stuck s!"no variant {v}"
+    let payload := (← ((vs[i]!).2.zip xs).mapM fun (U, x) => datumCells P U x).flatten
+    pure (.tag i :: payload ++ List.replicate ((← sizeM P T) - 1 - payload.length) .empty)
+  | .array xs => do
+    let .array U _ := T | stuck "a static of a type that is not an array"
+    return (← xs.mapM (datumCells P U)).flatten
+  | .repeated x => do
+    let .array U (.lit n) := T | stuck "a static of a type that is not an array"
+    let cs ← datumCells P U x
+    return (List.replicate n cs).flatten
+
 /-- Store every static before the run starts. -/
 def allocStatics (P : Kernel.Program) : M Unit :=
   P.statics.forM fun d => do
-    let cs := constCells d.init
     if let some T := if d.mutable then staticMutOf P d.ty else none then
+      let cs ← datumCells P (Kernel.normTy P T) d.init
       let (size, align) ← bytesM P T
       let l ← alloc (List.replicate (← sizeM P d.ty) .empty)
       let b := (← alloc (cs ++ List.replicate (size - cs.length) .empty)).block
@@ -977,9 +997,10 @@ def allocStatics (P : Kernel.Program) : M Unit :=
                                mutStatics := (l, b, false) :: h.mutStatics
                                statics := h.statics ++ [(d.name, .at l d.ty none)] }
       return
+    let cs ← datumCells P (Kernel.normTy P d.ty) d.init
     let l ← alloc cs
     let b := match d.init with
-      | .str _ => Binding.at l .str (some cs.length)
+      | .const (.str _) => Binding.at l .str (some cs.length)
       | _ => Binding.at l d.ty none
     modify fun h => { h with statics := h.statics ++ [(d.name, b)] }
 

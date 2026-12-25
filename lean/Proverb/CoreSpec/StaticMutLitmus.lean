@@ -83,9 +83,33 @@ def acquireBody : S :=
       let_ "r" (maybe T selfKey) (.variant (maybe T selfKey) "None" [] []) <|
       .ret (.move (loc "r")) [])]
 
-def static_ (name : String) (t : Ty := u8) (init : Const := .int 7 8 false false)
+def static_ (name : String) (t : Ty := u8) (init : Datum := .const (.int 7 8 false false))
     (ty : Ty := staticMut t) : StaticDecl :=
   { name, ty, init, mutable := true }
+
+/-- `struct Limits { low: u8, high: u8 }` -/
+def limits : Ty := .named "Limits" [] [] []
+def limitsDecl : StructDecl :=
+  { name := "Limits", fields := [("low", u8), ("high", u8)], copy := true, plain := true }
+
+def byte (n : Nat) : Datum := .const (.int n 8 false false)
+def tenToTwenty : Datum := .fields [byte 10, byte 20]
+
+def shared_ (name : String) (ty : Ty) (init : Datum) : StaticDecl := { name, ty, init }
+
+/-- `fn known(x: u8) -> u8 needs(@(x === n)) { x }`, so that a call of it
+needs the value of `x`. -/
+def knownSig (n : Nat) : KernelLitmus.Sig :=
+  { params := [("x", .val, u8)], ret := .owned u8
+    needs := [{ name := "is", ty := .ty (eq (intTy 8 false) (v "x") (intConst n 8 false)) }] }
+
+def give (x : String) : S := .ret (.copy (loc x)) []
+
+/-- `let x = p; return known(x)`, with the proof that `x` is `n`. -/
+def known (n : Nat) (p : Place KTm KTy) : S :=
+  let_ "x" u8 (.use (.copy p)) <|
+  let_ "r" u8 (.call { callee := .fn "known" } [.val (.copy (loc "x"))]
+    [.term (refl (intTy 8 false) (intConst n 8 false))] [] []) <| give "r"
 
 def key (x : String) : KTm := c (staticKey x)
 
@@ -104,7 +128,6 @@ def release (m x : String) (rest : S) (t : Ty := u8) : S :=
   let_ s!"back{m}" unit (at_ "unmark" t (.stat x) [.val (.move (loc s!"h{m}"))]) rest
 
 def ret (n : Int) : S := .ret (int n 8 false) []
-def give (x : String) : S := .ret (.copy (loc x)) []
 
 def store (m : String) (n : Int) (rest : S) (t : Ty := u8) (w : Nat := 8) : S :=
   op s!"stored{m}" "store" t [p_ s!"p{m}", .val (int n w false)] rest
@@ -122,13 +145,13 @@ def same (x y : String) : S :=
   let_ "u" unit (.call { callee := .fn "same", indices := [key x, key y] } [] [.term (refl nat (key x))] [] []) <| ret 0
 
 def case_ (name : String) (body : S) (expect : String := "ok") (ret : Ty := u8)
-    (statics : List StaticDecl := [static_ "FIRST", static_ "SECOND", static_ "WIDE" u64 (.int 9 64 false false)])
-    (structs := [staticMutDecl, turnDecl, heldDecl]) (mark := markSig) (storage := storageSig)
-    (slots := slotDecl true) : TraitCase :=
+    (statics : List StaticDecl := [static_ "FIRST", static_ "SECOND", static_ "WIDE" u64 (.const (.int 9 64 false false))])
+    (structs := [staticMutDecl, turnDecl, heldDecl, limitsDecl]) (mark := markSig) (storage := storageSig)
+    (slots := slotDecl true) (known : Nat := 20) : TraitCase :=
   { name, structs, enums := [maybeDecl, slots], statics, body, expect, sig := { params := [], ret := .owned ret }
-    bodies := [("pair_get", pairGetBody), ("acquire", acquireBody)]
+    bodies := [("pair_get", pairGetBody), ("acquire", acquireBody), ("known", give "x")]
     fns := [("pair_get", pairGetSig), ("mark", mark), ("storage", storage), ("unmark", unmarkSig), ("acquire", acquireSig),
-      ("same", sameSig), ("load", memSig .load), ("store", memSig .store)] }
+      ("same", sameSig), ("known", knownSig known), ("load", memSig .load), ("store", memSig .store)] }
 
 /-- Each case, and what its run returns if the core accepts it. -/
 def cases : List (TraitCase × Option Int) := [
@@ -164,7 +187,7 @@ def cases : List (TraitCase × Option Int) := [
     (let_ "x" u8 (.use (.copy (.field (.payload (.field (.stat "FIRST") "storage") "Full") "0"))) <| give "x")
     "core.check.select", none),
   (case_ "an initializer of another type" (ret 0) "core.check.static"
-    (statics := [static_ "FIRST" u8 (.bool true)]), none),
+    (statics := [static_ "FIRST" u8 (.const (.bool true))]), none),
   (case_ "a static mut whose place is not a StaticMut" (ret 0) "core.check.static-mut"
     (statics := [static_ "FIRST" u8 (ty := u8)]), none),
   (case_ "a static mut that can be copied" (ret 0) "core.check.static-mut"
@@ -177,7 +200,48 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "a mark that gives a run-time value more" (ret 0) "core.check.prim"
     (mark := { markSig with ret := .owned (.tuple [.bool, .bool]) }), none),
   (case_ "storage given as a pointer to another type" (ret 0) "core.check.prim"
-    (storage := { storageSig with ret := .owned (given u8 selfKey) }), none)]
+    (storage := { storageSig with ret := .owned (given u8 selfKey) }), none),
+  -- data with parts (`const.expr`)
+  (case_ "a struct in a static is known" (known 20 (.field (.stat "LIMITS") "high"))
+    (statics := [shared_ "LIMITS" limits tenToTwenty]), some 20),
+  (case_ "a struct in a static is not another value" (known 21 (.field (.stat "LIMITS") "high")) "core.check.call"
+    (statics := [shared_ "LIMITS" limits tenToTwenty]) (known := 21), none),
+  (case_ "a tuple in a static" (known 20 (.field (.field (.stat "BOTH") "1") "high"))
+    (statics := [shared_ "BOTH" (.tuple [u64, limits]) (.fields [.const (.int 9 64 false false), tenToTwenty])]), some 20),
+  (case_ "a variant in a static"
+    (.casePlace false (.stat "CHOICE") "h"
+      [("Some", .ret (.copy (.field (.payload (.stat "CHOICE") "Some") "0")) []), ("None", ret 1)])
+    (statics := [shared_ "CHOICE" (.named "Maybe" [u8] [] []) (.variant "Some" [byte 20])]), some 20),
+  (case_ "an array in a static" (known 20 (.elem (.stat "TABLE") (ixc 1) (embed (numeralLe 2 3))))
+    (statics := [shared_ "TABLE" (.array u8 (.lit 3)) (.array [byte 10, byte 20, byte 30])]), some 20),
+  (case_ "an array of one value in a static" (known 20 (.elem (.stat "TABLE") (ixc 1) (embed (numeralLe 2 3))))
+    (statics := [shared_ "TABLE" (.array u8 (.lit 3)) (.repeated (byte 20))]), some 20),
+  (case_ "storage starts with a struct"
+    (acquire "a" "LIMITS" (ret 1) (t := limits) <| load "x" "a" (t := limits) <|
+      release "a" "LIMITS" (t := limits) <| .ret (.copy (.field (loc "x") "high")) [])
+    (statics := [static_ "LIMITS" limits tenToTwenty]), some 20),
+  (case_ "storage starts unwritten"
+    (acquire "a" "PAGE" (ret 1) (t := slot u8) <| release "a" "PAGE" (t := slot u8) <| ret 20)
+    (statics := [static_ "PAGE" (slot u8) (.variant "Empty" [])]), some 20),
+  (case_ "data with a part too few" (ret 0) "core.check.static"
+    (statics := [shared_ "LIMITS" limits (.fields [byte 10])]), none),
+  (case_ "data with a part of another type" (ret 0) "core.check.static"
+    (statics := [shared_ "LIMITS" limits (.fields [byte 10, .const (.bool true)])]), none),
+  (case_ "data of a variant the type does not have" (ret 0) "core.check.static"
+    (statics := [shared_ "CHOICE" (.named "Maybe" [u8] [] []) (.variant "Other" [])]), none),
+  (case_ "an array with an element too few" (ret 0) "core.check.static"
+    (statics := [shared_ "TABLE" (.array u8 (.lit 3)) (.array [byte 10, byte 20])]), none),
+  (case_ "data of a sealed struct" (ret 0) "core.check.static"
+    (structs := [staticMutDecl, turnDecl, heldDecl, { limitsDecl with «sealed» := some "std" }])
+    (statics := [shared_ "LIMITS" limits tenToTwenty]), none),
+  (case_ "data with a logical part" (ret 0) "core.check.static"
+    (structs := [staticMutDecl, turnDecl, heldDecl,
+      { limitsDecl with fields := [("low", u8), ("high", .logical (.ty nat))] }])
+    (statics := [shared_ "LIMITS" limits tenToTwenty]), none),
+  (case_ "data of a linear struct" (ret 0) "core.check.static"
+    (structs := [staticMutDecl, turnDecl, heldDecl,
+      { limitsDecl with linear := true, copy := false, plain := false }])
+    (statics := [static_ "LIMITS" limits tenToTwenty]), none)]
 
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base

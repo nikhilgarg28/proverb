@@ -1686,10 +1686,10 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
 
 /-- `static LIMIT: u8 = 5`. -/
 def limit (init : Const := .int 5 8 false false) : StaticDecl :=
-  { name := "LIMIT", ty := u8, init }
+  { name := "LIMIT", ty := u8, init := .const init }
 
 /-- A string literal's static: `str`, initialized with its text. -/
-def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
+def hello : StaticDecl := { name := "%str0", ty := .str, init := .const (.str "hello") }
 
 /-! ## Joins (`core.check.join`, `values.open.join`) -/
 
@@ -4379,7 +4379,7 @@ def seqCases : List TraitCase :=
     { name, sig, body, expect }
   let textLength (want : Nat) (expect : String) : TraitCase :=
     { name := s!"UTF8 text length claimed to be {want}"
-      statics := [{ name := "%text", ty := .str, init := .str "é🙂" }]
+      statics := [{ name := "%text", ty := .str, init := .const (.str "é🙂") }]
       sig := { ret := .owned usz
                gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat want)))] }
       body := lenBody (.stat "%text") (refl (c "Nat") (.nat want))
