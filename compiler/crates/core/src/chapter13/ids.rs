@@ -7,6 +7,8 @@ use super::{
     Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
     StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
+use crate::proof_kernel::Inductive;
+use crate::shared::SharedTerm;
 use proverb_store::terms::{Copying, Store};
 use std::sync::Arc;
 
@@ -105,7 +107,8 @@ impl Ty {
             | Ty::Float { .. }
             | Ty::Str
             | Ty::Never
-            | Ty::Param { .. } => {}
+            | Ty::Param { .. }
+            | Ty::Const { .. } => {}
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => t.ids(m),
             Ty::Tuple { elems, .. } => types(elems, m),
             Ty::Named {
@@ -300,7 +303,7 @@ impl StaticDecl {
 
 impl Program {
     /// Every term and shape id of the program. Its kernel definitions and
-    /// inductives are trees, and hold none.
+    /// inductives have stores of their own, and hold none ([`Program::shared`]).
     pub fn ids(&mut self, m: &mut dyn Ids) {
         self.structs.iter_mut().for_each(|d| d.ids(m));
         self.enums.iter_mut().for_each(|d| d.ids(m));
@@ -317,11 +320,23 @@ impl Program {
         self.statics.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.bound, m, BoundDecl::ids);
     }
+
+    /// The kernel terms of the program's logical declarations, which a
+    /// library's store keeps ([`crate::shared`]).
+    pub fn shared(&self) -> impl Iterator<Item = &SharedTerm> {
+        let bound = self.bound.iter().filter_map(|(_, d)| match d {
+            BoundDecl::Inductive { d } => Some(d),
+            BoundDecl::Trait { .. } => None,
+        });
+        let inductives = self.inductives.iter().chain(bound);
+        let definitions = self.definitions.iter().flat_map(|d| [&d.r#type, &d.value]);
+        inductives.flat_map(Inductive::terms).chain(definitions)
+    }
 }
 
 impl BoundDecl {
     /// Every term and shape id of the library's declaration; an
-    /// inductive's is trees.
+    /// inductive has none ([`Program::ids`]).
     pub fn ids(&mut self, m: &mut dyn Ids) {
         match self {
             BoundDecl::Trait { d } => d.ids(m),

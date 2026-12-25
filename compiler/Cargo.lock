@@ -1020,6 +1020,7 @@ dependencies = [
  "num-traits",
  "proverb-layered",
  "proverb-store",
+ "proverb-target",
  "proverb-work",
  "serde",
  "serde_json",
@@ -1135,6 +1136,7 @@ dependencies = [
 name = "proverb-resolve"
 version = "0.0.0"
 dependencies = [
+ "postcard",
  "proverb-std",
  "proverb-syntax",
  "proverb-target",
@@ -1154,6 +1156,7 @@ dependencies = [
 name = "proverb-store"
 version = "0.0.0"
 dependencies = [
+ "hashbrown 0.17.2",
  "memmap2",
 ]
 
@@ -1210,6 +1213,7 @@ dependencies = [
  "proverb-target",
  "proverb-types",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

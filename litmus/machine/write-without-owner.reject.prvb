@@ -1,0 +1,52 @@
+//~ question: May a Corp allow a write of a value that may not be lost only because its books hold afterwards, without saying who owns the value?
+//~ spec: corp.owns
+//~ rfc: 0118
+
+use foundation::corp::{Corp, view, writes, writes_of};
+use foundation::logical::Snap;
+use foundation::marker::typeid;
+use foundation::mem::Loc;
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Mem, copyable, store, stored, take, with_rec};
+
+// The writer gets the old value, but not a claim that owns the new one: `y` may
+// be a claim to nothing.
+logic fn from_books<K: Corp, T: ?Discard>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    old: Snap<T>,
+    v: Snap<T>,
+    y: <K as Corp>::Stake,
+    held: @(
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        (m.tags)(a.addr().blk) === typeid<K>()
+                            && take(m, a, old, copyable<T>(), with_rec(m, a, Option::None))
+                            && store(
+                                with_rec(m, a, Option::None),
+                                a,
+                                v,
+                                copyable<T>(),
+                                stored(with_rec(m, a, Option::None), a, v, copyable<T>()),
+                            )
+                            && K::books(
+                                view(
+                                    stored(with_rec(m, a, Option::None), a, v, copyable<T>()),
+                                    typeid<K>(),
+                                ),
+                                <<K as Corp>::Stake as Charter>::join(y, rest),
+                            )
+                    )
+    ),
+) -> @(writes<K, T>(x, a, old, v, copyable<T>(), y)) {
+    writes_of<K, T>(x, a, old, v, copyable<T>(), y, _, held) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 {
+    0
+}
+
+//~ if-run: a Corp could take a value that must be ended and give back a claim to nothing, and the program could return without ending it

@@ -3,23 +3,25 @@
 //! the solver, never terms that require evaluating a proof or a body.
 use proverb_resolve::ItemId;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
-    Length(u64),
     Var(String),
     Scope(u32, ItemId),
     /// Part `j` of a tuple key, as the compiler's tuple scope reads its
     /// components' keys (`gen.scope.tuple`).
     Part(usize, Box<Term>),
+    /// a named logical constant
+    Constant(ItemId),
+    Number(u64),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Val,
     Shr,
     Mut,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Param(String),
     Apply(String, Vec<Ty>, Vec<Term>),
@@ -28,7 +30,10 @@ pub enum Ty {
     Unit,
     Named(String),
     Ptr(Box<Ty>),
-    Array(Box<Ty>, Term),
+    /// its length stands as a type argument does
+    Array(Box<Ty>, Box<Ty>),
+    /// a const argument
+    Number(u64),
     Slice(Box<Ty>),
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),
@@ -40,7 +45,7 @@ pub struct TypeParameter {
     pub copy: bool,
     pub discard: bool,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TraitApplication {
     pub name: String,
     pub receiver: Ty,
@@ -67,6 +72,9 @@ pub struct TraitDecl {
     pub indices: Vec<String>,
     pub bounds: Vec<TraitApplication>,
     pub associated: Vec<AssociatedDecl>,
+    /// `Typed` (`logic.typeid`): met by a type's structure, not by
+    /// implementations.
+    pub typed: bool,
 }
 pub struct ImplDecl {
     /// The source implementation it encodes; none for one the compiler
@@ -78,6 +86,12 @@ pub struct ImplDecl {
     pub bounds: Vec<TraitApplication>,
     pub application: TraitApplication,
     pub associated: Vec<AssociatedDefinition>,
+    /// the positions of the projected bounds in `bounds`
+    /// (`core.check.impl.founded`): almost always none
+    pub projected: Vec<usize>,
+    /// the parameters that only a binding fixes, in the order they are
+    /// fixed, each with the associated type it stands for
+    pub fixed: Vec<(String, Ty)>,
 }
 pub struct StructDecl {
     pub name: String,
@@ -87,6 +101,9 @@ pub struct StructDecl {
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,
+    /// No tag says which field it holds (`types.union`), so it is `Discard`
+    /// only where each has no cleanup (`values.drop.union`).
+    pub union: bool,
 }
 pub struct GenericStructDecl {
     pub parameters: Vec<TypeParameter>,

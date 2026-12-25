@@ -4,20 +4,14 @@
 
 use std::perm::Fungible;
 
-logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
-    -> @(a === b)
-{
-    T::same(a, b)
-}
-
-logic fn witness() -> @(() === ()) {
-    let left = ();
-    let right = ();
-    let same = <() as Fungible>::same(left, &right); //~ error[P0202]: `same` takes `a` by `&`, and the argument is passed by value
-    compare<()>(&left, &right)
+fn compare<T: Fungible>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) {
+    T::same(&a, &b)
 }
 
 fn main() -> u32 {
-    prove(() === ()) by witness();
+    let left = ();
+    let right = ();
+    let same = <() as Fungible>::same(left, &right); //~ error[P0202]: `same` takes `a` by `&`, and the argument is passed by value
+    let equal = compare<()>(&left, &right);
     42
 }

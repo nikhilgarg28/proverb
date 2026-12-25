@@ -1,61 +1,95 @@
-//! Core terms in the store lowered to terms of the proof kernel in the same
-//! store (`Kernel.lower` in the Lean model).
+//! Core terms lowered to terms of the proof kernel in the same store
+//! (`Kernel.lower` in the Lean model).
 //!
 //! A kernel term is a Core term already: lowering changes only Core's own
 //! nodes and variables. So a part with neither ([`Info`]) is its own
 //! lowering, whatever binders it sits under, and is passed over without a
 //! look inside. A variable becomes the index of the binder its name
-//! names, which depends on how many binders it is under: a part with
-//! variables but no Core node is lowered once for each depth it occurs at.
-//! A Core node also reads the snapshot shapes of the binders it is under,
-//! and is lowered once for each list of them ([`Under`]).
-//!
-//! A closed part reads nothing from around it, so it is lowered once for
-//! every scope ([`Closed`]). An enum's snapshot type and its model grow with
-//! its variants, and each arm of a `match` in run-time code has a scope of
-//! its own that names them again.
+//! names, which depends on how many binders it is under; a Core node reads
+//! the snapshot shapes of the binders it mentions too ([`Ctx`]). What each
+//! part becomes is remembered by exactly what it reads ([`Lo::seen`]), so
+//! a part a term shares is lowered once for each place that can tell.
 //!
 //! [`Info`]: proverb_store::terms::Info
 
-use super::kernel::{lookup, model_fn_name};
-use super::terms::{Parts, ShapeView, Terms, TmId, View, mk, shape_bound_below};
-use super::{LogicalTy, Program, Shape};
-use crate::proof_kernel::stored;
-use crate::runtime_model::{Build, EnumTypes, ModelOrigin, Moved};
+use super::kernel::model_fn_name;
+use super::terms::{
+    Parts, ShapeView, Terms, TmId as Tm, View, instantiate, map_free, mk, shift, unshift,
+};
+use super::{EnumDecl, LogicalTy, Program, Shape, StructDecl};
+use crate::layered::LayeredVec;
+use crate::proof_kernel::{Inductive, stored};
+use crate::runtime_model::{self, EnumTypes, ModelOrigin};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Info, Store, Sym, View as KernelView};
+use proverb_store::terms::{Id, Info, Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// What lowering needs to know besides the term: the program, for its
-/// inductive types and its declarations' models, the logical context, and
-/// the names of the binders the term is under, outermost first.
+/// The type declarations of a program: what lowering reads of it
+/// (`Kernel.TypeDecls`).
+#[derive(Clone, Copy)]
+pub struct TypeDecls<'a> {
+    pub inductives: &'a LayeredVec<Inductive>,
+    pub structs: &'a LayeredVec<StructDecl>,
+    pub enums: &'a LayeredVec<EnumDecl>,
+}
+
+impl Program {
+    pub fn types(&self) -> TypeDecls<'_> {
+        TypeDecls {
+            inductives: &self.inductives,
+            structs: &self.structs,
+            enums: &self.enums,
+        }
+    }
+}
+
+/// What lowering needs to know besides the term: the program's type
+/// declarations, the logical context, and the names of the binders the
+/// term is under, outermost first.
 pub struct Scope<'a> {
-    pub program: &'a Program,
+    pub types: TypeDecls<'a>,
     pub l: &'a [(String, LogicalTy)],
     pub names: &'a [String],
 }
 
-/// What was lowered under one [`Scope`], in one store: kept across the
-/// terms lowered there, since they share most of their parts.
+/// What is kept between the terms lowered in one scope: each part they
+/// share is lowered once. It says nothing in another scope, nor once the
+/// store has dropped a term it holds.
 #[derive(Default)]
 pub struct Memo {
-    /// Parts with variables and no Core node, by the binders entered.
-    plain: FxMap<(TmId, u32), Id>,
-    /// Parts with a Core node.
-    shaped: FxMap<(TmId, Under), Id>,
-    binders: Binders,
-    /// A record shape's field types and pair families where it is read,
-    /// built once: a term reads many fields of one shape.
-    products: FxMap<(Shape, Under, At), Rc<Product>>,
-    /// What the payloads of an enum shape are built from, where it is read:
-    /// each value of the enum names the types of all its variants.
-    enums: FxMap<(Shape, Under), Rc<EnumTypes>>,
+    /// Each context but [`Ctx::OUTSIDE`] by its innermost binder, and its
+    /// depth.
+    binders: Vec<(Binder, u32)>,
+    contexts: FxMap<Binder, Ctx>,
+    /// [`Lo::seen`] of a context, by how many binders a part mentions and
+    /// whether it has a variable.
+    seen: FxMap<(Ctx, u32, bool), Ctx>,
+    /// Lowered terms and shapes, by what each sees of its context.
+    parts: FxMap<(Id, Ctx), Tm>,
+    products: FxMap<(Shape, Ctx, At), Rc<Product>>,
+    /// What the payloads of an enum shape are built from, by what it sees of
+    /// its context: each value of the enum names the types of all its
+    /// variants.
+    enums: FxMap<(Shape, Ctx), Rc<EnumTypes>>,
     /// Whether a shape holds a value with its own model
-    /// ([`Lower::holds_own_model`]).
+    /// ([`Lo::holds_own_model`]).
     own: FxMap<Shape, bool>,
-    moved: Moved,
+    ctors: FxMap<Tm, Rc<CtorsAt>>,
+    /// The field values an [`At`] reads a shape at.
+    fills: Vec<Rc<Vec<Tm>>>,
+    /// Lowered terms and shapes that read nothing from around them: the same
+    /// in every scope of one program in one store. An enum's snapshot type
+    /// grows with its variants, and each arm of a `match` in run-time code
+    /// has a scope of its own that names them again.
     closed: Rc<RefCell<Closed>>,
+}
+
+/// See [`Memo::closed`].
+#[derive(Default)]
+struct Closed {
+    parts: FxMap<Id, Tm>,
+    enums: FxMap<Shape, Rc<EnumTypes>>,
 }
 
 impl Memo {
@@ -67,20 +101,22 @@ impl Memo {
             ..Memo::default()
         }
     }
-}
 
-/// What was lowered of closed parts, the same in every [`Scope`] of one
-/// program in one store.
-#[derive(Default)]
-struct Closed {
-    terms: FxMap<TmId, Id>,
-    /// The types of the snapshots of these shapes.
-    shapes: FxMap<Shape, Id>,
-    /// What the payloads of these enum shapes are built from.
-    enums: FxMap<Shape, Rc<EnumTypes>>,
-    /// The model of a snapshot of a shape at a type, as a function's body:
-    /// the snapshot is its bound variable 0.
-    models: FxMap<(Shape, TmId), Id>,
+    /// What the part `t`, which says `info` of itself, became in `ctx`.
+    fn part(&self, t: Id, ctx: Ctx, info: Info) -> Option<Tm> {
+        if closed(info) {
+            return self.closed.borrow().parts.get(&t).copied();
+        }
+        self.parts.get(&(t, ctx)).copied()
+    }
+
+    fn keep(&mut self, t: Id, ctx: Ctx, info: Info, lowered: Tm) {
+        if closed(info) {
+            self.closed.borrow_mut().parts.insert(t, lowered);
+        } else {
+            self.parts.insert((t, ctx), lowered);
+        }
+    }
 }
 
 /// Whether a part with this information is closed: it names no variable and
@@ -89,84 +125,9 @@ fn closed(info: Info) -> bool {
     info.closed() && !info.has_var()
 }
 
-/// The binders a part is under inside the term being lowered, by number:
-/// the same shapes, outermost first, have the same number.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Under(u32);
-
-impl Under {
-    const NONE: Under = Under(0);
-}
-
-/// Each list of binders [`Under`] numbers: the list outside the innermost,
-/// how many there are, and the innermost's snapshot shape when its type is
-/// a snapshot type.
-#[derive(Default)]
-struct Binders {
-    lists: Vec<(Under, u32, Option<Shape>)>,
-    index: FxMap<(Under, Option<Shape>), Under>,
-}
-
-impl Binders {
-    fn depth(&self, u: Under) -> u32 {
-        match u.0 {
-            0 => 0,
-            n => self.lists[n as usize - 1].1,
-        }
-    }
-    fn push(&mut self, outer: Under, shape: Option<Shape>) -> Under {
-        let depth = self.depth(outer) + 1;
-        *self.index.entry((outer, shape)).or_insert_with(|| {
-            self.lists.push((outer, depth, shape));
-            Under(u32::try_from(self.lists.len()).expect("fewer binder lists than numbers"))
-        })
-    }
-    /// The binders outside the last `k`.
-    fn outer(&self, u: Under, k: u32) -> Option<Under> {
-        (0..k).try_fold(u, |u, _| match u.0 {
-            0 => None,
-            n => Some(self.lists[n as usize - 1].0),
-        })
-    }
-    /// The shape of the binder `i` binders out, when it has one.
-    fn shape(&self, u: Under, i: u32) -> Option<Shape> {
-        match self.outer(u, i)?.0 {
-            0 => None,
-            n => self.lists[n as usize - 1].2,
-        }
-    }
-}
-
-/// Where a shape was written, from here: `out` binders out, then under
-/// `under` binders of fields before it that it does not mention.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct At {
-    out: u32,
-    under: u32,
-}
-
-impl At {
-    const HERE: At = At { out: 0, under: 0 };
-
-    /// A kernel type lowered where the shape was written, `depth` binders
-    /// in, as one here.
-    fn here(self, b: &mut Build<'_>, t: Id, depth: u32) -> Result<Id, String> {
-        let t = b.unshift(t, self.under, depth)?;
-        b.shift(t, self.out, depth)
-    }
-}
-
-/// A record shape's product where it is read: its field types, the family
-/// of each pair ([`Build::families`]) and its unit value.
-struct Product {
-    types: Vec<Id>,
-    families: Vec<Id>,
-    unit: Id,
-}
-
 /// `t` lowered to a kernel term, in `st`.
-pub fn lower_id(st: &mut Store, scope: &Scope, memo: &mut Memo, t: TmId) -> Result<Id, String> {
-    Lower { st, scope, memo }.tm(Under::NONE, t)
+pub fn lower_id(st: &mut Store, scope: &Scope, memo: &mut Memo, t: Tm) -> Result<Id, String> {
+    Ok(Lo { st, scope, memo }.tm(Ctx::OUTSIDE, t)?.0)
 }
 
 /// The type `a` lowered to a kernel term, in `st`.
@@ -176,12 +137,7 @@ pub fn lower_ty_id(
     memo: &mut Memo,
     a: &LogicalTy,
 ) -> Result<Id, String> {
-    match a {
-        LogicalTy::Ty { r#type } => lower_id(st, scope, memo, *r#type),
-        LogicalTy::Snap { s } => Lower { st, scope, memo }.shape(Under::NONE, *s),
-        LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
-        LogicalTy::Defined { r#type, .. } => lower_ty_id(st, scope, memo, r#type),
-    }
+    Ok(Lo { st, scope, memo }.ty(a)?.0)
 }
 
 fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
@@ -191,62 +147,244 @@ fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
     }
 }
 
-struct Lower<'a> {
+/// The binders a part of the term being lowered is under, by its place in
+/// [`Memo::binders`]: how many, and the snapshot shape of each whose domain
+/// is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Ctx(u32);
+
+impl Ctx {
+    /// Under no binder of the term.
+    const OUTSIDE: Ctx = Ctx(0);
+}
+
+/// The innermost binder of a [`Ctx`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Binder {
+    outer: Ctx,
+    shape: Option<Shape>,
+}
+
+/// Where a shape was written, from here: `out` binders out, then under
+/// `under` binders of fields before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct At {
+    out: u32,
+    under: u32,
+    /// The values of the `under` binders: a field whose snapshot names the
+    /// fields before it is read at those fields of its struct value
+    /// (`types.tuple.dependent`). Without them it names none.
+    fill: Option<Fill>,
+}
+
+/// Values of field binders, outermost first, by their place in
+/// [`Memo::fills`]. They were lowered `out` binders out from here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Fill {
+    at: u32,
+    out: u32,
+}
+
+impl At {
+    const HERE: At = At {
+        out: 0,
+        under: 0,
+        fill: None,
+    };
+
+    /// The place of field `i` of a record written here: under the binders
+    /// of the fields before it.
+    fn after(self, i: usize) -> At {
+        At {
+            under: self.under + i as u32,
+            ..self
+        }
+    }
+
+    /// This place from `n` more binders in.
+    fn under_more(self, n: u32) -> At {
+        At {
+            out: self.out + n,
+            fill: self.fill.map(|f| Fill {
+                out: f.out + n,
+                ..f
+            }),
+            ..self
+        }
+    }
+}
+
+/// The snapshot type of a record at one place: its fields' types, each
+/// under the binders of the fields before it and in `Sort 0` for a proof,
+/// else in `Type`, and its marker's type and value.
+struct Product {
+    kind: ProductKind,
+    tail: Tm,
+    unit: Tm,
+}
+
+enum ProductKind {
+    /// No field is a proof or names a field before it: their types outside
+    /// the record, and the family of each pair ([`runtime_model::families`]).
+    Plain {
+        types: Vec<Tm>,
+        families: Vec<Tm>,
+    },
+    Telescope(Vec<(Tm, u32)>),
+}
+
+/// One lowering's working state.
+struct Lo<'a> {
     st: &'a mut Store,
     scope: &'a Scope<'a>,
     memo: &'a mut Memo,
 }
 
-/// A record shape's fields.
-type Fields = Vec<(Sym, Shape)>;
+impl Lo<'_> {
+    // -- Contexts ---------------------------------------------------------
 
-impl Lower<'_> {
-    fn build(&mut self) -> Build<'_> {
-        Build {
-            st: self.st,
-            moved: &mut self.memo.moved,
+    fn depth(&self, ctx: Ctx) -> u32 {
+        match ctx.0.checked_sub(1) {
+            Some(i) => self.memo.binders[i as usize].1,
+            None => 0,
         }
     }
 
-    /// The name and the fields of a record shape; `None` for another shape.
-    fn record(&self, s: Shape) -> Option<(Sym, Fields)> {
+    /// `ctx` under one more binder.
+    fn under(&mut self, outer: Ctx, shape: Option<Shape>) -> Ctx {
+        let b = Binder { outer, shape };
+        if let Some(&c) = self.memo.contexts.get(&b) {
+            return c;
+        }
+        self.memo.binders.push((b, self.depth(outer) + 1));
+        let c = Ctx(self.memo.binders.len() as u32);
+        self.memo.contexts.insert(b, c);
+        c
+    }
+
+    /// `ctx` under `j` field binders of unknown shape.
+    fn under_fields(&mut self, ctx: Ctx, j: u32) -> Ctx {
+        (0..j).fold(ctx, |c, _| self.under(c, None))
+    }
+
+    /// `ctx` under a binder of type `domain`, whose snapshot shape it is
+    /// when `domain` is a snapshot type.
+    fn under_domain(&mut self, ctx: Ctx, domain: Tm) -> Ctx {
+        let shape = match self.st.tm_view(domain) {
+            View::ShapeTy { s } => Some(s),
+            _ => None,
+        };
+        self.under(ctx, shape)
+    }
+
+    fn binder(&self, ctx: Ctx) -> Option<Binder> {
+        let i = ctx.0.checked_sub(1)?;
+        Some(self.memo.binders[i as usize].0)
+    }
+
+    /// The binders outside the last `k`.
+    fn outer(&self, ctx: Ctx, k: u32) -> Result<Ctx, String> {
+        (0..k)
+            .try_fold(ctx, |c, _| Some(self.binder(c)?.outer))
+            .ok_or_else(|| "a shape written outside the term".to_string())
+    }
+
+    /// The binders where a shape written at `k` was written.
+    fn context(&mut self, ctx: Ctx, k: At) -> Result<Ctx, String> {
+        let outer = self.outer(ctx, k.out)?;
+        Ok(self.under_fields(outer, k.under))
+    }
+
+    /// What a part that says `info` of itself reads of `ctx`, as a context:
+    /// the shapes of the binders it mentions and of those these shapes
+    /// mention in turn, and with a variable among them, how many binders
+    /// there are. The part lowers to the same term in both contexts.
+    fn seen(&mut self, ctx: Ctx, info: Info) -> Ctx {
+        // only a Core node reads a shape
+        let mentioned = if info.has_other_core() {
+            info.loose()
+        } else {
+            0
+        };
+        let key = (ctx, mentioned, info.has_var());
+        if let Some(&c) = self.memo.seen.get(&key) {
+            return c;
+        }
+        let (mut reach, mut var) = (mentioned, info.has_var());
+        let mut shapes = vec![];
+        let mut at = ctx;
+        while (shapes.len() as u32) < reach {
+            let Some(b) = self.binder(at) else { break };
+            at = b.outer;
+            shapes.push(b.shape);
+            if let Some(s) = b.shape {
+                // the shape was written outside its binder
+                let info = self.st.info(s.0);
+                reach = reach.max(shapes.len() as u32 + info.loose());
+                var |= info.has_var();
+            }
+        }
+        let outer = if var { self.depth(at) } else { 0 };
+        let mut c = self.under_fields(Ctx::OUTSIDE, outer);
+        for shape in shapes.into_iter().rev() {
+            c = self.under(c, shape);
+        }
+        self.memo.seen.insert(key, c);
+        c
+    }
+
+    /// A kernel type lowered where a shape was written at `k`, `depth`
+    /// binders in, as one here.
+    fn here(&mut self, k: At, t: Tm, depth: u32) -> Result<Tm, String> {
+        let fill = k
+            .fill
+            .map(|f| (Rc::clone(&self.memo.fills[f.at as usize]), f.out));
+        let mut named = false;
+        let out = map_free(self.st, t, depth, &mut |st, r, d| {
+            if r >= k.under {
+                return mk::bound(st, r - k.under + k.out + d);
+            }
+            // a field before it the shape names: its value, here
+            match fill
+                .as_ref()
+                .and_then(|(f, out)| Some((*f.get((k.under - 1 - r) as usize)?, out)))
+            {
+                Some((v, out)) => shift(st, v, out + d),
+                None => {
+                    named = true;
+                    mk::bound(st, r + d)
+                }
+            }
+        });
+        if named {
+            return Err(LEFT_OUT.into());
+        }
+        Ok(out)
+    }
+
+    // -- Shapes of terms --------------------------------------------------
+
+    /// The fields of a record shape, by name; `None` for another shape.
+    fn record(&self, s: Shape) -> Option<(Sym, Vec<(Sym, Shape)>)> {
         match self.st.shape_view(s) {
             ShapeView::Record { name, fields } => Some((name, self.st.parts_items(fields))),
             _ => None,
         }
     }
 
-    /// The record type's marker and the marker's value.
-    fn marker(&mut self, name: Sym) -> Result<(Id, Id), String> {
-        let origin = ModelOrigin {
-            name: self.st.name(name).to_string(),
-            arguments: vec![],
-        };
-        self.build().marker(&origin)
+    fn is_proof(&self, s: Shape) -> bool {
+        matches!(self.st.shape_view(s), ShapeView::Proof { .. })
     }
 
-    /// Under one more binder, of type `domain`.
-    fn enter(&mut self, at: Under, domain: TmId) -> Under {
-        let shape = match self.st.tm_view(domain) {
-            View::ShapeTy { s } => Some(s),
-            _ => None,
-        };
-        self.memo.binders.push(at, shape)
-    }
-
-    /// The position of the field `f`, by name.
-    fn position(&self, fields: &[(Sym, Shape)], f: Sym) -> Result<usize, String> {
-        fields
-            .iter()
-            .position(|e| e.0 == f)
-            .ok_or_else(|| format!("no field {}", self.st.name(f)))
-    }
-
-    fn not_a_struct(&self, f: Sym) -> String {
-        format!(
-            "a field {} of a value that is not a struct",
-            self.st.name(f)
-        )
+    /// The shape a scalar spells as a type, or `s` itself.
+    fn spelled(&self, s: Shape) -> Shape {
+        match self.st.shape_view(s) {
+            ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
+                View::ShapeTy { s } => s,
+                _ => s,
+            },
+            _ => s,
+        }
     }
 
     /// The shape of a term that names a struct value, read from the
@@ -254,19 +392,18 @@ impl Lower<'_> {
     /// written under the binders outside it, so the shape of the variable
     /// `i` is `i + 1` binders out, and a field's under the binders of the
     /// fields before it.
-    fn shape_of(&self, at: Under, t: TmId) -> Result<(Shape, At), String> {
-        let st = &*self.st;
-        match st.tm_view(t) {
+    fn shape_of(&mut self, ctx: Ctx, t: Tm) -> Result<(Shape, At), String> {
+        match self.st.tm_view(t) {
             View::Bound { i } => self
-                .memo
-                .binders
-                .shape(at, i)
+                .outer(ctx, i)
+                .ok()
+                .and_then(|c| self.binder(c)?.shape)
                 .map(|s| {
                     (
                         s,
                         At {
                             out: i + 1,
-                            under: 0,
+                            ..At::HERE
                         },
                     )
                 })
@@ -276,77 +413,66 @@ impl Lower<'_> {
             // a variable of a snapshot type, written as the type or as
             // the term `ShapeTy s` naming it (`types.logical.snapshot`)
             View::Var { x } => {
-                let x = st.name(x);
-                let named = |a: &LogicalTy| match a {
-                    LogicalTy::Ty { r#type } => match st.tm_view(*r#type) {
-                        View::ShapeTy { s } => Some(s),
+                let x = self.st.name(x);
+                fn written(st: &Store, a: &LogicalTy) -> Option<Shape> {
+                    match a {
+                        LogicalTy::Ty { r#type } => match st.tm_view(*r#type) {
+                            View::ShapeTy { s } => Some(s),
+                            _ => None,
+                        },
+                        LogicalTy::Defined { r#type, .. } => written(st, r#type),
                         _ => None,
-                    },
-                    _ => None,
-                };
-                let written = |a: &LogicalTy| match a {
-                    LogicalTy::Defined { r#type, .. } => named(r#type),
-                    _ => named(a),
-                };
-                lookup(self.scope.l, x)
-                    .and_then(|a| a.shape().or_else(|| written(a)))
+                    }
+                }
+                super::kernel::lookup(self.scope.l, x)
+                    .and_then(|a| a.shape().or_else(|| written(self.st, a)))
                     .map(|s| (s, At::HERE))
                     .ok_or_else(|| format!("{x} is not a described runtime value"))
             }
             View::Field { t, f } => {
-                let (s, k) = self.shape_of(at, t)?;
-                let Some((_, fields)) = self.record(s) else {
-                    return Err(self.not_a_struct(f));
-                };
+                let (s, k) = self.shape_of(ctx, t)?;
+                let (_, fields) = self.fields_of(s, f)?;
                 let i = self.position(&fields, f)?;
                 // a field read as a struct or enum; one whose snapshot
-                // mentions the fields before it is not
+                // mentions the fields before it is read at those fields of
+                // the value (`types.tuple.dependent`)
                 let s = fields[i].1;
-                if shape_bound_below(st, s, i as u32, 0) {
-                    return Err(format!(
-                        "the field {}, whose snapshot type names the fields before it, read as a struct",
-                        st.name(f)
-                    ));
+                if !super::terms::shape_bound_below(self.st, s, i as u32, 0) {
+                    return Ok((self.spelled(s), k.after(i)));
                 }
-                let s = match st.shape_view(s) {
-                    ShapeView::Scalar { r#type } => match st.tm_view(r#type) {
-                        View::ShapeTy { s } => s,
-                        _ => s,
-                    },
-                    _ => s,
-                };
-                Ok((
-                    s,
-                    At {
-                        out: k.out,
-                        under: k.under + i as u32,
-                    },
-                ))
+                let before = fields[..i]
+                    .iter()
+                    .map(|&(g, _)| {
+                        let part = self.st.tm(View::Field { t, f: g });
+                        self.tm(ctx, part)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((self.spelled(s), self.filled(k, &before)))
             }
             // Element reads carry their snapshot type explicitly. The
             // kernel still checks the list, index and bound of the read.
             View::App { f, .. }
-                if let View::App { f, .. } = st.tm_view(f)
-                    && let View::App { f, .. } = st.tm_view(f)
-                    && let View::App { f, a } = st.tm_view(f)
-                    && let View::Const { name, levels } = st.tm_view(f)
-                    && st.name(name) == "List.get"
-                    && st.items(levels).is_empty()
-                    && let View::ShapeTy { s } = st.tm_view(a) =>
+                if let View::App { f, .. } = self.st.tm_view(f)
+                    && let View::App { f, .. } = self.st.tm_view(f)
+                    && let View::App { f, a } = self.st.tm_view(f)
+                    && let View::Const { name, levels } = self.st.tm_view(f)
+                    && self.st.name(name) == "List.get"
+                    && self.st.items(levels).is_empty()
+                    && let View::ShapeTy { s } = self.st.tm_view(a) =>
             {
                 Ok((s, At::HERE))
             }
-            View::SetField { t, .. } => self.shape_of(at, t),
+            View::SetField { t, .. } => self.shape_of(ctx, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
             // a case into a snapshot type, as a payload write states it
-            View::Cases { r, .. } => match st.tm_view(r) {
-                View::Lam { body, .. } => match st.tm_view(body) {
+            View::Cases { r, .. } => match self.st.tm_view(r) {
+                View::Lam { body, .. } => match self.st.tm_view(body) {
                     View::ShapeTy { s } => Ok((s, At::HERE)),
                     _ => Err("the case family does not return a snapshot".into()),
                 },
                 _ => Err("the case family is not a lambda".into()),
             },
-            View::Model { r, .. } => match st.tm_view(r) {
+            View::Model { r, .. } => match self.st.tm_view(r) {
                 View::ShapeTy { s } => Ok((s, At::HERE)),
                 _ => Err("the type of this term is not a struct's snapshot type".into()),
             },
@@ -354,251 +480,340 @@ impl Lower<'_> {
         }
     }
 
-    fn tms(&mut self, at: Under, ts: &[TmId]) -> Result<Vec<Id>, String> {
-        ts.iter().map(|&t| self.tm(at, t)).collect()
+    /// The name and fields of the struct shape `s`, to read or write its
+    /// field `f`.
+    fn fields_of(&self, s: Shape, f: Sym) -> Result<(Sym, Vec<(Sym, Shape)>), String> {
+        self.record(s).ok_or_else(|| {
+            format!(
+                "a field {} of a value that is not a struct",
+                self.st.name(f)
+            )
+        })
     }
 
-    /// The types of the fields of a record written at `k`, as types here.
-    fn shapes(&mut self, at: Under, k: At, fields: &[(Sym, Shape)]) -> Result<Vec<Id>, String> {
+    fn position(&self, fields: &[(Sym, Shape)], f: Sym) -> Result<usize, String> {
         fields
             .iter()
-            .enumerate()
-            .map(|(j, e)| self.field_shape_at(at, k, j as u32, e.1))
+            .position(|e| e.0 == f)
+            .ok_or_else(|| format!("no field {}", self.st.name(f)))
+    }
+
+    // -- Snapshot types ---------------------------------------------------
+
+    /// No field is a proof or mentions a field before it: the record's
+    /// snapshot is the plain product `runtime_model::product_type` builds.
+    fn plain(&self, fields: &[(Sym, Shape)]) -> bool {
+        fields.iter().enumerate().all(|(i, (_, s))| {
+            !self.is_proof(*s) && !super::terms::shape_bound_below(self.st, *s, i as u32, 0)
+        })
+    }
+
+    /// The type of field `j`, of shape `s`, of a record written at `k`,
+    /// here, outside the record: the field is under the binders of the
+    /// fields before it, which it does not mention.
+    fn field_type(&mut self, ctx: Ctx, k: At, j: u32, s: Shape) -> Result<Tm, String> {
+        let written = self.context(ctx, k)?;
+        let inner = self.under_fields(written, j);
+        let t = self.shape(inner, s)?;
+        let t = outside(self.st, t, j)?;
+        self.here(k, t, 0)
+    }
+
+    /// The types of a record's fields: each under the binders of the fields
+    /// before it, which it mentions as bound variables, the nearest
+    /// innermost, and in `Sort 0` for a proof, else in `Type`
+    /// (`types.logical.snapshot`).
+    fn field_types(&mut self, ctx: Ctx, fields: &[(Sym, Shape)]) -> Result<Vec<(Tm, u32)>, String> {
+        let mut inner = ctx;
+        let mut out = Vec::with_capacity(fields.len());
+        for &(_, s) in fields {
+            out.push((self.shape(inner, s)?, u32::from(!self.is_proof(s))));
+            inner = self.under(inner, Some(s));
+        }
+        Ok(out)
+    }
+
+    /// The product of the record shape `s`, `name { fields }`, written at
+    /// `k`, here.
+    fn product(
+        &mut self,
+        ctx: Ctx,
+        k: At,
+        s: Shape,
+        name: Sym,
+        fields: &[(Sym, Shape)],
+    ) -> Result<Rc<Product>, String> {
+        if let Some(p) = self.memo.products.get(&(s, ctx, k)) {
+            return Ok(Rc::clone(p));
+        }
+        let (tail, unit) = self.marker(name);
+        let kind = if self.plain(fields) {
+            let types = fields
+                .iter()
+                .enumerate()
+                .map(|(j, e)| self.field_type(ctx, k, j as u32, e.1))
+                .collect::<Result<Vec<_>, _>>()?;
+            let families = runtime_model::families(self.st, &types, tail);
+            ProductKind::Plain { types, families }
+        } else {
+            let written = self.context(ctx, k)?;
+            let mut types = self.field_types(written, fields)?;
+            for (j, (t, _)) in types.iter_mut().enumerate() {
+                *t = self.here(k, *t, j as u32)?;
+            }
+            ProductKind::Telescope(types)
+        };
+        let p = Rc::new(Product { kind, tail, unit });
+        self.memo.products.insert((s, ctx, k), Rc::clone(&p));
+        Ok(p)
+    }
+
+    fn marker(&mut self, name: Sym) -> (Tm, Tm) {
+        let origin = ModelOrigin {
+            name: self.st.name(name).to_string(),
+            arguments: vec![],
+        };
+        runtime_model::marker(self.st, &origin)
+    }
+
+    /// Field `i` of `value`, of the product `p`.
+    fn project(&mut self, p: &Product, value: Tm, i: usize) -> Result<Tm, String> {
+        match &p.kind {
+            ProductKind::Plain { types, families } => {
+                runtime_model::project_at(self.st, types, families, value, i)
+            }
+            ProductKind::Telescope(types) => {
+                runtime_model::telescope_project(self.st, types, p.tail, value, i)
+            }
+        }
+    }
+
+    /// The value of the product `p` made of `values`.
+    fn construct(&mut self, p: &Product, values: &[Tm]) -> Result<Tm, String> {
+        match &p.kind {
+            ProductKind::Plain { types, families } => {
+                runtime_model::product_value_at(self.st, types, families, values, p.unit)
+            }
+            ProductKind::Telescope(types) => {
+                runtime_model::telescope_value(self.st, types, p.tail, values, p.unit)
+            }
+        }
+    }
+
+    fn shape(&mut self, ctx: Ctx, s: Shape) -> Result<Tm, String> {
+        if let ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } =
+            self.st.shape_view(s)
+        {
+            return self.tm(ctx, r#type);
+        }
+        let info = self.st.info(s.0);
+        let ctx = self.seen(ctx, info);
+        if let Some(t) = self.memo.part(s.0, ctx, info) {
+            return Ok(t);
+        }
+        let t = match self.st.shape_view(s) {
+            ShapeView::Enum { variants, .. } => self.enum_types(ctx, s, variants)?.payload(),
+            _ => {
+                let (name, fields) = self.record(s).expect("a record shape");
+                let p = self.product(ctx, At::HERE, s, name, &fields)?;
+                match &p.kind {
+                    ProductKind::Plain { types, .. } => {
+                        runtime_model::product_type(self.st, types, p.tail)
+                    }
+                    ProductKind::Telescope(types) => {
+                        runtime_model::telescope_type(self.st, types, p.tail)
+                    }
+                }
+            }
+        };
+        self.memo.keep(s.0, ctx, info, t);
+        Ok(t)
+    }
+
+    /// What the payloads of the enum shape `s`, of these `variants`, are
+    /// built from.
+    fn enum_types(&mut self, ctx: Ctx, s: Shape, variants: Parts) -> Result<Rc<EnumTypes>, String> {
+        let info = self.st.info(s.0);
+        let ctx = self.seen(ctx, info);
+        let known = if closed(info) {
+            self.memo.closed.borrow().enums.get(&s).cloned()
+        } else {
+            self.memo.enums.get(&(s, ctx)).cloned()
+        };
+        if let Some(types) = known {
+            return Ok(types);
+        }
+        let payloads = self.payloads(ctx, variants)?;
+        let types = Rc::new(runtime_model::enum_types(self.st, payloads));
+        if closed(info) {
+            let mut kept = self.memo.closed.borrow_mut();
+            kept.enums.insert(s, Rc::clone(&types));
+        } else {
+            self.memo.enums.insert((s, ctx), Rc::clone(&types));
+        }
+        Ok(types)
+    }
+
+    /// The types of each variant's payload's components.
+    fn payloads(&mut self, ctx: Ctx, variants: Parts) -> Result<Vec<Vec<Tm>>, String> {
+        let variants = self.st.parts_items(variants);
+        variants
+            .iter()
+            .map(|(_, s)| {
+                let Some((_, fields)) = self.record(*s) else {
+                    return Err("a payload that is not a record".into());
+                };
+                if !self.plain(&fields) {
+                    return Err("a payload with proof fields is not represented".into());
+                }
+                fields
+                    .iter()
+                    .enumerate()
+                    .map(|(j, e)| self.field_type(ctx, At::HERE, j as u32, e.1))
+                    .collect()
+            })
             .collect()
     }
 
-    /// Field `j`'s shape `s` of a record written at `k`, as a type here,
-    /// outside the record: the field is under the `j` binders of the
-    /// fields before it, which it does not mention.
-    fn field_shape_at(&mut self, at: Under, k: At, j: u32, s: Shape) -> Result<Id, String> {
-        let written = self.context(at, k)?;
-        let written = self.under_fields(written, j);
-        let t = self.shape(written, s)?;
-        let b = &mut self.build();
-        let t = b.unshift(t, j, 0)?;
-        k.here(b, t, 0)
-    }
-
-    /// The binders where a shape written at `k` was written.
-    fn context(&mut self, at: Under, k: At) -> Result<Under, String> {
-        let outer = self
-            .memo
-            .binders
-            .outer(at, k.out)
-            .ok_or("a shape written outside the term")?;
-        Ok(self.under_fields(outer, k.under))
-    }
-
-    /// Under `j` more field binders of unknown shape.
-    fn under_fields(&mut self, at: Under, j: u32) -> Under {
-        (0..j).fold(at, |at, _| self.memo.binders.push(at, None))
-    }
-
-    /// `s`, written at `k`, with its kernel types here.
-    fn lowered_at(&mut self, at: Under, k: At, s: Shape) -> Result<Lowered, String> {
-        let written = self.context(at, k)?;
-        let s = self.lowered(written, s)?;
-        s.map(&mut self.build(), &|b, t| k.here(b, t, 0))
-    }
-
-    /// Field `f` of `inner`, a struct value.
-    fn field(&mut self, at: Under, inner: TmId, f: Sym) -> Result<Id, String> {
-        let (s, k) = self.shape_of(at, inner)?;
-        let Some((_, fields)) = self.record(s) else {
-            return Err(self.not_a_struct(f));
-        };
-        let i = self.position(&fields, f)?;
-        // the shape's types before the value, as the value may be refused
-        let types = self.record_types(at, k, s)?;
-        let value = self.tm(at, inner)?;
-        self.project(&types, value, i)
-    }
-
-    /// Field `i` of `value`, of the record type `types`.
-    fn project(&mut self, types: &RecordTypes, value: Id, i: usize) -> Result<Id, String> {
-        match types {
-            RecordTypes::Plain(p) => self.build().project(&p.types, &p.families, value, i),
-            RecordTypes::Dependent { types, tail, .. } => {
-                self.build().telescope_project(types, *tail, value, i)
-            }
+    fn ty(&mut self, a: &LogicalTy) -> Result<Tm, String> {
+        match a {
+            LogicalTy::Ty { r#type } => self.tm(Ctx::OUTSIDE, *r#type),
+            LogicalTy::Snap { s } => self.shape(Ctx::OUTSIDE, *s),
+            LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
+            LogicalTy::Defined { r#type, .. } => self.ty(r#type),
         }
     }
 
-    /// The types of the fields of the record shape `s`, written at `k`,
-    /// here.
-    fn record_types(&mut self, at: Under, k: At, s: Shape) -> Result<RecordTypes, String> {
-        let Some((name, fields)) = self.record(s) else {
-            return Err("a struct value of a type that is not a struct".into());
-        };
-        if self.plain(&fields) {
-            let key = (s, at, k);
-            if let Some(p) = self.memo.products.get(&key) {
-                return Ok(RecordTypes::Plain(Rc::clone(p)));
-            }
-            let types = self.shapes(at, k, &fields)?;
-            let (tail, unit) = self.marker(name)?;
-            let families = self.build().families(&types, tail)?;
-            let p = Rc::new(Product {
-                types,
-                families,
-                unit,
-            });
-            self.memo.products.insert(key, Rc::clone(&p));
-            return Ok(RecordTypes::Plain(p));
-        }
-        // field `j`'s type is under the `j` field binders before it
-        let written = self.context(at, k)?;
-        let mut types = self.field_types(written, &fields)?;
-        let b = &mut self.build();
-        for (j, (t, _)) in types.iter_mut().enumerate() {
-            *t = k.here(b, *t, j as u32)?;
-        }
-        let (tail, unit) = self.marker(name)?;
-        Ok(RecordTypes::Dependent { types, tail, unit })
+    // -- Terms ------------------------------------------------------------
+
+    fn tms(&mut self, ctx: Ctx, ts: &[Tm]) -> Result<Vec<Tm>, String> {
+        ts.iter().map(|t| self.tm(ctx, *t)).collect()
     }
 
-    /// The struct value of shape `s`, written at `k`, with `values`,
-    /// lowered.
-    fn product(&mut self, at: Under, k: At, s: Shape, values: &[Id]) -> Result<Id, String> {
-        let types = self.record_types(at, k, s)?;
-        let b = &mut self.build();
-        match &types {
-            RecordTypes::Plain(p) => b.product_value(&p.types, &p.families, values, p.unit),
-            RecordTypes::Dependent { types, tail, unit } => {
-                b.telescope_value(types, *tail, values, *unit)
-            }
-        }
-    }
-
-    /// `t`, under the binders `at` of the term being lowered, lowered.
-    fn tm(&mut self, at: Under, t: TmId) -> Result<Id, String> {
+    fn tm(&mut self, ctx: Ctx, t: Tm) -> Result<Tm, String> {
         let info = self.st.info(t.0);
         if !info.has_core() {
-            return Ok(t.0);
+            return Ok(t);
         }
-        if closed(info) {
-            let known = self.memo.closed.borrow().terms.get(&t).copied();
-            if let Some(r) = known {
-                return Ok(r);
-            }
-            let r = self.node(at, t)?;
-            self.memo.closed.borrow_mut().terms.insert(t, r);
-            Ok(r)
-        } else if info.has_other_core() {
-            if let Some(&r) = self.memo.shaped.get(&(t, at)) {
-                return Ok(r);
-            }
-            let r = self.node(at, t)?;
-            self.memo.shaped.insert((t, at), r);
-            Ok(r)
-        } else {
-            let key = (t, self.memo.binders.depth(at));
-            if let Some(&r) = self.memo.plain.get(&key) {
-                return Ok(r);
-            }
-            let r = self.node(at, t)?;
-            self.memo.plain.insert(key, r);
-            Ok(r)
+        let ctx = self.seen(ctx, info);
+        if let Some(r) = self.memo.part(t.0, ctx, info) {
+            return Ok(r);
         }
+        let r = self.lower(ctx, t)?;
+        self.memo.keep(t.0, ctx, info, r);
+        Ok(r)
     }
 
-    /// The node `t`, lowered with its parts.
-    fn node(&mut self, at: Under, t: TmId) -> Result<Id, String> {
-        Ok(match self.st.tm_view(t) {
+    fn lower(&mut self, ctx: Ctx, t: Tm) -> Result<Tm, String> {
+        let v = match self.st.tm_view(t) {
             View::Var { x } => {
-                let depth = self.memo.binders.depth(at);
-                let i = var_index(self.scope.names, depth, self.st.name(x))?;
-                self.st.bound(i)
+                let i = var_index(self.scope.names, self.depth(ctx), self.st.name(x))?;
+                View::Bound { i }
             }
-            View::Bound { .. } | View::Sort { .. } | View::Const { .. } | View::Nat { .. } => t.0,
-            View::App { f, a } => {
-                let (f, a) = (self.tm(at, f)?, self.tm(at, a)?);
-                self.st.app(f, a)
-            }
+            View::App { f, a } => View::App {
+                f: self.tm(ctx, f)?,
+                a: self.tm(ctx, a)?,
+            },
             View::Lam { domain, body } => {
-                let d = self.tm(at, domain)?;
-                let inner = self.enter(at, domain);
-                let b = self.tm(inner, body)?;
-                self.st.lam(d, b)
+                let inner = self.under_domain(ctx, domain);
+                View::Lam {
+                    domain: self.tm(ctx, domain)?,
+                    body: self.tm(inner, body)?,
+                }
             }
             View::Pi { domain, body } => {
-                let d = self.tm(at, domain)?;
-                let inner = self.enter(at, domain);
-                let b = self.tm(inner, body)?;
-                self.st.pi(d, b)
+                let inner = self.under_domain(ctx, domain);
+                View::Pi {
+                    domain: self.tm(ctx, domain)?,
+                    body: self.tm(inner, body)?,
+                }
             }
             View::LetE { ty, value, body } => {
-                let (t, v) = (self.tm(at, ty)?, self.tm(at, value)?);
-                let inner = self.enter(at, ty);
-                let b = self.tm(inner, body)?;
-                self.st.let_e(t, v, b)
+                let inner = self.under_domain(ctx, ty);
+                View::LetE {
+                    ty: self.tm(ctx, ty)?,
+                    value: self.tm(ctx, value)?,
+                    body: self.tm(inner, body)?,
+                }
             }
-            View::Field { t: inner, f } => self.field(at, inner, f)?,
+            v
+            @ (View::Bound { .. } | View::Sort { .. } | View::Const { .. } | View::Nat { .. }) => v,
+            View::Field { t: inner, f } => {
+                let (s, k) = self.shape_of(ctx, inner)?;
+                let (name, fields) = self.fields_of(s, f)?;
+                let i = self.position(&fields, f)?;
+                let p = self.product(ctx, k, s, name, &fields)?;
+                let value = self.tm(ctx, inner)?;
+                return self.project(&p, value, i);
+            }
             View::SetField { t: inner, f, v } => {
-                let (s, k) = self.shape_of(at, inner)?;
-                let Some((_, fields)) = self.record(s) else {
-                    return Err(self.not_a_struct(f));
-                };
+                let (s, k) = self.shape_of(ctx, inner)?;
+                let (name, fields) = self.fields_of(s, f)?;
                 self.position(&fields, f)?;
-                let values = fields
-                    .iter()
-                    .map(|e| {
-                        if e.0 == f {
-                            self.tm(at, v)
-                        } else {
-                            self.field(at, inner, e.0)
-                        }
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                self.product(at, k, s, &values)?
+                let mut values = Vec::with_capacity(fields.len());
+                for &(g, _) in &fields {
+                    let part = if g == f {
+                        v
+                    } else {
+                        self.st.tm(View::Field { t: inner, f: g })
+                    };
+                    values.push(self.tm(ctx, part)?);
+                }
+                let p = self.product(ctx, k, s, name, &fields)?;
+                return self.construct(&p, &values);
             }
             View::Record { s, values } => {
-                if self.record(s).is_none() {
+                let Some((name, fields)) = self.record(s) else {
                     return Err("a struct value of a type that is not a struct".into());
-                }
-                let values = self.tms(at, &self.st.tms_items(values))?;
-                self.product(at, At::HERE, s, &values)?
+                };
+                let values = self.st.tms_items(values);
+                let values = self.tms(ctx, &values)?;
+                let p = self.product(ctx, At::HERE, s, name, &fields)?;
+                return self.construct(&p, &values);
             }
             View::Variant { s, v, values } => {
                 let ShapeView::Enum { variants, .. } = self.st.shape_view(s) else {
                     return Err("an enum value of a type that is not an enum".into());
                 };
-                let variants = self.st.parts_items(variants);
-                let i = variants
+                let i = self
+                    .st
+                    .parts_items(variants)
                     .iter()
                     .position(|e| e.0 == v)
                     .ok_or_else(|| format!("no variant {}", self.st.name(v)))?;
-                let types = self.enum_types(at, s, &variants)?;
-                let values = self.tms(at, &self.st.tms_items(values))?;
-                self.build().enum_payload_value(&types, i, &values)?
+                let types = self.enum_types(ctx, s, variants)?;
+                let values = self.st.tms_items(values);
+                let values = self.tms(ctx, &values)?;
+                return runtime_model::enum_payload_value(self.st, &types, i, &values);
             }
             View::IsBool { t: inner, value } => {
-                let inner = self.tm(at, inner)?;
-                let b = &mut self.build();
-                let ty = b.c("Bool", &[]);
-                let value = b.c(if value { "Bool.true" } else { "Bool.false" }, &[]);
-                b.call("Eq", &[1], [ty, inner, value])
+                let t = self.tm(ctx, inner)?;
+                let (eq, bool) = (mk::c(self.st, "Eq", &[1]), mk::c(self.st, "Bool", &[]));
+                let value = if value { "Bool.true" } else { "Bool.false" };
+                let value = mk::c(self.st, value, &[]);
+                return Ok(mk::apps(self.st, eq, [bool, t, value]));
             }
-            View::ShapeTy { s } => self.shape(at, s)?,
+            View::ShapeTy { s } => return self.shape(ctx, s),
             View::Cases { s, t, r, u, arms } => {
                 let ShapeView::Enum { variants, .. } = self.st.shape_view(s) else {
                     return Err("a case analysis of a value that is not an enum".into());
                 };
-                let types = self.enum_types(at, s, &self.st.parts_items(variants))?;
-                let arms = self.tms(at, &self.st.tms_items(arms))?;
-                let family = self.tm(at, r)?;
-                let value = self.tm(at, t)?;
-                self.build().enum_cases(&types, family, u, &arms, value)?
+                let types = self.enum_types(ctx, s, variants)?;
+                let arms = self.st.tms_items(arms);
+                let arms = self.tms(ctx, &arms)?;
+                let (r, t) = (self.tm(ctx, r)?, self.tm(ctx, t)?);
+                return runtime_model::enum_cases(self.st, &types, r, u, &arms, t);
             }
             View::Model { t: inner, r } => {
-                let (source, k) = self.shape_of(at, inner)?;
+                let (source, k) = self.shape_of(ctx, inner)?;
                 if self.holds_own_model(source) {
                     return Err(
                         "the structural model of a value that holds one with its own model".into(),
                     );
                 }
-                let value = self.tm(at, inner)?;
-                self.component_model(at, k, source, value, At::HERE, r)?
+                let value = self.tm(ctx, inner)?;
+                let r = self.tm(ctx, r)?;
+                return self.model(ctx, k, source, value, r);
             }
             View::Unrepresented { what } => {
                 return Err(format!(
@@ -613,6 +828,163 @@ impl Lower<'_> {
                     self.st.name(x)
                 ));
             }
+        };
+        Ok(self.st.tm(v))
+    }
+}
+
+/// Why a type cannot be moved out of its record.
+const LEFT_OUT: &str = "runtime model: a field's type mentions a field the product leaves out";
+
+/// `t`, found under `by` binders it does not mention, outside them.
+fn outside(st: &mut Store, t: Tm, by: u32) -> Result<Tm, String> {
+    unshift(st, t, by).ok_or_else(|| LEFT_OUT.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Models of snapshots
+
+/// The constructors of an inductive type at its arguments, each with its
+/// field types there, and those arguments.
+struct CtorsAt {
+    ctors: Vec<(String, Vec<Tm>)>,
+    args: Vec<Tm>,
+}
+
+impl CtorsAt {
+    /// The one constructor of a struct's model.
+    fn only(&self) -> Result<(&str, &[Tm]), String> {
+        match &self.ctors[..] {
+            [(ctor, fields)] => Ok((ctor, fields)),
+            _ => Err("the model of a struct at a type with other than one constructor".into()),
+        }
+    }
+}
+
+fn other_fields(ctor: &str) -> String {
+    format!("the model {ctor} has a different number of fields")
+}
+
+impl Lo<'_> {
+    /// Whether `t` is the constant `name` at `levels`.
+    fn is_const(&self, t: Tm, name: &str, levels: &[u32]) -> bool {
+        match self.st.tm_view(t) {
+            View::Const { name: n, levels: l } => {
+                self.st.name(n) == name && self.st.items(l) == levels
+            }
+            _ => false,
+        }
+    }
+
+    /// The arguments of `t` where it is `name` at `levels` applied to `N`.
+    fn args_of<const N: usize>(&self, t: Tm, name: &str, levels: &[u32]) -> Option<[Tm; N]> {
+        let (head, args) = mk::spine(self.st, t);
+        if !self.is_const(head, name, levels) {
+            return None;
+        }
+        args.try_into().ok()
+    }
+
+    /// The constructors of the inductive type that `r` names.
+    fn ctors_at(&mut self, r: Tm) -> Result<Rc<CtorsAt>, String> {
+        if let Some(c) = self.memo.ctors.get(&r) {
+            return Ok(Rc::clone(c));
+        }
+        let (head, args) = mk::spine(self.st, r);
+        let View::Const { name, .. } = self.st.tm_view(head) else {
+            return Err("a model whose type is not an inductive type".into());
+        };
+        let name = self.st.name(name);
+        let ind = self
+            .scope
+            .types
+            .inductives
+            .iter()
+            .find(|i| i.name == name)
+            .ok_or_else(|| format!("a model at {name}, which is not an inductive type"))?;
+        if args.len() != ind.params as usize {
+            return Err(format!(
+                "a model at {name} with the wrong number of arguments"
+            ));
+        }
+        // A field's type mentions no earlier field, so taking off a field's
+        // binder only lowers the indices of the outer variables.
+        let unused = mk::c(self.st, "PUnit.unit", &[1]);
+        let mut ctors = Vec::with_capacity(ind.ctors.len());
+        for k in &ind.ctors {
+            let mut ty = Tm::from(stored::intern(self.st, &k.r#type)?);
+            for &a in &args {
+                let View::Pi { body, .. } = self.st.tm_view(ty) else {
+                    return Err(format!("the constructor {} has too few parameters", k.name));
+                };
+                ty = instantiate(self.st, body, a);
+            }
+            let mut fields = vec![];
+            while let View::Pi { domain, body } = self.st.tm_view(ty) {
+                fields.push(domain);
+                ty = instantiate(self.st, body, unused);
+            }
+            ctors.push((k.name.clone(), fields));
+        }
+        let c = Rc::new(CtorsAt { ctors, args });
+        self.memo.ctors.insert(r, Rc::clone(&c));
+        Ok(c)
+    }
+
+    /// The components of `r` where it is the type of a tuple's models, pairs
+    /// ending in the tuple's marker (`runtime_model::product_type`), when no
+    /// component's type depends on those before it; and the marker's type
+    /// and value.
+    fn tuple_parts(&mut self, r: Tm) -> Option<(Vec<Tm>, Tm, Tm)> {
+        let mut parts = vec![];
+        let mut at = r;
+        while let Some([first, family]) = self.args_of(at, "PSigma", &[1, 1]) {
+            let View::Lam { body, .. } = self.st.tm_view(family) else {
+                return None;
+            };
+            parts.push(first);
+            at = unshift(self.st, body, 1)?;
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let unit = self.marker_value(at)?;
+        Some((parts, at, unit))
+    }
+
+    /// The one value of a marker type (`runtime_model::marker`), functions
+    /// ending in `PUnit`; `None` for another type.
+    fn marker_value(&mut self, t: Tm) -> Option<Tm> {
+        if let View::Pi { domain, body } = self.st.tm_view(t) {
+            let body = self.marker_value(body)?;
+            return Some(mk::lam(self.st, domain, body));
+        }
+        self.is_const(t, "PUnit", &[1])
+            .then(|| mk::c(self.st, "PUnit.unit", &[1]))
+    }
+
+    /// The Core term `t`, written at `k`, lowered here.
+    fn term_at(&mut self, ctx: Ctx, k: At, t: Tm) -> Result<Tm, String> {
+        let written = self.context(ctx, k)?;
+        let t = self.tm(written, t)?;
+        self.here(k, t, 0)
+    }
+
+    /// The kernel type of a snapshot of shape `s`, written at `k`, here.
+    fn type_at(&mut self, ctx: Ctx, k: At, s: Shape) -> Result<Tm, String> {
+        let written = self.context(ctx, k)?;
+        let t = self.shape(written, s)?;
+        self.here(k, t, 0)
+    }
+
+    /// `E` of a sequence's snapshot type `PSigma (List E) R` (`seqTy`), as a
+    /// shape.
+    fn seq_elem(&mut self, t: Tm) -> Option<Shape> {
+        let [list, _] = self.args_of(t, "PSigma", &[1, 0])?;
+        let [e] = self.args_of(list, "List", &[])?;
+        Some(match self.st.tm_view(e) {
+            View::ShapeTy { s } => s,
+            _ => mk::scalar(self.st, e),
         })
     }
 
@@ -624,19 +996,19 @@ impl Lower<'_> {
         if let Some(&own) = self.memo.own.get(&s) {
             return own;
         }
-        let program = self.scope.program;
+        let types = self.scope.types;
         let own = match self.st.shape_view(s) {
             ShapeView::Proof { .. } => false,
             ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
                 View::ShapeTy { s } => self.holds_own_model(s),
-                _ => match self.seq_elem(r#type).map(|e| self.st.tm_view(e)) {
-                    Some(View::ShapeTy { s }) => self.holds_own_model(s),
-                    _ => false,
+                _ => match self.seq_elem(r#type) {
+                    Some(elem) => self.holds_own_model(elem),
+                    None => false,
                 },
             },
             ShapeView::Record { name, fields } => {
                 let name = self.st.name(name);
-                match program.structs.iter().find(|d| d.name == name) {
+                match types.structs.iter().find(|d| d.name == name) {
                     Some(d) if d.own.is_some() => true,
                     // seen by its snapshot, whatever it holds
                     Some(d) if d.model.is_none() => false,
@@ -645,7 +1017,7 @@ impl Lower<'_> {
             }
             ShapeView::Enum { name, variants } => {
                 let name = self.st.name(name);
-                let modeled = program
+                let modeled = types
                     .enums
                     .iter()
                     .any(|d| d.name == name && d.model.is_some());
@@ -669,582 +1041,211 @@ impl Lower<'_> {
             .any(|(_, s)| self.holds_own_model(s))
     }
 
-    /// The model at `r`, written at `m`, of `value`, a snapshot of shape
-    /// `source`, written at `k`.
-    fn component_model(
-        &mut self,
-        at: Under,
-        k: At,
-        source: Shape,
-        value: Id,
-        m: At,
-        r: TmId,
-    ) -> Result<Id, String> {
-        let Some((target, fields)) = self.tuple_model(r) else {
-            if closed(self.st.info(source.0)) && closed(self.st.info(r.0)) {
-                let body = self.closed_model(source, r)?;
-                return self.build().instantiate(0, value, body);
-            }
-            let shape = self.lowered_at(at, k, source)?;
-            let model = self.model_here(at, m, r)?;
-            return self.model(&shape, value, model);
-        };
-        let Some((_, sources)) = self.record(source) else {
-            return Err("the model of a tuple of a value that is not a tuple".into());
-        };
-        // Proof components have no model. Match by name and track the
-        // source and model binder depths separately (types.tuple.dependent).
-        let mut values = Vec::with_capacity(fields.len());
-        for (j, &(f, r)) in fields.iter().enumerate() {
-            let i = self.position(&sources, f)?;
-            let ShapeView::Scalar { r#type } = self.st.shape_view(r) else {
-                return Err("a tuple model component that is not a type".into());
-            };
-            let types = self.record_types(at, k, source)?;
-            let field = self.project(&types, value, i)?;
-            let source = sources[i].1;
-            let target = At {
-                under: m.under + j as u32,
-                ..m
-            };
-            let model = self.model_here(at, target, r#type)?;
-            values.push(if self.field_shape_at(at, k, i as u32, source)? == model {
-                field
-            } else {
-                let k = At {
-                    under: k.under + i as u32,
-                    ..k
-                };
-                self.component_model(at, k, source, field, target, r#type)?
-            });
+    /// The model of `value`, a snapshot of shape `s` written at `k`, at the
+    /// kernel type `r` (`modelOfShape`). A struct or enum value's is the
+    /// constructor of `r` for its variant, applied to `r`'s arguments and
+    /// the models of its fields; a proof field has no model
+    /// (`types.logical.model.structural`).
+    fn model(&mut self, ctx: Ctx, k: At, s: Shape, value: Tm, r: Tm) -> Result<Tm, String> {
+        let s = self.spelled(s);
+        let ty = self.type_at(ctx, k, s)?;
+        // a value kept as a snapshot, such as a logical field, is its own model
+        if r == ty {
+            return Ok(value);
         }
-        self.product(at, m, target, &values)
-    }
-
-    /// The model at `r` of a snapshot of shape `source`, both closed, where
-    /// the snapshot is the bound variable 0.
-    fn closed_model(&mut self, source: Shape, r: TmId) -> Result<Id, String> {
-        let known = self.memo.closed.borrow().models.get(&(source, r)).copied();
-        if let Some(body) = known {
-            return Ok(body);
-        }
-        let shape = self.lowered(Under::NONE, source)?;
-        let model = self.tm(Under::NONE, r)?;
-        let value = self.st.bound(0);
-        let body = self.model(&shape, value, model)?;
-        let mut kept = self.memo.closed.borrow_mut();
-        kept.models.insert((source, r), body);
-        Ok(body)
-    }
-
-    /// The type `r`, written at `m`, lowered, here.
-    fn model_here(&mut self, at: Under, m: At, r: TmId) -> Result<Id, String> {
-        let written = self.context(at, m)?;
-        let r = self.tm(written, r)?;
-        m.here(&mut self.build(), r, 0)
-    }
-
-    /// The shape `r` names and its fields, where it is the type of a
-    /// tuple's models.
-    fn tuple_model(&self, r: TmId) -> Option<(Shape, Fields)> {
-        let View::ShapeTy { s } = self.st.tm_view(r) else {
-            return None;
-        };
-        let (name, fields) = self.record(s)?;
-        (self.st.name(name) == "()").then_some((s, fields))
-    }
-
-    /// The type of the snapshots of shape `s`.
-    fn shape(&mut self, at: Under, s: Shape) -> Result<Id, String> {
-        if !closed(self.st.info(s.0)) {
-            return self.shape_here(at, s);
-        }
-        let known = self.memo.closed.borrow().shapes.get(&s).copied();
-        if let Some(ty) = known {
-            return Ok(ty);
-        }
-        let ty = self.shape_here(at, s)?;
-        self.memo.closed.borrow_mut().shapes.insert(s, ty);
-        Ok(ty)
-    }
-
-    fn shape_here(&mut self, at: Under, s: Shape) -> Result<Id, String> {
         match self.st.shape_view(s) {
-            ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } => self.tm(at, r#type),
-            ShapeView::Record { name, fields } => {
-                let fields = self.st.parts_items(fields);
-                let tail = self.marker(name)?.0;
-                if !self.plain(&fields) {
-                    let types = self.field_types(at, &fields)?;
-                    return self.build().telescope_type(&types, tail);
-                }
-                let types = self.shapes(at, At::HERE, &fields)?;
-                self.build().product_type(&types, tail)
-            }
-            ShapeView::Enum { variants, .. } => {
-                let types = self.enum_types(at, s, &self.st.parts_items(variants))?;
-                Ok(types.payload())
-            }
-        }
-    }
-
-    fn lowered(&mut self, at: Under, s: Shape) -> Result<Lowered, String> {
-        let kind = match self.st.shape_view(s) {
-            ShapeView::Scalar { r#type } => LoweredKind::Scalar {
-                // an array's or a slice's snapshot (`seqTy`): its elements'
-                // shape, for the list of their models
-                elem: match self.seq_elem(r#type) {
-                    Some(e) => Some(Box::new(match self.st.tm_view(e) {
-                        View::ShapeTy { s } => self.lowered(at, s)?,
-                        _ => Lowered {
-                            ty: self.tm(at, e)?,
-                            kind: LoweredKind::Scalar {
-                                model_of: None,
-                                elem: None,
-                            },
-                        },
-                    })),
-                    None => None,
-                },
-                model_of: match self.st.tm_view(r#type) {
-                    View::Var { x } => {
-                        let f = model_fn_name(self.st.name(x));
-                        let depth = self.memo.binders.depth(at);
-                        let i = var_index(self.scope.names, depth, &f).ok();
-                        i.map(|i| self.st.bound(i))
-                    }
-                    _ => None,
-                },
-            },
-            ShapeView::Proof { .. } => LoweredKind::Scalar {
-                model_of: None,
-                elem: None,
-            },
-            ShapeView::Record { name, fields } => {
-                let fields = self.st.parts_items(fields);
-                if !self.plain(&fields) {
-                    return Err("the model of a record with proof fields is not represented".into());
-                }
-                LoweredKind::Record {
-                    fields: self.lowered_fields(at, &fields)?,
-                    tail: self.marker(name)?.0,
-                }
-            }
-            ShapeView::Enum { variants, .. } => LoweredKind::Enum {
-                variants: self
-                    .st
-                    .parts_items(variants)
-                    .into_iter()
-                    .map(|(_, p)| match self.record(p) {
-                        Some((_, fields)) => self.lowered_fields(at, &fields),
-                        None => Err("a payload that is not a record".to_string()),
-                    })
-                    .collect::<Result<_, _>>()?,
-            },
-        };
-        Ok(Lowered {
-            ty: self.shape(at, s)?,
-            kind,
-        })
-    }
-
-    /// Fields that mention no field before them, outside the record: field
-    /// `j` is under the binders of the `j` fields before it.
-    fn lowered_fields(
-        &mut self,
-        at: Under,
-        fields: &[(Sym, Shape)],
-    ) -> Result<Vec<Lowered>, String> {
-        fields
-            .iter()
-            .enumerate()
-            .map(|(j, e)| {
-                let inner = self.under_fields(at, j as u32);
-                let s = self.lowered(inner, e.1)?;
-                s.map(&mut self.build(), &|b, t| b.unshift(t, j as u32, 0))
-            })
-            .collect()
-    }
-
-    /// `E` of a sequence's snapshot type `PSigma (List E) R` (`seqTy`).
-    fn seq_elem(&self, t: TmId) -> Option<TmId> {
-        let st = &*self.st;
-        let View::App { f, .. } = st.tm_view(t) else {
-            return None;
-        };
-        let View::App { f: sigma, a: list } = st.tm_view(f) else {
-            return None;
-        };
-        let View::Const { name, levels } = st.tm_view(sigma) else {
-            return None;
-        };
-        if st.name(name) != "PSigma" || st.items(levels) != [1, 0] {
-            return None;
-        }
-        let View::App { f: head, a: e } = st.tm_view(list) else {
-            return None;
-        };
-        (mk::as_const(st, head) == Some("List")).then_some(e)
-    }
-
-    /// What the payloads of the enum shape `s`, of these `variants`, are
-    /// built from.
-    fn enum_types(
-        &mut self,
-        at: Under,
-        s: Shape,
-        variants: &[(Sym, Shape)],
-    ) -> Result<Rc<EnumTypes>, String> {
-        let closed = closed(self.st.info(s.0));
-        let known = if closed {
-            self.memo.closed.borrow().enums.get(&s).cloned()
-        } else {
-            self.memo.enums.get(&(s, at)).cloned()
-        };
-        if let Some(types) = known {
-            return Ok(types);
-        }
-        let payloads = self.payloads(at, variants)?;
-        let types = Rc::new(self.build().enum_types(payloads)?);
-        if closed {
-            let mut kept = self.memo.closed.borrow_mut();
-            kept.enums.insert(s, Rc::clone(&types));
-        } else {
-            self.memo.enums.insert((s, at), Rc::clone(&types));
-        }
-        Ok(types)
-    }
-
-    /// The types of each variant's payload's components.
-    fn payloads(&mut self, at: Under, variants: &[(Sym, Shape)]) -> Result<Vec<Vec<Id>>, String> {
-        variants
-            .iter()
-            .map(|e| {
-                let Some((_, fields)) = self.record(e.1) else {
-                    return Err("a payload that is not a record".into());
-                };
-                if !self.plain(&fields) {
-                    return Err("a payload with proof fields is not represented".into());
-                }
-                self.shapes(at, At::HERE, &fields)
-            })
-            .collect()
-    }
-
-    /// No field is a proof or mentions a field before it: the record's
-    /// snapshot is the plain product [`Build::product_type`] builds.
-    fn plain(&self, fields: &[(Sym, Shape)]) -> bool {
-        fields.iter().enumerate().all(|(i, (_, s))| {
-            !matches!(self.st.shape_view(*s), ShapeView::Proof { .. })
-                && !shape_bound_below(self.st, *s, i as u32, 0)
-        })
-    }
-
-    /// The types of a record's fields: each under the binders of the fields
-    /// before it, which it mentions as bound variables, the nearest
-    /// innermost, and in `Sort 0` for a proof, else in `Type`
-    /// (`types.logical.snapshot`).
-    fn field_types(
-        &mut self,
-        at: Under,
-        fields: &[(Sym, Shape)],
-    ) -> Result<Vec<(Id, u32)>, String> {
-        let mut inner = at;
-        let mut out = Vec::with_capacity(fields.len());
-        for &(_, s) in fields {
-            let level = match self.st.shape_view(s) {
-                ShapeView::Proof { .. } => 0,
-                _ => 1,
-            };
-            out.push((self.shape(inner, s)?, level));
-            inner = self.memo.binders.push(inner, Some(s));
-        }
-        Ok(out)
-    }
-}
-
-/// A record shape's types where it is read.
-enum RecordTypes {
-    /// Of a record none of whose fields is a proof or mentions another.
-    Plain(Rc<Product>),
-    /// Each field's type under the binders of the fields before it, with
-    /// its universe.
-    Dependent {
-        types: Vec<(Id, u32)>,
-        tail: Id,
-        unit: Id,
-    },
-}
-
-/// A snapshot shape with its kernel types: each node's type, and a
-/// record's marker or an enum's variants.
-struct Lowered {
-    ty: Id,
-    kind: LoweredKind,
-}
-
-enum LoweredKind {
-    /// A scalar, with the model function of its type when that is a type
-    /// variable (`a::model_of`), and the shape of its elements when it is
-    /// an array's or a slice's snapshot.
-    Scalar {
-        model_of: Option<Id>,
-        elem: Option<Box<Lowered>>,
-    },
-    Record {
-        fields: Vec<Lowered>,
-        tail: Id,
-    },
-    Enum {
-        variants: Vec<Vec<Lowered>>,
-    },
-}
-
-/// What becomes of each kernel type of a shape ([`Lowered::map`]).
-type OnType<'a> = &'a dyn Fn(&mut Build<'_>, Id) -> Result<Id, String>;
-
-impl Lowered {
-    /// The same shape under `n` more binders.
-    fn shift(&self, b: &mut Build<'_>, n: u32) -> Result<Lowered, String> {
-        self.map(b, &|b, t| b.shift(t, n, 0))
-    }
-
-    /// Every kernel type of the shape, mapped by `f`.
-    fn map(&self, b: &mut Build<'_>, f: OnType) -> Result<Lowered, String> {
-        fn all(b: &mut Build<'_>, f: OnType, xs: &[Lowered]) -> Result<Vec<Lowered>, String> {
-            xs.iter().map(|x| x.map(b, f)).collect()
-        }
-        Ok(Lowered {
-            ty: f(b, self.ty)?,
-            kind: match &self.kind {
-                LoweredKind::Scalar { model_of, elem } => LoweredKind::Scalar {
-                    model_of: model_of.map(|t| f(b, t)).transpose()?,
-                    elem: elem
-                        .as_ref()
-                        .map(|e| e.map(b, f).map(Box::new))
-                        .transpose()?,
-                },
-                LoweredKind::Record { fields, tail } => LoweredKind::Record {
-                    fields: all(b, f, fields)?,
-                    tail: f(b, *tail)?,
-                },
-                LoweredKind::Enum { variants } => LoweredKind::Enum {
-                    variants: variants
-                        .iter()
-                        .map(|v| all(b, f, v))
-                        .collect::<Result<_, _>>()?,
-                },
-            },
-        })
-    }
-
-    fn types(xs: &[Lowered]) -> Vec<Id> {
-        xs.iter().map(|x| x.ty).collect()
-    }
-}
-
-/// The constructors of the inductive type that a model's type names, each
-/// with its field types at the type's arguments, and those arguments.
-type CtorsAt = (Vec<(String, Vec<Id>)>, Vec<Id>);
-
-impl Lower<'_> {
-    /// The head constant of a kernel term and its arguments.
-    fn head(&self, t: Id) -> Option<(&str, Vec<u32>, Vec<Id>)> {
-        let mut args = vec![];
-        let mut head = t;
-        loop {
-            match self.st.view(head) {
-                KernelView::App { r#fn, arg } => {
-                    args.push(arg);
-                    head = r#fn;
-                }
-                KernelView::Constant { name, levels } => {
-                    args.reverse();
-                    return Some((self.st.name(name), self.st.items(levels), args));
-                }
-                _ => return None,
-            }
-        }
-    }
-
-    /// The constructors of the inductive type that `r` names.
-    fn ctors_at(&mut self, r: Id) -> Result<CtorsAt, String> {
-        let Some((name, _, args)) = self.head(r) else {
-            return Err("a model whose type is not an inductive type".into());
-        };
-        let ind = self
-            .scope
-            .program
-            .inductives
-            .iter()
-            .find(|i| i.name == name)
-            .ok_or_else(|| format!("a model at {name}, which is not an inductive type"))?;
-        if args.len() != ind.params as usize {
-            return Err(format!(
-                "a model at {name} with the wrong number of arguments"
-            ));
-        }
-        // A field's type mentions no earlier field, so taking off a field's
-        // binder only lowers the indices of the outer variables.
-        let unused = self.build().c("PUnit.unit", &[1]);
-        let mut ctors = vec![];
-        for k in &ind.ctors {
-            let mut ty = stored::intern(self.st, &k.r#type)?;
-            for &a in &args {
-                let KernelView::Pi { body, .. } = self.st.view(ty) else {
-                    return Err(format!("the constructor {} has too few parameters", k.name));
-                };
-                ty = self.build().instantiate(0, a, body)?;
-            }
-            let mut fields = vec![];
-            while let KernelView::Pi { domain, body } = self.st.view(ty) {
-                fields.push(domain);
-                ty = self.build().instantiate(0, unused, body)?;
-            }
-            ctors.push((k.name.clone(), fields));
-        }
-        Ok((ctors, args))
-    }
-
-    /// The model of `value`, a snapshot of shape `x`, at the type `r`
-    /// (`Tm::Model`).
-    fn model(&mut self, x: &Lowered, value: Id, r: Id) -> Result<Id, String> {
-        match &x.kind {
             // An integer snapshot is its value with a proof of its fit, and
             // its model is the value; a value of a type variable `a` at `a`'s
             // model type is `a::model_of` of it; any other scalar is its own
             // model.
-            LoweredKind::Scalar {
-                model_of: Some(f), ..
-            } if r != x.ty => Ok(self.st.app(*f, value)),
-            LoweredKind::Scalar { elem, .. } => {
-                let pair = match self.head(x.ty) {
-                    Some(("PSigma", levels, args)) if levels == [1, 0] => args,
-                    _ => return Ok(value),
-                };
-                let &[first, family] = &pair[..] else {
-                    return Ok(value);
-                };
-                let list = self
-                    .build()
-                    .call("PSigma.fst", &[1, 0], [first, family, value]);
-                if first == r {
-                    return Ok(list);
+            ShapeView::Scalar { r#type } => {
+                if let View::Var { x } = self.st.tm_view(r#type) {
+                    let reader = model_fn_name(self.st.name(x));
+                    if self.scope.names.contains(&reader) {
+                        let reader = mk::var(self.st, &reader);
+                        let f = self.term_at(ctx, k, reader)?;
+                        return Ok(mk::app(self.st, f, value));
+                    }
                 }
-                // an array's or a slice's list of its elements' models
-                // (`types.logical.model.structural`): each element mapped
-                // to its model by the list's recursor
-                let (Some(x), Some(e), Some(m)) = (elem, self.list_of(first), self.list_of(r))
-                else {
-                    return Ok(value);
-                };
-                self.models(x, e, m, list)
+                self.scalar_model(ctx, k, r#type, ty, value, r)
             }
-            LoweredKind::Record { fields, tail } => {
-                let (ctors, args) = self.ctors_at(r)?;
-                let [(ctor, rs)] = &ctors[..] else {
-                    return Err(
-                        "the model of a struct at a type with other than one constructor".into(),
-                    );
-                };
-                if rs.len() != fields.len() {
-                    return Err(format!("the model {ctor} has a different number of fields"));
+            ShapeView::Proof { .. } => Ok(value),
+            ShapeView::Record { name, fields } => {
+                let fields = self.st.parts_items(fields);
+                let p = self.product(ctx, k, s, name, &fields)?;
+                // a tuple of models (`Kernel::model_of_ty`): the product of
+                // its components' models
+                if let Some((rs, tail, unit)) = self.tuple_parts(r) {
+                    let parts = self.field_models(ctx, k, &p, &fields, value, &rs)?;
+                    return runtime_model::product_value(self.st, &rs, tail, &parts, unit);
                 }
-                let types = Lowered::types(fields);
-                let families = self.build().families(&types, *tail)?;
-                let mut parts = args;
-                for (i, (f, &r)) in fields.iter().zip(rs).enumerate() {
-                    let field = self.build().project(&types, &families, value, i)?;
-                    parts.push(self.model(f, field, r)?);
-                }
-                Ok(self.build().call(ctor, &[], parts))
+                let ctors = self.ctors_at(r)?;
+                let (ctor, rs) = ctors.only()?;
+                let mut parts = ctors.args.clone();
+                parts.extend(self.field_models(ctx, k, &p, &fields, value, rs)?);
+                let ctor = mk::c(self.st, ctor, &[]);
+                Ok(mk::apps(self.st, ctor, parts))
             }
-            LoweredKind::Enum { variants } => {
-                let (ctors, args) = self.ctors_at(r)?;
-                if ctors.len() != variants.len() {
+            ShapeView::Enum { variants, .. } => {
+                let ctors = self.ctors_at(r)?;
+                let variants = self.st.parts_items(variants);
+                if ctors.ctors.len() != variants.len() {
                     return Err("the model of an enum at a type with other constructors".into());
                 }
-                let mut arms = vec![];
-                for ((ctor, rs), fields) in ctors.iter().zip(variants) {
+                let (mut payloads, mut arms) = (vec![], vec![]);
+                for ((ctor, rs), (_, payload)) in ctors.ctors.iter().zip(&variants) {
+                    let Some((_, fields)) = self.record(*payload) else {
+                        return Err("a payload that is not a record".into());
+                    };
                     if rs.len() != fields.len() {
-                        return Err(format!("the model {ctor} has a different number of fields"));
+                        return Err(other_fields(ctor));
                     }
-                    arms.push(self.variant_model(ctor, &args, fields, rs)?);
+                    let types = fields
+                        .iter()
+                        .enumerate()
+                        .map(|(j, e)| self.field_type(ctx, k, j as u32, e.1))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    // `fun c0 .. cn => ctor args (model c0) .. (model cn)`.
+                    let n = fields.len() as u32;
+                    let (inner, at) = (self.under_fields(ctx, n), k.under_more(n));
+                    let mut parts: Vec<Tm> =
+                        ctors.args.iter().map(|a| shift(self.st, *a, n)).collect();
+                    for (j, (f, r)) in fields.iter().zip(rs).enumerate() {
+                        let part = mk::bound(self.st, n - 1 - j as u32);
+                        let r = shift(self.st, *r, n);
+                        parts.push(self.model(inner, at.after(j), f.1, part, r)?);
+                    }
+                    let ctor = mk::c(self.st, ctor, &[]);
+                    let mut arm = mk::apps(self.st, ctor, parts);
+                    for (j, t) in types.iter().enumerate().rev() {
+                        let domain = shift(self.st, *t, j as u32);
+                        arm = mk::lam(self.st, domain, arm);
+                    }
+                    arms.push(arm);
+                    payloads.push(types);
                 }
-                let payloads: Vec<Vec<Id>> = variants.iter().map(|v| Lowered::types(v)).collect();
-                let b = &mut self.build();
-                let types = b.enum_types(payloads)?;
-                let goal = b.shift(r, 1, 0)?;
-                let family = b.st.lam(x.ty, goal);
-                b.enum_cases(&types, family, 1, &arms, value)
+                let to = shift(self.st, r, 1);
+                let family = mk::lam(self.st, ty, to);
+                let types = runtime_model::enum_types(self.st, payloads);
+                runtime_model::enum_cases(self.st, &types, family, 1, &arms, value)
             }
         }
     }
 
-    /// `E` of the type `List E`.
-    fn list_of(&self, t: Id) -> Option<Id> {
-        match self.head(t) {
-            Some(("List", _, args)) => match args[..] {
-                [e] => Some(e),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// The list of the models at `m` of the elements of `list`, each of
-    /// type `e` and shape `x`.
-    fn models(&mut self, x: &Lowered, e: Id, m: Id, list: Id) -> Result<Id, String> {
-        // `fun (head : e) (tail : List e) (done : List m) => ..`
-        let b = &mut self.build();
-        let (e1, m1) = (b.shift(e, 1, 0)?, b.shift(m, 1, 0)?);
-        let (m2, m3) = (b.shift(m, 2, 0)?, b.shift(m, 3, 0)?);
-        let inner = x.shift(b, 3)?;
-        let (done, head) = (b.st.bound(0), b.st.bound(2));
-        let model = self.model(&inner, head, m3)?;
-        let b = &mut self.build();
-        let motive = {
-            let (es, ms) = (b.call("List", &[], [e]), b.call("List", &[], [m1]));
-            b.st.lam(es, ms)
-        };
-        let none = b.call("List.Nil", &[], [m]);
-        let more = {
-            let cons = b.call("List.Cons", &[], [m3, model, done]);
-            let (es, ms) = (b.call("List", &[], [e1]), b.call("List", &[], [m2]));
-            let done = b.st.lam(ms, cons);
-            let tail = b.st.lam(es, done);
-            b.st.lam(e, tail)
-        };
-        Ok(b.call("List.rec", &[1], [e, motive, none, more, list]))
-    }
-
-    /// `fun c0 .. cn => ctor args (model c0) .. (model cn)`, for a variant
-    /// with the components `fields`, whose models have the types `rs`.
-    fn variant_model(
+    /// The models at `rs` of the fields of `value`, of the product `p`
+    /// written at `k`, its proof fields left out.
+    fn field_models(
         &mut self,
-        ctor: &str,
-        args: &[Id],
-        fields: &[Lowered],
-        rs: &[Id],
-    ) -> Result<Id, String> {
-        let n = fields.len() as u32;
-        let mut parts = args
-            .iter()
-            .map(|&a| self.build().shift(a, n, 0))
-            .collect::<Result<Vec<_>, _>>()?;
-        for (j, (f, &r)) in fields.iter().zip(rs).enumerate() {
-            let component = self.st.bound(n - 1 - j as u32);
-            let r = self.build().shift(r, n, 0)?;
-            let f = f.shift(&mut self.build(), n)?;
-            parts.push(self.model(&f, component, r)?);
+        ctx: Ctx,
+        k: At,
+        p: &Product,
+        fields: &[(Sym, Shape)],
+        value: Tm,
+        rs: &[Tm],
+    ) -> Result<Vec<Tm>, String> {
+        let runtime: Vec<usize> = (0..fields.len())
+            .filter(|&i| !self.is_proof(fields[i].1))
+            .collect();
+        if rs.len() != runtime.len() {
+            return Err("a model with a different number of fields".into());
         }
-        let b = &mut self.build();
-        let mut arm = b.call(ctor, &[], parts);
-        for (j, f) in fields.iter().enumerate().rev() {
-            let domain = b.shift(f.ty, j as u32, 0)?;
-            arm = b.st.lam(domain, arm);
+        let mut parts = Vec::with_capacity(rs.len());
+        for (i, &r) in runtime.into_iter().zip(rs) {
+            let s = fields[i].1;
+            let at = if super::terms::shape_bound_below(self.st, s, i as u32, 0) {
+                let before = (0..i)
+                    .map(|j| self.project(p, value, j))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.filled(k, &before)
+            } else {
+                k.after(i)
+            };
+            let field = self.project(p, value, i)?;
+            parts.push(self.model(ctx, at, s, field, r)?);
         }
-        Ok(arm)
+        Ok(parts)
+    }
+
+    /// The place of the field after `values`, the fields before it of a
+    /// record written at `k`, which its shape names. A binder outside the
+    /// record that has no value here is one its shape does not mention.
+    fn filled(&mut self, k: At, values: &[Tm]) -> At {
+        let mut fill = match k.fill {
+            Some(f) => {
+                let outer = Rc::clone(&self.memo.fills[f.at as usize]);
+                outer.iter().map(|&v| shift(self.st, v, f.out)).collect()
+            }
+            None => vec![],
+        };
+        let unnamed = mk::c(self.st, "PUnit.unit", &[1]);
+        fill.resize(k.under as usize, unnamed);
+        fill.extend_from_slice(values);
+        self.memo.fills.push(Rc::new(fill));
+        At {
+            fill: Some(Fill {
+                at: self.memo.fills.len() as u32 - 1,
+                out: 0,
+            }),
+            ..k.after(values.len())
+        }
+    }
+
+    /// The model at `r` of `value`, a scalar of the Core type `written` and
+    /// the kernel type `ty`.
+    fn scalar_model(
+        &mut self,
+        ctx: Ctx,
+        k: At,
+        written: Tm,
+        ty: Tm,
+        value: Tm,
+        r: Tm,
+    ) -> Result<Tm, String> {
+        let Some([carrier, fits]) = self.args_of(ty, "PSigma", &[1, 0]) else {
+            return Ok(value);
+        };
+        let fst = mk::c(self.st, "PSigma.fst", &[1, 0]);
+        let list = mk::apps(self.st, fst, [carrier, fits, value]);
+        if carrier == r {
+            return Ok(list);
+        }
+        // an array's or a slice's list of its elements' models
+        // (`types.logical.model.structural`): each element mapped to its
+        // model by the list's recursor
+        let (Some(elem), Some([e]), Some([m])) = (
+            self.seq_elem(written),
+            self.args_of(carrier, "List", &[]),
+            self.args_of(r, "List", &[]),
+        ) else {
+            return Ok(value);
+        };
+        let inner = self.under_fields(ctx, 3);
+        let (near, item, m3) = (
+            mk::bound(self.st, 0),
+            mk::bound(self.st, 2),
+            shift(self.st, m, 3),
+        );
+        let mapped = self.model(inner, k.under_more(3), elem, item, m3)?;
+        let st = &mut *self.st;
+        let list_of = |st: &mut Store, t: Tm, by: u32| {
+            let (list, t) = (mk::c(st, "List", &[]), shift(st, t, by));
+            mk::app(st, list, t)
+        };
+        let from = list_of(st, e, 0);
+        let motive = {
+            let to = list_of(st, m, 1);
+            mk::lam(st, from, to)
+        };
+        let nil = mk::c(st, "List.Nil", &[]);
+        let nil = mk::app(st, nil, m);
+        let cons = mk::c(st, "List.Cons", &[]);
+        let mut step = mk::apps(st, cons, [m3, mapped, near]);
+        let (rest, done) = (list_of(st, e, 1), list_of(st, m, 2));
+        for domain in [done, rest, e] {
+            step = mk::lam(st, domain, step);
+        }
+        let rec = mk::c(st, "List.rec", &[1]);
+        Ok(mk::apps(st, rec, [e, motive, nil, step, list]))
     }
 }
 
@@ -1252,34 +1253,100 @@ impl Lower<'_> {
 mod tests {
     use super::*;
     use crate::chapter13::terms::{corpus_terms_for_tests, intern};
-    use crate::proof_kernel::{Ctor, Inductive, Term};
 
-    fn alone(st: &mut Store, names: &[String], t: TmId) -> Result<Id, String> {
+    fn alone(st: &mut Store, names: &[String], t: Tm) -> Result<Id, String> {
+        let program = Program::default();
         let scope = Scope {
-            program: &Program::default(),
+            types: program.types(),
             l: &[],
             names,
         };
         lower_id(st, &scope, &mut Memo::default(), t)
     }
 
+    /// A variable is the innermost binder of its name, as many binders out
+    /// as the part is deep.
     #[test]
-    fn a_name_is_the_index_of_the_innermost_binder_it_names() {
+    fn stored_lowering_preserves_shadowing_and_binder_depth() {
         let st = &mut Store::new();
         let names = ["x".to_owned(), "y".to_owned(), "x".to_owned()];
-        let (x, y, local) = (mk::var(st, "x"), mk::var(st, "y"), mk::bound(st, 0));
-        let app = mk::apps(st, x, [y, local]);
-        let lam = mk::lam(st, y, app);
-        let pi = mk::pi(st, x, lam);
-        let term = mk::let_e(st, y, x, pi);
+        let term = |st: &mut Store, x: [Tm; 3], y: [Tm; 3]| {
+            let local = mk::bound(st, 0);
+            let app = mk::apps(st, x[2], [y[2], local]);
+            let lam = mk::lam(st, y[1], app);
+            let pi = mk::pi(st, x[0], lam);
+            mk::let_e(st, y[0], x[0], pi)
+        };
+        // the parts of the `let`'s body are one binder further in
+        let (x, y) = (mk::var(st, "x"), mk::var(st, "y"));
+        let named = term(st, [x; 3], [y; 3]);
+        let lowered = {
+            let i = |st: &mut Store, i| mk::bound(st, i);
+            let (x0, y0) = (i(st, 0), i(st, 1));
+            let local = i(st, 0);
+            let (x3, y3) = (i(st, 3), i(st, 4));
+            let app = mk::apps(st, x3, [y3, local]);
+            let y2 = i(st, 3);
+            let lam = mk::lam(st, y2, app);
+            let x1 = i(st, 1);
+            let pi = mk::pi(st, x1, lam);
+            mk::let_e(st, y0, x0, pi)
+        };
+        assert_eq!(alone(st, &names, named), Ok(lowered.0));
+        assert!(alone(st, &[], named).is_err());
+    }
 
-        let b: Vec<TmId> = (0..5).map(|i| mk::bound(st, i)).collect();
-        let app = mk::apps(st, b[3], [b[4], b[0]]);
-        let lam = mk::lam(st, b[3], app);
-        let pi = mk::pi(st, b[1], lam);
-        let expected = mk::let_e(st, b[1], b[0], pi);
-        assert_eq!(alone(st, &names, term), Ok(expected.0));
-        assert!(alone(st, &[], term).is_err());
+    /// A struct of two fields of the struct before it, `levels` deep: its
+    /// snapshot type has that many levels and a tree of it `2^levels`
+    /// leaves.
+    fn nested(st: &mut Store, levels: usize, proofs: bool) -> Shape {
+        let nat = mk::c(st, "Nat", &[]);
+        let mut s = mk::scalar(st, nat);
+        for i in 0..levels {
+            let mut fields = vec![("a".to_owned(), s), ("b".to_owned(), s)];
+            if proofs {
+                // a proof about the first field, under both
+                let (eq, a) = (mk::c(st, "Eq", &[1]), mk::bound(st, 1));
+                let of = super::super::terms::shift_shape(st, s, 2);
+                let ty = mk::shape_ty(st, of);
+                let prop = mk::apps(st, eq, [ty, a, a]);
+                let prop = st.shape(ShapeView::Proof { prop });
+                fields.push(("h".to_owned(), prop));
+            }
+            s = mk::record_shape(st, &format!("S{i}"), &fields);
+        }
+        s
+    }
+
+    /// Lowering a nested snapshot type, and a field at the bottom of a value
+    /// of it, makes terms that grow with the nesting, not with the tree.
+    #[test]
+    fn nested_snapshots_lower_to_shared_terms() {
+        for proofs in [false, true] {
+            let made = |levels: usize| {
+                let st = &mut Store::new();
+                let s = nested(st, levels, proofs);
+                let mut value = mk::var(st, "v");
+                for _ in 0..levels {
+                    value = mk::field(st, value, "b");
+                }
+                let l = [("v".to_owned(), LogicalTy::Snap { s })];
+                let names = ["v".to_owned()];
+                let program = Program::default();
+                let scope = Scope {
+                    types: program.types(),
+                    l: &l,
+                    names: &names,
+                };
+                let before = st.len();
+                let memo = &mut Memo::default();
+                lower_ty_id(st, &scope, memo, &l[0].1).unwrap();
+                lower_id(st, &scope, memo, value).unwrap();
+                st.len() - before
+            };
+            let (small, large) = (made(10), made(40));
+            assert!(large < 40 * small, "10 levels {small}, 40 levels {large}");
+        }
     }
 
     /// One field read under binders of two struct types is a different
@@ -1305,8 +1372,8 @@ mod tests {
         let expected = st.app(a, b);
         assert_eq!(alone(st, &[], both), Ok(expected));
         let head = |st: &Store, t| match st.view(t) {
-            KernelView::Lam { body, .. } => match st.view(body) {
-                KernelView::App { arg, .. } => arg,
+            proverb_store::terms::View::Lam { body, .. } => match st.view(body) {
+                proverb_store::terms::View::App { arg, .. } => arg,
                 _ => panic!("a projection"),
             },
             _ => panic!("a function"),
@@ -1316,75 +1383,12 @@ mod tests {
         assert_ne!(head(st, b), value.0);
     }
 
-    /// The model of a snapshot of a closed type is the term built for that
-    /// snapshot, and what it is made of is built once for every scope.
-    #[test]
-    fn the_model_of_a_closed_type_is_built_once() {
-        let st = &mut Store::new();
-        let nat = mk::c(st, "Nat", &[]);
-        let nat_shape = mk::scalar(st, nat);
-        let none = mk::record_shape(st, "E.None", &[]);
-        let some = mk::record_shape(st, "E.Some", &[("0".into(), nat_shape)]);
-        let shape = mk::enum_shape(st, "E", &[("None".into(), none), ("Some".into(), some)]);
-        let model = mk::c(st, "E", &[]);
-        let constant = |name: &str| Term::Constant {
-            name: name.into(),
-            levels: vec![],
-        };
-        let ctor = |name: &str, r#type| Ctor {
-            name: name.into(),
-            r#type,
-        };
-        let from_nat = Term::Pi {
-            domain: Box::new(constant("Nat")),
-            body: Box::new(constant("E")),
-        };
-        let mut program = Program::default();
-        program.inductives.push(Inductive {
-            name: "E".into(),
-            params: 0,
-            r#type: Term::Sort { level: 1 },
-            ctors: vec![ctor("E.None", constant("E")), ctor("E.Some", from_nat)],
-            after: None,
-        });
-
-        let first = Memo::default();
-        for names in [&["x"][..], &["x", "y"], &["y", "x", "z"]] {
-            let names: Vec<String> = names.iter().map(|x| x.to_string()).collect();
-            let snapshot = LogicalTy::Snap { s: shape };
-            let l = names.iter().map(|x| (x.clone(), snapshot.clone()));
-            let l: Vec<_> = l.collect();
-            let scope = &Scope {
-                program: &program,
-                l: &l,
-                names: &names,
-            };
-            let x = mk::var(st, "x");
-            let read = mk::model(st, x, model);
-            let under = mk::lam(st, nat, read);
-            let memo = &mut first.beside();
-            let kept = [read, under].map(|t| lower_id(st, scope, memo, t).unwrap());
-
-            let memo = &mut Memo::default();
-            let mut lower = Lower { st, scope, memo };
-            let types = lower.lowered(Under::NONE, shape).unwrap();
-            let mut built = |depth| {
-                let i = var_index(&names, depth, "x").unwrap();
-                let value = lower.st.bound(i);
-                lower.model(&types, value, model.0).unwrap()
-            };
-            let (here, inside) = (built(0), built(1));
-            assert_eq!(kept, [here, st.lam(nat.0, inside)]);
-            assert_eq!(first.closed.borrow().models.len(), 1);
-        }
-    }
-
     /// What is kept from the terms lowered before never changes a term's
     /// lowering, or why it has none.
     #[test]
     fn a_kept_memo_changes_no_lowering() {
         let st = &mut Store::new();
-        let terms: Vec<TmId> = corpus_terms_for_tests()
+        let terms: Vec<Tm> = corpus_terms_for_tests()
             .iter()
             .map(|t| intern(st, t).unwrap())
             .collect();
@@ -1399,8 +1403,9 @@ mod tests {
         let mut memo = Memo::default();
         let (mut lowered, mut refused) = (0, 0);
         for &t in &terms {
+            let program = Program::default();
             let scope = Scope {
-                program: &Program::default(),
+                types: program.types(),
                 l: &[],
                 names: &names,
             };
@@ -1415,5 +1420,41 @@ mod tests {
             assert_eq!(kept, alone(st, &names, t), "{t:?}");
         }
         assert!(lowered > 1000, "lowered {lowered}, refused {refused}");
+    }
+
+    /// A closed type is lowered once for every scope that names it, to the
+    /// term it has alone.
+    #[test]
+    fn a_closed_type_is_lowered_once() {
+        let st = &mut Store::new();
+        let nat = mk::c(st, "Nat", &[]);
+        let nat_shape = mk::scalar(st, nat);
+        let none = mk::record_shape(st, "E.None", &[]);
+        let some = mk::record_shape(st, "E.Some", &[("0".into(), nat_shape)]);
+        let shape = mk::enum_shape(st, "E", &[("None".into(), none), ("Some".into(), some)]);
+        let snapshot = LogicalTy::Snap { s: shape };
+        let program = Program::default();
+        let first = Memo::default();
+        let mut kept = vec![];
+        for names in [&["x"][..], &["x", "y"], &["y", "x", "z"]] {
+            let names: Vec<String> = names.iter().map(|x| x.to_string()).collect();
+            let l: Vec<_> = (names.iter())
+                .map(|x| (x.clone(), snapshot.clone()))
+                .collect();
+            let scope = &Scope {
+                types: program.types(),
+                l: &l,
+                names: &names,
+            };
+            let memo = &mut first.beside();
+            let ty = lower_ty_id(st, scope, memo, &snapshot).unwrap();
+            let alone = lower_ty_id(st, scope, &mut Memo::default(), &snapshot).unwrap();
+            assert_eq!(ty, alone);
+            kept.push(first.closed.borrow().parts.len());
+        }
+        assert!(
+            kept[0] > 0 && kept.iter().all(|n| *n == kept[0]),
+            "{kept:?}"
+        );
     }
 }
