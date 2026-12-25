@@ -163,7 +163,7 @@ impl ItemKind {
 }
 
 /// A declaration with a name of its module.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub name: String,
     pub kind: ItemKind,
@@ -193,7 +193,7 @@ impl Item {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Module {
     pub package: PackageId,
     /// the path of the module: the package's name, then directories
@@ -233,7 +233,7 @@ impl File {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Package {
     pub name: String,
     pub root: ModuleId,
@@ -369,7 +369,7 @@ impl PackageSource {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
     /// Each package's manifest edges, by package: none for the standard
     /// library, and none at all for packages loaded without a manifest.
@@ -379,6 +379,7 @@ pub struct World {
     pub organized_modules: HashMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
+    #[serde(skip)]
     pub files: Vec<File>,
     pub items: Vec<Item>,
     /// every item of every module, by name: for the help that says which
@@ -389,6 +390,7 @@ pub struct World {
     /// the crate below it, `foundation` (RFC 0082), loaded with it
     pub foundation: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
+    #[serde(skip)]
     pub prelude: HashMap<&'static str, Def>,
     /// The `pub use` re-exports of the standard crates (RFC 0085
     /// `mod.foundation.basics`): each module's re-exported names, and what
@@ -424,7 +426,7 @@ pub struct World {
 }
 
 /// One block of a module with a spec, placed in the world.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SpecBlockAt {
     pub kind: crate::organization::BlockKind,
     /// the file that holds the `spec mod` or `impl mod` declaration, and
@@ -903,7 +905,7 @@ impl World {
     /// module's source, a variant of one, or a name declared with no
     /// source. A name the standard library does not have is left out, and
     /// is not found.
-    fn find_prelude(&self) -> HashMap<&'static str, Def> {
+    pub(crate) fn find_prelude(&self) -> HashMap<&'static str, Def> {
         let mut found = HashMap::new();
         for &(name, module) in names::PRELUDE {
             // a basic `foundation` declares is found there; `std` re-exports it

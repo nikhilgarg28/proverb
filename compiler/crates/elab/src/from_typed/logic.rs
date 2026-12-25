@@ -1212,6 +1212,45 @@ impl Types<'_> {
         ))
     }
 
+    /// The fields written for the constructor `ctor` of the value `e`, each
+    /// at its declared type, as a logic fn's arguments are at its
+    /// parameters: a run-time place is its model (`logic.capture`), and a
+    /// `Nat` where the field is an `Int` is that `Int`.
+    fn ctor_fields(
+        &self,
+        e: &t::Expr,
+        ctor: &str,
+        fields: &[&t::Expr],
+        s: &mut Scope,
+    ) -> R<Vec<c::TmTree>> {
+        let (_, adt, args) = self.adt_at(e.node, e.ty)?;
+        let Some((_, decl)) = adt.ctors.iter().find(|(c, _)| c == ctor) else {
+            return unsupported(e.node, "this constructor in logic");
+        };
+        let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args).collect();
+        let int = t_::c("Int", &[]);
+        fields
+            .iter()
+            .zip(decl)
+            .map(|(v, (_, ty))| {
+                let value = match &v.kind {
+                    t::ExprKind::Use { place, .. }
+                        if !self.logical_value(v.ty) && !self.rooted_in_binder(place, s) =>
+                    {
+                        self.model(v, s)?
+                    }
+                    _ => self.term(v, s)?,
+                };
+                Ok(
+                    match ty.subst(&inst) == int && self.sort(v.node, v.ty)? == Sort::Nat {
+                        true => t_::int_of_nat(value),
+                        false => value,
+                    },
+                )
+            })
+            .collect()
+    }
+
     /// A `match` in logic on a tuple, which has one shape: each name of the
     /// pattern is a component of the value. A proof proves the proposition
     /// due there of the tuple of those components, which is the value
@@ -4442,14 +4481,14 @@ impl Types<'_> {
                 })?;
                 Ok(Ctor {
                     name: format!("{name}.{c}"),
-                    r#type: over_params(ty),
+                    r#type: over_params(ty).into(),
                 })
             })
             .collect::<R<Vec<_>>>()?;
         Ok(Inductive {
             name: name.to_string(),
             params: params.len() as u32,
-            r#type: over_params(Term::Sort { level }),
+            r#type: over_params(Term::Sort { level }).into(),
             ctors,
             after: None,
         })
@@ -4966,8 +5005,9 @@ impl Types<'_> {
                     let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
                         return unsupported(e.node, "a logical struct missing a field");
                     };
-                    values.push(self.term(v, s)?);
+                    values.push(v);
                 }
+                let values = self.ctor_fields(e, ctor, &values, s)?;
                 self.construct(e, ctor, values)
             }
             K::Tuple(es) if es.is_empty() => Ok(t_::c("PUnit.unit", &[1])),
@@ -5013,10 +5053,8 @@ impl Types<'_> {
                 })
             }
             K::Variant { variant, fields } => {
-                let values = fields
-                    .iter()
-                    .map(|v| self.term(v, s))
-                    .collect::<R<Vec<_>>>()?;
+                let fields: Vec<&t::Expr> = fields.iter().collect();
+                let values = self.ctor_fields(e, variant, &fields, s)?;
                 self.construct(e, variant, values)
             }
             K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, goal, s),
@@ -6005,11 +6043,9 @@ impl Types<'_> {
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
-            // a pointer's snapshot names its target's model type, its
-            // snapshot type where it has no model, as a field's shape does
-            // (`Kernel.shapeOfTy`): a logic fn's type parameter stands for
-            // the model, so `Ptr<T>` is one type in logic and in a field
-            t::Ty::Ptr(target) => Ok(t_::app(t_::c("Ptr", &[]), self.model_type(node, *target)?)),
+            // one type of pointers, whatever the target
+            // (`core.check.snapshot.ptr`)
+            t::Ty::Ptr(_) => Ok(t_::c("Ptr", &[])),
             // a snapshot is logical: its own snapshot (`types.logical.snapshot`)
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             // so is a model, whatever type it is the model of: a call may
@@ -6581,12 +6617,7 @@ impl Types<'_> {
                 Some((_, s)) => Ok((*s).clone()),
                 None => scalar(c::TmTree::Var { x: name.clone() }),
             },
-            // its target's model type, its snapshot type where it has no
-            // model (`Kernel.shapeOfTy`)
-            c::Ty::Ptr { target } => {
-                let inner = self.core_seen_as(node, owner, target, sub, terms, active)?;
-                scalar(t_::app(t_::c("Ptr", &[]), inner))
-            }
+            c::Ty::Ptr { .. } => scalar(t_::c("Ptr", &[])),
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
                     .iter()
