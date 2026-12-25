@@ -5,5 +5,5 @@
 - **Rules or area:** `mem.containers.sys`, `gen.param.default`
 - **Source:** project chat
 - **Serves:** issues/allocators-feed-the-heap.md
-- **Recorded in:** RFC 0090 (proposed)
+- **Recorded in:** RFC 0090
 - **Audit:** —

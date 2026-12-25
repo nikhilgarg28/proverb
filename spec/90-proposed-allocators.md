@@ -1,9 +1,9 @@
 # 90. Proposed: allocators feed the Heap (RFC 0090)
 
 **Every rule in this chapter is from
-[RFC 0090](../design/rfcs/0090-allocators-feed-the-heap.md), a proposal the
-owner has not decided. None is implemented.** Until it is accepted and
-built, `env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
+[RFC 0090](../design/rfcs/0090-allocators-feed-the-heap.md), which the owner
+accepted on 2026-12-25. None is implemented yet.** Until it is built,
+`env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
 `mem.alloc.sys` and `mem.containers` keep their current text.
 
 r[env.fresh]
