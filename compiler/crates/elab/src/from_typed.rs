@@ -2570,6 +2570,15 @@ impl fmt::Display for Unsupported {
 
 type R<T> = Result<T, Unsupported>;
 
+/// Whether the proof `e` is read against the proposition it is to prove: a
+/// function, one built with a constructor, or a `match`.
+fn reads_goal(e: &t::Expr) -> bool {
+    matches!(
+        e.kind,
+        t::ExprKind::Lambda { .. } | t::ExprKind::PropBuild { .. } | t::ExprKind::Match { .. }
+    )
+}
+
 /// `e` is an `if`, or a block whose result is one.
 fn ends_in_if(e: &t::Expr) -> bool {
     match &e.kind {
@@ -10107,7 +10116,7 @@ impl<'a> Body<'a> {
         let (prop, _) = self.settle(template);
         let value = match value.kind {
             t::ExprKind::Hole => self.hole_at(value.node)?,
-            t::ExprKind::Lambda { .. } => self.logic_with_goal(value, Some(prop.clone()))?.0,
+            _ if reads_goal(value) => self.logic_with_goal(value, Some(prop.clone()))?.0,
             _ => self.logic_term(value)?,
         };
         let x = self.fresh_kept(h);
@@ -17258,7 +17267,7 @@ impl<'a> Body<'a> {
             self.let_fact(x, &prop, &hole);
             return Ok(());
         }
-        if matches!(e.kind, t::ExprKind::Lambda { .. })
+        if reads_goal(e)
             && let Some(ty) = written
             && let t::Ty::Proof(p) = self.tys.d.ty(ty)
         {
