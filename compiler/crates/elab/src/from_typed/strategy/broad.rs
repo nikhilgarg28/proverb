@@ -19,6 +19,9 @@ use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
+use super::super::deciders::{self, Decider};
+use super::super::decision::Decision;
+use super::super::decisions;
 use super::super::linear::prove_id as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
@@ -181,6 +184,10 @@ struct Broad<'h, 'a, 'p> {
     /// [`Self::calls`] of each term asked for.
     calls: FxMap<Tm, Rc<[Tm]>>,
     ifs: FxMap<Tm, Rc<[Tm]>>,
+    /// [`Self::decides`] of each term asked for.
+    deciders: FxMap<Tm, Option<(Decider, Tm)>>,
+    /// [`Self::decision`] of each term and value asked for.
+    decisions: FxMap<(Tm, bool), Option<Decision>>,
     matched: FxMap<Tm, Rc<[Tm]>>,
     /// What each call compared by [`Self::congruences`] is.
     sorts: FxMap<Tm, Sort>,
@@ -217,6 +224,8 @@ impl Host<'_, '_> {
             spells: FxMap::default(),
             calls: FxMap::default(),
             ifs: FxMap::default(),
+            deciders: FxMap::default(),
+            decisions: FxMap::default(),
             matched: FxMap::default(),
             sorts: FxMap::default(),
             steps: 0,
@@ -259,7 +268,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     fn branch(&mut self, l: Context, goal: GoalId) -> Branch {
         for (x, a) in &l {
             if let c::LogicalTy::Defined { value, .. } = a
-                && compares(self.st(), *value)
+                && self.decides(*value).is_some()
             {
                 let x = mk::var(self.st(), x);
                 self.conditions.insert(x, *value);
@@ -479,19 +488,15 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             }
             return self.know(b, proof, p);
         }
-        // a decided comparison is the comparison
-        if let Some((d, value)) = decided(self.st(), p)
-            && let Some((name, x, y, q)) = compared(self.st(), d)
-        {
-            let lemma = if value { "sound" } else { "refute" };
-            let h = konst(self.st(), &format!("{name}.{lemma}"));
-            let h = apps(self.st(), h, &[x, y, proof]);
-            self.know(b, proof, p);
-            let q = if value { q } else { not(self.st(), q) };
-            return self.learn(b, h, q);
-        }
         self.know(b, proof, p);
         if let Some((d, value)) = decided(self.st(), p) {
+            // what decides a proposition is the proposition
+            for (h, q) in self.says(d, value, proof) {
+                self.learn(b, h, q);
+                if arithmetic(self.st(), q) {
+                    return;
+                }
+            }
             // the other value, by a fact or by what `d` is
             let other = bool_eq(self.st(), d, !value);
             if let Some(h) = self.quick(b, other) {
@@ -916,20 +921,49 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
                 return Some((value, h));
             }
         }
-        let (name, x, y, q) = compared(self.st(), d)?;
-        if let Some(p) = self.arithmetic(b, q) {
-            let complete = konst(self.st(), &format!("{name}.complete"));
-            return Some((true, apps(self.st(), complete, &[x, y, p])));
+        [true, false].into_iter().find_map(|value| {
+            let decision = self.decision(d, value)?;
+            let says = decision.said(self.st(), value);
+            let p = self.quick(b, says)?;
+            Some((value, decision.goal(self.st(), value, p)))
+        })
+    }
+
+    /// The proposition that `d` decides, where it is a decider at its
+    /// arguments (`logic.decide.facts`).
+    fn decides(&mut self, d: Tm) -> Option<(Decider, Tm)> {
+        if let Some(known) = self.deciders.get(&d) {
+            return *known;
         }
-        let q = not(self.st(), q);
-        let p = self.arithmetic(b, q)?;
-        // `d = false`: at `d = true` the comparison would hold
-        let st = self.st();
-        let sound = konst(st, &format!("{name}.sound"));
-        let [holds, fails] = [true, false].map(|value| bool_eq(st, d, value));
-        let no = tm!(st, [fun fails {0}]);
-        let yes = tm!(st, [fun holds ["False.elim" @[0] fails [p [sound x y {0}]]]]);
-        Some((false, by_value(st, d, fails, no, yes)))
+        let logic = &mut self.host.logic;
+        let found = deciders::read(logic.k, logic.st, d);
+        self.deciders.insert(d, found);
+        found
+    }
+
+    /// What proves `d = value`, where `d` decides a proposition.
+    fn decision(&mut self, d: Tm, value: bool) -> Option<Decision> {
+        if let Some(known) = self.decisions.get(&(d, value)) {
+            return *known;
+        }
+        let logic = &mut self.host.logic;
+        let found = decisions::to_prove(logic.k, logic.st, d, value);
+        self.decisions.insert((d, value), found);
+        found
+    }
+
+    /// What `h : d = value` says, with its proof, where `d` decides a
+    /// proposition.
+    fn says(&mut self, d: Tm, value: bool, h: Tm) -> Vec<(Tm, Tm)> {
+        if let Some((decider, q)) = self.decides(d) {
+            let st = self.st();
+            return vec![match value {
+                true => (decider.sound(st, h), q),
+                false => (decider.refute(st, h), not(st, q)),
+            }];
+        }
+        let logic = &mut self.host.logic;
+        decisions::facts(logic.k, logic.st, d, value, h)
     }
 
     /// `linear` at a proposition it takes.
@@ -1037,7 +1071,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             if q != says {
                 self.bind(b, h, q);
             }
-            if let Some(d) = opens_to(self.st(), says)
+            if let Some(d) = self.opens_to(says)
                 && let Some((value, h)) = self.condition(b, d)
             {
                 let says = bool_eq(self.st(), d, value);
@@ -1312,6 +1346,15 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             let hx = self.prove(b.clone(), x, depth)?;
             let hy = self.prove(b, y, depth)?;
             return Some(tm!(self.st(), ["And.intro" x y hx hy]));
+        }
+        // that `d` decides `p` with `true` is `p`
+        if let Some((d, value)) = decided(self.st(), goal)
+            && self.known(&b, goal).is_none()
+            && let Some(decision) = self.decision(d, value)
+        {
+            let says = decision.said(self.st(), value);
+            let p = self.prove(b, says, depth)?;
+            return Some(decision.goal(self.st(), value, p));
         }
         if let Some(fields) = self.fields(&b, goal) {
             return self.by_fields(&b, goal, fields, depth);
@@ -1690,7 +1733,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let mut all = self.ifs(goal).to_vec();
         for f in &b.facts {
             all.extend(self.ifs(f.says).iter());
-            all.extend(opens_to(self.st(), f.says));
+            all.extend(self.opens_to(f.says));
         }
         for p in &b.pending {
             for (_, q) in &p.premises {
@@ -1701,6 +1744,12 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             let mut values = [true, false].into_iter();
             !values.any(|v| self.known_is(b, *d, v).is_some())
         })
+    }
+
+    /// The decider that the call in the fact `p` opens to.
+    fn opens_to(&mut self, p: Tm) -> Option<Tm> {
+        let (at, _, d) = data_equation(self.st(), p)?;
+        (is_const(self.st(), at.ty, "Bool") && self.decides(d).is_some()).then_some(d)
     }
 
     /// `goal` where `p` holds as well, as a function of the proof of `p`.
@@ -2074,12 +2123,6 @@ fn waits(st: &Store, t: Tm) -> bool {
         && !of_field(st, t)
 }
 
-/// The comparison that a call opens to, by an equation `call === a < b`.
-fn opens_to(st: &Store, p: Tm) -> Option<Tm> {
-    let (_, _, d) = data_equation(st, p)?;
-    compares(st, d).then_some(d)
-}
-
 /// Whether `p` says that something is not itself.
 fn never(st: &Store, p: Tm) -> bool {
     let same = negation(st, p).and_then(|p| eq_at(st, p));
@@ -2138,29 +2181,6 @@ fn comparisons(st: &mut Store, p: Tm, out: &mut Vec<Tm>) {
 fn decided(st: &Store, p: Tm) -> Option<(Tm, bool)> {
     let (_, [_, d, value]) = eq_at(st, p)?;
     Some((d, bool_value(st, value)?))
-}
-
-/// The deciders whose lemmas [`compared`] uses.
-const DECIDERS: [&str; 2] = ["Nat.ble", "Nat.beq"];
-
-/// Whether the condition `d` is a comparison that [`compared`] reads.
-fn compares(st: &Store, d: Tm) -> bool {
-    head_const(st, d).is_some_and(|name| DECIDERS.contains(&name)) && arity(st, d) == 2
-}
-
-/// The comparison that the condition `d` decides, by the lemmas of its
-/// decider: the decider, its operands and the proposition.
-fn compared(st: &mut Store, d: Tm) -> Option<(&'static str, Tm, Tm, Tm)> {
-    let (name, _, args) = spine(st, d)?;
-    let name = DECIDERS.into_iter().find(|decider| *decider == name)?;
-    let &[x, y] = args.as_slice() else {
-        return None;
-    };
-    let q = match name {
-        "Nat.ble" => tm!(st, ["Nat.le" x y]),
-        _ => tm!(st, ["Eq" @[1] ["Nat"] x y]),
-    };
-    Some((name, x, y, q))
 }
 
 // ---- proofs ----
