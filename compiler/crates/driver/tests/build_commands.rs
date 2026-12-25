@@ -9762,9 +9762,9 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
             .unwrap();
         let log = text(&out);
         let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
-        // The tests are functions too, and are followed after the others.
+        // The library has no function of its own. Its tests are functions too.
         assert_eq!(counts.len(), 2, "{log}");
-        assert!(counts.iter().all(|&(_, followed)| followed > 0), "{log}");
+        assert!(counts[0].1 == 0 && counts[1].1 > 0, "{log}");
         if extra.contains("Wrap") {
             assert!(!out.status.success() && log.contains("P0237"), "{log}");
         } else {
@@ -11683,6 +11683,59 @@ fn strategies_read_the_fields_of_values() {
     }
 }
 
+/// The steps of a strategy write out the model of a run-time value, for an
+/// enum by a test of each variant. The proof that they find names it again:
+/// written out in every place, it made Core several times larger.
+#[test]
+fn a_strategys_proof_names_the_models_of_values() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use std::logical::ModelOf;
+use std::proof::Goal;
+
+#[derive(Copy)]
+struct Span { from: u32, to: u32 }
+
+#[derive(Copy)]
+enum Item { Gap, At(u32) }
+
+logic fn start(s: ModelOf<Span>) -> Nat {
+    s.from
+}
+
+logic fn place(i: ModelOf<Item>) -> Nat {
+    match i { Item::Gap => 0, Item::At(n) => n }
+}
+
+fn read(s: Span, i: Item) -> ()
+gives(@(start(s) === s.from), @(place(i) === unfold!(place(i))))
+{
+    let _a: @(start(s) === s.from) = prove!(_) by |g: Goal| g.open(names!(start)).check();
+    let _b: @(place(i) === unfold!(place(i))) =
+        prove!(_) by |g: Goal| g.open(names!(place)).check();
+}
+
+fn main() {}
+"#,
+    );
+    let out = success(w.run(&["elab", "--core", "main.prvb"]));
+    let core: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let bodies = core["program"]["bodies"].to_string();
+    // what the steps opened, and the values it is about
+    for name in [
+        "$unfold equation main::place",
+        "Item.model.rec",
+        "\"model\"",
+    ] {
+        assert!(bodies.contains(name), "{name}: {bodies}");
+    }
+    // a model of a struct and of an enum, written out
+    for name in ["Span.model.mk", "Bool.rec"] {
+        assert!(!bodies.contains(name), "{name}: {bodies}");
+    }
+}
+
 /// In run-time code, what a strategy was left with is said in the words of
 /// the program: the compiler's own names of values are not shown.
 #[test]
@@ -12085,6 +12138,29 @@ fn main() -> u32 {
     // (3 + 10) * 2, then 26 + 2
     let e = mapped([&k] |x| x.wrapping_add(k), [&k] |p, x| p.at(x).wrapping_mul(k), &plus, 3u32);
     if a == 6u32 && b == 3u32 && c == 2u32 && d == 8u32 && e == 28u32 { 42u32 } else { 0u32 }
+}
+"#,
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+}
+
+/// The number that `fold` starts from is a part of the closure's interface,
+/// and only the closure's body says which type it has.
+#[test]
+fn a_closure_can_fix_the_type_of_a_number() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"numbers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+fn main() -> u32 {
+    let mut n = 0u32;
+    let a = (0u32..4u32).fold(0, |a, b| a.wrapping_add(b));
+    let b = (0u32..4u32).fold(0, [&mut n] |a, b| { n = b; b.wrapping_add(a) });
+    let c = (0u32..4u32).fold(0, |a, b| 1);
+    if a == 6 && b == 6 && c == 1 && n == 3u32 { 42u32 } else { 0u32 }
 }
 "#,
     );

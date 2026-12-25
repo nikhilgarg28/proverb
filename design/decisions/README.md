@@ -25,6 +25,7 @@ when it is out of date.
 | [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.instr.needs` (proposed) | — |
 | [The registers that an asm block starts with stand in brackets before it](asm-inputs-stand-in-brackets.md) | 2026-12-24 22:20Z | `syntax.asm`, `asm.input` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
+| [Asm code has its own labels, with named entries and a warning when unused](asm-labels-stand-alone.md) | 2026-12-25 05:46Z | `syntax.asm.label`, `asm.label`, `asm.label.facts`, `asm.block` | — |
 | [The asm RFC leaves atomics to an RFC with threads, and leaves out other rare instructions](asm-leaves-out-atomics.md) | 2026-12-24 23:37Z | `asm.instr` (proposed); threads | — |
 | [All that asm code is made of is in `foundation`, not `std`, and only `foundation` declares instructions for now](asm-library-in-foundation.md) | 2026-12-25 00:10Z | `asm.arch`, `asm.instr` (proposed); `mod.std.trusted` | — |
 | [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
@@ -55,6 +56,7 @@ when it is out of date.
 | [Slice accessors prove their observations from a checked element projection](checked-element-projection.md) | 2026-12-21 | ops.index, types.slice | — |
 | [A proof or definition splits on a proposition with no decider by a word of its own, `classical!(P)`, which rests on one axiom and never computes](classical-is-a-word-of-its-own.md) | 2026-12-23 11:21Z | `logic.classical`, `logic.decide.computes` (RFC 0113, D2) | — |
 | [Closure-typed parameters guarantee immediate use and generic values may escape](closure-parameter-escape.md) | 2026-12-21 | fn.closure.second-class, fn.capture.storage | — |
+| [A closure lists everything it uses; an entry is a mode and a local or a fungible type](closures-list-everything.md) | 2026-12-25 | fn.closure, fn.capture, syntax.expr | — |
 | [The compiler allocates with mimalloc](compiler-allocates-with-mimalloc.md) | 2026-12-23 05:56Z | compiler speed | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
@@ -190,6 +192,7 @@ when it is out of date.
 | [Logical results allowed from any fn, bodies included (RFC 0077)](logical-results-from-any-fn.md) | 2026-12-13 02:25Z | Core | D71 |
 | [Logical twins of native types live in the Core prelude and are declared in std by language item; the compiler checks they are identical (reverses [D18](array-model-is-std-list.md))](logical-twins-in-core-prelude.md) | 2026-12-12 06:43Z | Core, std | D57 |
 | [**Decision 11: a lone normal loop exit exports its negated condition**, else keep the 12-09 rule; never special-case breakless loops](lone-loop-exit-exports-negation.md) | 2026-12-15 | ch40 | D95 |
+| [RFC 0132 is accepted: a loop forgets only what a path back to its top writes](loop-forgets-only-what-comes-back.md) | 2026-12-25 06:30Z | `elab.loop.writes`, `elab.join`, `ops.loop.gives`, `logic.facts.loop-exit` | — |
 | [Loop names (`h`, `st`) never in scope after the loop; facts leave only via `gives`/`else`](loop-names-not-in-scope-after-loop.md) | 2026-12-09 19:06Z | ch40 | D31 |
 | [M1 exit: every surviving parity-corpus program becomes an ordinary litmus program; legacy harness sources are verified in the corpus before deletion](m1-exit-corpus-programs-become-litmus.md) | 2026-12-16 09:20Z | process | D116 |
 | [The machine model is the processor only; memory enters and leaves through trusted declarations of the environment (birth, retire)](machine-model-is-processor-only.md) | 2026-12-16 16:11Z | `mach.model`, `env.birth` | D149 |

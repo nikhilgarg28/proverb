@@ -13,6 +13,8 @@ use crate::{closure_inputs, takes_closure};
 
 mod by;
 pub(crate) mod chain;
+mod decided;
+pub(crate) use decided::decider_site;
 mod patterns;
 pub(crate) mod props;
 pub(crate) mod strategy;
@@ -299,16 +301,19 @@ pub(crate) fn loop_parts(n: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>, Op
 /// the function's (`ops.loop.gives`): a `#` list after an expression that
 /// is not a call. A call's own entries stay its: `(f(x) # (q)) # (p)`.
 pub(crate) fn exit_tail(block: Node<'_>) -> Option<Node<'_>> {
+    block_tail(block).filter(|e| is_entries_after_value(*e))
+}
+
+/// The expression that ends a block and is its value, with no `;` after it.
+pub(crate) fn block_tail(block: Node<'_>) -> Option<Node<'_>> {
     let last = block.children().filter(|c| !c.is_token()).last()?;
-    let e = if last.kind() == K::ExprStmt {
-        if last.children().any(|c| c.kind() == K::Semi) {
-            return None;
-        }
-        last.children().find(|c| !c.is_token())?
-    } else {
-        last
-    };
-    is_entries_after_value(e).then_some(e)
+    if last.kind() != K::ExprStmt {
+        return Some(last);
+    }
+    if last.children().any(|c| c.kind() == K::Semi) {
+        return None;
+    }
+    last.children().find(|c| !c.is_token())
 }
 
 /// Whether `e` is `v # (..)` after a `v` that is not a call: entries
@@ -762,6 +767,10 @@ struct Fcx<'c, 'r> {
     /// with its type: reported in [`Self::finish`] unless inference made
     /// it a proof (`types.tuple.dependent`)
     open_holes: Vec<OpenHole>,
+    /// the sites of the equations that a `decide!` being checked decides,
+    /// and each one checked with the type it compares (`logic.decide.forms`)
+    deciding: Vec<u32>,
+    decided: Vec<(u32, Ty)>,
     /// checking the operation before a `by`: each type is recorded, for
     /// what it owes (`ops.by.ops`)
     by_operands: bool,
@@ -995,6 +1004,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     fcx.signature(decl);
     fcx.signature_unfolds = fcx.unfolds.len();
     fcx.measure(decl);
+    fcx.decidable(decl);
     let Some(body) = written else {
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -1116,6 +1126,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
+            deciding: Vec::new(),
+            decided: Vec::new(),
             by_operands: false,
             model_expected: None,
             any_expected: None,
@@ -1265,6 +1277,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        decidable: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     fcx.bind_indices(&a.indices);
@@ -1326,6 +1339,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        decidable: None,
     }
 }
 
@@ -3346,8 +3360,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// A type's outermost constructor, as `logic.unfold.context` compares
-    /// them: a struct, enum or union, or a built-in type; none for a
-    /// parameter or a projection.
+    /// them: a struct, enum or union, the structural model of one, or a
+    /// built-in type; none for a parameter or another projection.
     fn head_of(&mut self, t: Ty) -> Option<crate::logical_access::Constructor> {
         let t = self.shallow(t);
         crate::logical_access::Constructor::of(self.cx.sigs, &self.tys, t)
@@ -3764,15 +3778,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && !matches!(self.kind(lt), Kind::Bool | Kind::Std(Std::Ptr, _) | Kind::Unknown | Kind::Error)
                     && !matches!(self.kind(rt), Kind::Unknown | Kind::Error)
         {
-            let ty = match self.kind(lt) {
-                Kind::Adt(id, _) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) => {
-                    self.model_projection(lt).unwrap_or(lt)
-                }
-                Kind::Array(..) | Kind::Slice(_) | Kind::Tuple(..) if !self.f.logic => {
-                    self.model_projection(lt).unwrap_or(lt)
-                }
-                _ => lt,
-            };
+            let ty = self.compared_model(lt);
             if self
                 .logic_member(site, "logic.partial_equiv", &[ty, ty])
                 .is_none()
@@ -3785,7 +3791,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
             }
         }
+        if self.deciding.contains(&site.index()) {
+            self.decided.push((site.index(), lt));
+        }
         rt
+    }
+
+    /// The type that operands of type `t` are compared at in logical code:
+    /// that of its model, for a runtime type.
+    fn compared_model(&mut self, t: Ty) -> Ty {
+        let has_model = match self.kind(t) {
+            Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
+            Kind::Array(..) | Kind::Slice(_) | Kind::Tuple(..) => !self.f.logic,
+            _ => false,
+        };
+        if has_model {
+            self.model_projection(t).unwrap_or(t)
+        } else {
+            t
+        }
     }
 
     fn errors_since(&self, start: usize) -> bool {
@@ -3912,13 +3936,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn finish(mut self) -> FnResult {
-        for (argument, ty, expected) in std::mem::take(&mut self.closure_places) {
-            let expected = Exp {
-                ty: expected,
-                why: None,
-            };
-            self.expect(argument, ty, Some(&expected));
-        }
         self.take_call_defaults(None);
         // a number of logical code that nothing fixed is a `Nat`, or an
         // `Int` if it is negative
@@ -3943,6 +3960,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.vars[i].bound = Some(self.mk(default));
             *done = true;
+        }
+        // A number can be a part of the interface that fixes these.
+        for (argument, ty, expected) in std::mem::take(&mut self.closure_places) {
+            let expected = Exp {
+                ty: expected,
+                why: None,
+            };
+            self.expect(argument, ty, Some(&expected));
         }
         // `_` stands for a proof, or for the proposition expected, as in
         // `assume!(_)` (`logic.hole`); where nothing says that a proof is
@@ -4427,6 +4452,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_contracts.push(Vec::new());
         }
         calls.extend(comparison_calls);
+        for d in self.decided() {
+            let mut selected = Vec::new();
+            d.by.collect_impls(&mut selected);
+            retain_implementations(&mut implementations, selected);
+            calls.push((d.node, d.member, vec![d.ty]));
+            call_impls.push(Some(vec![d.by]));
+            call_contracts.push(Vec::new());
+        }
+        for (node, proof, arguments) in self.decided_calls(&calls) {
+            if let Some(impls) = self.member_impls(proof, &arguments) {
+                calls.push((node, proof, arguments));
+                call_impls.push(Some(impls));
+                call_contracts.push(Vec::new());
+            }
+        }
         let callees = calls.iter().map(|(node, f, _)| (*node, *f)).collect();
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
@@ -4673,6 +4713,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let imp = &sigs.impls[id.0 as usize];
             let fresh = self.fresh_args(imp.generics.len());
             let head = imp.application()?;
+            // A projection says nothing of its arguments in general, but
+            // the structural model `ModelOf<S<P..>>` that an implementation
+            // is written for does: match it as selection did.
+            if matches!(self.tys.kind(head.receiver), Kind::Associated(..)) {
+                let at = self.final_type(goal.receiver);
+                let mut found = vec![None; fresh.len()];
+                crate::founded::matches(&self.tys, head.receiver, at, &mut found);
+                for (&arg, found) in fresh.iter().zip(found) {
+                    if let Some(found) = found {
+                        self.unify(arg, found);
+                    }
+                }
+            }
             let receiver = self.tys.subst(head.receiver, &fresh);
             // A direct array receiver fixes its implementation's const
             // parameter before ordinary type unification.
@@ -5428,6 +5481,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let parts = exprs(s);
         self.logical(|s| {
             if let Some(&from) = parts.first() {
+                // opening a call opens its decider too (`logic.decide.known`)
+                if from.kind() == K::CallExpr {
+                    s.deciding(from);
+                }
                 let t = s.check(from, None);
                 if let Some(&to) = parts.get(1) {
                     let exp = Exp {
@@ -6968,28 +7025,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `unfold!(f(args))`: a logical term of `f`'s result type, one
             // layer of `f`'s body at `args` (`logic.unfold.application`)
             K::UnfoldExpr => self.unfold(n, exp),
-            // `decide!(p)` (`logic.decide`): the `bool` deciding a
-            // proposition, in logical code
-            K::DecideExpr => {
+            // `decide!(p)` and `classical!(p)` (`logic.decide`,
+            // `logic.classical`): the `bool` that is `true` exactly when a
+            // proposition holds, in logical code
+            K::DecideExpr | K::ClassicalExpr => {
+                let (form, decides) = match n.kind() {
+                    K::DecideExpr => ("`decide!`", "`decide!` decides a proposition"),
+                    _ => ("`classical!`", "`classical!` splits on a proposition"),
+                };
                 if !self.logic {
                     self.report(
                         Diagnostic::new(
                             codes::LOGICAL_IN_RUNTIME,
-                            "`decide!` is logical code",
+                            format!("{form} is logical code"),
                             n.span(),
                             "this decides a proposition, which run-time code cannot",
                         )
-                        .help(
-                            "a run-time condition is already a `bool`: write it without `decide!`",
-                        ),
+                        .help(format!(
+                            "a run-time condition is already a `bool`: write it without {form}"
+                        )),
                     );
                 }
                 let prop = self.mk(Kind::Prop);
                 if let Some(&p) = exprs(n).first() {
+                    if n.kind() == K::DecideExpr {
+                        self.deciding(p);
+                    }
                     self.logical(|s| {
                         let exp = Exp {
                             ty: prop,
-                            why: s.why(p.span(), Reason::Said("`decide!` decides a proposition")),
+                            why: s.why(p.span(), Reason::Said(decides)),
                         };
                         s.check(p, Some(&exp));
                     });

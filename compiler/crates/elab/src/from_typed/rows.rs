@@ -33,6 +33,8 @@ pub(super) struct Rows {
 #[derive(Default)]
 pub(super) struct Unfilled {
     pub definitions: Vec<Pending>,
+    /// written once the definitions that it uses are admitted
+    pub decider: Option<PendingDecider>,
     pub proposition: Option<props::PendingProp>,
     /// of the last signature among the rows
     pub signature: Vec<holes::Hole>,
@@ -40,7 +42,10 @@ pub(super) struct Unfilled {
 
 impl Unfilled {
     pub fn is_empty(&self) -> bool {
-        self.definitions.is_empty() && self.proposition.is_none() && self.signature.is_empty()
+        self.definitions.is_empty()
+            && self.decider.is_none()
+            && self.proposition.is_none()
+            && self.signature.is_empty()
     }
 }
 
@@ -75,6 +80,7 @@ impl Rows {
         } else if let t::DeclKind::LogicFn(f) = &d.kind
             && let Some(def) = env.logic_fns.get(path)
         {
+            rows.unfilled.decider = PendingDecider::of(d, f);
             if let Some(adapter) = &def.adapter {
                 let lower = |term| {
                     c::tree::lower_closed(term)
@@ -119,9 +125,10 @@ impl Rows {
             Elaborated::Static(s) => rows.statics.push(s),
             Elaborated::Struct(s) => rows.structs.push(s),
             Elaborated::Enum(e) => rows.enums.push(e),
-            Elaborated::Trait(t, interface) => {
+            Elaborated::Trait(t, interface, deciders) => {
                 rows.r#trait = Some(t);
                 rows.inductives.extend(interface);
+                rows.definitions.extend(deciders);
             }
             Elaborated::Impl(i) => rows.r#impl = Some((path.to_owned(), i)),
             Elaborated::Definitions(ds, later) => {
