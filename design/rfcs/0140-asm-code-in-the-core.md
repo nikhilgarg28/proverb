@@ -139,4 +139,6 @@ that were meant.
 The build is on the branches `claude/asm-core` and `claude/asm-labels`, with PR 717 before them. On those,
 blocks and loops run from source through LLVM and C, and the three examples in `litmus/ops-union` give the
 result they state. A development build refuses blocks, since Cranelift has no assembler. The examples in
-`litmus-packages/asm-code` that need memory operands, vectors or aliases of registers are not built.
+`litmus-packages/asm-code` that need memory operands, variables as operands, vectors, tables of labels or
+aliases of registers are not built, and the core has no form for the first four yet. They need rules of
+their own.

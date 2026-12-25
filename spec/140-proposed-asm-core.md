@@ -12,8 +12,9 @@ r[core.asm.syntax]
 ```
 s ::= asm A [x, ..] new [y, ..]; s            asm code for the architecture A starts
     | end asm [z, ..]; s                      asm code ends; the registers z.. hold nothing after it
-    | labels { L gone [w, ..] [x -> v, ..](y: A, ..) = s; .. } in s
-                                              the labels that share a branch point
+    | labels { L@n gone [w, ..] [x -> v, ..](y: A, ..) = s; .. } in s
+                                              the labels that share a branch point; L is the
+                                              n-th label of the block in the source
     | branch r as h { s }; s                  r calls an instruction that may jump
     | goto r { s }                            r calls an instruction that always jumps
 ```
@@ -25,25 +26,34 @@ and `y..` are the block's *registers*.
 
 r[core.asm.block]
 At `asm A [x..] new [y..]; s`, the locals `x..` and `y..` are different registers or flags of `A`,
-and no two stand for the same one. Each `x`, an *input*, is a register, not a flag, and is whole.
-Each `y` becomes whole at a fresh logical variable, about which nothing is known. All else is as
-before the statement.
+and no two stand for the same one. Each is an owned local. Each `x`, an *input*, is a register, not a
+flag, and is whole. Each `y` is moved-out before the statement and whole after it, at a fresh logical
+variable about which nothing is known. All else is as before the statement.
 
-At `end asm [z..]; s`, each `z` is a register or flag of the block and becomes moved-out. Every flag
-of the block is among them. The other registers keep their contents, and all logical names and facts
-stay in scope.
+At `end asm [z..]; s`, each `z` is a register or flag of the block that no hold is on, and it is
+moved-out after it, whatever it held. Every flag of the block is among them. The other registers keep their
+contents, and all logical names and facts stay in scope.
 
-Blocks do not nest. Each path that starts a block ends it: control does not leave a block by
-`return`, by a jump to a join point or loop outside it, or by `abort`.
+Blocks do not nest. Control leaves a block only at an `end asm`: not by `return`, not by a jump to a
+join point or loop outside it, and not by `abort`. A block that no path leaves is allowed.
 
 r[core.asm.code]
-Between the two statements, a call is of an instruction of `A`, or of a function whose parameters and
-results are all erased. Outside a block no instruction is called. Each runtime argument of an
-instruction is a register of the block, a copy of what one holds, or a constant. Every other statement in
-a block is one that runs nothing: `let`, `step`, `take`, `put`, `hold` of a place, `release` of
-such a hold made in the block, `select` of a place, `clear`, and `var` and `end` of a local that is
-not one of the block's registers. A copy that an instruction takes of a register takes no part in
-[core.check.apart](13-core.md): the instruction reads it before it writes.
+Between the two statements, a call is of an instruction of `A` or of an erased function
+([fn.erase](80-proposed-permissions-as-structs.md)). Outside a block no instruction is called. An instruction that jumps is
+called only by `branch` and `goto`, and those call no other.
+
+Each runtime argument of an instruction is a register of the block, a copy of what one holds, or a
+constant. A borrow of a register that a `hold` names is not one: an alias of a register in source is
+written as the register itself. The copies an instruction takes of registers take no part in
+[core.check.apart](13-core.md): the instruction reads them before it writes. Variables, memory and
+the parts of a register that `asm.operand` allows in source have no form here yet, and neither have
+tables of labels (`asm.label.table`). A program that uses them is refused.
+
+Every other statement in a block runs nothing: `let`, `step`, `take`, `put`, `unpack`, `pack`,
+`destruct`, `absurd`, `clear`, `select` of a place, `hold` of a place, `release` of such a hold made in
+the block, an assignment of a pure term to a logical place, and `var` and `end` of a local that is not
+one of the block's registers. `case`, `join`, `loop`, `enter`, `open` of a trait value, `select` of a
+value, and every assignment that computes or moves a runtime value are errors.
 
 ## Labels
 
@@ -56,26 +66,33 @@ point as `join` does, with `x..` as its listed places and `y..` as its parameter
 - Each body is checked at the state of the `labels` statement, changed only by its own lists: a
   listed place is whole at its variable, a local `w` is moved-out, and every other place and
   every fact is as at the statement.
-- At a `jump`, each listed place is whole, each `w` may hold anything, and every other place holds what
-  it held at the `labels` statement. A place that a path writes and the label does not list is an
-  error at the jump.
+- At a `jump`, each listed place is whole, and every other place but the `w..` holds what it held at the
+  `labels` statement. A place that a path writes and the label does not list is an error at the jump.
+- Each `w` is an owned, plain local that no hold is on, which may hold anything at the jumps, or a
+  local that every jump to the label has moved-out. So nothing owned is lost at a label.
+- The same holds are in force at every jump as at the statement.
 
-The labels of a block have different names, and a label is in scope only in its block. In a block,
-`jump` goes to a label.
+A payload `p@V` that `select` made usable before the statement stays usable in a body only if the body's
+label lists no place that `p` may be part of.
+
+A label's name is not that of another join point in scope. A label is in scope only in its block, and in
+a block `jump` goes only to a label.
 
 r[core.asm.jump]
 In `branch r as h { s1 }; s2`, `r` calls an instruction that jumps and whose result is `bool`. What
 the call gives is known in `s1` and in `s2`. Its result is `true` in `s1`, the way into the label,
 and `false` in `s2`, and `h` proves that. In `goto r { s1 }`, `r` calls an instruction that jumps and
-whose result is `!`. In both, `s1` calls no instruction, contains no `labels`, and ends in a `jump` to a
-label.
+whose result is `!`. In both, `s1` contains no call of an instruction, no `labels` and no `end asm`, and it
+ends in a `jump` to a label.
 
 r[core.asm.exact]
 Erasure turns a block into one statement of the runtime program: the instructions in the order of the
 source, each label before the first instruction of its body, what is loaded into each input before
-them, and what is stored from each register that is not in `end asm`'s list after them. A
-body is followed by the label that follows it in the source, or ends in a jump. If the erased block
-would contain anything else, the compiler refuses the program.
+them, and what is stored from each register that is not in `end asm`'s list after them. The labels
+stand in the order of their numbers `n`. A body is followed by the label that follows it in the source,
+or ends in a jump. The compiler refuses the program if a block would come out in another form: with
+anything else inside, with more than one `end asm`, with a jump that goes to no label, or with a body
+that would run on into another label than its own path says. The padding of `asm.label.align` is not built.
 
 ## Revisions
 
@@ -91,9 +108,13 @@ select p as V using t' as h; s
     and    h: @(t === V(y..))
 ```
 
-`p@V`'s fields have the contents `y..`. This is what `case p of { V => s }` gives on the place of an
-enum. `h` and `y..` describe the content `t`: a write to `p` leaves them true of the
-old content and says nothing of the new one.
+`h` and `y..`, which are `h.0`, `h.1` and so on, are new names. The fields of `p@V` have the contents
+`y..`. This is what `case p of { V => s }` gives on the place of an enum.
+
+`p@V` is usable until `p`, or a place that `p` may be part of, is written or moved from, or a join point,
+loop or label lists it. A write inside `p@V` keeps it usable, and `p` then holds `V(y..)` with that part
+replaced. `h` speaks of the content `t` that `p` had at the statement. It stays true, and says nothing
+of a later content.
 
 A source `match` by `&` or `&mut` on a union elaborates to this form for its one live arm, so the arm
 knows `p === V(..)` as an arm on an enum does.

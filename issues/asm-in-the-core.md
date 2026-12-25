@@ -23,3 +23,10 @@ by `&` are accepted. The recommendation is to accept.
 
 ### 2026-12-25
 Opened with the RFC. The options behind each card are in the RFC under "Alternatives".
+
+A fresh reviewer compared the text with the Lean model. It found no unsound rule in the model, and 14
+places where the text said less or more than the model does. Five of them let the text accept a wrong
+program: an owned value could be lost at a label, a register could be taken over while a borrow still
+described it, a jump could be called with no label, a function with no parameters that runs code counted
+as erased, and nothing said when the payload of a matched union stops being usable. The text now says
+what the model checks. One more reader has to look at these repairs.
