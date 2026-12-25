@@ -1,0 +1,17 @@
+//~ question: May generic types contain each other when they have the same parameters?
+//~ spec: types.group.params, types.group.snapshot
+//~ rfc: 0127
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Dir<T> { tag: T, first: Option<Box<Entry<T>>> }
+
+#[derive(!Discard)]
+struct Entry<U> { tag: U, dir: Dir<U>, next: Option<Box<Entry<U>>> }
+
+fn empty<T>(tag: T) -> (d: Dir<T>) gives(@(d.first === None)) {
+    Dir { tag, first: None }
+}
+
+fn main() {}

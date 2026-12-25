@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may code after a block use a permission that the way into a label moved?",
+  "spec": [
+    "asm.block",
+    "asm.label.facts"
+  ],
+  "rfc": "0130",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov;\nuse foundation::marker::Phantom;\nuse foundation::perm::Fungible;\nfn twice<P: ?Discard + Phantom + Fungible>(ticket: P) -> (a: P, b: P) {\n    let first = asm x86_64 {\n    'start: needs(p: P)\n        mov(&mut rax, 1);\n        p\n    };\n    (first, ticket)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no longer available"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
