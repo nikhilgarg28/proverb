@@ -1,0 +1,13 @@
+{
+  "question": "Does a part of a tuple keep its address under an alias of the tuple?",
+  "spec": [
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() {\n    let t: (u64, u64) = (1, 2);\n    let q = &t;\n    prove!(q.1.ptr().addr() === t.1.ptr().addr());\n}\n"
+  }
+}
