@@ -158,7 +158,7 @@ fn publication_errors_belong_to_the_backend() {
     let names = input["foreign"]["functions"].as_object_mut().unwrap();
     assert_eq!(names.len(), 2);
     for external in names.values_mut() {
-        *external = json!("proverb_identity");
+        external[0] = json!("proverb_identity");
     }
     w.write("duplicate.json", serde_json::to_vec(&input).unwrap());
     let file = w.0.join("duplicate.json").display().to_string();

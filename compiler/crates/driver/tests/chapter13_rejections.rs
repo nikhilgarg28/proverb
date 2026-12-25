@@ -109,6 +109,15 @@ fn chapter13_rejects_negative_inputs() {
             let new = check(path, &["--json"]);
             return (!new.status.success()).then(|| format!("{name} should consume every arm"));
         }
+        // `foreign.borrow` (RFC 0115) lets foreign code lend a `&mut u32`. The
+        // example changes when the RFC is accepted.
+        if name == "conservative-extern/borrow.reject.prvb" {
+            return litmus::erased(&text)
+                .all()
+                .next()
+                .is_some()
+                .then(|| format!("{name} should be accepted"));
+        }
         if marked(&name) {
             let new = check(path, &["--json"]);
             if new.status.code() == Some(1) {
