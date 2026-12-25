@@ -9,7 +9,8 @@
 //! proof, and any two proofs of one proposition are equal.
 //!
 //! A logical type (RFC 0031) has a recursor whose iota reduction applies it
-//! to a constructor application. Admitted: a type in `Type` with parameters and no indices, whose
+//! to a constructor application. Admitted: a type in `Type`, or a proof-only
+//! record in `Type 1`, with parameters and no indices, whose
 //! constructors' fields are strictly positive: a field either does not
 //! mention the type, or is the type at its parameters, or a nested
 //! occurrence (another admitted inductive applied to arguments that mention
@@ -40,8 +41,8 @@ pub struct Ctor {
 }
 
 /// An inductive declaration: its type is a Pi type over `params` parameters
-/// ending in `Type`, or, for a declared proposition, over its parameters and
-/// then its indices, ending in `Prop`.
+/// ending in `Type` or `Type 1`, or, for a declared proposition, over its
+/// parameters and then its indices, ending in `Prop`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inductive {
     pub name: String,
@@ -49,7 +50,8 @@ pub struct Inductive {
     pub r#type: Term,
     pub ctors: Vec<Ctor>,
     /// The definition it is admitted right after, so that its constructors
-    /// may use that definition; `None`: before every definition.
+    /// may use that definition; `None`: before every definition. Those that
+    /// follow the same one are admitted in list order.
     #[serde(default)]
     pub after: Option<String>,
 }
@@ -481,9 +483,11 @@ impl Kernel {
         let Some((param_types, sort)) = telescope(&i.r#type, i.params) else {
             return Err("an inductive type has fewer parameters than it declares".into());
         };
-        let prop = match all_binders(&sort) {
-            (none, Term::Sort { level: 1 }) if none.is_empty() => None,
-            (indices, Term::Sort { level: 0 }) => Some(indices),
+        // the universe of a logical type; a proposition's fields may be of
+        // any
+        let (level, prop) = match all_binders(&sort) {
+            (none, Term::Sort { level: at @ 1..=2 }) if none.is_empty() => (at, None),
+            (indices, Term::Sort { level: 0 }) => (0, Some(indices)),
             _ => {
                 return Err(format!(
                     "{} is neither a type without indices nor a proposition",
@@ -494,17 +498,17 @@ impl Kernel {
         // Recursive fields may refer to the type. Its recursors must
         // remain unknown until all their minor premises have been checked.
         self.inductive_types.insert(i.name.clone(), ty);
-        let checked =
-            self.admit_block(i, &param_types, prop.as_deref())
-                .and_then(|(ctors, aux)| {
-                    for k in 1..=aux.len() {
-                        let n = format!("{}.rec_{k}", i.name);
-                        if names.contains(n.as_str()) || self.name_taken(&n) {
-                            return Err(format!("duplicate logical definition {n}"));
-                        }
+        let checked = self
+            .admit_block(i, &param_types, level, prop.as_deref())
+            .and_then(|(ctors, aux)| {
+                for k in 1..=aux.len() {
+                    let n = format!("{}.rec_{k}", i.name);
+                    if names.contains(n.as_str()) || self.name_taken(&n) {
+                        return Err(format!("duplicate logical definition {n}"));
                     }
-                    Ok((ctors, aux))
-                });
+                }
+                Ok((ctors, aux))
+            });
         let (ctors, aux) = checked.inspect_err(|_| {
             self.inductive_types.remove(&i.name);
             // A retry may give the same type name a different telescope.
@@ -537,6 +541,7 @@ impl Kernel {
         &mut self,
         i: &Inductive,
         param_types: &[Term],
+        level: u32,
         prop: Option<&[Term]>,
     ) -> Result<(Vec<AdmittedCtor>, Vec<Aux>)> {
         let n = i.params;
@@ -574,8 +579,16 @@ impl Kernel {
             for f in &fields {
                 let fid = self.input(f)?;
                 // a proposition may quantify over anything
-                if self.sort_of(&mut context, fid)? > 1 && prop.is_none() {
-                    return Err(format!("a field of {} is too large for Type", c.name));
+                if self.sort_of(&mut context, fid)? > level && prop.is_none() {
+                    return Err(format!(
+                        "a field of {} exceeds its declared universe",
+                        c.name
+                    ));
+                }
+                // Semantic records may quantify over small types. Keep
+                // recursive blocks in the existing single-universe fragment.
+                if level == 2 && mentions(f, &i.name) {
+                    return Err("recursive large records are unsupported".into());
                 }
                 self.bind(&mut context, fid);
             }
@@ -1007,6 +1020,76 @@ mod tests {
             assert!(k.inductive_of("List").is_none());
         }
         k.admit_inductive(&list_inductive()).unwrap();
+    }
+
+    #[test]
+    fn semantic_records_do_not_resize_into_their_payload_universe() {
+        let record = || constant("Record", vec![]);
+        let mut decl = Inductive {
+            after: None,
+            name: "Record".into(),
+            params: 0,
+            r#type: Term::Sort { level: 2 },
+            ctors: vec![ctor(
+                "Record.mk",
+                pi(Term::Sort { level: 1 }, pi(bound(0), record())),
+            )],
+        };
+        let mut env = CheckedLogicEnv::with_inductives(&[decl.clone()], vec![]).unwrap();
+        let pack = |ty, x| app(app(constant("Record.mk", vec![]), ty), x);
+        let nat = constant("Nat", vec![]);
+        let zero = constant("Nat.zero", vec![]);
+        let value = pack(nat, zero);
+        env.check(value.clone(), record()).unwrap();
+        assert!(env.check(pack(record(), value), record()).is_err());
+
+        // Even a well-typed constructor cannot quantify over its own universe.
+        decl.r#type = Term::Sort { level: 1 };
+        assert!(CheckedLogicEnv::with_inductives(&[decl.clone()], vec![]).is_err());
+        decl.r#type = Term::Sort { level: 2 };
+        decl.ctors[0].r#type = pi(Term::Sort { level: 2 }, record());
+        assert!(CheckedLogicEnv::with_inductives(&[decl], vec![]).is_err());
+    }
+
+    #[test]
+    fn a_small_claim_can_index_a_large_stake_without_resizing_it() {
+        let small = Term::Sort { level: 1 };
+        let large = Term::Sort { level: 2 };
+        let head = |name| constant(name, vec![]);
+        let claim = Inductive {
+            after: None,
+            name: "Claim".into(),
+            params: 2,
+            r#type: pi(large.clone(), pi(small.clone(), small.clone())),
+            ctors: vec![ctor(
+                "Claim.mk",
+                pi(
+                    large,
+                    pi(small.clone(), apps(head("Claim"), [bound(1), bound(0)])),
+                ),
+            )],
+        };
+        let mut env = CheckedLogicEnv::with_inductives(&[claim], vec![]).unwrap();
+        let at = |name, issuer| apps(head(name), [small.clone(), head(issuer)]);
+        env.check(at("Claim", "Nat"), small.clone()).unwrap();
+        env.check(at("Claim.mk", "Nat"), at("Claim", "Nat"))
+            .unwrap();
+        assert!(
+            env.check(at("Claim.mk", "Nat"), at("Claim", "Bool"))
+                .is_err()
+        );
+        assert!(env.check(small.clone(), small).is_err());
+    }
+
+    #[test]
+    fn semantic_extensionality_is_for_maps_with_small_keys_and_large_values() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let ext = super::super::prelude::signature("semanticFunext", &[]).unwrap();
+        env.check(constant("semanticFunext", vec![]), ext.clone())
+            .unwrap();
+        assert!(env.check(constant("funext", vec![]), ext).is_err());
+        let wrong = app(constant("semanticFunext", vec![]), Term::Sort { level: 1 });
+        assert!(env.infer(wrong).is_err());
     }
 
     /// One constructor and no recursive field is a structure: admitted,

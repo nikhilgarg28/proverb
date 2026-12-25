@@ -1,7 +1,6 @@
 {
   "question": "Does `continue 'a` forget what an earlier pass of the inner loop wrote?",
   "spec": [
-    "elab.loop.writes",
     "ops.loop.label.continue"
   ],
   "rfc": "0097",

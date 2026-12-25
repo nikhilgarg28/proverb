@@ -8,6 +8,7 @@
 //! store of its own ([`Shared::alone`]): a proof can be tens of times
 //! larger as a tree.
 
+use crate::chapter13::lower::TypeDecls;
 use crate::chapter13::{TmTree, kernel, terms};
 use crate::proof_kernel::{Term, stored};
 use proverb_store::terms::{Copying, Id, Store};
@@ -144,11 +145,12 @@ impl<T: Tree> Shared<T> {
 }
 
 impl SharedTm {
-    /// The kernel term of this closed term.
-    pub fn lowered(&self) -> Result<SharedTerm, String> {
+    /// The kernel term of this closed term, in a program that declares
+    /// `types` ([`kernel::lower_closed_at`]).
+    pub fn lowered(&self, types: TypeDecls<'_>) -> Result<SharedTerm, String> {
         let mut st = Store::new();
         let t = self.intern(&mut st)?;
-        kernel::lower_closed(&mut st, terms::TmId(t))
+        kernel::lower_closed_at(&mut st, types, terms::TmId(t))
     }
 }
 

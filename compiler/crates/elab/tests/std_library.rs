@@ -51,7 +51,7 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
         let resolved = resolve(PackageSource::from_example(&text));
         let checked = check_with_locals(&resolved, 1);
         assert_eq!(checked.errors(), 0, "{name} type checks");
-        let whole = chapter13_program(st, &resolved, &checked, 64)
+        let whole = chapter13_program(st, &resolved, &checked)
             .map(|(p, _)| p.after(c::prelude()))
             .map_err(|s| s.why);
         let after = chapter13_program_after(st, &resolved, &checked, &view, &library)
