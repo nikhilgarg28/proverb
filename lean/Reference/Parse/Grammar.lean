@@ -586,7 +586,8 @@ partial def moduleRest : P Unit := do
   if ← at_ "LBrace" then discard itemList else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
-`#[decreases(e)]` and for `#[decidable(p)]`. -/
+`#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+`#[repr(align(e))]`. -/
 partial def attr : P Unit := do
   let m ← openN
   bump
@@ -597,6 +598,15 @@ partial def attr : P Unit := do
     bumpN 2
     expr
     expect "RParen"
+  -- `#[repr(align(e))]`: a const argument, an expression of the struct's
+  -- const parameters (layout.repr.align)
+  if (← atWord 0 "repr") && (← nth 1) == "LParen" && (← atWord 2 "align") && (← nth 3) == "LParen" then
+    bumpN 2
+    let align ← openN
+    bumpN 2
+    expr
+    expect "RParen"
+    discard <| close align "ReprAlign"
   -- `#[decidable(p)]`: `p` names a function (logic.decide.fn.proof).
   if ← atWord 0 "decidable" then
     let d ← openN

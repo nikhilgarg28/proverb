@@ -370,11 +370,11 @@ fn build(
     }
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {
-        let failure = Failure::new(
+        let (code, help) = e.refusal().unwrap_or((
             proverb_elab::codes::NOT_YET.0,
-            e.message,
             proverb_elab::codes::NOT_YET_HELP,
-        );
+        ));
+        let failure = Failure::new(code, e.message, help);
         loaded.report_chapter13(
             source,
             e.function.as_deref(),

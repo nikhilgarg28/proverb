@@ -13,7 +13,7 @@ that exists only behind a pointer. The compiler accepts this program, which
 builds one, moves one and exchanges two:
 
 ```
-use "list.h" { struct list; trusted "x" fn list_new() -> Ptr<list>; }
+import c "list.h" { struct list; trusted "x" fn list_new() -> Ptr<list>; }
 fn build() -> list { list {} }
 fn pass(a: list) -> list { a }
 fn exchange(a: &mut list, b: &mut list) { std::mem::swap(&mut a, &mut b); }
