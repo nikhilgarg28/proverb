@@ -207,17 +207,25 @@ impl Lower<'_> {
     fn type_id(&self, t: Type) -> TypeId {
         self.type_ids[&t]
     }
+    /// The address of a value with no bytes.
+    fn no_bytes(&self) -> String {
+        let at = proverb_codegen::native_layout::no_bytes_address(self.p);
+        format!("inttoptr (i64 {} to ptr)", at.cast_signed())
+    }
     fn stack(&mut self, t: TypeId) -> String {
-        let size = self.layouts[t.0].size;
+        let Layout {
+            size, align: least, ..
+        } = self.layouts[t.0];
         if size == 0 {
-            return "null".into();
+            return self.no_bytes();
         }
         let n = format!("%{}", self.id());
         // Hoist every temporary into the entry block, including loop-body
         // temporaries. Repeated execution must not grow the native stack.
         self.allocas.push_str(&format!(
-            "  {n} = alloca [{} x i8], align 8\n",
-            align(size, 8).unwrap()
+            "  {n} = alloca [{} x i8], align {}\n",
+            align(size, 8).unwrap(),
+            least.max(8)
         ));
         n
     }
@@ -326,7 +334,7 @@ impl Lower<'_> {
         };
         let stride = self.layouts[t.0].size;
         if stride == 0 {
-            return ("null".into(), t);
+            return (self.no_bytes(), t);
         }
         let ix = self.index(i);
         let offset = self.expr(format!("mul i64 {ix}, {stride}"));
@@ -334,6 +342,15 @@ impl Lower<'_> {
             self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}")),
             t,
         )
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    fn variant(&mut self, ptr: &str, ty: TypeId) -> String {
+        let Some(null) = self.layouts[ty.0].null else {
+            return self.expr(format!("load i32, ptr {ptr}, align 4"));
+        };
+        let pointer = self.expr(format!("load ptr, ptr {ptr}, align 1"));
+        let is_null = self.expr(format!("icmp eq ptr {pointer}, null"));
+        self.expr(format!("select i1 {is_null}, i32 {null}, i32 {}", 1 - null))
     }
     /// Store the value into each element of a nonempty array, one at a time.
     /// LLVM turns the loop into a memset or vector stores, and unrolls a short
@@ -413,6 +430,10 @@ impl Lower<'_> {
                 ty: self.type_id(Type::Bool),
                 v: u8::from(b).to_string(),
             },
+            Operand::IsPointer(t) => Val {
+                ty: self.type_id(Type::Bool),
+                v: u8::from(self.p.is_pointer(t)).to_string(),
+            },
             Operand::Unit => Val {
                 ty: self.type_id(Type::Unit),
                 v: "null".into(),
@@ -470,6 +491,11 @@ impl Lower<'_> {
                     let ptr = self.stack(v.ty);
                     self.store(&ptr, v);
                     args.push(ptr);
+                }
+                Pass::Slice => {
+                    args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
+                    let len = self.offset(&v.v, 8);
+                    args.push(self.expr(format!("load i32, ptr {len}, align 1")));
                 }
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
@@ -529,7 +555,7 @@ impl Lower<'_> {
                     self.ins(format!("ret {{ i64, i64 }} {b}"));
                 }
             }
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack(_) | Pass::Slice => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -547,20 +573,19 @@ impl Lower<'_> {
                 let size = self.operand(size).v;
                 let align = self.operand(align).v;
                 let top = self.expr("load i64, ptr @pv_slot_top, align 8");
+                // Aligned by its address, whatever the base is aligned to.
+                let base = "ptrtoint (ptr @pv_slot_base to i64)";
+                let top = self.expr(format!("add i64 {top}, {base}"));
                 let mask = self.expr(format!("sub i64 0, {align}"));
                 let bump = self.expr(format!("add i64 {top}, {align}"));
                 let bump = self.expr(format!("sub i64 {bump}, 1"));
                 let at = self.expr(format!("and i64 {bump}, {mask}"));
+                let at = self.expr(format!("sub i64 {at}, {base}"));
                 let bytes = proverb_erase::SLOT_STACK_BYTES;
-                let big = self.expr(format!(
-                    "icmp ugt i64 {align}, {}",
-                    proverb_erase::SLOT_ALIGN
-                ));
                 let past = self.expr(format!("icmp ugt i64 {at}, {bytes}"));
                 let room = self.expr(format!("sub i64 {bytes}, {at}"));
                 let over = self.expr(format!("icmp ugt i64 {size}, {room}"));
-                let bad = self.expr(format!("or i1 {big}, {past}"));
-                let bad = self.expr(format!("or i1 {bad}, {over}"));
+                let bad = self.expr(format!("or i1 {past}, {over}"));
                 let ok = self.expr(format!("xor i1 {bad}, true"));
                 self.require(&ok, 14);
                 let end = self.expr(format!("add i64 {at}, {size}"));
@@ -570,6 +595,45 @@ impl Lower<'_> {
                     v: self.expr(format!("getelementptr i8, ptr @pv_slot_base, i64 {at}")),
                 }
             }
+            Value::IsNull(o) => {
+                let p = self.operand(o).v;
+                let null = self.expr(format!("icmp eq ptr {p}, null"));
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("zext i1 {null} to i8")),
+                }
+            }
+            Value::TryAlloc(size, align) => {
+                let size = self.operand(size).v;
+                let align = self.operand(align).v;
+                let small = self.expr(format!("icmp ult i64 {align}, 8"));
+                let a = self.expr(format!("select i1 {small}, i64 8, i64 {align}"));
+                let mask = self.expr(format!("sub i64 {a}, 1"));
+                let sum = self.expr(format!("add i64 {size}, {mask}"));
+                let keep = self.expr(format!("sub i64 0, {a}"));
+                let n = self.expr(format!("and i64 {sum}, {keep}"));
+                let fits = self.expr(format!("icmp sgt i64 {n}, 0"));
+                let (alloc, fail, done) = (self.id(), self.id(), self.id());
+                self.ins(format!("br i1 {fits}, label %{alloc}, label %{fail}"));
+                self.label(&alloc);
+                let p = self.expr(format!("call ptr @aligned_alloc(i64 {a}, i64 {n})"));
+                self.jump(&done);
+                self.label(&fail);
+                self.jump(&done);
+                self.label(&done);
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("phi ptr [{p}, %{alloc}], [null, %{fail}]")),
+                }
+            }
+            Value::EmptyPtr => Val {
+                ty: expected,
+                v: self.no_bytes(),
+            },
+            Value::NullPtr => Val {
+                ty: expected,
+                v: "null".into(),
+            },
             Value::SlotMark => Val {
                 // the host's `usize`: this backend builds for the host
                 ty: self.type_id(self.p.usize_type()),
@@ -876,8 +940,11 @@ impl Lower<'_> {
             Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
                 let ptr = self.stack(expected);
                 self.zero(&ptr, self.layouts[expected.0].size);
+                // a union stores no tag (`types.union`), and the zeroed
+                // pointer of a nullable enum is already null
                 if let Value::Enum(e, tag, _) = v
                     && !self.p.enums[*e].untagged
+                    && self.layouts[expected.0].null.is_none()
                 {
                     self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
                 }
@@ -949,6 +1016,10 @@ impl Lower<'_> {
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
+            Stmt::Free(o) => {
+                let p = self.operand(&o).v;
+                self.ins(format!("call void @free(ptr {p})"));
+            }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(&mark).v;
                 self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));
@@ -1029,7 +1100,7 @@ impl Lower<'_> {
                     }
                     _ => unreachable!(),
                 };
-                let tag = self.expr(format!("load i32, ptr {saved}, align 4"));
+                let tag = self.variant(&saved, ty);
                 let join = self.id();
                 let invalid = self.id();
                 let blocks = arms.iter().map(|_| self.id()).collect::<Vec<_>>();
@@ -1065,7 +1136,7 @@ impl Lower<'_> {
                             Val {
                                 ty: field,
                                 v: if self.layouts[t.0].size == 0 {
-                                    "null".into()
+                                    self.no_bytes()
                                 } else {
                                     p
                                 },
@@ -1171,7 +1242,17 @@ impl Lower<'_> {
             let ptr = self.locals[a.local.0].clone();
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
-                let place = format!("%a{next}");
+                let place = if matches!(pass, Pass::Slice) {
+                    // The descriptor's address stays in this function: erasure
+                    // returns a slice, and what is around one, by value.
+                    self.ins(format!("store ptr %a{next}, ptr {ptr}, align 8"));
+                    let len = self.offset(&ptr, 8);
+                    next += 1;
+                    self.ins(format!("store i32 %a{next}, ptr {len}, align 4"));
+                    ptr
+                } else {
+                    format!("%a{next}")
+                };
                 if self.readable
                     && let Type::Slice(element) = self.p.types[ty.0]
                 {
@@ -1199,7 +1280,7 @@ impl Lower<'_> {
                     }
                     next += n;
                 }
-                Pass::Void => unreachable!(),
+                Pass::Void | Pass::Slice => unreachable!(),
             }
         }
     }
@@ -1326,12 +1407,29 @@ pub(crate) fn function(
                     v: "null".into(),
                 }
             }
-            Binding::External(s) => l.call(
-                &format!("@{s}"),
-                &Abi::function(p, layouts, id, true),
-                f.result,
-                &args,
-            ),
+            Binding::External(s) => {
+                // What C sees of a value starts at the value's address.
+                let args = args
+                    .iter()
+                    .zip(&f.params)
+                    .map(|(arg, param)| match p.c_value(arg.ty) {
+                        (path, seen) if param.mode == Mode::Value && !path.is_empty() => {
+                            l.load(&arg.v, seen)
+                        }
+                        _ => arg.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                let abi = Abi::function(p, layouts, id, true);
+                let (path, seen) = p.c_value(f.result);
+                let value = l.call(&format!("@{s}"), &abi, seen, &args);
+                if path.is_empty() {
+                    value
+                } else {
+                    let ptr = l.stack(f.result);
+                    l.store(&ptr, &value);
+                    l.load(&ptr, f.result)
+                }
+            }
         };
         l.return_(v);
     }
@@ -1370,6 +1468,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                align: None,
                 fields: fields
                     .iter()
                     .enumerate()

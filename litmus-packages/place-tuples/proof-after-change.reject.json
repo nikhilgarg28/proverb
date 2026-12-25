@@ -1,0 +1,17 @@
+{
+  "question": "Is a proof in a tuple of places about the values at the call?",
+  "spec": [
+    "values.place.tuple.proofs"
+  ],
+  "rfc": "0136",
+  "issue": "issues/facts-about-borrowed-captures.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn at(p: &(xs: [u32], i: usize, @(i < xs.len())), next: ()) -> u32 {\n    let h: @(p.1 < p.0.len()) = p.2;\n    p.0[p.1]\n}\n\nfn bump(i: &mut usize) { i = 9; }\n\nfn changed(xs: &[u32], i: usize) -> u32 needs(@(i < xs.len())) {\n    let mut at_index = i;\n    let h: @(at_index < xs.len()) = _;\n    at((&xs, &at_index, h), bump(&mut at_index))\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the term does not have the expected logical type"
+  }
+}

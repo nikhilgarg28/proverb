@@ -9,7 +9,7 @@
 use super::{laws, quotient, search, term};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
-use proverb_core::chapter13::terms::{Terms, View, mk};
+use proverb_core::chapter13::terms::{Terms, TmId, View, map_children, mk};
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_store::terms::Store;
 
@@ -460,6 +460,20 @@ pub(super) fn fill(
     walk.term(st, t)
 }
 
+/// [`fill`], for a value with the marks that a decider reads
+/// ([`super::deciding`]).
+pub(super) fn fill_marked(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    t: c::Tm,
+    parameters: &[String],
+) -> Result<c::Tm, Unfilled> {
+    let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
+    walk.parameters = parameters;
+    walk.marked = true;
+    walk.term(st, t)
+}
+
 /// The term `t` with its holes filled in the logical context `l`.
 pub(super) fn fill_in(
     k: &c::kernel::Kernel<'_>,
@@ -509,6 +523,9 @@ struct Walk<'a, 'p> {
     parameters: &'a [String],
     /// Each opened parameter's local and the program's name of it.
     written: Vec<(String, String)>,
+    /// Whether the term has marks, which a binder's type in the context is
+    /// without.
+    marked: bool,
     /// Where the proof of each hole is recorded, for a caller that keeps
     /// them.
     answers: Option<&'a mut Vec<(u32, c::Tm)>>,
@@ -533,6 +550,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             open: vec![],
             parameters: &[],
             written: vec![],
+            marked: false,
             answers: None,
         };
         walk.read_quotients(st, t);
@@ -704,7 +722,11 @@ impl<'a, 'p> Walk<'a, 'p> {
         if !st.info(body.0).has_hole() {
             return Ok(body);
         }
-        let mut domain = search::prop(self.opened(st, ty));
+        let mut ty = self.opened(st, ty);
+        if self.marked {
+            ty = super::deciding::unmarked(st, ty);
+        }
+        let mut domain = search::entry(st, ty);
         if let Some(value) = value {
             domain = c::LogicalTy::Defined {
                 r#type: std::sync::Arc::new(domain),
@@ -735,6 +757,7 @@ impl<'a, 'p> Walk<'a, 'p> {
 pub(super) fn misstated(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
+    types: c::lower::TypeDecls<'_>,
     l: &[(String, c::LogicalTy)],
 ) -> Option<Term> {
     let (x, why) = k.context_error(st, l)?;
@@ -749,7 +772,10 @@ pub(super) fn misstated(
         return None;
     };
     let names: Vec<String> = l[..at].iter().map(|(y, _)| y.clone()).collect();
-    let mut lower = |t| c::kernel::lower_under(st, &names, t).ok().map(Box::new);
+    let mut lower = |t| {
+        let t = c::kernel::lower_under_at(st, types, &names, t);
+        t.ok().map(Box::new)
+    };
     Some(Term::LetE {
         r#type: lower(r#type)?,
         value: lower(*value)?,
@@ -766,6 +792,17 @@ impl Pattern {
 
     /// `None` for a form the proof checker does not represent.
     pub fn new(t: &c::TmTree) -> Option<Pattern> {
+        // Only the program's type declarations say what the model of a
+        // run-time value is, and they are not at hand here.
+        fn without_models(st: &mut Store, t: TmId) -> TmId {
+            if matches!(st.tm_view(t), View::Model { .. }) {
+                return term::konst(st, Pattern::ANY);
+            }
+            let Ok(t) = map_children(st, t, &mut |st, part, _| {
+                Ok::<_, std::convert::Infallible>(without_models(st, part))
+            });
+            t
+        }
         let any = || c::tree::c(Pattern::ANY, &[]);
         let holes: Vec<_> = t.holes().into_iter().map(|(id, _)| (id, any())).collect();
         // a generic binder is a name here, and abstracted in the definition
@@ -775,9 +812,10 @@ impl Pattern {
             false
         });
         let names: Vec<_> = names.into_inner().into_iter().map(|x| (x, any())).collect();
-        c::tree::lower_closed(&t.fill(&holes).subst(&names))
-            .ok()
-            .map(Pattern)
+        let st = &mut c::new_store();
+        let t = c::tree::id(st, &t.fill(&holes).subst(&names));
+        let t = without_models(st, t);
+        c::kernel::lower_closed(st, t).ok().map(Pattern)
     }
 
     /// Whether `t` is the pattern with its holes filled.

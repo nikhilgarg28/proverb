@@ -65,6 +65,8 @@ pub enum Rule {
     CheckClear,
     #[serde(rename = "core.check.bind")]
     CheckBind,
+    #[serde(rename = "core.check.const")]
+    CheckConst,
     #[serde(rename = "core.check.construct")]
     CheckConstruct,
     #[serde(rename = "core.check.copy")]
@@ -186,6 +188,7 @@ impl Rule {
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
             Rule::CheckBind => "core.check.bind",
+            Rule::CheckConst => "core.check.const",
             Rule::CheckConstruct => "core.check.construct",
             Rule::CheckCopy => "core.check.copy",
             Rule::CheckDestruct => "core.check.destruct",
@@ -285,6 +288,10 @@ pub enum Cause {
     NoDrop,
     LocalRoot,
     DependentField,
+    /// A field lent for exclusive access that a sibling's type mentions.
+    DependentPart,
+    /// A struct opened outside the module that may see all its fields.
+    SealedOpen,
     OverlappingResults,
     HeldResult,
     BindingType,

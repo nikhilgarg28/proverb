@@ -1,0 +1,146 @@
+// An arena (`mem.alloc.arena`): the spec. The bodies are in arena_impl.prvb.
+use foundation::corp::{Holding, exchanges_equal};
+use foundation::logical;
+use foundation::logical::{List, Nat, Snap, append, append_cons, append_nil, len, len_cons};
+use foundation::marker::{Copy, Logical};
+use foundation::mem::{is_pow2, layout_size, pow2_is_pow2, pow2_some, size_of};
+use foundation::option::Option;
+use foundation::perm::{Asset, Charter, Fungible, Share};
+use foundation::typed::{Loc, multiple, multiple_of, multiple_zero};
+use std::alloc::{Allocator, Global, Issuer, Raw};
+use std::heap::{
+    Bytes,
+    HeapStake,
+    Receipt,
+    Span,
+    bytes_cut,
+    bytes_none,
+    bytes_of,
+    claim_nothing,
+    first_align,
+    first_align_least,
+    forget_claim,
+    forget_nothing,
+    nothing,
+};
+use std::loans;
+use std::loans::{Ledger, Lent, Loans, Out};
+use std::perm::Heap;
+use std::vec::{Parts, Vec};
+
+// What an arena's share of its own state says: nothing, all of it, or a
+// clash. Two arenas of one key would both hold all of it.
+#[derive(Logical, Copy)]
+pub struct ArenaBook {
+    ..,
+}
+
+impl Charter for ArenaBook {
+    logic fn empty() -> ArenaBook;
+
+    logic fn join(x: ArenaBook, y: ArenaBook) -> ArenaBook;
+
+    logic fn valid(x: ArenaBook) -> Prop;
+
+    logic fn comm(x: ArenaBook, y: ArenaBook) -> @(Self::join(x, y) === Self::join(y, x));
+
+    logic fn assoc(x: ArenaBook, y: ArenaBook, z: ArenaBook) -> @(
+        Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
+    );
+
+    logic fn unit(x: ArenaBook) -> @(Self::join(x, Self::empty()) === x);
+
+    logic fn valid_part(x: ArenaBook, y: ArenaBook, v: @(Self::valid(Self::join(x, y)))) -> @(
+        Self::valid(x)
+    );
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty()));
+}
+
+// Which arena: the ledger of its loans, its state, and the page its caller
+// gave it, `room` bytes at `page`. `source` takes that page back, and `align`
+// is the alignment of the block it is in. `room` is 0 if there is none.
+#[derive(Logical, Copy)]
+pub struct ArenaKey {
+    loans: Asset<Loans>,
+    state: Asset<ArenaBook>,
+    pub page: Loc,
+    pub room: Nat,
+    pub source: Issuer,
+    pub align: Nat,
+}
+
+// Hands out slices of its pages, one after the other. It takes the pages
+// from the allocator `B`, which it owns: when a page has no room for a
+// request, it asks `B` for one of twice the size or more. A caller may give
+// it a first page of its own. What comes back is used again only once the
+// arena is reset or ends.
+#[derive(!Discard)]
+pub struct Arena<k: ArenaKey, B: ?Discard + Allocator = Global> {
+    ..,
+}
+
+impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
+    // How many loans are out.
+    pub logic fn live(self: Snap<Self>) -> Nat;
+
+    // An arena that takes every page from `pages`, the first one for the
+    // first loan.
+    pub fn new(pages: B) -> (key: ArenaKey, arena: Arena<key, B>)
+        gives(@(key.room === 0), @(arena.live() === 0));
+
+    // An arena that starts in the page `first`, of `size` bytes, whose start
+    // is aligned to `align`, and takes later ones from `pages`.
+    pub fn start_in<page: Loc, room: Nat>(
+        first: Raw<page, room>,
+        size: usize,
+        align: usize,
+        pages: B,
+    ) -> (key: ArenaKey, arena: Arena<key, B>)
+        needs(some: @(room > 0 && size === room), least: @(align <= first.bytes.align()))
+        gives(
+            @(key.page === page && key.room === room),
+            @(key.source === first.ticket.issuer() && key.align === first.bytes.block_align()),
+            @(arena.live() === 0),
+        );
+
+    // Is nothing lent?
+    pub fn is_unused(&self) -> (unused: bool) gives(@(unused === true ==> self.live() === 0));
+
+    // Empties the arena once nothing is lent. It lends the page it is in from
+    // the start again. The other pages it took go back to its allocator.
+    pub fn reset(&mut self)
+        needs(none: @(self.live() === 0))
+        gives(@(Self::live(snap!(final!(self))) === 0));
+
+    // Ends an arena that was given no page, once nothing is lent. Its pages
+    // go back to its allocator, and that to the caller.
+    pub fn finish(self) -> (pages: B) needs(own: @(k.room === 0), none: @(self.live() === 0));
+
+    // Ends an arena that was given the page of `room` bytes at `page`, and
+    // gives that back as well.
+    pub fn finish_in<page: Loc, room: Nat>(self) -> (first: Raw<page, room>, pages: B)
+        needs(here: @(k.page === page && k.room === room && room > 0), none: @(self.live() === 0))
+        gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align));
+}
+
+impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
+    logic fn id() -> Issuer;
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)));
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+}

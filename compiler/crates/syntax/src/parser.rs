@@ -62,6 +62,9 @@ pub(crate) struct P<'a> {
     /// `by` gave (`ops.by.where`)
     pub(crate) outer_by: bool,
     pub(crate) explicit_modules: bool,
+    /// `pub use` is a re-export: in a manifest crate, and in the standard
+    /// crates loaded without one (RFC 0085 `mod.foundation.basics`)
+    pub(crate) reexports: bool,
     pub(crate) direct_captures: bool,
     /// whether this is asm code, where a label may stand (`syntax.asm.label`)
     pub(crate) asm_code: bool,
@@ -161,6 +164,7 @@ impl<'a> P<'a> {
             no_cast: false,
             outer_by: false,
             explicit_modules: false,
+            reexports: false,
             direct_captures: false,
             asm_code: false,
             bound_args: false,

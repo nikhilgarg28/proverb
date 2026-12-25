@@ -111,6 +111,17 @@ pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
+/// RFC 0090 `fn.contract.ambient`: the caller cannot construct this entry.
+pub const INVALID_AMBIENT: Code = Code(282);
+/// RFC 0082 `env.birth`, RFC 0090 `env.fresh`: a trusted declaration that
+/// gives or changes another module's permission, or takes a block without
+/// naming its allocator
+pub const FOREIGN_PERMISSION: Code = Code(290);
+pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
+pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
+/// A `repr` that does not fit its declaration (`layout.repr.align`), also
+/// reported where the attribute is read.
+pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// What cannot stand in asm code, and an instruction outside it
@@ -196,7 +207,12 @@ pub const ALL: &[Code] = &[
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
     DROP_HEAD,
+    INVALID_AMBIENT,
     TRY_CARRIER,
+    FOREIGN_PERMISSION,
+    COMPUTED_CONST_ARGUMENT,
+    CONST_ARGUMENT_IN_HEAD,
+    REPR,
     WITNESS_ESCAPES,
     PROOF_PARTS,
     ASM_CODE,

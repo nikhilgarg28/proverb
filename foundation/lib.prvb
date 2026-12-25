@@ -1,8 +1,52 @@
 // Module roots of the foundation crate.
 //
 // `foundation` (RFC 0082) is the crate below `std`: the machine model's
-// typed memory, Corps, places and pointer access. `std` depends on it;
-// it depends on nothing.
+// typed memory, Corps, places and pointer access, and the basics they
+// need (RFC 0085). `std` depends on it and re-exports the basics at their
+// old paths; it depends on nothing.
 
 // What asm code is made of (RFC 0121 `asm.arch`).
 pub mod arch;
+
+#[path = "bytes/bytes.prvb"]
+pub mod bytes;
+
+pub mod cmp;
+
+// `PartialEq` and `Eq` for the integer types; in a package without module
+// roots the file is part of `cmp`.
+#[path = "cmp/int.prvb"]
+mod cmp_int;
+
+// Corps (RFC 0082 `corp.trait`).
+#[path = "corp/corp.prvb"]
+pub mod corp;
+
+pub mod logical;
+
+#[path = "marker/drop.prvb"]
+pub mod marker;
+
+pub mod mem;
+
+pub mod ops;
+
+// Typed memory, layer 1 of the machine model (RFC 0082).
+#[path = "typed/typed.prvb"]
+pub mod typed;
+
+#[path = "option/option.prvb"]
+pub mod option;
+
+#[path = "perm/perm.prvb"]
+pub mod perm;
+
+// Proof strategies (RFC 0101).
+#[path = "proof/proof.prvb"]
+pub mod proof;
+
+// `PartialEquiv`, `Equiv`, `PartialEq` and `Eq` for `()` and tuples
+// (`gen.std.tuple-impl`); in a package without module roots the file is
+// part of `logical`.
+#[path = "logical/tuple.prvb"]
+mod tuple;
