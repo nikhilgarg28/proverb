@@ -2,6 +2,8 @@
 //~ spec: logic.fn.signature
 //~ rfc: 0080
 
+use std::proof::Goal;
+
 #[derive(Copy)]
 struct Flag { on: bool }
 
@@ -18,6 +20,7 @@ fn main() -> u32 {
     let a = Flag { on: true };
     let b = Flag { on: true };
     let known = Flag::same_as_on(snap!(a), snap!(b));
+    let same: @(a.same_as(b)) = prove!(_) by |g: Goal| g.substitute().check();
     if check(a, b) { 1 } else { 0 }
 }
 
