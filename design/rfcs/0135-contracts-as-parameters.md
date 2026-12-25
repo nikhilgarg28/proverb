@@ -157,7 +157,7 @@ Two decided examples change, in the builds that change the compiler:
 | Diagnostics | P0201 on `let r # h = if ..` names the branch that differs. P0211 on a mixed result goes, and is given for keeping one whole. Where branches differ and a permission stays inside, a later error about the missing permission points at the `if`. P0226 names the entry in which the function and the pointer type differ. |
 | Trust model and Lean model | No new trust. The core's result, `return places` and `hold` change in the Lean model first. |
 | `using` blocks | An entry whose type names the key stays in the block, and an empty place of the block takes its permission first. |
-| Closures (RFCs 0123 and 0133) | None. A closure's type still has no contract, and a function or a pointer with one is not passed as a closure. |
+| Closures (RFCs 0123 and 0133) | None. RFC 0133 gives a closure its own `needs`, and a closure type still has no contract. As RFC 0133 has it, a closure with entries does not become a function pointer. A function or a pointer with a contract is not passed as a closure. |
 | Register results (RFC 0129) | A mixed result is a tuple of addresses and values, and follows its rules. |
 
 ## Alternatives
@@ -173,7 +173,12 @@ Two decided examples change, in the builds that change the compiler:
   function with `needs` would then be called in one way by its name and in another through a pointer.
 - **Names for the parameters of a pointer type.** A pointer could then state a proof about a parameter.
   This can be added later.
-- **Contracts on closure types.** Not part of this RFC. RFC 0123 has a closure list what it uses.
+- **Contracts on closure types.** Not part of this RFC. RFC 0123 has a closure list what it uses, and
+  RFC 0133 gives a closure its own `needs`.
+- **Treat functions and closures with entries alike.** RFC 0133 lets a closure with entries be
+  passed for a parameter of type `|A| -> R`, and the call that passes it finds the entries. A function
+  with entries could be passed in the same way, and a closure that captures nothing and has entries could
+  become a pointer whose type has them. Both only accept more programs, so they can be added later.
 - **Return a place and a value through two functions,** as P0211 suggests today. The two calls then
   have to prove again that they speak of the same thing.
 
