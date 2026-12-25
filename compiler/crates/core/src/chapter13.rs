@@ -166,7 +166,7 @@ pub enum ShapeTree {
 
 /// A logical type (`Kernel.KTy`): a kernel type, the snapshot type of a
 /// runtime type, or a permission type.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LogicalTy {
     Ty {

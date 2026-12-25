@@ -291,11 +291,13 @@ fn check(
     {
         return Some(p);
     }
-    if let Some(aside) = SetAside::of(k, st, l, a) {
-        let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
-        return aside.restore(st, p);
-    }
-    check_scope(plans, k, st, l, a, failure)
+    k.keeping_found(|| {
+        if let Some(aside) = SetAside::of(k, st, l, a) {
+            let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
+            return aside.restore(st, p);
+        }
+        check_scope(plans, k, st, l, a, failure)
+    })
 }
 
 /// [`check`] in a scope whose large proofs are set aside.
@@ -3145,7 +3147,30 @@ pub(super) fn derive(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<Tm> {
-    derive_reporting(k, st, l, a, None, &mut None)
+    derive_with(k, st, l, a, None)
+}
+
+/// [`derive`], reusing the cancellation plans of `plans`, which make a proof
+/// faster to find and never find another. A goal that was asked for before in
+/// this scope is not searched for again.
+fn derive_with(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
+) -> Option<Tm> {
+    let goal = prop_of(a);
+    if let Some(goal) = goal
+        && let Some(found) = k.found(l, goal)
+    {
+        return found;
+    }
+    let found = derive_reporting(k, st, l, a, plans, &mut None);
+    if let Some(goal) = goal {
+        k.keep_found(l, goal, found);
+    }
+    found
 }
 
 fn derive_reporting(
@@ -3176,7 +3201,7 @@ fn derive_reporting(
     }
     // Preserve the plan store on mandatory subgoals. Keep speculative
     // alternatives (including either side of Or) on ordinary derive.
-    let required = |st: &mut Store, t: Tm| derive_reporting(k, st, l, &prop(t), plans, &mut None);
+    let required = |st: &mut Store, t: Tm| derive_with(k, st, l, &prop(t), plans);
     // A goal under a `let` is its body at the value.
     if let View::LetE { value, body, .. } = st.tm_view(goal) {
         let goal = instantiate(st, body, value);
@@ -3264,7 +3289,7 @@ fn by_form(
     plans: Option<&super::linear::Plans>,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
-    let required = |st: &mut Store, t: Tm| derive_reporting(k, st, l, &prop(t), plans, &mut None);
+    let required = |st: &mut Store, t: Tm| derive_with(k, st, l, &prop(t), plans);
     let mut linear = |st: &mut Store| match super::linear::prove_id(k, st, l, goal, plans) {
         Ok(p) => Some(p),
         Err(why) => {
