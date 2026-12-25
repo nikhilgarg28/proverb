@@ -10015,6 +10015,16 @@ fn is_field_path(p: &c::Place) -> bool {
     }
 }
 
+/// What a call's lookup for an entry leaves alone (`fn.contract.find.choice`),
+/// each with how it is used. A shared use may share it.
+#[derive(Default)]
+struct Reserved {
+    /// The locals passed for other entries.
+    entries: Vec<(t::LocalId, t::Mode)>,
+    /// The roots of the places lent by a borrow or an ordinary argument.
+    places: Vec<(String, t::Mode)>,
+}
+
 /// The roots of the places a call's argument lends.
 fn lent_roots(a: &c::Arg) -> Vec<String> {
     let ps = match a {
@@ -10978,7 +10988,8 @@ impl<'a> Body<'a> {
         // materialize as temporaries. A named result keeps the call held
         // past the let statement, so its backing places must survive too.
         let start = self.seg.flow.scope.len();
-        args.extend(self.value_args(e.node, needs)?);
+        let entries = self.value_args(e.node, &args, needs)?;
+        args.extend(entries);
         self.alias_temps
             .extend(self.seg.flow.scope[start..].iter().cloned());
         largs.extend(self.entries(e.node, needs, false)?);
@@ -16784,14 +16795,25 @@ impl<'a> Body<'a> {
     /// `needs`, after the written ones (`fn.contract.entries`): the local
     /// written with `#`, or else the latest local in scope of the entry's
     /// type. Never a field of one.
-    fn value_args(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::Arg>> {
+    fn value_args(
+        &mut self,
+        node: t::NodeId,
+        args: &[c::Arg],
+        needs: &[t::Entry],
+    ) -> R<Vec<c::Arg>> {
+        if needs.is_empty() {
+            self.lent.clear();
+            return Ok(vec![]);
+        }
         // explicit arguments are reserved before any is looked up
         // (`fn.contract.find.choice`)
         let mut out = vec![None; needs.len()];
         // what accessor calls still held took counts as taken
-        let mut used: Vec<(t::LocalId, t::Mode)> =
-            self.hold_entries.values().flatten().copied().collect();
-        let held = used.len();
+        let mut used = Reserved {
+            entries: self.hold_entries.values().flatten().copied().collect(),
+            places: self.lent_places(args),
+        };
+        let held = used.entries.len();
         // each written argument is checked where the call stands, before
         // any is passed: a place written twice is moved twice (P0310, D23)
         let mut written = vec![false; needs.len()];
@@ -16813,14 +16835,16 @@ impl<'a> Body<'a> {
                 .as_deref()
                 .and_then(|p| p.first())
                 .map_or(*ty, |p| p.0);
-            written[slot] = self.eligible_entries(node, root, *m, &[])?.contains(x);
+            written[slot] = self
+                .eligible_entries(node, root, *m, &Reserved::default())?
+                .contains(x);
         }
         for (slot, q) in ordered_entries(needs) {
             let t::Entry::Perm {
                 ty,
                 mode: m,
                 explicit,
-                projection,
+                ..
             } = q
             else {
                 continue;
@@ -16828,50 +16852,29 @@ impl<'a> Body<'a> {
             if !self.tys.value_entry(*ty) {
                 continue;
             }
-            // Prefer a whole group when available. An explicit argument
-            // must supply that group. Never replace it by unrelated leaves.
-            if let Some(path) = projection {
-                for (i, &(group, _)) in path.iter().enumerate() {
-                    let root = match explicit {
-                        Some(x) if written[slot] => *x,
-                        Some(_) => return Err(self.tys.missing_entry(node, group)),
-                        None => match self.find_entry(node, group, t::Mode::Shr, &used)? {
-                            Some(x) => x,
-                            None => continue,
-                        },
+            // With none free, a borrow takes one that is held: the checker
+            // says what holds it. What an accessor's call took is no value
+            // to move, so there a move has none in scope.
+            let found = match self.find_value(node, q, written[slot], &used)? {
+                None => {
+                    let from = if *m == t::Mode::Val { 0 } else { held };
+                    let any = Reserved {
+                        entries: used.entries[from..].to_vec(),
+                        places: vec![],
                     };
-                    let mut p = self.entry_place(root);
-                    for &(_, index) in &path[i..] {
-                        p = c::Place::Field {
-                            p: Box::new(p),
-                            f: index.to_string(),
-                        };
-                    }
-                    used.push((root, t::Mode::Shr));
-                    out[slot] = Some(c::Arg::Shr { p });
-                    break;
+                    self.find_value(node, q, written[slot], &any)?
                 }
-                if out[slot].is_some() {
+                found => found,
+            };
+            let local = match found {
+                Some((root, Some(p))) => {
+                    used.entries.push((root, t::Mode::Shr));
+                    out[slot] = Some(c::Arg::Shr { p });
                     continue;
                 }
-            }
-            let local = match explicit {
-                // a written argument is passed under the ordinary call
-                // rules: a borrowed parameter only as its borrow allows
-                Some(x) => written[slot].then_some(*x),
-                None => self.find_entry(node, *ty, *m, &used)?,
+                Some((local, None)) => Some(local),
+                None => None,
             };
-            // A shared permission group lends its components for this
-            // call. Only declared needs participate, never arbitrary fields.
-            if local.is_none()
-                && explicit.is_none()
-                && *m == t::Mode::Shr
-                && let Some((root, p)) = self.shared_component(*ty, &used)
-            {
-                used.push((root, t::Mode::Shr));
-                out[slot] = Some(c::Arg::Shr { p });
-                continue;
-            }
             // Prefer a whole place. Only an omitted shared entry may
             // borrow separate components, including the same place twice.
             if local.is_none()
@@ -16899,10 +16902,10 @@ impl<'a> Body<'a> {
                     // A group can itself be available as a single shared
                     // place. Only decompose when lookup of that place fails.
                     if let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? {
-                        used.push((x, t::Mode::Shr));
+                        used.entries.push((x, t::Mode::Shr));
                         ps.push(self.entry_place(x));
                     } else if let Some((root, p)) = self.shared_component(part, &used) {
-                        used.push((root, t::Mode::Shr));
+                        used.entries.push((root, t::Mode::Shr));
                         ps.push(p);
                     } else if self.tys.unit_entry(part) {
                         ps.push(self.unit_place());
@@ -16979,7 +16982,7 @@ impl<'a> Body<'a> {
                 }
                 return Err(self.tys.missing_entry(node, *ty));
             };
-            used.push((local, *m));
+            used.entries.push((local, *m));
             let p = self.entry_place(local);
             let copied = *m == t::Mode::Val && {
                 let cty = self.tys.ty(self.st, node, *ty)?;
@@ -17003,15 +17006,91 @@ impl<'a> Body<'a> {
                 }
             });
         }
-        self.lent = used.split_off(held);
+        self.lent = used.entries.split_off(held);
         Ok(out.into_iter().flatten().collect())
     }
 
-    fn shared_component(
-        &self,
-        wanted: t::TyId,
-        used: &[(t::LocalId, t::Mode)],
-    ) -> Option<(t::LocalId, c::Place)> {
+    /// The local that serves the entry `q`, and the place in it to lend
+    /// where that is only a part. `written` says whether the local passed
+    /// with `#`, if any, is of the entry's type.
+    fn find_value(
+        &mut self,
+        node: t::NodeId,
+        q: &t::Entry,
+        written: bool,
+        used: &Reserved,
+    ) -> R<Option<(t::LocalId, Option<c::Place>)>> {
+        let t::Entry::Perm {
+            ty,
+            mode: m,
+            explicit,
+            projection,
+        } = q
+        else {
+            return Ok(None);
+        };
+        // Prefer a whole group when available. An explicit argument
+        // must supply that group. Never replace it by unrelated leaves.
+        for (i, &(group, _)) in projection.iter().flat_map(|path| path.iter().enumerate()) {
+            let root = match explicit {
+                Some(x) if written => *x,
+                Some(_) => return Err(self.tys.missing_entry(node, group)),
+                None => match self.find_entry(node, group, t::Mode::Shr, used)? {
+                    Some(x) => x,
+                    None => continue,
+                },
+            };
+            let mut p = self.entry_place(root);
+            for &(_, index) in projection.iter().flat_map(|path| &path[i..]) {
+                p = c::Place::Field {
+                    p: Box::new(p),
+                    f: index.to_string(),
+                };
+            }
+            return Ok(Some((root, Some(p))));
+        }
+        if let Some(x) = explicit {
+            // a written argument is passed under the ordinary call
+            // rules: a borrowed parameter only as its borrow allows
+            return Ok(written.then_some((*x, None)));
+        }
+        if let Some(x) = self.find_entry(node, *ty, *m, used)? {
+            return Ok(Some((x, None)));
+        }
+        // A shared permission group lends its components for this
+        // call. Only declared needs participate, never arbitrary fields.
+        Ok((*m == t::Mode::Shr)
+            .then(|| self.shared_component(*ty, used))
+            .flatten()
+            .map(|(root, p)| (root, Some(p))))
+    }
+
+    /// The places lent now, by a borrow in force or by the arguments
+    /// `args` of the call being made: each one's root, and how it is lent.
+    fn lent_places(&self, args: &[c::Arg]) -> Vec<(String, t::Mode)> {
+        let mut lent = vec![];
+        for h in self.alias_holds.iter().map(|(_, h)| h).chain(&self.holds) {
+            let kept = self.exclusive.get(h);
+            for root in self.held_from.get(h).into_iter().flatten() {
+                let mode = if kept.is_some_and(|kept| kept.contains(root)) {
+                    t::Mode::Mut
+                } else {
+                    t::Mode::Shr
+                };
+                lent.push((root.clone(), mode));
+            }
+        }
+        for a in args {
+            let mode = match a {
+                c::Arg::Mut { .. } | c::Arg::Muts { .. } => t::Mode::Mut,
+                _ => t::Mode::Shr,
+            };
+            lent.extend(lent_roots(a).into_iter().map(|root| (root, mode)));
+        }
+        lent
+    }
+
+    fn shared_component(&self, wanted: t::TyId, used: &Reserved) -> Option<(t::LocalId, c::Place)> {
         let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
             return None;
         };
@@ -17076,7 +17155,7 @@ impl<'a> Body<'a> {
         node: t::NodeId,
         ty: t::TyId,
         mode: t::Mode,
-        used: &[(t::LocalId, t::Mode)],
+        used: &Reserved,
     ) -> R<Option<t::LocalId>> {
         let eligible = self.eligible_entries(node, ty, mode, used)?;
         Ok(eligible
@@ -17112,7 +17191,7 @@ impl<'a> Body<'a> {
         node: t::NodeId,
         ty: t::TyId,
         mode: t::Mode,
-        used: &[(t::LocalId, t::Mode)],
+        used: &Reserved,
     ) -> R<Vec<t::LocalId>> {
         let candidates: Vec<_> = self.usable_entries(mode, used).collect();
         let mut out = Vec::new();
@@ -17164,7 +17243,7 @@ impl<'a> Body<'a> {
     fn usable_entries<'s>(
         &'s self,
         mode: t::Mode,
-        used: &'s [(t::LocalId, t::Mode)],
+        used: &'s Reserved,
     ) -> impl Iterator<Item = t::LocalId> + 's {
         self.locals
             .iter()
@@ -17173,9 +17252,16 @@ impl<'a> Body<'a> {
             .filter_map(move |(i, l)| {
                 let local = t::LocalId(i as u32);
                 let x = &self.names[i];
-                let free = used.iter().all(|(other, m)| {
-                    *other != local || (mode == t::Mode::Shr && *m == t::Mode::Shr)
-                });
+                let shared = |m: t::Mode| mode == t::Mode::Shr && m == t::Mode::Shr;
+                let at = self.aliases.get(&local).map_or(Some(x.as_str()), root);
+                let free = used
+                    .entries
+                    .iter()
+                    .all(|(other, m)| *other != local || shared(*m))
+                    && used
+                        .places
+                        .iter()
+                        .all(|(lent, m)| Some(lent.as_str()) != at || shared(*m));
                 // an exclusive loan only of a binding that allows one, under
                 // the ordinary call rules (`fn.contract.find.choice`)
                 // An unnamed entry is lent as a temporary is (M1-137).
@@ -17193,9 +17279,12 @@ impl<'a> Body<'a> {
                 // shared: it stands while that local is in scope
                 let present = match self.aliases.get(&local) {
                     Some(p) => {
+                        // a `let` that borrows names its borrow
                         mode == t::Mode::Shr
-                            && root(p)
-                                .is_some_and(|base| self.seg.flow.scope.iter().any(|y| y == base))
+                            && root(p).is_some_and(|base| {
+                                self.seg.flow.scope.iter().any(|y| y == base)
+                                    || self.alias_holds.iter().any(|(_, h)| h == base)
+                            })
                     }
                     None => self.seg.flow.scope.contains(x) && self.seg.flow.whole.contains(x),
                 };
@@ -17582,7 +17671,7 @@ impl<'a> Body<'a> {
                     explicit: None,
                 },
             };
-            let args = self.value_args(self.at, &[entry])?;
+            let args = self.value_args(self.at, &[], &[entry])?;
             let [c::Arg::Val { o }] = args.as_slice() else {
                 return unsupported(self.at, "a value in `gives` by reference");
             };
@@ -18332,7 +18421,8 @@ impl<'a> Body<'a> {
                     Ok(())
                 })?;
                 let mut args = args;
-                args.extend(self.value_args(e.node, needs)?);
+                let entries = self.value_args(e.node, &args, needs)?;
+                args.extend(entries);
                 largs.extend(self.entries(e.node, needs, false)?);
                 let counts = self.tys.gives_count(&target);
                 if !results.is_empty() && results.len() != counts.results {
