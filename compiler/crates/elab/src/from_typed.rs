@@ -3205,6 +3205,7 @@ fn elaborate_with_reads(
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 union: e.union,
                 in_register: e.in_register,
+                in_memory: e.in_memory,
                 phantom: e.phantom,
             }))
         }
@@ -9929,7 +9930,7 @@ fn is_field_path(p: &c::Place) -> bool {
 fn lent_roots(a: &c::Arg) -> Vec<String> {
     let ps = match a {
         c::Arg::Val { .. } => &[],
-        c::Arg::Shr { p } | c::Arg::Mut { p } => std::slice::from_ref(p),
+        c::Arg::Shr { p } | c::Arg::Mut { p } | c::Arg::Mem { p, .. } => std::slice::from_ref(p),
         c::Arg::Shrs { ps } | c::Arg::Muts { ps } | c::Arg::Group { ps, .. } => &ps[..],
     };
     ps.iter().filter_map(root).map(str::to_string).collect()
@@ -17808,7 +17809,7 @@ impl<'a> Body<'a> {
             });
         }
         match &self.asm_registers {
-            Some(registers) => asm::operands(registers, es, &args)?,
+            Some(registers) => asm::operands(registers, es, &mut args)?,
             None => self.reads_first(es, &mut args)?,
         }
         Ok(args)
@@ -17841,7 +17842,8 @@ impl<'a> Body<'a> {
                 c::Arg::Muts { ps } => ps.iter().any(overlaps),
                 c::Arg::Shr { p } => moved && overlaps(p),
                 c::Arg::Shrs { ps } | c::Arg::Group { ps, .. } => moved && ps.iter().any(overlaps),
-                c::Arg::Val { .. } => false,
+                // only an instruction has one, and it reads before it writes
+                c::Arg::Val { .. } | c::Arg::Mem { .. } => false,
             }) {
                 continue;
             }
@@ -21136,6 +21138,7 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
             c::Arg::Val { .. } => {}
             c::Arg::Shr { p } => uses.push((p, false)),
             c::Arg::Mut { p } => uses.push((p, true)),
+            c::Arg::Mem { m, p } => uses.push((p, *m == c::Mode::Mut)),
             c::Arg::Group { ps, .. } | c::Arg::Shrs { ps } => {
                 uses.extend(ps.iter().map(|p| (p, false)))
             }

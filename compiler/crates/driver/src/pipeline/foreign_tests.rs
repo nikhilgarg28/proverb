@@ -592,6 +592,7 @@ fn an_asm_block_runs_with_its_registers_in_place() {
                 register("rdx", None, (!sum).then_some(b), true),
                 register("r10", None, None, true),
             ],
+            memory: vec![],
         };
         let n = f.statements.len();
         let body = f.body.expect("a body");

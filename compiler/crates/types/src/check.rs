@@ -10540,6 +10540,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         fname: &str,
         (pname, mode, ty, span, file): (&'r str, Mode, Ty, Span, FileId),
     ) -> Ty {
+        let in_memory = match self.asm_code && !self.logic {
+            true => self.asm_memory(ty),
+            false => None,
+        };
+        let ty = in_memory.unwrap_or(ty);
         let is_ref = a.kind() == K::RefExpr;
         let is_mut = is_ref && a.child(K::Mut).is_some();
         // a string literal is passed by `&` with no `&` (`text.lit.bare`)
@@ -10577,7 +10582,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.expect(e, read, Some(&exp));
             return read;
         }
+        if self.asm_code
+            && !self.logic
+            && mode == Mode::Val
+            && let Some(e) = inner
+            && self.is_place(e)
+        {
+            self.in_the_frame(e, ty);
+        }
         if let Some(e) = inner {
+            if in_memory.is_some() {
+                return self.asm_written_place(e, ty, fname);
+            }
             let actual = self.check_place(e, Some(&exp), written == Mode::Mut);
             if is_ref && !self.is_place(e) {
                 self.report(

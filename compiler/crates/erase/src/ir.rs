@@ -531,6 +531,32 @@ pub struct Asm {
     pub arch: String,
     pub lines: Vec<String>,
     pub registers: Vec<AsmRegister>,
+    pub memory: Vec<AsmMemory>,
+}
+/// A place that the lines of an asm block read in memory, and may write
+/// (`core.asm.mem`). A line has `{n}` for the place `n` ([`Asm::text`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AsmMemory {
+    pub place: Place,
+    pub written: bool,
+}
+impl Asm {
+    /// A line with each place in memory as `operand` writes it, and what is
+    /// between them as `text` does.
+    pub fn text(
+        line: &str,
+        text: impl Fn(&str) -> String,
+        operand: impl Fn(usize) -> String,
+    ) -> String {
+        let mut parts = line.split('{');
+        let mut out = text(parts.next().unwrap_or_default());
+        for part in parts {
+            let (n, after) = part.split_once('}').expect("a place's number");
+            out.push_str(&operand(n.parse().expect("a place's number")));
+            out.push_str(&text(after));
+        }
+        out
+    }
 }
 /// A register of an asm block: the place whose value is loaded into it
 /// before the first line, the place where it is stored after the last, and
@@ -652,6 +678,7 @@ macro_rules! globals {
                         if let Some(p) = &$($m)? r.input { place(p, &mut visit)?; }
                         if let Some(p) = &$($m)? r.output { place(p, &mut visit)?; }
                     }
+                    for m in &$($m)? asm.memory { place(&$($m)? m.place, &mut visit)?; }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
                 | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}

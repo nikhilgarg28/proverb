@@ -872,6 +872,13 @@ impl World {
         self.module(arches).children.get(arch).copied()
     }
 
+    /// Whether an item is `foundation::arch::Mem`, the type of an
+    /// instruction's parameter for a place in memory (`asm.operand.memory`).
+    pub fn is_memory(&self, id: ItemId) -> bool {
+        let item = self.item(id);
+        item.name == "Mem" && self.in_arch(item.module) && self.module(item.module).path.len() == 2
+    }
+
     /// Whether a module is `foundation::arch` or one inside it, which alone
     /// declares instructions (`asm.instr`).
     pub fn in_arch(&self, module: ModuleId) -> bool {

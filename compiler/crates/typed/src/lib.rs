@@ -454,6 +454,10 @@ pub struct EnumDecl {
     /// What the register its first type argument names holds (`asm.reg`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_register: bool,
+    /// What a place in memory that an instruction writes holds
+    /// (`asm.operand.memory`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_memory: bool,
     /// Declared `Phantom` (`types.class.phantom`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phantom: bool,

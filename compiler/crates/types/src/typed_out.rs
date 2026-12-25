@@ -7947,6 +7947,7 @@ pub fn emit_adt(
                 union: adt.kind == crate::items::AdtKind::Union,
                 in_register: adt.kind == crate::items::AdtKind::Union
                     && asm::in_register(resolved, adt.item),
+                in_memory: resolved.world.is_memory(adt.item),
                 phantom: adt.phantom,
             })
         }

@@ -993,6 +993,9 @@ impl Verify<'_> {
                                 }
                             }
                         }
+                        for m in &asm.memory {
+                            self.place(&m.place)?;
+                        }
                     }
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;

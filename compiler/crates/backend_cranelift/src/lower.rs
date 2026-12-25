@@ -3,7 +3,7 @@ use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
-use proverb_codegen::{ASM_SLOT_BYTES, Binding, Result, asm_symbol};
+use proverb_codegen::{ASM_SLOT_BYTES, AsmFrame, Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
@@ -137,12 +137,12 @@ impl Lower<'_, '_> {
         );
     }
     /// An asm block (`asm.exact`), which is a call: Cranelift has no
-    /// assembler (`proverb_codegen::asm_symbol`).
+    /// assembler ([`AsmFrame`]).
     fn asm(&mut self, asm: &Asm) {
-        let bytes = asm.registers.len() as u32 * ASM_SLOT_BYTES;
+        let shape = AsmFrame::new(self.shared.p, self.shared.layouts, self.f, asm);
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
-            bytes,
+            shape.bytes,
             3,
         ));
         let frame = self.b.ins().stack_addr(types::I64, slot, 0);
@@ -153,8 +153,20 @@ impl Lower<'_, '_> {
             let flags = MemFlagsData::new();
             self.b.ins().store(flags, value, frame, at(i));
         }
-        let decl = self.shared.asm[&asm_symbol(asm)].clone();
+        for (m, slot) in asm.memory.iter().zip(&shape.memory) {
+            let (address, _) = self.place(&m.place);
+            let copy = self.b.ins().iadd_imm_u(frame, i64::from(slot.at));
+            self.copy(copy, address, slot.size);
+        }
+        let decl = self.shared.asm[&shape.symbol()].clone();
         self.raw_call(&decl, &[frame]);
+        for (m, slot) in asm.memory.iter().zip(&shape.memory) {
+            if m.written {
+                let (address, _) = self.place(&m.place);
+                let copy = self.b.ins().iadd_imm_u(frame, i64::from(slot.at));
+                self.copy(address, copy, slot.size);
+            }
+        }
         for (i, r) in asm.registers.iter().enumerate() {
             let Some(p) = &r.output else { continue };
             let flags = MemFlagsData::new();

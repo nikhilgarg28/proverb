@@ -2050,6 +2050,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     } else if !matches!(c, Content::Whole(_)) {
                         fail!(
                             Rule::AsmMem,
+                            Cause::UnavailableCopy,
                             "the place in memory given for {x} has no value"
                         )
                     }

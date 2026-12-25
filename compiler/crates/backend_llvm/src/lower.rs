@@ -3,7 +3,7 @@
 //! promote eligible storage without weakening the checked runtime operations.
 use crate::abi::{Abi, Pass, scalar};
 use proverb_codegen::{
-    ASM_SLOT_BYTES, Binding, Prepared, Result,
+    ASM_SLOT_BYTES, AsmFrame, AsmSlot, Binding, Prepared, Result,
     native_layout::{Layout, align},
 };
 use proverb_erase::*;
@@ -54,19 +54,25 @@ fn wrapped_scalar(p: &Program, layouts: &[Layout], mut ty: TypeId) -> Option<Str
 
 /// The lines of an asm block as an LLVM assembler string: `$` names an
 /// operand of it, and a character of a string literal may need an escape.
-fn assembler(lines: &[String]) -> String {
+/// The places in memory are the operands from `memory` on.
+fn assembler(lines: &[String], memory: usize) -> String {
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate() {
         if i > 0 {
             out.push_str("\\0A");
         }
-        for c in line.chars() {
-            match c {
-                '$' => out.push_str("$$"),
-                '"' | '\\' => out.push_str(&format!("\\{:02X}", c as u32)),
-                c => out.push(c),
-            }
-        }
+        out.push_str(&Asm::text(
+            line,
+            |text| {
+                let escape = |c| match c {
+                    '$' => "$$".to_owned(),
+                    '"' | '\\' => format!("\\{:02X}", c as u32),
+                    c => c.to_string(),
+                };
+                text.chars().map(escape).collect()
+            },
+            |n| format!("${{{}}}", memory + n),
+        ));
     }
     out
 }
@@ -80,8 +86,9 @@ struct AsmCall<'a> {
 }
 
 impl<'a> AsmCall<'a> {
-    /// `arguments` are the values of the registers that have an input.
-    fn new(asm: &'a Asm, arguments: &[String]) -> Self {
+    /// `arguments` are the values of the registers that have an input, and
+    /// `memory` the address and size of each place in memory.
+    fn new(asm: &'a Asm, arguments: &[String], memory: &[(String, u32)]) -> Self {
         let changed = || asm.registers.iter().filter(|r| r.changed);
         // A changed register with neither value is only overwritten. One
         // that goes in and is changed has to be an output as well, for LLVM
@@ -91,12 +98,18 @@ impl<'a> AsmCall<'a> {
             .collect();
         let mut constraints: Vec<String> =
             outputs.iter().map(|r| format!("={{{}}}", r.name)).collect();
+        // A place in memory that is written is read as well: an instruction
+        // may write it in part, or not at all.
+        let written = || asm.memory.iter().zip(memory).filter(|(m, _)| m.written);
+        constraints.extend(written().map(|_| "=*m".to_owned()));
         for r in asm.registers.iter().filter(|r| r.input.is_some()) {
             constraints.push(match outputs.iter().position(|o| o.name == r.name) {
                 Some(i) => i.to_string(),
                 None => format!("{{{}}}", r.name),
             });
         }
+        let first_in_memory = constraints.len();
+        constraints.extend(memory.iter().map(|_| "*m".to_owned()));
         constraints.extend(
             changed()
                 .filter(|r| r.input.is_none() && r.output.is_none())
@@ -108,10 +121,16 @@ impl<'a> AsmCall<'a> {
             1 => "i64".to_owned(),
             n => format!("{{ {} }}", vec!["i64"; n].join(", ")),
         };
-        let arguments: Vec<_> = arguments.iter().map(|v| format!("i64 {v}")).collect();
+        let place =
+            |(address, size): &(String, u32)| format!("ptr elementtype([{size} x i8]) {address}");
+        let arguments: Vec<_> = written()
+            .map(|(_, m)| place(m))
+            .chain(arguments.iter().map(|v| format!("i64 {v}")))
+            .chain(memory.iter().map(place))
+            .collect();
         let text = format!(
             "call {ty} asm sideeffect inteldialect \"{}\", \"{}\"({}) nounwind",
-            assembler(&asm.lines),
+            assembler(&asm.lines, first_in_memory),
             constraints.join(","),
             arguments.join(", ")
         );
@@ -120,9 +139,10 @@ impl<'a> AsmCall<'a> {
 }
 
 /// An asm block as a function that takes the address of its frame
-/// (`proverb_codegen::asm_symbol`). Each object that needs one has it, and the
+/// ([`AsmFrame`]). Each object that needs one has it, and the
 /// linker keeps one of those that are alike.
-pub(crate) fn asm_function(symbol: &str, asm: &Asm) -> String {
+pub(crate) fn asm_function(symbol: &str, frame: &AsmFrame<'_>) -> String {
+    let asm = frame.asm;
     let slot = |i: usize| {
         format!(
             "getelementptr i8, ptr %frame, i64 {}",
@@ -138,9 +158,29 @@ pub(crate) fn asm_function(symbol: &str, asm: &Asm) -> String {
             arguments.push(format!("%v{i}"));
         }
     }
-    let call = AsmCall::new(asm, &arguments);
+    // The instructions use memory of the function's own, whose address needs no
+    // register, since the block may use them all.
+    let copy = |to: &str, from: &str, size: u32| {
+        format!("  call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {size}, i1 false)\n")
+    };
+    let mut memory = vec![];
+    for (i, slot) in frame.memory.iter().enumerate() {
+        let AsmSlot { at, size, align } = slot;
+        out.push_str(&format!("  %m{i} = alloca [{size} x i8], align {align}\n"));
+        out.push_str(&format!(
+            "  %c{i} = getelementptr i8, ptr %frame, i64 {at}\n"
+        ));
+        out.push_str(&copy(&format!("%m{i}"), &format!("%c{i}"), *size));
+        memory.push((format!("%m{i}"), *size));
+    }
+    let call = AsmCall::new(asm, &arguments, &memory);
     let result = if call.outputs.is_empty() { "" } else { "%r = " };
     out.push_str(&format!("  {result}{}\n", call.text));
+    for (i, (m, slot)) in asm.memory.iter().zip(&frame.memory).enumerate() {
+        if m.written {
+            out.push_str(&copy(&format!("%c{i}"), &format!("%m{i}"), slot.size));
+        }
+    }
     for (i, r) in asm.registers.iter().enumerate() {
         if r.output.is_none() {
             continue;
@@ -168,7 +208,13 @@ impl Lower<'_> {
         let arguments: Vec<_> = inputs
             .map(|p| self.operand(&Operand::Read(p.clone())).v)
             .collect();
-        let call = AsmCall::new(asm, &arguments);
+        let memory: Vec<_> = (asm.memory.iter())
+            .map(|m| {
+                let (address, ty) = self.place(&m.place);
+                (address, self.layouts[ty.0].size)
+            })
+            .collect();
+        let call = AsmCall::new(asm, &arguments, &memory);
         if call.outputs.is_empty() {
             return self.ins(call.text);
         }

@@ -633,8 +633,8 @@ fn emit_input(
         None
     };
     let mut asm = BTreeMap::new();
-    for symbol in
-        proverb_codegen::asm_blocks(p, (0..p.functions.len()).filter(|&id| defines(id))).into_keys()
+    for symbol in proverb_codegen::asm_blocks(p, (0..p.functions.len()).filter(|&id| defines(id)))?
+        .into_keys()
     {
         let decl = imported(&symbol, &[I64], None)?;
         asm.insert(symbol, decl);

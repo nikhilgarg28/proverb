@@ -714,6 +714,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
             in_register: false,
+            in_memory: false,
             type_params: vec![],
             variants: vec![
                 (
@@ -1204,6 +1205,7 @@ fn generic_opt() -> t::TypedDecl {
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
             in_register: false,
+            in_memory: false,
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 r#const: false,
@@ -1604,6 +1606,7 @@ fn generic_choice() -> t::TypedDecl {
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
             in_register: false,
+            in_memory: false,
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 r#const: false,
@@ -3110,6 +3113,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
             path,
             t::DeclKind::Enum(t::EnumDecl {
                 in_register: false,
+                in_memory: false,
                 type_params: vec![t::TyParam {
                     name: "A".into(),
                     r#const: false,
@@ -3453,6 +3457,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
             in_register: false,
+            in_memory: false,
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),
@@ -3634,6 +3639,7 @@ fn nats_decl() -> t::TypedDecl {
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
             in_register: false,
+            in_memory: false,
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),

@@ -4,7 +4,7 @@ mod llvm;
 mod loops;
 mod lower;
 pub use llvm::llvm_major;
-use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
+use proverb_codegen::{AsmFrame, Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
 use std::fmt::Write as _;
 use std::{
@@ -99,11 +99,12 @@ const TRIPLE: &str = "target triple = \"x86_64-unknown-linux-gnu\"\n";
 
 /// An object with the function of each of these asm blocks
 /// (`proverb_codegen::asm_blocks`), for a backend that has no assembler.
-pub fn emit_asm(blocks: &BTreeMap<String, &Asm>) -> Result<Vec<u8>> {
+pub fn emit_asm(blocks: &BTreeMap<String, AsmFrame<'_>>) -> Result<Vec<u8>> {
     check_host()?;
     let mut ir = TRIPLE.to_owned();
-    for (symbol, asm) in blocks {
-        ir.push_str(&lower::asm_function(symbol, asm));
+    ir.push_str("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n");
+    for (symbol, frame) in blocks {
+        ir.push_str(&lower::asm_function(symbol, frame));
     }
     Ok(llvm::compile(&ir, false, false, TargetCpu::default())?.object)
 }

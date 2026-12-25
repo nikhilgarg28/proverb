@@ -11,4 +11,13 @@ pub logic fn num(b: bool) -> Nat {
     }
 }
 
+// What a place in memory holds that an instruction writes: an operand `d: &mut
+// Mem<T>` is written as the place, `&mut s`, whose type is `T`. It is `Unset`,
+// or anything else, where the place has no value yet.
+#[derive(Copy)]
+pub union Mem<T: Copy> {
+    Unset,
+    Set(T),
+}
+
 pub mod x86_64;

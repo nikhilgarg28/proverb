@@ -91,30 +91,44 @@ fn labels_to_end(stmts: &[t::Stmt]) -> Vec<usize> {
 /// The variant of a register that holds something (`asm.reg`).
 const SET: &str = "Set";
 
-/// The operands of an instruction: registers of its block, what they hold, and
-/// constants (`asm.operand`). It reads its inputs before it writes, so one
-/// may be in a register that it changes (`asm.operand.order`).
+/// The operands of an instruction: registers of its block, what they hold,
+/// constants, and any other place in memory (`asm.operand`). It reads its
+/// inputs before it writes, so one may be in a register that it changes
+/// (`asm.operand.order`).
 pub(super) fn operands<E: std::borrow::Borrow<t::Expr>>(
     registers: &[String],
     es: &[E],
-    args: &[c::Arg],
+    args: &mut [c::Arg],
 ) -> R<()> {
+    let mut in_memory = 0;
     for (e, a) in es.iter().zip(args) {
-        let p = match a {
+        let (m, p) = match a {
             c::Arg::Val {
                 o: c::Operand::Const { .. },
             } => continue,
-            c::Arg::Mut { p }
-            | c::Arg::Shr { p }
-            | c::Arg::Val {
+            c::Arg::Mut { p } => (c::Mode::Mut, p),
+            c::Arg::Shr { p } => (c::Mode::Shr, p),
+            c::Arg::Val {
                 o: c::Operand::Copy { p },
-            } => p.register_root(),
-            _ => None,
+            } => (c::Mode::Val, p),
+            _ => return unsupported(e.borrow().node, "an operand of this form"),
         };
-        if !p.is_some_and(|x| registers.contains(x)) {
+        if p.register_root().is_some_and(|x| registers.contains(x)) {
+            continue;
+        }
+        if p.frame_root().is_none() {
             return unsupported(
                 e.borrow().node,
-                "an instruction on anything but registers and constants",
+                "an operand in memory outside the function's frame",
+            );
+        }
+        let p = p.clone();
+        *a = c::Arg::Mem { m, p };
+        in_memory += 1;
+        if in_memory > 1 {
+            return unsupported(
+                e.borrow().node,
+                "an instruction with two operands in memory",
             );
         }
     }

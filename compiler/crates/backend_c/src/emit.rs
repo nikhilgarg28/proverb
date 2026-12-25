@@ -9,6 +9,13 @@ struct Emit<'p> {
     borrowed: Vec<bool>,
     breaks: Vec<bool>,
 }
+/// The registers that can hold the address of a place in memory of an asm
+/// block, in the order they are taken: first those that a function doesn't
+/// have to preserve.
+const ADDRESS_REGISTERS: [&str; 14] = [
+    "r11", "r10", "r9", "r8", "rdi", "rsi", "rcx", "rdx", "rax", "rbx", "r12", "r13", "r14", "r15",
+];
+
 impl Emit<'_> {
     /// An asm block: a local in each register, by the extension of GCC and
     /// Clang that ties one to a register at an asm statement, around the
@@ -37,13 +44,41 @@ impl Emit<'_> {
                 r.name
             ));
         }
+        // GCC and Clang write a place in memory in the other syntax than the
+        // lines have. So its address is in a register that the block leaves
+        // alone, and the lines name that one.
+        let mut free = ADDRESS_REGISTERS
+            .iter()
+            .filter(|n| asm.registers.iter().all(|r| r.name != **n));
+        let mut addresses = vec![];
+        for (n, m) in asm.memory.iter().enumerate() {
+            let Some(register) = free.next() else {
+                self.line("#error \"asm code that leaves no register for a place in memory\"");
+                break;
+            };
+            let place = self.place(&m.place);
+            self.line(format!(
+                "register void *pv_m{n} __asm__(\"{register}\") = (void *)&{place};"
+            ));
+            inputs.push(format!("\"r\"(pv_m{n})"));
+            match m.written {
+                true => outputs.push(format!("\"+m\"({place})")),
+                false => inputs.push(format!("\"m\"({place})")),
+            }
+            addresses.push(register);
+        }
         let x86 = asm.arch == "x86_64";
         let before = x86.then_some(".intel_syntax noprefix");
         let after = x86.then_some(".att_syntax prefix");
         let lines = before
             .into_iter()
-            .chain(asm.lines.iter().map(String::as_str))
-            .chain(after)
+            .map(str::to_owned)
+            .chain(asm.lines.iter().map(|l| {
+                Asm::text(l, str::to_owned, |n| {
+                    addresses.get(n).map_or(String::new(), |r| format!("[{r}]"))
+                })
+            }))
+            .chain(after.map(str::to_owned))
             // `%` names an operand of the statement
             .map(|l| {
                 format!(

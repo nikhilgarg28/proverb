@@ -770,7 +770,8 @@ fn asm_object(
     timings: &mut Timings,
 ) -> Result<Option<Vec<u8>>> {
     let functions = functions.into_iter().filter(|&id| prepared.emits(id));
-    let blocks = proverb_codegen::asm_blocks(prepared.program(), functions);
+    let blocks =
+        proverb_codegen::asm_blocks(prepared.program(), functions).map_err(backend_error)?;
     if blocks.is_empty() {
         return Ok(None);
     }

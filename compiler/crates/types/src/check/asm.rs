@@ -158,7 +158,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return None;
         };
         let adt = self.cx.sigs.adts.get(&id)?;
-        if !self.cx.reader.std().in_arch(self.cx.reader.item(id).module) {
+        let std = self.cx.reader.std();
+        if std.is_memory(id) || !std.in_arch(self.cx.reader.item(id).module) {
             return None;
         }
         let set = adt.variants.iter().find(|v| v.name == "Set")?;
@@ -482,6 +483,66 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(formal)
             }
         }
+    }
+
+    /// The type of the place in memory that an argument for a parameter of
+    /// type `formal` is: `T` for a `Mem<T>` (`asm.operand.memory`).
+    pub(super) fn asm_memory(&mut self, formal: Ty) -> Option<Ty> {
+        match self.kind(formal) {
+            Kind::Adt(id, args) if self.cx.reader.std().is_memory(id) => {
+                self.tys.list(args).first().copied()
+            }
+            _ => None,
+        }
+    }
+
+    /// `&mut s` for the place in memory that an instruction writes, which
+    /// holds a value of type `ty`.
+    pub(super) fn asm_written_place(&mut self, e: Node<'r>, ty: Ty, instruction: &str) -> Ty {
+        let actual = self.check_place(e, None, true);
+        let shown = e.text(self.text);
+        if !self.is_place(e) || self.names_register(e) {
+            self.report(Diagnostic::new(
+                codes::MISMATCH,
+                format!("`{instruction}` writes a place in memory, and `{shown}` is none"),
+                e.span(),
+                "not a place in memory",
+            ));
+            return actual;
+        }
+        self.require_mutable(e, "borrowed by `&mut`");
+        self.in_the_frame(e, ty);
+        if !self.unify(ty, actual) {
+            let (ty, actual) = (self.show(ty), self.show(actual));
+            self.report(Diagnostic::new(
+                codes::MISMATCH,
+                format!("`{instruction}` writes a `{ty}`, and `{shown}` is a `{actual}`"),
+                e.span(),
+                format!("this is `{actual}`"),
+            ));
+        }
+        actual
+    }
+
+    /// An operand of an instruction that is a place, and no register, is one
+    /// of the function's own (`asm.operand`).
+    pub(super) fn in_the_frame(&mut self, e: Node<'r>, ty: Ty) {
+        let own = self
+            .root(e)
+            .is_none_or(|(_, local)| local.mode == Mode::Val || local.origin == Origin::Register);
+        if own || self.logical_type(ty) {
+            return;
+        }
+        let shown = e.text(self.text);
+        self.report(
+            Diagnostic::new(
+                codes::ASM_CODE,
+                format!("`{shown}` is borrowed, and an instruction names only the function's own variables"),
+                e.span(),
+                "not in the frame of this function",
+            )
+            .help("give its value to the block as an input, as in `asm x86_64 [rax = x]`"),
+        );
     }
 
     /// `r.get()` as an operand or a value of asm code (`asm.reg.read`).

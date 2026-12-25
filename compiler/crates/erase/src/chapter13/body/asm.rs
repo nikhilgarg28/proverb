@@ -41,6 +41,8 @@ pub(super) struct Block<'s> {
     route: Option<Vec<usize>>,
     /// The locals of the registers that the lines so far changed.
     changed: Vec<&'s String>,
+    /// The places in memory that the lines so far name.
+    memory: Vec<AsmMemory>,
     /// The locals whose storage ends in the block. It ends after the block's
     /// statement, since nothing but the instructions runs in the block.
     ended: Vec<LocalId>,
@@ -203,6 +205,7 @@ impl<'p> Fx<'_, 'p> {
             labels: vec![],
             route: route(code),
             changed: vec![],
+            memory: vec![],
             ended: vec![],
             start: (out.len(), self.stmts.len()),
         }
@@ -273,9 +276,25 @@ impl<'p> Fx<'_, 'p> {
     }
 
     /// An operand as the assembler writes it: a register's name, or a
-    /// constant in decimal (`asm.operand`).
-    fn asm_operand(&mut self, a: &CArg) -> Result<String> {
+    /// constant in decimal (`asm.operand`), or a place in memory by its
+    /// number ([`AsmMemory`]).
+    fn asm_operand(&mut self, b: &mut Block<'_>, a: &CArg) -> Result<String> {
         let place = match a {
+            CArg::Mem { m, p } => {
+                let PlaceL::Whole(place, _) = self.place(p)? else {
+                    return Err(unsupported("an operand in memory that is not whole"));
+                };
+                let written = *m == CMode::Mut;
+                let n = match b.memory.iter().position(|e| e.place == place) {
+                    Some(n) => n,
+                    None => {
+                        b.memory.push(AsmMemory { place, written });
+                        b.memory.len() - 1
+                    }
+                };
+                b.memory[n].written |= written;
+                return Ok(format!("{{{n}}}"));
+            }
             CArg::Mut { p } | CArg::Shr { p } => p,
             CArg::Val {
                 o: c::Operand::Copy { p },
@@ -384,7 +403,7 @@ impl<'p> Fx<'_, 'p> {
         };
         let mut operands = args
             .iter()
-            .map(|a| self.asm_operand(a))
+            .map(|a| self.asm_operand(b, a))
             .collect::<Result<Vec<_>>>()?;
         match (&i.jump, to) {
             (Some(_), Some(l)) => {
@@ -471,6 +490,7 @@ impl<'p> Fx<'_, 'p> {
             arch: b.arch.to_owned(),
             lines: b.lines()?,
             registers,
+            memory: b.memory,
         };
         out.push(self.emit(Stmt::Asm(asm)));
         for l in b.ended {
