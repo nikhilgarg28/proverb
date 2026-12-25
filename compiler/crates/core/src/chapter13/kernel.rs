@@ -1684,12 +1684,15 @@ const FUEL: u32 = 64;
 /// to the same type.
 struct Within<'a> {
     fuel: u32,
+    /// The number of `inside` ([`Images::place`]), 0 outside every type.
+    place: u32,
     inside: Option<(&'a Ty, &'a Within<'a>)>,
 }
 
 impl<'a> Within<'a> {
     const TOP: Within<'static> = Within {
         fuel: FUEL,
+        place: 0,
         inside: None,
     };
 
@@ -1697,6 +1700,7 @@ impl<'a> Within<'a> {
     fn deeper(&self) -> Within<'a> {
         Within {
             fuel: self.fuel.saturating_sub(1),
+            place: self.place,
             inside: self.inside,
         }
     }
@@ -1708,6 +1712,7 @@ impl<'a> Within<'a> {
         &'a self,
         t: &'a Ty,
         name: &str,
+        images: &Images,
         recursive: impl Fn() -> bool,
     ) -> Option<Within<'a>> {
         let mut at = self.inside;
@@ -1719,6 +1724,7 @@ impl<'a> Within<'a> {
         }
         Some(Within {
             inside: Some((t, self)),
+            place: images.place(self.place, t),
             ..self.deeper()
         })
     }
@@ -1944,7 +1950,104 @@ pub struct Kernel<'p> {
     tele: Rc<RefCell<Telescope>>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
+    /// The images of types found so far, under this `scope`.
+    images: Images,
     pub scope: Vec<TyParam>,
+}
+
+/// An enum type with the shape of its snapshots, if it has one, which names
+/// the types of all its variants: a `case` builds it once for its arms.
+#[derive(Clone, Copy)]
+pub struct EnumAt<'t> {
+    ty: &'t Ty,
+    shape: Option<Shape>,
+}
+
+/// The snapshots and models of types, each kept with where the walk that
+/// found it stood ([`Within`]), while the outermost of the calls that share them runs
+/// ([`Images::share`]). A type's image is made of its arguments' and its
+/// fields' images, and a field's type names the arguments again: without
+/// this, a type would take a multiple of the time of its argument.
+///
+/// They go with the outermost call, so no term is kept that the store has
+/// forgotten, and none that was found under another scope.
+#[derive(Default)]
+struct Images {
+    calls: std::cell::Cell<u32>,
+    /// The number of each list of types that a walk has entered, by the
+    /// number of the list without its innermost type.
+    places: RefCell<crate::intern::FxMap<(u32, Ty), u32>>,
+    last_place: std::cell::Cell<u32>,
+    shapes: ImagesOf<Shape>,
+    models: ImagesOf<Tm>,
+}
+
+/// By the type, the fuel and the number of the types entered. Two types that differ only in the evidence they
+/// carry are equal, and stand here side by side: an image holds the
+/// dictionaries that the evidence names.
+type ImagesOf<T> = RefCell<crate::intern::FxMap<(Ty, u32, u32), Vec<(Ty, Option<T>)>>>;
+
+impl Images {
+    fn share(&self) -> SharedImages<'_> {
+        self.calls.set(self.calls.get() + 1);
+        SharedImages(self)
+    }
+
+    /// The number of the types entered to stand in the fields of `t`, from
+    /// `outer`: equal types have one number. A number is not given again
+    /// when the images go, so a walk's own stays its own.
+    fn place(&self, outer: u32, t: &Ty) -> u32 {
+        let mut places = self.places.borrow_mut();
+        *places.entry((outer, t.clone())).or_insert_with(|| {
+            let next = self.last_place.get() + 1;
+            self.last_place.set(next);
+            next
+        })
+    }
+}
+
+/// Shares the images found until it is dropped.
+struct SharedImages<'a>(&'a Images);
+
+impl Drop for SharedImages<'_> {
+    fn drop(&mut self) {
+        let calls = self.0.calls.get() - 1;
+        self.0.calls.set(calls);
+        if calls == 0 {
+            self.0.shapes.borrow_mut().clear();
+            self.0.models.borrow_mut().clear();
+            self.0.places.borrow_mut().clear();
+        }
+    }
+}
+
+/// The image `of` the type `t` where the walk is `at`, or the one found before.
+fn image_once<T: Copy>(
+    kept: &ImagesOf<T>,
+    t: &Ty,
+    at: &Within<'_>,
+    of: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    let once = match t {
+        Ty::Named { args, .. } => !args.is_empty(),
+        Ty::Assoc { .. } => true,
+        _ => false,
+    };
+    if !once {
+        return of();
+    }
+    let key = (t.clone(), at.fuel, at.place);
+    let found = kept.borrow().get(&key).and_then(|same| {
+        let mut same = same.iter();
+        super::exactly(|| same.find(|(u, _)| u == t).map(|(_, image)| *image))
+    });
+    if let Some(image) = found {
+        return image;
+    }
+    let image = of();
+    let mut kept = kept.borrow_mut();
+    kept.entry(key).or_default().push((t.clone(), image));
+    image
 }
 
 /// The snapshots of the scalar constants met so far, each built once in the
@@ -4161,6 +4264,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            images: Images::default(),
             scope: vec![],
         }
     }
@@ -4232,6 +4336,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            images: Images::default(),
             scope: vec![],
         }
     }
@@ -4250,6 +4355,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
+            images: Images::default(),
             scope,
         }
     }
@@ -4840,6 +4946,7 @@ impl<'p> Kernel<'p> {
         evs: &[(String, Vec<super::Ev>)],
     ) -> Vec<(String, Tm)> {
         let Walk { read, at } = walk;
+        let _shared = self.images.share();
         let vars = |st: &mut Store, out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
             out.push((v.clone(), self.image_within(st, at, t)));
             if models {
@@ -5197,6 +5304,11 @@ impl<'p> Kernel<'p> {
     }
 
     fn shape_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Shape> {
+        let _shared = self.images.share();
+        image_once(&self.images.shapes, t, at, || self.find_shape(st, at, t))
+    }
+
+    fn find_shape(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Shape> {
         let next = &at.deeper();
         let scalar = |st: &mut Store, t: Tm| Some(mk::scalar(st, t));
         match t {
@@ -5266,7 +5378,7 @@ impl<'p> Kernel<'p> {
                 indices,
                 evidence,
             } if at.fuel > 0 => {
-                let next = &at.fields_of(t, name, || self.is_recursive(name))?;
+                let next = &at.fields_of(t, name, &self.images, || self.is_recursive(name))?;
                 let walk = Walk {
                     read: &Within::TOP,
                     at: next,
@@ -5406,6 +5518,11 @@ impl<'p> Kernel<'p> {
     }
 
     fn model_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
+        let _shared = self.images.share();
+        image_once(&self.images.models, t, at, || self.find_model(st, at, t))
+    }
+
+    fn find_model(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
         let next = &at.deeper();
         match t {
             Ty::Char => Some(c(st, "Nat", &[])),
@@ -5555,6 +5672,7 @@ impl<'p> Kernel<'p> {
     /// variable, a type with a model `fun x => model x : M`, and any other
     /// the identity.
     pub(super) fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
+        let _shared = self.images.share();
         self.model_fn_within(st, &Within::TOP, &Within::TOP, t)
     }
 
@@ -5841,7 +5959,8 @@ impl<'p> Kernel<'p> {
                     return mk::lam(st, domain, body);
                 }
                 // the model of a type met in its own fields is not composed
-                if let Some(walk) = walk.fields_of(ty, name, || self.is_recursive(name))
+                if let Some(walk) =
+                    walk.fields_of(ty, name, &self.images, || self.is_recursive(name))
                     && let Some(f) = self.composed_model(st, &walk, at, ty)
                 {
                     return f;
@@ -7074,8 +7193,14 @@ impl<'p> Kernel<'p> {
             .filter(|s| matches!(st.shape_view(*s), ShapeView::Enum { .. }))
     }
 
-    pub fn variant(&self, st: &mut Store, t: &Ty, v: &str, ys: Vec<Tm>) -> Tm {
-        if let Ty::Bool = t {
+    /// The enum type `ty` for the values its variants make.
+    pub fn enum_at<'t>(&self, st: &mut Store, ty: &'t Ty) -> EnumAt<'t> {
+        let shape = self.enum_shape_of(st, ty);
+        EnumAt { ty, shape }
+    }
+
+    pub fn variant(&self, st: &mut Store, e: EnumAt, v: &str, ys: Vec<Tm>) -> Tm {
+        if let Ty::Bool = e.ty {
             return c(
                 st,
                 if v == "true" {
@@ -7086,18 +7211,18 @@ impl<'p> Kernel<'p> {
                 &[],
             );
         }
-        match self.enum_shape_of(st, t) {
+        match e.shape {
             Some(s) => mk::variant(st, s, v, &ys),
             None => mk::unrepresented(st, "an enum value"),
         }
     }
 
     /// `@(t === V(y..))` (`Logic.variantEq`).
-    pub fn variant_eq(&self, st: &mut Store, ty: &Ty, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
-        if let Ty::Bool = ty {
-            return self.is_variant(st, ty, t, v);
+    pub fn variant_eq(&self, st: &mut Store, e: EnumAt, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
+        if let Ty::Bool = e.ty {
+            return self.is_variant(st, e.ty, t, v);
         }
-        match self.enum_shape_of(st, ty) {
+        match e.shape {
             Some(s) => {
                 let a = mk::shape_ty(st, s);
                 let w = mk::variant(st, s, v, &ys);
@@ -7754,6 +7879,68 @@ fn fields_bound(st: &mut Store, d: &StructDecl) -> StructDecl {
         out.fields[j].1.ids(&mut Bind { st, names });
     }
     out
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::chapter13::{Ev, Evidence};
+
+    fn named(name: &str, args: Vec<Ty>, evidence: Evidence) -> Ty {
+        Ty::Named {
+            name: name.into(),
+            args,
+            indices: vec![],
+            evidence,
+        }
+    }
+
+    /// `struct Two<T> { a: T, b: T }`, 40 deep: read once for each field, the
+    /// innermost type would be read 2^40 times.
+    #[test]
+    fn a_nested_type_is_read_once_per_level() {
+        let mut program = crate::chapter13::prelude().clone();
+        let two = serde_json::json!({
+            "name": "Two",
+            "typeParams": [{ "name": "T", "bounds": [] }],
+            "indices": [],
+            "fields": [
+                ["a", { "param": { "name": "T" } }],
+                ["b", { "param": { "name": "T" } }],
+            ],
+            "plain": true,
+        });
+        program.structs.push(serde_json::from_value(two).unwrap());
+        let st = &mut crate::chapter13::new_store();
+        let k = Kernel::new(st, &program);
+        let nested = (0..40).fold(Ty::Bool, |t, _| named("Two", vec![t], Evidence::default()));
+        assert!(k.shape_of_ty(st, &nested).is_some());
+        assert_eq!(k.images.calls.get(), 0);
+        assert!(k.images.shapes.borrow().is_empty() && k.images.models.borrow().is_empty());
+    }
+
+    /// Types that differ only in their evidence are equal, and still have an
+    /// image each.
+    #[test]
+    fn an_image_is_kept_for_the_evidence_it_was_made_with() {
+        let with = |by: &str| {
+            let e = Ev::Impl {
+                name: by.into(),
+                types: vec![],
+                indices: vec![],
+                reqs: vec![],
+            };
+            named("Two", vec![Ty::Bool], Evidence(vec![e]))
+        };
+        let (one, other) = (with("one"), with("other"));
+        assert_eq!(one, other);
+        let (kept, here) = (ImagesOf::default(), &Within::TOP);
+        assert_eq!(image_once(&kept, &one, here, || Some(1)), Some(1));
+        assert_eq!(image_once(&kept, &other, here, || Some(2)), Some(2));
+        assert_eq!(image_once(&kept, &one, here, || None), Some(1));
+        assert_eq!(image_once(&kept, &other, here, || None), Some(2));
+        assert_eq!(image_once(&kept, &one, &here.deeper(), || Some(3)), Some(3));
+    }
 }
 
 #[cfg(test)]

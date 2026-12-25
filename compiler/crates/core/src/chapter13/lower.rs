@@ -19,7 +19,7 @@ use super::terms::{
 use super::{EnumDecl, LogicalTy, Program, Shape, StructDecl};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{Inductive, stored};
-use crate::runtime_model::{self, ModelOrigin};
+use crate::runtime_model::{self, EnumTypes, ModelOrigin};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Info, Store, Sym};
 use std::cell::RefCell;
@@ -68,6 +68,10 @@ pub struct Memo {
     /// Lowered terms and shapes, by what each sees of its context.
     parts: FxMap<(Id, Ctx), Tm>,
     products: FxMap<(Shape, Ctx, At), Rc<Product>>,
+    /// What the payloads of an enum shape are built from, by what it sees of
+    /// its context: each value of the enum names the types of all its
+    /// variants.
+    enums: FxMap<(Shape, Ctx), Rc<EnumTypes>>,
     /// Whether a shape holds a value with its own model
     /// ([`Lo::holds_own_model`]).
     own: FxMap<Shape, bool>,
@@ -78,7 +82,14 @@ pub struct Memo {
     /// in every scope of one program in one store. An enum's snapshot type
     /// grows with its variants, and each arm of a `match` in run-time code
     /// has a scope of its own that names them again.
-    closed: Rc<RefCell<FxMap<Id, Tm>>>,
+    closed: Rc<RefCell<Closed>>,
+}
+
+/// See [`Memo::closed`].
+#[derive(Default)]
+struct Closed {
+    parts: FxMap<Id, Tm>,
+    enums: FxMap<Shape, Rc<EnumTypes>>,
 }
 
 impl Memo {
@@ -94,14 +105,14 @@ impl Memo {
     /// What the part `t`, which says `info` of itself, became in `ctx`.
     fn part(&self, t: Id, ctx: Ctx, info: Info) -> Option<Tm> {
         if closed(info) {
-            return self.closed.borrow().get(&t).copied();
+            return self.closed.borrow().parts.get(&t).copied();
         }
         self.parts.get(&(t, ctx)).copied()
     }
 
     fn keep(&mut self, t: Id, ctx: Ctx, info: Info, lowered: Tm) {
         if closed(info) {
-            self.closed.borrow_mut().insert(t, lowered);
+            self.closed.borrow_mut().parts.insert(t, lowered);
         } else {
             self.parts.insert((t, ctx), lowered);
         }
@@ -601,10 +612,7 @@ impl Lo<'_> {
             return Ok(t);
         }
         let t = match self.st.shape_view(s) {
-            ShapeView::Enum { variants, .. } => {
-                let payloads = self.payloads(ctx, variants)?;
-                runtime_model::enum_payload_type(self.st, &payloads)
-            }
+            ShapeView::Enum { variants, .. } => self.enum_types(ctx, s, variants)?.payload(),
             _ => {
                 let (name, fields) = self.record(s).expect("a record shape");
                 let p = self.product(ctx, At::HERE, s, name, &fields)?;
@@ -622,12 +630,32 @@ impl Lo<'_> {
         Ok(t)
     }
 
+    /// What the payloads of the enum shape `s`, of these `variants`, are
+    /// built from.
+    fn enum_types(&mut self, ctx: Ctx, s: Shape, variants: Parts) -> Result<Rc<EnumTypes>, String> {
+        let info = self.st.info(s.0);
+        let ctx = self.seen(ctx, info);
+        let known = if closed(info) {
+            self.memo.closed.borrow().enums.get(&s).cloned()
+        } else {
+            self.memo.enums.get(&(s, ctx)).cloned()
+        };
+        if let Some(types) = known {
+            return Ok(types);
+        }
+        let payloads = self.payloads(ctx, variants)?;
+        let types = Rc::new(runtime_model::enum_types(self.st, payloads));
+        if closed(info) {
+            let mut kept = self.memo.closed.borrow_mut();
+            kept.enums.insert(s, Rc::clone(&types));
+        } else {
+            self.memo.enums.insert((s, ctx), Rc::clone(&types));
+        }
+        Ok(types)
+    }
+
     /// The types of each variant's payload's components.
-    fn payloads(
-        &mut self,
-        ctx: Ctx,
-        variants: super::terms::Parts,
-    ) -> Result<Vec<Vec<Tm>>, String> {
+    fn payloads(&mut self, ctx: Ctx, variants: Parts) -> Result<Vec<Vec<Tm>>, String> {
         let variants = self.st.parts_items(variants);
         variants
             .iter()
@@ -753,10 +781,10 @@ impl Lo<'_> {
                     .iter()
                     .position(|e| e.0 == v)
                     .ok_or_else(|| format!("no variant {}", self.st.name(v)))?;
-                let payloads = self.payloads(ctx, variants)?;
+                let types = self.enum_types(ctx, s, variants)?;
                 let values = self.st.tms_items(values);
                 let values = self.tms(ctx, &values)?;
-                return runtime_model::enum_payload_value(self.st, &payloads, i, &values);
+                return runtime_model::enum_payload_value(self.st, &types, i, &values);
             }
             View::IsBool { t: inner, value } => {
                 let t = self.tm(ctx, inner)?;
@@ -770,11 +798,11 @@ impl Lo<'_> {
                 let ShapeView::Enum { variants, .. } = self.st.shape_view(s) else {
                     return Err("a case analysis of a value that is not an enum".into());
                 };
-                let payloads = self.payloads(ctx, variants)?;
+                let types = self.enum_types(ctx, s, variants)?;
                 let arms = self.st.tms_items(arms);
                 let arms = self.tms(ctx, &arms)?;
                 let (r, t) = (self.tm(ctx, r)?, self.tm(ctx, t)?);
-                return runtime_model::enum_cases(self.st, &payloads, r, u, &arms, t);
+                return runtime_model::enum_cases(self.st, &types, r, u, &arms, t);
             }
             View::Model { t: inner, r } => {
                 let (source, k) = self.shape_of(ctx, inner)?;
@@ -1098,7 +1126,8 @@ impl Lo<'_> {
                 }
                 let to = shift(self.st, r, 1);
                 let family = mk::lam(self.st, ty, to);
-                runtime_model::enum_cases(self.st, &payloads, family, 1, &arms, value)
+                let types = runtime_model::enum_types(self.st, payloads);
+                runtime_model::enum_cases(self.st, &types, family, 1, &arms, value)
             }
         }
     }
@@ -1421,7 +1450,7 @@ mod tests {
             let ty = lower_ty_id(st, scope, memo, &snapshot).unwrap();
             let alone = lower_ty_id(st, scope, &mut Memo::default(), &snapshot).unwrap();
             assert_eq!(ty, alone);
-            kept.push(first.closed.borrow().len());
+            kept.push(first.closed.borrow().parts.len());
         }
         assert!(
             kept[0] > 0 && kept.iter().all(|n| *n == kept[0]),

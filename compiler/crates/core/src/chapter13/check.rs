@@ -22,7 +22,7 @@ use super::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
-use super::kernel::{Inst, Kernel, covers, field_name, final_name, lookup};
+use super::kernel::{EnumAt, Inst, Kernel, covers, field_name, final_name, lookup};
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
@@ -248,7 +248,7 @@ struct Edge {
 fn arm_facts(
     k: &Kernel<'_>,
     st: &mut Store,
-    ty: &Ty,
+    e: EnumAt,
     t: &Tm,
     h: &str,
     v: &str,
@@ -261,7 +261,7 @@ fn arm_facts(
         .map(|(y, u)| (y.clone(), k.snap(st, u)))
         .collect();
     let vs = ys.iter().map(|y| var(st, y)).collect();
-    facts.push((h.into(), k.variant_eq(st, ty, t, v, vs)));
+    facts.push((h.into(), k.variant_eq(st, e, t, v, vs)));
     facts
 }
 
@@ -1105,7 +1105,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         &mut self,
         s: &State,
         s1: &State,
-        t: &Ty,
+        e: EnumAt,
         v: &Tm,
         h: &str,
         variant: &str,
@@ -1114,7 +1114,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     ) -> State {
         let k = self.k;
         let ys = payload_names(h, us.len());
-        let facts = arm_facts(k, self.st, t, v, h, variant, us);
+        let facts = arm_facts(k, self.st, e, v, h, variant, us);
         let Some(listed) = binds else {
             return s.clone().add_logic(facts);
         };
@@ -3156,11 +3156,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::SyntaxStatements,
                     "the payload's logical fields do not match the variant"
                 );
-                Ok((
-                    ty.clone(),
-                    k.variant(self.st, ty, v, merge_payload(&us, terms, logical)),
-                    s1,
-                ))
+                let e = k.enum_at(self.st, ty);
+                let value = k.variant(self.st, e, v, merge_payload(&us, terms, logical));
+                Ok((ty.clone(), value, s1))
             }
             RVal::Tuple { elems, ty, logical } => {
                 let (types, ts, s1) = self.operands(s, elems)?;
@@ -4293,6 +4291,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the arms are not the variants"
                 );
                 need!(!s.has_name(h), Rule::CheckCase, "the name {h} is not fresh");
+                let e = k.enum_at(self.st, &t);
                 for (i, (variant, (binds, body))) in arms.iter().enumerate() {
                     let Some(us) = lookup(&vs, variant.as_str()) else {
                         fail!(Rule::CheckCase, "no such variant")
@@ -4316,7 +4315,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCase,
                         "the payload names of {h} are not fresh"
                     );
-                    let arm = self.arm_state(&s, &s1, &t, &v, h, variant, us, binds.as_deref());
+                    let arm = self.arm_state(&s, &s1, e, &v, h, variant, us, binds.as_deref());
                     self.check_stmt(sig, j, arm, body)
                         .map_err(|e| e.here().child(i as u32))?;
                 }
@@ -4368,7 +4367,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckSelect,
                     "the payload names of {h} are not fresh"
                 );
-                let s2 = self.arm_state(&s, &s1, &t, &v, h, variant, &us, Some(binds));
+                let e = k.enum_at(self.st, &t);
+                let s2 = self.arm_state(&s, &s1, e, &v, h, variant, &us, Some(binds));
                 Ok(Some((s2, rest)))
             }
             Stmt::CasePlace {
@@ -4396,6 +4396,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     self.can_read(&s, &rp)
                 };
                 need!(allowed, Rule::CheckHold, "the place is held");
+                let e = k.enum_at(self.st, &t);
                 for (i, (variant, body)) in arms.iter().enumerate() {
                     let Some(us) = lookup(&vs, variant.as_str()) else {
                         fail!(Rule::CheckCase, "no such variant")
@@ -4406,9 +4407,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCase,
                         "the payload names of {h} are not fresh"
                     );
-                    let facts = arm_facts(k, self.st, &t, &v, h, variant, us);
+                    let facts = arm_facts(k, self.st, e, &v, h, variant, us);
                     let vs = ys.iter().map(|y| var(self.st, y)).collect();
-                    let value = k.variant(self.st, &t, variant, vs);
+                    let value = k.variant(self.st, e, variant, vs);
                     let mut arm = s.clone().add_logic(facts);
                     arm.known.insert(0, (rp.clone(), variant.clone()));
                     arm.payloads.insert(0, (rp.clone(), variant.clone(), value));

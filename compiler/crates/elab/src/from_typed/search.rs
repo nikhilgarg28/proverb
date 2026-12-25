@@ -35,8 +35,8 @@ use super::embedded::SetAside;
 use super::term::{
     Along, Tm, abstract_term, any, any_part, app, args_of, beta_head, bind_var, bool_const,
     bool_eq, bool_value, closed, each, each_of, eq_at, eq_parts, has_loose, head, head_const,
-    is_const, is_nat, konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine,
-    subst_var, tm, under, used, value_parts,
+    is_const, is_nat, konst, lacks, lets, negation, occurs, pi, plain_parts, replace, rewrite_term,
+    spine, subst_var, tm, under, used, value_parts,
 };
 use super::{by_form, deciders, decisions, equations as steps};
 
@@ -2971,8 +2971,7 @@ fn abstract_outside_proofs(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Opt
     let out = replace(
         st,
         t,
-        // a term's parts are made before it: an older one has it nowhere
-        &|st, id| id.0 < target.0.0 && !st.info(id).has_now(),
+        &|st, id| lacks(st, id, target) && !st.info(id).has_now(),
         &mut |st, u, under| {
             if u == target {
                 return Some(mk::bound(st, depth + under));

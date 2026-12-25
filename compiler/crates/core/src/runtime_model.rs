@@ -241,7 +241,9 @@ fn no_variant(st: &mut Store) -> [Tm; 2] {
 
 /// What the nested pairs of an enum's payload are made of
 /// ([`enum_types`]).
-struct EnumTypes {
+pub struct EnumTypes {
+    /// The types of each variant's fields.
+    variants: Vec<Vec<Tm>>,
     /// For each variant, the product of its fields, and the family that
     /// takes a tag to that product or to `rest` after the variant.
     parts: Vec<(Tm, Tm)>,
@@ -250,9 +252,16 @@ struct EnumTypes {
     rest: Vec<Tm>,
 }
 
+impl EnumTypes {
+    /// The type of the enum's payloads.
+    pub fn payload(&self) -> Tm {
+        self.rest[0]
+    }
+}
+
 /// The types that the payloads of an enum are built from, from the last
 /// variant to the first, each once.
-fn enum_types(st: &mut Store, variants: &[Vec<Tm>]) -> EnumTypes {
+pub fn enum_types(st: &mut Store, variants: Vec<Vec<Tm>>) -> EnumTypes {
     let none = no_variant(st);
     let mut rest = vec![pair(st, "PSigma", 0, none)];
     let mut parts = Vec::with_capacity(variants.len());
@@ -265,28 +274,31 @@ fn enum_types(st: &mut Store, variants: &[Vec<Tm>]) -> EnumTypes {
     }
     parts.reverse();
     rest.reverse();
-    EnumTypes { parts, rest }
+    EnumTypes {
+        variants,
+        parts,
+        rest,
+    }
 }
 
-pub fn enum_payload_type(st: &mut Store, variants: &[Vec<Tm>]) -> Tm {
-    enum_types(st, variants).rest[0]
-}
-
+/// The payload of variant `index` made of `values`.
 pub fn enum_payload_value(
     st: &mut Store,
-    variants: &[Vec<Tm>],
+    types: &EnumTypes,
     index: usize,
     values: &[Tm],
 ) -> Result<Tm> {
-    let fields = variants.get(index).ok_or("enum model: unknown variant")?;
-    let types = enum_types(st, variants);
+    let fields = (types.variants.get(index)).ok_or("enum model: unknown variant")?;
     let (bool, unit) = (mk::c(st, "Bool", &[]), mk::c(st, "PUnit", &[1]));
     let end = mk::c(st, "PUnit.unit", &[1]);
     let mut value = product_value(st, fields, unit, values, end)?;
+    // a pair for each variant up to this one
+    let mk = pair(st, "PSigma.mk", 1, [bool]);
     let mut tag = mk::c(st, "Bool.false", &[]);
+    let before = mk::c(st, "Bool.true", &[]);
     for &(_, tags) in types.parts[..=index].iter().rev() {
-        value = pair(st, "PSigma.mk", 1, [bool, tags, tag, value]);
-        tag = mk::c(st, "Bool.true", &[]);
+        value = mk::apps(st, mk, [tags, tag, value]);
+        tag = before;
     }
     Ok(value)
 }
@@ -313,29 +325,30 @@ fn apply_fields(st: &mut Store, fields: &[Tm], arm: Tm, payload: Tm) -> Result<T
 /// case's by the eta rules of pairs and of the unit.
 pub fn enum_cases(
     st: &mut Store,
-    variants: &[Vec<Tm>],
+    types: &EnumTypes,
     family: Tm,
     level: u32,
     arms: &[Tm],
     value: Tm,
 ) -> Result<Tm> {
-    if variants.len() != arms.len() {
+    if types.variants.len() != arms.len() {
         return Err("enum cases: the arms and the variants differ in number".into());
     }
-    let cases = Cases {
-        variants,
-        types: enum_types(st, variants),
-        arms,
-        level,
-    };
+    let cases = Cases { types, arms, level };
     enum_cases_from(st, &cases, 0, family, value)
+}
+
+impl EnumTypes {
+    /// The type of the enum's payloads.
+    pub fn payload(&self) -> Id {
+        self.rest[0]
+    }
 }
 
 /// The parts of a case analysis that stay the same from one variant to the
 /// next ([`enum_cases`]).
 struct Cases<'a> {
-    variants: &'a [Vec<Tm>],
-    types: EnumTypes,
+    types: &'a EnumTypes,
     arms: &'a [Tm],
     level: u32,
 }
@@ -344,7 +357,7 @@ struct Cases<'a> {
 /// variant before it: `family` and `value` are read here, and what `cases`
 /// holds was built outside those `n` binders.
 fn enum_cases_from(st: &mut Store, cases: &Cases, n: usize, family: Tm, value: Tm) -> Result<Tm> {
-    let Some(fields) = cases.variants.get(n) else {
+    let Some(fields) = cases.types.variants.get(n) else {
         let [no, none] = no_variant(st);
         let at = mk::app(st, family, value);
         let absurd = pair(st, "PSigma.fst", 0, [no, none, value]);
