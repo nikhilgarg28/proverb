@@ -189,7 +189,7 @@ def visOf (f : SFile) (i : Nat) : Vis :=
   | some v =>
     let words := (f.children v).map f.text
     if words.contains "mod" then .modl
-    else if words.contains "pkg" then .pkg
+    else if words.contains "pkg" || words.contains "crate" then .pkg
     else .pub
 
 /-- The token naming a declaration: its first name, after `perm`, which is
