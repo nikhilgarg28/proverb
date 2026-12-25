@@ -5,7 +5,7 @@ use crate::ty::FastMap;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::{Kind as K, Node};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Root {
     Data(ItemId),
     Primitive(u16),
@@ -54,13 +54,13 @@ fn plain_path(n: Node<'_>) -> bool {
                 && (s.child(K::GenericArgs).is_some() || s.child(K::ValueArgs).is_some())
         })
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Head {
     file: FileId,
     interface: ItemId,
     represented: bool,
 }
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HeadIndex {
     roots: FastMap<Root, Vec<Head>>,
     unknown: Vec<Head>,
