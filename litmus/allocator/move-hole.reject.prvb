@@ -1,0 +1,24 @@
+//~ question: Is moving a run that may have a hole in it rejected?
+//~ spec: heap.grants
+//~ rfc: 0090
+
+use foundation::logical::{List, Nat, every_is};
+use foundation::mem::{FULL, Loc};
+use std::heap::{Grants, Slot, all_init, move_cells};
+
+fn grow<T: ?Discard, a: Loc, b: Loc, n: Nat>(
+    p: Ptr<T>,
+    q: Ptr<T>,
+    count: usize,
+    x: Grants<T, a, n, FULL>,
+    y: Grants<T, b, n, FULL>,
+) -> (u: Grants<T, a, n, FULL>, v: Grants<T, b, n, FULL>)
+    needs(
+        @(p.loc() === a && q.loc() === b && count === n),
+        @(every_is(y.slots(), snap!(Slot::Uninit))),
+    )
+{
+    move_cells(p, q, count, x, y) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }

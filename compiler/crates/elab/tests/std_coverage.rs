@@ -23,9 +23,9 @@ fn every_standard_declaration_checks_at_each_pointer_width() {
         assert!(!library.bodies.is_empty());
         // The receiver fixes these indices. The implementation retains them
         // even though the proof of equality over snapshots takes no key.
-        for (receiver, count) in [("std::lifetime::Alive", 1), ("std::perm::Share", 2)] {
+        for (receiver, count) in [("std::lifetime::Alive", 1), ("foundation::perm::Share", 2)] {
             let law = library.impls.iter().find(|i| {
-                i.r#trait == "std::perm::Fungible"
+                i.r#trait == "foundation::perm::Fungible"
                     && matches!(&i.ty, c::Ty::Named { name, .. } if name == receiver)
             });
             assert_eq!(law.map(|i| i.indices.len()), Some(count), "{receiver}");
