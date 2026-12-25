@@ -462,21 +462,31 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 let n = self.store.read_len(l);
                 let mut params = Vec::with_capacity(n);
                 for i in 0..n {
-                    let p = self.store.read_at(l, i);
-                    params.push(match self.store.read_kind(p) {
-                        Kind::Lent(p, m) if !ext => (
-                            if m {
+                    let mut p = self.store.read_at(l, i);
+                    let mut slot: fn(model::Mode) -> model::Slot = model::Slot::Param;
+                    if let Kind::Entry(entry, gives) = self.store.read_kind(p) {
+                        p = entry;
+                        slot = if gives {
+                            model::Slot::Gives
+                        } else {
+                            model::Slot::Needs
+                        };
+                    }
+                    let mode = match self.store.read_kind(p) {
+                        Kind::Lent(..) if ext => {
+                            return Err("source query contains a lent extern parameter".into());
+                        }
+                        Kind::Lent(lent, mutable) => {
+                            p = lent;
+                            if mutable {
                                 model::Mode::Mut
                             } else {
                                 model::Mode::Shr
-                            },
-                            self.encode(p, trait_scope)?,
-                        ),
-                        Kind::Lent(..) => {
-                            return Err("source query contains a lent extern parameter".into());
+                            }
                         }
-                        _ => (model::Mode::Val, self.encode(p, trait_scope)?),
-                    });
+                        _ => model::Mode::Val,
+                    };
+                    params.push((slot(mode), self.encode(p, trait_scope)?));
                 }
                 let ret = Box::new(self.encode(r, trait_scope)?);
                 if ext {
@@ -1378,12 +1388,21 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
         model::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
-            for (m, p) in ps {
+            for (slot, p) in ps {
                 let p = decode(store, sigs, p, trait_scope)?;
-                params.push(match m {
+                let (mode, entry) = match *slot {
+                    model::Slot::Param(m) => (m, None),
+                    model::Slot::Needs(m) => (m, Some(false)),
+                    model::Slot::Gives(m) => (m, Some(true)),
+                };
+                let p = match mode {
                     model::Mode::Val => p,
                     model::Mode::Shr => store.mk(Kind::Lent(p, false)),
                     model::Mode::Mut => store.mk(Kind::Lent(p, true)),
+                };
+                params.push(match entry {
+                    Some(gives) => store.mk(Kind::Entry(p, gives)),
+                    None => p,
                 });
             }
             let l = store.mk_list(&params);
@@ -1509,7 +1528,9 @@ pub(crate) fn normalize(
             Kind::Associated(_, _, l, _) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
             }
-            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => rejected(sigs, store, t),
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+                rejected(sigs, store, t)
+            }
             Kind::Arrow(a, b) => rejected(sigs, store, a) || rejected(sigs, store, b),
             Kind::FnPtr(l, r, _) => {
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))

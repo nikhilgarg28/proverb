@@ -675,9 +675,7 @@ impl P<'_> {
                     )
                 });
                 self.contract();
-            } else if self.nth(1) == LParen
-                && (self.at_word(0, "needs") || self.at_word(0, "gives"))
-            {
+            } else if self.at_contract("needs") || self.at_contract("gives") {
                 self.contract();
             } else {
                 break;
@@ -725,9 +723,14 @@ impl P<'_> {
                 },
             );
         } else {
-            self.ty();
+            self.result_ty();
         }
         self.close(m, Ret);
+    }
+
+    /// Whether `word(` stands here, `word` being `needs` or `gives`.
+    pub(crate) fn at_contract(&self, word: &str) -> bool {
+        self.nth(1) == LParen && self.at_word(0, word)
     }
 
     /// `needs(..)` or `gives(..)`, with the current token the word.

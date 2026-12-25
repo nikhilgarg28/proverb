@@ -67,10 +67,25 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Prop => (Head::Prop, vec![]),
         Kind::Proof => (Head::Proof, vec![]),
         Kind::Arrow(a, b) => (Head::Arrow, vec![a, b]),
-        Kind::FnPtr(l, r, ext) => (
-            Head::FnPtr(ext),
-            (0..i.len(l)).map(|n| i.at(l, n)).chain([r]).collect(),
-        ),
+        // One implementation for `fn(&P)` and one for `fn() needs(&P)` would
+        // be for one type of the core, whose pointers have the entries as
+        // their last parameters and results.
+        Kind::FnPtr(l, r, ext) => {
+            let mut inputs = Vec::with_capacity(i.len(l) + 1);
+            let mut results = vec![pattern(sigs, i, r)?];
+            for t in (0..i.len(l)).map(|n| i.at(l, n)) {
+                match i.kind(t) {
+                    Kind::Entry(t, true) => results.push(pattern(sigs, i, t)?),
+                    Kind::Entry(t, false) => inputs.push(pattern(sigs, i, t)?),
+                    _ => inputs.push(pattern(sigs, i, t)?),
+                }
+            }
+            inputs.push(match results.len() {
+                1 => results.remove(0),
+                _ => Pattern::Node(Head::Tuple, results),
+            });
+            return Some(Pattern::Node(Head::FnPtr(ext), inputs));
+        }
         Kind::Lent(t, m) => (Head::Lent(m), vec![t]),
         Kind::Std(s, l) => (Head::Std(s), (0..i.len(l)).map(|n| i.at(l, n)).collect()),
         Kind::Associated(tr, _, l, _) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {

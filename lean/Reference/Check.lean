@@ -123,6 +123,9 @@ structure BSt where
   guarded : Array (Nat × List String) := #[]
   /-- the calls checked and the functions they call, the last first -/
   calls : List (Nat × FnSig) := []
+  /-- each call through a function pointer, with the parameters and the
+  entries of the pointer's type (`fn.pointer.call`) -/
+  pointerCalls : Array (Nat × List Ty) := #[]
   /-- each `unfold!` of the body, by its call and the function it calls,
   for the access rules once the call's types are known
   (`logic.unfold.lookup`) -/
@@ -224,6 +227,7 @@ partial def zonk (t : Ty) : B Ty := do
   | .equal a b => return .equal (← zonk a) (← zonk b)
   | .fnPtr ps r ext => return .fnPtr (← ps.mapM zonk) (← zonk r) ext
   | .lent t m => return .lent (← zonk t) m
+  | .entry t g => return .entry (← zonk t) g
   | u => return u
 
 def bind (i : Nat) (t : Ty) : B Unit :=
@@ -242,7 +246,7 @@ def isFloat : Ty → Bool | .float _ => true | _ => false
 private partial def containsAssociated : Ty → Bool
   | .assoc .. => true
   | .adt _ args | .tuple args => args.any containsAssociated
-  | .ptr t | .snap t | .slice t | .array t _ | .lent t _ => containsAssociated t
+  | .ptr t | .snap t | .slice t | .array t _ | .lent t _ | .entry t _ => containsAssociated t
   | .arrow a b => containsAssociated a || containsAssociated b
   | .fnPtr ps r _ => ps.any containsAssociated || containsAssociated r
   | _ => false
@@ -321,7 +325,7 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
   | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
   | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
   | .array p n, .array a m => if n == m then matchTy p a sub else none
-  | .lent p x, .lent a y => if x == y then matchTy p a sub else none
+  | .lent p x, .lent a y | .entry p x, .entry a y => if x == y then matchTy p a sub else none
   | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
   | _, _ => if p == a then some sub else none
 
@@ -380,6 +384,7 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
     | .arrow a b => .arrow (go a) (go b)
     | .fnPtr ps r ext => .fnPtr (ps.map go) (go r) ext
     | .lent e m => .lent (go e) m
+    | .entry e g => .entry (go e) g
     | t => t
 
 /-- The structural model of a type no `Model` implementation replaces
@@ -541,7 +546,7 @@ partial def unify (a b : Ty) : B Bool := do
   -- `fn.pointer.extern`: nothing converts between the two
   | .fnPtr xs a e, .fnPtr ys b f =>
     if e != f then return false else return (← unifyLists xs ys) && (← unify a b)
-  | .lent x m, .lent y n => if m != n then return false else unify x y
+  | .lent x m, .lent y n | .entry x m, .entry y n => if m != n then return false else unify x y
   | .equal x y, .equal z w => return (← unify x z) && (← unify y w)
   | .bound d i, .bound e j => return d == e && i == j
   | _, _ => return false
@@ -806,12 +811,24 @@ def modelExpected (exp : Option Ty) : B (Option Ty) := do
   if !(← get).logic then return none
   return if (← modelView e).isSome then some e else none
 
+/-- The mode and the type of a parameter or an entry of a function pointer
+type. -/
+def lentMode : Ty → Mode × Ty
+  | .lent t true => (.mut, t)
+  | .lent t false => (.shr, t)
+  | t => (.val, t)
+
+/-- The entries of the `gives`, or of the `needs`, of a function pointer
+type with the list `ps`. -/
+def entriesOf (ps : List Ty) (gives : Bool) : List Ty :=
+  ps.filterMap fun | .entry t g => if g == gives then some t else none | _ => none
+
 /-- Whether a parameter occurs in an ordinary parameter's type, outside any
 associated type (`fn.contract.determined`). -/
 partial def occurs (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .hidden ts _ | .trait _ ts => ts.any (occurs i)
-  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => occurs i e
+  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ | .entry e _ => occurs i e
   | .arrow a b | .equal a b => occurs i a || occurs i b
   | .any bs b | .fnPtr bs b _ => bs.any (occurs i) || occurs i b
   | _ => false
@@ -833,6 +850,23 @@ def contractSlots (f df : SFile) (n : Nat) (entries : Array Nat) :
     guard slots[i]!.isNone
     slots := slots.set! i ((f.nodes e)[0]?)
   return slots
+
+/-- The entries of a clause of a contract. -/
+def contractItems (f : SFile) (decl : Nat) (clause : String) : Array Nat :=
+  ((f.child decl clause).map fun c => (f.nodes c).filter (f.kind · == "ContractItem")).getD #[]
+
+/-- Whether a function pointer type cannot say the contract of `s`: an entry
+has a condition, or mentions a parameter or a `needs` entry, which have no
+names there (`fn.pointer.from`). -/
+def unsaidContract (w : World) (s : FnSig) : Bool :=
+  let f := w.files[s.file]!.src
+  let needs := contractItems f s.node "Needs"
+  let named := s.params.map (·.decl) ++ needs.filterMap (f.child · "Ident")
+  (needs ++ contractItems f s.node "Gives").any fun e =>
+    f.has e "If" || (List.range (f.elems[e]!.next - e)).any fun i =>
+      match w.files[s.file]!.names[e + i]? with
+      | some (.loc d _) => named.contains d
+      | _ => false
 
 /-- A passed permission can determine an otherwise explicit parameter.
 The permission found for an omitted entry cannot. -/
@@ -2039,7 +2073,7 @@ partial def openNames (t : Ty) (out : Array (Ty × Bool) := #[]) : B (Array (Ty 
     if !g.closed && !out.any (·.1 == t) then return out.push (t, g.kind != .logical)
     return out
   | .tuple ts | .adt _ ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.foldlM (fun o t => openNames t o) out
-  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => openNames e out
+  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ | .entry e _ => openNames e out
   | .arrow a b | .equal a b => openNames b (← openNames a out)
   | .any bs b | .fnPtr bs b _ => openNames b (← bs.foldlM (fun o t => openNames t o) out)
   | _ => return out
@@ -2556,6 +2590,11 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- A runtime statement can pass a logical function to a proof.
     if !(← get).logic then
       let some e := exp | return .unknown
+      -- it gives the address of a function with no contract
+      -- (`fn.pointer.from`)
+      if let .fnPtr ps .. ← shallow e then
+        if ps.any (· matches .entry ..) then report "P0226" n
+        return e
       let .arrow .. ← shallow e | return .unknown
     logical do
       let mut expected := exp
@@ -2608,6 +2647,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       exitEntries n gives
       return t
     let t ← withReader (fun cx : BCx => { cx with contractCall := some (parts[0]!, n) }) (expr parts[0]! exp)
+    if let some (_, ps) := (← get).pointerCalls.reverse.find? (·.1 == parts[0]!) then
+      pointerArgs n (entriesOf ps false)
+      return t
     if let some (c, s) := (← get).calls.head? then
       if c == parts[0]! then contractArgs n c s
     return t
@@ -2869,8 +2911,8 @@ partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B
   if (df.has s.node "Extern") != ext then
     report "P0200" last
     return .error
-  if s.logic || s.owner.isSome || s.traitOwner.isSome || df.has s.node "Needs" ||
-      df.has s.node "Gives" || s.retMode != .val || s.generics.any (·.kind != .type) then
+  if s.logic || s.owner.isSome || s.traitOwner.isSome || unsaidContract (← read).w s ||
+      (ext && (df.has s.node "Needs" || df.has s.node "Gives")) || s.retMode != .val || s.generics.any (·.kind != .type) then
     report "P0226" last
     return .error
   -- `gen.any.fn-address`
@@ -2881,7 +2923,19 @@ partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B
     | .val => p.ty.subst vs
     | .shr => Ty.lent (p.ty.subst vs) false
     | .mut => Ty.lent (p.ty.subst vs) true
-  let t := Ty.fnPtr ps (s.ret.subst vs) ext
+  let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
+  let w := (← read).w
+  let entries := [("Needs", false), ("Gives", true)].flatMap fun (clause, gives) =>
+    (contractItems df s.node clause).toList.map fun e =>
+      let ty : Ty := match (df.nodes e).find? (fun c => isType (df.kind c)) with
+        | none => .unknown
+        | some t => if (proofAnnotation df e).isSome then .proof else
+          match modeTy w sc t with
+          | (.val, t) => t
+          | (.shr, t) => .lent t false
+          | (.mut, t) => .lent t true
+      Ty.entry (ty.subst vs) gives
+  let t := Ty.fnPtr (ps ++ entries) (s.ret.subst vs) ext
   expect n t (some e)
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
@@ -3405,6 +3459,21 @@ partial def exitEntries (w : Nat) (gives : Option Nat) : B Unit := do
 partial def bindProof (t : Nat) : B Unit :=
   modify fun s => { s with locals := s.locals.insert t { ty := .proof, mode := .val, mutable := false } }
 
+/-- The name `t` of a permission of type `ty` that a call gives. -/
+partial def bindGiven (t : Nat) (ty : Ty) : B Unit :=
+  modify fun s => { s with locals := s.locals.insert t { ty, mode := .val, mutable := false } }
+
+/-- The type of the entry `entry` of `s`, at the type arguments of the call
+`call`. -/
+partial def entryType (call : Nat) (s : FnSig) (entry : Nat) : B (Mode × Ty) := do
+  let w := (← read).w
+  let df := w.files[s.file]!.src
+  let some t := (df.nodes entry).find? (fun c => isType (df.kind c)) | return (.val, .unknown)
+  let vs := (((← get).requirements.reverse.find? (·.1 == call)).map (·.2.2)).getD #[]
+  let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
+  let (m, t) := modeTy w sc t
+  return (m, t.subst vs)
+
 /-- The entries of a function's `gives` block. -/
 partial def givenEntries (s : FnSig) : B (Array Nat) := do
   let df := (← read).w.files[s.file]!.src
@@ -3491,20 +3560,22 @@ partial def passedOn (e : Nat) : B (List Passed) := do
       pure (parts.toList.filterMap fun arm =>
         if f.kind arm == "MatchArm" then (f.nodes arm).back? else none)
     | _ =>
+      if let some (_, ps) := (← get).pointerCalls.reverse.find? (·.1 == e) then
+        -- the entries of a pointer type are declared where it is called
+        let file := (← read).sig.file
+        return (entriesOf ps true).map fun t =>
+          { call := e, file, entry := e, ty := if t == .proof then none else some t }
       let some (_, s) := (← get).calls.find? (·.1 == e) | return []
       if s.retMode != .val then return []
       let df := (← read).w.files[s.file]!.src
-      let vs := (((← get).requirements.reverse.find? (·.1 == e)).map (·.2.2)).getD #[]
-      let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
       let mut out := []
       for entry in ← givenEntries s do
         let label := (df.child entry "Ident").map df.text
         if (proofAnnotation df entry).isSome then
           out := out ++ [{ call := e, file := s.file, entry, label }]
-        else if let some t := (df.nodes entry).find? (fun c => isType (df.kind c)) then
-          let (m, t) := modeTy (← read).w sc t
-          if m == .val then
-            out := out ++ [{ call := e, file := s.file, entry, label, ty := some (t.subst vs) }]
+        else
+          let (m, t) ← entryType e s entry
+          if m == .val then out := out ++ [{ call := e, file := s.file, entry, label, ty := some t }]
       return out
   let mut lists := []
   for b in branches do
@@ -3528,8 +3599,7 @@ partial def passedOn (e : Nat) : B (List Passed) := do
   return kept
 
 /-- `let y # (a, b) = form;` where `form` is a block or has branches: the
-names stand for the entries it leaves in scope. The name of a permission is
-left with no type. -/
+names stand for the entries it leaves in scope. -/
 partial def passedNames (list form : Nat) : B Unit := do
   let f ← file
   let entries := (← passedOn form).toArray
@@ -3541,17 +3611,28 @@ partial def passedNames (list form : Nat) : B Unit := do
   if names.size > entries.size then report "P0201" list; return
   for (entry, name) in entries.zip names do
     if let some name := name then
-      if entry.ty.isNone && f.kind name == "Ident" then bindProof name
+      if f.kind name == "Ident" then
+        match entry.ty with
+        | none => bindProof name
+        | some t => bindGiven name t
 
 /-- `let y # (a, b) = f(x);`: a name for each entry the outermost operation
 on the right gives, and no more (`fn.contract.explicit`), one for a `?`
-(`ops.try.fact`). The name of a permission is left with no type. -/
+(`ops.try.fact`). -/
 partial def outputNames (list : Nat) (init : Nat) : B Unit := do
   let f ← file
   let call ← outermost init
   if noOperation.contains (f.kind call) then report "P0201" list; return
   if ["Block", "IfExpr", "MatchExpr", "UsingExpr"].contains (f.kind call) then
     passedNames list call
+    return
+  if let some (_, ps) := (← get).pointerCalls.reverse.find? (·.1 == call) then
+    if let some named := f.child list "NamedPerms" then report "P0224" named; return
+    let gives := entriesOf ps true
+    let names := (f.children list).filter (fun c => ["Ident", "Underscore"].contains (f.kind c))
+    if names.size > gives.length then report "P0201" list
+    for (name, t) in names.toList.zip gives do
+      if f.kind name == "Ident" then bindGiven name (lentMode t).2
     return
   let some (m, s) := (← get).calls.head? | return
   if m != call then return
@@ -3565,8 +3646,9 @@ partial def outputNames (list : Nat) (init : Nat) : B Unit := do
   if names.size > entries.size then report "P0201" list
   for (entry, name) in entries.zip names do
     if let some name := name then
-      if s.retMode == .val && (proofAnnotation df entry).isSome && f.kind name == "Ident" then
-        bindProof name
+      if f.kind name != "Ident" then continue
+      if !(proofAnnotation df entry).isSome then bindGiven name (← entryType m s entry).2
+      else if s.retMode == .val then bindProof name
 
 /-- `v # (p, ..)` or `v # {g: p}` returning `v`: one entry for each of the
 function's `gives`, in order or by name (`fn.contract.return`). A proof
@@ -4080,7 +4162,7 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   -- a trait value implements no comparison (`gen.any.no-impl`)
   | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
   -- function pointers are not compared (`fn.pointer.limits`)
-  | .fnPtr .. | .lent .. => return false
+  | .fnPtr .. | .lent .. | .entry .. => return false
   -- std ships tuple comparisons for `()` and 1 to 12 components only (gen.std.tuple-impl).
   | .tuple ts => if ts.length > 12 then return false else ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names
@@ -4457,6 +4539,19 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
     if f.kind g == "RefExpr" then report "P0202" g
     let _ ← expr inner (some .proof)
+
+/-- `p(..) # (..)` through a function pointer whose type needs `needs`: one
+for each entry, in order, as its entries have no names. -/
+partial def pointerArgs (n : Nat) (needs : List Ty) : B Unit := do
+  let f ← file
+  if let some named := f.child n "NamedPerms" then report "P0224" named; return
+  let some list := f.child n "Args" | return
+  let given := (f.nodes list).toList
+  if given.length != needs.length then report "P0201" list; return
+  for (g, t) in given.zip needs do
+    if f.kind g == "Hole" then continue
+    let (m, t) := lentMode t
+    let _ ← paramArg g m t
 
 /-- The arguments of a call this stage does not know: each against a type
 not known, which a number then takes. -/
@@ -4937,10 +5032,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let sig := (← read).sig
     if ext && !((← read).w.files[sig.file]!.src.has sig.node "TrustedNote") then
       report "P0231" callee
-    args n (ps.toArray.map fun p => match p with
-      | .lent t true => (Mode.mut, t)
-      | .lent t false => (Mode.shr, t)
-      | t => (Mode.val, t))
+    modify fun st => { st with pointerCalls := st.pointerCalls.push (n, ps) }
+    args n ((ps.filter (fun p => !(p matches .entry ..))).toArray.map lentMode)
     expect n r exp
     return r
   | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .adt .. | .ptr _ =>
@@ -6101,7 +6194,7 @@ def relationEvidence (w : World) (tb : Founded.Tables) (caller callee : FnSig)
 partial def holdsType (part t : Ty) : Bool :=
   t == part || match t with
   | .tuple ts | .adt _ ts => ts.any (holdsType part)
-  | .array e _ | .slice e | .lent e _ => holdsType part e
+  | .array e _ | .slice e | .lent e _ | .entry e _ => holdsType part e
   | .arrow a b => holdsType part a || holdsType part b
   | .fnPtr ps r _ => ps.any (holdsType part) || holdsType part r
   | _ => false
@@ -6149,7 +6242,7 @@ def derivedEquations (w : World) (tb : Founded.Tables) (s : FnSig) : B Unit := d
 partial def holeTypeHasError : Ty → Bool
   | .error => true
   | .tuple ts | .adt _ ts | .trait _ ts | .hidden ts _ | .assoc _ _ ts => ts.any holeTypeHasError
-  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t | .lent t _ => holeTypeHasError t
+  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t | .lent t _ | .entry t _ => holeTypeHasError t
   | .arrow a b | .equal a b => holeTypeHasError a || holeTypeHasError b
   | .fnPtr ps r _ => ps.any holeTypeHasError || holeTypeHasError r
   | .any bs body => bs.any holeTypeHasError || holeTypeHasError body
@@ -6235,6 +6328,14 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         report "P0207" n
   for (c, callee, selected) in (← get).unfolds do unfoldAccess w s c callee selected
   anyWitnesses w
+  -- every entry of a pointer called here is `Fungible`
+  -- (`fn.contract.find`)
+  if let some key := w.lang.get? "fungible" then
+    for (n, ps) in (← get).pointerCalls do
+      for t in entriesOf ps false ++ entriesOf ps true do
+        let t ← zonk (lentMode t).2
+        if !Founded.contractEvidence w tb (← scope) s key t then
+          report "P0266" n
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
@@ -6579,7 +6680,7 @@ def codes : List String :=
 partial def mentions (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.any (mentions i)
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => mentions i e
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ | .entry e _ => mentions i e
   | .arrow a b => mentions i a || mentions i b
   | .fnPtr ps r _ => ps.any (mentions i) || mentions i r
   | _ => false
@@ -7172,7 +7273,7 @@ partial def usesOf (w : World) : Ty → List Use
     | none => []
   | .assoc key m ts => ts.flatMap (usesOf w) ++ [⟨"assoc " ++ key ++ "|" ++ m, ts⟩]
   | .tuple ts => ts.flatMap (usesOf w)
-  | .array e _ | .slice e | .ptr e | .lent e _ => usesOf w e
+  | .array e _ | .slice e | .ptr e | .lent e _ | .entry e _ => usesOf w e
   | .fnPtr ps r _ => (ps ++ [r]).flatMap (usesOf w)
   | .any binders body => (binders ++ [body]).flatMap (usesOf w)
   | .hidden entries _ => entries.flatMap (usesOf w)
@@ -7201,6 +7302,7 @@ partial def pattern (w : World) : Ty → PatternM Pattern
   | .ptr e => return .node "Ptr" [← pattern w e]
   | .snap e => return .node "Snap" [← pattern w e]
   | .lent e m => return .node s!"lent:{m}" [← pattern w e]
+  | .entry e g => return .node s!"entry:{g}" [← pattern w e]
   | .fnPtr ps r ext => return .node s!"fn:{ext}" (← (ps ++ [r]).mapM (pattern w))
   | .any binders body => return .node "any" (← (binders ++ [body]).mapM (pattern w))
   | .hidden entries flags => return .node s!"hidden:{flags}" (← entries.mapM (pattern w))

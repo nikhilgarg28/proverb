@@ -6081,11 +6081,32 @@ impl Types<'_> {
                     evidence: c::Evidence(evidence),
                 }
             }
-            t::Ty::FnPtr { modes, params, ret } => c::Ty::FnPtr {
-                modes: modes.iter().map(|m| mode(*m)).collect(),
-                params: self.tys(st, node, params)?,
-                ret: Box::new(self.ty(st, node, *ret)?),
-            },
+            // the entries are the last parameters and parts of the result,
+            // as in the function's signature (`fn.contract.entries`)
+            t::Ty::FnPtr {
+                modes,
+                params,
+                ret,
+                needs,
+                gives,
+            } => {
+                let mut params = self.tys(st, node, params)?;
+                for (_, ty) in needs {
+                    params.push(self.ty(st, node, *ty)?);
+                }
+                let mut ret = self.ty(st, node, *ret)?;
+                if !gives.is_empty() {
+                    let mut parts = vec![ret];
+                    parts.extend(self.tys(st, node, gives)?);
+                    ret = c::Ty::tuple(parts);
+                }
+                let modes = modes.iter().chain(needs.iter().map(|(m, _)| m));
+                c::Ty::FnPtr {
+                    modes: modes.map(|m| mode(*m)).collect(),
+                    params,
+                    ret: Box::new(ret),
+                }
+            }
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
@@ -16099,10 +16120,25 @@ impl<'a> Body<'a> {
                 self.prim_call(prim, std::slice::from_ref(&**value), proof.as_ref())?
             }
             K::Transport { value, proofs } => self.transport(e, value, proofs)?,
-            K::CallPtr { f, args } => c::RVal::CallPtr {
-                o: self.operand_before(f, args.iter().any(t::Expr::may_emit))?,
-                args: self.args(args)?,
-            },
+            K::CallPtr {
+                f,
+                args,
+                needs,
+                outputs,
+            } => {
+                let o = self.operand_before(f, args.iter().any(t::Expr::may_emit))?;
+                let mut args = self.args(args)?;
+                args.extend(self.value_args(e.node, needs)?);
+                let call = c::RVal::CallPtr { o, args };
+                if outputs.is_empty() {
+                    call
+                } else {
+                    // this call has no logical results
+                    self.fresh_results = vec![];
+                    let values: Vec<_> = outputs.iter().map(|(_, g)| g).collect();
+                    self.split_value_gives(e, call, &values)?
+                }
+            }
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }

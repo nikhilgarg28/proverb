@@ -15,10 +15,12 @@ impl<'a> Emit<'a> {
     /// The entries other than proofs that `e` leaves in scope where it
     /// stands. A form's are taken from it, for the form around it.
     pub(super) fn passed_from(&mut self, e: &t::Expr) -> Vec<Passing> {
-        let t::ExprKind::Call { callee, .. } = &e.kind else {
-            return self.passing.remove(&e.node.0).unwrap_or_default();
+        let given = match &e.kind {
+            t::ExprKind::Call { callee, .. } => &callee.outputs,
+            t::ExprKind::CallPtr { outputs, .. } => outputs,
+            _ => return self.passing.remove(&e.node.0).unwrap_or_default(),
         };
-        let outputs = callee.outputs.iter().filter(|(_, g)| {
+        let outputs = given.iter().filter(|(_, g)| {
             !g.at_release && !matches!(self.tys[g.ty.0 as usize], t::Ty::Proof(_))
         });
         outputs
@@ -216,8 +218,18 @@ impl<'a> Emit<'a> {
             T::Adt { args, indices, .. } | T::Assoc { args, indices, .. } => {
                 (args.clone(), indices.clone())
             }
-            T::FnPtr { params, ret, .. } => {
-                (params.iter().copied().chain([*ret]).collect(), vec![])
+            T::FnPtr {
+                params,
+                ret,
+                needs,
+                gives,
+                ..
+            } => {
+                let entries = needs.iter().map(|(_, ty)| ty).chain(gives);
+                (
+                    params.iter().chain([ret]).chain(entries).copied().collect(),
+                    vec![],
+                )
             }
             T::Arrow { param, ret } => (vec![*param, *ret], vec![]),
             T::Proof(p) => (vec![], vec![*p]),

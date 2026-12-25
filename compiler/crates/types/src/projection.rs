@@ -306,6 +306,10 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
             let e = walk(sigs, store, own, e, depth + 1);
             store.mk(Kind::Lent(e, m))
         }
+        Kind::Entry(e, g) => {
+            let e = walk(sigs, store, own, e, depth + 1);
+            store.mk(Kind::Entry(e, g))
+        }
         _ => t,
     }
 }

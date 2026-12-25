@@ -126,12 +126,27 @@ fn indexed_type(
         }
         Kind::FnPtr(inputs, ret, false) => {
             let mut params = Tokens::default();
+            let mut needs = Tokens::default();
+            let mut gives = Tokens::default();
             for &t in view.list(inputs) {
+                let (part, t) = match view.kind(t) {
+                    Kind::Entry(t, false) => (&mut needs, t),
+                    Kind::Entry(t, true) => (&mut gives, t),
+                    _ => (&mut params, t),
+                };
                 let t = indexed_type(view, t, scope, path, index)?;
-                params.splice(&quote!([t] ","));
+                part.splice(&quote!([t] ","));
             }
             let ret = indexed_type(view, ret, scope, path, index)?;
-            return Some(quote!("fn(" [params] ") ->" [ret]));
+            let entry = |&t: &_| matches!(view.kind(t), Kind::Entry(..));
+            if !view.list(inputs).iter().any(entry) {
+                return Some(quote!("fn(" [params] ") ->" [ret]));
+            }
+            // in parentheses, as a pointer type that is a result keeps its
+            // contract only there
+            return Some(quote!(
+                "(fn(" [params] ") -> (" [ret] ") needs(" [needs] ") gives(" [gives] "))"
+            ));
         }
         Kind::Lent(inner, mutable) => {
             let ty = indexed_type(view, inner, scope, path, index)?;

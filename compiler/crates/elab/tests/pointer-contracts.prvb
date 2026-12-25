@@ -1,0 +1,61 @@
+// A function pointer type keeps the `needs` and `gives` of the function, and
+// a call through it finds, passes and binds them as a direct call does
+// (`fn.pointer.call`).
+use std::logical::Snap;
+use std::perm::{Abort, Fungible, Heap};
+
+#[derive(!Discard, Phantom)]
+struct Ticket { }
+impl Fungible for Ticket {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+fn close(t: Ticket) -> u32 { let Ticket { } = t; 1 }
+
+fn tick(n: u32) -> u32 needs(&Abort) { n ^ 1 }
+fn tock(n: u32) -> u32 needs(&Abort) { n ^ 2 }
+fn stamp(n: u32) -> u32 needs(t: Ticket) gives(Ticket) { n # (t) }
+fn issue() gives(Ticket) { let t = Ticket { }; () # (t) }
+fn swap(n: &mut u32) -> u32 needs(&mut Abort, &Heap) { let old = n; n = 9; old }
+fn hold<T: Fungible>(n: u32) -> u32 needs(&T) { n }
+
+struct Timer { run: fn(u32) -> u32 needs(&Abort) }
+
+// the entry is found by its type
+fn apply(t: fn(u32) -> u32 needs(&Abort), n: u32) -> u32 needs(&Abort) { t(n) }
+
+fn table(i: usize, n: u32) -> u32 needs(@(i < 2), &Abort) {
+    let all: [fn(u32) -> u32 needs(&Abort); 2] = [tick, tock];
+    all[i](n)
+}
+
+// what a call through a pointer gives leaves a branch as another's does
+fn branches(c: bool, p: fn(u32) -> u32 needs(Ticket) gives(Ticket), t: Ticket) -> u32 {
+    let r # s = if c { p(4) # (t) } else { stamp(5) # (t) };
+    r ^ close(s)
+}
+
+// a pointer that a pointer's function returns
+fn choose(c: bool) -> (fn(u32) -> u32 needs(&Abort)) { if c { tick } else { tock } }
+
+fn main() -> u32 needs(mut a: Abort, h: Heap) {
+    if apply(tick, 2) != 3 { return 1; }
+    if table(1, 4) != 6 { return 2; }
+    let timer = Timer { run: tock };
+    let run = timer.run;
+    if run(1) # (&a) != 3 { return 3; }
+    if branches(true, stamp, Ticket { }) != 5 { return 4; }
+    if branches(false, stamp, Ticket { }) != 4 { return 5; }
+    let make: fn() gives(Ticket) = issue;
+    let _u # t = make();
+    if close(t) != 1 { return 6; }
+    let p: fn(&mut u32) -> u32 needs(&mut Abort, &Heap) = swap;
+    let mut n = 7u32;
+    if p(&mut n) # (&mut a, _) != 7 { return 7; }
+    if n != 9 { return 8; }
+    let q: fn(u32) -> u32 needs(&Abort) = hold;
+    if q(5) != 5 { return 9; }
+    let back: fn(bool) -> (fn(u32) -> u32 needs(&Abort)) = choose;
+    let last = back(false);
+    if last(0) != 2 { return 10; }
+    42
+}

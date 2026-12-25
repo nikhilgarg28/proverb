@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, HashSet};
 mod admission;
 mod logic;
 mod passed_on;
+mod pointers;
 mod props;
 
 pub use admission::declaration_errors;
@@ -711,6 +712,9 @@ struct Emit<'a> {
     /// The `# (..)` names of a `let` around a loop, by the loop's node
     /// (`ops.loop.gives`).
     loop_binds: Option<(u32, Node<'a>)>,
+    /// The names that a `let` gives what a call through a pointer gives,
+    /// and the call's node.
+    pointer_binds: Option<(u32, Node<'a>)>,
     /// Only written contracts can carry facts out of a loop (RFC 0040).
     loop_gives_nodes: Vec<Option<Node<'a>>>,
     /// The labels of the try blocks around, innermost last: where a `?`
@@ -868,6 +872,7 @@ impl<'a> Emit<'a> {
             mentions_final: false,
             givens: None,
             loop_binds: None,
+            pointer_binds: None,
             loop_gives_nodes: Vec::new(),
             try_labels: Vec::new(),
             continued: Vec::new(),
@@ -1282,28 +1287,13 @@ impl<'a> Emit<'a> {
             Kind::Lent(..) => {
                 return unsupported(at, "a lent parameter outside a function pointer");
             }
+            Kind::Entry(..) => {
+                return unsupported(at, "an entry outside a function pointer");
+            }
             Kind::FnPtr(_, _, true) => {
                 return unsupported(at, "an `extern fn` pointer type");
             }
-            Kind::FnPtr(l, r, false) => {
-                let parts = self.view.list(l).to_vec();
-                let mut modes = Vec::with_capacity(parts.len());
-                let mut params = Vec::with_capacity(parts.len());
-                for p in parts {
-                    let (m, p) = match self.view.kind(p) {
-                        Kind::Lent(p, true) => (t::Mode::Mut, p),
-                        Kind::Lent(p, false) => (t::Mode::Shr, p),
-                        _ => (t::Mode::Val, p),
-                    };
-                    modes.push(m);
-                    params.push(self.ty_in(at, p, args)?);
-                }
-                t::Ty::FnPtr {
-                    modes,
-                    params,
-                    ret: self.ty_in(at, r, args)?,
-                }
-            }
+            Kind::FnPtr(l, r, false) => self.pointer_ty(at, l, r, args)?,
             Kind::Tuple(l) => {
                 // its parts' `Component(0, _)` name its own components,
                 // which have no declarations here
@@ -3278,6 +3268,13 @@ impl<'a> Emit<'a> {
         {
             self.loop_binds = Some((e.index(), list));
         }
+        // `let r # (e) = p(x);` names what the call through `p` gives
+        if let (Some(e), Some(list)) = (init, s.child(K::PermBinds))
+            && let call = crate::check::outermost_call(e)
+            && self.pointer_callee(call).is_some()
+        {
+            self.pointer_binds = Some((call.index(), list));
+        }
         let (pat, init) = if let Some(b) = els {
             let value =
                 init.ok_or_else(|| Unsupported::new(b.index(), "a let-else without a value"))?;
@@ -4472,7 +4469,14 @@ impl<'a> Emit<'a> {
                         .get(&n.index())
                         .is_some_and(|&t| matches!(self.view.kind(t), Kind::FnPtr(..))) =>
                 {
-                    t::ExprKind::FnItem(self.any_callee(n)?.1)
+                    let (sig, callee) = self.any_callee(n)?;
+                    if !self.addressable(sig) {
+                        return unsupported(
+                            n,
+                            "the address of a function that names one entry of several permissions",
+                        );
+                    }
+                    t::ExprKind::FnItem(callee)
                 }
                 _ => match self.variant_def(n) {
                     Some(Def::Item(id))
@@ -4839,13 +4843,20 @@ impl<'a> Emit<'a> {
         if !matches!(call.kind(), K::CallExpr | K::MethodCall) {
             return unsupported(n, "`#` after something that is not a call");
         }
-        let Some(target) = self.body.calls.get(&call.index()).map(|c| c.function) else {
-            return unsupported(call, "a call the compiler could not resolve");
-        };
-        let sig = &self.sigs.fns[target.0 as usize];
-        let slots = match crate::check::contract_inputs(n, self.text, sig) {
-            Ok(slots) => slots,
-            Err(why) => return unsupported(n, why),
+        let slots = if self.pointer_callee(call).is_some() {
+            let Some(list) = n.child(K::Args) else {
+                return unsupported(n, "`#` entries with wrong labels");
+            };
+            crate::check::exprs(list).into_iter().map(Some).collect()
+        } else {
+            let Some(target) = self.body.calls.get(&call.index()).map(|c| c.function) else {
+                return unsupported(call, "a call the compiler could not resolve");
+            };
+            let sig = &self.sigs.fns[target.0 as usize];
+            match crate::check::contract_inputs(n, self.text, sig) {
+                Ok(slots) => slots,
+                Err(why) => return unsupported(n, why),
+            }
         };
         let was = self.givens.replace((call.index(), slots));
         let e = self.expr(call);
@@ -7025,39 +7036,11 @@ impl<'a> Emit<'a> {
             });
         }
         // through a function pointer (`fn.pointer.call`)
-        if let Some(f) = n.children().find(|c| !c.is_token())
-            && let Some(&ty) = self.body.exprs.get(&f.index())
-            && let Kind::FnPtr(params, _, ext) = self.view.kind(ty)
-        {
+        if let Some((f, params, ext)) = self.pointer_callee(n) {
             if ext {
                 return unsupported(n, "a call through an `extern fn` pointer");
             }
-            let modes: Vec<Mode> = self
-                .view
-                .list(params)
-                .iter()
-                .map(|&p| match self.view.kind(p) {
-                    Kind::Lent(_, true) => Mode::Mut,
-                    Kind::Lent(_, false) => Mode::Shr,
-                    _ => Mode::Val,
-                })
-                .collect();
-            let written: Vec<Node<'a>> = match n.child(K::Args) {
-                Some(list) => list.children().filter(|c| !c.is_token()).collect(),
-                None => Vec::new(),
-            };
-            if written.len() != modes.len() {
-                return unsupported(n, "a call with a different number of arguments");
-            }
-            let args = written
-                .into_iter()
-                .zip(modes)
-                .map(|(a, m)| self.argument(a, m))
-                .collect::<R<Vec<_>>>()?;
-            return Ok(t::ExprKind::CallPtr {
-                f: Box::new(self.value(f)?),
-                args,
-            });
+            return self.call_pointer(n, f, params);
         }
         let (sig, callee) = self.callee(n)?;
         let args_node = n
@@ -8250,7 +8233,9 @@ fn mentions_field(view: &View<'_>, t: Ty) -> bool {
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
             view.list(l).iter().any(|&t| mentions_field(view, t))
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions_field(view, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            mentions_field(view, e)
+        }
         _ => false,
     }
 }
@@ -8284,7 +8269,7 @@ fn mentions_component(view: &View<'_>, t: Ty, depth: u32, r: u32) -> bool {
             .into_iter()
             .flat_map(|l| view.list(l))
             .any(|&t| mentions_component(view, t, depth, r)),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             mentions_component(view, e, depth, r)
         }
         _ => false,

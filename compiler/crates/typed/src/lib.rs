@@ -911,9 +911,16 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         needs: Vec<Entry>,
     },
+    /// A call through a function pointer (`fn.pointer.call`).
     CallPtr {
         f: Box<Expr>,
         args: Vec<Expr>,
+        /// One per entry of the pointer type's `needs`, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<Entry>,
+        /// What the type's `gives` lists, as `Callee::outputs`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outputs: Vec<(usize, Give)>,
     },
     /// `value by h` or `value by (h, ..)` (`logic.transport`, RFC 0080):
     /// `value`, moved, at a type whose logical arguments differ from its
@@ -1480,6 +1487,11 @@ pub enum Ty {
         modes: Vec<Mode>,
         params: Vec<TyId>,
         ret: TyId,
+        /// The entries of its `needs`, and of its `gives`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<(Mode, TyId)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<TyId>,
     },
     Closure(PathId),
     // Logical types.

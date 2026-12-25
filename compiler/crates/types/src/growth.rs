@@ -64,7 +64,9 @@ fn uses(sigs: &Sigs, t: Ty, out: &mut Vec<(Operation, List, Ty)>) {
             out.push((Operation::Associated(tr, member), l, t));
         }
         Kind::Tuple(l) | Kind::Std(_, l) => all(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => uses(sigs, e, out),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            uses(sigs, e, out)
+        }
         Kind::FnPtr(l, r, _) => {
             all(l);
             uses(sigs, r, out);
@@ -137,6 +139,7 @@ impl Side<'_> {
             }
             Kind::Slice(e) => ("slice".into(), vec![e]),
             Kind::Lent(e, mutable) => (format!("lent:{mutable}"), vec![e]),
+            Kind::Entry(e, gives) => (format!("entry:{gives}"), vec![e]),
             Kind::FnPtr(l, r, ext) => {
                 let mut parts = store.global_list(l).to_vec();
                 parts.push(r);
