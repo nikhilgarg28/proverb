@@ -504,3 +504,28 @@ fn sequence_receivers_use_their_own_element_and_length() {
         assert!(errors(&src).contains("P0200"), "{src}");
     }
 }
+
+/// `final!` in a proof that the function returns (`fn.contract.final`): the
+/// proof alone, or a part of the result list. Inside another type its
+/// holder could read it at any time, and a parameter has no exit value.
+#[test]
+fn an_exit_value_stands_only_in_a_proof_the_function_returns() {
+    for result in [
+        "@(final!(x) === 1)",
+        "(old: u32, h: @(final!(x) === 1))",
+        "(old: u32, @(final!(x) === 1))",
+        "(u32, @(final!(x) === 1))",
+    ] {
+        let text = format!("fn f(x: &mut u32) -> {result};\n");
+        let found = errors(&text);
+        assert!(!found.contains("P0202"), "{result}: {found}");
+    }
+    for signature in [
+        "x: &mut u32) -> (old: u32, o: (u32, @(final!(x) === 1)))",
+        "x: &mut u32, h: @(final!(x) === 1)) -> u32",
+        "x: &u32) -> (old: u32, h: @(final!(x) === 1))",
+    ] {
+        let found = errors(&format!("fn f({signature};\n"));
+        assert!(found.contains("P0202"), "{signature}: {found}");
+    }
+}

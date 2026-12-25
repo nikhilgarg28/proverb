@@ -2159,7 +2159,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let some e := parts[0]? | return .unknown
     let t ← expr e none
     let sig := (← read).sig
-    let atExit := (f.child sig.node "Gives").any fun g => g ≤ n && n < f.elems[g]!.next
+    let stated := (f.child sig.node "Gives").toArray ++ resultProofs f sig.node
+    let atExit := stated.any fun g => g ≤ n && n < f.elems[g]!.next
     let mut wrongMode := false
     if let some tok := (pathToks f e).back? then
       if let .loc d _ ← nameOf tok then

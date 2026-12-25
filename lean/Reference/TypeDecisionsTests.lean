@@ -238,8 +238,31 @@ def checkModelAtExit : IO Unit := do
     assertThat s!"model at exit, exclusive={exclusive}, errors={errors}"
       (unavailable.isEmpty && files.all (fun file => file.skipped.isEmpty) && errors == expected)
 
+/-- `final!(x)` in a proof the function returns, and inside another type. -/
+def checkFinalInResult : IO Unit := do
+  let arg := node "Param" [tok "Ident" "x", node "RefType" [tok "Amp" "&", tok "Mut" "mut", ty "u32"]]
+  let proof := node "ProofType" [node "ParenExpr" [node "BinExpr"
+    [node "FinalExpr" [path "x"], tok "Eq" "===", lit "1u32"]]]
+  let part (t : Tree) := node "Param" [t]
+  let alone := node "Ret" [proof]
+  let withNames := node "Ret" [node "NamedRet"
+    [node "Param" [tok "Ident" "old", ty "u32"], node "Param" [tok "Ident" "h", proof]]]
+  let unnamed := node "Ret" [node "TupleType" [ty "u32", tok "Comma" ",", proof]]
+  let nested := node "Ret" [node "NamedRet" [node "Param" [tok "Ident" "old", ty "u32"],
+    part (node "TupleType" [ty "u32", tok "Comma" ",", proof])]]
+  for (what, ret, expected) in [("alone", alone, []), ("named", withNames, []), ("unnamed", unnamed, []),
+      ("nested", nested, ["P0202"])] do
+    let test := node "FnItem" [tok "Fn" "fn", tok "Ident" "test", node "Params" [arg], ret]
+    let f := sourceFile [test]
+    let some d := (List.range f.src.elems.size).find? (fun i => f.src.kind i == "Ident" && f.src.text i == "x")
+      | throw (IO.userError "missing parameter")
+    let (files, _) := checkAll #[named f "x" (.loc d "param")] false
+    let errors := (files.toList.flatMap fun file => file.errors.toList.map Prod.fst).filter (· == "P0202")
+    assertThat s!"final in a result, {what}, errors={errors}" (errors == expected)
+
 def run : IO Unit := do
   checkModelAtExit
+  checkFinalInResult
   checkDeclaredEvidence
   checkStructuralHeads
   let capture (e : Tree) := node "ModelExpr" [e]

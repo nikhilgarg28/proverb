@@ -744,6 +744,23 @@ def proofAnnotation (f : SFile) (n : Nat) : Option Nat := do
   let inner := f.unparenthesized t
   if f.kind inner == "ProofType" then some inner else none
 
+/-- The parts of a function's result that are themselves proofs, where
+`final!` may stand (`fn.contract.final`). -/
+def resultProofs (f : SFile) (decl : Nat) : Array Nat :=
+  match f.child decl "Ret" with
+  | none => #[]
+  | some ret =>
+    match proofAnnotation f ret with
+    | some proof => #[proof]
+    | none =>
+      match f.child ret "NamedRet" with
+      | some named => (f.nodes named).filterMap (proofAnnotation f)
+      | none =>
+        match f.child ret "TupleType" with
+        | some tuple => ((f.nodes (f.unparenthesized tuple)).map f.unparenthesized).filter
+            (f.kind · == "ProofType")
+        | none => #[]
+
 /-- Class markers and logical bounds follow resolved declaration identity. -/
 def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
   let tf := w.files[fi]!

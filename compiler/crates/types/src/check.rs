@@ -35,6 +35,38 @@ use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 
+/// The parts of a function's result that are themselves proofs, where
+/// `final!` may stand (`fn.contract.final`). A proof inside another type,
+/// `Option<@(..)>`, is not one: its holder could read it at any time.
+fn result_proofs(decl: Node<'_>) -> Vec<Node<'_>> {
+    let Some(ret) = decl.child(K::Ret) else {
+        return vec![];
+    };
+    if let Some(proof) = ret.proof_annotation() {
+        return vec![proof];
+    }
+    if let Some(named) = ret.child(K::NamedRet) {
+        return named
+            .children()
+            .filter_map(Node::proof_annotation)
+            .collect();
+    }
+    let tuple = ret.child(K::TupleType).map(Node::unparenthesized_type);
+    tuple
+        .into_iter()
+        .filter(|t| t.kind() == K::TupleType)
+        .flat_map(Node::children)
+        .map(|part| {
+            if is_type_node(part.kind()) {
+                part.unparenthesized_type()
+            } else {
+                part
+            }
+        })
+        .filter(|part| part.kind() == K::ProofType)
+        .collect()
+}
+
 /// Own generic arguments, excluding arguments of the receiver or trait.
 pub(crate) fn written_call_args(n: Node<'_>) -> Option<Node<'_>> {
     if n.kind() == K::MethodCall {
@@ -7030,17 +7062,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a bare name written as an index term, `A::Bound<p>`
             K::PathExpr | K::PathType => self.path_value(n),
             // An exit snapshot is in scope only in the function's
-            // postcondition (fn.contract.final). A loop's own gives
-            // block cannot introduce a function exit value.
+            // postcondition (fn.contract.final): its `gives` block, or a
+            // proof in its result. A loop's own gives block cannot
+            // introduce a function exit value.
             K::FinalExpr => {
                 let Some(e) = first_expr(n) else {
                     return self.unknown();
                 };
                 let ty = self.check(e, None);
                 let decl = self.cx.reader.node(self.sig.file, self.sig.node);
-                let at_exit = decl.child(K::Gives).is_some_and(|g| {
-                    g.span().start <= n.span().start && n.span().end <= g.span().end
-                });
+                let at_exit = decl
+                    .child(K::Gives)
+                    .into_iter()
+                    .chain(result_proofs(decl))
+                    .any(|stated| {
+                        stated.span().start <= n.span().start && n.span().end <= stated.span().end
+                    });
                 let local = last_segment(e)
                     .and_then(|seg| self.cx.reader.def(self.file, seg.index()))
                     .and_then(|def| match def {
@@ -7056,7 +7093,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         codes::WRONG_MODE,
                         "`final!` requires an exclusive borrow in a function postcondition",
                         n.span(),
-                        "only available in `gives` for an exclusive borrow",
+                        "only available in `gives`, or in a proof the function returns, for an exclusive borrow",
                     ));
                 }
                 ty

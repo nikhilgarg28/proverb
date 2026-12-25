@@ -2163,15 +2163,44 @@ impl<'a> Emit<'a> {
     /// rem: u32)`: locals the `gives` entries may use.
     fn result(&mut self, decl: Node<'a>, f: &'a FnSig, written: Option<Node<'a>>) -> R<Results> {
         let ret = f.ret;
-        // a result list with an unnamed part is one dependent tuple type,
-        // its names seen only by its later parts (`types.tuple.dependent`)
-        if let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet))
-            && named
-                .children()
-                .any(|p| p.kind() == K::Param && p.child(K::Ident).is_none())
+        let parts = |list: Node<'a>| -> Vec<ResultPart<'a>> {
+            let ty = |p: Node<'a>| p.children().find(|c| crate::items::is_type_node(c.kind()));
+            match list.kind() {
+                K::NamedRet => list
+                    .children()
+                    .filter(|c| c.kind() == K::Param)
+                    .map(|p| (p, p.child(K::Ident), ty(p).map(Node::unparenthesized_type)))
+                    .collect(),
+                _ => list
+                    .children()
+                    .filter(|c| crate::items::is_type_node(c.kind()))
+                    .map(|t| (t, None, Some(t.unparenthesized_type())))
+                    .collect(),
+            }
+        };
+        let list = decl.child(K::Ret).and_then(|r| {
+            r.child(K::NamedRet)
+                .or_else(|| r.child(K::TupleType).map(Node::unparenthesized_type))
+                .filter(|l| matches!(l.kind(), K::NamedRet | K::TupleType))
+        });
+        let params = list.map(parts).unwrap_or_default();
+        let named = params.iter().all(|(_, name, _)| name.is_some());
+        // One proof beside other parts is given as an entry of `gives` is
+        // (`fn.contract.final`), whether or not the parts have names. Any
+        // other list with an unnamed part is one dependent tuple type, its
+        // names seen only by its later parts (`types.tuple.dependent`).
+        let proofs = params
+            .iter()
+            .filter(|(_, _, ty)| ty.is_some_and(|t| t.kind() == K::ProofType))
+            .count();
+        let given = !f.logic && proofs == 1 && params.len() > 1;
+        if let Some(list) = list
+            && list.kind() == K::NamedRet
+            && !named
+            && !given
             && let Kind::Tuple(l) = self.view.kind(ret)
         {
-            let ret = self.dependent_tuple_ty(named, l)?;
+            let ret = self.dependent_tuple_ty(list, l)?;
             return Ok(Results {
                 logical: Vec::new(),
                 ret,
@@ -2179,7 +2208,7 @@ impl<'a> Emit<'a> {
                 parts: Vec::new(),
             });
         }
-        let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
+        let Some(list) = list.filter(|l| l.kind() == K::NamedRet || given) else {
             let ret = match written {
                 Some(w) => self.written_ty(w, ret)?,
                 None => self.ty(decl, ret)?,
@@ -2191,24 +2220,18 @@ impl<'a> Emit<'a> {
                 parts: Vec::new(),
             });
         };
-        let params: Vec<(Node<'a>, Option<Node<'a>>)> = named
-            .children()
-            .filter(|c| c.kind() == K::Param)
-            .filter_map(|p| {
-                let ty = p
-                    .children()
-                    .find(|c| crate::items::is_type_node(c.kind()))
-                    .map(Node::unparenthesized_type);
-                p.child(K::Ident).map(|name| (name, ty))
-            })
-            .collect();
         let mut logical = Vec::new();
-        self.components = vec![params.iter().map(|(name, _)| name.index()).collect()];
+        self.components = vec![
+            params
+                .iter()
+                .map(|(at, name, _)| name.unwrap_or(*at).index())
+                .collect(),
+        ];
         let part = |e: &mut Self, at: Node<'a>, w: Option<Node<'a>>, ty: Ty| match w {
             Some(w) => e.written_ty(w, ty),
             None => e.ty(at, ty),
         };
-        if let [(name, w)] = params[..] {
+        if let [(_, Some(name), w)] = params[..] {
             let ty = part(self, decl, w, ret)?;
             let local = self.declare(name, name.text(self.text), ty, false);
             self.components.clear();
@@ -2224,15 +2247,18 @@ impl<'a> Emit<'a> {
             _ => {
                 // the result's own type says first why it is not emitted
                 self.ty(decl, ret)?;
-                return unsupported(named, "a result with names for parts it does not have");
+                return unsupported(list, "a result with names for parts it does not have");
             }
         };
         let leading = self.leading_results(f)?;
         let mut tys = Vec::new();
         let mut locals = Vec::new();
-        for (r, ((name, w), ty)) in params.into_iter().zip(parts).enumerate() {
+        for (r, ((at, name, w), ty)) in params.into_iter().zip(parts).enumerate() {
             let ty = part(self, decl, w, ty)?;
-            let local = self.declare(name, name.text(self.text), ty, false);
+            let local = match name {
+                Some(name) => self.declare(name, name.text(self.text), ty, false),
+                None => self.declare(at, "part", ty, false),
+            };
             // a logical result's type is logical, which elaboration checks
             if r < leading {
                 logical.push(local);
@@ -8207,6 +8233,9 @@ fn mentions_component(view: &View<'_>, t: Ty, depth: u32, r: u32) -> bool {
         _ => false,
     }
 }
+
+/// A part of a written result list: the part, its name and its type.
+type ResultPart<'a> = (Node<'a>, Option<Node<'a>>, Option<Node<'a>>);
 
 struct Results {
     logical: Vec<t::LocalId>,
