@@ -47,6 +47,14 @@ fn after_a_branch(c: bool) needs(first: &mut Book, second: &mut Book) {
     both();
 }
 
+// A borrow that a `let` names serves a shared use.
+struct Shelf { book: Book, number: u32 }
+fn from_a_part(shelf: &Shelf) {
+    let book = &shelf.book;
+    read();
+    read() # (&book);
+}
+
 // A shared use shares.
 fn only_one() needs(only: &Book) {
     let _held = &only;
