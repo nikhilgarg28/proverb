@@ -8,6 +8,7 @@
 //! allocator knows. A `Share` is a claim at an asset, and the trusted
 //! reason answers for it.
 
+use crate::check::{Initializer, initializer};
 use crate::codes;
 use crate::items::{AdtSig, FnSig, GenericKind, Mode, Reader, Sigs};
 use crate::ty::{FastMap, Kind, Ty};
@@ -43,7 +44,12 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     let mut changed = sealed(&[SHARE]);
     let fresh = world.lang_item(FRESH).and_then(|id| {
         let inline = world.lang_item(INLINE);
-        Some((Block { fresh: id, inline }, sigs.adts.get(&id)?))
+        let block = Block {
+            reader,
+            fresh: id,
+            inline,
+        };
+        Some((block, sigs.adts.get(&id)?))
     });
     let mut origins = FastMap::default();
     let mut errors = vec![];
@@ -138,7 +144,7 @@ fn taken(at: Span, open: &Open) -> Diagnostic {
                 codes::FOREIGN_PERMISSION,
                 "a trusted declaration cannot take the bytes of a `MemBlock`",
                 at,
-                "`INLINE` is not an allocator",
+                "the allocator here is `INLINE`, which is none",
             )
             .note("the bytes are part of the block, and go back to it where its `using` block ends")
             .help("lend them: take the `Fresh` by `&`");
@@ -232,9 +238,32 @@ impl Sealed<'_, '_> {
 
 /// The items the origin of a block is read from.
 #[derive(Clone, Copy)]
-struct Block {
+struct Block<'a, 'r> {
+    reader: &'a Reader<'r>,
     fresh: ItemId,
     inline: Option<ItemId>,
+}
+
+impl Block<'_, '_> {
+    /// Whether the constant `id` is the origin of a `MemBlock`'s bytes, or
+    /// is defined as a constant that is.
+    fn is_inline(self, mut id: ItemId) -> bool {
+        let mut seen = vec![];
+        // constants that name each other in a circle are an error elsewhere
+        while !seen.contains(&id) {
+            if Some(id) == self.inline {
+                return true;
+            }
+            seen.push(id);
+            let item = self.reader.item(id);
+            let decl = self.reader.node(item.file, item.node);
+            match initializer(self.reader, item.file, decl) {
+                Some(Initializer::Names(next)) => id = next,
+                _ => return false,
+            }
+        }
+        false
+    }
 }
 
 /// An origin that a trusted declaration cannot take a block back for.
@@ -253,7 +282,13 @@ type Origins = FastMap<(ItemId, Vec<Option<Open>>), Option<Open>>;
 
 /// The allocator of a `Fresh` that `ty`, taken by `f` by value, holds in
 /// place, unless every one is a named constant that can take it back.
-fn origin(sigs: &Sigs, block: Block, ty: Ty, f: &FnSig, found: &mut Origins) -> Option<Open> {
+fn origin(
+    sigs: &Sigs,
+    block: Block<'_, '_>,
+    ty: Ty,
+    f: &FnSig,
+    found: &mut Origins,
+) -> Option<Open> {
     let generics: Vec<_> = f
         .generics
         .iter()
@@ -268,7 +303,7 @@ fn origin(sigs: &Sigs, block: Block, ty: Ty, f: &FnSig, found: &mut Origins) -> 
 /// fields that a type there may name.
 fn open_origin(
     sigs: &Sigs,
-    block: Block,
+    block: Block<'_, '_>,
     ty: Ty,
     generics: &[Option<Open>],
     names: &[&str],
@@ -288,7 +323,7 @@ fn open_origin(
                 .zip(&adt.generics)
                 .map(|(&t, g)| match types.global_kind(t) {
                     _ if g.kind != GenericKind::Logical => within(t),
-                    Kind::Constant(id) => (Some(id) == block.inline).then_some(Open::Inline),
+                    Kind::Constant(id) => block.is_inline(id).then_some(Open::Inline),
                     Kind::Param(i) => generics.get(i as usize).cloned().flatten(),
                     Kind::ValueParam(i) | Kind::FieldParam(i) => {
                         names.get(i as usize).map(|x| Open::Name(x.to_string()))

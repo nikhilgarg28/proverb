@@ -196,8 +196,13 @@ fn a_block_goes_back_to_no_allocator() {
         let same = format!("fn same() -> @(INLINE === {origin}) {{ _ }}\nfn main() {{}}");
         refused(&format!("{WORD}{same}"), "P0312", "");
     }
-    let free = "use \"pool.h\" {\n    trusted \"takes back any block\"\n    \
-                fn pool_free<a: Loc>(p: Ptr<u8>, f: Fresh<a, 4, 16, INLINE>);\n}\n\
-                fn main() {}";
-    refused(&format!("{WORD}{free}"), "P0290", "a `MemBlock`");
+    for origin in ["INLINE", "MINE"] {
+        let free = format!(
+            "const MINE: AllocId = INLINE;\n\
+             use \"pool.h\" {{\n    trusted \"takes back any block\"\n    \
+             fn pool_free<a: Loc>(p: Ptr<u8>, f: Fresh<a, 4, 16, {origin}>);\n}}\n\
+             fn main() {{}}"
+        );
+        refused(&format!("{WORD}{free}"), "P0290", "a `MemBlock`");
+    }
 }
