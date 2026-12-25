@@ -141,6 +141,8 @@ pub enum Rule {
     FnEraseBody,
     #[serde(rename = "fn.erase.signature")]
     FnEraseSignature,
+    #[serde(rename = "gen.recursion")]
+    GenRecursion,
     #[serde(rename = "logic.transport")]
     LogicTransport,
     #[serde(rename = "perm.struct")]
@@ -221,6 +223,7 @@ impl Rule {
             Rule::FnErase => "fn.erase",
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",
+            Rule::GenRecursion => "gen.recursion",
             Rule::LogicTransport => "logic.transport",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
