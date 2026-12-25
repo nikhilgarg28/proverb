@@ -1,0 +1,13 @@
+{
+  "question": "May a function keep a copy of an `Abort` that it was only lent?",
+  "spec": [
+    "perm.root.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::Abort;\n\nstruct Plugin {\n    abort: Abort,\n}\n\nfn init() -> Plugin needs(a: &Abort) {\n    Plugin { abort: a }\n}\n\nfn later(p: Plugin, x: u32) -> u32 {\n    let a = p.abort;\n    assert(x < 9);\n    x\n}\n\nfn main() -> u32 needs(Abort) {\n    later(init(), 3)\n}\n"
+  }
+}

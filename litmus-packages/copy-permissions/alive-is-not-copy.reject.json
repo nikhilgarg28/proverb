@@ -1,0 +1,17 @@
+{
+  "question": "Can `Alive<k>` be copied out of a borrow?",
+  "spec": [
+    "perm.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot be moved through a shared borrow"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::lifetime::{Alive, Lifetime};\n\n// With a copy, a `Ref<k, T>` could be read after `k` has ended.\nfn keep<k: Lifetime>() -> Alive<k> needs(a: &Alive<k>) {\n    a\n}\n\nfn main() -> u32 {\n    0\n}\n"
+  }
+}

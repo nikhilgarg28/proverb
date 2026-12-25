@@ -1,0 +1,17 @@
+{
+  "question": "Does a call that takes a permission by value find one that is borrowed and not `Copy`?",
+  "spec": [
+    "fn.contract.find.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "no local of type `Once`"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::Snap;\nuse std::marker::Phantom;\nuse std::perm::Fungible;\n\n#[derive(Phantom)]\npub struct Once {\n    _seal: (),\n}\n\nimpl Fungible for Once {\n    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {\n        _\n    }\n}\n\nfn spend() needs(Once) {}\n\nfn shared() needs(&Once) {\n    spend()\n}\n\nfn main() -> u32 {\n    0\n}\n"
+  }
+}

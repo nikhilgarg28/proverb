@@ -1,0 +1,18 @@
+{
+  "question": "May a `Copy` permission hold one that is not?",
+  "spec": [
+    "perm.copy",
+    "types.class.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "which is not `Copy`"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::marker::{Copy, Phantom};\n\n#[derive(Phantom)]\nstruct Once {\n    _seal: (),\n}\n\n#[derive(Phantom, Copy)]\nstruct Many {\n    once: Once,\n}\n\nfn main() -> u32 {\n    0\n}\n"
+  }
+}

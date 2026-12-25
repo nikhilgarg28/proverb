@@ -1,0 +1,13 @@
+{
+  "question": "Are all three roots copied when a function takes them by value?",
+  "spec": [
+    "perm.root.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::{Abort, Globals, Heap};\n\nfn all() needs(Abort, Heap, Globals) {}\n\nfn main() -> u32 needs(Abort, Heap, Globals) {\n    all();\n    all();\n    0\n}\n"
+  }
+}
