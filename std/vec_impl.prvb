@@ -1553,11 +1553,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket, paired: _ });
         }
     }
-}
 
-impl<T: ?Discard> Vec<T, Malloc> {
     fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Malloc)
+        needs(&Heap, &Abort, alloc: &mut A)
         gives(
             @(
                 Self::elems(snap!(final!(self)))

@@ -110,13 +110,11 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // Ends an empty vector and gives its block back. `drop` will do this
     // after dropping the elements, once it may take `needs`.
     pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
-}
 
-impl<T: ?Discard> Vec<T, Malloc> {
-    // Appends `x`; ends the run if the system has no room
+    // Appends `x`; ends the run if its allocator has no room
     // (`mem.alloc.failure`).
     pub fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Malloc)
+        needs(&Heap, &Abort, alloc: &mut A)
         gives(
             @(
                 Self::elems(snap!(final!(self)))
