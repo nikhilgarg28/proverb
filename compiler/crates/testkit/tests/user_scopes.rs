@@ -268,7 +268,7 @@ fn an_implementation_index_is_not_the_members() {
          use std::marker::Phantom;
          #[derive(Phantom, !Discard)] struct Pass<k: Nat> { _s: () }
          impl<k: Nat> Fungible for Pass<k> {
-             logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
          }
          struct Foo<n: Nat> { v: u32 }
          trait Tr { type H: ?Discard + Fungible; fn conv<n: Nat>() needs(Pass<n>) gives(Self::H); }

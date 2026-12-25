@@ -53,9 +53,9 @@ fn take(x: &mut [u32], s: &[u32]) -> (result: val (); h: Eq.{1} (List (PSigma.{1
 
 fn take2(p: &mut ([u32], [u32]), s: &[u32]) -> (result: val (); h: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf final p.0) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s));
 
-fn main(n: u64, a: &mut [u32; n], s: &[u32]) -> (result: val (); new: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) (fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) (PSigma.fst.{1, 0} Nat u64.fits n)) final a) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s), old: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) (fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) (PSigma.fst.{1, 0} Nat u64.fits n)) final a) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) (fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) (PSigma.fst.{1, 0} Nat u64.fits n)) a)) {
+fn main<const n: usize>(a: &mut [u32; n], s: &[u32]) -> (result: val (); new: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) (fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) n) final a) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s), old: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) (fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) n) final a) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) (fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) n) a)) {
     var uh: ();
-    uh := take(&mut a[0u64..copy n; And.intro (Nat.le 0 (PSigma.fst.{1, 0} Nat u64.fits n)) (Nat.le (PSigma.fst.{1, 0} Nat u64.fits n) (PSigma.fst.{1, 0} Nat u64.fits n)) (Nat.zero_le' (PSigma.fst.{1, 0} Nat u64.fits n)) (Nat.le.refl (PSigma.fst.{1, 0} Nat u64.fits n))], &s) -> (h);
+    uh := take(&mut a[0usize..n; And.intro (Nat.le 0 n) (Nat.le n n) (Nat.zero_le' n) (Nat.le.refl n)], &s) -> (h);
     return ((); h, h)
 }
 
