@@ -8085,10 +8085,10 @@ mod graph_tests {
         let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.mk"),
-                r#type: over(field, c(name, &[])),
+                r#type: over(field, c(name, &[])).into(),
             }],
             after: after.map(str::to_string),
         };
