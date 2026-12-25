@@ -1,0 +1,21 @@
+{
+  "question": "May asm code for x86-64 name a register of aarch64?",
+  "spec": [
+    "asm.arch",
+    "asm.reg"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm x86_64 [x0 = x] { x0.get() }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`x0` is a register of aarch64, and this code is for x86_64"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

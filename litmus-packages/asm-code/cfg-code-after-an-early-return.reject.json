@@ -1,0 +1,17 @@
+{
+  "question": "Is code after an early return under `cfg!` left out where it cannot run?",
+  "spec": [
+    "cfg.helpers"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn limit(x: u32) -> u32 {\n    if cfg!(true) { return 4; }\n    missing(x)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing named `missing` is in scope"
+  }
+}

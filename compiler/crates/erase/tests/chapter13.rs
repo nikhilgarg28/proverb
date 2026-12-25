@@ -20,12 +20,16 @@ fn read<T: serde::de::DeserializeOwned>(st: &mut Store, path: &std::path::Path) 
 /// Keep only the prelude across fixtures. Each case owns a child store,
 /// so temporary terms and the expanded program leave with that iteration.
 fn programs() -> impl ExactSizeIterator<Item = (Store, String, Program)> {
+    programs_of(".accept.json")
+}
+
+fn programs_of(kind: &str) -> impl ExactSizeIterator<Item = (Store, String, Program)> + use<> {
     let mut prelude = c::prelude().clone();
     prelude.freeze();
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.to_string_lossy().ends_with(".accept.json"))
+        .filter(|p| p.to_string_lossy().ends_with(kind))
         .collect();
     paths.sort();
     paths.into_iter().map(move |path| {
@@ -197,6 +201,28 @@ fn every_accepted_program_erases_to_verified_ir() {
             "{totals:?}"
         );
     }
+}
+
+/// The accepted programs that erasure cannot lower yet are kept apart, so that
+/// a new gap elsewhere is seen. One that erases belongs with the others: the
+/// model says which are apart (`InstanceLitmus`, `lowered`).
+#[test]
+fn programs_that_are_only_checked_do_not_erase() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let mut count = 0;
+    for (mut st, name, program) in programs_of(".check.json") {
+        let checked = Checked13::new(&mut st, &program).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let erases = [
+            Specialization::AlwaysSpecialize,
+            Specialization::AlwaysShare,
+            Specialization::Threshold(3),
+        ]
+        .into_iter()
+        .all(|policy| erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).is_ok());
+        assert!(!erases, "{name} erases now");
+        count += 1;
+    }
+    assert!(count > 0);
 }
 
 #[test]

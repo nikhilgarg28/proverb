@@ -257,6 +257,9 @@ fn made(
     let mut st = c::new_store();
     let (program, env, logic) =
         proverb_elab::from_source::std_library(&mut st, &resolved, &checked, threads)?;
+    if let Some(found) = proverb_core::generics::instances::check(&program) {
+        return Err(found.error().to_string());
+    }
     // Only erasure reads a library body again.
     let program = program.stored_library(&mut st, logic)?;
     Ok((st, program, env))

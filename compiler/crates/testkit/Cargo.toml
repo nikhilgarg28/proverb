@@ -8,6 +8,7 @@ publish.workspace = true
 proverb-backend-llvm = { path = "../backend_llvm" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }
 proverb-core = { path = "../core" }
+proverb-store = { path = "../store" }
 proverb-erase = { path = "../erase" }
 proverb-backend-c = { path = "../backend_c" }
 proverb-c-headers = { path = "../c_headers" }
