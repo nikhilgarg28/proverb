@@ -314,7 +314,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     if p.uses_slot_stack() {
         slot_stack(&mut out);
     }
-    target_assertions(p, &mut out);
+    target_assertions(p, "_Static_assert", &mut out);
     for i in 0..p.structs.len() {
         if p.types
             .iter()
@@ -1054,12 +1054,13 @@ pub fn emit_executable_prepared(
 }
 
 /// A C translation unit may be compiled later, so check the assumptions there.
-/// C++ reads the same lines from the header, so they are written `static_assert`.
-pub(crate) fn target_assertions(p: &Program, out: &mut String) {
+/// `assert` is the name of the static assertion: C++ reads the header and knows
+/// only `static_assert`, which C gets from `<assert.h>`.
+pub(crate) fn target_assertions(p: &Program, assert: &str, out: &mut String) {
     if let Some(t) = p.target {
         writeln!(
             out,
-            "#include <assert.h>\n#include <limits.h>\nstatic_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\nstatic_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
+            "#include <limits.h>\n{assert}(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n{assert}(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
             t.pointer_width.bits()
         )
         .unwrap();
