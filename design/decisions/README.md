@@ -124,6 +124,7 @@ when it is out of date.
 | [Require explicit lending blocks and iterator loop heads](explicit-lending.md) | 2026-12-20 | ops.receiver.lend, ops.receiver.only, elab.receiver.order, elab.receiver.extent, elab.receiver.exit, ops.for.consume, ops.for.lend | — |
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
+| [An exported function may take `Heap`, `Abort`, `Spawn` or `Globals` by value, and each call gets a new one](exported-functions-may-take-their-own-roots.md) | 2026-12-25 22:49Z | ch11 trust and C, `foreign.roots`, `foreign.roots.import`, `foreign.caller`, `fn.entry.roots` | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
 | [fd24ae: migrate the program; no search change, no richer primitive fact](fd24ae-migrate-program.md) | 2026-12-15 23:49Z | search | D101 |
 | [Agent, on Nikhil's deferral: a struct's argument is never taken for one of its fields; outside its struct, a field's type calls an earlier field by a name no local can have](field-names-are-never-captured.md) | 2026-12-23 | `core.syntax.decls`, `core.check.construct` | — |
