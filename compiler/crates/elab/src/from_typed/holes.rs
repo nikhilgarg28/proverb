@@ -11,8 +11,10 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{Terms, TmId, View, map_children, mk};
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
+use proverb_core::shared::SharedTm;
 use proverb_store::terms::Store;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 // The IDs belong to elaboration. The checker treats them solely as keys
 // and checks every returned term. Current values and ordinary holes use
@@ -207,19 +209,27 @@ fn map_written(t: &c::TmTree, scope: &mut Vec<c::TmTree>, f: &mut PutFor<'_>) ->
 
 /// The names of the constants in the requests of `t`'s holes: what their
 /// strategies name and run.
-pub(super) fn requested(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
-    let mut out = std::collections::BTreeSet::new();
-    let mut todo = vec![t];
-    while let Some(t) = todo.pop() {
-        match as_written(t) {
-            Some((_, goal, hole)) => {
-                out.extend(constants(hole));
-                todo.push(goal);
+pub(super) fn requested(t: &SharedTm) -> std::collections::BTreeSet<String> {
+    t.read(|st, t| {
+        let mut out = std::collections::BTreeSet::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![c::terms::TmId(t)];
+        while let Some(t) = todo.pop() {
+            if !st.info(t.0).has_hole() || !seen.insert(t) {
+                continue;
             }
-            None => parts(t, &mut todo),
+            match hole_at(st, t) {
+                Some((_, goal, hole)) => {
+                    let names = c::terms::constants(st, hole.0);
+                    out.extend(names.into_iter().map(str::to_owned));
+                    todo.push(goal);
+                }
+                None => st.children(t.0, &mut |part| todo.push(c::terms::TmId(part))),
+            }
         }
-    }
-    out
+        out
+    })
+    .unwrap_or_default()
 }
 
 /// Number the proof holes of `t` ([`written`]) that share a number, from
@@ -550,6 +560,38 @@ pub(super) fn fill(
     let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
     walk.parameters = parameters;
     walk.term(st, t)
+}
+
+/// `jobs` independent jobs on up to `threads` workers, in order. Each
+/// worker has what `fork` makes for it, over the store `st` as it is now. A
+/// job works in a store over that one, so a result can hold no term of it.
+pub(super) fn each<W, F: FnOnce() -> W + Send, T: Send>(
+    st: &mut Store,
+    threads: usize,
+    jobs: usize,
+    fork: impl Fn(Arc<Store>) -> F,
+    job: impl Fn(&mut W, usize) -> T + Sync,
+) -> Vec<T> {
+    let sealed = Arc::new(std::mem::take(st));
+    let mut out = Vec::with_capacity(jobs);
+    let Ok(()) = proverb_work::ordered_with(
+        jobs,
+        threads,
+        |i| [i as u8; 32],
+        || {
+            let (worker, job) = (fork(sealed.clone()), &job);
+            move || {
+                let mut worker = worker();
+                move |i| job(&mut worker, i)
+            }
+        },
+        |_, result| {
+            out.push(result);
+            Ok::<_, std::convert::Infallible>(())
+        },
+    );
+    *st = Arc::into_inner(sealed).expect("the workers are done");
+    out
 }
 
 /// [`fill`], for a value with the marks that a decider reads
@@ -907,7 +949,7 @@ impl Pattern {
         let st = &mut c::new_store();
         let t = c::tree::id(st, &t.fill(&holes).subst(&names));
         let t = without_models(st, t);
-        c::kernel::lower_closed(st, t).ok().map(Pattern)
+        c::kernel::lower_under(st, &[], t).ok().map(Pattern)
     }
 
     /// Whether `t` is the pattern with its holes filled.
@@ -938,37 +980,6 @@ impl Pattern {
             }
         }
         go(&self.0, t)
-    }
-}
-
-/// The constants `t` names.
-pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
-    let mut out = std::collections::BTreeSet::new();
-    t.any_const(&mut |name| {
-        out.insert(name);
-        false
-    });
-    out
-}
-
-/// Push the terms directly in `t`. A shape in it is a type, which has no
-/// hole.
-fn parts<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
-    match t {
-        c::TmTree::App { f, a } => out.extend([&**f, &**a]),
-        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-            out.extend([&**domain, &**body])
-        }
-        c::TmTree::LetE { ty, value, body } => out.extend([&**ty, &**value, &**body]),
-        c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => out.push(t),
-        c::TmTree::SetField { t, v, .. } => out.extend([&**t, &**v]),
-        c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => out.extend(values),
-        c::TmTree::Cases { t, r, arms, .. } => {
-            out.extend([&**t, &**r]);
-            out.extend(arms);
-        }
-        c::TmTree::Model { t, r } => out.extend([&**t, &**r]),
-        _ => {}
     }
 }
 
