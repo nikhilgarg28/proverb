@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: no fact in scope proves what this needs
+ --> app/main.prvb:5:16
+  |
+5 |     all(n + 1, _)
+  |                ^ here
+help: Establish the fact with `needs` or an `if` around it, or write its proof.
+

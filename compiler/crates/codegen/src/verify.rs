@@ -161,6 +161,9 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
         if !types.contains_key(&Type::Struct(s)) {
             return Err(format!("{}: missing struct type", d.name));
         }
+        if d.align.is_some_and(|n| !n.is_power_of_two()) {
+            return Err(format!("{}: alignment is not a power of two", d.name));
+        }
         for f in &d.fields {
             valid_ty(f.ty)?;
         }
@@ -504,6 +507,12 @@ impl Verify<'_> {
                 }
                 self.ty(self.p.usize_type())
             }
+            Operand::IsPointer(t) => {
+                if t.0 >= self.p.types.len() {
+                    return Err(format!("unknown type {}", t.0));
+                }
+                self.ty(Type::Bool)
+            }
         }
     }
     /// `usize` of the program's target: sizes, alignments, byte counts
@@ -770,11 +779,23 @@ impl Verify<'_> {
                 }
                 Ok(*to)
             }
-            Value::Slot(size, align) => {
+            Value::IsNull(o) => {
+                self.pointer(o)?;
+                self.ty(Type::Bool)
+            }
+            Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
-                    return Err("a slot assigned to a non-pointer".into());
+                    return Err("storage assigned to a non-pointer".into());
+                }
+                Ok(expected)
+            }
+            Value::EmptyPtr | Value::NullPtr => {
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err(
+                        "an empty or null pointer requires an object pointer destination".into(),
+                    );
                 }
                 Ok(expected)
             }
@@ -951,6 +972,9 @@ impl Verify<'_> {
                     }
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
+                    Stmt::Free(o) => {
+                        self.pointer(o)?;
+                    }
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;

@@ -1,3 +1,28 @@
+allocator/ambient-with-private-field.reject.prvb:7 P0282: reported
+allocator/arena-finish-in-use.reject.prvb:11 P0312: reported
+allocator/birth-claim-from-c.reject.prvb:11 P0290: reported
+allocator/birth-share-from-c.reject.prvb:10 P0290: reported
+allocator/box-drop-without-arena.reject.prvb:8 P0311: reported
+allocator/box-not-allocator.reject.prvb:9 P0225: reported
+allocator/bytes-too-large.reject.prvb:12 P0312: reported
+allocator/bytes-too-small.reject.prvb:12 P0312: reported
+allocator/free-to-other-allocator.reject.prvb:12 P0312: reported
+allocator/fresh-forged.reject.prvb:9 P0204: reported
+allocator/fresh-unstated.reject.prvb:10 P0290: reported
+allocator/grants-join-not-adjacent.reject.prvb:12 P0312: reported
+allocator/grants-split-past-end.reject.prvb:10 P0312: reported
+allocator/heap-not-ambient.reject.prvb:9 P0224: not yet: this type
+allocator/mem-block-early-return.reject.prvb:25 P0316: reported
+allocator/mem-block-in-use.reject.prvb:14 P0316: reported
+allocator/move-hole.reject.prvb:21 P0312: reported
+allocator/move-occupied.reject.prvb:21 P0312: reported
+allocator/origin-alias-in-parens.reject.prvb:12 P0290: reported
+allocator/origin-alias-of-inline.reject.prvb:12 P0290: reported
+allocator/origin-associated-const.reject.prvb:16 P0290: reported
+allocator/origin-from-logic-fn.reject.prvb:13 P0290: reported
+allocator/release-partial-stake.reject.prvb:17 P0312: reported
+allocator/zero-release.reject.prvb:10 P0312: reported
+allocator/zero-split.reject.prvb:10 P0312: reported
 conservative-extern/alias-target.reject.prvb:6 P0222: reported
 conservative-extern/borrow.reject.prvb:4 P0221: reported
 conservative-extern/elided-gives.reject.prvb:4 P0221: reported
@@ -23,7 +48,7 @@ core-semantics/linear-double-move.reject.prvb:8 P0310: reported
 core-semantics/linear-field-write-discard.reject.prvb:8 P0311: wrong: reported on line 5
 core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: a permission field without checked indices
 core-semantics/plain-join-read.reject.prvb:7 P0310: reported
-fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: not yet: this type
+fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: wrong: reports P0203
 fn-accessor/accessor-owned-input-release-variant-2.reject.prvb:7 P0311: reported
 fn-accessor/accessor-owned-input-release.reject.prvb:7 P0311: reported
 fn-accessor/accessor-result-and-its-argument.reject.prvb:8 P0307: reported
@@ -113,17 +138,17 @@ fn-contract/mutable-contracts-entry-final-variant-3.reject.prvb:15 P0312: report
 fn-contract/mutable-contracts-entry-final-variant-4.reject.prvb:11 P0312: reported
 fn-contract/mutable-contracts-entry-final-variant-5.reject.prvb:16 P0312: reported
 fn-contract/mutable-contracts-entry-final-variant-6.reject.prvb:11 P0312: reported
-fn-contract/mutable-primitive-requirements-variant-2.reject.prvb:57 P0224: not yet: an index that is not a parameter in scope
+fn-contract/mutable-primitive-requirements-variant-2.reject.prvb:57 P0224: not yet: a generic logical argument left to infer
 fn-contract/mutable-primitive-requirements-variant-3.reject.prvb:53 P0224: not yet: a call whose implementations the compiler could not find
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb:63 P0210: reported
-fn-contract/mutable-primitive-requirements-variant-5.reject.prvb:63 P0224: not yet: an index that is not a parameter in scope
+fn-contract/mutable-primitive-requirements-variant-5.reject.prvb:63 P0224: not yet: a generic logical argument left to infer
 fn-contract/mutual-contracts-across-files-variant-2.reject.prvb:19 P0312: reported
 fn-contract/mutual-contracts-across-files-variant-4.reject.prvb:13 P0312: reported
 fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a permission the compiler could not type
 fn-contract/proof-inputs-checked-erased-variant-2.reject.prvb:14 P0312: reported
 fn-contract/proof-inputs-checked-erased-variant-3.reject.prvb:10 P0200: reported
-fn-contract/proof-requirement-shared-record-variant-2.reject.prvb:77 P0312: not yet: a logical member at a type without a model
-fn-contract/proof-requirement-shared-record-variant-3.reject.prvb:76 P0200: not yet: a logical member at a type without a model
+fn-contract/proof-requirement-shared-record-variant-2.reject.prvb:83 P0312: wrong: reported on line 56
+fn-contract/proof-requirement-shared-record-variant-3.reject.prvb:82 P0200: stopped: P0312 on line 56
 fn-contract/proof-requirements-propagate-variant-2.reject.prvb:5 P0312: reported
 fn-contract/proof-requirements-propagate-variant-3.reject.prvb:10 P0312: reported
 fn-contract/recursive-contracts-declared-variant-2.reject.prvb:9 P0312: reported
@@ -475,6 +500,7 @@ logic-fn/value-arguments-binders-variant-2.reject.prvb:15 P0200: stopped: P0907 
 logic-fn/value-arguments-binders-variant-3.reject.prvb:15 P0200: wrong: reports P0312
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/another-name.reject.prvb:7 P0312: reported
+logic-hole/conjunction-parts.reject.prvb:5 P0312: reported
 logic-hole/denied-and.reject.prvb:6 P0312: reported
 logic-hole/denied-comparison.reject.prvb:6 P0312: reported
 logic-hole/denied-negation.reject.prvb:7 P0312: reported
@@ -590,7 +616,8 @@ logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: repor
 logic-rewrite/equation-wrong-rewrite-variant-4.reject.prvb:5 P0200: reported
 logic-rewrite/equation-wrong-rewrite-variant-5.reject.prvb:5 P0200: reported
 logic-rewrite/equation-wrong-rewrite.reject.prvb:4 P0200: wrong: reports P0312
-logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb:59 P0312: not yet: the snapshot type of an indexed type
+logic-rewrite/rewrite-int-to-nat.reject.prvb:4 P0312: reported
+logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb:59 P0312: reported
 logic-unreachable/diverging-initializers-variant-2.reject.prvb:4 P0200: reported
 logic-unreachable/diverging-initializers-variant-3.reject.prvb:4 P0200: reported
 logic-unreachable/diverging-initializers.reject.prvb:4 P0255: reported
@@ -601,44 +628,54 @@ logic-unreachable/runtime-empty-match-variant-2.reject.prvb:8 P0312: reported
 logic-unreachable/runtime-empty-match-variant-3.reject.prvb:6 P0200: reported
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb:4 P0255: reported
 logic-unreachable/unreachable-member-calls.reject.prvb:4 P0255: reported
-machine/birth-foreign-grant.reject.prvb:9 P0290: wrong: reports P0100
-machine/birth-wrapped-grant.reject.prvb:11 P0290: wrong: reports P0100
-machine/borrow-mut-without-proof.reject.prvb:23 P0312: wrong: reports P0100
-machine/borrow-without-proof.reject.prvb:21 P0312: wrong: reports P0100
-machine/claim-assign-state.reject.prvb:21 P0313: stopped: P0103 on line 5
-machine/claim-dropped.reject.prvb:21 P0311: wrong: reports P0100
-machine/claim-duplicate.reject.prvb:21 P0310: stopped: P0103 on line 5
-machine/claim-forge.reject.prvb:21 P0204: stopped: P0103 on line 5
-machine/claim-from-snapshot.reject.prvb:22 P0200: stopped: P0103 on line 5
-machine/claim-given-back-wrong.reject.prvb:22 P0312: wrong: reports P0100
-machine/claim-other-index.reject.prvb:21 P0200: stopped: P0103 on line 5
-machine/claim-stale-after-write.reject.prvb:103 P0312: stopped: P0103 on line 6
+machine/birth-foreign-grant.reject.prvb:9 P0290: reported
+machine/birth-wrapped-grant.reject.prvb:11 P0290: reported
+machine/borrow-mut-without-proof.reject.prvb:23 P0312: reported
+machine/borrow-without-proof.reject.prvb:21 P0312: reported
+machine/cell-misaligned.reject.prvb:17 P0312: reported
+machine/cell-past-end.reject.prvb:17 P0312: reported
+machine/cell-weak-block.reject.prvb:17 P0312: reported
+machine/claim-assign-state.reject.prvb:21 P0313: reported
+machine/claim-dropped.reject.prvb:21 P0311: reported
+machine/claim-duplicate.reject.prvb:21 P0310: reported
+machine/claim-forge.reject.prvb:21 P0204: reported
+machine/claim-from-snapshot.reject.prvb:22 P0200: reported
+machine/claim-given-back-wrong.reject.prvb:22 P0312: reported
+machine/claim-other-index.reject.prvb:21 P0200: reported
+machine/claim-stale-after-write.reject.prvb:103 P0312: reported
 machine/claim-swap-states.reject.prvb:21 P0313: wrong: reports P0100
-machine/claim-without-invariant.reject.prvb:22 P0312: wrong: reports P0100
-machine/claim-write-other-field.reject.prvb:103 P0312: stopped: P0103 on line 6
-machine/claim-wrong-stake.reject.prvb:25 P0312: wrong: reports P0100
+machine/claim-without-invariant.reject.prvb:22 P0312: reported
+machine/claim-write-other-field.reject.prvb:103 P0312: reported
+machine/claim-wrong-stake.reject.prvb:25 P0312: reported
 machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
-machine/free-while-init.reject.prvb:14 P0312: wrong: reports P0100
-machine/grant-write-half.reject.prvb:14 P0200: stopped: P0103 on line 5
+machine/free-while-init.reject.prvb:14 P0312: stopped: P0100 on line 5
+machine/grant-write-half.reject.prvb:14 P0200: reported
 machine/heap-claim-for-nothing.reject.prvb:25 P0203: reported
-machine/offset-past-run.reject.prvb:24 P0312: wrong: reports P0100
-machine/read-after-take.reject.prvb:14 P0312: stopped: P0103 on line 5
-machine/size-of-associated.reject.prvb:10 P0312: stopped: P0103 on line 5
-machine/size-of-parameter.reject.prvb:8 P0312: stopped: P0103 on line 5
-machine/size-of-snapshot-generic.reject.prvb:9 P0312: stopped: P0103 on line 5
-machine/size-of-snapshot-part.reject.prvb:11 P0312: stopped: P0103 on line 5
-machine/size-of-snapshot.reject.prvb:9 P0312: stopped: P0103 on line 5
-machine/size-of-union.reject.prvb:11 P0312: stopped: P0103 on line 5
-machine/size-option-of-parameter.reject.prvb:8 P0312: stopped: P0103 on line 5
-machine/size-over-limit.reject.prvb:9 P0312: stopped: P0103 on line 5
-machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0103 on line 5
-mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a permission the compiler could not type
+machine/offset-past-run.reject.prvb:24 P0312: reported
+machine/read-after-take.reject.prvb:14 P0312: stopped: P0100 on line 5
+machine/size-of-associated.reject.prvb:10 P0312: reported
+machine/size-of-parameter.reject.prvb:8 P0312: reported
+machine/size-of-snapshot-generic.reject.prvb:9 P0312: reported
+machine/size-of-snapshot-part.reject.prvb:11 P0312: reported
+machine/size-of-snapshot.reject.prvb:9 P0312: reported
+machine/size-of-union.reject.prvb:11 P0312: reported
+machine/size-option-of-parameter.reject.prvb:8 P0312: reported
+machine/size-over-limit.reject.prvb:9 P0312: reported
+machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0100 on line 5
+machine/store-only-live.reject.prvb:13 P0312: reported
+machine/store-over-linear.reject.prvb:11 P0312: reported
+mem-alloc/free-interior.reject.prvb:9 P0224: wrong: reports P0203
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a call the compiler could not resolve to a function
-mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a call the compiler could not resolve to a function
-mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: stopped: P0203 on line 13
-mem-containers/container-not-released.reject.prvb:10 P0311: not yet: a call the compiler could not resolve to a function
-mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: a call the compiler could not resolve to a function
+mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: this type
+mem-alloc/raw-to-other-allocator.reject.prvb:12 P0312: reported
+mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: wrong: reported on line 13
+mem-containers/box-after-move.reject.prvb:11 P0310: reported
+mem-containers/container-not-released.reject.prvb:10 P0311: not yet: this type
+mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: this type
+mem-containers/linked-list-value.reject.prvb:11 P0312: reported
+mem-containers/vec-index-past-end.reject.prvb:11 P0312: reported
+mem-containers/vec-not-released.reject.prvb:8 P0311: reported
 mem-frac/write-with-half.reject.prvb:9 P0224: not yet: a permission the compiler could not type
 mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
 mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
@@ -690,7 +727,7 @@ name-binding/struct-field-hidden.reject.prvb:7 P0204: reported
 name-binding/whole-list-alias.reject.prvb:7 P0103: reported
 name-binding/widened-helper.reject.prvb:7 P0101: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
-ops-for/for-lend-holds.reject.prvb:7 P0307: not yet: this type
+ops-for/for-lend-holds.reject.prvb:7 P0307: stopped: P0203 on line 6
 ops-index/index-mut-frame.reject.prvb:18 P0312: reported
 ops-int/arithmetic-diagnostics-member-variant-2.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member-variant-3.reject.prvb:4 P0224: reported
@@ -782,7 +819,7 @@ perm-charter/charter-calls-before-erasure-variant-4.reject.prvb:60 P0200: report
 perm-charter/charter-creation-proof-variant-2.reject.prvb:54 P0200: reported
 perm-charter/charter-creation-proof-variant-3.reject.prvb:54 P0200: reported
 perm-charter/charter-laws-variant-2.reject.prvb:33 P0312: reported
-perm-charter/charter-member-trait-index.reject.prvb:79 P0224: not yet: a declaration with a logical or const parameter
+perm-charter/charter-member-trait-index.reject.prvb:79 P0224: not yet: a declaration with a logical parameter
 perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb:60 P0312: reported
 perm-charter/charter-proofs-branch-bindings-variant-4.reject.prvb:55 P0200: reported
 perm-charter/charter-result-tuples-variant-2.reject.prvb:34 P0200: reported
@@ -810,7 +847,7 @@ perm-charter/charter-update-validation-variant-2.reject.prvb:87 P0200: reported
 perm-charter/charter-update-validation-variant-3.reject.prvb:83 P0200: reported
 perm-charter/charter-validation-snapshot-variant-2.reject.prvb:55 P0200: reported
 perm-charter/combined-validation-proof-variant-2.reject.prvb:82 P0200: not yet: this name as a value
-perm-charter/erased-charter-snapshots-variant-2.reject.prvb:59 P0312: not yet: the snapshot type of an indexed type
+perm-charter/erased-charter-snapshots-variant-2.reject.prvb:59 P0312: reported
 perm-charter/generic-charter-records-variant-2.reject.prvb:84 P0312: reported
 perm-charter/generic-charter-records-variant-3.reject.prvb:76 P0203: reported
 perm-charter/generic-charter-records-variant-4.reject.prvb:76 P0200: reported
@@ -828,7 +865,7 @@ perm-charter/snapshots-with-charter-actions-variant-3.reject.prvb:24 P0224: wron
 perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb:48 P0200: reported
 perm-deed/certified-loop-deed-operations-variant-2.reject.prvb:62 P0312: reported
 perm-deed/certified-loop-deed-operations-variant-3.reject.prvb:56 P0200: reported
-perm-deed/contract-indices-written-deeds-variant-2.reject.prvb:56 P0224: not yet: an index that is not a parameter in scope
+perm-deed/contract-indices-written-deeds-variant-2.reject.prvb:56 P0224: not yet: a generic logical argument left to infer
 perm-deed/contract-indices-written-deeds-variant-3.reject.prvb:89 P0224: wrong: reports P0200
 perm-deed/deed-alongside-data-variant-2.reject.prvb:53 P0224: wrong: reports P0200
 perm-deed/deed-alongside-data-variant-3.reject.prvb:53 P0224: wrong: reports P0310
@@ -901,75 +938,77 @@ perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb:63 P0200: reported
 perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb:62 P0312: wrong: reports P0200
 perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb:63 P0312: wrong: reports P0200
 perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb:71 P0312: wrong: reports P0200
-perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb:52 P0200: reported
-perm-fungible/concrete-fungible-law-records.reject.prvb:68 P0200: wrong: reported on line 76
+perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb:61 P0200: stopped: P0312 on line 56
+perm-fungible/concrete-fungible-law-records.reject.prvb:74 P0200: wrong: reported on line 82
+perm-fungible/held-values-differ.reject.prvb:11 P0312: reported
+perm-fungible/held-values-from-logic.reject.prvb:8 P0230: reported
 perm-fungible/opaque-permission-contract-variant-2.reject.prvb:63 P0200: wrong: reports P0266
 perm-fungible/opaque-permission-contract-variant-4.reject.prvb:73 P0200: not yet: a result part a later one names, after a part it does not
 perm-fungible/opaque-permission-contract-variant-5.reject.prvb:76 P0224: not yet: a result part a later one names, after a part it does not
 perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb:12 P0312: reported
-perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:11 P0202: reported
-perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb:23 P0202: reported
+perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:17 P0202: reported
+perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb:27 P0202: reported
 perm-fungible/record-requirement-fungible-variant-3.reject.prvb:74 P0200: wrong: reports P0266
-perm-fungible/record-requirement-fungible-variant-4.reject.prvb:68 P0200: wrong: reported on line 77
-perm-fungible/record-requirement-fungible-variant-5.reject.prvb:76 P0224: not yet: an index that is not a parameter in scope
-perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb:84 P0200: wrong: reports P0266
-perm-fungible/unit-fungible-witness-variant-2.reject.prvb:16 P0202: reported
+perm-fungible/record-requirement-fungible-variant-4.reject.prvb:74 P0200: wrong: reported on line 83
+perm-fungible/record-requirement-fungible-variant-5.reject.prvb:82 P0224: not yet: a generic logical argument left to infer
+perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb:90 P0200: wrong: reports P0266
+perm-fungible/unit-fungible-witness-variant-2.reject.prvb:14 P0202: reported
 perm-record/calls-pass-owned-records-variant-2.reject.prvb:78 P0312: reported
 perm-record/calls-pass-owned-records-variant-3.reject.prvb:62 P0311: reported
-perm-record/calls-shared-permission-requirements-variant-2.reject.prvb:77 P0224: not yet: a logical member at a type without a model
-perm-record/calls-shared-permission-requirements-variant-3.reject.prvb:87 P0202: not yet: a logical member at a type without a model
+perm-record/calls-shared-permission-requirements-variant-2.reject.prvb:83 P0224: reported
+perm-record/calls-shared-permission-requirements-variant-3.reject.prvb:93 P0202: stopped: P0311 on line 94
 perm-record/charter-packed-permission-variant-3.reject.prvb:55 P0200: not yet: a logical value of this type
 perm-record/charter-packed-permission-variant-4.reject.prvb:58 P0200: not yet: a logical value of this type
 perm-record/constructed-nominal-permission.reject.prvb:57 P0312: not yet: a logical value of this type
-perm-record/contract-output-rebinds-record-variant-2.reject.prvb:99 P0224: not yet: a logical member at a type without a model
+perm-record/contract-output-rebinds-record-variant-2.reject.prvb:105 P0224: reported
 perm-record/contract-projects-indexed-field-variant-2.reject.prvb:21 P0312: reported
 perm-record/contract-projects-indexed-field-variant-3.reject.prvb:17 P0312: reported
-perm-record/contract-record-output-key-variant-3.reject.prvb:76 P0224: not yet: a logical member at a type without a model
+perm-record/contract-record-output-key-variant-3.reject.prvb:82 P0224: not yet: using a logical binding as a runtime place
 perm-record/declared.reject.prvb:10 P0017: reported
-perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:57 P0312: not yet: the snapshot type of an indexed type
+perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:57 P0312: reported
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb:57 P0312: stopped: P0200 on line 55
 perm-record/exclusive-record-field-access-variant-2.reject.prvb:66 P0307: reported
 perm-record/exclusive-record-field-access-variant-3.reject.prvb:66 P0210: reported
-perm-record/exclusive-record-reborrow-variant-2.reject.prvb:77 P0224: not yet: a logical member at a type without a model
+perm-record/exclusive-record-reborrow-variant-2.reject.prvb:83 P0224: reported
 perm-record/generic-payload-records-variant-2.reject.prvb:83 P0311: reported
 perm-record/generic-payload-records-variant-3.reject.prvb:58 P0312: reported
-perm-record/indexed-permission-live-key.reject.prvb:74 P0312: wrong: reports P0200
+perm-record/indexed-permission-live-key.reject.prvb:80 P0312: wrong: reports P0200
 perm-record/local-records-pack-indices-variant-2.reject.prvb:55 P0312: reported
 perm-record/local-records-pack-indices-variant-3.reject.prvb:56 P0224: core rejects
 perm-record/match-arms-outer-permissions-variant-2.reject.prvb:14 P0311: reported
 perm-record/mixed-results-transfer-variant-2.reject.prvb:74 P0200: not yet: a proof in this position
 perm-record/nominal-permission-carrier-bound.reject.prvb:57 P0200: reported
-perm-record/omitted-record-requirements-variant-2.reject.prvb:80 P0224: not yet: a permission argument other than a local
-perm-record/omitted-record-requirements-variant-3.reject.prvb:84 P0224: not yet: a permission argument other than a local
+perm-record/omitted-record-requirements-variant-2.reject.prvb:86 P0224: not yet: a permission argument other than a local
+perm-record/omitted-record-requirements-variant-3.reject.prvb:90 P0224: not yet: a permission argument other than a local
 perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb:11 P0310: wrong: reports P0311
 perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb:7 P0224: reported
 perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb:15 P0310: wrong: reports P0311
 perm-record/owned-record-storage-variant-2.reject.prvb:64 P0312: reported
-perm-record/owned-record-transfer-variant-5.reject.prvb:79 P0224: not yet: a logical member at a type without a model
+perm-record/owned-record-transfer-variant-5.reject.prvb:85 P0224: reported
 perm-record/owned-records-move-fields-variant-2.reject.prvb:61 P0311: reported
 perm-record/owned-wrapper-identity-variant-2.reject.prvb:63 P0311: not yet: a logical value of this type
 perm-record/owned-wrapper-identity-variant-3.reject.prvb:64 P0311: not yet: a logical value of this type
 perm-record/owned-wrapper-identity-variant-4.reject.prvb:70 P0200: reported
 perm-record/owned-wrapper-identity-variant-5.reject.prvb:64 P0310: not yet: a logical value of this type
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:58 P0312: not yet: a logical member at a type without a model
+perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:58 P0312: wrong: reported on line 51
 perm-record/packed-permissions-opaque-index-variant-3.reject.prvb:66 P0224: wrong: reports P0200
-perm-record/requirements-shared-permission-values-variant-3.reject.prvb:76 P0200: not yet: a logical member at a type without a model
-perm-record/requirements-shared-permission-values-variant-4.reject.prvb:76 P0312: not yet: a logical member at a type without a model
-perm-record/requirements-shared-permission-values-variant-5.reject.prvb:77 P0312: not yet: a logical member at a type without a model
+perm-record/requirements-shared-permission-values-variant-3.reject.prvb:82 P0200: stopped: P0312 on line 56
+perm-record/requirements-shared-permission-values-variant-4.reject.prvb:82 P0312: wrong: reported on line 56
+perm-record/requirements-shared-permission-values-variant-5.reject.prvb:83 P0312: wrong: reported on line 56
 perm-record/shared-permission-relays-record-variant-2.reject.prvb:66 P0202: reported
 perm-record/shared-permission-relays-record-variant-3.reject.prvb:56 P0200: wrong: reports P0312
 perm-record/shared-permission-tuples-variant-2.reject.prvb:10 P0224: reported
 perm-record/shared-permission-tuples-variant-3.reject.prvb:10 P0224: stopped: P0266 on line 7
 perm-record/shared-permission-tuples-variant-4.reject.prvb:10 P0224: core rejects
 perm-record/shared-permission-tuples.reject.prvb:10 P0224: wrong: reported on line 15
-perm-record/shared-permissions-in-bodies-variant-2.reject.prvb:77 P0312: not yet: a logical member at a type without a model
+perm-record/shared-permissions-in-bodies-variant-2.reject.prvb:83 P0312: wrong: reported on line 56
 perm-record/shared-record-owned-fields-variant-2.reject.prvb:85 P0224: reported
 perm-record/shared-record-owned-fields-variant-3.reject.prvb:85 P0224: reported
 perm-record/shared-record-owned-fields-variant-4.reject.prvb:83 P0224: reported
 perm-record/short-circuit-permission-change.reject.prvb:9 P0310: wrong: reports P0311
 perm-record/struct-with-indices.reject.prvb:12 P0017: reported
-perm-record/whole-record-transfers-variant-2.reject.prvb:89 P0200: not yet: a logical member at a type without a model
-perm-record/whole-record-transfers-variant-3.reject.prvb:103 P0200: not yet: a logical member at a type without a model
+perm-record/whole-record-transfers-variant-2.reject.prvb:95 P0200: stopped: P0311 on line 102
+perm-record/whole-record-transfers-variant-3.reject.prvb:109 P0200: stopped: P0224 on line 113
 perm-struct/entry-runtime-type.reject.prvb:7 P0266: reported
 perm-struct/erase-runtime-parameter.reject.prvb:6 P0265: reported
 perm-struct/index-expression.reject.prvb:8 P0010: reported
@@ -1021,7 +1060,7 @@ type-numeric/no-saturating-right.reject.prvb:5 P0203: reported
 type-numeric/no-saturating-shift.reject.prvb:5 P0203: reported
 type-numeric/optional-bound.reject.prvb:9 P0206: reported
 type-numeric/permission-field.reject.prvb:10 P0310: reported
-type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a value whose model the compiler does not compute
+type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a comparison of pointers' addresses in a proof
 type-numeric/pointer-order.reject.prvb:6 P0200: reported
 type-numeric/remainder-assignment.reject.prvb:7 P0312: reported
 type-numeric/remainder-min.reject.prvb:5 P0312: reported
@@ -1032,7 +1071,7 @@ type-numeric/signed-shift.reject.prvb:5 P0312: reported
 type-numeric/signed-wrapping.reject.prvb:6 P0312: reported
 type-numeric/statement-linear.reject.prvb:8 P0311: reported
 type-numeric/statement-result.reject.prvb:6 P0200: reported
-type-numeric/target-proof.reject.prvb:6 P0312: not yet: this name as a value
+type-numeric/target-proof.reject.prvb:6 P0312: not yet: the model of this expression
 type-numeric/target-type-identity.reject.prvb:5 P0200: reported
 type-numeric/truncate.reject.prvb:5 P0312: reported
 type-numeric/tuple-accessor.reject.prvb:7 P0307: reported
@@ -1062,11 +1101,11 @@ types-groups/calls-without-measure.reject.prvb:5 P0326: reported
 types-groups/logical-function-of-other.reject.prvb:9 P0239: reported
 types-groups/logical-proof-about-other.reject.prvb:6 P0239: reported
 types-groups/member-as-value.reject.prvb:9 P0326: wrong: reported on line 7
-types-groups/other-arguments.reject.prvb:13 P0291: not yet: this type
+types-groups/other-arguments.reject.prvb:13 P0291: stopped: P0237 on line 8
 types-groups/other-parameters.reject.prvb:6 P0239: reported
 types-groups/other-parameters.reject.prvb:9 P0239: reported
-types-groups/proof-about-other-member.reject.prvb:11 P0291: not yet: this type
-types-groups/proof-names-other-member.reject.prvb:14 P0291: not yet: this type
+types-groups/proof-about-other-member.reject.prvb:11 P0291: not yet: the snapshot type of this type
+types-groups/proof-names-other-member.reject.prvb:14 P0291: not yet: a quantifier outside a function
 types-groups/runtime-and-logical.reject.prvb:8 P0239: core rejects
 types-groups/signature-names-member.reject.prvb:18 P0326: wrong: reported on line 7
 types-groups/signature-reaches-member.reject.prvb:20 P0326: wrong: reported on line 7
@@ -1164,7 +1203,7 @@ types-logical/snapshots-in-signatures-variant-7.reject.prvb:4 P0200: reported
 types-logical/snapshots-in-signatures-variant-8.reject.prvb:4 P0200: reported
 types-logical/snapshots-in-signatures-variant-9.reject.prvb:4 P0200: reported
 types-param/generic-discards-param.reject.prvb:5 P0311: reported
-types-param/linear-in-unmarked-param.reject.prvb:8 P0225: not yet: a call the compiler could not resolve to a function
+types-param/linear-in-unmarked-param.reject.prvb:8 P0225: stopped: P0224 on line 9
 types-param/logical-generic-modifiers-variant-2.reject.prvb:4 P0010: reported
 types-param/logical-generic-modifiers-variant-3.reject.prvb:4 P0010: reported
 types-param/logical-type-arguments.reject.prvb:5 P0200: reported
@@ -1172,11 +1211,11 @@ types-param/param-used-twice.reject.prvb:6 P0310: reported
 types-param/proof-type-arguments.reject.prvb:5 P0300: reported
 types-param/runtime-type-not-logical-param.reject.prvb:5 P0225: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
-types-recursive/array-of-itself.reject.prvb:10 P0291: not yet: this type
-types-recursive/list-wrong-value.reject.prvb:11 P0312: not yet: this type
-types-recursive/proof-about-children.reject.prvb:12 P0291: not yet: this type
-types-recursive/proof-about-length.reject.prvb:14 P0291: not yet: this type
-types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: this type
+types-recursive/array-of-itself.reject.prvb:10 P0291: core rejects
+types-recursive/list-wrong-value.reject.prvb:11 P0312: reported
+types-recursive/proof-about-children.reject.prvb:12 P0291: not yet: the snapshot type of this type
+types-recursive/proof-about-length.reject.prvb:14 P0291: core rejects
+types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: the snapshot type of a recursive type
 types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
 types-slice/range-length.reject.prvb:8 P0312: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: stopped: P0100 on line 7
@@ -1213,8 +1252,8 @@ unfold-term/restate-wrong-application.reject.prvb:23 P0200: reported
 unfold-term/signature-one-layer.reject.prvb:12 P0312: reported
 unfold-term/trait-logic-bodies-opaque.reject.prvb:4 P0312: reported
 values-alias/alias-left-moved-out.reject.prvb:10 P0309: reported
-values-alias/alias-root-read-in-proof.reject.prvb:7 P0307: not yet: this type
-values-alias/alias-root-used.reject.prvb:6 P0307: not yet: this type
+values-alias/alias-root-read-in-proof.reject.prvb:7 P0307: stopped: P0230 on line 4
+values-alias/alias-root-used.reject.prvb:6 P0307: stopped: P0230 on line 4
 values-alias/alias-shared-moved-out.reject.prvb:9 P0308: reported
 values-alias/alias-shared-root-changed.reject.prvb:9 P0307: reported
 values-alias/alias-twice.reject.prvb:8 P0307: reported
@@ -1233,9 +1272,9 @@ values-exclusive/exchange-linear-entry-final-variant-3.reject.prvb:23 P0312: rep
 values-exclusive/exchange-linear-entry-final.reject.prvb:11 P0312: reported
 values-exclusive/exclusive-field-last-value-variant-2.reject.prvb:11 P0312: reported
 values-exclusive/exclusive-field-last-value-variant-3.reject.prvb:20 P0312: reported
-values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: this type
+values-exclusive/two-mut-one-place.reject.prvb:8 P0307: stopped: P0311 on line 6
 values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: reported
-values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: this type
+values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: wrong: reports P0225
 values-fresh-field/assigned.reject.prvb:10 P0220: reported
 values-fresh-field/dependent-field.reject.prvb:10 P0200: reported
 values-fresh-field/drop-type.reject.prvb:12 P0304: reported
@@ -1348,8 +1387,8 @@ values-open/declared-linear-emptied.reject.prvb:11 P0311: reported
 values-open/drop-type-field-moved.reject.prvb:11 P0304: reported
 values-open/drop-type-overwritten-open.reject.prvb:14 P0304: reported
 values-open/drop-type-taken-by-pattern.reject.prvb:14 P0304: reported
-values-open/nested-stale-field.reject.prvb:8 P0313: wrong: reports P0312
+values-open/nested-stale-field.reject.prvb:8 P0313: reported
 values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
-values-open/stale-field.reject.prvb:12 P0313: not yet: a declaration with a logical or const parameter
+values-open/stale-field.reject.prvb:12 P0313: reported
 values-open/states-differ-at-join.reject.prvb:7 P0305: wrong: reports P0100
 values-second-class/ref-not-storable.reject.prvb:4 P0217: reported
