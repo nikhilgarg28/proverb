@@ -1,0 +1,36 @@
+// A pattern that is one name matches an imported variant or constant,
+// wherever the import stands; a local of that name makes it bind
+// (`mod.names.pattern`, `ops.pat.const`).
+//~ exit 42
+mod paint {
+    pub enum Color { Red, Green, Blue(u32) }
+    pub const LIMIT: u32 = 10u32;
+    pub fn shade(n: u32) -> u32 { n }
+}
+use paint::Color::{Blue, Green, Red as Crimson};
+use paint::{LIMIT, shade};
+
+fn number(c: paint::Color) -> u32 {
+    match c { Crimson => 1u32, Green => 2u32, Blue(n) => n }
+}
+
+fn limited(n: u32) -> u32 {
+    match n { LIMIT => 0u32, other => other }
+}
+
+fn in_a_block(c: paint::Color) -> u32 {
+    use paint::Color::Red;
+    match c { Red => 1u32, _ => 2u32 }
+}
+
+// `shade` names a function, so the pattern binds
+fn binds(n: u32) -> u32 {
+    match n { shade => shade }
+}
+
+fn main() -> u32 {
+    let numbers = number(Crimson) == 1u32 && number(Green) == 2u32 && number(Blue(7u32)) == 7u32;
+    let limits = limited(10u32) == 0u32 && limited(9u32) == 9u32 && shade(1u32) == 1u32;
+    let blocks = in_a_block(Crimson) == 1u32 && in_a_block(Green) == 2u32;
+    if numbers && limits && blocks && binds(5u32) == 5u32 { 42u32 } else { 1u32 }
+}
