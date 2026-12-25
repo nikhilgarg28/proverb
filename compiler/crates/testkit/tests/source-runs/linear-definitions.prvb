@@ -51,15 +51,22 @@ fn signed(v: i32, w: i32) -> i32
     if q >= 7 { 0 } else { prove!(v < 7); 1 }
 }
 
-// The limit of 32 facts is for the facts in scope. The bound that every
+// The limit of 64 facts is for the facts in scope. The bound that every
 // length brings by itself isn't one of them.
-fn before(a: &[u32], b: &[u32], c: &[u32], d: &[u32], e: &[u32], f: &[u32], n: usize) -> u32
-    needs(@(n <= a.len()), @(n <= b.len()), @(n <= c.len()),
-          @(n <= d.len()), @(n <= e.len()), @(n <= f.len()))
+fn before(
+    aa: &[u32], bb: &[u32], cc: &[u32], dd: &[u32],
+    ee: &[u32], ff: &[u32], gg: &[u32], hh: &[u32],
+    ii: &[u32], jj: &[u32], kk: &[u32], ll: &[u32],
+    n: usize,
+) -> u32
+    needs(@(n <= aa.len()), @(n <= bb.len()), @(n <= cc.len()),
+          @(n <= dd.len()), @(n <= ee.len()), @(n <= ff.len()),
+          @(n <= gg.len()), @(n <= hh.len()), @(n <= ii.len()),
+          @(n <= jj.len()), @(n <= kk.len()), @(n <= ll.len()))
 {
     let mut s: u32 = 0;
     for i in 0..n {
-        if i > 0 { s = s.wrapping_add(a[i - 1]).wrapping_add(f[i - 1]); }
+        if i > 0 { s = s.wrapping_add(aa[i - 1]).wrapping_add(ll[i - 1]); }
     }
     s
 }
@@ -72,5 +79,5 @@ fn main() -> u32 {
         && twice(5) == 1 && twice(6) == 0 && difference(9, 2) == 1 && scaled(6) == 1
         && half(14) == 1 && half(13) == 0 && shifted(14) == 1
         && signed(-4, 10) == 1 && signed(-3, 10) == 0
-        && before(&s, &s, &s, &s, &s, &s, 4) == 12 { 42 } else { 0 }
+        && before(&s, &s, &s, &s, &s, &s, &s, &s, &s, &s, &s, &s, 4) == 12 { 42 } else { 0 }
 }

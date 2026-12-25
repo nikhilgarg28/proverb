@@ -1,0 +1,33 @@
+//~ question: May a function be needed at more than 128 types, if none of them nests deep?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+// Binary numbers of eight digits, lowest digit first. `Less` is one less, and
+// after zero comes 255 again.
+trait Digits { type Less: Digits; }
+
+struct End {}
+
+struct Zero<B> { rest: Option<B> }
+
+struct One<B> { rest: Option<B> }
+
+impl Digits for End { type Less = End; }
+
+impl<B: Digits> Digits for One<B> { type Less = Zero<B>; }
+
+impl<B: Digits> Digits for Zero<B> { type Less = One<B::Less>; }
+
+// Needed at 256 types. Each nests 9 deep.
+fn count<B: Digits>(more: u32, _b: Option<B>) -> u32 {
+    if more == 0 { return 0; }
+    let less: Option<B::Less> = None;
+    count(more.wrapping_sub(1), less).wrapping_add(1)
+}
+
+fn main() -> u32 {
+    let zero: Option<Zero<Zero<Zero<Zero<Zero<Zero<Zero<Zero<End>>>>>>>>> = None;
+    count(200, zero)
+}
+
+//~ run: main() => 200

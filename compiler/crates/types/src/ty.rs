@@ -158,6 +158,22 @@ impl Std {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+pub enum ArrayLen {
+    Lit(u64),
+    /// Position in the enclosing declaration's generic parameter list.
+    Param(u32),
+}
+
+impl ArrayLen {
+    pub fn literal(self) -> Option<u64> {
+        match self {
+            Self::Lit(n) => Some(n),
+            Self::Param(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Int(IntTy),
     /// `f32` or `f64`, by width
@@ -169,7 +185,7 @@ pub enum Kind {
     /// a tuple; `()` is the empty one
     Tuple(List),
     /// `[T; N]`, with `N` when it is a literal
-    Array(Ty, Option<u64>),
+    Array(Ty, Option<ArrayLen>),
     /// `[T]`, which exists only behind a borrow
     Slice(Ty),
     /// a struct, enum or union of the program, with its arguments
@@ -291,6 +307,16 @@ pub const HIDDEN_COPY: u8 = 2;
 pub const HIDDEN_LOGICAL: u8 = 4;
 
 impl Kind {
+    // Index sequence methods by constructor. The actual element and
+    // length are checked against the selected signature at the call.
+    pub(crate) fn method_key(self) -> Self {
+        match self {
+            Self::Array(..) => Self::Array(Ty(0), None),
+            Self::Slice(_) => Self::Slice(Ty(0)),
+            _ => self,
+        }
+    }
+
     /// A type with no runtime values: the logical numbers, propositions,
     /// proofs, logical functions and snapshots.
     pub fn logical(self) -> bool {
@@ -303,6 +329,34 @@ impl Kind {
                 | Kind::Arrow(..)
                 | Kind::Std(Std::Snap, _)
         )
+    }
+
+    /// Whether every type this one is made of passes: `list` for a list of
+    /// them, `one` for a single one.
+    fn parts_all(self, list: impl Fn(List) -> bool, one: impl Fn(Ty) -> bool) -> bool {
+        match self {
+            Kind::Tuple(l)
+            | Kind::Adt(_, l)
+            | Kind::Std(_, l)
+            | Kind::Hidden(l, _)
+            | Kind::Trait(_, l) => list(l),
+            Kind::Associated(_, _, l, own) => list(l) && list(own),
+            Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && one(ty),
+            Kind::FieldOf(_, _, ty)
+            | Kind::KeyPart(ty, _)
+            | Kind::Array(ty, _)
+            | Kind::Slice(ty)
+            | Kind::HiddenValue(ty)
+            | Kind::Lent(ty, _) => one(ty),
+            Kind::Arrow(a, b) | Kind::Equal(a, b) => one(a) && one(b),
+            _ => true,
+        }
+    }
+
+    /// [`Types::settled`], from the parts.
+    fn settled<'a>(self, list: impl Fn(List) -> &'a [Ty], settled: impl Fn(Ty) -> bool) -> bool {
+        !matches!(self, Kind::Associated(..) | Kind::Var(_))
+            && self.parts_all(|l| list(l).iter().all(|t| settled(*t)), &settled)
     }
 }
 
@@ -321,6 +375,10 @@ pub use proverb_syntax::hash::{FastHasher, FastMap};
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Interner {
     kinds: Vec<Kind>,
+    /// Which types are settled ([`Types::settled`]). Empty in an arena that
+    /// was read back, where no type counts as settled.
+    #[serde(skip)]
+    settled: Vec<bool>,
     #[serde(skip)]
     map: FastMap<Kind, u32>,
     lists: Vec<Ty>,
@@ -351,11 +409,12 @@ impl Interner {
         self.map.get(kind).map(|&i| Ty(i))
     }
 
-    fn add(&mut self, kind: Kind, tag: u32) -> Ty {
-        if let Some(&i) = self.map.get(&kind) {
-            return Ty(i);
-        }
+    /// Add a type that is not here yet.
+    fn add(&mut self, kind: Kind, tag: u32, settled: bool) -> Ty {
         let i = self.kinds.len() as u32 | tag;
+        if self.settled.len() == self.kinds.len() {
+            self.settled.push(settled);
+        }
         self.kinds.push(kind);
         self.map.insert(kind, i);
         Ty(i)
@@ -378,6 +437,11 @@ impl Interner {
         self.kinds[(t.0 & !LOCAL) as usize]
     }
 
+    fn settled(&self, t: Ty) -> bool {
+        let at = (t.0 & !LOCAL) as usize;
+        self.settled.get(at).is_some_and(|settled| *settled)
+    }
+
     fn list(&self, l: List) -> &[Ty] {
         let start = (l.start & !LOCAL) as usize;
         &self.lists[start..start + l.len as usize]
@@ -385,7 +449,11 @@ impl Interner {
 
     /// Store a type for the declarations.
     pub fn mk(&mut self, kind: Kind) -> Ty {
-        self.add(kind, 0)
+        if let Some(t) = self.get(&kind) {
+            return t;
+        }
+        let settled = kind.settled(|l| self.list(l), |t| self.settled(t));
+        self.add(kind, 0, settled)
     }
 
     pub fn mk_list(&mut self, tys: &[Ty]) -> List {
@@ -431,23 +499,7 @@ impl Interner {
                     .and_then(|end| self.lists.get(start..end))
                     .is_some_and(|list| list.iter().all(|ty| in_scope(*ty, i)))
             };
-            match *kind {
-                Kind::Tuple(l)
-                | Kind::Adt(_, l)
-                | Kind::Std(_, l)
-                | Kind::Hidden(l, _)
-                | Kind::Trait(_, l) => list(l),
-                Kind::Associated(_, _, l, own) => list(l) && list(own),
-                Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
-                Kind::FieldOf(_, _, ty)
-                | Kind::KeyPart(ty, _)
-                | Kind::Array(ty, _)
-                | Kind::Slice(ty)
-                | Kind::HiddenValue(ty)
-                | Kind::Lent(ty, _) => in_scope(ty, i),
-                Kind::Arrow(a, b) | Kind::Equal(a, b) => in_scope(a, i) && in_scope(b, i),
-                _ => true,
-            }
+            kind.parts_all(list, |ty| in_scope(ty, i))
         })
     }
 
@@ -567,9 +619,24 @@ impl<'g> Types<'g> {
     }
 
     pub fn mk(&mut self, kind: Kind) -> Ty {
-        match self.global.get(&kind) {
-            Some(t) => t,
-            None => self.local.add(kind, LOCAL),
+        if let Some(t) = self.global.get(&kind) {
+            return t;
+        }
+        if let Some(t) = self.local.get(&kind) {
+            return t;
+        }
+        let settled = kind.settled(|l| self.list(l), |t| self.settled(t));
+        self.local.add(kind, LOCAL, settled)
+    }
+
+    /// Whether nothing in `t` is an associated type or an inference
+    /// variable, so that resolving either leaves `t` as it is. A type may
+    /// be settled where this says no, and never the other way round.
+    pub fn settled(&self, t: Ty) -> bool {
+        if t.0 & LOCAL != 0 {
+            self.local.settled(t)
+        } else {
+            self.global.settled(t)
         }
     }
 
@@ -878,6 +945,14 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst(e, args);
+                let n = match n {
+                    Some(ArrayLen::Param(i)) => match args.get(i as usize).map(|&a| self.kind(a)) {
+                        Some(Kind::Numeral(n)) => Some(ArrayLen::Lit(n)),
+                        Some(Kind::Param(j)) => Some(ArrayLen::Param(j)),
+                        _ => n,
+                    },
+                    _ => n,
+                };
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {

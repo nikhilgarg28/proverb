@@ -1,0 +1,248 @@
+// Unit has one value. A singleton uses its component's order.
+
+impl TotalOrder for () {
+    logic fn le(a: Self, b: Self) -> Prop {
+        a === b
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <() as TotalOrder>::le(a, b) || !<() as TotalOrder>::le(a, b)
+    ) {
+        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
+        _
+    }
+
+    logic fn le_refl(a: Self) -> @(<() as TotalOrder>::le(a, a)) {
+        rewrite <() as TotalOrder>::le(a, a) => unfold!(<() as TotalOrder>::le(a, a));
+        _
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <() as TotalOrder>::le(a, b) || <() as TotalOrder>::le(b, a)
+    ) {
+        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
+        _
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<() as TotalOrder>::le(a, b)),
+        bc: @(<() as TotalOrder>::le(b, c)),
+    ) -> @(<() as TotalOrder>::le(a, c)) {
+        rewrite <() as TotalOrder>::le(a, c) => unfold!(<() as TotalOrder>::le(a, c));
+        _
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<() as TotalOrder>::le(a, b)),
+        ba: @(<() as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        _
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <() as TotalOrder>::le(a, b) && <() as TotalOrder>::le(b, a)
+    ) {
+        rewrite <() as TotalOrder>::le(a, b) => unfold!(<() as TotalOrder>::le(a, b));
+        rewrite <() as TotalOrder>::le(b, a) => unfold!(<() as TotalOrder>::le(b, a));
+        _
+    }
+}
+
+impl<A: ?Discard + TotalOrder> TotalOrder for (A,) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        A::le(a.0, b.0)
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        A::le_decidable(a.0, b.0)
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        A::le_refl(a.0)
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        A::le_total(a.0, b.0)
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        A::le_trans(a.0, b.0, c.0, ab, bc)
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        A::le_antisym(a.0, b.0, ab, ba)
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        A::le_of_equiv(a.0, b.0, eq)
+    }
+}
+
+// A pair compares its second components only when the first ones
+// compare in both directions. Keep the propositional case splits
+// separate from the component laws.
+impl<A: ?Discard + TotalOrder, B: ?Discard + TotalOrder> TotalOrder for (A, B) {
+    logic fn le(a: Self, b: Self) -> Prop {
+        A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        let p = A::le_decidable(a.0, b.0);
+        let q = A::le_decidable(b.0, a.0);
+        let r = B::le_decidable(a.1, b.1);
+        lex_decidable(A::le(a.0, b.0), A::le(b.0, a.0), B::le(a.1, b.1), p, q, r)
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        let x = A::le_refl(a.0);
+        let y = B::le_refl(a.1);
+        let result: @(A::le(a.0, a.0) && (A::le(a.0, a.0) ==> B::le(a.1, a.1))) = _;
+        result
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        let p = A::le_decidable(a.0, b.0);
+        let q = A::le_decidable(b.0, a.0);
+        let x = A::le_total(a.0, b.0);
+        let y = B::le_total(a.1, b.1);
+        lex_total(A::le(a.0, b.0), A::le(b.0, a.0), B::le(a.1, b.1), B::le(b.1, a.1), x, y, p, q)
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        let ab_parts: @(A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))) = ab;
+        let bc_parts: @(A::le(b.0, c.0) && (A::le(c.0, b.0) ==> B::le(b.1, c.1))) = bc;
+        let x = A::le_trans(a.0, b.0, c.0, _, _);
+        let y: @(A::le(c.0, a.0) ==> B::le(a.1, c.1)) =
+            |ca| {
+                let ba = A::le_trans(b.0, c.0, a.0, _, ca);
+                let cb = A::le_trans(c.0, a.0, b.0, ca, _);
+                let h: @(A::le(b.0, a.0) ==> B::le(a.1, b.1)) = _;
+                let k: @(A::le(c.0, b.0) ==> B::le(b.1, c.1)) = _;
+                B::le_trans(a.1, b.1, c.1, h(ba), k(cb))
+            };
+        let result: @(A::le(a.0, c.0) && (A::le(c.0, a.0) ==> B::le(a.1, c.1))) = _;
+        result
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        let ab_parts: @(A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))) = ab;
+        let ba_parts: @(A::le(b.0, a.0) && (A::le(a.0, b.0) ==> B::le(b.1, a.1))) = ba;
+        let x = A::le_antisym(a.0, b.0, _, _);
+        let h: @(A::le(b.0, a.0) ==> B::le(a.1, b.1)) = _;
+        let k: @(A::le(a.0, b.0) ==> B::le(b.1, a.1)) = _;
+        let y = B::le_antisym(a.1, b.1, h(_), k(_));
+        let both: @(a.0 == b.0 && a.1 == b.1) = _;
+        both
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        let both: @(a.0 == b.0 && a.1 == b.1) = eq;
+        let x = A::le_of_equiv(a.0, b.0, _);
+        let y = B::le_of_equiv(a.1, b.1, _);
+        let result: @((A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))) && (A::le(b.0, a.0) && (A::le(a.0, b.0) ==> B::le(b.1, a.1)))) = _;
+        result
+    }
+}
+
+logic fn lex_total(
+    p: Prop,
+    q: Prop,
+    r: Prop,
+    s: Prop,
+    x: @(p || q),
+    y: @(r || s),
+    u: @(p || !p),
+    v: @(q || !q),
+) -> @((p && (q ==> r)) || (q && (p ==> s))) {
+    match u {
+        Or::Left @ hp => match v {
+            Or::Left @ hq => match y {
+                Or::Left @ hr => _,
+                Or::Right @ hs => _,
+            },
+            Or::Right @ nq => _,
+        },
+        Or::Right @ np => _,
+    }
+}
+
+logic fn lex_decidable(p: Prop, q: Prop, r: Prop, u: @(p || !p), v: @(q || !q), w: @(r || !r)) -> @(
+    (p && (q ==> r)) || !(p && (q ==> r))
+) {
+    match u {
+        Or::Left @ hp => match v {
+            Or::Left @ hq => match w {
+                Or::Left @ hr => _,
+                Or::Right @ nr => _,
+            },
+            Or::Right @ nq => _,
+        },
+        Or::Right @ np => _,
+    }
+}
+
+// Use the pair of the prefix and the last component. This grouping
+// preserves the left-associated conjunction in PartialEquiv::equiv.
+//#each
+impl<{bounds}> TotalOrder for {tuple} {
+    logic fn le(a:Self,b:Self) -> Prop {
+        <{pair} as TotalOrder>::le({a},{b})
+    }
+    logic fn le_refl(a:Self) -> @(<Self as TotalOrder>::le(a,a)) {
+        <{pair} as TotalOrder>::le_refl({a})
+    }
+    logic fn le_decidable(a:Self,b:Self) -> @(<Self as TotalOrder>::le(a,b) || !<Self as TotalOrder>::le(a,b)) {
+        <{pair} as TotalOrder>::le_decidable({a},{b})
+    }
+    logic fn le_total(a:Self,b:Self) -> @(<Self as TotalOrder>::le(a,b) || <Self as TotalOrder>::le(b,a)) {
+        <{pair} as TotalOrder>::le_total({a},{b})
+    }
+    logic fn le_trans(a:Self,b:Self,c:Self,ab:@(<Self as TotalOrder>::le(a,b)),bc:@(<Self as TotalOrder>::le(b,c))) -> @(<Self as TotalOrder>::le(a,c)) {
+        <{pair} as TotalOrder>::le_trans({a},{b},{c},ab,bc)
+    }
+    logic fn le_antisym(a:Self,b:Self,ab:@(<Self as TotalOrder>::le(a,b)),ba:@(<Self as TotalOrder>::le(b,a))) -> @(a == b) {
+        <{pair} as TotalOrder>::le_antisym({a},{b},ab,ba)
+    }
+    logic fn le_of_equiv(a:Self,b:Self,eq:@(a == b)) -> @(<Self as TotalOrder>::le(a,b) && <Self as TotalOrder>::le(b,a)) {
+        <{pair} as TotalOrder>::le_of_equiv({a},{b},eq)
+    }
+}

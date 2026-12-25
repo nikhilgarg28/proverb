@@ -322,16 +322,21 @@ fn self_reference(
 }
 
 fn mentions(t: &Term, name: &str) -> bool {
+    names_one(t, &|n| n == name)
+}
+
+/// Whether `t` names a constant that `is` holds of.
+fn names_one(t: &Term, is: &impl Fn(&str) -> bool) -> bool {
     match t {
-        Term::Constant { name: n, .. } => n == name,
+        Term::Constant { name, .. } => is(name),
         Term::App { r#fn: a, arg: b }
         | Term::Lam { domain: a, body: b }
-        | Term::Pi { domain: a, body: b } => mentions(a, name) || mentions(b, name),
+        | Term::Pi { domain: a, body: b } => names_one(a, is) || names_one(b, is),
         Term::LetE {
             r#type,
             value,
             body,
-        } => mentions(r#type, name) || mentions(value, name) || mentions(body, name),
+        } => names_one(r#type, is) || names_one(value, is) || names_one(body, is),
         Term::Sort { .. } | Term::Bound { .. } | Term::Nat { .. } => false,
     }
 }
@@ -423,6 +428,16 @@ impl Kernel {
             .iter()
             .filter(|i| i.after.as_deref() == after)
             .try_for_each(|i| self.admit_inductive(i))
+    }
+
+    /// Whether `i` rests on an admitted definition: it follows one, or it
+    /// names one.
+    pub(super) fn rests_on_definition(&self, i: &Inductive) -> bool {
+        let admitted =
+            |n: &str| self.definitions.contains_key(n) || self.checked_defs.contains_key(n);
+        i.after.as_deref().is_some_and(admitted)
+            || names_one(&i.r#type, &admitted)
+            || i.ctors.iter().any(|c| names_one(&c.r#type, &admitted))
     }
 
     /// Take out an admitted inductive declaration, from a kernel that has

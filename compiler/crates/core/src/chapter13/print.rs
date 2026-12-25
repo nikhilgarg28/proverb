@@ -295,7 +295,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         } => format!("[{}; {n}]", ty(st, elem)),
         Ty::Array {
             elem,
-            len: Len::Param { name },
+            len: Len::Param { name } | Len::Word { name, .. },
         } => format!("[{}; {name}]", ty(st, elem)),
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
         Ty::Str => "str".into(),

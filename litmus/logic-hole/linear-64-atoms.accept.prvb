@@ -1,0 +1,37 @@
+//~ question: Does `linear` prove a goal that takes 63 facts about 64 atoms?
+//~ spec: logic.hole.linear.facts
+//~ rfc: 0122
+
+logic fn chain(
+    x0: Nat, x1: Nat, x2: Nat, x3: Nat, x4: Nat, x5: Nat, x6: Nat, x7: Nat,
+    x8: Nat, x9: Nat, x10: Nat, x11: Nat, x12: Nat, x13: Nat, x14: Nat,
+    x15: Nat, x16: Nat, x17: Nat, x18: Nat, x19: Nat, x20: Nat, x21: Nat,
+    x22: Nat, x23: Nat, x24: Nat, x25: Nat, x26: Nat, x27: Nat, x28: Nat,
+    x29: Nat, x30: Nat, x31: Nat, x32: Nat, x33: Nat, x34: Nat, x35: Nat,
+    x36: Nat, x37: Nat, x38: Nat, x39: Nat, x40: Nat, x41: Nat, x42: Nat,
+    x43: Nat, x44: Nat, x45: Nat, x46: Nat, x47: Nat, x48: Nat, x49: Nat,
+    x50: Nat, x51: Nat, x52: Nat, x53: Nat, x54: Nat, x55: Nat, x56: Nat,
+    x57: Nat, x58: Nat, x59: Nat, x60: Nat, x61: Nat, x62: Nat, x63: Nat,
+    h0: @(x0 < x1), h1: @(x1 < x2), h2: @(x2 < x3), h3: @(x3 < x4),
+    h4: @(x4 < x5), h5: @(x5 < x6), h6: @(x6 < x7), h7: @(x7 < x8),
+    h8: @(x8 < x9), h9: @(x9 < x10), h10: @(x10 < x11), h11: @(x11 < x12),
+    h12: @(x12 < x13), h13: @(x13 < x14), h14: @(x14 < x15),
+    h15: @(x15 < x16), h16: @(x16 < x17), h17: @(x17 < x18),
+    h18: @(x18 < x19), h19: @(x19 < x20), h20: @(x20 < x21),
+    h21: @(x21 < x22), h22: @(x22 < x23), h23: @(x23 < x24),
+    h24: @(x24 < x25), h25: @(x25 < x26), h26: @(x26 < x27),
+    h27: @(x27 < x28), h28: @(x28 < x29), h29: @(x29 < x30),
+    h30: @(x30 < x31), h31: @(x31 < x32), h32: @(x32 < x33),
+    h33: @(x33 < x34), h34: @(x34 < x35), h35: @(x35 < x36),
+    h36: @(x36 < x37), h37: @(x37 < x38), h38: @(x38 < x39),
+    h39: @(x39 < x40), h40: @(x40 < x41), h41: @(x41 < x42),
+    h42: @(x42 < x43), h43: @(x43 < x44), h44: @(x44 < x45),
+    h45: @(x45 < x46), h46: @(x46 < x47), h47: @(x47 < x48),
+    h48: @(x48 < x49), h49: @(x49 < x50), h50: @(x50 < x51),
+    h51: @(x51 < x52), h52: @(x52 < x53), h53: @(x53 < x54),
+    h54: @(x54 < x55), h55: @(x55 < x56), h56: @(x56 < x57),
+    h57: @(x57 < x58), h58: @(x58 < x59), h59: @(x59 < x60),
+    h60: @(x60 < x61), h61: @(x61 < x62), h62: @(x62 < x63),
+) -> @(x0 + 63 <= x63) { _ }
+
+fn main() {}

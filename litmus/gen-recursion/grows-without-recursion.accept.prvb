@@ -1,0 +1,15 @@
+//~ question: May functions that never lead back pass on larger types?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+fn first<T>(x: T) -> u32 { second(Wrap { v: Wrap { v: x } }) }
+
+fn second<T>(x: T) -> u32 { third((x, 1u32)) }
+
+fn third<T>(_x: T) -> u32 { 3 }
+
+fn main() -> u32 { first(1u32) }
+
+//~ run: main() => 3
