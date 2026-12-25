@@ -400,4 +400,7 @@ values-match/nested-constructor-not-binding-variant-4.reject.prvb: P0200
 values-match/sibling-tag-decisions-variant-2.reject.prvb: P0241
 values-match/sibling-tag-decisions-variant-3.reject.prvb: P0214
 values-match/sibling-tag-decisions.reject.prvb: P0214
+values-place-tuple/part-in-another-mode.reject.prvb: P0202 P0202
+values-place-tuple/part-not-a-place.reject.prvb: P0220 P0210
+values-place-tuple/taken-by-value.reject.prvb: P0211 P0211
 values-second-class/ref-not-storable.reject.prvb: P0217

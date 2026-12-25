@@ -222,6 +222,7 @@ impl Bodies {
                     visit(match entry {
                         SavedUse::Call(t) => InstanceUse::Call(t),
                         SavedUse::Address(n, ts) => InstanceUse::Address(n, ts),
+                        SavedUse::Lends(t, parts) => InstanceUse::Lends(t.as_ref(), parts.clone()),
                     })
                 }
             }

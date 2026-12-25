@@ -2038,9 +2038,13 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             }
             Some(Bind::Erased(_)) => fx.no_bytes(),
             Some(Bind::Group(bs, t)) => {
-                let Some(Operand::Read(p)) = fx.read_group(&bs.clone(), &t.clone())? else {
-                    return Err(unsupported("a shared tuple without storage"));
+                let (bs, t) = (bs.clone(), t.clone());
+                let Some(Operand::Read(p)) = fx.read_group(&bs, &t)? else {
+                    return Err(unsupported("a borrowed tuple without storage"));
                 };
+                if *mode == CMode::Mut {
+                    put_back.extend(group_leaves(&bs, &p));
+                }
                 let ptr = fx.address_of(p, fx.rty(ct)?);
                 fx.byte_address(ptr)
             }
@@ -2154,7 +2158,7 @@ impl Fx<'_, '_> {
         };
         match self.names.get(x) {
             Some(Bind::Place(p, _)) => out.push(lend(p.clone())),
-            Some(b @ Bind::Group(..)) => self.shared_places(b.as_place(), out)?,
+            Some(b @ Bind::Group(..)) => self.lend_places(mode, b.as_place(), out)?,
             Some(Bind::Split(parts, _)) => out.extend(parts.iter().flatten().cloned().map(lend)),
             Some(Bind::Erased(_)) => {}
             _ => return Err(unsupported("a parameter not bound")),
@@ -2261,16 +2265,11 @@ pub(crate) fn lower_thunk(
             CMode::Mut => Arg::Mutable(p),
         };
         let p = Place::local(fx.typed_pointer(l, rt)).deref();
-        match (mode, &*rt) {
-            (CMode::Shr, _) if matches!(ct,Ty::Tuple{elems,..} if !elems.is_empty()) => {
-                fx.shared_places(PlaceL::Whole(p, ct.clone()), &mut args)?
-            }
+        match (mode, ct) {
             // a lent tuple is lent one component at a time (`Fx::param`)
-            (CMode::Shr | CMode::Mut, RTyKind::Tuple(rts)) if matches!(ct, Ty::Tuple { .. }) => {
-                for (i, r) in rts.iter().enumerate() {
-                    if r.is_runtime() {
-                        args.push(lend(p.clone().then(Proj::Field(runtime_position(rts, i)))));
-                    }
+            (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. }) => {
+                if !elems.is_empty() {
+                    fx.lend_places(*mode, PlaceL::Whole(p, ct.clone()), &mut args)?
                 }
             }
             _ => args.push(lend(p)),
@@ -2788,6 +2787,54 @@ fn needs_new_table(
     }))
 }
 
+/// Whether a call lends a tuple of places (`values.place.tuple`) whose type
+/// depends on a type parameter: its arguments at `parts` are such tuples. The
+/// places lie apart, and the shared ABI passes a dynamic parameter as the one
+/// address where its value starts.
+fn lends_dynamic_parts(cx: &Cx<'_>, target: Option<&c::Target>, parts: &[usize]) -> bool {
+    let Some(target) = target else {
+        // a pointer's own type is not looked up here
+        return true;
+    };
+    let params = || {
+        let close = |types: &[Ty]| {
+            types
+                .iter()
+                .map(|t| cx.close(t, &vec![]))
+                .collect::<Vec<_>>()
+        };
+        let types = close(&target.types);
+        let (sig, subst) = match &target.callee {
+            Callee::Fn { g } => {
+                let sig = cx.signature(g)?;
+                let subst = bind(&sig.type_params, types.get(..sig.type_params.len())?).ok()?;
+                (sig, subst)
+            }
+            Callee::Member {
+                r#trait, args, m, ..
+            } => {
+                let args = close(args);
+                if matches!(args.first(), Some(Ty::Param { .. })) {
+                    let members = runtime_members(cx, r#trait).ok()?;
+                    let (_, sig) = members.into_iter().find(|(n, _)| n == m)?;
+                    let mut subst = trait_subst(cx, r#trait, &args).ok()?;
+                    subst.extend(bind(&sig.type_params, &types).ok()?);
+                    let close = |i: &usize| Some(cx.close(&sig.params.get(*i)?.1.1, &subst));
+                    return Some(parts.iter().filter_map(close).collect::<Vec<_>>());
+                }
+                let (g, types, _) =
+                    member_fn(cx, r#trait, &args, m, types, target.evidence.clone()).ok()?;
+                let sig = cx.signature(&g)?;
+                let subst = bind(&sig.type_params, types.get(..sig.type_params.len())?).ok()?;
+                (sig, subst)
+            }
+        };
+        let close = |i: &usize| Some(cx.close(&sig.params.get(*i)?.1.1, &subst));
+        Some(parts.iter().filter_map(close).collect())
+    };
+    params().is_some_and(|types| types.iter().any(mentions_param))
+}
+
 /// A generic body either requires its concrete ABI directly, or can
 /// share only if every dynamic callee it needs can share too. Concrete
 /// calls go through the ordinary instance and impose no such constraint.
@@ -2876,6 +2923,9 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             // A function pointer carries no type records. Its address must
             // name the adapter for the actual type arguments at this site.
             InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
+            InstanceUse::Lends(target, parts) => {
+                concrete |= lends_dynamic_parts(cx, target, &parts);
+            }
         }
     }
     if concrete {

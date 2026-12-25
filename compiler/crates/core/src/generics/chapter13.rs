@@ -209,6 +209,7 @@ impl Dispatch for Impl {
 pub(crate) enum SavedUse {
     Call(Target),
     Address(String, Vec<Ty>),
+    Lends(Option<Target>, Vec<usize>),
 }
 
 impl From<InstanceUse<'_>> for SavedUse {
@@ -216,6 +217,7 @@ impl From<InstanceUse<'_>> for SavedUse {
         match request {
             InstanceUse::Call(t) => Self::Call(t.clone()),
             InstanceUse::Address(g, types) => Self::Address(g.to_owned(), types.to_vec()),
+            InstanceUse::Lends(t, parts) => Self::Lends(t.cloned(), parts),
         }
     }
 }
@@ -264,6 +266,9 @@ impl Finite {
             same &= match (expected.next(), request) {
                 (Some(SavedUse::Call(a)), InstanceUse::Call(b)) => a == b,
                 (Some(SavedUse::Address(a, ts)), InstanceUse::Address(b, us)) => a == b && ts == us,
+                (Some(SavedUse::Lends(a, ps)), InstanceUse::Lends(b, qs)) => {
+                    a.as_ref() == b && *ps == qs
+                }
                 _ => false,
             };
         });
@@ -348,6 +353,10 @@ impl GrowthSession {
 pub enum InstanceUse<'a> {
     Call(&'a Target),
     Address(&'a str, &'a [Ty]),
+    /// The arguments of a call that are tuples of places
+    /// (`values.place.tuple`), by position; no target for a call through a
+    /// pointer.
+    Lends(Option<&'a Target>, Vec<usize>),
 }
 
 /// The common inputs to finite-instantiation analysis and ABI selection.
@@ -357,6 +366,21 @@ pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, 
     erase::statements(body, |s, path| {
         if let Some(target) = erase::target(s) {
             visit(InstanceUse::Call(target), path);
+        }
+        if let Stmt::HoldCall { args, .. }
+        | Stmt::Assign {
+            r: RVal::Call { args, .. } | RVal::CallPtr { args, .. },
+            ..
+        } = s
+        {
+            let apart =
+                |a: &Arg| matches!(a, Arg::Shrs { .. } | Arg::Muts { .. } | Arg::Group { .. });
+            let parts: Vec<_> = (args.iter().enumerate())
+                .filter_map(|(i, a)| apart(a).then_some(i))
+                .collect();
+            if !parts.is_empty() {
+                visit(InstanceUse::Lends(erase::target(s), parts), path);
+            }
         }
         let mut address = |o: &'a Operand| {
             if let Operand::FnAddr { g, types, .. } = o {
@@ -534,6 +558,7 @@ pub fn growing_call(p: &Program, threads: usize) -> Option<Growth<'_>> {
                             edge(dst, None, &[], types);
                         }
                     }
+                    InstanceUse::Lends(..) => {}
                 }
             });
         }
