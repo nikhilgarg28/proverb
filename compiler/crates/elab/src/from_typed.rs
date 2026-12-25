@@ -11994,7 +11994,13 @@ impl<'a> Body<'a> {
         mut params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     ) -> R<()> {
-        let (flow, listed) = self.merge(scope, arrivals, written)?;
+        // a write on a path that leaves before the merge changes nothing here
+        let written: BTreeSet<String> = written
+            .iter()
+            .filter(|x| arrivals.iter().any(|a| a.wrote.contains(*x)))
+            .cloned()
+            .collect();
+        let (flow, listed) = self.merge(scope, arrivals, &written)?;
         let kept = self.join_kept(&j, &mut params)?;
         self.push(Frame::Join {
             j,
