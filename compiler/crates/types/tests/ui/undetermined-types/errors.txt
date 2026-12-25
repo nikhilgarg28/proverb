@@ -1,0 +1,39 @@
+error[P0334]: nothing says the whole type of `t`
+ --> app/main.prvb:9:9
+  |
+9 |     let t = tagged(7);
+  |         ^ its type is `Tagged<_>` so far
+help: State its type in full here, with each `_` filled in.
+
+error[P0334]: nothing says which type `T` is in this call of `count`
+  --> app/main.prvb:14:29
+   |
+14 | fn argument_open() -> u32 { count() }
+   |                             ^^^^^^^ a type argument is not known
+help: write the type in the call, as in `count<..>`
+
+error[P0334]: nothing says the whole type of `nothing`
+  --> app/main.prvb:17:9
+   |
+17 |     let nothing = None;
+   |         ^^^^^^^ its type is `Option<_>` so far
+help: State its type in full here, with each `_` filled in.
+
+warning[W0003]: `t` is never used
+  --> app/main.prvb:31:9
+   |
+31 |     let t = tagged(true);
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+31 |     let _t = tagged(true);
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:31:20
+   |
+ 4 | fn tagged<T>(n: u32) -> Tagged<T> { Tagged { n: n } }
+   |                 --- the parameter `n` is `u32`
+...
+31 |     let t = tagged(true);
+   |                    ^^^^ this is `bool`
+

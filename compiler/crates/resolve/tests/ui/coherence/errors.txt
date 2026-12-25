@@ -19,11 +19,11 @@ help: move the implementation to `app::shapes`, or wrap `Square` in a struct of 
 error[P0109]: `Copy` is implemented for `Vec` in a module that declares neither
    --> app/misc/misc.prvb:8:6
     |
-  8 | impl Copy for Vec<u32> {}
-    |      ^^^^^^^^^^^^^^^^^ written here
+  8 | impl Copy for Vec<u32, Malloc> {}
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^ written here
    ::: std/vec_impl.prvb:455:8
     |
-455 | struct Vec<T: ?Discard, A: ?Discard + Allocator = Global> {
+455 | struct Vec<T: ?Discard, A: ?Discard + Allocator> {
     |        --- the type, declared here
     |
     = the trait is declared in `std::marker`, the type in `std::vec`, and this module is `app::misc`

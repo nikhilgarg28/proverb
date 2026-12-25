@@ -50,7 +50,7 @@ error[P0254]: `S` occurs only inside a projection in the body
    |                                         ^^^^^^^^^^^^^^^ the body
    |
    = a trait value is a value of its body with each hidden type replaced; a type the body does not hold could be anything, so its implementations could not be found
-help: make the body hold `S`, as in `Box<S>`
+help: make the body hold `S`, as in `Box<S, Malloc>`
 
 warning[W0002]: the parameter `v` is never used
   --> app/main.prvb:55:15
@@ -68,7 +68,7 @@ error[P0254]: `T` does not occur in the body
    |                                              ^^^^^^^^^ the body
    |
    = a trait value is a value of its body with each hidden type replaced; a type the body does not hold could be anything, so its implementations could not be found
-help: make the body hold `T`, as in `Box<T>`
+help: make the body hold `T`, as in `Box<T, Malloc>`
 
 warning[W0002]: the parameter `v` is never used
   --> app/main.prvb:59:14

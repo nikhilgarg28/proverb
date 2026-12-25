@@ -1,17 +1,17 @@
 //~ exit 42
 // The fifth push grows an already populated allocation. All five
-// elements own other allocations. No Global is supplied by the caller.
+// elements own other allocations. No Malloc is supplied by the caller.
 use foundation::logical;
 use std::perm::{Heap, Abort};
 
 fn main() -> u32 needs(Heap, Abort) {
-    let mut v: Vec<Box<u32>> = Vec::new();
+    let mut v: Vec<Box<u32, Malloc>, Malloc> = Vec::new();
     v.push(Box::new(42u32));
     v.push(Box::new(2u32));
     v.push(Box::new(3u32));
     v.push(Box::new(4u32));
     v.push(Box::new(5u32));
-    let outer: Box<Vec<Box<u32>>> = Box::new(v);
+    let outer: Box<Vec<Box<u32, Malloc>, Malloc>, Malloc> = Box::new(v);
     drain(outer.into_inner())
 }
 
@@ -19,11 +19,11 @@ trait ReadWord {
     fn read_word(self) -> u32;
 }
 
-impl ReadWord for Box<u32> {
+impl ReadWord for Box<u32, Malloc> {
     fn read_word(self) -> u32 { self.into_inner() }
 }
 
-fn drain<T: ReadWord + ?Discard>(boxes: Vec<T>) -> u32 {
+fn drain<T: ReadWord + ?Discard>(boxes: Vec<T, Malloc>) -> u32 {
     let mut moved = boxes;
     let mut last = 0u32;
     loop {

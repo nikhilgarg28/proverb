@@ -43,7 +43,7 @@ use foundation::mem::{
     layout_size,
     pow2_is_pow2,
 };
-use std::alloc::{AllocId, Allocator, Issuer, Raw, SYS, System, is_pow2};
+use std::alloc::{AllocId, Allocator, Issuer, Malloc, Raw, SYS, is_pow2};
 use std::loans;
 use std::loans::{Lent, Loans};
 use std::marker::Phantom;
@@ -974,20 +974,20 @@ impl<T: ?Discard> Ptr<T> {
         gives(@(q.loc() === a.elem<T>(i)));
 }
 
-// System's allocator implementation calls these helpers so that only
+// Malloc's allocator implementation calls these helpers so that only
 // the Heap module constructs or opens its sealed Bytes and Receipt.
 pub fn system_alloc(size: usize, align: usize) -> Option<
     (
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
+        h: @(n === size && raw.ticket.issuer() === Malloc::id() && raw.bytes.align() >= align),
     ),
 >
     needs(&Heap, @(size > 0 && is_pow2(align)));
 
 pub fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>)
-    needs(@(n > 0 && raw.ticket.issuer() === System::id()));
+    needs(@(n > 0 && raw.ticket.issuer() === Malloc::id()));
 
 pub logic fn cons_init<T: ?Discard>(
     s: Snap<Slot<T>>,

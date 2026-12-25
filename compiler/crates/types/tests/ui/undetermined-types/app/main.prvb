@@ -1,0 +1,35 @@
+// `gen.infer.known`: what nothing in a function says is an error there.
+struct Tagged<T> { n: u32 }
+
+fn tagged<T>(n: u32) -> Tagged<T> { Tagged { n: n } }
+
+fn count<T>() -> u32 { 0 }
+
+fn result_open() -> u32 {
+    let t = tagged(7);
+    let again = t.n;
+    again
+}
+
+fn argument_open() -> u32 { count() }
+
+fn local_open() -> bool {
+    let nothing = None;
+    nothing.is_none()
+}
+
+// fixed by the stated type, a written argument or a later use
+fn known() -> u32 {
+    let t: Tagged<u8> = tagged(7);
+    let mut found = None;
+    if t.n == 7 { found = Some(3u32); }
+    match found { Some(x) => x, None => count<bool>() }
+}
+
+// another error may be the reason a type is open, so only that one shows
+fn incomplete() -> u32 {
+    let t = tagged(true);
+    0
+}
+
+fn main() {}

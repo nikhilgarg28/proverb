@@ -800,7 +800,7 @@ impl<'w> R<'w> {
                     form.span(),
                     "no body",
                 )
-                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S>>`"),
+                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S, Malloc>>`"),
             );
         }
         let old = self.type_namespace;

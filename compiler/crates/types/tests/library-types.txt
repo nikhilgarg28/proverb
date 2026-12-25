@@ -10110,43 +10110,30 @@ std/alloc_impl.prvb:
                 }, {
                     al
                 }, from>
-  52:13 a: System, held by `&`
-  52:23 b: System, held by `&`
-  62:19 self: System, held by `&mut`
+  52:13 a: Malloc, held by `&`
+  52:23 b: Malloc, held by `&`
+  62:19 self: Malloc, held by `&mut`
   62:25 size: usize
   62:38 align: usize
   64:13 a: Loc
   65:13 n: Nat
   66:13 raw: Raw<a, n>
   67:13 h: @(..)
-  75:34 self: System, held by `&mut`
+  75:34 self: Malloc, held by `&mut`
   75:40 raw: Raw<a, n>
-  83:13 a: Global, held by `&`
-  83:23 b: Global, held by `&`
-  95:19 self: Global, held by `&mut`
-  95:25 size: usize
-  95:38 align: usize
-  97:13 a: Loc
-  98:13 n: Nat
-  99:13 raw: Raw<a, n>
-  100:13 h: @(..)
-  105:17 sys: System
-  109:34 self: Global, held by `&mut`
-  109:40 raw: Raw<a, n>
-  112:17 sys: System
-  118:13 a: NoPages, held by `&`
-  118:23 b: NoPages, held by `&`
-  134:19 self: NoPages, held by `&mut`
-  134:25 _size: usize
-  134:39 _align: usize
-  136:13 a: Loc
-  137:13 n: Nat
-  138:13 raw: Raw<a, n>
-  139:13 h: @(..)
-  148:34 self: NoPages, held by `&mut`
-  148:40 raw: Raw<a, n>
-  151:13 issued: @(..)
-  152:13 nobody: @(..)
+  83:13 a: NoPages, held by `&`
+  83:23 b: NoPages, held by `&`
+  99:19 self: NoPages, held by `&mut`
+  99:25 _size: usize
+  99:39 _align: usize
+  101:13 a: Loc
+  102:13 n: Nat
+  103:13 raw: Raw<a, n>
+  104:13 h: @(..)
+  113:34 self: NoPages, held by `&mut`
+  113:40 raw: Raw<a, n>
+  116:13 issued: @(..)
+  117:13 nobody: @(..)
 std/ascii/body.prvb:
   30:16 byte: u8
   38:19 byte: u8
@@ -13447,9 +13434,9 @@ std/boxed_impl.prvb:
   350:13 holds: @(..)
   351:13 storage: VacantBox<T, A>
   369:12 x: T
-  369:22 b: Box<T, Global>
-  370:30 alloc: Global, held by `&mut`
-  374:16 b: Box<T, Global>
+  369:22 b: Box<T, Malloc>
+  370:30 alloc: Malloc, held by `&mut`
+  374:16 b: Box<T, Malloc>
   375:17 _returned: T
   395:26 self: VacantBox<T, A>
   395:32 x: U
@@ -27011,9 +26998,9 @@ std/vec_impl.prvb:
   1550:17 positive: @(..)
   1551:17 raw: Ptr<u8>
   1552:17 raw_at: @(..)
-  1559:18 self: Vec<T, Global>, held by `&mut`
+  1559:18 self: Vec<T, Malloc>, held by `&mut`
   1559:24 x: T
-  1560:30 alloc: Global, held by `&mut`
+  1560:30 alloc: Malloc, held by `&mut`
   1570:16 _unit: ()
   1571:17 _returned: T
   1577:19 self: Vec<T, A>, held by `&mut`

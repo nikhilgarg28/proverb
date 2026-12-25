@@ -452,7 +452,7 @@ impl<T: ?Discard, a: Loc, capacity: Nat> MovedRun<T, a, capacity> {
 
 // The first `len` of `cap` cells hold the elements, the rest are empty.
 // A zero-sized `T` has the largest capacity and a block of no bytes.
-struct Vec<T: ?Discard, A: ?Discard + Allocator = Global> {
+struct Vec<T: ?Discard, A: ?Discard + Allocator> {
     ptr: Ptr<T>,
     a: Loc,
     at: @(ptr.loc() === a),
@@ -1555,9 +1555,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 }
 
-impl<T: ?Discard> Vec<T, Global> {
+impl<T: ?Discard> Vec<T, Malloc> {
     fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(&Heap, &Abort, alloc: &mut Malloc)
         gives(
             @(
                 Self::elems(snap!(final!(self)))
