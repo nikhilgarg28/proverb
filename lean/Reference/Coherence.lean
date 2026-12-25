@@ -70,6 +70,8 @@ partial def headPattern (w : World) : Ty → Option Pattern
         if g.kind == .const then return ← none
         out := out ++ [← headPattern w t]
       return .node k out
+  | .proof => some (.node "@" [])
+  | .arrow a b => do return .node "arrow" [← headPattern w a, ← headPattern w b]
   | t => do return .node "structural-model" [← headPattern w (← structuralSource w t)]
 
 partial def rigidReceiver : Pattern → Pattern

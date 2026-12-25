@@ -1,0 +1,20 @@
+{
+  "question": "Is a `break` in a closure's body unable to leave the loop around the closure?",
+  "spec": [
+    "ops.loop.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn run(f: |u32| -> u32) -> u32 { f(1) }\nfn g() -> u32 {\n    'a: loop {\n        let r = run(|_x: u32| { break 'a 7 });\n        break r;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing around this is labeled `'a`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}
