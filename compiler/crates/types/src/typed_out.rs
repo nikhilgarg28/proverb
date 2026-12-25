@@ -3943,10 +3943,9 @@ impl<'a> Emit<'a> {
     }
 
     fn def_at(&self, tok: Node<'_>) -> Option<Def> {
-        let uses = &self.resolved.files[self.file.0 as usize].uses;
-        uses.binary_search_by_key(&tok.index(), |u| u.at)
-            .ok()
-            .map(|i| uses[i].def)
+        self.resolved.files[self.file.0 as usize]
+            .uses
+            .def(tok.index())
     }
 
     // ---- expressions -------------------------------------------------
@@ -4167,7 +4166,7 @@ impl<'a> Emit<'a> {
     }
 
     /// What a one-segment path means, given its file's resolved names.
-    fn def_of_path_in(&self, n: Node<'_>, uses: &[proverb_resolve::Use]) -> Option<Def> {
+    fn def_of_path_in(&self, n: Node<'_>, uses: &proverb_resolve::Uses) -> Option<Def> {
         let segs: Vec<Node<'_>> = n.children().filter(|c| c.kind() == K::PathSeg).collect();
         if segs.len() != 1 {
             return None;
@@ -4175,9 +4174,7 @@ impl<'a> Emit<'a> {
         let tok = segs[0]
             .children()
             .find(|c| matches!(c.kind(), K::Ident | K::SelfLower | K::SelfUpper))?;
-        uses.binary_search_by_key(&tok.index(), |u| u.at)
-            .ok()
-            .map(|i| uses[i].def)
+        uses.def(tok.index())
     }
 
     fn node_expr(&mut self, n: Node<'_>, ty: t::TyId, kind: t::ExprKind) -> t::Expr {
