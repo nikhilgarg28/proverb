@@ -1,18 +1,19 @@
 {
-  "question": "May a jump leave behind a value of a type parameter that says nothing of `Drop`?",
+  "question": "May a statement follow a tail call?",
   "spec": [
-    "call.jump.rest"
+    "ops.reachable",
+    "call.become"
   ],
   "rfc": "0126",
   "issue": "issues/call-qualifiers.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn done(n: u64) -> u64 { n }\nfn f<T>(_x: T, n: u64) -> u64 { jump done(n) }\n"
+    "app/src/lib.prvb": "fn g(x: u64) -> u64 { x }\nfn f(x: u64) -> u64 { become g(x); 1 }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`_x` may have to be dropped after `done`, as `T` may implement `Drop`, and nothing runs after a `jump`"
+    "contains": "nothing after this `become` runs"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."

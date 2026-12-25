@@ -1,18 +1,18 @@
 {
-  "question": "Is the contract of the function that a jump goes to proved?",
+  "question": "May a tail call pass a borrow of a local variable?",
   "spec": [
-    "call.jump"
+    "call.become.storage"
   ],
   "rfc": "0126",
   "issue": "issues/call-qualifiers.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn at(xs: &[u8], i: usize) -> u8 needs(@(i < xs.len())) { xs[i] }\nfn f(xs: &[u8], i: usize) -> u8 { jump at(&xs, i) }\n"
+    "app/src/lib.prvb": "fn g(x: &u64) -> u64 { x }\nfn f(x: u64) -> u64 {\n    let y = x;\n    become g(&y)\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "nothing here proves `i < xs.len()`"
+    "contains": "`y` is gone when `g` starts, since `f` gives up its storage at a `become`: pass it by value, or use `return`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."

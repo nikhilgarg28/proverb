@@ -1,18 +1,18 @@
 {
-  "question": "May a jump pass a borrow of a local variable?",
+  "question": "May a tail call leave behind a value of a type parameter that says nothing of `Drop`?",
   "spec": [
-    "call.jump.storage"
+    "call.become.rest"
   ],
   "rfc": "0126",
   "issue": "issues/call-qualifiers.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn g(x: &u64) -> u64 { x }\nfn f(x: u64) -> u64 {\n    let y = x;\n    jump g(&y)\n}\n"
+    "app/src/lib.prvb": "fn done(n: u64) -> u64 { n }\nfn f<T>(_x: T, n: u64) -> u64 { become done(n) }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`y` is gone when `g` starts, since `f` gives up its storage at a `jump`: pass it by value, or use `return`"
+    "contains": "`_x` may have to be dropped after `done`, as `T` may implement `Drop`, and nothing runs after a `become`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."

@@ -1,14 +1,14 @@
 {
-  "question": "May a jump pass on a part of a slice that the function was lent?",
+  "question": "May a tail call pass on what the function was lent, also by `&mut`?",
   "spec": [
-    "call.jump.storage"
+    "call.become.storage"
   ],
   "rfc": "0126",
   "issue": "issues/call-qualifiers.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn sum(xs: &[u64], acc: u64) -> u64 {\n    if xs.len() == 0 { return acc; }\n    jump sum(&xs[1..], acc.wrapping_add(xs[0]))\n}\n"
+    "app/src/lib.prvb": "fn put(x: &mut u64, n: u64) gives(@(final!(x) === n)) { x = n; }\nfn f(x: &mut u64) gives(@(final!(x) === 3)) { become put(&mut x, 3) }\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."

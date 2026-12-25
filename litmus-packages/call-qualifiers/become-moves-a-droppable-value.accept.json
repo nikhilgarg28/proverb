@@ -1,0 +1,16 @@
+{
+  "question": "May a tail call pass on a value whose type implements `Drop`?",
+  "spec": [
+    "call.become.rest"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Log { n: u64 }\nimpl Drop for Log { fn drop(&mut self) { self.n = 0; } }\nfn done(n: u64) -> u64 { n }\nfn end(log: Log) -> u64 { log.n }\nfn f(n: u64) -> u64 { become end(Log { n: n }) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

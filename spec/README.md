@@ -71,7 +71,7 @@ predate numbered RFCs without changing their status.
 | [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
 | [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
 | [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFC 0121, accepted, not built) |
-| [126-proposed-inline-and-jump](126-proposed-inline-and-jump.md) | `inline f(..)` and `jump f(..)`: promises about how one call is made (RFC 0126, proposed) |
+| [126-proposed-inline-and-become](126-proposed-inline-and-become.md) | `inline f(..)` and `become f(..)`: promises about how one call is made (RFC 0126, proposed) |
 
 ## Conventions
 

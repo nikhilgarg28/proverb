@@ -8,7 +8,7 @@ when it is out of date.
 | Decision | Date (UTC) | Rules or area | Aliases |
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
-| [A `jump` that would leave a value still to be dropped is an error, and nothing is dropped before it silently](a-jump-with-drops-left-is-an-error.md) | 2026-12-25 03:07Z | `call.jump.rest` (proposed) | — |
+| [A `become` that would leave a value still to be dropped is an error, and nothing is dropped before it silently](a-become-with-drops-left-is-an-error.md) | 2026-12-25 03:07Z | `call.become.rest` (proposed) | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
@@ -86,6 +86,7 @@ when it is out of date.
 | [Derived model relations opaque, like handwritten ones (drop `structural_comparison`)](derived-relations-opaque.md) (superseded by [D83](derived-relations-see-through.md)) | 2026-12-15 19:05Z | derive, search | D82 |
 | [**Derived relations stay see-through**; `structural_comparison` kept, keyed by `expansion.written`](derived-relations-see-through.md) | 2026-12-15 20:47Z | derive, search | D83 |
 | [**Derives go through macros only**; `derive impl` retired once the macro spike shows per-field proofs check once; RFC 0044 rule 4 then goes](derives-through-macros-only.md) | 2026-12-10 07:44Z | derive | D46 |
+| [A development build checks every rule of `inline` and `become`; it makes a normal call at `inline`, and a real tail call at `become`](development-builds-check-inline.md) | 2026-12-25 04:02Z | `call.inline`, `call.become` (proposed) | — |
 | [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) | 2026-12-09 | Core | D21 |
 | [`drop` may take `needs`; all collections generic on allocator from day 0](drop-needs-collections-take-allocator.md) | 2026-12-10 06:00Z | ch03, mem | D45 |
@@ -305,6 +306,7 @@ when it is out of date.
 | [A step has the name of a Lean tactic only where it does the same thing; the others are `simplify`, `learn`, `substitute`, `swap`, `open`, `search`, `check`, `and`, `linear`, `compute` and `or_else`](strategy-steps-have-imperative-names.md) | 2026-12-23 07:30Z | `logic.strategy.steps` (RFC 0101, S10) | — |
 | [Struct fields kept at joins (`v.f === t`); scrutinee rebuilt through arm facts](struct-fields-kept-at-joins.md) | 2026-12-16 06:08Z, 06:09Z | ch14 | D106 |
 | [Syntactic (Paterson-style) impl termination; no size-change; no built-in exceptions](syntactic-impl-termination.md) | 2026-12-09 22:29Z | ch44 | D38 |
+| [A call that takes over the stack frame is written `become f(..)`, not `jump f(..)`](tail-calls-are-written-become.md) | 2026-12-25 04:02Z | `call.word`, `call.become` (proposed) | — |
 | [Term store passed as its own `&mut Store`; the kernel keeps only logic; lowering never sees a kernel](term-store-passed-explicitly.md) | 2026-12-12 05:28Z | compiler | D58 |
 | [Three trusted functions with checked bodies make references to parts: `project_ref`, `project_mut` and `split_mut`; no others](three-trusted-projections.md) | 2026-12-23 04:26Z | `life.rules`, `life.project`, `life.project.exclusive`, `life.split`, `mod.std.trusted.checked`, `core.check.accessor-def` | — |
 | [Nikhil: a trait value that carries a permission is an ordinary trait value whose hidden type is Phantom (built with AnyMk, opened with OpenAny, Phantom when its body and every binder bound are Phantom, so it erases). Core's held trait-value forms (AnyHold, take/put of an Any) are deleted and the dyn-held litmus cases rewritten](trait-value-carrying-permission-is-phantom.md) | 2026-12-18 08:29Z | Core core.any.held; RFC 0080 slice 5 | — |

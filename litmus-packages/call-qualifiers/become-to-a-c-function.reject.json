@@ -1,5 +1,5 @@
 {
-  "question": "May a jump go to a C function?",
+  "question": "May a tail call go to a C function?",
   "spec": [
     "call.known"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::ffi::c_int;\nuse \"stdlib.h\" {\n    trusted \"C standard: any argument above INT_MIN is allowed\"\n    fn abs(n: c_int) -> c_int;\n}\nfn f(x: c_int) -> c_int { jump abs(x) }\n"
+    "app/src/lib.prvb": "use std::ffi::c_int;\nuse \"stdlib.h\" {\n    trusted \"C standard: any argument above INT_MIN is allowed\"\n    fn abs(n: c_int) -> c_int;\n}\nfn f(x: c_int) -> c_int { become abs(x) }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
