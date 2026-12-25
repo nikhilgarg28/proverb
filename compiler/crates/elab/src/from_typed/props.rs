@@ -117,7 +117,7 @@ impl PendingProp {
             })?;
             *ty = t_::tree(st, filled);
         }
-        filled.inductive(types)
+        filled.inductive(st, types)
     }
 
     /// The constants it uses, itself apart.
@@ -132,9 +132,9 @@ impl PendingProp {
 
     /// The kernel's declaration, once nothing is left to find, `types` those
     /// its conditions may name.
-    pub(super) fn inductive(&self, types: TypeDecls<'_>) -> R<Inductive> {
-        let lower = |t: &c::TmTree| {
-            t_::lower_closed_at(types, t).or_else(|_| {
+    pub(super) fn inductive(&self, st: &mut Store, types: TypeDecls<'_>) -> R<Inductive> {
+        let mut lower = |t: &c::TmTree| {
+            t_::lower_closed_at(st, types, t).or_else(|_| {
                 unsupported(
                     self.node,
                     "a proposition the proof checker does not represent",

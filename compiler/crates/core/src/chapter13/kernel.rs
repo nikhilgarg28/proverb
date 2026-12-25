@@ -1013,7 +1013,7 @@ impl LogicalTy {
     }
 
     /// Adds the names of the variables the type mentions.
-    fn variables(&self, st: &Store, out: &mut BTreeSet<String>) {
+    pub fn variables(&self, st: &Store, out: &mut BTreeSet<String>) {
         match self {
             LogicalTy::Ty { r#type } => super::terms::variables(st, r#type.0, out),
             LogicalTy::Snap { s } => super::terms::variables(st, s.0, out),
@@ -1819,6 +1819,11 @@ impl Unadmitted {
             why: format!("`{name}` is not admitted: {why}"),
             binding,
         }
+    }
+
+    /// A snapshot type's definitions, which its declaration alone decides.
+    pub fn snapshot(name: &str, why: String) -> Self {
+        Self::definition(name, why, None)
     }
 
     /// An inductive declaration: a logical type or a declared proposition.
@@ -5545,6 +5550,11 @@ impl<'p> Kernel<'p> {
         &self.program.snaps
     }
 
+    /// The type declarations of the program.
+    pub fn types(&self) -> TypeDecls<'p> {
+        self.program.types()
+    }
+
     fn shape_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Shape> {
         let _shared = self.images.share();
         image_once(&self.images.shapes, t, at, || self.find_shape(st, at, t))
@@ -6391,7 +6401,7 @@ impl<'p> Kernel<'p> {
 
     /// The type of the recursor `rec` at the universe `u`
     /// ([`super::snaps::recursor_type`]).
-    pub(super) fn recursor_type(&self, st: &mut Store, rec: &str, u: u32) -> Result<Tm, String> {
+    pub fn recursor_type(&self, st: &mut Store, rec: &str, u: u32) -> Result<Tm, String> {
         match &mut *self.env.borrow_mut() {
             Ok(env) => super::snaps::recursor_type(st, env, rec, u),
             Err(e) => Err(e.why.clone()),

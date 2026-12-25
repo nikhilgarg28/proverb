@@ -630,7 +630,8 @@ impl Tm {
     }
 
     /// Whether `found` holds of a constant the term names, at any depth,
-    /// the types its shapes are made of included. Stops at the first.
+    /// the types its shapes are made of included. A snapshot type is named
+    /// by its struct, enum or union. Stops at the first.
     pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
         match self {
             Tm::Const { name, .. } => found(name),
@@ -804,13 +805,15 @@ impl Tm {
 
 impl Shape {
     /// [`Tm::any_const`] of the types and propositions the shape is made
-    /// of. The names of its structs, enums, fields and variants are not
-    /// constants.
+    /// of, and of the structs, enums and unions whose snapshot types it
+    /// names. The names of its fields are not constants.
     pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
             Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_const(found)),
-            Shape::Named { args, .. } => args.iter().any(|a| a.any_const(found)),
+            Shape::Named { name, args } => {
+                found(name) || args.iter().any(|a| a.any_const(found))
+            }
         }
     }
 
@@ -932,21 +935,24 @@ pub fn lower_closed(t: &Tm) -> Result<Term, String> {
 }
 
 /// [`lower_under`] in a program that declares `types`
-/// ([`super::kernel::lower_closed_at`]).
+/// ([`super::kernel::lower_closed_at`]), whose ids are `st`'s.
 pub fn lower_under_at(
+    st: &mut Store,
     types: super::lower::TypeDecls<'_>,
     names: &[String],
     t: &Tm,
 ) -> Result<Term, String> {
-    let mut st = super::new_store();
-    let t = intern(&mut st, t)?;
-    super::kernel::lower_under_at(&mut st, types, names, t)
+    let t = intern(st, t)?;
+    super::kernel::lower_under_at(st, types, names, t)
 }
 
 /// [`lower_closed`] in a program that declares `types`
-/// ([`super::kernel::lower_closed_at`]).
-pub fn lower_closed_at(types: super::lower::TypeDecls<'_>, t: &Tm) -> Result<Term, String> {
-    let mut st = super::new_store();
-    let t = intern(&mut st, t)?;
-    super::kernel::lower_closed_at(&mut st, types, t)
+/// ([`super::kernel::lower_closed_at`]), whose ids are `st`'s.
+pub fn lower_closed_at(
+    st: &mut Store,
+    types: super::lower::TypeDecls<'_>,
+    t: &Tm,
+) -> Result<Term, String> {
+    let t = intern(st, t)?;
+    super::kernel::lower_closed_at(st, types, t)
 }

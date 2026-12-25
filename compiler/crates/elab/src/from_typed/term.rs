@@ -678,14 +678,9 @@ mod tests {
         let st = &mut c::new_store();
         let one = mk::nat(st, 1);
         let defs = ["scrutinee", "shape", "arm"].map(|x| (x.to_string(), one, one));
-        let shape = c::ShapeTree::Enum {
+        let shape = c::ShapeTree::Named {
             name: "E".into(),
-            variants: vec![(
-                "E::A".into(),
-                c::ShapeTree::Scalar {
-                    r#type: Box::new(var("shape")),
-                },
-            )],
+            args: vec![var("shape")],
         };
         let t = c::TmTree::Cases {
             s: shape,
@@ -735,29 +730,16 @@ mod tests {
     }
 
     #[test]
-    fn abstraction_counts_record_fields_but_not_enum_alternatives() {
+    fn abstraction_counts_record_fields_but_not_arguments() {
         use c::{ShapeTree as S, TmTree as T};
         let target = c::tree::var("P");
         let proof = |prop: T| S::Proof {
             prop: Box::new(prop),
         };
         let shape = |before: T, after: T| {
-            let x = S::Scalar {
-                r#type: Box::new(T::Bound { i: 0 }),
-            };
-            let variants = ["A", "B"].map(|name| {
-                let fields = vec![("x".into(), x.clone()), ("p".into(), proof(after.clone()))];
-                (
-                    name.into(),
-                    S::Record {
-                        name: name.into(),
-                        fields,
-                    },
-                )
-            });
-            let choice = S::Enum {
+            let choice = S::Named {
                 name: "Choice".into(),
-                variants: variants.into(),
+                args: vec![T::Bound { i: 0 }, after],
             };
             T::ShapeTy {
                 s: S::Record {
@@ -766,15 +748,15 @@ mod tests {
                 },
             }
         };
-        // Both alternatives see the outer first field and their own x.
+        // Both arguments see the outer first field.
         // The existing reference to the first field keeps its binder.
         let st = &mut c::new_store();
         let p = c::tree::id(st, &target);
         let both = c::tree::id(st, &shape(target.clone(), target.clone()));
-        let expected = c::tree::id(st, &shape(T::Bound { i: 1 }, T::Bound { i: 3 }));
+        let expected = c::tree::id(st, &shape(T::Bound { i: 1 }, T::Bound { i: 2 }));
         assert_eq!(abstract_term(st, both, p, 1), Some(expected));
         // A match already equal to its replacement is not an occurrence.
-        for (i, found) in [(2, false), (1, true)] {
+        for (i, found) in [(1, false), (2, true)] {
             let bound = mk::bound(st, i);
             let u = c::tree::id(st, &shape(target.clone(), T::Bound { i }));
             assert_eq!(occurs(st, bound, u), found);

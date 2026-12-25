@@ -324,12 +324,9 @@ pub(super) fn map_shape(
                     .map(|(j, (n, s))| Some((n.clone(), go(s, k + j as u32, f)?)))
                     .collect::<Option<_>>()?,
             },
-            c::ShapeTree::Enum { name, variants } => c::ShapeTree::Enum {
+            c::ShapeTree::Named { name, args } => c::ShapeTree::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(n, s)| Some((n.clone(), go(s, k, f)?)))
-                    .collect::<Option<_>>()?,
+                args: args.iter().map(|t| f(t, k)).collect::<Option<_>>()?,
             },
         })
     }

@@ -15,6 +15,7 @@ use super::{Definition, LogicalTy, Program};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Term, stored};
 use proverb_store::terms::{Store, Sym};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -26,7 +27,7 @@ pub use complete::{complete, derive, with_snapshots};
 /// each field. Its parameters are the logical variables of the declaration's
 /// type and logical parameters that a field's snapshot type mentions, in the
 /// order of the declaration's scope.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapDecl {
     pub name: String,
     pub params: Vec<(String, LogicalTy)>,

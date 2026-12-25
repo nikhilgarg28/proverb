@@ -27,9 +27,10 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
+use proverb_core::chapter13::snaps::field_names;
 use proverb_core::chapter13::terms::{ShapeView, Terms, View, instantiate, mk, shift, unshift};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store};
+use proverb_store::terms::{Id, Store, Sym};
 
 use super::embedded::SetAside;
 use super::term::{
@@ -879,7 +880,7 @@ fn model_at(k: &c::kernel::Kernel<'_>, st: &mut Store, ty: Tm, v: Tm) -> Option<
             return Some(mk::app(st, f, v));
         }
         View::ShapeTy { s } => {
-            let ShapeView::Record { name, .. } = st.shape_view(s) else {
+            let ShapeView::Named { name, .. } = st.shape_view(s) else {
                 return None;
             };
             let f = k.own_model(st.name(name))?.to_string();
@@ -908,7 +909,7 @@ fn is_model(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, v: Tm, ty: Tm) -> 
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         args: &[Tm],
-        of: &[(proverb_store::terms::Sym, c::Shape)],
+        of: &[(Sym, c::Shape)],
         at: &dyn Fn(&mut Store, usize) -> Tm,
     ) -> bool {
         args.len().checked_sub(of.len()).is_some_and(|params| {
@@ -932,10 +933,10 @@ fn is_model(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, v: Tm, ty: Tm) -> 
         }
         // an enum's, where an argument of its type has its own model
         View::Cases { t, arms, s, .. } if t == v => {
-            let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+            let Some(variants) = k.types().variants_of(st, s) else {
                 return false;
             };
-            let (variants, arms) = (st.parts_items(variants), st.tms_items(arms));
+            let arms = st.tms_items(arms);
             return variants.len() == arms.len()
                 && variants.iter().zip(arms).all(|(&(_, payload), arm)| {
                     let ShapeView::Record { fields: of, .. } = st.shape_view(payload) else {
@@ -979,10 +980,9 @@ fn is_model(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, v: Tm, ty: Tm) -> 
             let View::ShapeTy { s } = st.tm_view(ty) else {
                 return false;
             };
-            let ShapeView::Record { fields: of, .. } = st.shape_view(s) else {
+            let Some(of) = k.types().fields_of(st, s) else {
                 return false;
             };
-            let of = st.parts_items(of);
             let field = |st: &mut Store, i: usize| st.tm(View::Field { t: v, f: of[i].0 });
             fields(k, st, &args, &of, &field)
         }
@@ -1171,7 +1171,7 @@ fn facts_after(
     l: &[(String, c::LogicalTy)],
     from: usize,
 ) -> Vec<(Tm, Tm)> {
-    let defs = definitions(st, l);
+    let defs = definitions(k, st, l);
     let mut out = vec![];
     for (h, b) in l[from..].iter().rev() {
         let x = mk::var(st, h);
@@ -1208,18 +1208,21 @@ fn facts_after(
 /// integer's value is not: each value mentions its operands, and reading
 /// those in turn would restate every operand at each use; the linear
 /// procedure reads an integer's model one definition at a time instead.
-fn definitions(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<(String, Tm)> {
+fn definitions(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<(String, Tm)> {
     let mut out: Vec<(String, Tm)> = vec![];
     for (x, a) in l {
         let c::LogicalTy::Defined { r#type, value } = a else {
             continue;
         };
         let read = named_value(st, *value)
-            || match r#type.shape().map(|s| st.shape_view(s)) {
-                Some(ShapeView::Scalar { r#type }) => is_const(st, r#type, "Bool"),
-                Some(ShapeView::Record { .. }) => true,
-                _ => false,
-            };
+            || r#type.shape().is_some_and(|s| match st.shape_view(s) {
+                ShapeView::Scalar { r#type } => is_const(st, r#type, "Bool"),
+                _ => field_names(k.snaps(), st, s).is_some(),
+            });
         if read {
             let value = value.subst(st, &out);
             out.push((x.clone(), value));
@@ -1432,27 +1435,32 @@ fn singleton(
     let View::ShapeTy { s } = st.tm_view(ty) else {
         return None;
     };
-    let value = only_value(st, s)?;
+    let value = only_value(k, st, s)?;
     refl_at(k, st, l, goal, &levels, ty, value)
 }
 
 /// The one value of a shape whose every field is `()` or such a record.
-fn only_value(st: &mut Store, s: c::Shape) -> Option<Tm> {
+fn only_value(k: &c::kernel::Kernel<'_>, st: &mut Store, s: c::Shape) -> Option<Tm> {
     match st.shape_view(s) {
         ShapeView::Scalar { r#type } => match spine(st, r#type)? {
             ("PUnit", levels, args) if args.is_empty() => Some(mk::c(st, "PUnit.unit", &levels)),
             _ => None,
         },
-        ShapeView::Record { fields, .. } => {
-            let values = st
-                .parts_items(fields)
-                .into_iter()
-                .map(|(_, f)| only_value(st, f))
+        // a type that contains itself has no value of this form, and asking
+        // its fields would not end
+        ShapeView::Named { name, .. }
+            if k.types().snap(st.name(name)).is_none_or(|d| d.recursive) =>
+        {
+            None
+        }
+        ShapeView::Record { .. } | ShapeView::Named { .. } => {
+            let values = (k.types().fields_of(st, s)?.into_iter())
+                .map(|(_, f)| only_value(k, st, f))
                 .collect::<Option<Vec<_>>>()?;
             Some(mk::record(st, s, &values))
         }
         // a proof is not a value of data: no one value stands for it
-        ShapeView::Enum { .. } | ShapeView::Proof { .. } => None,
+        ShapeView::Proof { .. } => None,
     }
 }
 
@@ -1871,14 +1879,14 @@ fn solve_reporting(
     // A field of a record value written out is that value (iota, no
     // unfolding): a tuple result's parts read where the result is known.
     // A goal is read through the definitions of the variables it names.
-    let defs = definitions(st, l);
+    let defs = definitions(k, st, l);
     let read = |st: &mut Store, t: Tm| {
         let t = t.subst(st, &defs);
-        record_fields(st, t)
+        record_fields(k, st, t)
     };
     let goal = stated.subst(st, &defs);
     let goal = component_comparisons(k, st, l, goal, &mut FxMap::default());
-    let goal = record_fields(st, goal);
+    let goal = record_fields(k, st, goal);
     let changed = goal != stated;
     let a = &prop(goal);
     if let Some(p) = comparison_iff(k, st, l, goal).or_else(|| ordering_prefix(k, st, l, goal))
@@ -1898,7 +1906,7 @@ fn solve_reporting(
             *t = read(st, *t);
         }
     }
-    let joined = join_values(st, l, goal);
+    let joined = join_values(k, st, l, goal);
     if !joined.is_empty() {
         let eqs: Vec<Along> = written.iter().copied().chain(joined).collect();
         if let Some(p) = along(k, st, l, goal, &eqs, "$rewritten:")
@@ -1958,7 +1966,7 @@ fn solve_reporting(
     // Where the goal names a value that an arm matched, it is read with every
     // such value written out at once, before the steps that would write them
     // out one by one, in each order.
-    let eqs = case_values(st, l);
+    let eqs = case_values(k, st, l);
     let at_values = |st: &mut Store| {
         let some = !eqs.is_empty();
         some.then(|| along(k, st, l, goal, &eqs, CASE_VALUE))?
@@ -2014,7 +2022,7 @@ const CASE_VALUE: &str = "$case-value:";
 /// fact naming `x` (as itself or through its model) is also known at the
 /// variant, where the kernel reads the model of a written variant as the
 /// model's constructor. One equation per local, the last in scope.
-fn case_values(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
+fn case_values(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
     let mut out: Vec<Along> = vec![];
     for (h, a) in l.iter().rev() {
         if h.starts_with(CASE_VALUE) {
@@ -2031,7 +2039,7 @@ fn case_values(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
             // `V(xs) = V(ys)`: each written component of the case's binders
             // `ys` is the other side's
             View::Variant { .. } => {
-                for e in payload_equations(st, x, v, h) {
+                for e in payload_equations(k, st, x, v, h) {
                     if !occurs(st, e.t, e.v) && !out.iter().any(|o| o.t == e.t) {
                         out.push(e);
                     }
@@ -2048,20 +2056,21 @@ fn case_values(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
 
 /// An enum snapshot's variant written out: its shape, the variant's name
 /// and the values of its fields.
-fn variant(st: &Store, t: Tm) -> Option<(c::Shape, &str, Vec<Tm>)> {
+fn variant(st: &Store, t: Tm) -> Option<(c::Shape, Sym, Vec<Tm>)> {
     match st.tm_view(t) {
-        View::Variant { s, v, values } => Some((s, st.name(v), st.tms_items(values))),
+        View::Variant { s, v, values } => Some((s, v, st.tms_items(values))),
         _ => None,
     }
 }
 
 /// The variants of an enum shape, each its name and the types of its
 /// fields.
-fn variants(st: &mut Store, s: c::Shape) -> Option<Vec<(String, Vec<Tm>)>> {
-    let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
-        return None;
-    };
-    let named = mk::parts_named(st, variants);
+fn variants(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    s: c::Shape,
+) -> Option<Vec<(Sym, Vec<Tm>)>> {
+    let named = k.types().variants_of(st, s)?;
     Some(
         named
             .into_iter()
@@ -2093,12 +2102,12 @@ fn lams(st: &mut Store, domains: &[Tm], body: Tm) -> Tm {
 /// `y = x` for each component `y` of `ys` that is a variable and differs
 /// from its `x`: `Eq.rec` along `h` of `Eq.refl x`, at the motive that
 /// states, of a value of variant `V`, that its component is `x`.
-fn payload_equations(st: &mut Store, x: Tm, y: Tm, h: Tm) -> Vec<Along> {
+fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, x: Tm, y: Tm, h: Tm) -> Vec<Along> {
     let (Some((s, v, xs)), Some((_, w, ys))) = (variant(st, x), variant(st, y)) else {
         return vec![];
     };
-    let (v, same_variant) = (v.to_owned(), v == w);
-    let Some(variants) = variants(st, s) else {
+    let (v, same_variant) = (v, v == w);
+    let Some(variants) = variants(k, st, s) else {
         return vec![];
     };
     let Some((_, fields)) = variants.iter().find(|(u, _)| *u == v) else {
@@ -2352,7 +2361,7 @@ fn rewrites(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
 /// `v.f === t` rewrites `v.f` to `t`, a scrutinee fact `v === s` rewrites
 /// `v` to `s`, and the model of a record with known fields, where the
 /// goal reads it, is also the model of those fields written out.
-fn join_values(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Vec<Along> {
+fn join_values(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Vec<Along> {
     let mut out = vec![];
     for (x, a) in l {
         if super::common::found_for(x).is_none() {
@@ -2394,13 +2403,12 @@ fn join_values(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Vec<Al
         if known.is_empty() {
             continue;
         }
-        let ShapeView::Record { fields, .. } = st.shape_view(*s) else {
+        let Some(fields) = field_names(k.snaps(), st, *s) else {
             continue;
         };
         let ty = mk::shape_ty(st, *s);
-        let mut values: Vec<Tm> = mk::parts_named(st, fields)
-            .into_iter()
-            .map(|(f, _)| mk::field(st, var, &f))
+        let mut values: Vec<Tm> = (fields.into_iter())
+            .map(|f| st.tm(View::Field { t: var, f }))
             .collect();
         let mut proof = tm!(st, ["Eq.refl" @[1] ty var]);
         for i in 0..values.len() {
@@ -3012,19 +3020,19 @@ fn abstract_outside_proofs(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Opt
 
 /// `t` with each field of a record value written out replaced by that
 /// field's value.
-pub(super) fn record_fields(st: &mut Store, t: Tm) -> Tm {
+pub(super) fn record_fields(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Tm {
     fn written(st: &Store, t: Tm) -> bool {
         matches!(st.tm_view(t), View::Field { t, .. }
             if matches!(st.tm_view(t), View::Record { .. }))
     }
-    fn go(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
+    fn go(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
         if let Some(&r) = memo.get(&t) {
             return r;
         }
         let r = match st.tm_view(t) {
             View::Field { t: r, f } => {
-                let r = go(st, r, memo);
-                match field_value(st, r, f) {
+                let r = go(k, st, r, memo);
+                match field_value(k, st, r, f) {
                     Some(v) => v,
                     None => {
                         let f = st.name(f).to_owned();
@@ -3033,29 +3041,29 @@ pub(super) fn record_fields(st: &mut Store, t: Tm) -> Tm {
                 }
             }
             View::App { f, a } => {
-                let (f, a) = (go(st, f, memo), go(st, a, memo));
+                let (f, a) = (go(k, st, f, memo), go(k, st, a, memo));
                 mk::app(st, f, a)
             }
             View::Lam { domain, body } => {
-                let (domain, body) = (go(st, domain, memo), go(st, body, memo));
+                let (domain, body) = (go(k, st, domain, memo), go(k, st, body, memo));
                 mk::lam(st, domain, body)
             }
             View::Pi { domain, body } => {
-                let (domain, body) = (go(st, domain, memo), go(st, body, memo));
+                let (domain, body) = (go(k, st, domain, memo), go(k, st, body, memo));
                 mk::pi(st, domain, body)
             }
             View::LetE { ty, value, body } => {
-                let [ty, value, body] = [ty, value, body].map(|t| go(st, t, memo));
+                let [ty, value, body] = [ty, value, body].map(|t| go(k, st, t, memo));
                 mk::let_e(st, ty, value, body)
             }
             View::Record { s, values } => {
                 let values: Vec<Tm> = st.tms_items(values);
-                let values: Vec<Tm> = values.into_iter().map(|v| go(st, v, memo)).collect();
+                let values: Vec<Tm> = values.into_iter().map(|v| go(k, st, v, memo)).collect();
                 mk::record(st, s, &values)
             }
             View::Variant { s, v, values } => {
                 let (v, values) = (st.name(v).to_owned(), st.tms_items(values));
-                let values: Vec<Tm> = values.into_iter().map(|v| go(st, v, memo)).collect();
+                let values: Vec<Tm> = values.into_iter().map(|v| go(k, st, v, memo)).collect();
                 mk::variant(st, s, &v, &values)
             }
             _ => t,
@@ -3069,25 +3077,27 @@ pub(super) fn record_fields(st: &mut Store, t: Tm) -> Tm {
         found
     });
     if found {
-        go(st, t, &mut FxMap::default())
+        go(k, st, t, &mut FxMap::default())
     } else {
         t
     }
 }
 
 /// The value of the field `f` of `r`, a record value written out.
-fn field_value(st: &Store, r: Tm, f: proverb_store::terms::Sym) -> Option<Tm> {
+fn field_value(
+    k: &c::kernel::Kernel<'_>,
+    st: &Store,
+    r: Tm,
+    f: Sym,
+) -> Option<Tm> {
     let View::Record { s, values } = st.tm_view(r) else {
         return None;
     };
-    let ShapeView::Record { fields, .. } = st.shape_view(s) else {
-        return None;
-    };
-    let (fields, values) = (st.parts_items(fields), st.tms_items(values));
+    let (fields, values) = (field_names(k.snaps(), st, s)?, st.tms_items(values));
     if fields.len() != values.len() {
         return None;
     }
-    let i = fields.iter().position(|(g, _)| *g == f)?;
+    let i = fields.iter().position(|g| *g == f)?;
     Some(values[i])
 }
 
@@ -4303,7 +4313,7 @@ fn open_matches(
     }
     let mut opened = Vec::new();
     // the values the enclosing cases matched (`self` is `V(a0, a1)`)
-    let eqs = case_values(st, l);
+    let eqs = case_values(k, st, l);
     let mut moves = Moves::new(None, &eqs);
     for (x, a) in l {
         let Some(p) = prop_of(a).filter(|p| is_rec(st, *p)) else {
@@ -5135,7 +5145,7 @@ pub(super) fn constructors_differ(
     if !is_const(st, goal, "False") {
         return None;
     }
-    if let Some(p) = variants_differ(st, known) {
+    if let Some(p) = variants_differ(k, st, known) {
         return Some(p);
     }
     for (e, x, y) in constructor_equations_of(k, st, l, known) {
@@ -5160,19 +5170,19 @@ pub(super) fn constructors_differ(
 /// point, `cases` into `Bool` (as `Kernel::is_variant` states one), is
 /// `true` at the left side, so also at the right, where it computes
 /// `false`; the prelude's `Bool.eq_false.ne` refutes the two.
-fn variants_differ(st: &mut Store, known: &Facts) -> Option<Tm> {
+fn variants_differ(k: &c::kernel::Kernel<'_>, st: &mut Store, known: &Facts) -> Option<Tm> {
     for &(h, b) in known {
         let Some([ty, x, y]) = eq_parts(st, b) else {
             continue;
         };
         let value = mk::bound(st, 1);
-        let Some(decide) = variant_decider(st, x, y, value) else {
+        let Some(decide) = variant_decider(k, st, x, y, value) else {
             continue;
         };
         let at = bool_eq(st, decide, true);
         let refl = decided_as(st, true);
         let is_left = Along::new(ty, x, y, h).forward(st, at, refl);
-        let decided = variant_decider(st, x, y, y)?;
+        let decided = variant_decider(k, st, x, y, y)?;
         let not_left = decided_as(st, false);
         return Some(tm!(st, ["Bool.eq_false.ne" decided not_left is_left]));
     }
@@ -5183,10 +5193,10 @@ fn variants_differ(st: &mut Store, known: &Facts) -> Option<Tm> {
 /// decision at `z` whether `z` has `x`'s variants along the way to that
 /// point: `true` at `x`, `false` at `y`. `None` where no such point is
 /// written out.
-fn variant_decider(st: &mut Store, x: Tm, y: Tm, z: Tm) -> Option<Tm> {
+fn variant_decider(k: &c::kernel::Kernel<'_>, st: &mut Store, x: Tm, y: Tm, z: Tm) -> Option<Tm> {
     let ((s, left, xs), (_, right, ys)) = (variant(st, x)?, variant(st, y)?);
-    let (left, same_variant) = (left.to_owned(), left == right);
-    let variants = variants(st, s)?;
+    let (left, same_variant) = (left, left == right);
+    let variants = variants(k, st, s)?;
     // under the payload's binders, the decision for the component that
     // differs; `true` alone where the variants already differ
     let inner = if same_variant {
@@ -5196,7 +5206,7 @@ fn variant_decider(st: &mut Store, x: Tm, y: Tm, z: Tm) -> Option<Tm> {
                 return None;
             }
             let component = mk::bound(st, (xs.len() - 1 - i) as u32);
-            variant_decider(st, *a, *b, component)
+            variant_decider(k, st, *a, *b, component)
         })?
     } else {
         bool_const(st, true)
@@ -5244,14 +5254,13 @@ fn known_case(
         let Some((s, name, values)) = variant(st, v) else {
             continue;
         };
-        let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+        let Some(variants) = k.types().variants_of(st, s) else {
             continue;
         };
-        let variants = mk::parts_named(st, variants);
         if y != x || !values.is_empty() || variants.len() + 2 != goal_args.len() {
             continue;
         }
-        let Some(i) = variants.iter().position(|(n, _)| n == name) else {
+        let Some(i) = variants.iter().position(|(n, _)| *n == name) else {
             continue;
         };
         let q = {
@@ -5529,16 +5538,18 @@ struct RecordField {
 }
 
 /// The `n` fields of a record shape.
-fn record_fields_of(st: &mut Store, s: c::Shape, n: usize) -> Option<Vec<RecordField>> {
-    let ShapeView::Record { fields, .. } = st.shape_view(s) else {
-        return None;
-    };
-    let fields = mk::parts_named(st, fields);
+fn record_fields_of(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    s: c::Shape,
+    n: usize,
+) -> Option<Vec<RecordField>> {
+    let fields = k.types().fields_of(st, s)?;
     (fields.len() == n).then(|| {
         fields
             .into_iter()
             .map(|(name, s)| RecordField {
-                name,
+                name: st.name(name).to_string(),
                 ty: field_type(st, s),
                 proof: matches!(st.shape_view(s), ShapeView::Proof { .. }),
             })
@@ -5603,7 +5614,7 @@ fn same_record(
     if s != sy || xs.len() != ys.len() || xs == ys {
         return None;
     }
-    let fields = record_fields_of(st, s, xs.len())?;
+    let fields = record_fields_of(k, st, s, xs.len())?;
     // `forall ps, x = x`, whose binders are those of the first step
     let states = |st: &mut Store, values: &[Tm]| equals_record(st, [ty, x], (s, &fields), values);
     let mut refl = tm!(st, ["Eq.refl" @[1] ty x]);
@@ -5662,7 +5673,7 @@ fn record_fields_of_equations(
         if s != sy || xs.len() != ys.len() {
             continue;
         }
-        let Some(fields) = record_fields_of(st, s, xs.len()) else {
+        let Some(fields) = record_fields_of(k, st, s, xs.len()) else {
             continue;
         };
         for (
@@ -6023,7 +6034,7 @@ fn known_values_read(
     goal: Tm,
     plans: Option<&super::linear::Plans>,
 ) -> Option<Tm> {
-    let defs = definitions(st, l);
+    let defs = definitions(k, st, l);
     let goal = goal.subst(st, &defs);
     let reads = reads_at_known(k, st, l, goal);
     let last = reads.last()?;
