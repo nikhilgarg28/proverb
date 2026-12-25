@@ -164,7 +164,7 @@ partial def needs : Stmt KTm KTy → List Need
   | .join _ _ _ body s | .loop _ _ _ _ _ _ body s => needs body ++ needs s
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .openAny _ _ _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
-  | .release _ _ s => needs s
+  | .release _ _ s | .asm _ _ s | .endAsm s => needs s
   | .jump .. | .continue .. | .break .. | .retPlaces .. | .absurd .. => []
 
 /-! ## What an instance needs -/

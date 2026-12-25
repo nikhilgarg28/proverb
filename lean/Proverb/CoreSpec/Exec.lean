@@ -678,6 +678,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
   | .fnAddr g types idx es => do
     let some sig := D.sig (.fn g) es | throw (err "core.check.fn-address" s!"no function {g}")
     need (!sig.erased) (err "fn.erase.signature" "an erased function has no address")
+    need sig.instruction.isNone (err "asm.instr" "an instruction has no address")
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
@@ -1867,6 +1868,9 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
             { h' with entered := true, exitFn := some target
                       own := if exclusive then some { root := .loc x } else none }
           else h' } s
+  -- what may stand in asm code, and where a block may start and end, is
+  -- `asmFault`'s to say
+  | .asm _ _ s | .endAsm s => inRest <| checkStmt sig J S s
 termination_by s => sizeOf s
 
 /-- `ErasedSig`. -/
@@ -1900,6 +1904,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
 
 /-- `ErasedBody`. -/
 partial def erasedBody : Stmt Tm LT → Chk Unit
+  | .asm .. | .endAsm _ => throw (err "fn.erase.body" "asm code in an erased body")
   | .var x T s => do
     need (O.erasable T) (err "fn.erase.body" s!"the local {x} has a runtime type")
     erasedBody s
@@ -1951,6 +1956,8 @@ def checkFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk Unit := do
   if sig.erased then
     erasedSig O sig
     erasedBody D O body
+  if let some (rule, detail) := asmFault D {} body then
+    throw (.here (err rule detail))
   (checkStmt K D O sig [] (entryState K sig) body).run' {} |>.mapError CoreError.here
 
 end Proverb.CoreSpec

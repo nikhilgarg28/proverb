@@ -1218,6 +1218,9 @@ structure EnumDecl where
   /-- A union (`types.union`): its tag is logical, so it has no `case`
   (`core.check.select`) and holds no tag at run time. -/
   union : Bool := false
+  /-- A register's type (`asm.reg`): in asm code a value is in the register
+  that its first type argument names. -/
+  inRegister : Bool := false
   /-- Declared `Phantom` (`types.class.phantom`): at most one variant, whose
   payloads are Phantom (`types.class.phantom`). -/
   phantom : Bool := false
@@ -1236,6 +1239,8 @@ structure OwnModel where
 indices by name. -/
 structure StructDecl where
   cAbi : Bool := false
+  /-- The register the struct names (`asm.reg`). -/
+  register : Option Register := none
   name : String
   typeParams : List TyParam := []
   indices : List String := []
@@ -3724,6 +3729,13 @@ def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt 
   return ts.length == lead.length && es.length == reqs.length &&
     (reqs.zip es).all fun ((u, b), e) => checkEvidence P e u b
 
+/-- The register that a value of the type is in, in asm code (`asm.reg`):
+the one that the first type argument of a register's type names. -/
+def registerOf (P : Program) (T : Ty) : Option Register := do
+  let .named n (.named r .. :: _) .. := normTy P T | none
+  guard (P.enums.any fun d => d.name == n && d.inRegister)
+  (← P.structs.find? (·.name == r)).register
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f, _ => P.sigs.lookup f
@@ -3762,6 +3774,7 @@ def decls (P : Program) : Decls KTm KTy where
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
+  register := registerOf P
   norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where
@@ -4275,6 +4288,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
             throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
           if fs.erased != msig.erased then
             throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
+          if fs.instruction.isSome then
+            throw (err "asm.instr" s!"{f} is an instruction, which implements no member")
           : Chk Unit).mapError (·.orDecl f)
       : Chk Unit).mapError (·.orDecl owner)
 
@@ -4334,7 +4349,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .assign _ r s => rvalTys r ++ stmtTys s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
-  | .release _ _ s => stmtTys s
+  | .release _ _ s | .asm _ _ s | .endAsm s => stmtTys s
   | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
@@ -4346,7 +4361,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
 partial def stmtNames : Stmt KTm KTy → List String
   | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: stmtNames s
   | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
-  | .endE _ s | .clear _ s => stmtNames s
+  | .endE _ s | .clear _ s | .asm _ _ s | .endAsm s => stmtNames s
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
   | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
@@ -4608,6 +4623,14 @@ def Program.check (P : Program) : Chk Unit := do
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
     checkTupleSignature P name sig
   -- `core.check.logical-results`: the logical results are among the gives
+  for (name, sig) in P.sigs do
+    if sig.instruction.isSome then
+      unless (P.bodies.lookup name).isNone && sig.intrinsic.isNone && !sig.erased && !sig.cAbi && !sig.dropDef
+          && (match sig.ret with | .owned (.tuple []) => true | _ => false) do
+        throw { decl := name, rule := "asm.instr", detail := "an instruction has no body, no other marking and no result" }
+  for t in P.traits do
+    if t.members.any (·.2.instruction.isSome) then
+      throw { decl := t.name, rule := "asm.instr", detail := "a member of a trait is an instruction" }
   for (name, sig) in P.fns do
     if sig.cAbi && (P.bodies.lookup name).isSome then checkForeign P name sig
     if sig.results > sig.gives.length then

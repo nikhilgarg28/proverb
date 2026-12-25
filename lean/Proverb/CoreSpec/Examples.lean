@@ -172,7 +172,7 @@ macro "side" : tactic => `(tactic| first
 
 example : FnChecks toy decls mainSig useOnce := by
   unfold FnChecks useOnce mainSig callConsume
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨(fun h => nomatch h), rfl, ?_⟩
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -235,7 +235,7 @@ example : FnChecks toy decls mainSig useOnce := by
 example : ¬ FnChecks toy decls mainSig useTwice := by
   intro h
   unfold FnChecks useTwice mainSig callConsume at h
-  replace h := h.2
+  replace h := h.2.2
   cases h with | var _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
@@ -272,7 +272,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
 example : ¬ FnChecks toy decls mainSig leak := by
   intro h
   unfold FnChecks leak mainSig at h
-  replace h := h.2
+  replace h := h.2.2
   cases h with | var _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
@@ -316,7 +316,7 @@ def packWithoutPut : Stmt String LTy :=
 
 example : FnChecks toy decls cellSig roundTrip := by
   unfold FnChecks roundTrip cellSig own
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨(fun h => nomatch h), rfl, ?_⟩
   apply Checks.unpack
   · exact PlaceOk.loc rfl
   · rfl
@@ -389,7 +389,7 @@ example : FnChecks toy decls cellSig roundTrip := by
 example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   intro h
   unfold FnChecks packWithoutPut cellSig own at h
-  replace h := h.2
+  replace h := h.2.2
   cases h with
   | unpackNew hp _ _ _ _ _ =>
     obtain ⟨_, _, hl⟩ := hp.loc_inv
@@ -453,7 +453,7 @@ def moveField : Stmt String LTy := .ret (.move (.field (.loc "p") "a")) []
 
 example : FnChecks toy decls pairSig takeApart := by
   unfold FnChecks takeApart pairSig
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨(fun h => nomatch h), rfl, ?_⟩
   apply Checks.destruct
   · exact PlaceOk.loc rfl
   · rfl
@@ -535,7 +535,7 @@ become moved-out. -/
 example : ¬ FnChecks toy decls pairSig moveField := by
   intro h
   unfold FnChecks moveField pairSig at h
-  replace h := h.2
+  replace h := h.2.2
   cases h with | ret _ _ _ _ ho _ _ _ _ _ _ _ _ =>
   cases ho with | move hp _ _ _ _ hw =>
   obtain ⟨_, _, _, hp0, rfl, _⟩ := hp.field_inv
@@ -583,7 +583,7 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
 `&mut`, and afterwards `a` is its old content with the two parts replaced. -/
 example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   unfold FnChecks callBoth pickSig at_
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨(fun h => nomatch h), rfl, ?_⟩
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -655,7 +655,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
 example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   intro h
   unfold FnChecks callBoth pickSig at_ at h
-  replace h := h.2
+  replace h := h.2.2
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>

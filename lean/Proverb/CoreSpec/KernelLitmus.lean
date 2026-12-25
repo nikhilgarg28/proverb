@@ -3858,9 +3858,9 @@ def slot (t : Ty) : Ty := .named "Slot" [t] [] []
 
 /-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
 `cases` into `Bool` is `true` (`isVariant`). -/
-def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
-  let shape : Shape := .enum "Slot" (.ofList
-    [("Empty", positional "Slot::Empty" []), ("Full", positional "Slot::Full" [.scalar A])])
+def slotIs (A : KTm) (s : KTm) (want : String) (name : String := "Slot") : KTy :=
+  let shape : Shape := .enum name (.ofList
+    [("Empty", positional (name ++ "::Empty") []), ("Full", positional (name ++ "::Full") [.scalar A])])
   let arm (w : String) (fields : List KTm) : KTm :=
     fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
   .ty (eq (c "Bool") (.cases shape s (.lam (.shapeTy shape) (c "Bool")) 1 (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
@@ -3904,6 +3904,100 @@ def unionCases : List TraitCase :=
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
+/-! ## Asm code (`asm.code`, `asm.instr`, `asm.reg`) -/
+
+/-- `struct Rax {}`, which names a register, and its like. -/
+def registerDecls : List StructDecl :=
+  [("Rax", "x86_64", "rax"), ("Rcx", "x86_64", "rcx"), ("X0", "aarch64", "x0")].map fun (name, arch, reg) =>
+    { name, fields := [], plain := true, copy := true, register := some { arch, name := reg } }
+
+/-- `union Reg<R, T> { Empty, Full(T) }`, whose values are in the register
+that `R` names. -/
+def regDecl : EnumDecl :=
+  { name := "Reg", typeParams := [{ name := "R" }, { name := "T" }]
+    variants := [("Empty", []), ("Full", [.param "T"])]
+    plain := true, copy := true, union := true, inRegister := true }
+/-- The register `r`, which holds a `bool` or nothing. -/
+def reg (r : String) : Ty := .named "Reg" [.named r [] [] [], .bool] [] []
+
+/-- Instructions: `set d, s` puts `s` in any register, `flip d` needs what
+`d` holds, `nop` takes nothing, and `nopa` is one of another architecture.
+`plainfn` is an ordinary function, and `ghost` an erased one. -/
+def asmFns : List (String × Sig) :=
+  let on (arch text : String) (s : Sig) : Sig := { s with instruction := some { arch, text } }
+  let anyReg : Ty := .named "Reg" [.param "R", .bool] [] []
+  let full (x : String) := slotIs boolTy (v x) "Full" "Reg"
+  [("set", on "x86_64" "set {d}, {s}"
+      { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg), ("s", .val, .bool)]
+        gives := [("h", full (finalName "d"))] }),
+   ("flip", on "x86_64" "flip {d}"
+      { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg)]
+        needs := [{ name := "h", ty := full "d" }], gives := [("g", full (finalName "d"))] }),
+   ("nop", on "x86_64" "nop" {}), ("nopa", on "aarch64" "nop" {}), ("plainfn", {})]
+
+def asmCases : List TraitCase :=
+  let rax := Arg.mut (Tm := KTm) (LT := KTy) (loc "rax")
+  let rcx := Arg.mut (Tm := KTm) (LT := KTy) (loc "rcx")
+  let nTy (r : String) : Ty := .named r [] [] []
+  let bool (b : Bool) : Arg KTm KTy := .val (.const (.bool b))
+  let call (g : String) (types : List Ty) (args : List (Arg KTm KTy)) (needs : List (LArg KTm KTy))
+      (binds : List String) (rest : S) : S :=
+    .assign (loc "unit") (.call { callee := .fn g, types } args needs binds []) (.clear (loc "unit") rest)
+  let nop (rest : S) := call "nop" [] [] [] [] rest
+  let empty (x r : String) (rest : S) : S := .var x (reg r) (.assign (loc x) (.variant (reg r) "Empty" [] []) rest)
+  -- the block's registers, empty, and a place for what a call returns
+  let start (rest : S) : S := .var "unit" (.tuple []) (empty "rax" "Rax" (empty "rcx" "Rcx" (empty "x0" "X0" rest)))
+  let block (body : S → S) : S := start (.asm "x86_64" ["rax", "rcx"] (body (.endAsm (retBool true))))
+  let readRax (h : String) : S := .select (loc "rax") "Full" (v h)
+    (.ret (.copy (.field (.payload (loc "rax") "Full") "0")) [])
+  let case_ (name : String) (body : S) (expect : String) : TraitCase :=
+    { name, enums := [regDecl], structs := registerDecls, sig := { ret := .owned .bool }, body, expect
+      fns := [("pair_get", pairGetSig)] ++ asmFns }
+  [ case_ "a register set, changed in a block and read after it"
+      (start (.asm "x86_64" ["rax"] (call "set" [nTy "Rax"] [rax, bool true] [] ["h"]
+        (call "flip" [nTy "Rax"] [rax] [.term (v "h")] ["g"] (.endAsm (readRax "g")))))) "ok",
+    case_ "what one register holds as the operand for another"
+      (block fun s => call "set" [nTy "Rcx"] [rcx, bool true] [] ["h"]
+        (.select (loc "rcx") "Full" (v "h")
+          (call "set" [nTy "Rax"] [rax, .val (.copy (.field (.payload (loc "rcx") "Full") "0"))] [] ["g"] s))) "ok",
+    case_ "an instruction that needs a value, on a register that holds none"
+      (block fun s => call "set" [nTy "Rcx"] [rcx, bool true] [] ["h"]
+        (call "flip" [nTy "Rax"] [rax] [.term (v "h")] ["g"] s)) "core.check.call",
+    case_ "a register read with no value in it"
+      (start (.asm "x86_64" ["rax"] (nop (.endAsm
+        (.ret (.copy (.field (.payload (loc "rax") "Full") "0")) []))))) "core.check.select",
+    case_ "two blocks, one after the other" (block fun s => nop (.endAsm (.asm "x86_64" ["rcx"] (nop s)))) "ok",
+    case_ "an instruction outside a block" (start (nop (retBool true))) "asm.instr",
+    case_ "an instruction after the end of its block" (block fun s => nop (.endAsm (nop (.asm "x86_64" [] s))))
+      "asm.instr",
+    case_ "an instruction of another architecture" (block fun s => call "nopa" [] [] [] [] s) "asm.instr",
+    case_ "the address of an instruction" (start (.var "p" (.fnPtr [] [] (.tuple []))
+      (.assign (loc "p") (.use (.fnAddr "nop" [] [])) (retBool true)))) "asm.instr",
+    case_ "an ordinary call in a block" (block fun s => call "plainfn" [] [] [] [] s) "asm.code",
+    case_ "a value computed in a block" (block fun s => .var "b" .bool
+      (.assign (loc "b") (.use (.const (.bool true))) s)) "asm.code",
+    case_ "a register written with an assignment in a block" (block fun s => .clear (loc "rax")
+      (.assign (loc "rax") (.variant (reg "Rax") "Full" [.const (.bool true)] []) s)) "asm.code",
+    case_ "a branch in a block" (block fun s => .case (.const (.bool true)) "h" [("true", none, s), ("false", none, s)])
+      "asm.code",
+    case_ "a return out of a block" (start (.asm "x86_64" ["rax"] (nop (retBool true)))) "asm.block",
+    case_ "a jump out of a block" (start (.join "J" [] [] (retBool true)
+      (.asm "x86_64" ["rax"] (nop (.jump "J" []))))) "asm.block",
+    case_ "a block in a block" (block fun s => .asm "x86_64" [] (.endAsm s)) "asm.code",
+    case_ "the end of a block with no start" (start (.endAsm (retBool true))) "asm.block",
+    case_ "a register the block does not list"
+      (start (.asm "x86_64" ["rcx"] (call "set" [nTy "Rax"] [rax, bool true] [] ["h"] (.endAsm (retBool true)))))
+      "asm.operand",
+    case_ "a register of another architecture listed" (start (.asm "x86_64" ["x0"] (.endAsm (retBool true)))) "asm.reg",
+    case_ "a local that is no register listed" (start (.asm "x86_64" ["unit"] (.endAsm (retBool true)))) "asm.reg",
+    case_ "two locals for one register" (start (empty "again" "Rax"
+      (.asm "x86_64" ["rax", "again"] (.endAsm (retBool true))))) "asm.reg",
+    case_ "an ordinary local as an operand" (start (.var "b" .bool (.assign (loc "b") (.use (.const (.bool true)))
+      (.asm "x86_64" ["rax"] (call "set" [nTy "Rax"] [rax, .val (.copy (loc "b"))] [] ["h"]
+        (.endAsm (retBool true))))))) "asm.operand",
+    { case_ "an instruction with a body" (retBool true) "asm.instr" with
+      bodies := [("pair_get", pairGetBody), ("nop", retUnit [])] } ]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `Shares.withWitnesses`
 and `Shares.withCharters`. -/
@@ -3939,7 +4033,8 @@ def programs (base : Program) : List (String × Program) :=
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
-  unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
+  unionCases.map (fun t => (s!"unions, {t.name}", traitProgram P t)) ++
+  asmCases.map fun t => (s!"asm code, {t.name}", traitProgram P t)
 
 /-! ## Erased calls (`fn.erase.body`: erased functions call no cycle) -/
 

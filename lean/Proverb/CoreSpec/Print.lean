@@ -270,6 +270,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
+  | .asm arch xs s => line ("asm " ++ arch ++ " [" ++ commas xs ++ "];") s
+  | .endAsm s => line "end asm;" s
   | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
   | .selectVal o v t h xs s =>
     line ("select " ++ operand o ++ " as " ++ v ++ "(" ++ commas xs ++ ") using " ++
@@ -356,6 +358,7 @@ def flags (s : CoreSpec.FnSig KTm KTy) : String :=
   String.join ([
     (s.erased, "#[erased]"),
     (s.intrinsic.isSome, "#[intrinsic(" ++ (s.intrinsic.map intrinsic).getD "" ++ ")]"),
+    (s.instruction.isSome, (s.instruction.map fun i => "#[instruction(" ++ i.arch ++ ", " ++ i.text.quote ++ ")]").getD ""),
     (s.cAbi, "#[c_abi]"),
     (s.dropDef, "#[drop_def]")].filterMap fun (b, a) => if b then some (a ++ "\n") else none)
 

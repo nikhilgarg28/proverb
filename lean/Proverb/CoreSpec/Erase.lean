@@ -439,7 +439,7 @@ def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
-  | .enter _ _ _ _ _ s | .openAny _ _ _ _ s => 1 + statementCount s
+  | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .asm _ _ s | .endAsm s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
@@ -460,7 +460,7 @@ def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
-  | .openAny _ _ _ _ s => bodyTargets s
+  | .openAny _ _ _ _ s | .asm _ _ s | .endAsm s => bodyTargets s
   | .case _ _ arms => armsTargets arms
   | .casePlace _ _ _ arms => placeArmsTargets arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest => bodyTargets body ++ bodyTargets rest
@@ -3059,6 +3059,7 @@ partial def step : Stmt KTm KTy → LM Unit
         setNames saved
         out := out ++ [(vi, locals, body)]
       emit (.case scrutinee out)
+  | .asm .. | .endAsm _ => throwE (unsupported "asm code")
   -- `select o as V(x..)` by value: a union stores no tag, so each runtime
   -- component of its `V` payload moves into its local.
   | .selectVal o v _ _ xs rest => do

@@ -1,4 +1,4 @@
-import Proverb.CoreSpec.Context
+import Proverb.CoreSpec.Asm
 
 /-!
 # Chapter 13 core, as specified: the checking rules as relations
@@ -686,6 +686,7 @@ partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
+  | .asm _ _ s | .endAsm s => s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
   | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
@@ -704,6 +705,7 @@ declarations answer for as for its own type parameters (`Decls`,
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .asm _ _ s | .endAsm s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
@@ -1180,14 +1182,19 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
                         own := if exclusive then some { root := .loc x } else none }
             else h' } s →
       Checks J S (.enter v f x key facts s)
+  /-- `asm.code`: a register is an ordinary place, so a block changes
+  nothing here. What may stand in it is `asmFault`. -/
+  | asm {J S arch xs s} : Checks J S s → Checks J S (.asm arch xs s)
+  | endAsm {J S s} : Checks J S s → Checks J S (.endAsm s)
 
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`
 (`core.syntax.functions`). `D` carries the bounds of the function's type
 parameters. An erased function's signature and body also meet
-`core.check.erase`. -/
+`core.check.erase`, and every body `asm.code`. -/
 def FnChecks (body : Stmt Tm LT) : Prop :=
   (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
+  asmFault D {} body = none ∧
   Checks K D sig []
     { locals := sig.params.map fun q =>
         (q.1, { ty := q.2.2

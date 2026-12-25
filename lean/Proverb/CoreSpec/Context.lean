@@ -649,6 +649,8 @@ structure Decls (Tm LT : Type) where
   /-- A Phantom type (`types.class.phantom`): its
   values have no runtime representation (`erase.phantom`). -/
   phantom : CTy Tm LT → Prop := fun _ => False
+  /-- The register a value of the type is in, in asm code (`asm.reg`). -/
+  register : CTy Tm LT → Option Register := fun _ => none
   /-- A runtime type with its associated types replaced where they are
   known (`core.check.trait`): what `logic.transport` reads indices from. -/
   norm : CTy Tm LT → CTy Tm LT := id
@@ -1274,7 +1276,7 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
       OperandOk S (.move p) T t S'
   | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S
   | fnAddr {S g types indices es sig R σ} :
-      D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
+      D.sig (.fn g) es = some sig → sig.erased = false → sig.instruction = none → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R →
       Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices, es⟩ σ →
       ClosedArgs K S sig ⟨.fn g, types, indices, es⟩ →

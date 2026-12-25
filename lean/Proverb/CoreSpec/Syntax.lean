@@ -361,6 +361,11 @@ inductive Stmt (Tm LT : Type) where
   /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
   holds (`core.check.enter`). -/
   | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (facts : List String) (rest : Stmt Tm LT)
+  /-- `asm A [x, ..]; s` (`asm.code`): asm code for the architecture `A`
+  starts, where each local `x` is a register. -/
+  | asm (arch : String) (registers : List String) (rest : Stmt Tm LT)
+  /-- `end asm; s` -/
+  | endAsm (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
@@ -489,6 +494,19 @@ def Intrinsic.proved : Intrinsic → Bool
   | .charFrom | .arith _ .proved | .neg .proved | .convert .proved => true
   | _ => false
 
+/-- A machine instruction (`asm.instr`): its architecture and its text for
+the assembler, in which `{x}` stands for the operand `x`. -/
+structure Instruction where
+  arch : String
+  text : String
+  deriving Repr, DecidableEq, Inhabited
+
+/-- A register of an architecture (`asm.reg`), by the assembler's name. -/
+structure Register where
+  arch : String
+  name : String
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
 (`core.syntax.functions`). A function with the C ABI says so
 (`core.check.fn-address`, `core.check.foreign`); whether it implements
@@ -520,6 +538,9 @@ structure FnSig (Tm LT : Type) where
   /-- The primitive operation the function is, which has no body
   (`core.check.prim`). -/
   intrinsic : Option Intrinsic := none
+  /-- The machine instruction the function is, which has no body
+  (`asm.instr`). -/
+  instruction : Option Instruction := none
   /-- The type, const and logical parameters bounded `Closed`, and the
   logical results declared `Closed` (`core.any.witness`). -/
   closed : List String := []

@@ -157,6 +157,8 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 
 -- derived after the type parameter instances above, so a signature's
 -- parameters are written through them
+deriving instance ToJson, FromJson for Instruction
+deriving instance ToJson, FromJson for Register
 deriving instance ToJson, FromJson for FnSig
 
 /-- A signature with no `Closed` parameter is written without the field,
@@ -166,8 +168,11 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig
     let j : Lean.Json := match instToJsonFnSig.toJson s, s.closed with
       | .obj kvs, [] => .obj (kvs.erase "closed")
       | j, _ => j
-    match j, s.module with
-    | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
+    let j := match j, s.module with
+      | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
+      | j, _ => j
+    match j, s.instruction with
+    | .obj kvs, none => .obj (kvs.erase "instruction")
     | j, _ => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (FnSig Tm L) where
@@ -175,6 +180,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       let kvs := if kvs.contains "module" then kvs else kvs.insert "module" .null
+      let kvs := if kvs.contains "instruction" then kvs else kvs.insert "instruction" .null
       instFromJsonFnSig.fromJson? (.obj kvs)
     | _ => instFromJsonFnSig.fromJson? j
 
@@ -316,6 +322,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
+      let kvs := if s.register.isSome then kvs else kvs.erase "register"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -325,6 +332,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
+      let kvs := if kvs.contains "register" then kvs else kvs.insert "register" .null
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
@@ -337,6 +345,7 @@ instance : ToJson EnumDecl where
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
     (if d.linear then [("linear", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
+    (if d.inRegister then [("inRegister", toJson true)] else []) ++
     (if d.phantom then [("phantom", toJson true)] else []))
 
 instance : FromJson EnumDecl where
@@ -354,6 +363,7 @@ instance : FromJson EnumDecl where
              model := ← opt "model" none
              linear := ← opt "linear" false
              union := ← opt "union" false
+             inRegister := ← opt "inRegister" false
              phantom := ← opt "phantom" false }
 deriving instance ToJson, FromJson for BoundDecl
 

@@ -1,7 +1,7 @@
 # Asm blocks in the core
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
 - **Blocks:** the core and elaboration steps of the build of RFC 0121
 - **Rules:** `asm.exact`, `asm.code`, `asm.reg`
 
@@ -36,3 +36,4 @@ contracts and the step from a checked block to machine code, which RFC 0121 alre
 ## Log
 
 - 2026-12-25: opened with the build of asm blocks in the core. The build goes on with A.
+- 2026-12-25: the owner chose A, on a decision card.
