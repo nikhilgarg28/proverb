@@ -7,7 +7,7 @@ use std::boxed::Box;
 #[derive(!Discard)]
 struct Node {
     value: u32,
-    next: Option<Box<Node>>,
+    next: Option<Box<Node, Malloc>>,
 }
 
 fn one(x: u32) -> (n: Node) gives(@(n.value === x), @(n.next === None)) {

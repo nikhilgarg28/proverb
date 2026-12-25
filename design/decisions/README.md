@@ -17,6 +17,7 @@ when it is out of date.
 | [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
 | [An allocator names the Corp that adopts its memory as an associated type, `type Corp: Corp = Heap`; a container's cells are Shares at `A::Corp`, so containers keep one allocator parameter. Built after Heap-only Box and Vec](allocator-names-its-corp.md) | 2026-12-19 19:52Z | `corp.trait`, `mem.containers` | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
+| [An allocator is named by what it is, `Malloc`, `Mimalloc` or `Jemalloc`, and no allocator belongs to the whole program; `Malloc` needs no import](allocators-are-named.md) | 2026-12-25 09:15Z, 16:10Z | `mem.alloc.malloc`, `mem.containers.allocator`, `mod.prelude` | — |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
 | [A const usize length in an array receiver is fixed by the array type](array-trait-lengths.md) | 2026-12-21 | gen.impl.coherence, ops.index, core.check.trait | — |
@@ -326,6 +327,7 @@ when it is out of date.
 | [Std checked once at compiler build (rlib-style), never per user build](std-checked-once-at-compiler-build.md) | 2026-12-10 16:41Z | build | D50 |
 | [Std items marked by a language attribute; attributes a closed table](std-items-marked-by-language-attribute.md) | 2026-12-08 | std, resolve | D8 |
 | [Std lemma library for users; search and elaboration never use std lemmas; search's own facts built in, lemmas in the prelude](std-lemmas-for-users-not-search.md) | 2026-12-09 20:10Z | search | D36 |
+| [`std::logical` has the lemma `modified_at`: what a list has at one index after a write at another or the same](std-says-what-a-write-leaves-at-an-index.md) | 2026-12-25 21:19Z | std, `std::logical` | — |
 | [std's slice API is methods with Rust's names only; functions Rust doesn't have are dropped](std-slices-have-rusts-names-only.md) | 2026-12-24 12:02Z | std::slice, `spec/slice.md` | — |
 | [PROVISIONAL (agent, Worker C): std's trusted `start()` builds the roots `(Abort, Heap, Globals)`; when `main` or a `#[test]` takes roots, the host calls a generated entry that calls `start` and passes each root by value; the trust report lists the roots `main` takes. Open: user code can call the `pub` trusted `start` and so forge roots](std-start-builds-the-roots.md) | 2026-12-18 12:00Z | fn.entry.roots, trust.import.roots.give | — |
 | [Tie std to the compiler without elaboration knowing it (search or Core may)](std-tied-to-compiler-not-elaboration.md) | 2026-12-12 07:16Z | elab | D63 |
