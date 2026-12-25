@@ -1,0 +1,129 @@
+error[P0200]: expected `Buf<4>`, found `Buf<5>`
+  --> app/main.prvb:24:33
+   |
+24 | fn other(a: Buf<5>) -> Buf<4> { a }
+   |                        ------ the function returns `Buf<4>`
+   |                                 ^ this is `Buf<5>`
+
+error[P0200]: expected `Buf<L>`, found `Buf<K>`
+  --> app/main.prvb:25:67
+   |
+25 | fn unknown<const K: usize, const L: usize>(a: Buf<K>) -> Buf<L> { a }
+   |                                                          ------ the function returns `Buf<L>`
+   |                                                                   ^ this is `Buf<K>`
+
+error[P0200]: expected `[u8; K]`, found `[u8; 5]`
+  --> app/main.prvb:26:42
+   |
+26 | fn length<const K: usize>() -> [u8; K] { [0; 5] }
+   |                                ------- the function returns `[u8; K]`
+   |                                          ^^^^^^ this is `[u8; 5]`
+
+error[P0294]: a constant expression cannot use the const parameter `K`
+  --> app/main.prvb:29:45
+   |
+29 | fn grown<const K: usize>(a: Buf<K>) -> Buf<{K + 1}> { a }
+   |                                             ^ `K` has no value here
+   |
+   = a const argument is `K` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic
+help: declare another const parameter for the result, as in `const M: usize`, and state how it depends on `K` in `needs`
+
+error[P0294]: a constant expression cannot use the const parameter `N`
+  --> app/main.prvb:30:40
+   |
+30 | struct Twice<const N: usize> { b: [u8; N * 2] }
+   |                                        ^ `N` has no value here
+   |
+   = a const argument is `N` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic
+help: declare another const parameter for the result, as in `const M: usize`, and state how it depends on `N` in `needs`
+
+error[P0200]: expected `usize`, found a `bool`
+  --> app/main.prvb:33:19
+   |
+33 | fn truth(_a: Buf<{true}>) {}
+   |                   ^^^^ this is a `bool`
+
+error[P0207]: `3 - 4` is not a value of `usize`
+  --> app/main.prvb:34:19
+   |
+34 | fn below(_a: Buf<{3 - 4}>) {}
+   |                   ^^^^^ less than 0
+   |
+   = the values of `usize` are 0 to 18446744073709551615
+
+error[P0207]: `SIZE / 0` is not a value of `usize`
+  --> app/main.prvb:35:21
+   |
+35 | fn by_zero(_a: Buf<{SIZE / 0}>) {}
+   |                     ^^^^^^^^ a division by 0
+   |
+   = the values of `usize` are 0 to 18446744073709551615
+
+error[P0207]: `1 << 64` is not a value of `usize`
+  --> app/main.prvb:36:21
+   |
+36 | fn too_far(_a: Buf<{1 << 64}>) {}
+   |                     ^^^^^^^ out of the range of `usize`
+   |
+   = the values of `usize` are 0 to 18446744073709551615
+
+error[P0201]: `Buf` takes 1 generic argument, and 0 are given
+  --> app/main.prvb:37:13
+   |
+37 | fn none(_a: Buf) {}
+   |             ^^^ 0 here
+
+error[P0201]: `Buf` takes 1 generic argument, and 2 are given
+  --> app/main.prvb:38:15
+   |
+38 | fn two(_a: Buf<1, 2>) {}
+   |               ^^^^^^ 2 here
+
+error[P0295]: a const argument in the head of an implementation is a const parameter
+  --> app/main.prvb:41:6
+   |
+41 | impl Buf<4> { fn four(&self) {} }
+   |      ^^^^^^ this names the number 4
+   |
+   = an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number
+help: give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`
+
+error[P0295]: a const argument in the head of an implementation is a const parameter
+  --> app/main.prvb:42:15
+   |
+42 | impl Name for Pair<4, 5> { fn name(&self) -> usize { 0 } }
+   |               ^^^^^^^^^^ this names the number 4
+   |
+   = an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number
+help: give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`
+
+error[P0235]: overlapping implementations of `Name`
+  --> app/main.prvb:43:1
+   |
+16 | impl<T, const N: usize> Name for Named<T, N> { fn name(&self) -> usize { N } }
+   | ---- the earlier implementation
+...
+43 | impl<const N: usize> Name for Named<Buf<N>, N> { fn name(&self) -> usize { N } }
+   | ^^^^ this head has an instance in common with an earlier implementation
+   |
+   = bounds, associated outputs and logical indices do not distinguish implementation heads
+help: use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation
+
+error[P0295]: the const parameter `N` is written twice in the head of an implementation
+  --> app/main.prvb:43:31
+   |
+43 | impl<const N: usize> Name for Named<Buf<N>, N> { fn name(&self) -> usize { N } }
+   |                               ^^^^^^^^^^^^^^^^ `N` stands for two const arguments
+   |
+   = an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number
+help: give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`
+
+error[P0295]: the const parameter `N` is written twice in the head of an implementation
+  --> app/main.prvb:44:22
+   |
+44 | impl<const N: usize> Pair<N, N> { fn both(&self) {} }
+   |                      ^^^^^^^^^^ `N` stands for two const arguments
+   |
+   = an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number
+help: give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`
+

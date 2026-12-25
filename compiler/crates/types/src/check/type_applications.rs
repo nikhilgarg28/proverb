@@ -18,10 +18,11 @@ impl Fcx<'_, '_> {
             | Kind::Never
             | Kind::Nat
             | Kind::LogicInt
+            | Kind::Numeral(_)
             | Kind::Prop => return true,
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
-            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => return self.ground(t),
-            Kind::Arrow(a, b) => return self.ground(a) && self.ground(b),
+            Kind::Slice(t) | Kind::Lent(t, _) => return self.ground(t),
+            Kind::Array(a, b) | Kind::Arrow(a, b) => return self.ground(a) && self.ground(b),
             Kind::FnPtr(l, result, _) if self.ground(result) => l,
             _ => return false,
         };
@@ -99,7 +100,7 @@ impl Fcx<'_, '_> {
             self.logical_arguments(data, list, span);
         }
         if data.generics.len() != self.tys.len(list)
-            || data.generics.iter().any(|p| p.kind != GenericKind::Type)
+            || data.generics.iter().any(|p| p.kind == GenericKind::Logical)
         {
             return;
         }
@@ -181,6 +182,14 @@ impl Fcx<'_, '_> {
             };
             let expected = self.tys.subst(*declared, &actual);
             let found = match self.tys.kind(actual[i]) {
+                // a const parameter in a proof is its value's model
+                // (`types.param.const.value`)
+                Kind::Param(j) if self.f.generics.get(j as usize).is_some_and(|g| g.counts) => {
+                    if matches!(self.tys.kind(expected), Kind::Nat | Kind::Int(IntTy::Usize)) {
+                        continue;
+                    }
+                    self.mk(Kind::Nat)
+                }
                 Kind::Param(j) => match self.f.logical_tys.get(j as usize) {
                     Some(Some(t)) => *t,
                     _ => continue,
