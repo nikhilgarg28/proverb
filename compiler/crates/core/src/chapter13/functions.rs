@@ -104,10 +104,10 @@ fn scope_members(p: &Program) -> FxMap<String, ScopeMember> {
         for (member, function) in &d.members {
             match member.as_str() {
                 "enter" => {
-                    let known = members.entry(function.clone()).or_default();
+                    let known = members.entry(function.to_string()).or_default();
                     known.enter.get_or_insert(i);
                 }
-                "exit" => members.entry(function.clone()).or_default().exit = true,
+                "exit" => members.entry(function.to_string()).or_default().exit = true,
                 _ => {}
             }
         }

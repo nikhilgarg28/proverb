@@ -257,14 +257,14 @@ pub(super) type Held = HashMap<String, Vec<bool>>;
 /// change both or neither.
 fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
     match t {
-        Ty::Param { name } => ps.push(name.clone()),
+        Ty::Param { name } => ps.push(name.to_string()),
         Ty::Tuple { elems, .. } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
         Ty::Array { elem, .. } | Ty::Slice { elem } => holds_inline(held, elem, nodes, ps),
         Ty::Named { name, args, .. } => {
             let Some(hs) = held.get(name.as_str()) else {
                 return;
             };
-            nodes.push(name.clone());
+            nodes.push(name.to_string());
             for (a, h) in args.iter().zip(hs) {
                 if *h {
                     holds_inline(held, a, nodes, ps);

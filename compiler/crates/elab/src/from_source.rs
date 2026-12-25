@@ -19,7 +19,7 @@ use crate::from_typed::{
 pub enum ForeignDecl {
     Function(String, String),
     Struct(String, Option<String>),
-    Alias(String, c::Ty),
+    Alias(c::Name, c::Ty),
 }
 
 /// Keep publication outside Core. Type checking already establishes the
@@ -114,7 +114,7 @@ pub fn foreign_declarations(
                         size: matches!(i, IntTy::Isize | IntTy::Usize),
                     },
                     Kind::Adt(a, _) => Ty::Named {
-                        name: item_path(resolved, sigs, a),
+                        name: item_path(resolved, sigs, a).into(),
                         args: List::new(),
                         indices: List::new(),
                         evidence: Default::default(),
@@ -132,7 +132,7 @@ pub fn foreign_declarations(
                     }
                 };
                 if public {
-                    emit(ForeignDecl::Alias(item.name.clone(), ty));
+                    emit(ForeignDecl::Alias(item.name.clone().into(), ty));
                 }
             }
             _ => {}

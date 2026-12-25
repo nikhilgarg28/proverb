@@ -192,7 +192,7 @@ fn held_relations(
         let at = scope.iter().position(|q| q.name == x).unwrap_or_else(|| {
             named.push((mk::var(st, &c::kernel::model_name(&x)), ty));
             scope.push(c::TyParam {
-                name: x.clone(),
+                name: x.clone().into(),
                 bounds: vec![],
                 maybe_linear: true,
                 copy: false,
@@ -624,15 +624,15 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
             continue;
         }
         // the head, its parameters named by position
-        let sigma: Vec<(String, c::Ty)> = m
+        let sigma: Vec<(c::Name, c::Ty)> = m
             .type_params
             .iter()
             .enumerate()
             .map(|(i, q)| {
                 (
-                    q.name.clone(),
+                    q.name,
                     c::Ty::Param {
-                        name: format!("${i}"),
+                        name: format!("${i}").into(),
                     },
                 )
             })

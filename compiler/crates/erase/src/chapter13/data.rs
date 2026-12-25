@@ -203,9 +203,7 @@ impl Members {
                 let mut defaults = decl.defaults.iter().map(|(member, _)| member);
                 defaults.any(|member| {
                     let own = c::kernel::lookup(&i.members, member).is_some();
-                    !own && cx
-                        .overridden()
-                        .contains(&(self.family, member.as_str().into()))
+                    !own && cx.overridden().contains(&(self.family, *member))
                 })
             }),
         })
@@ -408,11 +406,11 @@ fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
 fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> Ty {
     cx.close(
         &Ty::Assoc {
-            r#trait: b.r#trait.clone(),
+            r#trait: b.r#trait,
             args: std::iter::once(t.clone())
                 .chain(b.args.iter().cloned())
                 .collect(),
-            name: a.to_string(),
+            name: a.into(),
             indices: List::new(),
             evidence: c::Evidence(evidence.to_vec().into()),
         },

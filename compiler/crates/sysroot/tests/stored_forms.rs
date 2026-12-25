@@ -43,7 +43,10 @@ fn bounds_read_back_with_any_fields_present() {
                 r#trait: "T".into(),
                 args: args.into(),
                 indices: indices.into(),
-                bindings: bindings.into(),
+                bindings: bindings
+                    .iter()
+                    .map(|(n, t)| (n.into(), t.clone()))
+                    .collect(),
             },
         );
     }

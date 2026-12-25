@@ -3,7 +3,7 @@
 use super::Follow;
 use super::types::{Head, Id, List, NONE, Size, Sym, Types};
 use crate::chapter13::{
-    self as c, AnyBinder, Callee, Intrinsic, Len, Operand, RVal, Stmt, Ty, TyParam, erase,
+    self as c, AnyBinder, Callee, Intrinsic, Len, Name, Operand, RVal, Stmt, Ty, TyParam, erase,
 };
 use crate::intern::FxSet;
 use std::sync::Arc;
@@ -124,7 +124,7 @@ impl<'a> Names<'a> {
 
 /// The type parameters that a trait's members are written over.
 fn lead(t: &c::TraitDecl) -> impl Iterator<Item = &str> {
-    std::iter::once("Self").chain(t.params.iter().map(String::as_str))
+    std::iter::once("Self").chain(t.params.iter().map(|x| &**x))
 }
 
 impl<'p> Follow<'p> {
@@ -424,7 +424,7 @@ impl<'p> Follow<'p> {
             .iter()
             .map(|(n, b)| (self.kept.types.sym(n), self.bound(b, &names)))
             .collect();
-        let mut all = |ns: &[String]| ns.iter().map(|n| self.kept.types.sym(n)).collect();
+        let mut all = |ns: &[Name]| ns.iter().map(|n| self.kept.types.sym(n)).collect();
         Trait {
             brings,
             params: t.params.len(),
@@ -438,7 +438,7 @@ impl<'p> Follow<'p> {
     }
 
     /// Each member with its function, if a program runs that as one.
-    fn named(&mut self, members: &[(String, String)]) -> Vec<(Sym, Option<FnId>)> {
+    fn named(&mut self, members: &[(Name, Name)]) -> Vec<(Sym, Option<FnId>)> {
         members
             .iter()
             .map(|(m, g)| {

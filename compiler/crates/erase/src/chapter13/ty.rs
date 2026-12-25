@@ -320,7 +320,7 @@ impl fmt::Display for RTy {
 }
 
 /// The type parameters of the item being lowered, bound to closed types.
-pub(crate) type Subst = Vec<(String, Ty)>;
+pub(crate) type Subst = Vec<(Name, Ty)>;
 
 pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
     if params.len() != args.len() {
@@ -328,14 +328,14 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
     }
     Ok(params
         .iter()
-        .map(|p| p.name.clone())
+        .map(|p| p.name)
         .zip(args.iter().cloned())
         .collect())
 }
 
 /// The evidence for the bounds of each type parameter of the item being
 /// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
-pub(crate) type EvSubst = Vec<(String, Vec<c::Ev>)>;
+pub(crate) type EvSubst = Vec<(c::Name, Vec<c::Ev>)>;
 
 /// Whether a type has no part that replacing type parameters or normalizing
 /// can change: a parameter, an associated type or a trait value type.
@@ -506,7 +506,7 @@ impl<'p> Cx<'p> {
                 indices,
                 reqs,
             } => Some(c::Ev::Impl {
-                name: name.clone(),
+                name: *name,
                 // An associated type left as it is would hold this evidence's
                 // evidence, and that of the next call twice as much.
                 types: self
@@ -572,7 +572,7 @@ impl<'p> Cx<'p> {
                     .find_map(|e| {
                         let (m, si, _) = self.named_impl(e)?;
                         let b = c::Bound {
-                            r#trait: m.r#trait.clone(),
+                            r#trait: m.r#trait.clone().into(),
                             args: m.args.iter().map(|u| replace(u, &si)).collect(),
                             indices: List::new(),
                             bindings: List::new(),
@@ -626,12 +626,12 @@ impl<'p> Cx<'p> {
         let lengths = impl_lengths(m);
         let keys = &types[m.type_params.len().min(types.len())..];
         if keys.len() == lengths.len() {
-            let names = lengths.iter().map(|(i, _)| m.indices[*i].0.clone());
+            let names = lengths.iter().map(|(i, _)| c::Name::new(&m.indices[*i].0));
             return names.zip(keys.iter().cloned()).collect();
         }
         let key = |(i, size): &(usize, Len)| {
             let len = size.at_index(self.st, *indices.get(*i)?)?;
-            Some((m.indices[*i].0.clone(), length_key(len)))
+            Some((c::Name::new(&m.indices[*i].0), length_key(len)))
         };
         lengths.iter().filter_map(key).collect()
     }
@@ -652,7 +652,7 @@ impl<'p> Cx<'p> {
         let mut s: Subst = m
             .type_params
             .iter()
-            .map(|q| q.name.clone())
+            .map(|q| q.name)
             .zip(types.iter().cloned())
             .collect();
         s.extend(self.impl_lengths(&m, types, indices));
@@ -688,9 +688,7 @@ impl<'p> Cx<'p> {
     /// evidence for its declared bounds: along the first path of
     /// supertraits to it (Erase.lean `broughtEv`).
     pub(crate) fn brought_ev(&self, p: &c::TyParam, es: &[c::Ev], b: &c::Bound) -> Option<c::Ev> {
-        let me = Ty::Param {
-            name: p.name.clone(),
-        };
+        let me = Ty::Param { name: p.name };
         let at =
             |c: &c::Bound| c.r#trait == b.r#trait && super::own_bound(self, c, &[]).args == b.args;
         let (k, via) = self.impls().path_to(&me, &p.bounds, &mut { at })?;
@@ -732,7 +730,7 @@ impl<'p> Cx<'p> {
                 indices,
                 evidence,
             } => Ty::Named {
-                name: name.clone(),
+                name: *name,
                 args: all(args).into(),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
@@ -755,8 +753,8 @@ impl<'p> Cx<'p> {
             } => {
                 let ts = all(args);
                 let kept = Ty::Assoc {
-                    r#trait: r#trait.clone(),
-                    name: name.clone(),
+                    r#trait: *r#trait,
+                    name: *name,
                     args: ts.clone().into(),
                     indices: indices.clone(),
                     evidence: evidence.clone(),

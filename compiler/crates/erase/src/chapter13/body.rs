@@ -612,7 +612,7 @@ impl<'p> Fx<'_, 'p> {
         let types: c::List<Ty> = f.types.iter().map(|t| self.close(t)).collect();
         let evs: c::List<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
         let (g, types, evs) = match &f.callee {
-            Callee::Fn { g } => (g.clone(), types, evs),
+            Callee::Fn { g } => (*g, types, evs),
             Callee::Member {
                 r#trait, args, m, ..
             } => {
@@ -657,7 +657,7 @@ impl<'p> Fx<'_, 'p> {
             return Ok(None);
         };
         let sig = self.signature_at(&f)?;
-        Ok(Some((f.g, f.types, f.evs, sig)))
+        Ok(Some((f.g.to_string(), f.types, f.evs, sig)))
     }
 
     fn args(&mut self, params: &[(String, (CMode, Ty))], args: &[CArg]) -> Result<Vec<Arg>> {
@@ -929,7 +929,7 @@ impl<'p> Fx<'_, 'p> {
             let this = "$dropped".to_string();
             self.names.insert(this.clone(), Bind::Place(p, t.clone()));
             let f = c::Target {
-                callee: Callee::Fn { g },
+                callee: Callee::Fn { g: g.into() },
                 types,
                 indices: List::new(),
                 evidence,
@@ -2288,12 +2288,12 @@ pub(crate) fn member_fn(
         let own = c::kernel::lookup(&decl.members, m)
             .map_or(&[][..], |sig| c::member_evidence(&evs, &sig.type_params));
         let evs = reqs.iter().chain(own).cloned().collect();
-        return Ok((g.clone(), all.into(), evs));
+        return Ok(((*g), all.into(), evs));
     }
     let g = c::kernel::lookup(&decl.defaults, m)
         .ok_or_else(|| unsupported("a member its implementation does not name"))?;
     let all = args.iter().cloned().chain(types).collect();
-    Ok((g.clone(), all, evs))
+    Ok(((*g), all, evs))
 }
 
 /// The arguments of an instance by parameter: its types, then a
@@ -2318,7 +2318,7 @@ fn bind_member(sig: &c::FnSig, args: &[Ty]) -> Result<Subst> {
         if sig.type_params.iter().any(|p| p.name == name) {
             return Err(unsupported("an invalid array length binder"));
         }
-        subst.push((name.to_owned(), key.clone()));
+        subst.push((name.to_owned().into(), key.clone()));
     }
     if lengths.next().is_some() {
         return Err(unsupported("an extra array length"));
@@ -2331,13 +2331,13 @@ fn bind_member(sig: &c::FnSig, args: &[Ty]) -> Result<Subst> {
 pub(crate) type Resolved = (String, c::List<Ty>, c::List<c::Ev>, RuntimeSig);
 /// [`Resolved`] with the signature as it is declared.
 struct Called<'p> {
-    g: String,
+    g: c::Name,
     types: c::List<Ty>,
     evs: c::List<c::Ev>,
     sig: std::borrow::Cow<'p, c::FnSig>,
 }
 /// [`Resolved`] without the signature.
-pub(crate) type Resolved3 = (String, c::List<Ty>, c::List<c::Ev>);
+pub(crate) type Resolved3 = (c::Name, c::List<Ty>, c::List<c::Ev>);
 
 /// What translation needs of a signature at closed types: no contract, and
 /// no type parameters.

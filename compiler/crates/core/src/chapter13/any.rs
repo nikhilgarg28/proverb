@@ -13,8 +13,8 @@ use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Len, List, LogicalTy, Mode, Operand, Program, RVal, Shape,
-    Stmt, Target, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
+    AnyBinder, Bound, FnResult, FnSig, Len, List, LogicalTy, Mode, Name, Operand, Program, RVal,
+    Shape, Stmt, Target, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
@@ -169,7 +169,7 @@ impl Ty {
                 indices,
                 evidence,
             } => Ty::Named {
-                name: name.clone(),
+                name: *name,
                 args: all(st, args).into(),
                 indices: tms(st, indices).into(),
                 evidence: evidence.clone(),
@@ -190,8 +190,8 @@ impl Ty {
                 indices,
                 evidence,
             } => Ty::Assoc {
-                r#trait: r#trait.clone(),
-                name: name.clone(),
+                r#trait: *r#trait,
+                name: *name,
                 args: all(st, args).into(),
                 indices: tms(st, indices).into(),
                 evidence: evidence.clone(),
@@ -219,7 +219,7 @@ impl Ty {
                                     .iter()
                                     .map(|t| t.inst_any(st, d + 1, tys, inst))
                                     .collect();
-                                (i.clone(), args)
+                                (*i, args)
                             })
                             .collect();
                         (bounds, *m)
@@ -305,10 +305,10 @@ pub fn any_at(st: &mut Store, cs: &[Ty], ts: &[Tm], body: &Ty) -> Ty {
 }
 
 /// The bounds of a binder at the witnesses given (`boundsAt`).
-pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[(String, Vec<Ty>)]) -> Vec<Bound> {
+pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[(Name, List<Ty>)]) -> Vec<Bound> {
     bs.iter()
         .map(|b| Bound {
-            r#trait: b.0.clone(),
+            r#trait: b.0,
             args: b.1.iter().map(|t| any_at(st, cs, ts, t)).collect(),
             indices: List::new(),
             bindings: List::new(),
@@ -324,17 +324,17 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
     scope
         .iter()
         .map(|p| TyParam {
-            name: any_binder_in(&p.name),
+            name: any_binder_in(&p.name).into(),
             ..p.clone()
         })
         .chain(bs.iter().enumerate().map(|(i, (bounds, maybe_linear))| {
             TyParam {
-                name: any_binder(0, i),
+                name: any_binder(0, i).into(),
                 bounds: bounds
                     .iter()
                     .map(|(i, args)| Bound {
-                        r#trait: i.clone(),
-                        args: args.clone().into(),
+                        r#trait: *i,
+                        args: args.clone(),
                         indices: List::new(),
                         bindings: List::new(),
                     })
@@ -394,7 +394,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
         )
     };
     match t {
-        Ty::Param { name } => Some(name.clone()),
+        Ty::Param { name } => Some(name.to_string()),
         Ty::Ptr { target } => Some(format!("Ptr<{}>", any_skeleton_at(k, target, holes)?)),
         Ty::Slice { elem } => Some(format!("[{}]", any_skeleton_at(k, elem, holes)?)),
         Ty::Array {
@@ -954,11 +954,13 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                 if let Ty::Any { binders, .. } = ty {
                     let cs: Vec<Ty> = types
                         .iter()
-                        .map(|x| Ty::Param { name: x.clone() })
+                        .map(|x| Ty::Param {
+                            name: x.clone().into(),
+                        })
                         .collect();
                     let ts: Vec<Tm> = logicals.iter().map(|x| mk::var(st, x)).collect();
                     out.extend(types.iter().zip(binders).map(|(x, b)| TyParam {
-                        name: x.clone(),
+                        name: x.clone().into(),
                         bounds: bounds_at(st, &cs, &ts, &b.0),
                         maybe_linear: b.1,
                         copy: false,

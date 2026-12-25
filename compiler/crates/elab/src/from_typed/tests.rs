@@ -2009,7 +2009,7 @@ fn a_trait_and_its_implementation_reach_core() {
     assert!(size[0].members[0].1.type_params.is_empty());
     assert_eq!(
         prog.impls[0].members,
-        vec![("size".to_string(), "app::impl#1::size".to_string())]
+        vec![("size".into(), "app::impl#1::size".into())]
     );
     assert!(!prog.fns.iter().any(|f| f.0 == "app::Size::size"));
 }

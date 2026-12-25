@@ -43,7 +43,7 @@ impl Types<'_> {
                 };
                 let reqs = self.evidence_for_bounds(st, node, &name, impls, &types)?;
                 Ok(c::Ev::Impl {
-                    name,
+                    name: name.into(),
                     types: types.into(),
                     indices: indices.into(),
                     reqs: reqs.into(),
@@ -63,7 +63,7 @@ impl Types<'_> {
             t::ImplRef::Builtin { elems, impls, .. } => {
                 let types = self.tys(st, node, elems)?;
                 Ok(c::Ev::Impl {
-                    name: c::kernel::tuple_scope_impl_name(elems.len()),
+                    name: c::kernel::tuple_scope_impl_name(elems.len()).into(),
                     reqs: (impls.iter().zip(&types))
                         .map(|(r, ty)| self.evidence(st, node, r, Some(ty)))
                         .collect::<R<Vec<_>>>()?
@@ -222,8 +222,8 @@ impl Types<'_> {
         // the types a trait's declaration names, where `me` meets it
         let sigma = |tr: &str, me: &c::Ty, args: &[c::Ty]| {
             let params = traits.get(tr).map_or(&[][..], |b| &b.params);
-            let mut sigma = vec![("Self".to_string(), me.clone())];
-            sigma.extend(params.iter().cloned().zip(args.iter().cloned()));
+            let mut sigma = vec![(c::Name::new("Self"), me.clone())];
+            sigma.extend(params.iter().map(c::Name::from).zip(args.iter().cloned()));
             sigma
         };
         let recv = self.ty(st, node, ty)?;

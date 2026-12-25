@@ -250,7 +250,7 @@ impl Types<'_> {
             elems.push(super::bind_ty(st, u.clone(), &before, 0));
         }
         Ok(ResultTuple {
-            types: sig.type_params.iter().map(|p| p.name.clone()).collect(),
+            types: sig.type_params.iter().map(|p| p.name.to_string()).collect(),
             bounds: f
                 .type_params
                 .iter()
@@ -681,9 +681,9 @@ impl Body<'_> {
         // The call may be of an implementation's own function, which does
         // not take the trait's arguments: the types are those written, and
         // the logical arguments the last ones declared.
-        let mut sigma: Vec<(String, c::Ty)> = vec![];
+        let mut sigma: Vec<(c::Name, c::Ty)> = vec![];
         for (x, &u) in r.types.iter().zip(&callee.types) {
-            sigma.push((x.clone(), self.body_ty(node, u)?));
+            sigma.push((x.clone().into(), self.body_ty(node, u)?));
         }
         let mut indices = vec![];
         if let c::Callee::Member { indices: outer, .. } = target.callee {
@@ -710,8 +710,8 @@ impl Body<'_> {
         // the type the call's own type gives it: selection worked out what
         // that associated type is here.
         let known = |y: &str| {
-            (sigma.iter().map(|(x, _)| x))
-                .chain(values.iter().map(|(x, _)| x))
+            (sigma.iter().map(|(x, _)| &**x))
+                .chain(values.iter().map(|(x, _)| &**x))
                 .any(|x| x == y)
                 || y.parse::<usize>().is_ok()
         };

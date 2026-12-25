@@ -899,7 +899,10 @@ fn to_ty(t: &RTy) -> Ty {
                 .iter()
                 .map(|group| {
                     (
-                        group.iter().map(|i| (i.to_string(), vec![])).collect(),
+                        group
+                            .iter()
+                            .map(|i| (c::Name::new(i), List::new()))
+                            .collect(),
                         false,
                     )
                 })
@@ -908,7 +911,7 @@ fn to_ty(t: &RTy) -> Ty {
             body: Box::new(to_ty(payload)),
         },
         RTyKind::Named { name, args } => Ty::Named {
-            name: name.to_string(),
+            name: *name,
             args: all(args).into(),
             indices: List::new(),
             evidence: Default::default(),
@@ -1003,7 +1006,7 @@ impl Linker<'_, '_> {
         }
         for (name, ty) in &foreign.aliases {
             let id = self.runtime(&self.cx.rty(ty)?)?;
-            self.image().type_exports.push((name.clone(), Some(id)));
+            self.image().type_exports.push((name.to_string(), Some(id)));
         }
         Ok(())
     }
@@ -1226,7 +1229,7 @@ impl Linker<'_, '_> {
                         let rt = self.cx.rty(ft)?;
                         if let Some(ty) = self.id(&rt)? {
                             fields.push(Field {
-                                name: f.clone(),
+                                name: f.to_string(),
                                 ty,
                             });
                         }

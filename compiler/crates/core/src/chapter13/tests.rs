@@ -1833,7 +1833,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
             maybe_linear: false,
             copy: false,
             bounds: vec![Bound {
-                r#trait: tr.name.clone(),
+                r#trait: tr.name.clone().into(),
                 args: super::List::new(),
                 indices: super::List::new(),
                 bindings: bindings.into(),

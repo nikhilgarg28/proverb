@@ -744,7 +744,7 @@ impl<'p> Follow<'p> {
             && let Some((_, (_, c::Ty::Named { name, .. }))) = sig.params.first()
         {
             return Needs::Drop {
-                name: name.clone(),
+                name: name.to_string(),
                 types,
             };
         }

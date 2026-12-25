@@ -387,9 +387,7 @@ impl Cx<'_> {
         let parts: Vec<Ty> = i
             .type_params
             .iter()
-            .map(|q| Ty::Param {
-                name: q.name.clone(),
-            })
+            .map(|q| Ty::Param { name: q.name })
             .collect();
         // each component meets the trait by its parameter's one bound
         let met = |u: &Ty| c::Ev::Bound {
@@ -398,7 +396,7 @@ impl Cx<'_> {
             via: List::new(),
         };
         let me = c::Ev::Impl {
-            name: i.name.clone(),
+            name: i.name.clone().into(),
             types: parts.clone().into(),
             indices: List::new(),
             reqs: parts.iter().map(met).collect(),
@@ -407,8 +405,8 @@ impl Cx<'_> {
             self,
             msig,
             &c::kernel::lead_at(t, vec![]),
-            &vec![("Self".to_string(), i.ty.clone())],
-            &vec![("Self".to_string(), vec![me])],
+            &vec![("Self".into(), i.ty.clone())],
+            &vec![("Self".into(), vec![me])],
             &i.type_params,
         );
         let mut sig = c::FnSig {
@@ -420,8 +418,8 @@ impl Cx<'_> {
         let n = parts.len();
         // a component's associated type, its index erased
         let of = |name: &str, j: usize| Ty::Assoc {
-            r#trait: i.r#trait.clone(),
-            name: name.to_string(),
+            r#trait: i.r#trait.clone().into(),
+            name: name.into(),
             args: vec![parts[j].clone()].into(),
             indices: List::new(),
             evidence: c::Evidence([met(&parts[j])].into()),
@@ -451,9 +449,9 @@ impl Cx<'_> {
         let call = |j: usize, held: Option<Place>| RVal::Call {
             f: Target {
                 callee: Callee::Member {
-                    r#trait: i.r#trait.clone(),
+                    r#trait: i.r#trait.clone().into(),
                     args: vec![parts[j].clone()].into(),
-                    m: m.to_string(),
+                    m: m.into(),
                     indices: List::new(),
                 },
                 types: List::new(),
@@ -701,7 +699,7 @@ pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitD
 /// The traits whose member tables a shared body takes for the type
 /// parameter `p`: each bound and, transitively, its supertraits, first
 /// occurrence first (`Kernel.Program.boundClosure`).
-pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
+pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Name> {
     bound_refs(cx, p).into_iter().map(|b| b.r#trait).collect()
 }
 
@@ -712,9 +710,7 @@ pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
 /// equalities constrain the implementation but do not select it.
 pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let impls = c::kernel::Impls::new(cx.p, &[]);
-    let me = c::Ty::Param {
-        name: p.name.clone(),
-    };
+    let me = c::Ty::Param { name: p.name };
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
         for j in impls.closure_types(&me, b) {
@@ -744,14 +740,10 @@ pub(crate) fn bound_at(
 ) -> c::Bound {
     let close = |t| cx.close_ev(t, s, evs, params, scope);
     c::Bound {
-        r#trait: b.r#trait.clone(),
+        r#trait: b.r#trait,
         args: b.args.iter().map(close).collect(),
         indices: b.indices.clone(),
-        bindings: b
-            .bindings
-            .iter()
-            .map(|(n, t)| (n.clone(), close(t)))
-            .collect(),
+        bindings: b.bindings.iter().map(|(n, t)| (*n, close(t))).collect(),
     }
 }
 
@@ -766,7 +758,7 @@ pub(crate) fn own_bound(cx: &Cx<'_>, b: &c::Bound, scope: &[c::TyParam]) -> c::B
 pub(crate) fn runtime_members<'p>(
     cx: &Cx<'p>,
     r#trait: &str,
-) -> Result<Vec<&'p (String, c::FnSig)>> {
+) -> Result<Vec<&'p (c::Name, c::FnSig)>> {
     let decl = trait_decl(cx, r#trait)?;
     Ok(decl.members.iter().filter(|(_, s)| !s.erased).collect())
 }
@@ -884,7 +876,7 @@ pub struct Foreign {
     pub functions: std::collections::BTreeMap<String, String>,
     /// C layouts, including ones reachable only through a header.
     pub structs: Vec<(String, Option<String>)>,
-    pub aliases: Vec<(String, c::Ty)>,
+    pub aliases: Vec<(c::Name, c::Ty)>,
 }
 
 impl Foreign {

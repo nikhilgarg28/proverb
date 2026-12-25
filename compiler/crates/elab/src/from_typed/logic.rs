@@ -5201,7 +5201,9 @@ impl Types<'_> {
             c::Ty::Int { width, signed, .. } => scalar(t_::int_ty(*width, *signed)),
             c::Ty::Param { name } => match sub.iter().find(|(p, _)| p == name) {
                 Some((_, s)) => Ok((*s).clone()),
-                None => scalar(c::TmTree::Var { x: name.clone() }),
+                None => scalar(c::TmTree::Var {
+                    x: name.to_string(),
+                }),
             },
             c::Ty::Ptr { target } => {
                 let inner = self.core_shape(node, target, sub, active)?;
@@ -8850,7 +8852,7 @@ impl Types<'_> {
             let model = self
                 .model_type(node, *a)
                 .unwrap_or_else(|_| snapshot.clone());
-            sigma.push((q.name.clone(), snapshot));
+            sigma.push((q.name.to_string(), snapshot));
             sigma.push((k::model_name(&q.name), model));
         }
         Ok(own.ty.subst(&sigma))

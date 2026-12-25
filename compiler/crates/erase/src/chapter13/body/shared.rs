@@ -200,7 +200,7 @@ pub(super) struct Shared {
     /// record on entry.
     params: FxMap<String, (Operand, Operand)>,
     /// The record of each type parameter: a byte pointer.
-    records: FxMap<String, LocalId>,
+    records: FxMap<c::Name, LocalId>,
     /// The records made on entry for dynamic types that are not a type
     /// parameter, as byte pointers.
     built: Vec<(Ty, Operand)>,
@@ -395,7 +395,7 @@ impl Fx<'_, '_> {
             return self
                 .sh()
                 .params
-                .get(name)
+                .get(name.as_str())
                 .cloned()
                 .ok_or_else(|| unsupported("a type parameter of another function"));
         }
@@ -1682,7 +1682,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             mode: Mode::Value,
             limits: None,
         });
-        records.insert(p.name.clone(), r);
+        records.insert(p.name, r);
     }
     for p in &sig.type_params {
         for b in bound_refs(fx.cx, p) {
@@ -1696,7 +1696,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 limits: None,
             });
             tables.push(TableSlot {
-                param: p.name.clone(),
+                param: p.name.to_string(),
                 bound: own_bound(cx, &b, &fx.scope),
                 local: l,
             });
@@ -1869,7 +1869,7 @@ impl Fx<'_, '_> {
             let ps = decl_params(self.cx, t);
             let s: Subst = ps
                 .iter()
-                .map(|p| p.name.clone())
+                .map(|p| p.name)
                 .zip(args.iter().cloned())
                 .collect();
             // the evidence the type carries for those bounds
@@ -2282,7 +2282,7 @@ pub(crate) fn lower_uncalled(
     aborting_entry(cx, inst.name.to_string(), r#trait, &sig.1)
 }
 
-fn member_sig<'p>(cx: &Cx<'p>, r#trait: &str, member: &str) -> Result<&'p (String, c::FnSig)> {
+fn member_sig<'p>(cx: &Cx<'p>, r#trait: &str, member: &str) -> Result<&'p (c::Name, c::FnSig)> {
     runtime_members(cx, r#trait)?
         .into_iter()
         .find(|(name, _)| *name == member)
@@ -2312,9 +2312,9 @@ pub(crate) fn lower_thunk(
     let (mut fx, closed) = thunk_fx(cx, inst, r#trait, sig, &s)?;
     let target = c::Target {
         callee: Callee::Member {
-            r#trait: r#trait.to_string(),
+            r#trait: r#trait.into(),
             args: inst.types.to_vec().into(),
-            m: m.clone(),
+            m: (*m),
             indices: List::new(),
         },
         types: List::new(),
@@ -2435,7 +2435,7 @@ fn trait_subst(cx: &Cx<'_>, r#trait: &str, ts: &[Ty]) -> Result<Subst> {
     if ts.len() != 1 + decl.params.len() {
         return Err(unsupported("a trait at the wrong number of arguments"));
     }
-    Ok(std::iter::once("Self".to_string())
+    Ok(std::iter::once(c::Name::new("Self"))
         .chain(decl.params.iter().cloned())
         .zip(ts.iter().cloned())
         .collect())
@@ -2458,9 +2458,7 @@ fn lower_generic_thunk(
     let own: Vec<Ty> = sig
         .type_params
         .iter()
-        .map(|p| Ty::Param {
-            name: p.name.clone(),
-        })
+        .map(|p| Ty::Param { name: p.name })
         .collect();
     // the member's own type parameters meet their bounds by those bounds
     let own_ev = sig.type_params.iter().flat_map(c::kernel::bound_evs);
@@ -2468,9 +2466,9 @@ fn lower_generic_thunk(
     // argument or result concretely, so adapt its actual representation.
     let target = c::Target {
         callee: Callee::Member {
-            r#trait: r#trait.to_string(),
+            r#trait: r#trait.into(),
             args: inst.types.to_vec().into(),
-            m: m.to_string(),
+            m: m.into(),
             indices: List::new(),
         },
         types: own.into(),
@@ -2483,7 +2481,7 @@ fn lower_generic_thunk(
         ));
     };
     let call = c::Target {
-        callee: Callee::Fn { g },
+        callee: Callee::Fn { g: g.into() },
         types,
         indices: List::new(),
         evidence,
@@ -2532,9 +2530,7 @@ pub(crate) fn lower_entry(
     fx.given_witnesses(table, from.field(cx, r#trait)?, given);
     fx.load_witnesses(&callee.type_params);
     let types: Vec<Ty> = (callee.type_params.iter())
-        .map(|p| Ty::Param {
-            name: p.name.clone(),
-        })
+        .map(|p| Ty::Param { name: p.name })
         .collect();
     let evidence: Vec<_> = (callee.type_params.iter())
         .flat_map(c::kernel::bound_evs)
@@ -2559,7 +2555,7 @@ struct Passed {
 
 /// The record of each type parameter of an entry, and the tables of their
 /// bounds.
-type Witnesses = (FxMap<String, LocalId>, Vec<TableSlot>);
+type Witnesses = (FxMap<c::Name, LocalId>, Vec<TableSlot>);
 
 impl Passed {
     /// `sig` is the member's signature and `closed` that of the function.
@@ -2696,7 +2692,7 @@ impl Fx<'_, '_> {
         for p in own {
             let r = self.new_local(&format!("{}.record", p.name), byte_ptr());
             param(r);
-            records.insert(p.name.clone(), r);
+            records.insert(p.name, r);
         }
         for p in own {
             for b in bound_refs(self.cx, p) {
@@ -2705,7 +2701,7 @@ impl Fx<'_, '_> {
                 let local = self.new_local(&format!("{}.{family}", p.name), table);
                 param(local);
                 tables.push(TableSlot {
-                    param: p.name.clone(),
+                    param: p.name.to_string(),
                     bound: at(&b, self),
                     local,
                 });
@@ -2715,7 +2711,7 @@ impl Fx<'_, '_> {
     }
 
     /// Start the body of an entry.
-    fn begin(&mut self, result: RTy, records: FxMap<String, LocalId>, tables: Vec<TableSlot>) {
+    fn begin(&mut self, result: RTy, records: FxMap<c::Name, LocalId>, tables: Vec<TableSlot>) {
         let mark = self.new_local("mark", self.cx.usize_rty());
         self.shared = Some(Shared {
             params: FxMap::default(),
@@ -2768,14 +2764,14 @@ impl Fx<'_, '_> {
             let Root::Local(record) = record.root else {
                 unreachable!("a temporary")
             };
-            self.sh().records.insert(p.name.clone(), record);
+            self.sh().records.insert(p.name, record);
         }
         for (param, bound) in bounds {
             let word = next(self);
             let local = self.entry_cast(word, RTy::table(&bound.r#trait));
-            let param = param.clone();
+            let param = *param;
             self.sh().tables.push(TableSlot {
-                param,
+                param: param.to_string(),
                 bound,
                 local,
             });
@@ -2822,16 +2818,16 @@ fn decl_params<'a>(cx: &Cx<'a>, t: &Ty) -> &'a [c::TyParam] {
 fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
     match t {
         Ty::Named { name, .. } => {
-            let params: Vec<String> =
+            let params: Vec<c::Name> =
                 match (declared(&cx.p.structs, name), declared(&cx.p.enums, name)) {
-                    (Some(d), _) => d.type_params.iter().map(|q| q.name.clone()).collect(),
-                    (None, Some(d)) => d.type_params.iter().map(|q| q.name.clone()).collect(),
+                    (Some(d), _) => d.type_params.iter().map(|q| q.name).collect(),
+                    (None, Some(d)) => d.type_params.iter().map(|q| q.name).collect(),
                     (None, None) => {
                         return Err(unsupported("a named type that is not a struct or an enum"));
                     }
                 };
             let open = Ty::Named {
-                name: name.clone(),
+                name: *name,
                 args: params.into_iter().map(|name| Ty::Param { name }).collect(),
                 indices: List::new(),
                 evidence: Default::default(),
@@ -2846,7 +2842,7 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
             let open = Ty::Tuple {
                 elems: (0..elems.len())
                     .map(|i| Ty::Param {
-                        name: format!("T{i}"),
+                        name: format!("T{i}").into(),
                     })
                     .collect(),
                 proofs: List::new(),
@@ -2869,11 +2865,11 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     let [t] = &*inst.types else {
         return Err(unsupported("shared glue of other than one type"));
     };
-    let names: Vec<String> = match t {
+    let names: Vec<c::Name> = match t {
         Ty::Named { args, .. } | Ty::Tuple { elems: args, .. } => args
             .iter()
             .map(|a| match a {
-                Ty::Param { name } => name.clone(),
+                Ty::Param { name } => *name,
                 _ => unreachable!("an open constructor"),
             })
             .collect(),
@@ -2905,9 +2901,9 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
     let n = names.len();
-    let bounds: Vec<(String, c::Bound)> = decl_params(cx, t)
+    let bounds: Vec<(c::Name, c::Bound)> = decl_params(cx, t)
         .iter()
-        .flat_map(|p| bound_refs(cx, p).into_iter().map(|b| (p.name.clone(), b)))
+        .flat_map(|p| bound_refs(cx, p).into_iter().map(|b| (p.name, b)))
         .collect();
     let total = n + bounds.len();
     let rp = fx.temp(RTy::ptr(RTy::record(total)));
@@ -2927,7 +2923,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
                     .element(Index::Literal(i as u64)),
             )),
         ));
-        fx.sh().records.insert(p.clone(), r);
+        fx.sh().records.insert(*p, r);
         fx.load_witness(p, r);
     }
     // The member tables of the declared bounds, after the records.
@@ -2944,7 +2940,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         );
         fx.entry(Stmt::Assign(Place::local(l), Value::PointerCast(at, tid)));
         fx.sh().tables.push(TableSlot {
-            param: p.clone(),
+            param: p.to_string(),
             bound: b.clone(),
             local: l,
         });
@@ -3141,7 +3137,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     }
     // Closed witnesses must have static tables in all profiles. Until
     // partial specialization is available, specialize the entire instance.
-    if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
+    if sig
+        .type_params
+        .iter()
+        .any(|p| sig.closed.iter().any(|x| *x == p.name))
+    {
         return Some(Requirement::concrete());
     }
     use proverb_core::generics::instances::InstanceUse;
@@ -3176,7 +3176,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     for target in targets {
         let types = close(&target.types);
         let (g, types, evidence) = match &target.callee {
-            Callee::Fn { g } => (g.clone(), types, target.evidence.clone()),
+            Callee::Fn { g } => (*g, types, target.evidence.clone()),
             Callee::Member {
                 r#trait, args, m, ..
             } => {
@@ -3215,7 +3215,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
                 needs_new_table(cx, &sig.type_params, types, vec![], &evidence)
             });
             needs.concrete |= new_table == Some(true);
-            needs.callees.push(g);
+            needs.callees.push(g.to_string());
         }
     }
     (needs.concrete || !needs.callees.is_empty()).then_some(needs)

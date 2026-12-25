@@ -186,9 +186,10 @@ pub(super) fn join(
     for (name, path) in &tr.members {
         let path = d.path_of(*path);
         if let Some(Declared { sig, default }) = member(path) {
-            row.members.push((name.clone(), sig));
+            row.members.push((name.clone().into(), sig));
             if default {
-                row.defaults.push((name.clone(), path.to_owned()));
+                row.defaults
+                    .push((name.clone().into(), path.to_owned().into()));
             }
         }
     }

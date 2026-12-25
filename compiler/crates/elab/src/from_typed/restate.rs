@@ -568,9 +568,7 @@ pub(super) fn runtime(
         types: sig
             .type_params
             .iter()
-            .map(|p| c::Ty::Param {
-                name: p.name.clone(),
-            })
+            .map(|p| c::Ty::Param { name: p.name })
             .collect(),
         indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
         // each bound by itself (`core.check.evidence`)
@@ -579,9 +577,7 @@ pub(super) fn runtime(
             .iter()
             .flat_map(|p| {
                 (0..p.bounds.len()).map(|k| c::Ev::Bound {
-                    recv: c::Ty::Param {
-                        name: p.name.clone(),
-                    },
+                    recv: c::Ty::Param { name: p.name },
                     k,
                     via: List::new(),
                 })
