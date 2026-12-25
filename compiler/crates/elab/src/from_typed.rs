@@ -4399,7 +4399,11 @@ fn admit_decider(
             proved,
         } => {
             let ((name, shape, functional), (ok, ok_shape, proof)) = (*decider, *ok);
-            if !admit_measured(st, p, k, sources, at, &name, &shape, lower(&functional)?)? {
+            // `ok` is proved from the equations of both fns, and a fn may be
+            // without one
+            if k.view().statement(st, &fuel::unfold_name(&d.of)).is_none()
+                || !admit_measured(st, p, k, sources, at, &name, &shape, lower(&functional)?)?
+            {
                 return unsupported(d.node, equation);
             }
             admit_measured(st, p, k, sources, at, &ok, &ok_shape, lower(&proof)?)?;
