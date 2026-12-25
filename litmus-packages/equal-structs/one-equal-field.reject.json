@@ -1,0 +1,17 @@
+{
+  "question": "Are two structs equal because one of their fields is?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.hole.principle"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Point { x: u32, y: u32, tag: Nat }\n\nfn whole(p: &Point, q: &Point) needs(@(p.x === q.x)) gives(@(p === q)) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the function's guarantee at this return"
+  }
+}

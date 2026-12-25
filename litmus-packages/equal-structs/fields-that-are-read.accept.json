@@ -1,0 +1,13 @@
+{
+  "question": "Does a hole know that equal structs have equal fields, where the goal or a fact reads one?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.hole.principle"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Point { x: u32, y: u32, tag: Nat }\n\nfn goal(p: &Point, q: &Point) needs(@(p === q)) gives(@(q.x === p.x)) {}\nfn fact(p: &Point, q: &Point) needs(@(p === q), @(p.tag === 4)) gives(@(q.tag + 1 === 5)) {}\nfn linked(p: &Point, q: &Point, r: &Point) needs(@(p === q), @(q === r)) gives(@(p.x === r.x)) {}\n"
+  }
+}

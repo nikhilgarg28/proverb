@@ -86,6 +86,7 @@ logic fn small(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) {
 | Taking the goal apart by its form | Yes | Yes: `&&` leaves two different goals |
 | Putting in a known value, `x === 3` or `m === Some(x)` | Yes: one direction, and `x` or `m` is gone | Yes |
 | Reading `a === b` as `b === a` | Yes | Yes |
+| `x.f === y.f` from `x === y`, for structs | Yes: the goal or a fact reads the field `f` | Yes: nothing is left to prove |
 | `f(a) === f(b)` from `a === b` | Yes: the goal has `f` in it | Yes: one equation for each argument |
 | `a === c` from `a === b` and `b === c` | Yes: the facts have `b` in them | Yes: nothing is left to prove |
 | Reading `decide!(p) === true` as `p`, and `=== false` as `!p` | Yes | Yes |
@@ -161,7 +162,12 @@ proof about an argument that differs is an argument too, since the two proofs th
 have different types; `rewrite` or `g.substitute()` handles it. Going the other way, from
 `a === b` to `f(a) === f(b)` as a new fact, is not a step, since any `f` would do.
 One such `f` is fixed by the language, the model of a value: RFC 0110 made that a
-step, from equal snapshots to equal models.
+step, from equal snapshots to equal models. Another is a field that the goal or a
+fact already reads. The owner added that step on 2026-12-25
+([record](../decisions/equal-structs-have-equal-fields.md)), when the build of RFC
+0115 showed that no contract about an object behind an `Own` could be proved by `_`
+without it: an accessor says which object it lends, and the contract speaks of a
+field of that object.
 
 With `sym` read off the facts too, most uses of `congr` and `sym` for a goal can be
 `_`. `subst` and `rewrite` stay with the programmer.
@@ -228,7 +234,7 @@ splits on facts by itself (`logic.strategy.search`).
 | `logic.hole.goal` | `litmus-packages/proof-holes/goal-taken-apart.accept.json`, `litmus-packages/proof-holes/forall-goal.accept.json`, `litmus-packages/proof-holes/if-goal.accept.json`, `litmus-packages/proof-holes/known-value.accept.json`, `litmus-packages/proof-holes/decided-condition.accept.json`, `litmus-packages/proof-holes/equal-arguments.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/if-in-a-value.reject.json`, `litmus-packages/proof-holes/equation-of-variables.reject.json`, `litmus-packages/proof-holes/constructors-not-listed.reject.json`, `litmus-packages/proof-holes/equal-for-another-reason.reject.json`, `litmus-packages/proof-holes/argument-in-a-proof.reject.json`, `litmus-packages/proof-holes/record-by-its-fields.reject.json` |
 | `logic.hole.ruled-out` | `litmus-packages/proof-holes/other-side.accept.json`, `litmus-packages/proof-holes/ruled-out-in-turn.accept.json`, `litmus-packages/proof-holes/cases-by-hand.accept.json`, `litmus-packages/proof-holes/branch-ruled-out.accept.json`, `litmus-packages/proof-holes/range-index.accept.json`, `litmus-packages/proof-holes/negated-bool.accept.json`, `litmus-packages/proof-holes/decided-side-ruled-out.accept.json`, `litmus-packages/proof-holes/bool-ruled-out.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json`, `litmus-packages/proof-holes/both-branches.reject.json`, `litmus-packages/proof-holes/decided-two-cases.reject.json`, `litmus-packages/proof-holes/goal-from-either-side.reject.json`, `litmus-packages/proof-holes/swapped-sides.reject.json` |
 | `logic.hole` | `litmus-packages/proof-holes/goal-taken-apart.accept.json`, `litmus-packages/proof-holes/solver-with-no-input.accept.json`, `litmus-packages/proof-holes/opened-by-hand.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json` |
-| `logic.hole.fact` | `litmus-packages/proof-holes/other-side.accept.json`, `litmus-packages/proof-holes/negated-bool.accept.json`, `litmus-packages/proof-holes/decided-condition.accept.json`, `litmus-packages/proof-holes/decided-side-ruled-out.accept.json`, `litmus-packages/proof-holes/equation-reversed.accept.json`, `litmus-packages/proof-holes/through-a-third.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/facts-that-contradict.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json`, `litmus-packages/proof-holes/decided-two-cases.reject.json`, `litmus-packages/proof-holes/through-two-values.reject.json`, `litmus-packages/proof-holes/goal-from-either-side.reject.json` |
+| `logic.hole.fact` | `litmus-packages/proof-holes/other-side.accept.json`, `litmus-packages/proof-holes/negated-bool.accept.json`, `litmus-packages/proof-holes/decided-condition.accept.json`, `litmus-packages/proof-holes/decided-side-ruled-out.accept.json`, `litmus-packages/proof-holes/equation-reversed.accept.json`, `litmus-packages/proof-holes/through-a-third.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/facts-that-contradict.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json`, `litmus-packages/proof-holes/decided-two-cases.reject.json`, `litmus-packages/proof-holes/through-two-values.reject.json`, `litmus-packages/proof-holes/goal-from-either-side.reject.json`, `litmus-packages/equal-structs/fields-that-are-read.accept.json`, `litmus-packages/equal-structs/another-field.reject.json`, `litmus-packages/equal-structs/one-equal-field.reject.json` |
 | `logic.hole.narrow` | `litmus-packages/proof-holes/cases-by-hand.accept.json`, `litmus-packages/proof-holes/forall-fact.reject.json` |
 | `logic.eq.use` | `litmus-packages/proof-holes/equal-arguments.accept.json`, `litmus-packages/proof-holes/through-a-third.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/through-two-values.reject.json` |
 
