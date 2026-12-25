@@ -756,6 +756,13 @@ fn a_measured_logic_fn_opens_at_run_time_values() {
     assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
 }
 
+/// A logic fn with a measure may match on the value it measures, and its
+/// equation is proved through the `match` (`logic.fn.total`).
+#[test]
+fn a_measured_logic_fn_matches_on_its_measured_value() {
+    assert_source_returns_42(include_str!("source-runs/match-on-measured-value.prvb"));
+}
+
 #[test]
 fn select_the_first_matching_borrowed_payload() {
     for text in [
@@ -1371,6 +1378,39 @@ fn an_assert_form_stops_the_program_unless_its_condition_holds() {
         let failing = source.replace(call, failing);
         assert_ne!(failing, source);
         source::compare(&failing, "aborts", false);
+    }
+}
+
+/// The contract of a generic function speaks of the value that its caller's
+/// facts speak of, at each type (`logic.hole.fact`).
+#[test]
+fn a_fact_on_a_written_field_is_about_the_value_written() {
+    assert_source_returns_42(include_str!("source-runs/fact-on-a-written-field.prvb"));
+}
+
+#[test]
+fn a_generic_contract_is_about_the_callers_value() {
+    assert_source_returns_42(include_str!("source-runs/generic-contract-at-a-type.prvb"));
+}
+
+/// What such a contract needs is still to be proved of that very value.
+#[test]
+fn a_generic_contract_is_about_no_other_value() {
+    const NEEDS: &str = "enum Slot<R> { Empty, Held(R, u32) }\n\
+        fn some<R>(o: &Option<R>) needs(@(matches!(o, Option::Some(_)))) { }\n\
+        fn both<R>(a: &Option<R>, b: &Option<R>) \
+        needs(@(matches!(a, Option::Some(_)) && matches!(b, Option::Some(_)))) { }\n\
+        fn large<R>(s: &Slot<R>) needs(@(matches!(s, Slot::Held(_, n) if n > 3))) { }\n";
+    for call in [
+        "fn f(o: &Option<u32>) needs(@(o === Option::None)) { some(&o); }",
+        "fn f(o: &Option<u32>, p: &Option<u32>, i: u32) needs(@(o === Option::Some(i))) { some(&p); }",
+        "fn f(o: &Option<u32>, p: &Option<u32>, i: u32) needs(@(o === Option::Some(i))) { both(&o, &p); }",
+        "fn f(s: &Slot<bool>, b: bool, n: u32) needs(@(s === Slot::Held(b, n)), @(n > 2)) { large(&s); }",
+    ] {
+        let source = format!("{NEEDS}{call}");
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{call}: {}", error.rendered);
     }
 }
 
