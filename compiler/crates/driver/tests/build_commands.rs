@@ -10712,7 +10712,7 @@ fn main() -> u32 {
         ("{ TILE }", "{ Shape::Empty }"),
     ] {
         assert_eq!(accepted.matches(from).count(), 1, "{from}");
-        w.write("main.prvb", &accepted.replace(from, to));
+        w.write("main.prvb", accepted.replace(from, to));
         let result = w.run(&["check", "main.prvb"]);
         assert!(
             !result.status.success() && text(&result).contains("P0312"),
