@@ -1,0 +1,16 @@
+//~ question: Does `let _ =` ignore a value, and keep the facts that the call gives?
+//~ spec: ops.statement.value
+//~ rfc: 0146
+
+fn halve(n: u32) -> (r: u32) gives(@(n % 2 < 2)) { n / 2 }
+
+fn parity(n: u32, small: @(n % 2 < 2)) -> u32 { n % 2 }
+
+fn low(n: u32) -> u32 {
+    let _ = halve(n);
+    parity(n, _)
+}
+
+fn main() -> u32 { low(20) }
+
+//~ run: main() => 0
