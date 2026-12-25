@@ -1,0 +1,13 @@
+{
+  "question": "Does what a call proves about `a[..]` hold at the next `a[..]`?",
+  "spec": [
+    "core.check.element",
+    "core.check.call.part"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::slice::{binary_search, sort};\n\nfn find() -> bool {\n    let mut a = [3u32, 1u32, 2u32];\n    let key = 2u32;\n    sort(&mut a[..]);\n    let (found, _i) = binary_search(&a[..], &key);\n    found\n}\n"
+  }
+}

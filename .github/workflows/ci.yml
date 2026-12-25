@@ -80,9 +80,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: compiler
@@ -121,6 +120,10 @@ jobs:
           ulimit -c 0
           # The full library replay runs separately below, exactly once.
           cargo nextest run --workspace --profile ci -E 'not (package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search))'
+      - name: Standard library unit tests
+        if: steps.validation.outputs.skip_implementation != 'true'
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: cargo run -p proverb-driver --bin proverb -- test --std -- --require-match
       - name: Replay filled standard library and source clients without proof search
         if: steps.validation.outputs.skip_implementation != 'true'
         working-directory: ${{ steps.validation.outputs.root }}/compiler
@@ -154,7 +157,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: compiler
@@ -199,7 +203,8 @@ jobs:
         env:
           BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
         run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: compiler
@@ -287,7 +292,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: compiler

@@ -93,7 +93,7 @@ impl<V: Clone + DeserializeOwned> Table<V> {
     }
 
     // Full inspection is reserved for image creation, export and comparisons.
-    fn all(&self) -> BTreeMap<&str, &V> {
+    pub(crate) fn all(&self) -> BTreeMap<&str, &V> {
         let mut rows = BTreeMap::new();
         if let Some(base) = &self.base {
             for e in &base.entries {
@@ -222,6 +222,7 @@ impl Env {
         std::mem::take(&mut header.logic_types).write(&mut tables)?;
         std::mem::take(&mut header.impl_members).write(&mut tables)?;
         std::mem::take(&mut header.witnesses).write(&mut tables)?;
+        std::mem::take(&mut header.super_witnesses).write(&mut tables)?;
         std::mem::take(&mut header.logic_generics).write(&mut tables)?;
         let mut out = vec![0; 32];
         out.extend(postcard::to_allocvec(&header)?);
@@ -244,6 +245,7 @@ impl Env {
         env.logic_types.open(bytes, &mut at, end)?;
         env.impl_members.open(bytes, &mut at, end)?;
         env.witnesses.open(bytes, &mut at, end)?;
+        env.super_witnesses.open(bytes, &mut at, end)?;
         env.logic_generics.open(bytes, &mut at, end)?;
         (at == end).then_some(env)
     }
@@ -254,6 +256,7 @@ impl Env {
             self.logic_types.work(),
             self.impl_members.work(),
             self.witnesses.work(),
+            self.super_witnesses.work(),
             self.logic_generics.work(),
         ]
         .into_iter()

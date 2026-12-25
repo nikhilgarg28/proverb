@@ -15,10 +15,23 @@ fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern>
                 .position(|q| q.name == *p)
                 .map(|n| Pattern::Variable(2 * n + side));
         }
+        Ty::Array(u, n) => {
+            let length = match n {
+                Term::Length(n) => Pattern::Constructor(format!("length:{n}"), vec![]),
+                Term::Var(Param::At(i)) => {
+                    Pattern::Variable(2 * (parameters.len() + *i as usize) + side)
+                }
+                _ => return None,
+            };
+            return Some(Pattern::Constructor(
+                "array".into(),
+                vec![pattern(u, parameters, side)?, length],
+            ));
+        }
         Ty::Assoc(..) => return None,
         Ty::Atom(_) => vec![],
         Ty::Apply(_, ts, _) => ts.iter().collect(),
-        Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => vec![u],
+        Ty::Ptr(u) | Ty::Slice(u) => vec![u],
         Ty::FnPtr(ps, r) => std::iter::once(r.as_ref())
             .chain(ps.iter().map(|(_, t)| t))
             .collect(),
@@ -143,7 +156,20 @@ impl Match {
             (Ty::Ptr(t), Ty::Ptr(u)) | (Ty::Slice(t), Ty::Slice(u)) => {
                 self.ty(t, u, types, logical)
             }
-            (Ty::Array(t, n), Ty::Array(u, m)) => n == m && self.ty(t, u, types, logical),
+            (Ty::Array(t, n), Ty::Array(u, m)) => {
+                if let Term::Var(k) = n
+                    && logical.contains(k)
+                {
+                    match self.substitution.indices.get(*k) {
+                        None => self.substitution.indices.insert(*k, m.clone()),
+                        Some(bound) if bound != m => return false,
+                        Some(_) => {}
+                    }
+                } else if n != m {
+                    return false;
+                }
+                self.ty(t, u, types, logical)
+            }
             (Ty::FnPtr(ps, r), Ty::FnPtr(qs, s)) => {
                 ps.len() == qs.len()
                     && self.ty(r, s, types, logical)

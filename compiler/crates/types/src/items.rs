@@ -176,6 +176,19 @@ pub struct TraitApplication {
 }
 
 impl TraitApplication {
+    /// Instantiate a requirement in the declaring trait's parameter order.
+    pub(crate) fn instantiate(&self, store: &mut impl Store, args: &[Ty]) -> Self {
+        Self {
+            interface: self.interface,
+            receiver: store.subst(self.receiver, args),
+            arguments: self
+                .arguments
+                .iter()
+                .map(|&t| store.subst(t, args))
+                .collect(),
+        }
+    }
+
     /// The same, with every type mapped; `None` if one does not map.
     pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
         Some(TraitApplication {
@@ -1356,6 +1369,14 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     .and_then(|l| l.child(K::Int))
                     .and_then(|i| crate::check::int_value(i.text(text)))
                     .and_then(|(v, _)| u64::try_from(v).ok());
+                let len = len.map(crate::ArrayLen::Lit).or_else(|| {
+                    let binding = index_binding(self.reader, self.file, n.child(K::PathExpr)?)?;
+                    let i = self
+                        .generics
+                        .iter()
+                        .position(|g| g.kind == GenericKind::Const && g.decl == binding)?;
+                    Some(crate::ArrayLen::Param(i as u32))
+                });
                 self.mk(Kind::Array(elem, len))
             }
             K::SliceType => {
@@ -2380,6 +2401,68 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         out
     }
 
+    /// Resolve the transitive supertraits of a short associated path,
+    /// preserving distinct applications of the same interface.
+    fn inherited_applications(&mut self, applications: &mut Vec<TraitApplication>) -> bool {
+        let mut next = 0;
+        while next < applications.len() {
+            if applications.len() > crate::queries::CLOSURE_LIMIT {
+                return false;
+            }
+            let app = &applications[next];
+            next += 1;
+            let item = self.reader.item(app.interface);
+            let Some(bounds) = self.reader.node(item.file, item.node).child(K::Bounds) else {
+                continue;
+            };
+            let nodes: Vec<_> = bounds
+                .children()
+                .filter(|b| b.kind() == K::Bound)
+                .map(|b| b.index())
+                .collect();
+            let mut params = vec![self_generic()];
+            params.extend(generics_of(self.reader, app.interface));
+            let args: Vec<_> = std::iter::once(app.receiver)
+                .chain(app.arguments.iter().copied())
+                .collect();
+            if args.len() != params.len() {
+                continue;
+            }
+            let receiver = self.mk(Kind::Param(0));
+            let mut inner = Lower {
+                heads: self.heads,
+                reader: self.reader,
+                interner: &mut *self.interner,
+                file: item.file,
+                generics: &params,
+                scoped_indices: None,
+                value_params: Vec::new(),
+                body_locals: false,
+                field_params: Vec::new(),
+                components: Vec::new(),
+                self_ty: Some(receiver),
+                diags: &mut Vec::new(),
+                aliases: self.aliases,
+                expanding: self.expanding.clone(),
+                binders: Vec::new(),
+                extra_bounds: &[],
+                own_indices: Vec::new(),
+                keep_own_indices: false,
+                trait_context: None,
+                short_queries: self.short_queries.clone(),
+                filled: None,
+                equalities: Vec::new(),
+            };
+            for parent in inner.requirements(receiver, &nodes) {
+                let inherited = parent.instantiate(self.interner, &args);
+                if !applications.contains(&inherited) {
+                    applications.push(inherited);
+                }
+            }
+        }
+        true
+    }
+
     fn short_associated(&mut self, path: Node<'r>) -> Ty {
         if self.short_queries.contains(&(self.file, path.index())) {
             return self.unknown();
@@ -2514,6 +2597,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 receiver,
                 arguments: vec![],
             }));
+        }
+        // Signature shards can precede the merged trait table. Read the
+        // same supertrait headers in their declaring scope, then substitute
+        // the actual receiver and arguments before selecting a projection.
+        if !concrete_receiver && !self.inherited_applications(&mut applications) {
+            self.short_queries.pop();
+            return self.unknown();
         }
         let mut candidates = vec![];
         for app in applications {
@@ -3799,20 +3889,21 @@ pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
         if !f.logic || f.trait_owner.is_some() {
             continue;
         }
-        explicit_supers(&sigs.interner, &sigs.traits, model, &mut f.bounds);
+        explicit_supers(&mut sigs.interner, &sigs.traits, model, &mut f.bounds);
         logical_impls.extend(f.owner);
     }
     // An implementation and its members are pending together.
     for imp in logical_impls {
         let bounds = &mut sigs.impls[imp.0 as usize].bounds;
-        explicit_supers(&sigs.interner, &sigs.traits, model, bounds);
+        explicit_supers(&mut sigs.interner, &sigs.traits, model, bounds);
     }
 }
 
-/// `bounds` with, after each bound on a type parameter, the simple
-/// supertraits of its trait at that parameter, transitively, each once.
+/// `bounds` with, after each bound on a type parameter, the supertraits of
+/// its trait at that parameter and the bound's arguments, transitively,
+/// each once.
 fn explicit_supers(
-    interner: &crate::ty::Interner,
+    interner: &mut crate::ty::Interner,
     traits: &crate::record::ItemTable<TraitSig>,
     model: Option<ItemId>,
     bounds: &mut Vec<TraitApplication>,
@@ -3828,17 +3919,17 @@ fn explicit_supers(
         let Some(tr) = traits.get(&b.interface) else {
             continue;
         };
+        // the trait's own parameters: `Self`, then its arguments
+        let args: Vec<Ty> = std::iter::once(receiver)
+            .chain(b.arguments.iter().copied())
+            .collect();
         for parent in &tr.bounds {
-            if !parent.arguments.is_empty()
-                || !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
+            if !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
                 || Some(parent.interface) == model
             {
                 continue;
             }
-            let bound = TraitApplication {
-                receiver,
-                ..parent.clone()
-            };
+            let bound = parent.instantiate(interner, &args);
             if !bounds.contains(&bound) {
                 bounds.insert(i, bound);
             }
@@ -4923,10 +5014,16 @@ impl Sigs {
         let imp = &self.impls.unrecorded()[i];
         let head = self.interner.global_kind(imp.self_ty);
         let known = match head {
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never => {
-                true
-            }
+            Kind::Int(_)
+            | Kind::Nat
+            | Kind::LogicInt
+            | Kind::Bool
+            | Kind::Char
+            | Kind::Float(_)
+            | Kind::Str
+            | Kind::Never => true,
             Kind::Tuple(l) => self.interner.global_list(l).is_empty(),
+            Kind::Array(..) | Kind::Slice(_) => imp.interface.is_none(),
             Kind::Adt(..) => true,
             _ => false,
         };
@@ -4975,7 +5072,7 @@ impl Sigs {
                 let at = named.partition_point(|(other, _)| other.0 <= of.0);
                 named.insert(at, (of, method));
             } else {
-                let named = self.primitive_methods.entry(head).or_default();
+                let named = self.primitive_methods.entry(head.method_key()).or_default();
                 let named = std::sync::Arc::make_mut(named).entry(name).or_default();
                 let before = |(_, owner): &SelectedMethod| owner.is_none_or(|o| o.0 <= of.0);
                 let at = match method.1 {
@@ -5014,7 +5111,7 @@ impl Sigs {
                     }
                 }
             } else {
-                let named = self.primitive_methods.entry(head).or_default();
+                let named = self.primitive_methods.entry(head.method_key()).or_default();
                 let named = std::sync::Arc::make_mut(named);
                 if let Some(all) = named.get_mut(&name) {
                     all.retain(|other| *other != method);
@@ -5365,6 +5462,12 @@ fn function(
             }
         }
     }
+    // Result projections can also inherit from a where predicate.
+    // Lower the predicates once all value parameters are in scope.
+    let bounds = lower.bounds(n);
+    if n.child(K::WhereClause).is_some() {
+        lower.extra_bounds = &bounds;
+    }
     let (ret, ret_mode, ret_places, ret_span) = match n.child(K::Ret) {
         None => {
             let unit = lower.interner.mk_list(&[]);
@@ -5481,7 +5584,7 @@ fn function(
             }
         }
     }
-    let mut bounds = lower.bounds(n);
+    let mut bounds = bounds.clone();
     let mut equalities = std::mem::take(&mut lower.equalities);
     // Use a directly fixed input consistently in both a bound and its
     // binding keys. For S: Source<Value = A>, F: Op<S::Value, Output = B>,

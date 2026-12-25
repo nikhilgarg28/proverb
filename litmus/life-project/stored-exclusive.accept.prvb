@@ -1,0 +1,21 @@
+//~ question: May a struct hold an exclusive reference, whose model is its address, and give it back?
+//~ spec: life.rules, types.logical.model.structural
+
+use std::lifetime::{Lifetime, RefMut};
+
+struct Slot<k: Lifetime> {
+    r: RefMut<k, u32>,
+    n: u32,
+}
+
+fn main() -> u32 {
+    let mut v = 1u32;
+    {
+        using v.lend_mut() as r {
+            let s = Slot { r: r, n: 42 };
+            let mut item = s.r;
+            item.deref_mut() = s.n;
+        }
+    }
+    v
+}

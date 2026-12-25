@@ -119,6 +119,7 @@ fn indexed_type(
     let (mut out, list, end) = match kind {
         Kind::ScopedIndex(key, id) => return index(key, id),
         Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
+        Kind::Numeral(n) => return Some(Tokens::index(n.try_into().ok()?)),
         Kind::Adt(id, l) => {
             let mut out = path(id)?;
             if view.list(l).is_empty() {
@@ -146,7 +147,7 @@ fn indexed_type(
         }
         Kind::Array(elem, Some(len)) => {
             let elem = indexed_type(view, elem, scope, path, index)?;
-            let len = Tokens::index(len.try_into().ok()?);
+            let len = Tokens::index(len.literal()?.try_into().ok()?);
             return Some(quote!("[" [elem] ";" [len] "]"));
         }
         Kind::Tuple(l) => (Tokens::literal("("), l, ")"),
@@ -158,6 +159,61 @@ fn indexed_type(
     }
     out.splice(&Tokens::literal(end));
     Some(out)
+}
+
+/// The names a generated item gives to the scoped indices in its types.
+struct Indices<'a> {
+    /// the generated item's name, which theirs begin with
+    prefix: &'a str,
+    /// the function the closure stands in: a name counts from there, so it
+    /// stays when something before the function changes
+    owner: &'a FnSig,
+    src: &'a Input<'a>,
+    named: std::collections::BTreeMap<u32, Index>,
+}
+struct Index {
+    /// the opaque type the index belongs to
+    of: proverb_resolve::ItemId,
+    name: Tokens,
+    /// a captured value's type mentions it, so the record takes it too
+    held: bool,
+    /// a captured value or an input mentions it, so a use of the item
+    /// determines it
+    fixed: bool,
+}
+/// Where a type is written in the generated items.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Field,
+    Input,
+    Output,
+}
+impl Indices<'_> {
+    /// `ty` as source at `at`, with a name for each scoped index in it.
+    fn spell(
+        &mut self,
+        view: &View<'_>,
+        ty: proverb_types::Ty,
+        scope: &[Generic],
+        path: &impl Fn(proverb_resolve::ItemId) -> Option<Tokens>,
+        at: Node<'_>,
+        place: Place,
+    ) -> Option<Tokens> {
+        indexed_type(view, ty, scope, path, &mut |key, id| {
+            let index = self.named.entry(key).or_insert_with(|| {
+                let name = format!("{}Index{}", self.prefix, key.wrapping_sub(self.owner.node));
+                Index {
+                    of: id,
+                    name: Tokens::invented(name, at, self.src),
+                    held: false,
+                    fixed: false,
+                }
+            });
+            index.held |= place == Place::Field;
+            index.fixed |= place != Place::Output;
+            (index.of == id).then(|| quote!([index.name]))
+        })
+    }
 }
 
 mod local;
@@ -181,10 +237,7 @@ impl<'a> Binders<'a> {
         };
         if owner.inherited_generics != 0
             || owner.generics.is_empty()
-            || owner
-                .generics
-                .iter()
-                .any(|g| g.kind != GenericKind::Type && g.opaque_index.is_none())
+            || owner.generics.iter().any(|g| g.kind == GenericKind::Const)
         {
             return Self::default();
         }
@@ -288,11 +341,18 @@ fn callback(
         None
     };
     let expr = children.next()?;
+    let mut indices = Indices {
+        prefix: &prefix,
+        owner,
+        src,
+        named: Default::default(),
+    };
     let types = inputs
         .iter()
         .enumerate()
         .map(|(i, &t)| {
-            input_type(&view, t, scope.params, &path).or_else(|| {
+            let spelled = indices.spell(&view, t, scope.params, &path, closure, Place::Input);
+            spelled.or_else(|| {
                 // A result-only type parameter can be constrained by the
                 // literal even if the caller does not otherwise mention it.
                 if !matches!(view.kind(method.ret), Kind::Param(j) if j as usize==i+1) {
@@ -336,7 +396,9 @@ fn callback(
             let output = match annotation {
                 Some(a) if t == method.ret => Tokens::capture(a, src),
                 _ => actual
-                    .and_then(|u| input_type(&view, u, scope.params, &path))
+                    .and_then(|u| {
+                        indices.spell(&view, u, scope.params, &path, closure, Place::Output)
+                    })
                     .or_else(|| types.first().map(|t| quote!([t])))?,
             };
             associated = quote!("type" [name] "=" [output] ";");
@@ -434,7 +496,6 @@ fn callback(
         outer.iter().copied(),
     )
     .ok()?;
-    let mut indices = std::collections::BTreeMap::new();
     let mut init = Tokens::default();
     let mut fields = Tokens::default();
     let mut bindings = Tokens::default();
@@ -450,16 +511,10 @@ fn callback(
         if local.mode != Mode::Val {
             return None;
         }
-        let value = Tokens::capture(tree.node(entry.token), src);
-        let field = capture_name(tree.node(entry.token), src, &prefix);
-        let t = indexed_type(&view, local.ty, scope.params, &path, &mut |key, id| {
-            let binder = indices.entry(key).or_insert_with(|| {
-                let name = format!("{prefix}Index{}", key.wrapping_sub(owner.node));
-                let place = tree.node(entry.token);
-                (id, Tokens::invented(name, place, src))
-            });
-            (binder.0 == id).then(|| quote!([binder.1]))
-        })?;
+        let token = tree.node(entry.token);
+        let value = Tokens::capture(token, src);
+        let field = capture_name(token, src, &prefix);
+        let t = indices.spell(&view, local.ty, scope.params, &path, token, Place::Field)?;
         let field_copy = proverb_types::is_copy(view, sigs, scope.params, local.ty) == Some(true);
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
@@ -577,7 +632,7 @@ fn callback(
                         let ty = *nested.contract.get(index)?;
                         match view.kind(ty) {
                             Kind::Tuple(l) if view.list(l).is_empty() => continue,
-                            Kind::Adt(id, _) if Some(id) == world.lang_item("abort") => {
+                            Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort") => {
                                 abort = true;
                                 continue;
                             }
@@ -592,8 +647,8 @@ fn callback(
                                         internal = true;
                                         return None;
                                     }
-                                    let (owner, name) = indices.get(&key)?;
-                                    (*owner == id).then(|| quote!([name]))
+                                    let index = indices.named.get(&key)?;
+                                    (index.of == id).then(|| quote!([index.name]))
                                 });
                             if !internal {
                                 needs.push(rendered?);
@@ -604,7 +659,7 @@ fn callback(
                 i += 1;
             }
             if abort {
-                needs.push(path(world.lang_item("abort")?)?);
+                needs.push(path(world.lang_item("root.abort")?)?);
             }
             if needs.len() == 1 {
                 needs.pop()?
@@ -623,25 +678,40 @@ fn callback(
     } else {
         Tokens::default()
     };
+    // Only a captured value or an input determines an index at a use.
+    if indices.named.values().any(|i| !i.fixed) {
+        return None;
+    }
     let mut scope = scope;
-    if !indices.is_empty() {
+    let held = indices.named.values().any(|i| i.held);
+    if held {
         let mut args = Tokens::default();
         for param in scope.params {
             let name = Tokens::capture(tree.node(param.decl), src);
             args.splice(&quote!([name] ","));
         }
-        for (id, name) in indices.values() {
-            let ty = path(*id)?;
-            scope.formals.splice(&quote!([name] ":" [ty] ","));
-            args.splice(&quote!([name] ","));
+        for index in indices.named.values().filter(|i| i.held) {
+            let ty = path(index.of)?;
+            scope.formals.splice(&quote!([index.name] ":" [ty] ","));
+            args.splice(&quote!([index.name] ","));
         }
         scope.declarations = quote!("<" [scope.formals] ">");
         scope.arguments = quote!("<" [args] ">");
     }
-    let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [scope.declarations] [interface] [generics] "for" [record] [scope.arguments]
+    // The implementation holds for every index that only its inputs have.
+    let mut implementation = quote!([scope.declarations]);
+    if indices.named.values().any(|i| !i.held) {
+        let mut formals = quote!([scope.formals]);
+        for index in indices.named.values().filter(|i| !i.held) {
+            let ty = path(index.of)?;
+            formals.splice(&quote!([index.name] ":" [ty] ","));
+        }
+        implementation = quote!("<" [formals] ">");
+    }
+    let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [implementation] [interface] [generics] "for" [record] [scope.arguments]
         "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [bindings] [body] "} }");
     let mut value = quote!([record] "{" [init] "}");
-    if !scope.params.is_empty() && indices.is_empty() {
+    if !scope.params.is_empty() && !held {
         value = quote!("{let callback:" [record] [scope.arguments] "=" [value] ";callback}");
     }
     let qualified =

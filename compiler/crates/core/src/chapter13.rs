@@ -201,6 +201,7 @@ pub enum Mode {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
+    Word { name: String, width: u32 },
     Lit { n: u64 },
     Param { name: String },
 }

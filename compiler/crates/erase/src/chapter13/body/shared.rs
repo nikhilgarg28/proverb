@@ -1251,22 +1251,22 @@ impl Fx<'_, '_> {
                 Yielded::Erased => Bind::Erased(t.clone()),
             },
             _ => {
-                let mut parts = vec![];
-                for y in &yielded {
-                    parts.push(match y {
-                        Yielded::Typed(p) => Some(Place::local(*p).deref()),
-                        Yielded::Erased => None,
-                        Yielded::Dyn(_) => {
-                            return Err(unsupported(
-                                "a hold of several places of a generic type, shared",
-                            ));
-                        }
+                let whole = Ty::tuple(components.iter().map(|c| c.1.clone()).collect());
+                let parts = yielded.iter().zip(components).map(|(y, (_, t))| match y {
+                    Yielded::Typed(p) => Bind::Place(Place::local(*p).deref(), t.clone()),
+                    Yielded::Dyn(l) => Bind::Dyn(*l, t.clone()),
+                    Yielded::Erased => Bind::Erased(t.clone()),
+                });
+                // Only a group holds a place of a generic type.
+                if yielded.iter().any(|y| matches!(y, Yielded::Dyn(_))) {
+                    Bind::Group(parts.collect(), whole)
+                } else {
+                    let parts = parts.map(|b| match b {
+                        Bind::Place(p, _) => Some(p),
+                        _ => None,
                     });
+                    Bind::Split(parts.collect(), whole)
                 }
-                Bind::Split(
-                    parts,
-                    Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
-                )
             }
         };
         self.names.insert(x.to_string(), bind);
@@ -2810,17 +2810,43 @@ impl Requirement {
 
 fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     let sig = cx.signature(name)?;
+    if super::super::request::has_open_length(&sig) {
+        return Some(Requirement::concrete());
+    }
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
+    }
+    // The shared table ABI only has entries for owned results. Even
+    // forwarding a table needs a representable entry for every accessor.
+    if sig.type_params.iter().any(|p| {
+        bound_tables(cx, p).iter().any(|family| {
+            runtime_members(cx, family).is_ok_and(|members| {
+                members
+                    .iter()
+                    .any(|(_, member)| matches!(member.ret, FnResult::Places { .. }))
+            })
+        })
+    }) {
+        return Some(Requirement::concrete());
     }
     // A slice carries an element address and a length. The shared
     // ABI for a dynamic parameter carries just a byte address, and
     // cannot project a slice with a dynamic element stride. Propagate
-    // this constraint to callers that forward an unresolved element.
-    if sig
-        .params
-        .iter()
-        .any(|(_, (_, ty))| matches!(ty, Ty::Slice { elem } if mentions_param(elem)))
+    // this constraint through aggregates too. For example, a handle
+    // containing a slice still carries the descriptor by value.
+    if sig.params.iter().any(|(_, (_, ty))| {
+        super::super::ty::any_component(
+            ty,
+            &|part| matches!(part, Ty::Slice { elem } if mentions_param(elem)),
+        )
+    }) {
+        return Some(Requirement::concrete());
+    }
+    // A shared adapter expects pointers, not descriptors by value.
+    if let FnResult::Places { components } = &sig.ret
+        && components
+            .iter()
+            .any(|(_, t)| cx.descriptor(t).unwrap_or(true))
     {
         return Some(Requirement::concrete());
     }
@@ -2892,9 +2918,12 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             }
         };
         if types.iter().any(mentions_param) {
-            let new_table = cx
-                .signature(&g)
-                .and_then(|sig| needs_new_table(cx, &sig.type_params, &types, vec![], &evidence));
+            let new_table = cx.signature(&g).and_then(|sig| {
+                // the lengths after them make the callee concrete
+                // (`requirement`)
+                let types = types.get(..sig.type_params.len())?;
+                needs_new_table(cx, &sig.type_params, types, vec![], &evidence)
+            });
             needs.concrete |= new_table == Some(true);
             needs.callees.push(g);
         }

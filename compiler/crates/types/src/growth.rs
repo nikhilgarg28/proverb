@@ -7,7 +7,7 @@
 
 use crate::codes;
 use crate::items::{AssociatedSig, Generic, GenericKind, ImplSig, Reader, Sigs, TraitSig};
-use crate::ty::{Kind, List, Ty};
+use crate::ty::{ArrayLen, Kind, List, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
 use proverb_unify::Pattern;
@@ -124,7 +124,17 @@ impl Side<'_> {
             }
             Kind::Tuple(l) => ("tuple".into(), store.global_list(l).to_vec()),
             Kind::Std(s, l) => (format!("{s:?}"), store.global_list(l).to_vec()),
-            Kind::Array(e, n) => (format!("array:{n:?}"), vec![e]),
+            Kind::Array(e, n) => {
+                let len = match n {
+                    Some(ArrayLen::Lit(n)) => Pattern::Constructor(n.to_string(), vec![]),
+                    // any length the declaration is used at
+                    Some(ArrayLen::Param(i)) if self.scope.is_none() => {
+                        variable(i as usize, self.side)
+                    }
+                    _ => self.unconstrained(),
+                };
+                return Pattern::Constructor("array".into(), vec![self.pattern(e), len]);
+            }
             Kind::Slice(e) => ("slice".into(), vec![e]),
             Kind::Lent(e, mutable) => (format!("lent:{mutable}"), vec![e]),
             Kind::FnPtr(l, r, ext) => {

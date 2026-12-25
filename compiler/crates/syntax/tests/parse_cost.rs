@@ -13,21 +13,24 @@ fn time(text: &str) -> Duration {
 }
 
 /// Quadrupling the text must not take much more than four times as long.
-/// A quadratic parse takes sixteen times, an exponential one far more. Other
-/// work on the machine can only add to a time, so the fastest parses count,
-/// and more of them are taken while the growth looks too large.
+/// A quadratic parse takes sixteen times, an exponential one far more.
+///
+/// Compares the fastest parse of each text, of three at least. Other work on
+/// the machine can slow down every parse of one of them, so where they are
+/// too far apart, both are parsed again before that counts.
 fn linear(name: &str, text: impl Fn(usize) -> String) {
     let texts = [text(1000), text(4000)];
-    let mut best = [Duration::MAX; 2];
-    for _ in 0..50 {
-        for (best, text) in best.iter_mut().zip(&texts) {
-            *best = time(text).min(*best);
+    let mut fastest = [Duration::MAX; 2];
+    for round in 1..=30 {
+        for (fastest, text) in fastest.iter_mut().zip(&texts) {
+            *fastest = time(text).min(*fastest);
         }
-        if best[1] < best[0].max(Duration::from_micros(200)) * 10 {
+        let [small, large] = fastest;
+        if round >= 3 && large < small.max(Duration::from_micros(200)) * 10 {
             return;
         }
     }
-    let [small, large] = best;
+    let [small, large] = fastest;
     panic!("{name}: {small:?} for 1000, {large:?} for 4000");
 }
 

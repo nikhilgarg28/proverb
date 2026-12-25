@@ -120,11 +120,15 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                         expanded.push(b.index());
                     }
                 }
-                if let Some(relation) = world.model_relation(id).or_else(|| {
-                    ["cmp.partial_eq", "cmp.eq"]
-                        .into_iter()
-                        .find(|key| world.is_lang(id, key))
-                }) {
+                if let Some(relation) = world
+                    .model_relation(id)
+                    .filter(|k| *k != "logic.total_order")
+                    .or_else(|| {
+                        ["cmp.partial_eq", "cmp.eq"]
+                            .into_iter()
+                            .find(|key| world.is_lang(id, key))
+                    })
+                {
                     direct.push((relation, Tokens::capture(path, text), id, b.span()));
                     if b.child(K::DeriveArgs).is_none() {
                         expanded.push(b.index());

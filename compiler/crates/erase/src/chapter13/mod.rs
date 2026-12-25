@@ -769,10 +769,12 @@ impl From<Specialization> for Policy {
 
 impl Specialization {
     /// How an instance of the generic function `name` is compiled.
-    /// A function forced by [`Cx::constraints`] is compiled once per argument whatever
-    /// the policy.
+    /// A function forced by [`Cx::constraints`] is compiled once per argument
+    /// whatever the policy, and so is one without type parameters, whose
+    /// instances differ only in the lengths of arrays.
     pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
-        if cx.forced(name) {
+        let generic = |sig: std::borrow::Cow<'_, c::FnSig>| !sig.type_params.is_empty();
+        if !cx.signature(name).is_some_and(generic) || cx.forced(name) {
             return Compile::Specialized;
         }
         match self {
