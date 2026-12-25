@@ -39,3 +39,4 @@ core.ctx.initialized	modelled	Check.lean pack and operands (represented active f
 mem.cell.identity	modelled	Identity.lean Pointer.slot (ghost fragment; not full memory refinement)
 mem.cell.origin	modelled	Identity.lean Charter.WorldStep, no_reuse (ghost fragment)
 types.zero-size	modelled	Litmus.stateTests, runtime IR/C tests (represented types only)
+asm.label.facts	modelled	AsmLabel.lean sound, spec_region (facts and changes; not which places are initialized or lent)
