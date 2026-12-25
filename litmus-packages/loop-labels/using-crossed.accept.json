@@ -1,0 +1,17 @@
+{
+  "question": "Does `continue 'a` exit a `using` scope between the two loops?",
+  "spec": [
+    "ops.loop.label.continue",
+    "ops.using"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 {\n    let v = 7u32;\n    let mut n = 0u32;\n    'a: while n < 5 {\n        using v.lend() as r {\n            loop {\n                n = n + 1;\n                if n < 5 { continue 'a; }\n                break 'a;\n            }\n        }\n    }\n    n\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

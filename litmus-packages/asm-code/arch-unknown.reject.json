@@ -1,0 +1,20 @@
+{
+  "question": "May asm code name an architecture that `foundation::arch` lacks?",
+  "spec": [
+    "asm.arch"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u64 {\n    asm sparc64 { 5 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no architecture is named `sparc64`; asm code can be written for x86_64 and aarch64"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
