@@ -1,9 +1,9 @@
 # 138. Proposed: constants (RFC 0138)
 
-**Every rule in this chapter is proposed by
-[RFC 0138](../design/rfcs/0138-constants.md). None is accepted.** Rules marked "revised" replace their namesakes in chapters 2,
-3, 7, 15, 17, 23, 31 and 52 if the RFC is accepted. Until then those
-chapters keep their text.
+**Every rule in this chapter is from
+[RFC 0138](../design/rfcs/0138-constants.md), which the owner accepted on 2026-12-25. It is not built on main yet.**
+Rules marked "revised" replace their namesakes in chapters 2, 3, 7, 15, 17, 23, 31 and 52. Those
+chapters keep their text until the build.
 
 A *constant* here is what a `const` declares. It is a *run-time constant*
 if its type is a run-time type and a *logical constant* if its type is

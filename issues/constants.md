@@ -150,3 +150,8 @@ not a rule about constants: it is the trait `Deref`, which std does not declare 
 one rule for every type that implements it. The owner agreed that it becomes an RFC of its own,
 [RFC 0148](../design/rfcs/0148-deref.md) (22:04 UTC), and then decided that it is explicit
 and follows Zig: `greet(&NAME.*)` (22:37 UTC).
+
+### 2026-12-25, accepted
+
+The owner accepted RFC 0138 and RFC 0148 together (23:31 UTC, [decision](../design/decisions/rfc-0138-accepted.md)).
+`x.*` is built first, and the rest of the constants after it. The issue stays open until it is built.

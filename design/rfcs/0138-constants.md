@@ -1,6 +1,6 @@
 # RFC 0138: Constants
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 

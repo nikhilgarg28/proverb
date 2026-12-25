@@ -80,6 +80,8 @@ predate numbered RFCs without changing their status.
 | [140-proposed-asm-core](140-proposed-asm-core.md) | How the core writes asm blocks, labels and a union read in place (RFC 0140, accepted, not built) |
 | [142-proposed-asm-memory-operands](142-proposed-asm-memory-operands.md) | How the core writes a variable or stack data as an operand of an instruction (RFC 0142, accepted, not built) |
 | [136-proposed-places-with-proofs](136-proposed-places-with-proofs.md) | Tuples of places that carry proofs (RFC 0136, accepted, not built) |
+| [138-proposed-constants](138-proposed-constants.md) | Constants in modules, functions, implementations and traits, and as text (RFC 0138, accepted, being built) |
+| [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
 
 ## Conventions
 

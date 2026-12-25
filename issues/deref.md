@@ -42,3 +42,8 @@ the right side is evaluated. `ops.deref` evaluates the right side and the indice
 A fresh review of the version that follows Zig found no way to prove something false or to use a place twice. It found gaps in
 the rules: private members of a handle, the order of an index and a step, steps from a constant or from a computed value, and
 bounds through a `RefMut`. All are fixed in the chapter. The fixes were checked by their author only.
+
+### 2026-12-25, accepted
+
+The owner accepted RFC 0138 and RFC 0148 together (23:31 UTC, [decision](../design/decisions/rfc-0148-accepted.md)).
+`x.*` is built first, and the rest of the constants after it. The issue stays open until it is built.

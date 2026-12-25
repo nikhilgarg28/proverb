@@ -1,9 +1,9 @@
 # 148. Proposed: following a type to its value (RFC 0148)
 
-**Every rule in this chapter is proposed by
-[RFC 0148](../design/rfcs/0148-deref.md). None is accepted.** Rules marked
-"revised" replace their namesakes in chapters 6, 10 and 30 if the RFC is
-accepted. Until then those chapters keep their text.
+**Every rule in this chapter is from
+[RFC 0148](../design/rfcs/0148-deref.md), which the owner accepted on 2026-12-25. It is not built yet.**
+Rules marked "revised" replace their namesakes in chapters 6, 10 and 30. Those chapters keep their
+text until the build.
 
 A `Box`, a `Ref` or a `Static` is a value that *leads to* another value. The
 language has no pointer types of its own that do this. A type leads to a value because it
