@@ -85,6 +85,7 @@ said! {
         logical_fields: Vec<(String, c::TmTree)>,
         own_models: OwnModel,
         props: props::PropInfo,
+        decided_by: String,
     }
     sets {
         perms,
@@ -96,6 +97,7 @@ said! {
         logic_decls,
         restated,
         own_model_fns,
+        decidable,
     }
     // The ordered rows, and what only language items say, which no session
     // follows.
@@ -104,6 +106,7 @@ said! {
         adts,
         model_inductives,
         pow_fn,
+        decidable_eq,
         list_get,
         slice_snapshots,
         fungible,

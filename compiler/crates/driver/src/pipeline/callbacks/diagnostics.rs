@@ -113,6 +113,20 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                 literals.push((c, stored.then_some(None)));
             }
         }
+        // A proof or a function of the logic has no value at run time, so it
+        // stores nothing and may name every local (`logic.prop.forall`).
+        literals.retain(|(n, _)| {
+            !body.exprs.get(&n.index()).is_some_and(|&ty| {
+                matches!(
+                    (proverb_types::View {
+                        global: &checked.sigs.interner,
+                        local: &body.local
+                    })
+                    .kind(ty),
+                    proverb_types::Kind::Proof | proverb_types::Kind::Arrow(..)
+                )
+            })
+        });
         literals.sort_by_key(|(n, _)| n.index());
         for (literal, stored) in literals {
             diags.extend(diagnose(resolved, types, f.file, body, literal, stored));
