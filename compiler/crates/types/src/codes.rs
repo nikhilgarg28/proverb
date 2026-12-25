@@ -126,6 +126,8 @@ pub const UNDETERMINED_PARAMETER: Code = Code(281);
 pub const DROP_HEAD: Code = Code(259);
 /// RFC 0090 `fn.contract.ambient`: the caller cannot construct this entry.
 pub const INVALID_AMBIENT: Code = Code(282);
+/// a search for an implementation through associated types goes on too long
+pub const ENDLESS_SEARCH: Code = Code(288);
 /// RFC 0082 `env.birth`, RFC 0090 `env.fresh`: a trusted declaration that
 /// gives or changes another module's permission, or takes a block without
 /// naming its allocator
@@ -223,6 +225,7 @@ pub const ALL: &[Code] = &[
     UNDETERMINED_PARAMETER,
     DROP_HEAD,
     INVALID_AMBIENT,
+    ENDLESS_SEARCH,
     TRY_CARRIER,
     FOREIGN_PERMISSION,
     COMPUTED_CONST_ARGUMENT,
