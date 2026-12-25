@@ -16,7 +16,7 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
-struct Held<; N> { p: (bool, [bool; N]) }
+struct Held<const N: usize> { p: (bool, [bool; N]) }
 
 enum Opt { None, Some(bool) }
 
@@ -52,7 +52,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main<; N: Nat, M: Nat>(x: Held<; 2>) -> (result: val (bool, [bool; 3])) {
+fn main<const N: usize, const M: usize>(x: Held<2>) -> (result: val (bool, [bool; 3])) {
     unpack x;
     return (copy x.p)
 }
