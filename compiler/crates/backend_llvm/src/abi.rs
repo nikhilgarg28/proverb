@@ -138,16 +138,22 @@ impl Abi {
             ret_ext,
         }
     }
+    /// A function of the C ABI passes a parameter or result as the value C
+    /// sees for it (`Program::c_value`).
     pub fn function(p: &Program, layouts: &[Layout], id: usize, foreign: bool) -> Self {
         let f = &p.functions[id];
+        let passed = |mode: Mode, t: TypeId| match mode {
+            Mode::Value if foreign => p.c_value(t).1,
+            _ => t,
+        };
         let mut abi = Self::new(
             p,
             layouts,
             &f.params
                 .iter()
-                .map(|a| (a.mode, f.locals[a.local.0].ty))
+                .map(|a| (a.mode, passed(a.mode, f.locals[a.local.0].ty)))
                 .collect::<Vec<_>>(),
-            f.result,
+            passed(Mode::Value, f.result),
             foreign,
         );
         if !foreign {

@@ -7,9 +7,11 @@
 //! stages is written out in `TYPES.md`.
 
 mod associated;
+mod births;
 mod check;
 pub mod codes;
 mod coherence;
+mod count;
 mod defaults;
 mod exposure;
 mod finite;
@@ -37,11 +39,9 @@ pub use items::{
 };
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
-pub use ty::{
-    ArrayLen, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
-};
+pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
-use crate::ty::FastMap;
+use crate::ty::{FastMap, Store};
 use items::Reader;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Span};
@@ -83,9 +83,13 @@ pub struct Checked {
     /// the types found in the logical code of its value, if they were kept
     /// and it has any (`type Bound<p: Prop> = @p;`)
     pub associated: Vec<Vec<Option<Body>>>,
-    /// for each struct whose field types hold logical code, the types found
-    /// in it (`small: @(n < 100)`), if they were kept
-    pub structs: FastMap<ItemId, Body>,
+    /// for each struct whose field types hold logical code, and each static
+    /// whose type does, the types found in it (`small: @(n < 100)`), if they
+    /// were kept
+    pub written_types: FastMap<ItemId, Body>,
+    /// for each implementation whose header holds logical code, the types
+    /// found in it (`for Grant<T, a, {full()}>`), if they were kept
+    pub impl_headers: FastMap<usize, Body>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
     /// The identities stored results are filed under, when checked with
@@ -520,7 +524,8 @@ fn run(
         Header(typed_out::Header),
         Function(usize),
         Associated(usize, usize),
-        Struct(ItemId),
+        Types(ItemId),
+        ImplHeader(usize),
     }
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
@@ -544,13 +549,15 @@ fn run(
         for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
             if !skipped(bound.file) {
                 jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+                jobs.push(Job::ImplHeader(i));
             }
         }
-        let mut struct_items: Vec<ItemId> = sigs
+        let mut items: Vec<ItemId> = sigs
             .adts
             .iter()
-            .filter(|(_, s)| !skipped(s.file))
             .map(|(&id, _)| id)
+            .chain(sigs.values.iter().map(|(&id, _)| id))
+            .filter(|&id| !skipped(resolved.world.item(id).file))
             .chain(
                 sigs.props
                     .iter()
@@ -558,15 +565,15 @@ fn run(
                     .map(|(&id, _)| id),
             )
             .collect();
-        struct_items.sort_by_key(|id| id.0);
-        jobs.extend(struct_items.into_iter().map(Job::Struct));
+        items.sort_by_key(|id| id.0);
+        jobs.extend(items.into_iter().map(Job::Types));
     }
     let route = |index: usize| {
         let (file, node) = match jobs[index] {
             Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
             Job::Header(h) => h.source(resolved, &sigs),
-            Job::Associated(i, _) => (sigs.impls[i].file, sigs.impls[i].node),
-            Job::Struct(id) => {
+            Job::Associated(i, _) | Job::ImplHeader(i) => (sigs.impls[i].file, sigs.impls[i].node),
+            Job::Types(id) => {
                 return identities
                     .item_identity(id)
                     .unwrap_or_else(|| identities.file(resolved.world.item(id).file));
@@ -668,9 +675,11 @@ fn run(
                 let mut result = check::FnResult::default();
                 let mut associated = Vec::new();
                 match header {
-                    typed_out::Header::Adt(id) => result = check::check_struct(&cx, id),
-                    typed_out::Header::Prop(id) => result = check::props::check_prop(&cx, id),
+                    typed_out::Header::Adt(id)
+                    | typed_out::Header::Static(id)
+                    | typed_out::Header::Prop(id) => result = check::check_written_types(&cx, id),
                     typed_out::Header::Impl(i) => {
+                        result = check::check_impl_header(&cx, ImplId(i as u32));
                         for k in 0..sigs.impls[i].associated.len() {
                             let r = check::check_associated(&cx, ImplId(i as u32), k);
                             result.diags.extend(r.diags);
@@ -700,9 +709,9 @@ fn run(
                     None,
                 );
             }
-            Job::Struct(id) if sigs.props.contains_key(&id) => {
+            Job::Types(id) => {
                 return (
-                    check::props::check_prop(&cx, id),
+                    check::check_written_types(&cx, id),
                     None,
                     None,
                     None,
@@ -710,7 +719,16 @@ fn run(
                     None,
                 );
             }
-            Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None, None, None),
+            Job::ImplHeader(i) => {
+                return (
+                    check::check_impl_header(&cx, ImplId(i as u32)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
         };
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
@@ -931,6 +949,8 @@ fn run(
     let mut logical: Vec<_> = (0..slots).map(|_| None).collect();
     let mut exposures = exposure::Index::default();
     let mut callees = vec![vec![]; count];
+    // the calls written in the propositions of types and implementations
+    let mut header_calls: Vec<(FileId, Vec<(u32, FnId)>)> = Vec::new();
     let mut body_reuse = replay::Reuse::default();
     if let (Some(old), Some(next)) = (prior, resident.as_mut()) {
         next.entries.reserve(old.entries.len().min(count));
@@ -953,7 +973,8 @@ fn run(
             .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
             .collect()
     };
-    let mut structs = FastMap::default();
+    let mut written_types = FastMap::default();
+    let mut impl_headers = FastMap::default();
     let mut exported = export.then(|| Vec::with_capacity(jobs.len()));
     let mut exported_functions = 0;
     let mut reused_exports = 0;
@@ -1006,15 +1027,23 @@ fn run(
                 }
                 match jobs[index] {
                     Job::Header(h) => {
+                        let (file, _) = h.source(resolved, &sigs);
+                        header_calls.push((file, r.callees));
                         if let Some(tree) = tree {
-                            let (file, _) = h.source(resolved, &sigs);
                             exported.as_mut().unwrap().push((file.0, tree));
                         }
                     }
                     Job::Associated(i, k) => associated[i][k] = r.logical,
-                    Job::Struct(item) => {
+                    Job::Types(item) => {
+                        header_calls.push((resolved.world.item(item).file, r.callees));
                         if let Some(body) = r.logical {
-                            structs.insert(item, body);
+                            written_types.insert(item, body);
+                        }
+                    }
+                    Job::ImplHeader(i) => {
+                        header_calls.push((sigs.impls[i].file, r.callees));
+                        if let Some(body) = r.logical {
+                            impl_headers.insert(i, body);
                         }
                     }
                     Job::Function(i) => {
@@ -1050,7 +1079,9 @@ fn run(
         )
         .unwrap();
     exposures.check(resolved, &sigs, &mut files);
-    for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
+    let calls = (sigs.fns.iter().map(|f| f.file).zip(&callees))
+        .chain(header_calls.iter().map(|(file, calls)| (*file, calls)));
+    for (file, d) in unused_trait_imports(resolved, &sigs, calls, skipped) {
         files[file.0 as usize].diags.push(d);
     }
     for f in &mut files {
@@ -1082,7 +1113,8 @@ fn run(
             exported_calls: export.then_some(callees),
             logical,
             associated,
-            structs,
+            written_types,
+            impl_headers,
             revisions,
             identities: table.as_ref().map(|table| table.identities.clone()),
             incremental: table.map(|revisions| Incremental {
@@ -1128,11 +1160,13 @@ enum Outcome {
 
 /// The trait imports that neither a name nor a method call used (RFC 0050
 /// U1): resolution left them here, since only the checked calls show
-/// which methods went through which trait.
-fn unused_trait_imports(
+/// which methods went through which trait. Nothing is known of a `skipped`
+/// file, whose own check reported it.
+fn unused_trait_imports<'a>(
     resolved: &Resolved,
     sigs: &items::Sigs,
-    callees: &[Vec<(u32, FnId)>],
+    callees: impl Iterator<Item = (FileId, &'a Vec<(u32, FnId)>)>,
+    skipped: impl Fn(FileId) -> bool,
 ) -> Vec<(FileId, Diagnostic)> {
     if resolved.trait_imports.is_empty() {
         return Vec::new();
@@ -1141,8 +1175,8 @@ fn unused_trait_imports(
     // each call of a trait's member, or of a member of its implementation:
     // the trait, and the call's file and place
     let mut through = Vec::new();
-    for (sig, calls) in sigs.fns.iter().zip(callees) {
-        let tree = &world.file(sig.file).parsed.tree;
+    for (file, calls) in callees {
+        let tree = &world.file(file).parsed.tree;
         for &(node, function) in calls {
             let callee = &sigs.fns[function.0 as usize];
             let trait_id = callee.trait_owner.or_else(|| {
@@ -1153,7 +1187,7 @@ fn unused_trait_imports(
                 }
             });
             if let Some(trait_id) = trait_id {
-                through.push((trait_id, sig.file, tree.node(node).span()));
+                through.push((trait_id, file, tree.node(node).span()));
             }
         }
     }
@@ -1162,15 +1196,18 @@ fn unused_trait_imports(
         .trait_imports
         .iter()
         .filter(|import| {
-            !through.iter().any(|&(trait_id, file, at)| {
-                trait_id == import.trait_id
-                    && match import.within {
-                        Some(block) => {
-                            file == import.file && block.start <= at.start && at.end <= block.end
+            !skipped(import.file)
+                && !through.iter().any(|&(trait_id, file, at)| {
+                    trait_id == import.trait_id
+                        && match import.within {
+                            Some(block) => {
+                                file == import.file
+                                    && block.start <= at.start
+                                    && at.end <= block.end
+                            }
+                            None => module(file) == module(import.file),
                         }
-                        None => module(file) == module(import.file),
-                    }
-            })
+                })
         })
         .map(|import| (import.file, import.warning.clone()))
         .collect()
@@ -1346,11 +1383,13 @@ fn reports(
         .chain(own_clashes(reader, sigs))
         .chain(coherence::check(reader, sigs))
         .chain(drop_heads(reader, sigs))
+        .chain(const_heads(reader, sigs))
         .chain(members::check(reader, sigs))
         .chain(founded::requirements(reader, sigs))
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))
         .chain(foreign::trusted_roots(reader, sigs))
+        .chain(births::check(reader, sigs))
         .chain(contract_permissions(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))
         .collect()
@@ -1516,7 +1555,7 @@ pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> 
 /// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
 /// such types, a logical declaration or one that derives `Phantom`.
 /// `None`: not known here.
-fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
+pub fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         k if k.logical() => Some(true),
@@ -1695,6 +1734,23 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
         out.extend(phantom_parts(reader, sigs, adt));
+        // The caller must be able to write the empty constructor and
+        // discard the temporary. Even proof fields would need evidence.
+        if adt.ambient
+            && (adt.kind != AdtKind::Struct
+                || adt.foreign
+                || !matches!(reader.item(adt.item).vis, proverb_resolve::Vis::Public)
+                || !adt.fields.is_empty()
+                || !adt.indices.is_empty()
+                || adt.logical
+                || adt.not_discard
+                || sigs.drop_impl(adt.item).is_some())
+        {
+            out.push((adt.file, Diagnostic::new(codes::INVALID_AMBIENT,
+                format!("cannot derive `Ambient` for `{}`", adt.name), adt.class_span,
+                "expected a public, fieldless runtime struct without indices, `!Discard` or `Drop`")
+                .help("pass the permission through the caller's `needs` instead")));
+        }
         if adt.logical || adt.kind == AdtKind::Union {
             continue;
         }
@@ -1940,6 +1996,98 @@ fn class_bounds(
 
 fn same_set<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     a.iter().all(|x| b.contains(x)) && b.iter().all(|x| a.contains(x))
+}
+
+/// The const arguments a type gives to structs and enums.
+fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
+    let mut each = |l| {
+        for i in 0..store.len(l) {
+            const_arguments(store, sigs, store.at(l, i), out);
+        }
+    };
+    match store.kind(ty) {
+        Kind::Adt(id, l) => {
+            let generics = sigs.adts.get(&id).map_or(&[][..], |a| &a.generics);
+            for i in 0..store.len(l) {
+                match generics.get(i) {
+                    Some(g) if g.counts => out.push(store.at(l, i)),
+                    _ => const_arguments(store, sigs, store.at(l, i), out),
+                }
+            }
+        }
+        Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => each(l),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+            const_arguments(store, sigs, e, out);
+        }
+        Kind::Arrow(a, b) => {
+            const_arguments(store, sigs, a, out);
+            const_arguments(store, sigs, b, out);
+        }
+        Kind::FnPtr(l, r, _) => {
+            each(l);
+            const_arguments(store, sigs, r, out);
+        }
+        _ => {}
+    }
+}
+
+/// In the head of an implementation each const argument of a struct or
+/// enum is a const parameter, written once (`gen.impl.const`): a type's
+/// methods and implementations are the same whatever its numbers are.
+fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
+        let node = reader.node(imp.file, imp.node);
+        let written: Vec<_> = node
+            .children()
+            .filter(|c| items::is_type_node(c.kind()))
+            .collect();
+        let mut seen = Vec::new();
+        let arguments = imp.interface_args.as_deref().unwrap_or_default();
+        let heads = [
+            (written.last(), std::slice::from_ref(&imp.self_ty)),
+            (written.first(), arguments),
+        ];
+        for (at, types) in heads {
+            let Some(at) = at else { continue };
+            let mut consts = Vec::new();
+            for &ty in types {
+                const_arguments(&sigs.interner, sigs, ty, &mut consts);
+            }
+            // the first wrong one of each type is reported
+            for a in consts {
+                let (message, label) = match sigs.interner.kind(a) {
+                    Kind::Numeral(n) => (
+                        "a const argument in the head of an implementation is a const parameter"
+                            .to_string(),
+                        format!("this names the number {n}"),
+                    ),
+                    Kind::Param(i) if seen.contains(&a) => {
+                        let name = imp.generics.get(i as usize).map_or("_", |g| &g.name);
+                        (
+                            format!(
+                                "the const parameter `{name}` is written twice in the head of an implementation"
+                            ),
+                            format!("`{name}` stands for two const arguments"),
+                        )
+                    }
+                    Kind::Param(_) => {
+                        seen.push(a);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                out.push((
+                    imp.file,
+                    Diagnostic::new(codes::CONST_ARGUMENT_IN_HEAD, message, at.span(), label)
+                        .note("an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number")
+                        .help("give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`"),
+                ));
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// A `Drop` implementation is for its type at the type's own parameters,
@@ -2251,15 +2399,11 @@ pub(crate) fn show_in(
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(ArrayLen::Lit(n))) => {
-            format!("[{}; {n}]", show_in(reader, i, generics, e))
-        }
-        Kind::Array(e, Some(ArrayLen::Param(k))) => format!(
+        Kind::Array(e, n) => format!(
             "[{}; {}]",
             show_in(reader, i, generics, e),
-            generics.get(k as usize).map_or("_", |g| g.name.as_str())
+            show_in(reader, i, generics, n)
         ),
-        Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {
             let name = &reader.resolved().world.item(id).name;
@@ -2296,6 +2440,8 @@ pub(crate) fn show_in(
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+        Kind::Numeral(n) => n.to_string(),
+        Kind::Constant(id) => reader.item(id).name.clone(),
         // `<X as Tr<B..>>::N`
         Kind::Associated(tr, member, l, own) => {
             let parts = list(l);
