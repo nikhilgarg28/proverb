@@ -13,6 +13,7 @@ use foundation::mem::{layout_align, layout_size};
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
 // block back to `A`, and a box is dropped as any value is.
+#[attr(Lang { item: "box" })]
 #[derive(!Discard)]
 pub struct Box<T: ?Discard, A: ?Discard + Allocator = Global> {
     ..,

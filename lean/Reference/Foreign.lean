@@ -51,11 +51,19 @@ private def object (w : World) (key : String) : Option Adt := do
 end it (`foreign.own`). -/
 def ownsForeign (w : World) (key : String) : Bool := isLang w (.item key) "own"
 
-/-- What may cross in a mode, in either direction: by value a plain value
-or an `Own`, which is one pointer (`foreign.own.cross`); with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
+/-- std's `Box` of a plain value or of an object, which C holds as one pointer
+(`foreign.own.cross`). -/
+private def boxedObject (w : World) (key : String) : List Ty → Bool
+  | t :: _ => isLang w (.item key) "box" && (value w t || match t with
+    | .adt held [] => (object w held).isSome
+    | _ => false)
+  | [] => false
+
+/-- What may cross in a mode, in either direction: by value a plain value,
+an `Own` or a `Box`, which is one pointer (`foreign.own.cross`); with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
 object. -/
 private def crosses (w : World) : Mode → Ty → Bool
-  | .val, .adt key args => ownsForeign w key || value w (.adt key args)
+  | .val, .adt key args => ownsForeign w key || boxedObject w key args || value w (.adt key args)
   | .val, t => value w t
   | .shr, .str => true
   | _, .slice t => value w t
@@ -296,7 +304,11 @@ def externNameErrors (w : World) : Array (Nat × Nat) := Id.run do
         let ret := ((f.child n "Ret").bind fun m =>
           (f.child m "NamedRet").orElse fun _ => (f.nodes m).find? (fun t => isType (f.kind t))).getD ident
         for (mode, ty, pos) in s.params.toList.map (fun p => (p.mode, p.ty, at_ p)) ++ [(s.retMode, s.ret, ret)] do
-          if mode == .val then continue
+          -- the object that a box holds is named as a borrowed one
+          let (seen, ty) := match ty with
+            | .adt key (t :: _) => if isLang w (.item key) "box" then (true, t) else (mode != .val, ty)
+            | _ => (mode != .val, ty)
+          if !seen then continue
           if let .adt key [] := ty then
             if let some a := object w key then taken := taken.push (pos, a.name, key, true, false)
         match s.retMode, s.ret with

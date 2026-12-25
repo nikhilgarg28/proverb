@@ -18,7 +18,7 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("C passes plain values, `extern` structs, `Own`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, `Own`, `Box`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
@@ -115,6 +115,10 @@ impl<'a> Values<'a> {
             ));
         }
         match (mode, kind) {
+            // the pointer that it holds (`foreign.own.cross`)
+            (Mode::Val, Kind::Adt(id, args)) if Some(id) == self.sigs.box_adt => {
+                self.boxed(interner.global_list(args)[0])
+            }
             (Mode::Val, Kind::Adt(id, _)) => match self.sigs.adts.get(&id) {
                 Some(d) if object(d) => Err(format!(
                     "`{}` crosses only behind a pointer: it is not declared `extern`",
@@ -138,6 +142,18 @@ impl<'a> Values<'a> {
                 Some(d) if !d.foreign && !d.logical && d.kind != AdtKind::Union => {
                     Err(format!("`{}` has no name in C", self.show(t)))
                 }
+                _ => self.cached_adt(id),
+            },
+            _ => self.cached_value(t),
+        }
+    }
+    /// What a `Box` that crosses may hold: an object, whose name C knows, or a
+    /// plain value.
+    fn boxed(&self, t: Ty) -> Result<(), String> {
+        match self.sigs.interner.global_kind(t) {
+            Kind::Adt(id, _) => match self.sigs.adts.get(&id) {
+                Some(d) if object(d) => Ok(()),
+                Some(d) if !d.foreign => Err(format!("`{}` has no name in C", self.show(t))),
                 _ => self.cached_adt(id),
             },
             _ => self.cached_value(t),
@@ -493,8 +509,15 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
                     .map(|p| (p.mode, p.ty, p.span))
                     .chain([result])
                 {
+                    // the object that a box holds is named as a borrowed one
+                    let (seen, ty) = match sigs.interner.global_kind(ty) {
+                        Kind::Adt(id, args) if Some(id) == sigs.box_adt => {
+                            (true, sigs.interner.global_list(args)[0])
+                        }
+                        _ => (mode != Mode::Val, ty),
+                    };
                     if let Kind::Adt(id, _) = sigs.interner.global_kind(ty)
-                        && mode != Mode::Val
+                        && seen
                         && let Some(d) = sigs.adts.get(&id).filter(|d| object(d))
                     {
                         let which = format!("{}#{}", d.name, id.0);

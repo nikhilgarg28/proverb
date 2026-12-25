@@ -99,7 +99,7 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
 /// of a slice of them or of an object. A text is a slice of bytes here.
 fn crosses(p: &Program, mode: Mode, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     match (mode, &p.types[ty.0]) {
-        (Mode::Value, _) => admitted(p, ty, seen),
+        (Mode::Value, _) => admitted(p, ty, seen) || owner(p, ty),
         (_, Type::Slice(element)) => admitted(p, *element, seen),
         // C holds the address of an object and never looks inside
         (_, Type::Struct(_) | Type::Enum(_)) => true,
@@ -112,8 +112,16 @@ fn returns(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     match p.types[ty.0] {
         Type::Unit => true,
         Type::Slice(element) => admitted(p, element, seen),
-        _ => admitted(p, ty, seen),
+        _ => admitted(p, ty, seen) || owner(p, ty),
     }
+}
+/// A struct of Proverb of which one pointer is all that runs, and which
+/// crosses as that pointer (`foreign.own.cross`). Core checked which may.
+fn owner(p: &Program, ty: TypeId) -> bool {
+    let (path, seen) = p.c_value(ty);
+    !path.is_empty()
+        && matches!(p.types[ty.0], Type::Struct(_))
+        && matches!(p.types[seen.0], Type::Pointer(_))
 }
 pub(crate) fn validate_interface(p: &Program) -> Result<()> {
     let mut values = vec![None; p.types.len()];

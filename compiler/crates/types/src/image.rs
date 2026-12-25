@@ -18,6 +18,7 @@ struct Rest {
     model_trait: Option<ItemId>,
     list_adt: Option<ItemId>,
     own_adt: Option<ItemId>,
+    box_adt: Option<ItemId>,
     drop_trait: Option<ItemId>,
     unreachable: Option<ItemId>,
     coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
@@ -39,6 +40,7 @@ impl Rest {
             model_trait,
             list_adt,
             own_adt,
+            box_adt,
             drop_trait,
             unreachable,
             coherence_parameters,
@@ -78,6 +80,7 @@ impl Rest {
             model_trait: *model_trait,
             list_adt: *list_adt,
             own_adt: *own_adt,
+            box_adt: *box_adt,
             drop_trait: *drop_trait,
             unreachable: *unreachable,
             coherence_parameters: coherence_parameters.clone(),
@@ -126,6 +129,7 @@ impl LibrarySignatures {
         sigs.model_trait = rest.model_trait;
         sigs.list_adt = rest.list_adt;
         sigs.own_adt = rest.own_adt;
+        sigs.box_adt = rest.box_adt;
         sigs.drop_trait = rest.drop_trait;
         sigs.unreachable = rest.unreachable;
         sigs.coherence_parameters = rest.coherence_parameters;

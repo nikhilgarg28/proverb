@@ -8220,9 +8220,9 @@ fn foreign_object(p: &Program, t: &Ty) -> bool {
         }
 }
 
-/// The right to one object that foreign code made (`foreign.own.cross`), which
-/// crosses as the pointer it holds: an owner's declaration at a foreign object
-/// or at a plain value of C.
+/// What crosses by value as the one pointer it holds (`foreign.own.cross`): the
+/// right to an object that foreign code made, or to a plain value of C, and a
+/// box of an object of Proverb or of a plain value.
 fn foreign_owner(p: &Program, t: &Ty, known: &mut std::collections::HashMap<String, bool>) -> bool {
     let Ty::Named {
         name,
@@ -8233,12 +8233,25 @@ fn foreign_owner(p: &Program, t: &Ty, known: &mut std::collections::HashMap<Stri
     else {
         return false;
     };
-    let [object @ Ty::Named { name: target, .. }] = &args[..] else {
+    let declared = |name: &str| p.structs.iter().find(|s| s.name == name);
+    let ([object, rest @ ..], Some(owner)) = (&args[..], declared(name)) else {
         return false;
     };
-    let declared = |name: &str| p.structs.iter().find(|s| s.name == name);
-    indices.is_empty()
-        && declared(name).is_some_and(|s| s.owns_foreign())
+    if !indices.is_empty() {
+        return false;
+    }
+    let phantom = |name: &str| declared(name).is_some_and(|s| s.phantom);
+    if owner.owns_object(phantom) {
+        return foreign_value(p, object, known)
+            || foreign_object(p, object)
+                && !matches!(object, Ty::Named { name, .. }
+                    if declared(name).is_some_and(|s| s.foreign));
+    }
+    let Ty::Named { name: target, .. } = object else {
+        return false;
+    };
+    rest.is_empty()
+        && owner.owns_foreign()
         && (declared(target).is_some_and(|s| s.foreign) || foreign_value(p, object, known))
 }
 

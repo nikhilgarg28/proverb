@@ -96,14 +96,15 @@ fn borrow(p: &Program, exclusive: bool, ty: TypeId, of: &CType) -> String {
 /// The C result. The definition returns a slice as a `pv_view`, which is laid
 /// out as the struct that the header names (`foreign.borrow.result`).
 fn result(p: &Program, f: &Function, declared: Option<&ExportSignature>) -> String {
-    match (&p.types[f.result.0], declared.map(|d| &d.result)) {
+    let (_, seen) = p.c_value(f.result);
+    match (&p.types[seen.0], declared.map(|d| &d.result)) {
         (Type::Slice(_), Some(ExportResult { view: Some(v), .. })) => v.clone(),
         (Type::Slice(_), _) => "pv_view".into(),
         (Type::Pointer(to), Some(r)) if r.mode != Mode::Value => {
             borrow(p, r.mode == Mode::Mutable, *to, &r.of)
         }
-        (_, Some(r)) => declared_type(p, f.result, &r.of),
-        _ => abi_type(p, f.result),
+        (_, Some(r)) => declared_type(p, seen, &r.of),
+        _ => abi_type(p, seen),
     }
 }
 /// The C prototype (`foreign.value`, `foreign.borrow`), its parameters called
@@ -127,7 +128,7 @@ fn signature(
                 .and_then(|d| d.params.get(i))
                 .map_or(&CType::Plain, |d| &d.of);
             if a.mode == Mode::Value {
-                return format!("{} {x}", declared_type(p, ty, of));
+                return format!("{} {x}", declared_type(p, p.c_value(ty).1, of));
             }
             let exclusive = a.mode == Mode::Mutable;
             match p.types[ty.0] {
@@ -245,6 +246,14 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
                 // the function itself takes nothing for a type without bytes
                 writeln!(out, "  (void){x};").unwrap();
             }
+            if a.mode == Mode::Value
+                && let (path, _) = p.c_value(ty)
+                && !path.is_empty()
+            {
+                // C sees one part of the value (`Program::c_value`)
+                let part = within(p, format!("{x}_whole"), ty, &path);
+                writeln!(out, "  {} {x}_whole;\n  {part} = {x};", c_type(ty)).unwrap();
+            }
             if a.mode != Mode::Value
                 && let Type::Slice(element) = p.types[ty.0]
             {
@@ -270,7 +279,8 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             .map(|(a, x)| {
                 let ty = f.locals[a.local.0].ty;
                 match (a.mode, &p.types[ty.0]) {
-                    (Mode::Value, _) => x.clone(),
+                    (Mode::Value, _) if p.c_value(ty).0.is_empty() => x.clone(),
+                    (Mode::Value, _) => format!("{x}_whole"),
                     (_, Type::Slice(_)) => format!("&{x}_slice"),
                     _ => format!("({} *){x}", c_type(ty)),
                 }
@@ -285,6 +295,16 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             writeln!(
                 out,
                 "  {slice} pv_result = {call}({args});\n  return (pv_view){{{elements}, pv_result.len}};"
+            )
+            .unwrap();
+        } else if let (path, _) = p.c_value(f.result)
+            && !path.is_empty()
+        {
+            let (whole, call) = (c_type(f.result), c_function(id));
+            let part = within(p, "pv_result".into(), f.result, &path);
+            writeln!(
+                out,
+                "  {whole} pv_result = {call}({args});\n  return {part};"
             )
             .unwrap();
         } else {
@@ -440,14 +460,15 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
                 match p.types[ty.0] {
                     Type::Slice(element) => mark(p, element, &mut used),
                     _ if a.mode != Mode::Value => mark_borrowed(p, ty, &mut used),
-                    _ => mark(p, ty, &mut used),
+                    _ => mark(p, p.c_value(ty).1, &mut used),
                 }
             }
-            match p.types[f.result.0] {
+            let (_, seen) = p.c_value(f.result);
+            match p.types[seen.0] {
                 Type::Unit => (),
                 Type::Slice(element) => mark(p, element, &mut used),
                 Type::Pointer(to) => mark_borrowed(p, to, &mut used),
-                _ => mark(p, f.result, &mut used),
+                _ => mark(p, seen, &mut used),
             }
         }
     }

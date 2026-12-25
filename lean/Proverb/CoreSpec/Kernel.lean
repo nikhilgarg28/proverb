@@ -4265,14 +4265,34 @@ def ownsForeign (s : StructDecl) : Bool :=
       rest.all (·.2.isLogical)
   | _, _ => false
 
-/-- An owner of a foreign object, or of a plain value of C. -/
-private def foreignOwner (P : Program) : Ty → Bool
+/-- `foreign.own.cross`: a sealed linear struct that holds one value of its
+first type parameter where a pointer leads, such as std's `Box`. The pointer is
+its first field and its other fields leave nothing that runs, so it crosses as
+that pointer. Foreign code that gives one back gives what it was given
+(`foreign.caller`). -/
+def ownsObject (P : Program) (s : StructDecl) : Bool :=
+  match s.typeParams, s.fields with
+  | p :: _, (_, first) :: rest => !p.maybeForeign && s.sealed.isSome && s.linear &&
+      s.drop.isNone && s.indices.isEmpty && first == .ptr (.param p.name) &&
+      rest.all fun (_, t) => t.isLogical || match t with
+        | .named name .. => P.structs.any fun s => s.name == name && s.phantom
+        | _ => false
+  | _, _ => false
+
+/-- An owner of a foreign object, or of a plain value of C, and a box of an
+object of Proverb or of a plain value. -/
+private def foreignOwner (P : Program) (T : Ty) : Bool := boxed T || match T with
   | .named name [T] [] _ => P.structs.any (fun s => s.name == name && ownsForeign s) &&
     match T with
     | .named object .. => P.structs.any (fun s => s.name == object && s.foreign) ||
         foreignValue P P.structs.length T
     | _ => false
   | _ => false
+where
+  boxed : Ty → Bool
+    | .named name (T :: _) [] _ => P.structs.any (fun s => s.name == name && ownsObject P s) &&
+        (foreignValue P P.structs.length T || foreignObject P T && !isForeignObject P T)
+    | _ => false
 
 /-- Destruction needs an aggregate whose fields are visible from the
 lexical module of the body, including when the body is generic. -/

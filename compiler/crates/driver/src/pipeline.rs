@@ -210,7 +210,7 @@ fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Spa
 }
 
 /// What C calls a plain value (`foreign.value`), or the pointer that an `Own`
-/// holds (`foreign.own.cross`).
+/// or a `Box` holds (`foreign.own.cross`).
 fn c_value(sigs: &proverb_types::Sigs, ty: proverb_types::Ty) -> proverb_erase::CType {
     use proverb_erase::CType;
     use proverb_types::{IntTy, Kind};
@@ -222,17 +222,15 @@ fn c_value(sigs: &proverb_types::Sigs, ty: proverb_types::Ty) -> proverb_erase::
                 of => CType::Pointer(Box::new(of)),
             }
         }
-        Kind::Adt(id, object) if Some(id) == sigs.own_adt => {
-            match sigs
-                .interner
-                .global_kind(sigs.interner.global_list(object)[0])
-            {
-                Kind::Adt(id, _) if let Some(d) = sigs.adts.get(&id).filter(|d| !d.foreign) => {
-                    CType::Pointer(Box::new(CType::Object(d.name.clone())))
-                }
-                _ => CType::Plain,
+        Kind::Adt(id, object) if Some(id) == sigs.own_adt || Some(id) == sigs.box_adt => match sigs
+            .interner
+            .global_kind(sigs.interner.global_list(object)[0])
+        {
+            Kind::Adt(id, _) if let Some(d) = sigs.adts.get(&id).filter(|d| !d.foreign) => {
+                CType::Pointer(Box::new(CType::Object(d.name.clone())))
             }
-        }
+            _ => CType::Plain,
+        },
         _ => CType::Plain,
     }
 }

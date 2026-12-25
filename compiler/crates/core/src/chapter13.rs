@@ -1573,6 +1573,29 @@ impl StructDecl {
             && matches!(&**target, Ty::Param { name } if *name == param.name)
             && rest.iter().all(|(_, t)| t.is_logical())
     }
+
+    /// `foreign.own.cross`: a sealed linear struct that holds one value of its
+    /// first type parameter where a pointer leads, such as std's `Box`. The
+    /// pointer is its first field, and its other fields leave nothing that
+    /// runs: they are logical, or of a type that `phantom` knows. So it crosses
+    /// to foreign code as that pointer, and foreign code that gives one back
+    /// gives what it was given (`foreign.caller`).
+    pub fn owns_object(&self, phantom: impl Fn(&str) -> bool) -> bool {
+        let ([param, ..], [(_, Ty::Ptr { target }), rest @ ..]) =
+            (&self.type_params[..], &self.fields[..])
+        else {
+            return false;
+        };
+        !param.maybe_foreign
+            && self.sealed.is_some()
+            && self.linear
+            && self.drop.is_none()
+            && self.indices.is_empty()
+            && matches!(&**target, Ty::Param { name } if *name == param.name)
+            && rest.iter().all(|(_, t)| {
+                t.is_logical() || matches!(t, Ty::Named { name, .. } if phantom(name))
+            })
+    }
 }
 
 /// The field of a foreign object that stands for what its declaration does
