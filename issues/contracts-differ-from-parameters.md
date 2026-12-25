@@ -144,6 +144,9 @@ C1 is part of the build of RFC 0123, whose lookup skips a borrowed value.
 
 ## What is not a difference
 
+- A call passes parameters in parentheses and entries after `#`, and neither
+  in the other's place (P0201). The owner confirmed this on 2026-12-25: the two
+  forms are consistent, not identical.
 - A call never takes a generic argument from a value that it finds by type
   ([call-never-infers-generics-from-needs](../design/decisions/call-never-infers-generics-from-needs.md)).
   The caller wrote nothing to infer from. In `f() # (&a)` the entry fixes a

@@ -11,16 +11,21 @@ and that `Fungible` is the only extra requirement on an entry
 ([decision](../decisions/needs-gives-are-sugar.md)). Six rules differed. The owner answered each of them the
 same day, and this RFC gives the rules for the answers:
 
-1. A block, an `if` and a `match` hand on what their last call gives. 2. `final!` is allowed in the type of
-a result. 3. A result list may hold places and owned values together. 4. A function with entries has a
-function pointer, whose type lists them as parameters and results. 5. An entry has no condition. 6. `main`
-stays the exception: it takes the root permissions only in `needs`, because it is where many of them
-originate.
+1. A block, an `if` and a `match` hand on what their last call gives.
+2. `final!` is allowed in the type of a result.
+3. A result list may hold places and owned values together.
+4. A function with entries has a function pointer, whose type lists them as parameters and results.
+5. An entry has no condition.
+6. `main` stays the exception: it takes the root permissions only in `needs`, because it is where many of
+   them originate.
 
 The rules are in [chapter 135](../../spec/135-proposed-contracts-as-parameters.md). None is built. The
 examples were run through today's compiler. It accepts `same-meaning` and `facts-cross-as-today`, which
 guard what must not change. It refuses the other accepted ones, for the reasons this RFC removes or for a
 part of an accepted rule that is not built yet, such as `#` after an expression that is not a call.
+
+The two forms are to be consistent, and not interchangeable. With `fn f(a: A) needs(b: B)`, `f(a, b)` stays an
+error, and so does `f(a) # (b)` with `fn f(a: A, b: B)`.
 
 ## Motivation
 
@@ -93,7 +98,7 @@ it, and a `match` on the `Option` tells the caller which case it has.
 
 | Rule | Examples |
 |---|---|
-| `fn.contract.sugar` | `litmus-packages/contracts-as-parameters/same-meaning.accept.json`, `litmus-packages/contracts-as-parameters/borrowed-entry-given.accept.json`, `litmus-packages/contracts-as-parameters/entry-not-fungible.reject.json` |
+| `fn.contract.sugar` | `litmus-packages/contracts-as-parameters/same-meaning.accept.json`, `litmus-packages/contracts-as-parameters/borrowed-entry-given.accept.json`, `litmus-packages/contracts-as-parameters/entry-not-fungible.reject.json`, `litmus-packages/contracts-as-parameters/entry-passed-as-argument.reject.json`, `litmus-packages/contracts-as-parameters/parameter-passed-as-entry.reject.json` |
 | `fn.contract.tail` | `litmus-packages/contracts-as-parameters/block-passes-on.accept.json`, `litmus-packages/contracts-as-parameters/if-passes-on.accept.json`, `litmus-packages/contracts-as-parameters/entry-about-a-local.reject.json`, `litmus-packages/contracts-as-parameters/statement-gives-nothing-outside.reject.json`, `litmus-packages/contracts-as-parameters/facts-cross-as-today.accept.json`, `litmus-packages/contracts-as-parameters/borrowed-entry-through-if.reject.json` |
 | `fn.contract.tail.branches` | `litmus-packages/contracts-as-parameters/if-passes-on.accept.json`, `litmus-packages/contracts-as-parameters/match-passes-on.accept.json`, `litmus-packages/contracts-as-parameters/fact-named-through-if.accept.json`, `litmus-packages/contracts-as-parameters/last-branches-end-the-function.accept.json`, `litmus-packages/contracts-as-parameters/branches-differ.reject.json`, `litmus-packages/contracts-as-parameters/branches-differ-in-type.reject.json`, `litmus-packages/contracts-as-parameters/facts-cross-as-today.accept.json`, `litmus-packages/contracts-as-parameters/permission-beside-other-facts.accept.json` |
 | `fn.contract.explicit` | `litmus-packages/contracts-as-parameters/if-passes-on.accept.json`, `litmus-packages/contracts-as-parameters/branches-differ.reject.json` |

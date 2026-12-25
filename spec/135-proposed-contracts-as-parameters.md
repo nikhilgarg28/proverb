@@ -8,11 +8,13 @@ changes in the existing rules.
 ## What a contract means
 
 r[fn.contract.sugar]
-A function with a contract means what the function means that has its
-`needs` entries as further parameters, after the last one, and its `gives`
-entries as further results, after the last one, each with the entry's name,
-mode and type. A rule about parameters or results holds for entries.
-An entry differs in what follows from its being left out of a call, and in two
+The language treats an entry of `needs` as it treats a parameter that comes
+after the last one, and an entry of `gives` as it treats a result that comes
+after the last one, with the entry's name, mode and type. A rule about parameters or
+results holds for entries. The two are declared and called differently: a call
+passes arguments in parentheses and entries after `#`, and passing
+one in the other's place is an error ([fn.contract.explicit](04-functions.md)).
+An entry also differs in what follows from its being left out of a call, and in two
 places where the language gives permissions a source:
 
 - An entry's type is `Fungible`
