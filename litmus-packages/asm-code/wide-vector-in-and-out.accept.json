@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use foundation::arch::x86_64::{Avx2, Has, vpaddq};\nfn add4(x: [u64; 4], y: [u64; 4]) -> [u64; 4]\n    needs(@Has(Avx2))\n{\n    asm x86_64 [xmm0 = x, xmm1 = y] {\n        vpaddq(&mut xmm0, xmm0.read<[u64; 4]>(), xmm1.read<[u64; 4]>());\n        xmm0.read<[u64; 4]>()\n    }\n}\nfn add3(x: [u64; 4], y: [u64; 4], z: [u64; 4]) -> [u64; 4]\n    needs(@Has(Avx2))\n{\n    add4(add4(x, y), z)\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{Avx2, Has, vpaddq};\nfn add4(x: [u64; 4], y: [u64; 4]) -> [u64; 4]\n    needs(@Has(Avx2))\n{\n    asm x86_64 [xmm0 = x, xmm1 = y] {\n        vpaddq<[u64; 4]>(&mut xmm0, xmm0, xmm1);\n        xmm0.read<[u64; 4]>()\n    }\n}\nfn add3(x: [u64; 4], y: [u64; 4], z: [u64; 4]) -> [u64; 4]\n    needs(@Has(Avx2))\n{\n    add4(add4(x, y), z)\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

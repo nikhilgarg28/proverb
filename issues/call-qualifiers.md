@@ -38,8 +38,6 @@ with three states, written in C with labels, took about 13% less time than as a 
 
 ### `inline f(..)`
 
-
-
 The body of the function is copied to this call, and other calls of it stay as they are. A caller
 knows that a call stands in a hot loop, and the author of the function does not. The hints RFC (PR
 366) sets inlining for all calls of a function, and as advice. The word is about one call: not about
@@ -59,7 +57,7 @@ proposal is that a development build checks the restrictions and makes an ordina
    do.
 6. Would it be enough that the compiler goes straight to the next state where a loop sets a known
    one?
-7. What does `inline` gain in Proverb? Nothing has been measured.
+7. What does `inline` gain in Proverb? Only C has been measured.
 8. How does each backend keep the promise of `inline`? GCC has no form for one call.
 
 ## Log

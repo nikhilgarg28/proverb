@@ -14,7 +14,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`mul` finds `rax`, `rdx` and the flags by itself, and lists no proof"
+    "contains": "`mul` finds `rax`, `rdx` and the flags by itself: a list after `#` holds only its proofs"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

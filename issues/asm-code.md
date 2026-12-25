@@ -38,7 +38,6 @@ of 2026-12-22 to 2026-12-25 the owner chose these:
   CPU's sum wraps round;
 - a contract of any function may speak of an address (choice A7). It asks for an aligned buffer with
   an ordinary logic fn, `aligned(xs.ptr(), 32)`;
-
 - a block's inputs stand in brackets before it, `asm x86_64 [rax = x, rdi = xs.ptr()] { .. }`, and
   are ordinary expressions. Between the braces only instructions run that the program writes. So a
   store with `=` is an error there;
@@ -262,3 +261,9 @@ So `asm fn`, its calls, `inline` in asm code and `x30` in signatures are gone, a
 rules `asm.fn`, `asm.fn.needs`, `asm.fn.call` and `asm.fn.expand`. What instructions need of them is
 in `asm.instr.params` and `asm.instr.needs`. Blocks take and give vectors of 32 and 64 bytes. The
 acceptance of 2026-12-25 was for the form before this change.
+
+The eighteenth review, by one more reviewer, read the rules in this form. It found no false fact and
+no program that misbehaves, and two places where the text contradicted an example: an array of 16
+bytes may be an input now, and it was open what a store of bytes that are no value of the place's
+type does. Such a store is an error. Smaller gaps are closed too: the size of a vector input has to
+be plain from its type, and what a closure captures is no operand.

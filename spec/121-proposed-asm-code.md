@@ -19,9 +19,7 @@ the block:
 asm-block   = `asm` name inputs? `{` asm-item* expr? `}`
 inputs      = `[` (name `=` expr),* `]`
 asm-item    = attr* lifetime `:` needs? | statement
-
 label-table = `let` name `=` `[` lifetime,* `]` `;`
-
 ```
 
 In asm code a lifetime alone is also an expression in the arguments of a call, for a parameter of
@@ -289,9 +287,10 @@ there, if anything.
 - For a general register `r`, `e` is a `u64`, and the block starts with `r === Set(v)`. Or `e` has a
   pointer type (`asm.mem.address`), and it starts with `r === Set(v.addr())`. A type that nothing
   fixes is `u64`.
-- For a vector register `r`, `e` is an `f32`, an `f64`, or an array of integers or floats that has
-  16, 32 or 64 bytes and fits in `r`. Then `r` is `Set`, `r.read<T>()` is `v`, with `T` the type of
-  `e`, and nothing is known of the bytes above it.
+- For a vector register `r`, `e` is an `f32`, an `f64`, or an array of integers or floats whose type
+  alone says that it has 16, 32 or 64 bytes, with no const parameter in its length, and that fits in
+  `r`. Then `r` is `Set`, `r.read<T>()` is `v`, with `T` the type of `e`, and nothing is known of
+  the bytes above it.
 
 Any other type is an error that names a conversion or an instruction, and so are a flag, a mask
 register, and a register named twice.
@@ -306,9 +305,10 @@ The compiler puts the inputs in place before the block's first instruction and c
 In asm code instructions move values: `mov(&mut rax, x);` loads a frame place, `mov_mem(&mut x,
 rax);` stores to one, and `mov(&mut rax, rcx);` copies a register. `x = rax.get();` and `rax = rcx;`
 are errors that name them. A *frame place* is a local variable or a by-value parameter of the
-function that contains the block, stack data (`asm.stack`), or a field, or an element at a constant
-index, of one of these. A value that is larger than a register, and one behind a reference or an
-index that is not constant, goes in and out through a memory operand of an instruction.
+function or closure that contains the block, but nothing that a closure captures, stack data
+(`asm.stack`), or a field, or an element at a constant index, of one of these. A value that is
+larger than a register, and one behind a reference or an index that is not constant, goes in and out
+through a memory operand of an instruction.
 
 ```
 asm x86_64 [rax = a, rdx = b] {
@@ -319,11 +319,10 @@ asm x86_64 [rax = a, rdx = b] {
 }
 ```
 
-r[asm.stack]
-`let mut s: T;` in asm code, where `T` is plain, has bytes and is not a borrow, declares stack data:
-room in the frame of the function that contains the asm code, aligned for `T`. It emits nothing and
-gives no value, so one after `=` is an error. An instruction writes it, such as `mov_mem(&mut s,
-rax)`.
+r[asm.stack] `let mut s: T;` in asm code, where `T` is plain, has bytes and is not a borrow,
+declares stack data: room in the frame of the function or closure that contains the block, aligned
+for `T`. It emits nothing and gives no value, so one after `=` is an error. An instruction writes
+it, such as `mov_mem(&mut s, rax)`.
 
 Stack data is read only where it has been written, as any local. The fields of a struct, and the
 elements of an array at constant indices, count one by one, and a range with constant ends counts as
@@ -334,11 +333,10 @@ value like any other, and may be read at any index.
 
 ## Blocks
 
-r[asm.block]
-The value of an `asm` block is what follows its last statement: nothing, a read of a general
-register, one of a vector register as an `f32`, an `f64` or an array of at most 16 bytes or of 32 or
-64, stack data, a logical value or a proof, or a tuple of these. A read of a vector register needs
-what `asm.input` says of its size.
+r[asm.block] The value of an `asm` block is what follows its last statement: nothing, a read of a
+general register, one of a vector register as an `f32`, an `f64` or an array whose type alone says
+that it has at most 16 bytes, or 32 or 64, stack data, a logical value or a proof, or a tuple of
+these. A read of a vector register needs what `asm.input` says of its size.
 
 Asm code uses the surrounding function's locals and parameters under the
 ordinary rules for borrowing and assignment: plain frame places as operands,
@@ -512,9 +510,9 @@ it. These may be lent without a value:
 - a frame place, and an element or a range of stack data;
 - the whole cell of a `Grant` at fraction 1 whose slot is `Uninit`, as `a.mem(&mut g)`.
 
-After the call `final!(d)` is `Set` (`asm.instr`). Then the place has the value whose bytes are
-those that `final!(d)` holds, under the condition of `asm.mem.right` for a write, and a slot is
-`Init` of it.
+After the call `final!(d)` is `Set` (`asm.instr`). The call has to prove the condition of
+`asm.mem.right` for a write, for a frame place too. Then the place has the value whose bytes are
+those that `final!(d)` holds, and a slot is `Init` of it.
 
 A `&mut Mem<u64>` for a place of a pointer type names the pointer that the place holds after the
 call, as a read of a register does: `a.mem(&mut p).ptr(snap!(q))`, where `final!(d) ===
