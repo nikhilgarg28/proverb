@@ -10,7 +10,7 @@ fn boxed<A: ?Discard + Allocator>(x: u32) -> Box<u32, A> needs(&Heap, &Abort, &m
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let b: Box<u32, Malloc> = boxed(42);
+    let b: Box<u32, Malloc> = boxed<Malloc>(42);
     b.into_inner()
 }
 
