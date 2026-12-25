@@ -65,13 +65,17 @@ A label with a `needs` gets no warning when nothing jumps to it: it still states
 
 ## Rules
 
-`syntax.asm.label` is new. The others are revised.
+`syntax.asm.label` is new. The others are revised, `syntax.asm` only to say "label" for "lifetime". `asm.exact`
+is listed for the revisions of other chapters that follow it: they name `syntax.rust` now and no rule
+of chapter 97.
 
 | Rule | Examples |
 |---|---|
+| `syntax.asm` | `litmus-packages/asm-code/label-beside-a-character.accept.json`, `litmus-packages/asm-code/label-is-a-keyword.reject.json` |
 | `syntax.asm.label` | `litmus-packages/asm-code/label-beside-a-character.accept.json`, `litmus-packages/asm-code/label-is-a-keyword.reject.json` |
 | `asm.label` | `litmus-packages/asm-code/label-names-a-need.accept.json`, `litmus-packages/asm-code/label-unused.accept.json`, `litmus-packages/asm-code/label-without-its-jump.accept.json`, `litmus-packages/asm-code/label-asks-for-a-runtime-value.reject.json` |
 | `asm.label.facts` | `litmus-packages/asm-code/label-names-a-need.accept.json`, `litmus-packages/asm-code/label-need-named-before-it.reject.json`, `litmus-packages/asm-code/label-passes-a-permission-on.accept.json` |
+| `asm.exact` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/carry-lost.reject.json` |
 | `asm.block` | `litmus-packages/asm-code/label-passes-a-permission-on.accept.json`, `litmus-packages/asm-code/label-took-the-permission.reject.json` |
 
 Two examples of RFC 0121 that were rejected are accepted now:

@@ -1,6 +1,7 @@
 {
   "question": "On x86-64, may a label have the name of a keyword?",
   "spec": [
+    "syntax.asm",
     "syntax.asm.label"
   ],
   "rfc": "0130",

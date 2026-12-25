@@ -1,6 +1,7 @@
 {
   "question": "On x86-64, may a label `'n` and the character `'n'` stand in one block?",
   "spec": [
+    "syntax.asm",
     "syntax.asm.label"
   ],
   "rfc": "0130",
