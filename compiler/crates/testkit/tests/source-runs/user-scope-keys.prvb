@@ -15,7 +15,7 @@ pub struct Turn { n: Nat }
 pub struct Pass<t: Turn> { _s: () }
 
 impl<t: Turn> Fungible for Pass<t> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 pub struct View<t: Turn> { v: u32 }
