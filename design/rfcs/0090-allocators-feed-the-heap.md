@@ -99,8 +99,11 @@ block is at least as large and as strictly aligned as that `Fresh` says.
 `env.fresh`: a trusted declaration in any module may give a `Fresh` in its
 results or `gives`; giving one states that the block is fresh, with the
 size, alignment and origin its type names. A trusted declaration may take
-a `Fresh` by value, as a parameter or in `needs`, and must then name its origin with a declared constant: that is
-the C function's statement of which allocator it returns memory to. No trusted
+a `Fresh` by value, as a parameter or in `needs`. One without a body must
+then name its origin with a constant whose initializer is a call of
+`AllocId::named`, or the name of another such constant: that is the C
+function's statement of which allocator it returns memory to. `INLINE`, the
+origin of a stack block, is no such constant under any name. No trusted
 declaration takes a `&mut Fresh`. `Fresh` is the only sealed type a
 trusted declaration outside its declaring module may give, and that is
 safe because a `Fresh` holds no Corp's Shares, so no Corp's books depend
@@ -742,7 +745,7 @@ carries the Corp too.
 | Rule | Examples |
 |---|---|
 | `mach.model` | `litmus/machine/cell-fits.accept.prvb`, `litmus/machine/cell-misaligned.reject.prvb`, `litmus/machine/cell-past-end.reject.prvb`, `litmus/machine/cell-weak-block.reject.prvb`, `litmus/machine/store-only-live.reject.prvb`, `litmus/machine/store-over-linear.reject.prvb`, `litmus/machine/store-spares-linear.accept.prvb` |
-| `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb` |
+| `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb`, `litmus/allocator/origin-alias-of-inline.reject.prvb`, `litmus/allocator/origin-alias-in-parens.reject.prvb`, `litmus/allocator/origin-from-logic-fn.reject.prvb`, `litmus/allocator/origin-associated-const.reject.prvb`, `litmus/allocator/origin-alias-of-named.accept.prvb` |
 | `mem.block` | `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/mem-block-in-use.reject.prvb`, `litmus/allocator/mem-block-early-return.reject.prvb` |
 | `mem.alloc.arena` | `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb` |
 | `corp.adopt` | `litmus/allocator/adopt-any-corp.accept.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |

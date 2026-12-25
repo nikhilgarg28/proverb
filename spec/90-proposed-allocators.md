@@ -16,7 +16,9 @@ least as large and as strictly aligned as the `Fresh` says; a backend may
 round it up, as it does the storage of `MemBlock<10, 16>`, and nothing
 reaches the bytes past the `n` that the `Fresh` holds. A trusted
 declaration in any module may give a `Fresh` in its results or `gives`. A trusted declaration may take a `Fresh`
-by value, and its type must then name the origin with a declared constant. No
+by value. One without a body then names its origin with a constant whose
+initializer is a call of `AllocId::named`, or the name of another such
+constant, in parentheses or not; `INLINE` is no such constant. No
 trusted declaration takes a `&mut Fresh`.
 
 r[mem.block]
@@ -26,9 +28,9 @@ gives a pointer to the bytes, a new location `a` that is the pointer's, a
 `Fresh<a, N, ALIGN, INLINE>`, and the proof that `a` is aligned to `ALIGN`,
 that `N` is positive and that `ALIGN` is a power of two; leaving it takes a
 `Fresh` of that type. No trusted C declaration takes a `Fresh` whose origin
-is `INLINE`, nor one whose origin is a constant defined as `INLINE`. A
-function whose frame is larger than a page writes to each page of it in order before its body runs, so a frame that does not fit reaches the
-guard page.
+is `INLINE`, under any name (`env.fresh`). A function whose frame is larger
+than a page writes to each page of it in order before its body runs, so a
+frame that does not fit reaches the guard page.
 
 r[corp.adopt]
 `foundation::corp::adopt<K>` takes a `Fresh<a, n, al, from>` and a proof that
