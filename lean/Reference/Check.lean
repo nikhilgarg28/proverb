@@ -2825,7 +2825,11 @@ the propositions after them (`types.tuple.dependent`). -/
 partial def bindComponents (ty : Nat) : B Unit := do
   let f ← file
   if f.kind ty == "TupleType" then
-    for p in (f.nodes ty).filter (f.kind · == "Param") do
+    for p in f.nodes ty do
+      -- a part without a name can be a tuple type whose own parts have names
+      if f.kind p != "Param" then
+        bindComponents p
+        continue
       let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
       bindComponents t
       let some name := f.child p "Ident" | continue
