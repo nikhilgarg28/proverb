@@ -19,11 +19,14 @@ use super::{
     TyParam,
 };
 use crate::layered::LayeredVec;
-use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term, stored};
+use crate::proof_kernel::{
+    AdmissionReuse, Certified, CheckedLogicEnv, Definition, Inductive, Term, stored,
+};
 use crate::runtime_model;
+use crate::shared::SharedTerm;
 use proverb_store::terms::{Id, Store, Sym};
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -2070,6 +2073,44 @@ enum Scalar {
         signed: bool,
     },
     Char(u32),
+}
+
+/// A kernel whose workers are about to start ([`Kernel::shared`]).
+pub struct Shared<'k, 'p> {
+    program: &'p Program,
+    declarations: std::sync::Arc<Declarations<'p>>,
+    logic: Ref<'k, CheckedLogicEnv>,
+}
+
+impl<'p> Shared<'_, 'p> {
+    /// Makes one worker's kernel, on that worker: the caches it starts
+    /// with are large, so the workers copy them side by side. The
+    /// telescope and the scoped views stay with the worker that owns them.
+    pub fn worker(&self) -> impl FnOnce() -> Kernel<'p> + Send + use<'_, 'p> {
+        let logic: &CheckedLogicEnv = &self.logic;
+        let declarations = self.declarations.clone();
+        let program = self.program;
+        move || Kernel {
+            program,
+            declarations,
+            env: Rc::new(RefCell::new(Ok(logic.fork()))),
+            reads: None,
+            held: Rc::default(),
+            recursive: Rc::default(),
+            own_inside: Rc::default(),
+            head_images: Rc::default(),
+            tele: Rc::default(),
+            constants: Rc::default(),
+            images: Images::default(),
+            scope: vec![],
+        }
+    }
+
+    /// The same as [`Self::worker`], for a worker that admits definitions.
+    pub fn admission(&self) -> impl FnOnce() -> Admission<'p> + Send + use<'_, 'p> {
+        let worker = self.worker();
+        move || Admission(worker())
+    }
 }
 
 /// The logical context of the last judgement the kernel checked, lowered:
@@ -4218,6 +4259,56 @@ impl<'p> Admission<'p> {
     pub fn view(&self) -> &Kernel<'p> {
         &self.0
     }
+    /// This admission, for workers to each make their own copy of. What a
+    /// copy admits reaches this one through [`Self::certified`].
+    pub fn shared(&self) -> Shared<'_, 'p> {
+        self.0.shared()
+    }
+
+    /// Run `f`, then take back all it did here. A proof search asks which
+    /// lemmas are known, so what it finds must not depend on the jobs a
+    /// worker had before: a job searches first, and what it then admits to
+    /// have it checked is gone before the next.
+    pub fn trial<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if let Ok(env) = &mut *self.0.env.borrow_mut() {
+            env.start_trial();
+        }
+        let made = f(self);
+        if let Ok(env) = &mut *self.0.env.borrow_mut() {
+            env.end_trial();
+        }
+        *self.0.tele.borrow_mut() = Telescope::default();
+        made
+    }
+
+    /// Evidence, for [`Self::admit_certified`] of another copy, that the
+    /// kernel checked the definition `name` here.
+    pub fn certified(&self, name: &str) -> Option<Certified> {
+        self.0.env.borrow().as_ref().ok()?.certified(name)
+    }
+
+    /// Admit a definition another copy of this admission checked, without
+    /// checking it again. It is refused unless every definition it names
+    /// is the same here.
+    pub fn admit_certified(
+        &mut self,
+        st: &mut Store,
+        definition: &Certified,
+    ) -> Result<(), Unadmitted> {
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| {
+                env.admit_certified(definition)
+                    .map_err(|why| Unadmitted::definition(definition.name(), why, None))?;
+                env.admit_following().map_err(Unadmitted::inductive)
+            }),
+            Err(e) => Err(Unadmitted::definition(
+                definition.name(),
+                e.why.clone(),
+                None,
+            )),
+        }
+    }
+
     /// The logic as admitted so far. Only the kernel can add to it.
     pub fn logic(&self) -> CheckedLogicEnv {
         self.0.fork_logic()
@@ -4349,25 +4440,16 @@ impl<'p> Kernel<'p> {
             .fork()
     }
 
-    /// Fork only after global checks. Construct the non-Send telescope
-    /// and scoped views on the worker that owns them.
-    pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
-        let program = self.program;
-        let declarations = self.declarations.clone();
-        let logic = self.fork_logic();
-        move || Kernel {
-            program,
-            declarations,
-            env: Rc::new(RefCell::new(Ok(logic))),
-            reads: None,
-            held: Rc::default(),
-            recursive: Rc::default(),
-            own_inside: Rc::default(),
-            head_images: Rc::default(),
-            tele: Rc::default(),
-            constants: Rc::default(),
-            images: Images::default(),
-            scope: vec![],
+    /// This kernel, for the workers of a pass to each make their own copy
+    /// of. Call it only after the global checks. Nothing can be admitted
+    /// while it is held.
+    pub fn shared(&self) -> Shared<'_, 'p> {
+        Shared {
+            program: self.program,
+            declarations: self.declarations.clone(),
+            logic: Ref::map(self.env.borrow(), |env| {
+                env.as_ref().expect("admission checked before dispatch")
+            }),
         }
     }
 
@@ -7798,21 +7880,22 @@ impl<'p> Kernel<'p> {
 
 /// A closed term of the logic as a term of the proof kernel: the type or
 /// value of a definition.
-pub fn lower_closed(st: &mut Store, t: Tm) -> Result<Term, String> {
-    lower_tree(st, Program::default().types(), &[], t)
+pub fn lower_closed(st: &mut Store, t: Tm) -> Result<SharedTerm, String> {
+    lower_closed_at(st, Program::default().types(), t)
 }
 
 /// [`lower_closed`] in a program that declares `types`: a runtime model at
 /// one of its model inductives lowers to that inductive's constructors (a
 /// model function passed for a run-time type parameter at a struct or enum).
-pub fn lower_closed_at(st: &mut Store, types: TypeDecls<'_>, t: Tm) -> Result<Term, String> {
-    lower_tree(st, types, &[], t)
+pub fn lower_closed_at(st: &mut Store, types: TypeDecls<'_>, t: Tm) -> Result<SharedTerm, String> {
+    let t = lower_in(st, types, &[], t)?;
+    Ok(SharedTerm::alone(st, t).expect("lowering leaves kernel terms only"))
 }
 
 /// A term under binders named `names`, outermost first: a variable named
 /// by one of them is that binder's index.
 pub fn lower_under(st: &mut Store, names: &[String], t: Tm) -> Result<Term, String> {
-    lower_tree(st, Program::default().types(), names, t)
+    lower_under_at(st, Program::default().types(), names, t)
 }
 
 /// [`lower_under`] in a program that declares `types` ([`lower_closed_at`]).
@@ -7822,22 +7905,17 @@ pub fn lower_under_at(
     names: &[String],
     t: Tm,
 ) -> Result<Term, String> {
-    lower_tree(st, types, names, t)
+    let t = lower_in(st, types, names, t)?;
+    Ok(stored::unfold(st, t).expect("lowering leaves kernel terms only"))
 }
 
-fn lower_tree(
-    st: &mut Store,
-    types: TypeDecls<'_>,
-    names: &[String],
-    t: Tm,
-) -> Result<Term, String> {
+fn lower_in(st: &mut Store, types: TypeDecls<'_>, names: &[String], t: Tm) -> Result<Id, String> {
     let scope = Scope {
         types,
         l: &[],
         names,
     };
-    let id = lower_id(st, &scope, &mut Memo::default(), t)?;
-    Ok(stored::unfold(st, id).expect("lowering leaves kernel terms only"))
+    lower_id(st, &scope, &mut Memo::default(), t)
 }
 
 /// The terms lowered under one telescope ([`Telescope::ids`]).
@@ -8034,7 +8112,7 @@ mod graph_tests {
         };
         let define = |name: &str, r#type: Term, value: Term| Definition {
             name: name.into(),
-            r#type,
+            r#type: r#type.into(),
             value: value.into(),
             opaque_body: false,
         };

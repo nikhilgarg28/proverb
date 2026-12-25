@@ -81,8 +81,16 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
 Object accesses do not use `inbounds`.
 
 Native layouts are shared with Cranelift in `proverb-codegen::native_layout`.
-Private aggregate calls use addresses with callee copies and an explicit result
-destination. Function pointers use this internal convention. Extern adapters
+Proverb functions call each other with LLVM's `swiftcc`, also through function
+pointers. A value of up to four words (32 bytes) is passed and returned as its
+words: a pointer where the word holds one in every variant that uses it, and
+otherwise an integer. An array of numbers smaller than a word, if it is larger
+than one, travels as 16-byte vectors. `native_layout::words` decides from the
+type and its layout alone. A field that starts inside one word and ends in the
+next has words of its own, so the backend accesses the shared word in pieces
+that match them. Otherwise LLVM keeps the value in memory after inlining. Larger
+values use addresses with callee copies and an explicit result destination.
+A borrow is an address, and a borrowed slice also a length. Extern adapters
 implement the Linux x86-64 System V integer-class C ABI: aggregate eightbytes,
 whole-argument register exhaustion, stack arguments, and memory results.
 Eightbyte marshaling uses padded storage rather than out-of-bounds loads.

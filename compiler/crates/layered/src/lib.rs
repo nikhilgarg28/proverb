@@ -38,19 +38,24 @@ impl<K: Ord + Clone, V: Clone> LayeredMap<K, V> {
         if self.own.is_empty() && self.gone.is_empty() {
             return;
         }
-        // On the first freeze the owned tree is already the entire map.
-        // Move it into the shared layer without cloning keys or values.
-        if self.base.is_empty() {
-            self.base = Arc::new(std::mem::take(&mut self.own));
-            self.gone.clear();
-            return;
+        self.base = Arc::new(self.take());
+    }
+
+    /// Every entry, leaving the map empty. Only a base that something else
+    /// shares is copied.
+    fn take(&mut self) -> BTreeMap<K, V> {
+        let LayeredMap {
+            base,
+            mut own,
+            gone,
+        } = std::mem::take(self);
+        if base.is_empty() {
+            return own;
         }
-        let all: BTreeMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        *self = LayeredMap {
-            base: Arc::new(all),
-            own: BTreeMap::new(),
-            gone: BTreeSet::new(),
-        };
+        let mut all = Arc::unwrap_or_clone(base);
+        all.retain(|k, _| !gone.contains(k));
+        all.append(&mut own);
+        all
     }
 
     pub fn get<Q>(&self, k: &Q) -> Option<&V>
@@ -125,12 +130,7 @@ impl<K: Ord + Clone, V: Clone> LayeredMap<K, V> {
     /// first, so this costs as much as the whole map.
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
         if !self.base.is_empty() {
-            let all: BTreeMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            *self = LayeredMap {
-                base: Arc::default(),
-                own: all,
-                gone: BTreeSet::new(),
-            };
+            self.own = self.take();
         }
         self.own.values_mut()
     }
@@ -387,15 +387,7 @@ impl<T: Clone> LayeredVec<T> {
         if self.own.is_empty() {
             return;
         }
-        if self.base.is_empty() {
-            self.base = Arc::new(std::mem::take(&mut self.own));
-            return;
-        }
-        let all: Vec<T> = self.iter().cloned().collect();
-        *self = LayeredVec {
-            base: Arc::new(all),
-            own: Vec::new(),
-        };
+        self.base = Arc::new(std::mem::take(self.make_mut()));
     }
 
     /// `first`'s items, then this list's own: shared, not copied, when
@@ -474,15 +466,12 @@ impl<T: Clone> LayeredVec<T> {
     }
 
     /// Every item in one layer of its own, to change in place: costs as
-    /// much as the whole list.
+    /// much as the whole list when something else shares its base.
     pub fn make_mut(&mut self) -> &mut Vec<T> {
         if !self.base.is_empty() {
-            let mut all: Vec<T> = self.base.iter().cloned().collect();
+            let mut all = Arc::unwrap_or_clone(std::mem::take(&mut self.base));
             all.append(&mut self.own);
-            *self = LayeredVec {
-                base: Arc::default(),
-                own: all,
-            };
+            self.own = all;
         }
         &mut self.own
     }
@@ -706,6 +695,33 @@ mod tests {
         assert_eq!(m, flat);
         m.insert(5, "E");
         assert_eq!(m.get(&5), Some(&"E"));
+    }
+
+    /// Freezing, and changing what nothing else shares, copies no entry.
+    #[test]
+    fn unshared_layers_are_moved_not_copied() {
+        #[derive(Debug, PartialEq)]
+        struct Once(u32);
+        impl Clone for Once {
+            fn clone(&self) -> Once {
+                panic!("{self:?} is copied")
+            }
+        }
+        let mut m: LayeredMap<_, _> = [(1, Once(1)), (2, Once(2))].into_iter().collect();
+        m.freeze();
+        m.insert(3, Once(3));
+        m.freeze();
+        m.values_mut().for_each(|v| v.0 += 1);
+        m.freeze();
+        assert!(m.values().map(|v| v.0).eq([2, 3, 4]));
+
+        let mut v: LayeredVec<_> = vec![Once(1)].into();
+        v.freeze();
+        v.push(Once(2));
+        v.freeze();
+        v.make_mut().push(Once(3));
+        v.freeze();
+        assert!(v.iter().map(|v| v.0).eq([1, 2, 3]));
     }
 
     #[test]
