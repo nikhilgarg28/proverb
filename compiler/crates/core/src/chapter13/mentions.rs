@@ -224,6 +224,29 @@ impl Stmt {
                     }
                     rest
                 }
+                Stmt::Labels { points, rest } => {
+                    if points.iter().any(|(l, body)| {
+                        l.gone.iter().any(|x| p.var(x))
+                            || listed(&l.listed, p)
+                            || params(&l.params, p)
+                            || body.mentions_in(p)
+                    }) {
+                        return true;
+                    }
+                    rest
+                }
+                Stmt::Branch { r, taken, rest, .. } => {
+                    if r.mentions(p) || taken.mentions_in(p) {
+                        return true;
+                    }
+                    rest
+                }
+                Stmt::Goto { r, taken } => {
+                    if r.mentions(p) {
+                        return true;
+                    }
+                    taken
+                }
                 Stmt::Loop {
                     listed: ls,
                     params: ps,

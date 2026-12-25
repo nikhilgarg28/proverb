@@ -3936,6 +3936,7 @@ def reg (r : String) : Ty := .named "Reg" [.named r [] [] [], word] [] []
 
 /-- Instructions: `set d, s` puts `s` in any register, `flip d` needs what
 `d` holds, `nop` takes nothing, and `nopa` is one of another architecture.
+`jfull d` jumps where `d` holds something, and `jmp` always.
 `plainfn` is an ordinary function, and `ghost` an erased one. -/
 def asmFns : List (String × Sig) :=
   let on (arch text : String) (s : Sig) : Sig := { s with instruction := some { arch, text } }
@@ -3950,7 +3951,12 @@ def asmFns : List (String × Sig) :=
    ("set2", on "x86_64" "set2 {d}, {e}"
       { typeParams := [{ name := "R" }, { name := "Q" }]
         params := [("d", .mut, anyReg), ("e", .mut, .named "Reg" [.param "Q", word] [] [])] }),
-   ("nop", on "x86_64" "nop" {}), ("nopa", on "aarch64" "nop" {}), ("plainfn", {})]
+   ("nop", on "x86_64" "nop" {}),
+   ("jfull", { params := [("d", .shr, anyReg)], typeParams := [{ name := "R" }], ret := .owned .bool
+               gives := [("p", .ty (.pi (.isBool (v "result") true) (match full "d" with | .ty A => A | _ => c "False")))]
+               instruction := some { arch := "x86_64", text := "jfull {d}, {to}", jump := some "to" } }),
+   ("jmp", { ret := .owned .never, instruction := some { arch := "x86_64", text := "jmp {to}", jump := some "to" } }),
+   ("nopa", on "aarch64" "nop" {}), ("plainfn", {})]
 
 def asmCases : List TraitCase :=
   let nTy (r : String) : Ty := .named r [] [] []
@@ -3975,6 +3981,18 @@ def asmCases : List TraitCase :=
     call "set" [nTy r] [.mut (loc x), one] [] [h] rest
   let flip (x r : String) (h g : String) (rest : S) : S :=
     call "flip" [nTy r] [.mut (loc x)] [.term (v h)] [g] rest
+  let setA (h : String) (rest : S) : S := set "rax" "Rax" h rest
+  let flipA (h g : String) (rest : S) : S := flip "rax" "Rax" h g rest
+  let fullAt (x : String) : KTy := slotIs (intTy 64 false) (v x) "Full" "Reg"
+  -- a label at the place `n`, where each local `x` listed holds `xn`
+  let lab (name : String) (n : Nat) (listed : List String) (params : List (String × KTy)) (body : S) :
+      LabelHead KTm KTy × S :=
+    ({ name, order := n, listed := listed.map fun x => { place := x, var := x ++ toString n }, params }, body)
+  let to (l : String) (hs : List String) : S := .jump l (hs.map fun h => .term (v h))
+  let jfullCall (p : String) : RVal KTm KTy :=
+    .call { callee := .fn "jfull", types := [nTy "Rax"] } [.shr (loc "rax")] [] [p] []
+  let jfull (p h : String) (taken rest : S) : S := .branch (jfullCall p) h taken rest
+  let jmp : RVal KTm KTy := .call { callee := .fn "jmp" } [] [] [] []
   let case_ (name : String) (body : S) (expect : String) : TraitCase :=
     { name, enums := [regDecl], structs := registerDecls, sig := { ret := .owned word }, body, expect
       fns := [("pair_get", pairGetSig)] ++ asmFns }
@@ -4039,6 +4057,80 @@ def asmCases : List TraitCase :=
       (.asm "x86_64" [] ["rax", "again"] (.endAsm [] done)))) "asm.reg",
     case_ "an ordinary local as an operand" (start (.var "b" word (.assign (loc "b") (.use (.const (wordVal 1)))
       (open_ (call "set" [nTy "Rax"] [.mut (loc "rax"), .val (.copy (loc "b"))] [] ["h"] (close done)))))) "asm.operand",
+    case_ "a loop, whose label says what the register holds"
+      (block fun s => setA "h" (.labels [lab "top" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g"
+        (jfull "p" "j" (to "top" ["g"]) s))] (to "top" ["h"]))) "ok",
+    case_ "labels that jump to each other"
+      (block fun s => setA "h" (.labels
+        [lab "even" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" (jfull "p" "j" (to "done" ["g"]) (to "odd" ["g"]))),
+         lab "odd" 2 ["rax"] [("m", fullAt "rax2")] (flipA "m" "n" (jfull "q" "i" (to "even" ["n"]) (to "done" ["n"]))),
+         lab "done" 3 ["rax"] [("z", fullAt "rax3")] (flipA "z" "y" s)] (to "even" ["h"]))) "ok",
+    case_ "what a jump says, used on the way into its label"
+      (block fun s => .labels [lab "yes" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" s)]
+        (jfull "p" "j" (.jump "yes" [.term (.app (v "p") (v "j"))]) (setA "h" (to "yes" ["h"])))) "ok",
+    case_ "what a jump says, used where it did not jump"
+      (block fun s => .labels [lab "yes" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" s)]
+        (jfull "p" "j" (.jump "yes" [.term (.app (v "p") (v "j"))]) (.jump "yes" [.term (.app (v "p") (v "j"))])))
+      "core.check.join",
+    case_ "a label that comes before its branch point in the text"
+      (block fun s => .labels [lab "back" 1 [] [] (.goto jmp (.jump "check" [])),
+          lab "check" 2 [] [] (.labels [] (jfull "p" "j" (.jump "back" []) s))]
+        (.goto jmp (.jump "check" []))) "ok",
+    case_ "a block that never ends"
+      (start (open_ (.labels [lab "top" 1 [] [] (nop (.goto jmp (.jump "top" [])))] (.jump "top" [])))) "ok",
+    case_ "a fact about a register that no path to the label changes"
+      (block fun s => setA "h" (.labels [lab "top" 1 [] [] (jfull "p" "j" (.jump "top" []) (flipA "h" "g" s))]
+        (.jump "top" []))) "ok",
+    case_ "a register changed on a path and not listed at the label"
+      (block fun s => setA "h" (.labels [lab "top" 1 [] [] (flipA "h" "g" (jfull "p" "j" (.jump "top" []) s))]
+        (.jump "top" []))) "core.check.join",
+    case_ "a fact from before a label about a register that it lists"
+      (block fun s => setA "h" (.labels [lab "top" 1 ["rax"] [] (flipA "h" "g" (jfull "p" "j" (.jump "top" []) s))]
+        (.jump "top" []))) "core.check.call",
+    case_ "a fact from one label used after another"
+      (block fun s => .labels [lab "a" 1 ["rax"] [] (setA "h" (.jump "b" [])),
+          lab "b" 2 ["rax"] [] (flipA "h" "g" s)] (jfull "p" "j" (.jump "b" []) (.jump "a" []))) "core.check.call",
+    case_ "a label's need that the line above it does not prove"
+      (block fun s => .labels [lab "top" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" s)] (to "top" ["unit"]))
+      "core.check.join",
+    case_ "a jump with too few proofs"
+      (block fun s => .labels [lab "top" 1 ["rax"] [("k", fullAt "rax1")] (flipA "k" "g" s)] (.jump "top" []))
+      "core.check.join",
+    case_ "a register that is gone at a label"
+      (block fun s => .labels [{ lab "top" 1 [] [] (nop s) with fst := { name := "top", order := 1, gone := ["b"] } }]
+        (.jump "top" [])) "core.check.join",
+    case_ "a value that one way in ends" (start (.var "b" word (.assign (loc "b") (.use (.const (wordVal 1)))
+      (open_ (.labels [({ name := "top", order := 1, gone := ["b"] }, nop (close done))]
+        (jfull "p" "j" (.clear (loc "b") (.jump "top" [])) (.jump "top" []))))))) "ok",
+    case_ "a value read after a label where one way in ended it"
+      (start (.var "b" word (.assign (loc "b") (.use (.const (wordVal 1)))
+      (open_ (.labels [({ name := "top", order := 1, gone := ["b"] }, nop (close (.ret (.copy (loc "b")) [])))]
+        (jfull "p" "j" (.clear (loc "b") (.jump "top" [])) (.jump "top" []))))))) "core.check.copy",
+    case_ "a value that one way in ends and the label does not say so"
+      (start (.var "b" word (.assign (loc "b") (.use (.const (wordVal 1)))
+      (open_ (.labels [lab "top" 1 [] [] (nop (close done))]
+        (jfull "p" "j" (.clear (loc "b") (.jump "top" [])) (.jump "top" []))))))) "core.check.join",
+    case_ "a jump to a label of a block that ended"
+      (block fun s => .labels [lab "top" 1 [] [] (close (open_ (jfull "p" "j" (.jump "top" []) s)))] (.jump "top" []))
+      "asm.block",
+    case_ "a jump to a label from after its block"
+      (start (open_ (.labels [lab "top" 1 [] [] (close (.jump "top" []))] (.jump "top" [])))) "asm.label",
+    case_ "two labels of a block with one name"
+      (block fun s => .labels [lab "top" 1 [] [] (.labels [lab "top" 2 [] [] s] (.jump "top" []))] (.jump "top" []))
+      "asm.label",
+    case_ "labels outside asm code" (start (.labels [lab "top" 1 [] [] done] (.jump "top" []))) "asm.label",
+    case_ "an instruction on the way into a label"
+      (block fun s => .labels [lab "top" 1 [] [] s] (jfull "p" "j" (nop (.jump "top" [])) (.jump "top" []))) "asm.jump",
+    case_ "a jump out of a block with an instruction"
+      (start (.join "J" [] [] done (open_ (.goto jmp (.jump "J" []))))) "asm.block",
+    case_ "a jump whose result is stored" (block fun s => .var "b" .bool (.assign (loc "b") (jfullCall "p") s)) "asm.jump",
+    case_ "an instruction that does not jump as a jump"
+      (block fun s => .labels [lab "top" 1 [] [] s] (.goto (.call { callee := .fn "nop" } [] [] [] []) (.jump "top" [])))
+      "asm.jump",
+    case_ "a conditional jump that says it always jumps"
+      (block fun s => .labels [lab "top" 1 [] [] s] (.goto (jfullCall "p") (.jump "top" []))) "asm.jump",
+    case_ "a jump that always jumps with a next line"
+      (block fun s => .labels [lab "top" 1 [] [] s] (.branch jmp "j" (.jump "top" []) (.jump "top" []))) "asm.jump",
     { case_ "an instruction with a body" done "asm.instr" with
       bodies := [("pair_get", pairGetBody), ("nop", retUnit [])] } ]
 

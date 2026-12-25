@@ -4354,6 +4354,9 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTys b ++ stmtTys s
+  | .labels ls s => (ls.flatMap fun l => stmtTys l.2) ++ stmtTys s
+  | .branch r _ a s => rvalTys r ++ stmtTys a ++ stmtTys s
+  | .goto r a => rvalTys r ++ stmtTys a
   | .openAny _ T _ _ b => T :: stmtTys b
   | _ => []
 
@@ -4371,6 +4374,10 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ stmtNames b ++ stmtNames s
   | .loop _ xs ps _ ys qs b s =>
     (xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1) ++ stmtNames b ++ stmtNames s
+  | .labels ls s =>
+    (ls.flatMap fun (l, b) => l.listed.map (·.var) ++ l.params.map (·.1) ++ stmtNames b) ++ stmtNames s
+  | .branch _ h a s => h :: stmtNames a ++ stmtNames s
+  | .goto _ a => stmtNames a
   | .openAny _ _ xs ys b => xs ++ ys ++ stmtNames b
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
 
@@ -4624,10 +4631,12 @@ def Program.check (P : Program) : Chk Unit := do
     checkTupleSignature P name sig
   -- `core.check.logical-results`: the logical results are among the gives
   for (name, sig) in P.sigs do
-    if sig.instruction.isSome then
+    if let some i := sig.instruction then
       unless (P.bodies.lookup name).isNone && sig.intrinsic.isNone && !sig.erased && !sig.cAbi && !sig.dropDef
-          && (match sig.ret with | .owned (.tuple []) => true | _ => false) do
-        throw { decl := name, rule := "asm.instr", detail := "an instruction has no body, no other marking and no result" }
+          && (match i.jump, sig.ret with
+            | none, .owned (.tuple []) | some _, .owned .bool | some _, .owned .never => true
+            | _, _ => false) do
+        throw { decl := name, rule := "asm.instr", detail := "an instruction has no body, no other marking, and no result but whether it jumps" }
   for t in P.traits do
     if t.members.any (·.2.instruction.isSome) then
       throw { decl := t.name, rule := "asm.instr", detail := "a member of a trait is an instruction" }

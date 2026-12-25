@@ -273,6 +273,15 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .asm arch xs ys s =>
     line ("asm " ++ arch ++ " [" ++ commas xs ++ "] new [" ++ commas ys ++ "];") s
   | .endAsm gone s => line ("end asm [" ++ commas gone ++ "];") s
+  | .labels ls s =>
+      indent d ++ "labels {\n" ++ String.join (ls.map fun (l, b) =>
+        indent (d + 1) ++ toString l.order ++ ": " ++ l.name ++ listed l.listed
+          ++ (if l.gone.isEmpty then "" else " gone [" ++ commas l.gone ++ "]") ++ params l.params ++ " = {\n"
+          ++ stmt (d + 2) b ++ indent (d + 1) ++ "}\n")
+        ++ indent d ++ "} in\n" ++ stmt d s
+  | .branch r h a s =>
+      indent d ++ "branch " ++ rval r ++ " as " ++ h ++ " {\n" ++ stmt (d + 1) a ++ indent d ++ "};\n" ++ stmt d s
+  | .goto r a => indent d ++ "goto " ++ rval r ++ " {\n" ++ stmt (d + 1) a ++ indent d ++ "}\n"
   | .select p v t h s =>
     line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ " as " ++ h ++ ";") s
   | .selectVal o v t h xs s =>
@@ -360,7 +369,8 @@ def flags (s : CoreSpec.FnSig KTm KTy) : String :=
   String.join ([
     (s.erased, "#[erased]"),
     (s.intrinsic.isSome, "#[intrinsic(" ++ (s.intrinsic.map intrinsic).getD "" ++ ")]"),
-    (s.instruction.isSome, (s.instruction.map fun i => "#[instruction(" ++ i.arch ++ ", " ++ i.text.quote ++ ")]").getD ""),
+    (s.instruction.isSome, (s.instruction.map fun i => "#[instruction(" ++ i.arch ++ ", " ++ i.text.quote
+      ++ ((i.jump.map (", jump " ++ ·)).getD "") ++ ")]").getD ""),
     (s.cAbi, "#[c_abi]"),
     (s.dropDef, "#[drop_def]")].filterMap fun (b, a) => if b then some (a ++ "\n") else none)
 

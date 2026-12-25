@@ -140,6 +140,7 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
       | _ => instFromJsonRVal.fromJson? j
     | _ => instFromJsonRVal.fromJson? j
 
+deriving instance ToJson, FromJson for LabelHead
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
 /-- A type parameter not bounded `Phantom` is written without the field,

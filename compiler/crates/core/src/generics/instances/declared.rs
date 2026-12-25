@@ -651,7 +651,7 @@ fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
         match s {
             Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => address(o),
             Stmt::HoldCall { args, .. } => arguments(args, &mut address),
-            Stmt::Assign { r, .. } => match r {
+            Stmt::Assign { r, .. } | Stmt::Branch { r, .. } | Stmt::Goto { r, .. } => match r {
                 RVal::Use { o }
                 | RVal::Repeated { o, .. }
                 | RVal::Replace { o, .. }

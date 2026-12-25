@@ -1868,6 +1868,49 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
             { h' with entered := true, exitFn := some target
                       own := if exclusive then some { root := .loc x } else none }
           else h' } s
+  | .labels ls rest => do
+    need (decide (ls.map fun l => l.1.name).Nodup) (err "asm.label" "two labels of a group have one name")
+    -- a local that is gone and could not merge as unavailable has to be
+    -- moved-out on every way in
+    let moved := fun (l : LabelHead Tm LT) => l.gone.filter fun x => !mergeable O S x
+    let outer ← ls.mapM fun l => takeJumps l.1.name
+    let heads ← ls.mapM fun l => do
+      let params ← paramsHere K O S l.1.listed l.1.params
+      pure { l.1 with params }
+    let J' := (heads.map fun h =>
+      (h.name, { listed := h.listed, params := h.params, base := S
+                 unavailable := h.gone, moved := moved h : JoinSig Tm LT })) ++ J
+    inChild 0 <| checkStmt sig J' S rest
+    let mut i := 1
+    for a in ls.attach do
+      have : sizeOf a.1.2 < 1 + sizeOf ls + sizeOf rest := by
+        have h := List.sizeOf_lt_of_mem a.2
+        have h2 : sizeOf a.1.2 < sizeOf a.1 := by
+          rcases a with ⟨⟨a, b⟩, _⟩
+          simp
+          omega
+        omega
+      let some h := heads.find? (·.name == a.1.1.name) | throw (err "asm.label" "no such label")
+      let Sb ← enters K O S h.listed h.params h.gone (moved h)
+      inChild i <| checkStmt sig J' Sb a.1.2
+      i := i + 1
+    for h in heads do
+      for (d, m, _) in ← takeJumps h.name do
+        need (d.all h.gone.contains)
+          (err "core.check.join" s!"a place changed on the way to {h.name} is not listed there")
+        need ((moved h).all m.contains)
+          (err "core.check.join" s!"a place that is gone at {h.name} is not moved-out on every way in")
+    for (l, es) in ls.zip outer do putJumps l.1.name es
+  | .branch r h taken rest => do
+    let (T, t, S1) ← rval K D O S .bool r
+    need (O.convTy S1.logic [] T .bool) (err "asm.jump" "the result of a conditional jump is not a bool")
+    need (decide (h ∉ S1.names)) (err "asm.jump" s!"the name {h} is not fresh")
+    inChild 0 <| checkStmt sig J (S1.addLogic (armFacts K .bool t h "true" [])) taken
+    inRest <| checkStmt sig J (S1.addLogic (armFacts K .bool t h "false" [])) rest
+  | .goto r taken => do
+    let (T, _, S1) ← rval K D O S .never r
+    need (O.convTy S1.logic [] T .never) (err "asm.jump" "the result of an unconditional jump is not `!`")
+    inChild 0 <| checkStmt sig J S1 taken
   -- what may stand in asm code, and where a block may start and end, is
   -- `asmFault`'s to say
   | .asm _ xs ys s => do
@@ -1924,7 +1967,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
 
 /-- `ErasedBody`. -/
 partial def erasedBody : Stmt Tm LT → Chk Unit
-  | .asm .. | .endAsm .. => throw (err "fn.erase.body" "asm code in an erased body")
+  | .asm .. | .endAsm .. | .labels .. | .branch .. | .goto .. => throw (err "fn.erase.body" "asm code in an erased body")
   | .var x T s => do
     need (O.erasable T) (err "fn.erase.body" s!"the local {x} has a runtime type")
     erasedBody s

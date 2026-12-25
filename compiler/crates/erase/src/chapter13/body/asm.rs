@@ -5,12 +5,40 @@
 
 use super::*;
 
+/// How a piece of a block's text ends.
+#[derive(Clone, Copy)]
+pub(super) enum Exit<'s> {
+    /// Control goes on into the label that follows, which is this one.
+    Falls(&'s str),
+    /// Control never gets there.
+    Never,
+    /// The block ends.
+    Ends,
+}
+
+/// The lines of an asm block from one label to the next. `order` is the
+/// label's place in the text, 0 for the start of the block.
+#[derive(Default)]
+struct Piece<'s> {
+    order: usize,
+    label: &'s str,
+    lines: Vec<String>,
+}
+
 /// The asm block that a chain is in.
 pub(super) struct Block<'s> {
     arch: &'s str,
     inputs: &'s [String],
     new: &'s [String],
-    lines: Vec<String>,
+    /// The piece the chain is in, and those that are done.
+    piece: Piece<'s>,
+    done: Vec<(Piece<'s>, Exit<'s>)>,
+    /// Each label in scope with its place in the text, the newest last.
+    labels: Vec<(&'s str, usize)>,
+    /// Where the end of the block is from here: at each group of labels, the
+    /// child that has it, the next group last. `None` in a chain that does
+    /// not lead there.
+    route: Option<Vec<usize>>,
     /// The locals of the registers that the lines so far changed.
     changed: Vec<&'s String>,
     /// The locals whose storage ends in the block. It ends after the block's
@@ -43,10 +71,116 @@ fn instruction_line<'a>(
     Ok(line)
 }
 
-impl Block<'_> {
-    /// The storage of a local ends in the block.
+/// The number of the label at place `n`, which the assembler reads as a label
+/// that may be defined again, since a block can be copied. A number of zeros
+/// and ones alone would be read as a binary one, as in `10b`.
+fn label_number(n: usize) -> usize {
+    20000 + n
+}
+
+/// Where `end asm` is in a block's code ([`Block::route`]).
+fn route(mut s: &c::Stmt) -> Option<Vec<usize>> {
+    loop {
+        s = match s {
+            c::Stmt::EndAsm { .. } => return Some(vec![]),
+            c::Stmt::Labels { points, rest } => {
+                let bodies = points.iter().map(|(_, body)| body);
+                return [&**rest]
+                    .into_iter()
+                    .chain(bodies)
+                    .enumerate()
+                    .find_map(|(i, s)| {
+                        let mut r = route(s)?;
+                        r.push(i);
+                        Some(r)
+                    });
+            }
+            c::Stmt::LetE { rest, .. }
+            | c::Stmt::Bind { rest, .. }
+            | c::Stmt::Unpack { rest, .. }
+            | c::Stmt::Destruct { rest, .. }
+            | c::Stmt::Pack { rest, .. }
+            | c::Stmt::Select { rest, .. }
+            | c::Stmt::Clear { rest, .. }
+            | c::Stmt::Hold { rest, .. }
+            | c::Stmt::Release { rest, .. }
+            | c::Stmt::EndE { rest, .. }
+            | c::Stmt::Var { rest, .. }
+            | c::Stmt::Assign { rest, .. }
+            | c::Stmt::Branch { rest, .. } => rest,
+            _ => return None,
+        };
+    }
+}
+
+/// The label that a way in arrives at: what stands before it runs nothing.
+fn way_into(mut s: &c::Stmt) -> Option<&str> {
+    loop {
+        s = match s {
+            c::Stmt::Jump { j, .. } => return Some(j),
+            c::Stmt::LetE { rest, .. }
+            | c::Stmt::Bind { rest, .. }
+            | c::Stmt::Unpack { rest, .. }
+            | c::Stmt::Destruct { rest, .. }
+            | c::Stmt::Pack { rest, .. }
+            | c::Stmt::Select { rest, .. }
+            | c::Stmt::Clear { rest, .. }
+            | c::Stmt::Hold { rest, .. }
+            | c::Stmt::Release { rest, .. }
+            | c::Stmt::EndE { rest, .. }
+            | c::Stmt::Var { rest, .. }
+            | c::Stmt::Assign {
+                r: c::RVal::Term { .. },
+                rest,
+                ..
+            } => rest,
+            _ => return None,
+        };
+    }
+}
+
+impl<'s> Block<'s> {
+    /// The storage of a local ends in the block. Each path to the end of the
+    /// block may say so.
     pub(super) fn end(&mut self, l: LocalId) {
-        self.ended.push(l);
+        if !self.ended.contains(&l) {
+            self.ended.push(l);
+        }
+    }
+
+    /// The piece the chain is in is done.
+    pub(super) fn end_piece(&mut self, exit: Exit<'s>) {
+        self.done.push((std::mem::take(&mut self.piece), exit));
+    }
+
+    /// The lines of the block in the order of its text. Each piece has to go
+    /// on into the one that follows it, since the block runs no line that
+    /// the program does not have (`asm.exact`).
+    fn lines(&mut self) -> Result<Vec<String>> {
+        let mut pieces = std::mem::take(&mut self.done);
+        pieces.sort_by_key(|(p, _)| p.order);
+        let mut out = vec![];
+        for (i, (p, exit)) in pieces.iter().enumerate() {
+            if p.order != i {
+                return Err(unsupported("a label out of its place"));
+            }
+            let fits = match (exit, pieces.get(i + 1)) {
+                (Exit::Falls(l), Some((next, _))) => next.label == *l,
+                (Exit::Never, _) => true,
+                (Exit::Ends, None) => true,
+                _ => false,
+            };
+            if !fits {
+                return Err(unsupported(
+                    "asm code that goes on into another label than the program says",
+                ));
+            }
+            if i != 0 {
+                out.push(format!("{}:", label_number(i)));
+            }
+            out.extend_from_slice(&p.lines);
+        }
+        Ok(out)
     }
 }
 
@@ -57,13 +191,17 @@ impl<'p> Fx<'_, 'p> {
         arch: &'s str,
         inputs: &'s [String],
         new: &'s [String],
+        code: &'s c::Stmt,
         out: &[StmtId],
     ) -> Block<'s> {
         Block {
             arch,
             inputs,
             new,
-            lines: vec![],
+            piece: Piece::default(),
+            done: vec![],
+            labels: vec![],
+            route: route(code),
             changed: vec![],
             ended: vec![],
             start: (out.len(), self.stmts.len()),
@@ -160,20 +298,109 @@ impl<'p> Fx<'_, 'p> {
         Ok(self.register(x)?.name.clone())
     }
 
-    /// The line of an instruction's call in the asm block around it.
+    /// A group of labels. Each child is a piece of the text. The one that
+    /// has the end of the block comes last, since what follows the block
+    /// follows it.
+    pub(super) fn asm_labels<'s>(
+        &mut self,
+        points: &'s [(c::LabelHead, c::Stmt)],
+        rest: &'s c::Stmt,
+        asm: &mut Option<Block<'s>>,
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
+        let Some(b) = asm else {
+            return Err(unsupported("labels outside asm code"));
+        };
+        let mut route = b.route.take();
+        let last = route.as_mut().and_then(Vec::pop);
+        let outer = b.labels.len();
+        let heads = points.iter().map(|(l, _)| (l.name.as_str(), l.order));
+        b.labels.extend(heads.rev());
+        let scope = b.labels.len();
+        let mut children = vec![(0, std::mem::take(&mut b.piece), rest)];
+        for (i, (l, body)) in points.iter().enumerate() {
+            let piece = Piece {
+                order: l.order,
+                label: &l.name,
+                lines: vec![],
+            };
+            children.push((i + 1, piece, body));
+        }
+        // a stable sort, so the others stay in order
+        children.sort_by_key(|(i, ..)| Some(*i) == last);
+        let names = self.names.clone();
+        for (i, piece, s) in children {
+            let Some(b) = asm else {
+                return Err(unsupported("asm code that ends in two places"));
+            };
+            b.piece = piece;
+            b.labels.truncate(scope);
+            b.route = match Some(i) == last {
+                true => route.take(),
+                false => None,
+            };
+            self.names.clone_from(&names);
+            self.chain(s, asm, out).map_err(|e| e.child(i as u32))?;
+        }
+        if let Some(b) = asm {
+            b.labels.truncate(outer);
+        }
+        Ok(())
+    }
+
+    /// A jump, whose way into its label runs nothing.
+    pub(super) fn asm_jump<'s>(
+        &mut self,
+        asm: &mut Option<Block<'s>>,
+        r: &'s c::RVal,
+        taken: &'s c::Stmt,
+    ) -> Result<()> {
+        let Some(b) = asm else {
+            return Err(unsupported("a jump outside asm code"));
+        };
+        let c::RVal::Call { f, args, .. } = r else {
+            return Err(unsupported("a jump that is no instruction"));
+        };
+        let Some(sig) = self.instruction(f) else {
+            return Err(unsupported("a jump that is no instruction"));
+        };
+        let Some(label) = way_into(taken) else {
+            return Err(unsupported("a jump that goes nowhere"));
+        };
+        self.asm_line(b, &sig, args, Some(label))
+    }
+
+    /// The line of an instruction's call in the asm block around it, and of
+    /// a jump to the label `to`.
     pub(super) fn asm_line<'s>(
         &mut self,
         b: &mut Block<'s>,
         sig: &c::FnSig,
         args: &'s [CArg],
+        to: Option<&str>,
     ) -> Result<()> {
-        let operands = args
+        let Some(i) = &sig.instruction else {
+            return Err(unsupported("a call in asm code that is no instruction"));
+        };
+        let mut operands = args
             .iter()
             .map(|a| self.asm_operand(a))
             .collect::<Result<Vec<_>>>()?;
-        let text = sig.instruction.as_ref().map_or("", |i| &i.text);
-        let params = sig.params.iter().map(|p| &p.0);
-        b.lines.push(instruction_line(text, params, &operands)?);
+        match (&i.jump, to) {
+            (Some(_), Some(l)) => {
+                let Some((_, n)) = b.labels.iter().rev().find(|e| e.0 == l) else {
+                    return Err(unsupported("a jump to a label of no block"));
+                };
+                let to = if b.piece.order < *n { 'f' } else { 'b' };
+                operands.push(format!("{}{to}", label_number(*n)));
+            }
+            (None, None) => {}
+            _ => return Err(unsupported("a jump that goes nowhere")),
+        }
+        let params = sig.params.iter().map(|p| &p.0).chain(&i.jump);
+        b.piece
+            .lines
+            .push(instruction_line(&i.text, params, &operands)?);
         b.changed.extend(args.iter().filter_map(|a| match a {
             CArg::Mut {
                 p: c::Place::Loc { x },
@@ -183,11 +410,33 @@ impl<'p> Fx<'_, 'p> {
         Ok(())
     }
 
-    /// The statement of an asm block at its end. Its flags are only what the
-    /// block changes, so they are no registers of it.
+    /// An asm block that control never leaves.
+    pub(super) fn endless_asm(&mut self, b: Block<'_>, out: &mut Vec<StmtId>) -> Result<()> {
+        let gone: Vec<String> = b.inputs.iter().chain(b.new).cloned().collect();
+        self.asm_statement(b, &gone, out)?;
+        out.push(self.emit(Stmt::Unreachable));
+        Ok(())
+    }
+
+    /// The end of an asm block.
     pub(super) fn end_asm(
         &mut self,
-        b: Block<'_>,
+        mut b: Block<'_>,
+        gone: &[String],
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
+        if b.route.is_none() {
+            return Err(unsupported("asm code that ends in two places"));
+        }
+        b.end_piece(Exit::Ends);
+        self.asm_statement(b, gone, out)
+    }
+
+    /// The statement of an asm block at its end. Its flags are only what the
+    /// block changes, so they are no registers of it.
+    fn asm_statement(
+        &mut self,
+        mut b: Block<'_>,
         gone: &[String],
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
@@ -220,7 +469,7 @@ impl<'p> Fx<'_, 'p> {
         }
         let asm = Asm {
             arch: b.arch.to_owned(),
-            lines: b.lines,
+            lines: b.lines()?,
             registers,
         };
         out.push(self.emit(Stmt::Asm(asm)));

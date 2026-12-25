@@ -682,6 +682,11 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
   (∃ R, fs.ret = .owned R ∧ D.erasable R) ∧
   fs.cAbi = false ∧ fs.dropDef = false
 
+/-- The function an rvalue calls by name. -/
+def RVal.callees : RVal Tm LT → List (Callee Tm LT)
+  | .call f .. => [f.callee]
+  | _ => []
+
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
@@ -689,6 +694,9 @@ partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
   | .asm _ _ _ s | .endAsm _ s => s.callees
+  | .labels ls s => (ls.flatMap fun l => l.2.callees) ++ s.callees
+  | .branch r _ a s => r.callees ++ a.callees ++ s.callees
+  | .goto r a => r.callees ++ a.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
   | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
@@ -711,7 +719,9 @@ partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
-  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => b.openedScope ++ s.openedScope
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s | .branch _ _ b s => b.openedScope ++ s.openedScope
+  | .labels ls s => (ls.flatMap fun l => l.2.openedScope) ++ s.openedScope
+  | .goto _ s => s.openedScope
   | .openAny _ (.any bs _ _) names lnames b =>
     (names.zip bs).map (fun e =>
       { name := e.1
@@ -866,6 +876,12 @@ def inVariant (S : State Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) (t : Tm) (h v :
   { S2 with
     known := (rp, v) :: S2.known
     payloads := (rp, v, K.variant T v ((payloadNames h Us.length).map K.var)) :: S2.payloads }
+
+/-- The labels of a group as join points at the state `S`. -/
+def labelSigs (S : State Tm LT) (mv : String → List String)
+    (ls : List (LabelHead Tm LT × Stmt Tm LT)) : Joins Tm LT :=
+  ls.map fun l => (l.1.name, { listed := l.1.listed, params := l.1.params, base := S
+                               unavailable := l.1.gone, moved := mv l.1.name })
 
 /-- The declared field type at the values currently in the open record.
 An absent sibling must never resolve to an unrelated ambient variable. -/
@@ -1192,6 +1208,26 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
                         own := if exclusive then some { root := .loc x } else none }
             else h' } s →
       Checks J S (.enter v f x key facts s)
+  /-- `asm.label.facts`: each point is a join point at the labels' branch
+  point, and each body and the statement after may arrive at all of them.
+  `mv` says which of its `gone` locals every arrival at a label has
+  moved-out. -/
+  | labels {J S ls rest} {mv : String → List String} {Sb : String → State Tm LT} :
+      (ls.map fun l => l.1.name).Nodup →
+      (∀ l ∈ ls, Enters K D S l.1.listed l.1.params l.1.gone (mv l.1.name) [] (Sb l.1.name)) →
+      (∀ l ∈ ls, Checks (labelSigs S mv ls ++ J) (Sb l.1.name) l.2) →
+      Checks (labelSigs S mv ls ++ J) S rest →
+      Checks J S (.labels ls rest)
+  /-- `asm.jump`: what the instruction gives is known on both ways, with what
+  its result is on each. -/
+  | branch {J S S1 r T t h yes no} :
+      RValOk K D S r T t S1 → K.convTy S1.logic [] T .bool → S1.fresh h →
+      Checks J (S1.addLogic (armFacts K .bool t h "true" [])) yes →
+      Checks J (S1.addLogic (armFacts K .bool t h "false" [])) no →
+      Checks J S (.branch r h yes no)
+  | goto {J S S1 r T t s} :
+      RValOk K D S r T t S1 → K.convTy S1.logic [] T .never →
+      Checks J S1 s → Checks J S (.goto r s)
   /-- `asm.input`, `asm.reg`: an input has a value, and each other register
   of the block holds something that nothing is known of. What may stand in
   a block is `asmFault`. -/

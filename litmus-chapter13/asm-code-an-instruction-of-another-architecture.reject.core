@@ -81,6 +81,12 @@ fn set2<R, Q>(d: &mut Reg<R, u64>, e: &mut Reg<Q, u64>) -> (result: val ());
 #[instruction(x86_64, "nop")]
 fn nop() -> (result: val ());
 
+#[instruction(x86_64, "jfull {d}, {to}", jump to)]
+fn jfull<R>(d: &Reg<R, u64>) -> (result: val bool; p: (_: @(result === true)) -> Eq.{1} Bool cases d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+
+#[instruction(x86_64, "jmp {to}", jump to)]
+fn jmp() -> (result: val !);
+
 #[instruction(aarch64, "nop")]
 fn nopa() -> (result: val ());
 

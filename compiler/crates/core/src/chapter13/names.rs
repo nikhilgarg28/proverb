@@ -153,6 +153,20 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 statement(body, f);
                 rest
             }
+            Stmt::Labels { points, rest } => {
+                for (l, body) in points {
+                    listed(&l.listed, f);
+                    typed(&l.params, f);
+                    statement(body, f);
+                }
+                rest
+            }
+            Stmt::Branch { h, taken, rest, .. } => {
+                f(h);
+                statement(taken, f);
+                rest
+            }
+            Stmt::Goto { taken, .. } => taken,
             Stmt::Loop {
                 listed: places,
                 params,

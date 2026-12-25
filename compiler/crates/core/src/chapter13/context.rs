@@ -483,6 +483,8 @@ pub struct JoinSig {
 pub enum Joins<'a> {
     Nil,
     Cons(&'a str, &'a JoinSig, &'a Joins<'a>),
+    /// The labels of a group (`asm.label`).
+    Group(&'a [(String, JoinSig)], &'a Joins<'a>),
 }
 
 impl<'a> Joins<'a> {
@@ -493,6 +495,12 @@ impl<'a> Joins<'a> {
                 Joins::Nil => return None,
                 Joins::Cons(name, sig, rest) => {
                     if name == j {
+                        return Some(sig);
+                    }
+                    at = *rest;
+                }
+                Joins::Group(sigs, rest) => {
+                    if let Some((_, sig)) = sigs.iter().find(|(name, _)| name == j) {
                         return Some(sig);
                     }
                     at = *rest;

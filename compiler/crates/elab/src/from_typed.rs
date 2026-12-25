@@ -6055,6 +6055,7 @@ impl Types<'_> {
         }
         let sig = c::FnSig {
             instruction: f.attrs.instruction.as_ref().map(|i| c::Instruction {
+                jump: None,
                 arch: i.arch.clone(),
                 text: i.text.clone(),
             }),

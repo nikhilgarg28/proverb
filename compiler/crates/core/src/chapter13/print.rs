@@ -783,6 +783,36 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 s = rest;
                 continue;
             }
+            Stmt::Labels { points, rest } => {
+                line(out, d, "labels {");
+                for (l, body) in points {
+                    let gone = match &l.gone[..] {
+                        [] => String::new(),
+                        gone => format!(" gone [{}]", gone.join(", ")),
+                    };
+                    let (ls, ps) = (listed(st, &l.listed), params(st, &l.params));
+                    let head = format!("{}: {}{ls}{gone}{ps} = {{", l.order, l.name);
+                    line(out, d + 1, &head);
+                    stmt(st, out, d + 2, body);
+                    line(out, d + 1, "}");
+                }
+                line(out, d, "} in");
+                s = rest;
+                continue;
+            }
+            Stmt::Branch { r, h, taken, rest } => {
+                line(out, d, &format!("branch {} as {h} {{", rval(st, r)));
+                stmt(st, out, d + 1, taken);
+                line(out, d, "};");
+                s = rest;
+                continue;
+            }
+            Stmt::Goto { r, taken } => {
+                line(out, d, &format!("goto {} {{", rval(st, r)));
+                stmt(st, out, d + 1, taken);
+                line(out, d, "}");
+                return;
+            }
             Stmt::Jump { j, args } => {
                 line(
                     out,
@@ -1071,10 +1101,15 @@ fn flags(s: &FnSig) -> String {
     let intrinsic = s
         .intrinsic
         .map(|i| format!("#[intrinsic({})]", intrinsic(i)));
-    let instruction = s
-        .instruction
-        .as_ref()
-        .map(|i| format!("#[instruction({}, {:?})]", i.arch, i.text));
+    let instruction = s.instruction.as_ref().map(|i| {
+        let jump = i.jump.iter().map(|x| format!(", jump {x}"));
+        format!(
+            "#[instruction({}, {:?}{})]",
+            i.arch,
+            i.text,
+            jump.collect::<String>()
+        )
+    });
     for (on, attr) in [
         (s.erased, "#[erased]".to_string()),
         (intrinsic.is_some(), intrinsic.unwrap_or_default()),

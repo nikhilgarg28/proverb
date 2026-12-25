@@ -1634,15 +1634,30 @@ impl Fx<'_, '_> {
     /// An error is located as the chapter 13 checker locates its own
     /// (`CoreError.path`): `[n]` is the `n`th statement of the chain, and a
     /// statement's nested chains are its children (see [`Error::child`]).
-    fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
+    fn block(&mut self, s: &c::Stmt) -> Result<StmtId> {
         let opened = self.opened.len();
         let mut out: Vec<StmtId> = vec![];
-        let mut n = 0;
         let mut asm = None;
+        self.chain(s, &mut asm, &mut out)?;
+        if let Some(b) = asm {
+            self.endless_asm(b, &mut out)?;
+        }
+        self.opened.truncate(opened);
+        Ok(self.emit(Stmt::Block(out)))
+    }
+
+    /// The statements of a chain, their IR appended to `out`.
+    fn chain<'s>(
+        &mut self,
+        mut s: &'s c::Stmt,
+        asm: &mut Option<asm::Block<'s>>,
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
+        let mut n = 0;
         loop {
-            match self.step(s, &mut asm, &mut out) {
+            match self.step(s, asm, out) {
                 Ok(Some(rest)) => (s, n) = (rest, n + 1),
-                Ok(None) => break,
+                Ok(None) => return Ok(()),
                 Err(e) => {
                     let mut e = e.here();
                     e.path[0] += n;
@@ -1650,8 +1665,6 @@ impl Fx<'_, '_> {
                 }
             }
         }
-        self.opened.truncate(opened);
-        Ok(self.emit(Stmt::Block(out)))
     }
 
     /// The `i`th nested chain of a statement.
@@ -1662,7 +1675,8 @@ impl Fx<'_, '_> {
     /// One statement of a chain, its IR appended to `out`: the rest of the
     /// chain, or `None` when the statement ends it.
     /// `asm` is the asm block that the statement is in: control leaves one
-    /// only at its end, so it is the chain's.
+    /// only at its end, so it is the chain's, and that of the chains after
+    /// its labels.
     fn step<'s>(
         &mut self,
         s: &'s c::Stmt,
@@ -1692,7 +1706,7 @@ impl Fx<'_, '_> {
                     rest,
                     ..
                 } if let (Some(b), Some(sig)) = (asm.as_mut(), self.instruction(f)) => {
-                    self.asm_line(b, &sig, args)?;
+                    self.asm_line(b, &sig, args, None)?;
                     rest
                 }
                 c::Stmt::Assign { p, r, rest } => {
@@ -1783,7 +1797,7 @@ impl Fx<'_, '_> {
                     new,
                     rest,
                 } => {
-                    *asm = Some(self.start_asm(arch, inputs, new, out));
+                    *asm = Some(self.start_asm(arch, inputs, new, rest, out));
                     rest
                 }
                 c::Stmt::EndAsm { gone, rest } => {
@@ -1792,6 +1806,30 @@ impl Fx<'_, '_> {
                     };
                     self.end_asm(b, gone, out)?;
                     rest
+                }
+                c::Stmt::Labels { points, rest } => {
+                    self.asm_labels(points, rest, asm, out)?;
+                    return Ok(None);
+                }
+                c::Stmt::Branch { r, taken, rest, .. } => {
+                    self.asm_jump(asm, r, taken)?;
+                    rest
+                }
+                c::Stmt::Goto { r, taken } => {
+                    self.asm_jump(asm, r, taken)?;
+                    if let Some(b) = asm {
+                        b.end_piece(asm::Exit::Never);
+                    }
+                    return Ok(None);
+                }
+                // in asm code, the text goes on into the label
+                c::Stmt::Jump { j, .. } if let Some(b) = asm => {
+                    b.end_piece(asm::Exit::Falls(j));
+                    return Ok(None);
+                }
+                c::Stmt::Absurd { .. } if let Some(b) = asm => {
+                    b.end_piece(asm::Exit::Never);
+                    return Ok(None);
                 }
                 c::Stmt::SelectVal { o, v, binds, rest, .. } => {
                     self.select_val(o, v, binds, out)?;

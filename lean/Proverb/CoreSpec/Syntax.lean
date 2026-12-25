@@ -289,6 +289,18 @@ inductive RVal (Tm LT : Type) where
   one of the proofs, in order. -/
   | transport (o : Operand Tm LT) (ty : CTy Tm LT) (proofs : List Tm)
 
+/-- What a label of asm code says of itself (`asm.label`). `order` is its place
+among the labels of the block in the text, from 1. The locals `gone` hold
+nothing after it, `listed` hold a new value, and every other place is as at
+the branch point. -/
+structure LabelHead (Tm LT : Type) where
+  name : String
+  order : Nat
+  gone : List String := []
+  listed : List (Listed Tm) := []
+  params : List (String × LT) := []
+  deriving Repr, DecidableEq, Inhabited
+
 /-- `s` of `core.syntax.statements`. -/
 inductive Stmt (Tm LT : Type) where
   /-- `var x: T; s` -/
@@ -371,6 +383,17 @@ inductive Stmt (Tm LT : Type) where
   /-- `end asm [x, ..]; s`: the block's registers `x` are gone. The others
   keep what they hold for the code after the block (`asm.block`). -/
   | endAsm (gone : List String) (rest : Stmt Tm LT)
+  /-- `labels { L1[x -> v, ..](y: A, ..) = body; L2[..](..) = body } in rest`
+  (`asm.label`): a `join` with several points, where `rest` and every body
+  may arrive at each. It stands at the labels' branch point
+  (`asm.label.facts`), and only in asm code. -/
+  | labels (points : List (LabelHead Tm LT × Stmt Tm LT)) (rest : Stmt Tm LT)
+  /-- `branch r as h { taken }; rest` (`asm.jump`): `r` calls an instruction
+  that may jump, and its result says whether it did. `h` is what the result
+  is, `true` in `taken`, the way into the label, and `false` in `rest`. -/
+  | branch (r : RVal Tm LT) (h : String) (taken : Stmt Tm LT) (rest : Stmt Tm LT)
+  /-- `goto r { taken }`: `r` calls an instruction that always jumps. -/
+  | goto (r : RVal Tm LT) (taken : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
@@ -500,10 +523,13 @@ def Intrinsic.proved : Intrinsic → Bool
   | _ => false
 
 /-- A machine instruction (`asm.instr`): its architecture and its text for
-the assembler, in which `{x}` stands for the operand `x`. -/
+the assembler, in which `{x}` stands for the operand `x`. A jump
+(`asm.jump`) names its label in the text as `{jump}`. The label is no
+parameter of the signature, since nothing is computed from it. -/
 structure Instruction where
   arch : String
   text : String
+  jump : Option String := none
   deriving Repr, DecidableEq, Inhabited
 
 /-- A register of an architecture (`asm.reg`), by the assembler's name. -/

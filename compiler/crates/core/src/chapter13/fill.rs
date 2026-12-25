@@ -298,6 +298,23 @@ impl Stmt {
                     body.map(m);
                     rest
                 }
+                Stmt::Labels { points, rest } => {
+                    for (l, body) in points {
+                        listed_map(&mut l.listed, m);
+                        params_map(&mut l.params, m);
+                        body.map(m);
+                    }
+                    rest
+                }
+                Stmt::Branch { r, taken, rest, .. } => {
+                    r.map(m);
+                    taken.map(m);
+                    rest
+                }
+                Stmt::Goto { r, taken } => {
+                    r.map(m);
+                    taken
+                }
                 Stmt::Loop {
                     listed,
                     params,
@@ -419,6 +436,12 @@ impl Stmt {
             Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
                 vec![&mut **body, &mut **rest]
             }
+            Stmt::Labels { points, rest } => {
+                let bodies = points.iter_mut().map(|(_, body)| body);
+                bodies.chain([&mut **rest]).collect()
+            }
+            Stmt::Branch { taken, rest, .. } => vec![&mut **taken, &mut **rest],
+            Stmt::Goto { taken, .. } => vec![&mut **taken],
             Stmt::Case { arms, .. } => arms.iter_mut().map(|(_, (_, a))| a).collect(),
             Stmt::CasePlace { arms, .. } => arms.iter_mut().map(|(_, a)| a).collect(),
             Stmt::Jump { .. }

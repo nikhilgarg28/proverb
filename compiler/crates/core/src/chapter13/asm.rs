@@ -9,7 +9,7 @@
 
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::Kernel;
-use super::{Arg, FnResult, FnSig, Operand, Place, RVal, Register, Stmt, Target, Ty};
+use super::{Arg, FnResult, FnSig, Instruction, Operand, Place, RVal, Register, Stmt, Target, Ty};
 use proverb_store::terms::Store;
 
 /// The first statement of a body that may not stand where it does.
@@ -18,23 +18,32 @@ pub fn asm_code(k: &Kernel<'_>, st: &mut Store, body: &Stmt) -> Chk<()> {
         k,
         st,
         declared: vec![],
+        points: vec![],
+        holds: vec![],
     }
-    .stmt(None, body)
+    .stmt(At::default(), body)
 }
 
 /// What an instruction's declaration may be (`asm.instr`): a signature with
-/// nothing but its operands and its contract.
+/// nothing but its operands, its contract and whether it jumps.
 pub(super) fn instruction_sig(sig: &FnSig, body: bool) -> Chk<()> {
+    let Some(i) = &sig.instruction else {
+        return Ok(());
+    };
+    let result = |ty: &Ty| match i.jump {
+        None => *ty == Ty::unit(),
+        Some(_) => matches!(ty, Ty::Bool | Ty::Never),
+    };
     let plain = !body
         && sig.intrinsic.is_none()
         && !sig.erased
         && !sig.c_abi
         && !sig.drop_def
-        && matches!(&sig.ret, FnResult::Owned { ty } if *ty == Ty::unit());
-    if sig.instruction.is_some() && !plain {
+        && matches!(&sig.ret, FnResult::Owned { ty } if result(ty));
+    if !plain {
         return Err(CoreError::new(
             Rule::AsmInstr,
-            "an instruction has no body, no other marking and no result",
+            "an instruction has no body, no other marking, and no result but whether it jumps",
         ));
     }
     Ok(())
@@ -93,6 +102,26 @@ impl Place {
     }
 }
 
+/// Where the walk is.
+#[derive(Clone, Copy, Default)]
+struct At<'s> {
+    block: Option<Block<'s>>,
+    /// On the way into a label, where only what runs nothing may stand.
+    taken: bool,
+    /// How many of `Walk::points` and `Walk::holds` are not of the block. A
+    /// label among the first of these is one of a block that has ended.
+    points: usize,
+    holds: usize,
+}
+
+/// What a name that a jump goes to is.
+#[derive(Clone, Copy, PartialEq)]
+enum Point {
+    Label,
+    /// A join point or a loop.
+    Join,
+}
+
 fn fault(rule: Rule, detail: impl Into<String>) -> Chk<()> {
     Err(CoreError::new(rule, detail.into()).here())
 }
@@ -103,6 +132,10 @@ struct Walk<'w, 'k, 's> {
     /// The locals declared so far, the newest last. `None` is a local that
     /// has ended, whose name may be declared again.
     declared: Vec<(&'s str, Option<&'s Ty>)>,
+    /// The points that a jump can go to, the newest last.
+    points: Vec<(&'s str, Point)>,
+    /// The holds, the newest last. `false` is one that has been released.
+    holds: Vec<(&'s str, bool)>,
 }
 
 impl<'s> Walk<'_, '_, 's> {
@@ -141,9 +174,43 @@ impl<'s> Walk<'_, '_, 's> {
         Ok(())
     }
 
+    /// A jump to `j` (`asm.label`): in a block to its labels alone, and after
+    /// a block to none of them.
+    fn jump(&self, at: At<'s>, j: &str) -> Chk<()> {
+        let label = match self.points.iter().rposition(|p| p.0 == j) {
+            Some(n) if self.points[n].1 == Point::Label => Some(n),
+            _ => None,
+        };
+        match (at.block, label) {
+            (Some(_), Some(n)) if n >= at.points => Ok(()),
+            (Some(_), _) => fault(Rule::AsmBlock, "control leaves asm code before its end"),
+            (None, Some(_)) => fault(
+                Rule::AsmLabel,
+                format!("a jump to {j} from outside its block"),
+            ),
+            (None, None) => Ok(()),
+        }
+    }
+
+    /// What a jump calls.
+    fn jump_call(&mut self, at: At<'s>, r: &RVal) -> Chk<()> {
+        let RVal::Call { f, args, .. } = r else {
+            return fault(Rule::AsmJump, "a jump that is no instruction");
+        };
+        if at.block.is_none() {
+            return fault(Rule::AsmCode, "a jump outside asm code");
+        }
+        if self.k.sig(self.st, &f.callee, &f.evidence).is_some()
+            && self.k.instruction(&f.callee).is_none()
+        {
+            return fault(Rule::AsmJump, "a jump that is no instruction");
+        }
+        self.call(at, f, args, true)
+    }
+
     /// `end asm [gone..]`, which keeps no flag.
-    fn finish(&mut self, block: Option<Block<'s>>, gone: &[String]) -> Chk<()> {
-        let Some(b) = block else {
+    fn finish(&mut self, at: At<'s>, gone: &[String]) -> Chk<()> {
+        let Some(b) = at.block else {
             return fault(Rule::AsmBlock, "the end of asm code outside it");
         };
         if !gone.iter().all(|x| b.contains(x)) {
@@ -155,12 +222,16 @@ impl<'s> Walk<'_, '_, 's> {
         if b.registers().any(|x| !gone.contains(x) && self.is_flag(x)) {
             return fault(Rule::AsmBlock, "a flag leaves a block");
         }
+        if at.taken {
+            return fault(Rule::AsmJump, "a block ends on the way into a label");
+        }
         Ok(())
     }
 
-    fn call(&mut self, block: Option<Block<'s>>, f: &Target, args: &[Arg]) -> Chk<()> {
+    /// A call, as a jump or not.
+    fn call(&mut self, at: At<'s>, f: &Target, args: &[Arg], jumps: bool) -> Chk<()> {
         // a function that is not declared is an error of the call's own check
-        match (self.k.instruction(&f.callee), block) {
+        match (self.k.instruction(&f.callee), at.block) {
             (None, None) => Ok(()),
             (None, Some(_)) => match self.k.sig(self.st, &f.callee, &f.evidence) {
                 Some(sig) if !sig.erased => {
@@ -169,6 +240,15 @@ impl<'s> Walk<'_, '_, 's> {
                 _ => Ok(()),
             },
             (Some(_), None) => fault(Rule::AsmInstr, "an instruction is called outside asm code"),
+            (Some(_), Some(_)) if at.taken => {
+                fault(Rule::AsmJump, "an instruction on the way into a label")
+            }
+            (Some(Instruction { jump: None, .. }), Some(_)) if jumps => {
+                fault(Rule::AsmJump, "an instruction that does not jump as a jump")
+            }
+            (Some(Instruction { jump: Some(_), .. }), Some(_)) if !jumps => {
+                fault(Rule::AsmJump, "a jump that goes nowhere")
+            }
             (Some(i), Some(b)) if i.arch != b.arch => fault(
                 Rule::AsmInstr,
                 format!("an instruction of {} in asm code for {}", i.arch, b.arch),
@@ -181,8 +261,8 @@ impl<'s> Walk<'_, '_, 's> {
         }
     }
 
-    fn stmt(&mut self, mut block: Option<Block<'s>>, mut s: &'s Stmt) -> Chk<()> {
-        let outer = self.declared.len();
+    fn stmt(&mut self, mut at: At<'s>, mut s: &'s Stmt) -> Chk<()> {
+        let outer = (self.declared.len(), self.points.len(), self.holds.len());
         loop {
             // what may not stand in asm code, and the rule that says so
             let refused = match s {
@@ -190,7 +270,18 @@ impl<'s> Walk<'_, '_, 's> {
                 Stmt::Assign { r, .. } if !matches!(r, RVal::Term { .. } | RVal::Call { .. }) => {
                     Some((Rule::AsmCode, "a value is computed in asm code"))
                 }
-                Stmt::Release { .. } => Some((Rule::AsmCode, "a borrow is released in asm code")),
+                // another release may run a scope's `exit` or give an
+                // accessor's place back
+                Stmt::Release { x, .. } => {
+                    let holds = self.holds[at.holds..].iter().rev();
+                    match holds.clone().find(|(y, _)| y == x) {
+                        Some((_, true)) => None,
+                        _ => Some((
+                            Rule::AsmCode,
+                            "a borrow from before asm code is released in it",
+                        )),
+                    }
+                }
                 Stmt::SelectVal { .. } => Some((Rule::AsmCode, "a value is moved in asm code")),
                 Stmt::HoldCall { .. } => Some((Rule::AsmCode, "an accessor is called in asm code")),
                 Stmt::Enter { .. } => Some((Rule::AsmCode, "a scope is entered in asm code")),
@@ -202,8 +293,7 @@ impl<'s> Walk<'_, '_, 's> {
                 }
                 Stmt::Join { .. } => Some((Rule::AsmCode, "a join point in asm code")),
                 Stmt::Loop { .. } => Some((Rule::AsmCode, "a loop in asm code")),
-                Stmt::Jump { .. }
-                | Stmt::Continue { .. }
+                Stmt::Continue { .. }
                 | Stmt::Break { .. }
                 | Stmt::Ret { .. }
                 | Stmt::RetPlaces { .. } => {
@@ -222,9 +312,13 @@ impl<'s> Walk<'_, '_, 's> {
                 | Stmt::Select { .. }
                 | Stmt::Clear { .. }
                 | Stmt::Hold { .. }
+                | Stmt::Labels { .. }
+                | Stmt::Branch { .. }
+                | Stmt::Goto { .. }
+                | Stmt::Jump { .. }
                 | Stmt::Absurd { .. } => None,
             };
-            if let (Some((rule, detail)), Some(_)) = (refused, block) {
+            if let (Some((rule, detail)), Some(_)) = (refused, at.block) {
                 return fault(rule, detail);
             }
             s = match s {
@@ -236,12 +330,56 @@ impl<'s> Walk<'_, '_, 's> {
                 } => {
                     let b = Block { arch, inputs, new };
                     self.start(b)?;
-                    block = Some(b);
+                    at = At {
+                        block: Some(b),
+                        taken: at.taken,
+                        points: self.points.len(),
+                        holds: self.holds.len(),
+                    };
                     rest
                 }
                 Stmt::EndAsm { gone, rest } => {
-                    self.finish(block, gone)?;
-                    block = None;
+                    self.finish(at, gone)?;
+                    at.block = None;
+                    rest
+                }
+                Stmt::Labels { points, rest } => {
+                    if at.block.is_none() {
+                        return fault(Rule::AsmLabel, "labels outside asm code");
+                    }
+                    if at.taken {
+                        return fault(Rule::AsmLabel, "labels on the way into a label");
+                    }
+                    let known = &self.points[at.points..];
+                    if points
+                        .iter()
+                        .any(|(l, _)| known.iter().any(|p| p.0 == l.name))
+                    {
+                        return fault(Rule::AsmLabel, "two labels of a block have one name");
+                    }
+                    let names = points.iter().map(|(l, _)| (l.name.as_str(), Point::Label));
+                    self.points.extend(names);
+                    for (_, body) in points {
+                        self.stmt(at, body)?;
+                    }
+                    rest
+                }
+                Stmt::Branch { r, taken, rest, .. } => {
+                    self.jump_call(at, r)?;
+                    self.stmt(At { taken: true, ..at }, taken)?;
+                    rest
+                }
+                Stmt::Goto { r, taken } => {
+                    self.jump_call(at, r)?;
+                    at.taken = true;
+                    taken
+                }
+                Stmt::Hold { x, rest, .. } => {
+                    self.holds.push((x, true));
+                    rest
+                }
+                Stmt::Release { x, rest, .. } => {
+                    self.holds.push((x, false));
                     rest
                 }
                 Stmt::Var { x, ty, rest } => {
@@ -249,7 +387,7 @@ impl<'s> Walk<'_, '_, 's> {
                     rest
                 }
                 Stmt::EndE { x, rest } => {
-                    if block.is_some_and(|b| b.contains(x)) {
+                    if at.block.is_some_and(|b| b.contains(x)) {
                         return fault(Rule::AsmReg, "a register of a block ends in it");
                     }
                     self.declared.push((x, None));
@@ -257,12 +395,12 @@ impl<'s> Walk<'_, '_, 's> {
                 }
                 Stmt::Assign { r, rest, .. } => {
                     if let RVal::Call { f, args, .. } = r {
-                        self.call(block, f, args)?;
+                        self.call(at, f, args, false)?;
                     }
                     rest
                 }
                 Stmt::HoldCall { f, args, rest, .. } => {
-                    self.call(block, f, args)?;
+                    self.call(at, f, args, false)?;
                     rest
                 }
                 Stmt::LetE { rest, .. }
@@ -273,36 +411,44 @@ impl<'s> Walk<'_, '_, 's> {
                 | Stmt::Select { rest, .. }
                 | Stmt::SelectVal { rest, .. }
                 | Stmt::Clear { rest, .. }
-                | Stmt::Hold { rest, .. }
-                | Stmt::Release { rest, .. }
                 | Stmt::Enter { rest, .. }
                 | Stmt::OpenAny { body: rest, .. } => rest,
                 Stmt::Case { arms, .. } => {
                     for (_, (_, body)) in arms {
-                        self.stmt(block, body)?;
+                        self.stmt(at, body)?;
                     }
                     break;
                 }
                 Stmt::CasePlace { arms, .. } => {
                     for (_, body) in arms {
-                        self.stmt(block, body)?;
+                        self.stmt(at, body)?;
                     }
                     break;
                 }
-                Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
-                    self.stmt(block, body)?;
+                Stmt::Join { j, body, rest, .. } => {
+                    self.stmt(at, body)?;
+                    self.points.push((j, Point::Join));
                     rest
                 }
-                Stmt::Jump { .. }
-                | Stmt::Continue { .. }
-                | Stmt::Break { .. }
-                | Stmt::Ret { .. }
+                Stmt::Loop { l, body, rest, .. } => {
+                    self.points.push((l, Point::Join));
+                    self.stmt(at, body)?;
+                    self.points.pop();
+                    rest
+                }
+                Stmt::Jump { j, .. } | Stmt::Continue { l: j, .. } | Stmt::Break { l: j, .. } => {
+                    self.jump(at, j)?;
+                    break;
+                }
+                Stmt::Ret { .. }
                 | Stmt::RetPlaces { .. }
                 // no run reaches it
                 | Stmt::Absurd { .. } => break,
             };
         }
-        self.declared.truncate(outer);
+        self.declared.truncate(outer.0);
+        self.points.truncate(outer.1);
+        self.holds.truncate(outer.2);
         Ok(())
     }
 }

@@ -11,6 +11,10 @@ use std::fmt;
 pub enum Rule {
     #[serde(rename = "asm.block")]
     AsmBlock,
+    #[serde(rename = "asm.jump")]
+    AsmJump,
+    #[serde(rename = "asm.label")]
+    AsmLabel,
     #[serde(rename = "asm.code")]
     AsmCode,
     #[serde(rename = "asm.input")]
@@ -226,6 +230,8 @@ impl Rule {
             Rule::SyntaxTerms => "core.syntax.terms",
             Rule::ElabHole => "elab.hole",
             Rule::AsmBlock => "asm.block",
+            Rule::AsmJump => "asm.jump",
+            Rule::AsmLabel => "asm.label",
             Rule::AsmCode => "asm.code",
             Rule::AsmInput => "asm.input",
             Rule::AsmInstr => "asm.instr",

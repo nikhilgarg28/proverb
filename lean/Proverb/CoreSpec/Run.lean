@@ -780,6 +780,17 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   -- local of the result's type. `&` and `&mut` pass the same place.
   -- the registers of a block are locals like any others
   | .asm _ _ _ s | .endAsm _ s => exec P fr s
+  | .labels ls rest => do
+    let rec arrive (flow : Flow) : M Flow := do
+      match flow with
+      | .jump k =>
+        match ls.find? (·.1.name == k) with
+        | some l => do tick; arrive (← exec P fr l.2)
+        | none => pure flow
+      | _ => pure flow
+    arrive (← exec P fr rest)
+  -- the model runs no instruction
+  | .branch .. | .goto .. => stuck "a jump of asm code"
   | .enter v f x _ _ s => do
     let some (g, types, evs, indices) ← resolve P fr f | stuck "enter names no function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"

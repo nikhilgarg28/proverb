@@ -947,6 +947,29 @@ pub enum Stmt {
         gone: Vec<String>,
         rest: Box<Stmt>,
     },
+    /// `labels { L1[x -> v, ..](y: A, ..) = body; L2[..](..) = body } in
+    /// rest` (`asm.label`): a `join` with several points, where `rest` and
+    /// every body may arrive at each. It stands at the labels' branch point
+    /// (`asm.label.facts`), and only in asm code.
+    Labels {
+        points: Vec<(LabelHead, Stmt)>,
+        rest: Box<Stmt>,
+    },
+    /// `branch r as h { taken }; rest` (`asm.jump`): `r` calls an instruction
+    /// that may jump, and its result says whether it did. `h` is what the
+    /// result is, `true` in `taken`, the way into the label, and `false` in
+    /// `rest`.
+    Branch {
+        r: RVal,
+        h: String,
+        taken: Box<Stmt>,
+        rest: Box<Stmt>,
+    },
+    /// `goto r { taken }`: `r` calls an instruction that always jumps.
+    Goto {
+        r: RVal,
+        taken: Box<Stmt>,
+    },
     /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
     /// `Scope::enter` call for the hold `x`.
     Enter {
@@ -967,6 +990,20 @@ pub enum Stmt {
         logicals: Vec<String>,
         body: Box<Stmt>,
     },
+}
+
+/// What a label of asm code says of itself (`asm.label`). `order` is its
+/// place among the labels of the block in the text, from 1. The locals `gone`
+/// hold nothing after it, `listed` hold a new value, and every other place is
+/// as at the branch point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelHead {
+    pub name: String,
+    pub order: usize,
+    pub gone: Vec<String>,
+    pub listed: Vec<Listed>,
+    pub params: Vec<(String, LogicalTy)>,
 }
 
 /// A parameter of a `needs` block.
@@ -1214,12 +1251,15 @@ pub struct FnSig {
 }
 
 /// A machine instruction (`asm.instr`): its architecture and its text for the
-/// assembler, in which `{x}` stands for the operand `x`.
+/// assembler, in which `{x}` stands for the operand `x`. A jump (`asm.jump`)
+/// names its label in the text as `{jump}`. The label is no parameter of the
+/// signature, since nothing is computed from it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Instruction {
     pub arch: String,
     pub text: String,
+    pub jump: Option<String>,
 }
 
 /// A register of an architecture (`asm.reg`), by the assembler's name.

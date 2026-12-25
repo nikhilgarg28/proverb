@@ -25,6 +25,14 @@ structure AsmScope where
   block : Option (String × List String) := none
   /-- The locals of a register's type, each with its register. -/
   registers : List (String × Register) := []
+  /-- The labels of the block in scope (`asm.label`). -/
+  labels : List String := []
+  /-- The labels of blocks that have ended, which nothing may jump to. -/
+  ended : List String := []
+  /-- The holds that started in the block. Their end runs nothing. -/
+  holds : List String := []
+  /-- On the way into a label, where only what runs nothing may stand. -/
+  taken : Bool := false
 
 /-- A rule and what is wrong. -/
 abbrev AsmFault := Option (String × String)
@@ -40,6 +48,18 @@ def declare (D : Decls Tm LT) (A : AsmScope) (x : String) (T : CTy Tm LT) : AsmS
 /-- `x` has ended, so its name may be declared again. -/
 def forget (A : AsmScope) (x : String) : AsmScope :=
   { A with registers := A.registers.filter (·.1 != x) }
+
+/-- `j` names a join point from here on. -/
+def shadow (A : AsmScope) (j : String) : AsmScope :=
+  { A with labels := A.labels.filter (· != j), ended := A.ended.filter (· != j) }
+
+/-- A jump to `j` (`asm.label`): in a block to its labels alone, and after a
+block to none of them. -/
+def jump (A : AsmScope) (j : String) : AsmFault :=
+  if A.block.isSome then
+    if A.labels.contains j then none else some ("asm.block", "control leaves asm code before its end")
+  else if A.ended.contains j then some ("asm.label", s!"a jump to {j} from outside its block")
+  else none
 
 /-- `x` is a flag. -/
 def isFlag (A : AsmScope) (x : String) : Bool :=
@@ -85,14 +105,17 @@ def Arg.isAsmOperand (regs : List String) : Arg Tm LT → Bool
   | .val (.const _) => true
   | _ => false
 
-/-- A call of a function with the signature `fs`. -/
-def callFault (A : AsmScope) (fs : FnSig Tm LT) (args : List (Arg Tm LT)) : AsmFault :=
+/-- A call of a function with the signature `fs`, as a jump or not. -/
+def callFault (A : AsmScope) (jumps : Bool) (fs : FnSig Tm LT) (args : List (Arg Tm LT)) : AsmFault :=
   match fs.instruction, A.block with
   | none, none => none
   | none, some _ => if fs.erased then none else some ("asm.code", "a call of an ordinary function in asm code")
   | some _, none => some ("asm.instr", "an instruction is called outside asm code")
   | some i, some (arch, regs) =>
-    if i.arch != arch then some ("asm.instr", s!"an instruction of {i.arch} in asm code for {arch}")
+    if A.taken then some ("asm.jump", "an instruction on the way into a label")
+    else if i.jump.isSome != jumps then
+      some ("asm.jump", if jumps then "an instruction that does not jump as a jump" else "a jump that goes nowhere")
+    else if i.arch != arch then some ("asm.instr", s!"an instruction of {i.arch} in asm code for {arch}")
     else if !args.all (·.isAsmOperand regs) then
       some ("asm.operand", "an operand is neither a register of the block, what one holds, nor a constant")
     else none
@@ -102,8 +125,19 @@ def rvalFault (D : Decls Tm LT) (A : AsmScope) : RVal Tm LT → AsmFault
   | .term _ => none
   | .call f args .. =>
     -- a function that is not declared is an error of `RValOk`
-    (D.sig f.callee f.evidence).bind fun fs => callFault A fs args
+    (D.sig f.callee f.evidence).bind fun fs => callFault A false fs args
   | _ => if A.block.isSome then some ("asm.code", "a value is computed in asm code") else none
+
+/-- What a jump calls. -/
+def jumpFault (D : Decls Tm LT) (A : AsmScope) : RVal Tm LT → AsmFault
+  | .call f args .. =>
+    if A.block.isNone then some ("asm.code", "a jump outside asm code")
+    else match D.sig f.callee f.evidence with
+      | some fs =>
+        if fs.instruction.isNone then some ("asm.jump", "a jump that is no instruction")
+        else callFault A true fs args
+      | none => none
+  | _ => some ("asm.jump", "a jump that is no instruction")
 
 /-- `rule` is broken where the statement stands in asm code. -/
 def AsmScope.outside (A : AsmScope) (rule detail : String) : AsmFault :=
@@ -116,33 +150,53 @@ borrows, and what opens and closes a place. Control leaves a block only at
 its end (`asm.block`). -/
 def asmFault (D : Decls Tm LT) (A : AsmScope) : Stmt Tm LT → AsmFault
   | .asm arch xs ys s =>
-    (A.start arch xs ys).or (asmFault D { A with block := some (arch, xs ++ ys) } s)
-  | .endAsm gone s => (A.finish gone).or (asmFault D { A with block := none } s)
+    (A.start arch xs ys).or (asmFault D { A with block := some (arch, xs ++ ys), labels := [], holds := [] } s)
+  | .endAsm gone s =>
+    ((A.finish gone).or (if A.taken then some ("asm.jump", "a block ends on the way into a label") else none)).or
+      (asmFault D { A with block := none, labels := [], ended := A.labels ++ A.ended } s)
+  | .labels ls s =>
+    let names := ls.map fun l => l.1.name
+    let B := { A with labels := names ++ A.labels }
+    ((if A.block.isNone then some ("asm.label", "labels outside asm code")
+      else if A.taken then some ("asm.label", "labels on the way into a label")
+      else if names.any A.labels.contains then some ("asm.label", "two labels of a block have one name")
+      else none).or (labelsFault D B ls)).or (asmFault D B s)
+  | .branch r _ a s =>
+    ((jumpFault D A r).or (asmFault D { A with taken := true } a)).or (asmFault D A s)
+  | .goto r a => (jumpFault D A r).or (asmFault D { A with taken := true } a)
   | .assign _ r s => (rvalFault D A r).or (asmFault D A s)
   | .var x T s => asmFault D (A.declare D x T) s
   | .endE x s =>
     (if A.block.any (·.2.contains x) then some ("asm.reg", "a register of a block ends in it") else none).or
       (asmFault D (A.forget x) s)
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .select _ _ _ _ s | .clear _ s | .hold _ _ _ _ s => asmFault D A s
-  -- a release may run a scope's `exit` or give an accessor's place back
-  | .release _ _ s => (A.outside "asm.code" "a borrow is released in asm code").or (asmFault D A s)
+  | .select _ _ _ _ s | .clear _ s => asmFault D A s
+  | .hold x _ _ _ s => asmFault D { A with holds := x :: A.holds } s
+  -- another release may run a scope's `exit` or give an accessor's place back
+  | .release x _ s =>
+    (if A.holds.contains x then none else A.outside "asm.code" "a borrow from before asm code is released in it").or
+      (asmFault D { A with holds := A.holds.filter (· != x) } s)
   | .selectVal _ _ _ _ _ s => (A.outside "asm.code" "a value is moved in asm code").or (asmFault D A s)
   | .holdCall _ f args _ _ _ s =>
     ((A.outside "asm.code" "an accessor is called in asm code").or
-      ((D.sig f.callee f.evidence).bind fun fs => callFault A fs args)).or (asmFault D A s)
+      ((D.sig f.callee f.evidence).bind fun fs => callFault A false fs args)).or (asmFault D A s)
   | .enter _ _ _ _ _ s => (A.outside "asm.code" "a scope is entered in asm code").or (asmFault D A s)
   | .openAny _ _ _ _ s => (A.outside "asm.code" "a trait value is opened in asm code").or (asmFault D A s)
   | .case _ _ arms => (A.outside "asm.code" "a branch in asm code").or (armsFault D A arms)
   | .casePlace _ _ _ arms => (A.outside "asm.code" "a branch in asm code").or (placeArmsFault D A arms)
-  | .join _ _ _ b s => (A.outside "asm.code" "a join point in asm code").or
-      ((asmFault D A b).or (asmFault D A s))
-  | .loop _ _ _ _ _ _ b s => (A.outside "asm.code" "a loop in asm code").or
-      ((asmFault D A b).or (asmFault D A s))
-  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. =>
+  | .join j _ _ b s => (A.outside "asm.code" "a join point in asm code").or
+      ((asmFault D A b).or (asmFault D (A.shadow j) s))
+  | .loop l _ _ _ _ _ b s => (A.outside "asm.code" "a loop in asm code").or
+      ((asmFault D (A.shadow l) b).or (asmFault D A s))
+  | .jump j _ => A.jump j
+  | .continue j _ | .break j _ => (A.outside "asm.block" "control leaves asm code before its end").or (A.jump j)
+  | .ret .. | .retPlaces .. =>
     A.outside "asm.block" "control leaves asm code before its end"
   -- no run reaches it
   | .absurd _ => none
+def labelsFault (D : Decls Tm LT) (A : AsmScope) : List (LabelHead Tm LT × Stmt Tm LT) → AsmFault
+  | [] => none
+  | (_, b) :: r => (asmFault D A b).or (labelsFault D A r)
 def armsFault (D : Decls Tm LT) (A : AsmScope) :
     List (String × Option (List String) × Stmt Tm LT) → AsmFault
   | [] => none

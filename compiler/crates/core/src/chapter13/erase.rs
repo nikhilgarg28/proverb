@@ -176,7 +176,11 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             Rule::FnEraseBody,
             "an accessor call in an erased body",
         )),
-        Stmt::Asm { .. } | Stmt::EndAsm { .. } => Err(CoreError::new(
+        Stmt::Asm { .. }
+        | Stmt::EndAsm { .. }
+        | Stmt::Labels { .. }
+        | Stmt::Branch { .. }
+        | Stmt::Goto { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
             "asm code in an erased body",
         )),
@@ -239,6 +243,21 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                     branch(1, rest);
                     break;
                 }
+                Stmt::Labels { points, rest } => {
+                    for (i, (_, body)) in points.iter().enumerate() {
+                        branch(i + 1, body);
+                    }
+                    branch(0, rest);
+                    break;
+                }
+                Stmt::Branch { taken, rest, .. } => {
+                    branch(0, taken);
+                    rest
+                }
+                Stmt::Goto { taken, .. } => {
+                    branch(0, taken);
+                    break;
+                }
                 Stmt::Jump { .. }
                 | Stmt::Continue { .. }
                 | Stmt::Break { .. }
@@ -256,6 +275,14 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
 pub(crate) fn target(s: &Stmt) -> Option<&super::Target> {
     match s {
         Stmt::Assign {
+            r: RVal::Call { f, .. },
+            ..
+        }
+        | Stmt::Branch {
+            r: RVal::Call { f, .. },
+            ..
+        }
+        | Stmt::Goto {
             r: RVal::Call { f, .. },
             ..
         }

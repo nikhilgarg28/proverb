@@ -691,6 +691,19 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
                 stmt_tys(body, out);
                 rest
             }
+            Stmt::Labels { points, rest } => {
+                points.iter().for_each(|(_, body)| stmt_tys(body, out));
+                rest
+            }
+            Stmt::Branch { r, taken, rest, .. } => {
+                rval_tys(r, out);
+                stmt_tys(taken, out);
+                rest
+            }
+            Stmt::Goto { r, taken } => {
+                rval_tys(r, out);
+                taken
+            }
             Stmt::OpenAny { ty, body, .. } => {
                 admission_nodes(ty, out);
                 body
@@ -846,6 +859,17 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                 opened_scope(st, body, out);
                 rest
             }
+            Stmt::Labels { points, rest } => {
+                points
+                    .iter()
+                    .for_each(|(_, body)| opened_scope(st, body, out));
+                rest
+            }
+            Stmt::Branch { taken, rest, .. } => {
+                opened_scope(st, taken, out);
+                rest
+            }
+            Stmt::Goto { taken, .. } => taken,
             Stmt::OpenAny {
                 ty,
                 types,

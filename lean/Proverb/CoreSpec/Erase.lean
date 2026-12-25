@@ -459,7 +459,13 @@ def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
     1 + statementCount body + statementCount rest
+  | .labels ls s => 1 + labelsCount ls + statementCount s
+  | .branch _ _ a s => 1 + statementCount a + statementCount s
+  | .goto _ a => 1 + statementCount a
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => 1
+def labelsCount {Tm LT : Type} : List (LabelHead Tm LT × Stmt Tm LT) → Nat
+  | [] => 0
+  | (_, b) :: r => statementCount b + labelsCount r
 def armsCount {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → Nat
   | [] => 0
   | (_, _, b) :: r => statementCount b + armsCount r
@@ -467,6 +473,11 @@ def placeArmsCount {Tm LT : Type} : List (String × Stmt Tm LT) → Nat
   | [] => 0
   | (_, b) :: r => statementCount b + placeArmsCount r
 end
+
+/-- The call target of an rvalue. -/
+def rvalTargets {Tm LT : Type} : RVal Tm LT → List (Target Tm LT)
+  | .call f .. => [f]
+  | _ => []
 
 mutual
 /-- The call targets of a body, in order. -/
@@ -479,7 +490,13 @@ def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .case _ _ arms => armsTargets arms
   | .casePlace _ _ _ arms => placeArmsTargets arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest => bodyTargets body ++ bodyTargets rest
+  | .labels ls s => labelsTargets ls ++ bodyTargets s
+  | .branch r _ a s => rvalTargets r ++ bodyTargets a ++ bodyTargets s
+  | .goto r a => rvalTargets r ++ bodyTargets a
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
+def labelsTargets {Tm LT : Type} : List (LabelHead Tm LT × Stmt Tm LT) → List (Target Tm LT)
+  | [] => []
+  | (_, b) :: r => bodyTargets b ++ labelsTargets r
 def armsTargets {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → List (Target Tm LT)
   | [] => []
   | (_, _, b) :: r => bodyTargets b ++ armsTargets r
@@ -549,6 +566,23 @@ structure Opened where
   record : Nat
   tables : List (String × Nat)
 
+/-- How a piece of a block's text ends: control goes on into the label that
+follows, which is the one named, or never gets there, or the block ends. -/
+inductive AsmExit where
+  | falls (label : String)
+  | never
+  | ends
+  deriving Inhabited
+
+/-- The lines of an asm block from one label to the next. `order` is the
+label's place in the text, 0 for the start of the block. -/
+structure AsmPiece where
+  order : Nat := 0
+  label : String := ""
+  lines : List String := []
+  exit : Option AsmExit := none
+  deriving Inhabited
+
 /-- The asm block a chain is in: its architecture, its inputs and other
 registers by their locals, the lines so far, and the locals that they
 changed. `start` is the number of statements emitted before it. -/
@@ -556,7 +590,14 @@ structure AsmBlock where
   arch : String
   inputs : List String
   new : List String
-  lines : List String := []
+  /-- The piece the chain is in, and those that are done. -/
+  piece : AsmPiece := {}
+  done : List AsmPiece := []
+  /-- Each label in scope with its place in the text. -/
+  labels : List (String × Nat) := []
+  /-- Where the end of the block is from here: at each group of labels, the
+  child that has it. `none` in a chain that does not lead there. -/
+  route : Option (List Nat)
   changed : List String := []
   /-- The locals whose storage ends in the block. It ends after the block's
   statement, since nothing but the instructions runs in the block. -/
@@ -2208,9 +2249,9 @@ def ptrArg (T : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
       | _ => pure none
     | _ => pure none
   let some l := src | oneArg P (.ptr T) a
-  let at_ ← typedPointer P l bytePtr
+  let order ← typedPointer P l bytePtr
   let v ← liftM (temp bytePtr)
-  emit (.assign ⟨v, []⟩ (.use (.read ⟨at_, [.deref]⟩)))
+  emit (.assign ⟨v, []⟩ (.use (.read ⟨order, [.deref]⟩)))
   pure (.read ⟨v, []⟩)
 
 /-- A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in a
@@ -3034,17 +3075,76 @@ def asmOperand : Arg KTm KTy → LM String
     pure (← registerOf P x).name
   | _ => throwE (unsupported "an operand of an instruction")
 
-/-- The line of an instruction's call in the asm block around it. -/
-def asmLine (b : AsmBlock) (sig : FnSig KTm KTy) (text : String) (as : List (Arg KTm KTy)) : LM Unit := do
+/-- The number of the label at place `n`, which the assembler reads as a
+label that may be defined again, since a block can be copied. A number of
+zeros and ones alone would be read as a binary one, as in `10b`. -/
+def labelNumber (n : Nat) : String := toString (20000 + n)
+
+/-- The line of an instruction's call in the asm block around it, and of a
+jump to the label `to`. -/
+def asmLine (b : AsmBlock) (sig : FnSig KTm KTy) (i : Instruction) (as : List (Arg KTm KTy))
+    (to : Option String := none) : LM Unit := do
   let operands ← as.mapM (asmOperand P)
-  let line ← liftE (instructionLine text ((sig.params.map (·.1)).zip operands))
+  let target ← match i.jump, to with
+    | some x, some l => do
+      let some n := b.labels.lookup l | throwE (unsupported "a jump to a label of no block")
+      pure [(x, labelNumber n ++ (if b.piece.order < n then "f" else "b"))]
+    | none, none => pure []
+    | _, _ => throwE (unsupported "a jump that goes nowhere")
+  let line ← liftE (instructionLine i.text ((sig.params.map (·.1)).zip operands ++ target))
   let changed := as.filterMap fun a => match a with | .mut (.loc x) => some x | _ => none
-  let asm := { b with lines := b.lines ++ [line], changed := b.changed ++ changed }
+  let asm := { b with piece := { b.piece with lines := b.piece.lines ++ [line] }, changed := b.changed ++ changed }
+  modifyThe Fx fun fx => { fx with asm := some asm }
+
+/-- The label that a way in arrives at (`Stmt.branch`): what stands before
+it runs nothing. -/
+def wayInto : Stmt KTm KTy → Option String
+  | .jump l _ => some l
+  | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
+  | .clear _ s | .hold _ _ _ _ s | .release _ _ s | .endE _ s | .var _ _ s | .assign _ (.term _) s => wayInto s
+  | _ => none
+
+/-- Where `end asm` is in a block's code (`AsmBlock.route`). -/
+partial def asmRoute : Stmt KTm KTy → Option (List Nat)
+  | .endAsm .. => some []
+  | .labels ls s =>
+    match asmRoute s with
+    | some r => some (0 :: r)
+    | none => ls.zipIdx.findSome? fun ((_, b), i) => (asmRoute b).map ((i + 1) :: ·)
+  | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
+  | .clear _ s | .hold _ _ _ _ s | .release _ _ s | .endE _ s | .var _ _ s | .assign _ _ s
+  | .branch _ _ _ s => asmRoute s
+  | _ => none
+
+/-- The lines of a block in the order of its text. Each piece has to go on
+into the one that follows it, since the block runs no line that the
+program does not have (`asm.exact`). -/
+def asmLines (b : AsmBlock) : LM (List String) := do
+  let pieces := b.done.mergeSort fun p q => p.order ≤ q.order
+  let mut out := []
+  for (p, i) in pieces.zipIdx do
+    if p.order != i then throwE (unsupported "a label out of its place")
+    let next := pieces[i + 1]?
+    let fits := match p.exit, next with
+      | some (.falls l), some q => q.label == l
+      | some .never, _ => true
+      | some .ends, none => true
+      | _, _ => false
+    if !fits then throwE (unsupported "asm code that goes on into another label than the program says")
+    if i != 0 then out := out ++ [labelNumber i ++ ":"]
+    out := out ++ p.lines
+  pure out
+
+/-- The piece the chain is in is done. -/
+def endPiece (exit : AsmExit) : LM Unit := do
+  let some b := (← getThe Fx).asm | throwE (unsupported "asm code outside its block")
+  let asm := { b with done := b.done ++ [{ b.piece with exit := some exit }] }
   modifyThe Fx fun fx => { fx with asm := some asm }
 
 /-- The statement of an asm block at its end. Its flags are only what the
 block changes, so they are no registers of it. -/
-def endAsm (b : AsmBlock) (gone : List String) : LM Unit := do
+def endAsm (gone : List String) : LM Unit := do
+  let some b := (← getThe Fx).asm | throwE (unsupported "the end of asm code outside it")
   if (← get).size != b.start then throwE (unsupported "something that runs in asm code")
   let mut registers := []
   for x in b.inputs ++ b.new do
@@ -3055,8 +3155,8 @@ def endAsm (b : AsmBlock) (gone : List String) : LM Unit := do
     let output ← if changed && !gone.contains x then some <$> registerPayload P x else pure none
     if input.isSome || changed then
       registers := registers ++ [{ name := r.name, input, output, changed }]
-  emit (.asm b.arch b.lines registers)
-  for l in b.ended do emit (.endE l)
+  emit (.asm b.arch (← asmLines b) registers)
+  for l in b.ended.eraseDups do emit (.endE l)
   modifyThe Fx fun fx => { fx with asm := none }
 
 /-- The names in scope, kept across a branch. -/
@@ -3083,6 +3183,16 @@ partial def next (s : Stmt KTm KTy) : LM Unit :=
 partial def chain (s : Stmt KTm KTy) : LM Unit :=
   tryCatch (step s) fun e => throw e.here
 
+/-- A jump, whose way into its label runs nothing. -/
+partial def asmJump (r : RVal KTm KTy) (taken : Stmt KTm KTy) : LM Unit := do
+  let some b := (← getThe Fx).asm | throwE (unsupported "a jump outside asm code")
+  let .call f as .. := r | throwE (unsupported "a jump that is no instruction")
+  let some sig := (match f.callee with | .fn g => P.sigs.lookup g | _ => none)
+    | throwE (unsupported "a jump that is no instruction")
+  let some i := sig.instruction | throwE (unsupported "a jump that is no instruction")
+  let some l := wayInto taken | throwE (unsupported "a jump that goes nowhere")
+  asmLine P b sig i as (some l)
+
 partial def step : Stmt KTm KTy → LM Unit
   | .var x ty rest => do
     let t ← liftM (closeTy P ty)
@@ -3101,7 +3211,7 @@ partial def step : Stmt KTm KTy → LM Unit
     if let (some b, .call f as ..) := ((← getThe Fx).asm, r) then
       if let some sig := (match f.callee with | .fn g => P.sigs.lookup g | _ => none) then
         if let some i := sig.instruction then
-          asmLine P b sig i.text as
+          asmLine P b sig i as
           return (← next rest)
     assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
@@ -3168,12 +3278,40 @@ partial def step : Stmt KTm KTy → LM Unit
       emit (.case scrutinee out)
   | .asm arch inputs new rest => do
     let start := (← get).size
-    modifyThe Fx fun fx => { fx with asm := some { arch, inputs, new, start } }
+    modifyThe Fx fun fx => { fx with asm := some { arch, inputs, new, start, route := asmRoute rest } }
     next rest
+    -- control never leaves the block
+    if let some b := (← getThe Fx).asm then
+      if (asmRoute rest).isNone then
+        endAsm P (b.inputs ++ b.new)
+        emit .unreachable
   | .endAsm gone rest => do
     let some b := (← getThe Fx).asm | throwE (unsupported "the end of asm code outside it")
-    endAsm P b gone
+    if b.route.isNone then throwE (unsupported "asm code that ends in two places")
+    endPiece .ends
+    endAsm P gone
     next rest
+  -- each child is a piece of the text. The one that has the end of the
+  -- block comes last, since what follows the block follows it.
+  | .labels ls rest => do
+    let some b := (← getThe Fx).asm | throwE (unsupported "labels outside asm code")
+    let last := b.route.bind List.head?
+    let route := b.route.map (List.drop 1)
+    let labels := ls.map (fun l => (l.1.name, l.1.order)) ++ b.labels
+    let children := (0, b.piece, rest) ::
+      ls.zipIdx.map fun ((h, s), i) => (i + 1, { order := h.order, label := h.name : AsmPiece }, s)
+    let saved ← names
+    for (i, piece, s) in children.filter (fun c => some c.1 != last) ++ children.filter (fun c => some c.1 == last) do
+      modifyThe Fx fun fx => { fx with asm := fx.asm.map ({ · with
+        piece, labels, route := if some i == last then route else none }) }
+      setNames saved
+      tryCatch (chain s) fun e => throw (e.child i)
+  | .branch r _ taken rest => do
+    asmJump r taken
+    next rest
+  | .goto r taken => do
+    asmJump r taken
+    endPiece .never
   -- `select o as V(x..)` by value: a union stores no tag, so each runtime
   -- component of its `V` payload moves into its local.
   | .selectVal o v _ _ xs rest => do
@@ -3238,7 +3376,10 @@ partial def step : Stmt KTm KTy → LM Unit
     setNames saved
     emit (.loop id inner)
     emit (← nested 1 rest)
-  | .jump j _ => do emit (.brk (← findLabel j))
+  | .jump j _ => do
+    -- in asm code, the text goes on into the label
+    if (← getThe Fx).asm.isSome then return ← endPiece (.falls j)
+    emit (.brk (← findLabel j))
   | .break l _ => do emit (.brk (← findLabel l))
   | .continue l _ => do emit (.cont (← findLabel l))
   | .ret o _ => do
@@ -3247,7 +3388,9 @@ partial def step : Stmt KTm KTy → LM Unit
     emit (.ret o)
   | .retPlaces ps _ => returnPlaces P ps
   -- Unreachable (its proof of `False`).
-  | .absurd _ => emit .unreachable
+  | .absurd _ => do
+    if (← getThe Fx).asm.isSome then return ← endPiece .never
+    emit .unreachable
   -- A logical trait value has no witness data at runtime. Its
   -- continuation may still contain ordinary computations.
   | .openAny p ty types _ body => do

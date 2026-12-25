@@ -4754,6 +4754,90 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(!s.holds_on(x), Rule::CheckEnd, "a hold is in force on {x}");
                 Ok(Some((s.remove_local(x), rest)))
             }
+            Stmt::Labels { points, rest } => {
+                let mut names: Vec<&String> = points.iter().map(|(l, _)| &l.name).collect();
+                names.sort_unstable();
+                need!(
+                    names.windows(2).all(|w| w[0] != w[1]),
+                    Rule::AsmLabel,
+                    "two labels of a group have one name"
+                );
+                let outer: Vec<Vec<Jump>> = points
+                    .iter()
+                    .map(|(l, _)| self.take_jumps(&l.name))
+                    .collect();
+                let mut sigs = vec![];
+                // a local that is gone and could not merge as unavailable
+                // has to be moved-out on every way in
+                let mut moved: Vec<Vec<String>> = vec![];
+                for (l, _) in points {
+                    let sig = JoinSig {
+                        listed: l.listed.clone(),
+                        params: self.params_here(&s, &l.listed, &l.params)?,
+                        base: s.clone(),
+                    };
+                    sigs.push((l.name.clone(), sig));
+                    let gone = l.gone.iter().filter(|x| !self.mergeable(&s, x));
+                    moved.push(gone.cloned().collect());
+                }
+                let inner = Joins::Group(&sigs, &j);
+                self.check_stmt(sig, inner, s.clone(), rest)
+                    .map_err(|e| e.here().child(0))?;
+                for (i, ((l, body), (_, js))) in points.iter().zip(&sigs).enumerate() {
+                    let sb = self.enters(&s, &js.listed, &js.params, &l.gone, &moved[i], &[])?;
+                    self.check_stmt(sig, inner, sb, body)
+                        .map_err(|e| e.here().child(i as u32 + 1))?;
+                }
+                for ((l, _), moved) in points.iter().zip(&moved) {
+                    for way in self.take_jumps(&l.name) {
+                        need!(
+                            way.differ.iter().all(|x| l.gone.contains(x)),
+                            Rule::CheckJoin,
+                            "a place changed on the way to {} is not listed there",
+                            l.name
+                        );
+                        need!(
+                            moved.iter().all(|x| way.moved.contains(x)),
+                            Rule::CheckJoin,
+                            "a place that is gone at {} is not moved-out on every way in",
+                            l.name
+                        );
+                    }
+                }
+                for ((l, _), jumps) in points.iter().zip(outer) {
+                    self.put_jumps(&l.name, jumps);
+                }
+                Ok(None)
+            }
+            Stmt::Branch { r, h, taken, rest } => {
+                let (t, v, s1) = self.rval(s, &Ty::Bool, r)?;
+                need!(
+                    k.conv_ty(self.st, &t, &Ty::Bool),
+                    Rule::AsmJump,
+                    "the result of a conditional jump is not a bool"
+                );
+                need!(!s1.has_name(h), Rule::AsmJump, "the name {h} is not fresh");
+                let mut way = |jumps: &str| {
+                    let e = k.enum_at(self.st, &Ty::Bool);
+                    s1.clone()
+                        .add_logic(arm_facts(k, self.st, e, &v, h, jumps, &[]))
+                };
+                let (yes, no) = (way("true"), way("false"));
+                self.check_stmt(sig, j, yes, taken)
+                    .map_err(|e| e.here().child(0))?;
+                Ok(Some((no, rest)))
+            }
+            Stmt::Goto { r, taken } => {
+                let (t, _, s1) = self.rval(s, &Ty::Never, r)?;
+                need!(
+                    k.conv_ty(self.st, &t, &Ty::Never),
+                    Rule::AsmJump,
+                    "the result of an unconditional jump is not `!`"
+                );
+                self.check_stmt(sig, j, s1, taken)
+                    .map_err(|e| e.here().child(0))
+                    .map(|()| None)
+            }
             // what may stand in asm code, and where a block may start and
             // end, is `asm::asm_code`'s to say
             Stmt::Asm {
