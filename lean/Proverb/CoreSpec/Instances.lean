@@ -372,7 +372,10 @@ partial def prove (P : Program) (t : Ty) (b : Bound) : Option Ev := do
           prove P (← σ.lookup p.name) (r.subst σ)
         let idx ← i.indices.mapM fun (x, _) => ι.lookup x
         pure (Ev.impl i.name types idx reqs)
-  guard (b.bindings.all fun (n, u) => normTy P (.assoc b.trait n (t :: args) [] [e]) == normTy P u)
+  -- a binding to a logical type says nothing of what runs
+  guard (b.bindings.all fun (n, u) => match normTy P u with
+    | .logical _ => true
+    | u => normTy P (.assoc b.trait n (t :: args) [] [e]) == u)
   pure e
 
 /-- The default body `g` of the member `m` at the implementation `i`, which
