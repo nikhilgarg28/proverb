@@ -340,10 +340,14 @@ Results against the compiler's resolver on main at `81e16072e`:
   uses of other names, which no rule claims. 7 uses are left out, all in programs
   that are wrong (listed by the tool).
 - Mixed-up names: with 3 versions of each program whose names are exchanged at
-  random, 7,473 programs, 391,810 uses of local names and 3 differences: all are
-  uses of a type parameter in one mixed-up version of `std/lifetime.prvb`, not
-  looked into further. The tool leaves out 570 uses, of names declared twice and
-  of parameters whose bounds became wrong.
+  random, 7,464 programs: no difference on 504,198 uses of local names (those of
+  the plain programs included). The tool leaves out 2,639 uses: of names declared
+  twice, of parameters whose bounds became wrong, and in wrong programs.
+- An earlier run showed 3 differences, all in `std/lifetime.prvb`. The tool was
+  wrong: it took a parameter that nothing uses for a type, and `k` in
+  `struct Ref<k: Lifetime, T>` is a value. Looking into it showed a bug in the
+  compiler: `Ptr<k>`, `Snap<k>` and `ModelOf<k>` with a lifetime `k` found the
+  value, and the program was refused with a message about a limit of the compiler.
 - Each of 14 rules broken on purpose shows a difference on
   [names/every_rule.prvb](names/every_rule.prvb), a program that uses each kind of
   declaration (`--rename 200`).

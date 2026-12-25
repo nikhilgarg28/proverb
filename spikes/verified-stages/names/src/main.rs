@@ -6,7 +6,8 @@
 
 mod scopes;
 
-use proverb_resolve::{Def, LocalKind, PackageSource, Resolved, resolve};
+use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
+use proverb_resolve::{Def, ItemKind, LocalKind, PackageSource, Resolved, resolve};
 use proverb_syntax::{Kind, Node};
 use scopes::{Binding, Scopes, Space};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -151,9 +152,8 @@ fn check(r: &Resolved, only: Option<usize>, mixed: Option<&HashMap<u32, Space>>,
             }
             // with a bound that means nothing any more, the compiler doesn't
             // know what kind of parameter this is
-            if u.def == Def::Unresolved
-                && found.is_some_and(|b| by_bounds.contains(&b.decl))
-            {
+            let broken = |d: u32| by_bounds.contains(&d) && has_broken_bound(&uses, tree.node(d));
+            if said.is_some_and(|l| broken(l.decl)) || found.is_some_and(|b| broken(b.decl)) {
                 *seen.entry("uses of a parameter with a wrong bound, left out").or_default() += 1;
                 continue;
             }
@@ -199,6 +199,26 @@ fn check(r: &Resolved, only: Option<usize>, mixed: Option<&HashMap<u32, Space>>,
     }
 }
 
+/// Whether a name in the bounds of the parameter declared at `name` means
+/// nothing.
+fn has_broken_bound(uses: &HashMap<u32, Def>, name: Node) -> bool {
+    let Some(param) = name.parent() else { return false };
+    (name.index() + 1..param.end_index()).any(|i| uses.get(&i) == Some(&Def::Unresolved))
+}
+
+/// Whether a bound of the parameter declared at `name` is a type and no
+/// trait, as in `k: Lifetime`: then the parameter is a value.
+fn bound_by_a_type(r: &Resolved, uses: &HashMap<u32, Def>, name: Node) -> bool {
+    let Some(param) = name.parent() else { return false };
+    (name.index() + 1..param.end_index()).any(|i| match uses.get(&i) {
+        Some(Def::Item(id)) => r.world.item(*id).kind != ItemKind::Interface,
+        Some(Def::Builtin(i)) => BUILTIN[*i as usize].2 == Standing::Type,
+        Some(Def::Planned(i)) => PLANNED[*i as usize].2 == Standing::Type,
+        Some(Def::Local(_) | Def::Member) => true,
+        _ => false,
+    })
+}
+
 /// The program with every local name replaced by one of three, at random and
 /// each occurrence on its own. Most results are wrong programs, but the
 /// compiler still says what each name means.
@@ -224,7 +244,11 @@ fn renamed(r: &Resolved, id: usize, seed: &mut u64) -> Option<(String, HashMap<u
         }
     }
     for b in &scopes.out {
-        spaces.entry(b.decl).or_insert(if b.space == Space::Value { Space::Value } else { Space::Type });
+        spaces.entry(b.decl).or_insert(match b.space {
+            Space::Value => Space::Value,
+            Space::Bounds if bound_by_a_type(r, &uses, tree.node(b.decl)) => Space::Value,
+            _ => Space::Type,
+        });
     }
     let locals = names.uses.iter().filter(|u| matches!(u.def, Def::Local(_))).map(|u| u.at);
     let mut at: Vec<u32> = scopes.out.iter().filter(|b| !b.import).map(|b| b.decl).chain(locals).collect();
