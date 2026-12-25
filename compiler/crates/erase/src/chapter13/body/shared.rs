@@ -2115,9 +2115,13 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             }
             Some(Bind::Erased(_)) => fx.no_bytes(),
             Some(Bind::Group(bs, t)) => {
-                let Some(Operand::Read(p)) = fx.read_group(&bs.clone(), &t.clone())? else {
-                    return Err(unsupported("a shared tuple without storage"));
+                let (bs, t) = (bs.clone(), t.clone());
+                let Some(Operand::Read(p)) = fx.read_group(&bs, &t)? else {
+                    return Err(unsupported("a borrowed tuple without storage"));
                 };
+                if *mode == CMode::Mut {
+                    put_back.extend(group_leaves(&bs, &p));
+                }
                 let ptr = fx.address_of(p, fx.rty(ct)?);
                 fx.byte_address(ptr)
             }
@@ -2231,7 +2235,7 @@ impl Fx<'_, '_> {
         };
         match self.names.get(x) {
             Some(Bind::Place(p, _)) => out.push(lend(p.clone())),
-            Some(b @ Bind::Group(..)) => self.shared_places(b.as_place(), out)?,
+            Some(b @ Bind::Group(..)) => self.lend_places(mode, b.as_place(), out)?,
             Some(Bind::Split(parts, _)) => out.extend(parts.iter().flatten().cloned().map(lend)),
             Some(Bind::Erased(_)) => {}
             _ => return Err(unsupported("a parameter not bound")),
@@ -2320,16 +2324,11 @@ pub(crate) fn lower_thunk(
             CMode::Mut => Arg::Mutable(p),
         };
         let p = Place::local(fx.typed_pointer(l, rt.clone())).deref();
-        match (mode, &rt) {
-            (CMode::Shr, _) if matches!(ct,Ty::Tuple{elems,..} if !elems.is_empty()) => {
-                fx.shared_places(PlaceL::Whole(p, ct.clone()), &mut args)?
-            }
+        match (mode, ct) {
             // a lent tuple is lent one component at a time (`Fx::param`)
-            (CMode::Shr | CMode::Mut, RTy::Tuple(rts)) if matches!(ct, Ty::Tuple { .. }) => {
-                for (i, r) in rts.iter().enumerate() {
-                    if r.is_runtime() {
-                        args.push(lend(p.clone().then(Proj::Field(runtime_position(rts, i)))));
-                    }
+            (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. }) => {
+                if !elems.is_empty() {
+                    fx.lend_places(*mode, PlaceL::Whole(p, ct.clone()), &mut args)?
                 }
             }
             _ => args.push(lend(p)),
