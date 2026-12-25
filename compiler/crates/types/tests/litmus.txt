@@ -40,8 +40,8 @@ fn-contract/mutable-primitive-requirements-variant-3.reject.prvb: P0334 P0334
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: P0210
 fn-contract/mutable-primitive-requirements-variant-7.accept.prvb: P0334 P0334
 fn-contract/return-entries-count.reject.prvb: P0201
-fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224 P0334
-fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224 P0334
+fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
+fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 fn-result/index-own-names.reject.prvb: P0200
@@ -250,14 +250,14 @@ perm-deed/deed-calls-logical-results-variant-3.reject.prvb: P0200
 perm-deed/deed-contract-implicit-inputs-variant-2.reject.prvb: P0334 P0334 P0334 P0334 P0334 P0334
 perm-deed/deed-contract-implicit-inputs-variant-3.reject.prvb: P0334 P0334 P0334 P0334 P0334 P0334
 perm-deed/deed-contract-implicit-inputs.accept.prvb: P0334 P0334 P0334 P0334 P0334 P0334
-perm-deed/deed-contract-returns-owned-variant-2.reject.prvb: P0334 P0201 P0334 P0201
-perm-deed/deed-contract-returns-owned-variant-3.reject.prvb: P0334 P0201 P0334 P0201
-perm-deed/deed-contract-returns-owned-variant-4.reject.prvb: P0334 P0201 P0334 P0201
-perm-deed/deed-contract-returns-owned-variant-5.accept.prvb: P0334 P0201 P0334 P0201
-perm-deed/deed-contract-returns-owned.accept.prvb: P0334 P0201 P0334 P0201
-perm-deed/deed-contracts-loops-variant-2.reject.prvb: P0334 P0201 P0334 P0201
-perm-deed/deed-contracts-loops-variant-3.reject.prvb: P0334 P0201 P0334 P0201
-perm-deed/deed-contracts-loops.accept.prvb: P0334 P0201 P0334 P0201
+perm-deed/deed-contract-returns-owned-variant-2.reject.prvb: P0201 P0201
+perm-deed/deed-contract-returns-owned-variant-3.reject.prvb: P0201 P0201
+perm-deed/deed-contract-returns-owned-variant-4.reject.prvb: P0201 P0201
+perm-deed/deed-contract-returns-owned-variant-5.accept.prvb: P0201 P0201
+perm-deed/deed-contract-returns-owned.accept.prvb: P0201 P0201
+perm-deed/deed-contracts-loops-variant-2.reject.prvb: P0201 P0201
+perm-deed/deed-contracts-loops-variant-3.reject.prvb: P0201 P0201
+perm-deed/deed-contracts-loops.accept.prvb: P0201 P0201
 perm-deed/deed-create-fresh-asset-variant-2.reject.prvb: P0200 P0200
 perm-deed/deed-create-fresh-asset-variant-5.reject.prvb: P0225 P0200 P0200 P0200
 perm-deed/deed-helper-input-bound-variant-2.reject.prvb: P0200
@@ -276,9 +276,9 @@ perm-deed/erased-helper-deed-snapshots-variant-2.reject.prvb: P0200
 perm-deed/erased-helper-deed-snapshots-variant-3.reject.prvb: P0200 P0201
 perm-deed/erased-helper-deed-snapshots.accept.prvb: P0200
 perm-deed/exclusive-deed-reborrow-variant-3.reject.prvb: P0210
-perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb: P0334 P0201 P0334 P0201
-perm-deed/unnamed-deed-output-gives-variant-3.accept.prvb: P0334 P0201 P0334 P0201
-perm-deed/unnamed-deed-output-gives.accept.prvb: P0334 P0201 P0334 P0201
+perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb: P0201 P0201
+perm-deed/unnamed-deed-output-gives-variant-3.accept.prvb: P0201 P0201
+perm-deed/unnamed-deed-output-gives.accept.prvb: P0201 P0201
 perm-deed/wrapper-index-apart-from-asset-variant-2.reject.prvb: P0200 P0200
 perm-deed/wrapper-index-apart-from-asset-variant-3.reject.prvb: P0200 P0200 P0200
 perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb: P0200

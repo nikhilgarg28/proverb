@@ -886,11 +886,11 @@ perm-deed/deed-calls-logical-results-variant-3.reject.prvb:52 P0200: reported
 perm-deed/deed-calls-logical-results-variant-4.reject.prvb:45 P0200: not yet: returning a standalone logical value from a runtime function is not supported yet
 perm-deed/deed-contract-implicit-inputs-variant-2.reject.prvb:71 P0224: wrong: reports P0334
 perm-deed/deed-contract-implicit-inputs-variant-3.reject.prvb:80 P0224: wrong: reports P0334
-perm-deed/deed-contract-returns-owned-variant-2.reject.prvb:50 P0310: stopped: P0334 on line 58
-perm-deed/deed-contract-returns-owned-variant-3.reject.prvb:50 P0224: stopped: P0334 on line 58
-perm-deed/deed-contract-returns-owned-variant-4.reject.prvb:60 P0224: wrong: reports P0201, P0334
-perm-deed/deed-contracts-loops-variant-2.reject.prvb:59 P0310: stopped: P0334 on line 66
-perm-deed/deed-contracts-loops-variant-3.reject.prvb:54 P0310: stopped: P0334 on line 67
+perm-deed/deed-contract-returns-owned-variant-2.reject.prvb:50 P0310: stopped: P0201 on line 58
+perm-deed/deed-contract-returns-owned-variant-3.reject.prvb:50 P0224: stopped: P0201 on line 58
+perm-deed/deed-contract-returns-owned-variant-4.reject.prvb:60 P0224: wrong: reports P0201
+perm-deed/deed-contracts-loops-variant-2.reject.prvb:59 P0310: stopped: P0201 on line 66
+perm-deed/deed-contracts-loops-variant-3.reject.prvb:54 P0310: stopped: P0201 on line 67
 perm-deed/deed-create-fresh-asset-variant-2.reject.prvb:12 P0200: wrong: reported on line 17
 perm-deed/deed-create-fresh-asset-variant-4.reject.prvb:7 P0200: wrong: reported on line 9
 perm-deed/deed-create-fresh-asset-variant-5.reject.prvb:14 P0225: reported
@@ -928,7 +928,7 @@ perm-deed/exclusive-deed-reborrow-variant-3.reject.prvb:58 P0210: reported
 perm-deed/step-calls-local-snapshot-variant-2.reject.prvb:15 P0312: reported
 perm-deed/trait-members-deed-proofs-variant-2.reject.prvb:67 P0224: core rejects
 perm-deed/trait-members-deed-proofs-variant-3.reject.prvb:66 P0312: wrong: reported on line 49
-perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb:57 P0224: stopped: P0334 on line 56
+perm-deed/unnamed-deed-output-gives-variant-2.reject.prvb:57 P0224: stopped: P0201 on line 56
 perm-deed/wrapper-index-apart-from-asset-variant-2.reject.prvb:51 P0312: stopped: P0200 on line 68
 perm-deed/wrapper-index-apart-from-asset-variant-3.reject.prvb:67 P0200: reported
 perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb:69 P0200: reported
