@@ -642,7 +642,9 @@ fn callback(
     let outer = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
             Def::Local(l)
-                if l.kind != proverb_resolve::LocalKind::Generic && !inside.contains(&l.decl) =>
+                if l.kind != proverb_resolve::LocalKind::Generic
+                    && !inside.contains(&l.decl)
+                    && !parameters::is_key(tree, l.decl) =>
             {
                 Some((u.at, l.decl))
             }

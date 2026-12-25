@@ -142,9 +142,14 @@ fn diagnose(
         .map(|n| n.text(src))
         .collect::<Vec<_>>();
     let uses = &r.files[file.0 as usize].uses;
+    // The keys of `using` blocks are not listed.
     let reads = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
-            Def::Local(l) if !inside.contains(&l.decl) && body.locals.contains_key(&l.decl) => {
+            Def::Local(l)
+                if !inside.contains(&l.decl)
+                    && body.locals.contains_key(&l.decl)
+                    && !super::parameters::is_key(tree, l.decl) =>
+            {
                 Some((u.at, l.decl))
             }
             _ => None,

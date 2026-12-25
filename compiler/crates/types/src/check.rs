@@ -1889,10 +1889,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             let ty = self.lower(written);
             self.propositions(written);
-            self.exprs.push((written.index(), ty));
-            if matches!(self.kind(ty), Kind::Proof | Kind::Error | Kind::Unknown) {
-                continue;
-            }
+            let proof = self.kind(ty) == Kind::Proof;
             let Some(interface) = self.cx.reader.std().lang_item("fungible") else {
                 continue;
             };
@@ -1901,20 +1898,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 receiver: ty,
                 arguments: vec![],
             };
-            if !crate::founded::requirement_in(
-                &self.cx.reader,
-                self.cx.sigs,
-                &mut self.tys,
-                &self.f,
-                &goal,
-            ) {
+            // Without a type for the entry the driver leaves the closure as it
+            // is written, and this error stands.
+            if !proof
+                && !crate::founded::requirement_in(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &mut self.tys,
+                    &self.f,
+                    &goal,
+                )
+            {
                 let shown = self.show(ty);
                 self.report(
                     crate::not_fungible(&shown, written.span()).help(
                         "list a local by its name, or a type whose values are interchangeable",
                     ),
                 );
+                continue;
             }
+            self.exprs.push((written.index(), ty));
         }
     }
 
