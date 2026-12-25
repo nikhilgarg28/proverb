@@ -12426,14 +12426,7 @@ fn main() -> u32 {
 #[test]
 fn direct_capture_call_and_storage() {
     for case in [
-        "caller",
-        "direct",
-        "empty",
-        "later-write",
-        "mixed",
-        "private",
-        "stable",
-        "stored",
+        "caller", "direct", "empty", "mixed", "private", "stable", "stored",
     ] {
         check_package_case(&format!("direct-captures/{case}.accept"), false, None);
     }

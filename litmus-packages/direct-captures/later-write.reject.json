@@ -1,5 +1,5 @@
 {
-  "question": "May a later argument change a place that the closure borrows for the call?",
+  "question": "Can a later argument be evaluated while the mixed environment is held?",
   "spec": [
     "elab.capture.environment"
   ],
@@ -8,5 +8,9 @@
   "files": {
     "app/main.prvb": "fn change(n: &mut u32) -> u32 { n = 1u32; n }\nfn call(f: ||, v: u32) { f(); }\nfn test(k: u32) { let mut n = 0u32; call([k, &n] || { let a = n.wrapping_add(k); }, change(&mut n)); }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "borrow"
   }
 }

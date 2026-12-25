@@ -213,8 +213,8 @@ fn diagnose(
             && matches!(entry.mode, Mode::Shared | Mode::Exclusive)
         {
             let msg = match keeper {
-                Some(name) => format!("`{name}` keeps this closure, so it cannot borrow"),
-                None => "this closure is stored, so it cannot borrow".to_owned(),
+                Some(name) => format!("`{name}` cannot keep a closure with a borrowed capture of"),
+                None => "a stored closure cannot have a borrowed capture of".to_owned(),
             };
             let name = tree.node(entry.token).text(src);
             let (lend, capture, open) = if entry.mode == Mode::Exclusive {
