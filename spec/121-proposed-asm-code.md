@@ -1,10 +1,10 @@
 # 121. Proposed: asm code (RFC 0121)
 
-**Every rule in this chapter is proposed by [RFC 0121](../design/rfcs/0121-asm-code.md), which
-awaits the owner. None is accepted or implemented.** It uses the bytes of a value from chapter 111
-(RFC 0111, proposed), the labels of chapter 97 (RFC 0097, proposed) and the memory rights of
-[chapter 82](82-proposed-machine-model.md). The revisions at the end say what changes in other
-chapters. The open choices are on [asm-code](../issues/asm-code.md).
+**Every rule in this chapter is from [RFC 0121](../design/rfcs/0121-asm-code.md), which the owner
+accepted on 2026-12-25. None is implemented yet.** It uses the bytes of a value from chapter 111
+(RFC 0111, not accepted yet), the labels of chapter 97 (RFC 0097, not accepted yet) and the memory
+rights of [chapter 82](82-proposed-machine-model.md). The revisions at the end say what changes in
+other chapters when this is built. What may be added later is on [asm-code](../issues/asm-code.md).
 
 *Asm code* is the inside of an `asm` block and the body of an `asm fn`. An
 *instruction* is an `asm fn` that `foundation::arch` declares for one machine

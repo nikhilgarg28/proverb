@@ -1,6 +1,6 @@
 # RFC 0121: Asm code
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/asm-code.md
 - **Supersedes:** none
 
@@ -53,7 +53,7 @@ cfg!(..)` leaves out the branch that is not selected. It also narrows one record
 pointer-integer casts": asm code may read a pointer's address as a number, and a number becomes a
 pointer again only where the program names that pointer and proves that the number is its address.
 
-This PR is design only. Nothing here is built. "What was tried" says what has run.
+The owner [accepted this](../decisions/rfc-0121-accepted.md) on 2026-12-25. Nothing here is built. "What was tried" says what has run.
 
 ## Motivation
 
@@ -463,7 +463,7 @@ line that restates what a flag said.
 
 The contract of each instruction in `foundation::arch` is assumed. So are the CPU's features, what
 is said of addresses, and that the backend places the code as `asm.exact` says and passes a pointer
-where a signature has `.ptr()` of a parameter. Accepting the RFC adds these rows to [the trust
+where a signature has `.ptr()` of a parameter. It adds these rows to [the trust
 model](../TRUST.md):
 
 | ID | What it asserts | What would detect a violation |

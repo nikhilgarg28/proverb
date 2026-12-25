@@ -1,8 +1,9 @@
 # Asm code
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** RFC 0121; code that names machine instructions and registers
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-25, accepting RFC 0121
+- **Blocks:** nothing
 - **Rules:** `syntax.asm`, `asm.code`, `asm.arch`, `asm.reg`, `asm.reg.read`, `asm.reg.facts`,
   `asm.fn`, `asm.fn.needs`, `asm.operand.memory`, `asm.mem.address`, `asm.mem.right`, `asm.input`,
   `asm.block.facts`, `asm.fn.call`, `asm.fn.expand`, `asm.jump`, `asm.label`, `asm.label.facts`,
@@ -11,7 +12,7 @@
 ## Question
 
 How does a program say exactly which instructions run, and still prove what it does?
-[RFC 0121](../design/rfcs/0121-asm-code.md) proposes asm blocks and `asm fn`s. In the discussion of
+[RFC 0121](../design/rfcs/0121-asm-code.md), accepted on 2026-12-25, adds asm blocks and `asm fn`s. In the discussion of
 2026-12-22 to 2026-12-24 the owner chose these:
 
 - instructions are emitted exactly as written, and as many as possible are offered;
@@ -234,3 +235,9 @@ all intrinsics to foundation not std? So all asm stuff is in foundation which me
 it". So the module is `foundation::arch`, with no second path through `std`. `aligned` is for
 ordinary code too, so it is in `foundation::mem`, and `std::mem` re-exports it as it does the other
 basics.
+
+### 2026-12-25
+
+The owner accepted RFC 0121, with the three defaults above as they stand. The label rule still needs
+its proof in the Lean model, which comes first in the build. RFC 0097 and RFC 0111, which it uses,
+were not accepted yet.
