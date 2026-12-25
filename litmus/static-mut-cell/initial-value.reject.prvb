@@ -1,5 +1,5 @@
 //~ question: Is anything known of the value in a static mut when it is acquired?
-//~ spec: static.mut.cell, static.mut.init
+//~ spec: static.mut.cell
 //~ rfc: 0128
 
 use foundation::corp::AllocId;

@@ -21,7 +21,9 @@ authorizes the build.
 
 The signatures below were type checked with the compiler of PR 463's
 branch, with stand-in bodies and an ordinary struct in place of the static.
-No example of this RFC has run.
+No example of this RFC has run. A fresh adversarial review of the first draft
+found two holes, both fixed here: `from_raw` did not ask for the exact size,
+and the text did not say what the snapshots of the two types contain.
 
 ## Motivation
 
@@ -62,7 +64,7 @@ static's.
 
 ```
 // std::mem
-pub struct StaticMut<T> { .. }
+pub struct StaticMut<T> { key: Snap<Nat>, .. }
 
 impl<T> StaticMut<T> {
     pub logic fn id(self) -> AllocId;
@@ -80,7 +82,7 @@ impl<T> StaticMut<T> {
 }
 
 #[derive(Phantom, !Discard)]
-pub struct StaticCell<T, a: Loc, id: AllocId> { .. }
+pub struct StaticCell<T, a: Loc, id: AllocId> { value: Snap<T>, .. }
 
 impl<T, a: Loc, id: AllocId> StaticCell<T, a, id> {
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
@@ -100,8 +102,12 @@ impl<T, a: Loc, id: AllocId> StaticCell<T, a, id> {
 `&StaticMut<T>` and work on any static of `T`. Its values are the statics
 and nothing else: it is sealed, and a static cannot be moved out of.
 
-The id is what makes `release` safe. It is one value per static, chosen when
-the static is declared, and nothing shows what it is. `Fresh` already
+The private fields matter. If `StaticCell` had none, any two of its snapshots
+would be equal, and `get_mut` would prove two different values equal. If
+`StaticMut` had none, every static would have the same id.
+
+The id is what makes `release` safe. The compiler gives each static its own
+key, and nothing shows a program what it is. `Fresh` already
 carries such an origin, so the id goes with a page through an arena and the
 Heap and comes back unchanged.
 
@@ -117,22 +123,34 @@ impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
         block: Fresh<a, N, ALIGN, id>,
         raw: @(q.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
     )
-        needs(@(p.loc() === a));
+        needs(@(p.loc() === a), @(layout_size<Self>() === N));
 
     pub fn from_raw<a: Loc, id: AllocId>(q: Ptr<u8>, block: Fresh<a, N, ALIGN, id>) -> (
         p: Ptr<Self>,
         cell: StaticCell<Self, a, id>,
         at: @(p.loc() === a),
     )
-        needs(@(q.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)));
+        needs(
+            @(q.loc() === a && aligned(a, ALIGN) && N > 0),
+            @(layout_size<Self>() === N),
+            @(layout_align<Self>() === ALIGN),
+        );
 }
 ```
 
-`from_raw` is sound because any bytes are a valid `MemBlock`: a `Fresh` says
-they are uninitialized. It asks for the facts about `N` and `ALIGN` because
-every `MemBlock` promises them. A `StaticCell` made from another
-allocator's `Fresh` is harmless: its id is that allocator's, so no static
-takes it, and `into_raw` gives back the same `Fresh`.
+Any bytes are a valid `MemBlock`, so `from_raw` asks nothing of the contents.
+It does ask for the exact size. `MemBlock<10, 16>` takes 16 bytes, and
+storing one into a block of 10 would write past its end. With numbers in the
+types the proofs are found without being written, and a page whose size is
+no multiple of its alignment is refused.
+
+A `StaticCell` made from another allocator's `Fresh` covers that whole block.
+Its id is that allocator's, so no static takes it, and `into_raw` gives back
+the same `Fresh`.
+
+A static's alignment comes from the program loader, and old loaders align to
+a page at most. So a static is aligned to at most 4096 (`static.mut.align`),
+until a target states more.
 
 A program that wants the page only for one block can write
 `using<b> cell.get_mut(p) as q { .. }` and needs neither function. They are
@@ -147,22 +165,35 @@ A `const` or a `static` has a value that proofs know, so whatever computes
 that value has to be trusted or checked again. Nothing is known of the value
 in a `static mut` (`static.mut.cell`): `acquire` cannot say what an earlier
 holder left. So it is enough that the initializer type checks as a function
-that returns `T`, and running it during the build is as trusted as compiling
-it. That also covers a type whose values hold proofs, as `MemBlock` does.
+that returns `T`. That also covers a type whose values hold proofs, as
+`MemBlock` does. What is trusted is that the compiler runs the function as
+the program would and lays the value out as the type says. If it did not, a
+value that holds a proof could be read back with the proof false.
+
+RFC 0058 (draft) states how the compiler runs code: what it may reach, what
+the compiler supplies and how long it may run. `static.mut.init` uses the
+same rules and bounds. It differs in two points, and for a `static mut` this
+RFC's rule holds: the type need not be `Literal`, and the initializer does
+not hold `&Abort`.
 
 The first build runs calls whose bodies build a value directly: literals,
 constants, operators, `let`, and calls of the same kind. It reports a loop or
 a branch as not supported yet. The evaluator of RFC 0058 removes that limit.
 Bytes that the value leaves uninitialized take no room in the executable.
 
+The owner's decision is "any function that needs no permission". A function
+imported from C may need none and still cannot run in the compiler, so the
+rule leaves it out.
+
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `static.mut.handle` | `litmus/static-mut-cell/counter.accept.prvb`, `litmus/static-mut-cell/any-static.accept.prvb`, `litmus/static-mut-cell/held-gives-none.accept.prvb`, `litmus/static-mut-cell/other-static.reject.prvb`, `litmus/static-mut-cell/without-globals.reject.prvb` |
-| `static.mut.cell` | `litmus/static-mut-cell/counter.accept.prvb`, `litmus/static-mut-cell/not-released.reject.prvb`, `litmus/static-mut-cell/initial-value.reject.prvb` |
-| `static.mut.init` | `litmus/static-mut-cell/initializer-calls.accept.prvb`, `litmus/static-mut-cell/initializer-needs-permission.reject.prvb`, `litmus/static-mut-cell/initializer-unproved.reject.prvb` |
-| `mem.block.raw` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-unaligned.reject.prvb` |
+| `static.mut.handle` | `litmus/static-mut-cell/counter.accept.prvb`, `litmus/static-mut-cell/any-static.accept.prvb`, `litmus/static-mut-cell/held-gives-none.accept.prvb`, `litmus/static-mut-cell/other-static.reject.prvb`, `litmus/static-mut-cell/foreign-block.reject.prvb`, `litmus/static-mut-cell/without-globals.reject.prvb` |
+| `static.mut.cell` | `litmus/static-mut-cell/counter.accept.prvb`, `litmus/static-mut-cell/page-lent.accept.prvb`, `litmus/static-mut-cell/not-released.reject.prvb`, `litmus/static-mut-cell/initial-value.reject.prvb` |
+| `static.mut.init` | `litmus/static-mut-cell/initializer-calls.accept.prvb`, `litmus/static-mut-cell/initializer-needs-permission.reject.prvb`, `litmus/static-mut-cell/initializer-unproved.reject.prvb`, `litmus/static-mut-cell/initializer-reaches-c.reject.prvb`, `litmus/static-mut-cell/initializer-never-ends.reject.prvb` |
+| `static.mut.align` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/aligned-past-the-limit.reject.prvb` |
+| `mem.block.raw` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-aligned.accept.prvb`, `litmus/static-mut-cell/page-unaligned.reject.prvb`, `litmus/static-mut-cell/page-size.reject.prvb` |
 
 ## Rules revised when built
 
@@ -171,26 +202,34 @@ Bytes that the value leaves uninitialized take no room in the executable.
 | `static.mut` | The storage is reached only with its `StaticCell`. The `impl` it shows is that of `StaticMut<T>`. |
 | `static.mut.acquire`, `static.mut.release` | Replaced by `static.mut.handle`. |
 | `static.mut.model` | `StaticMut<T>` is the library cell it describes, with the compiler as its body. |
-| `static.mut.globals` | Unchanged. |
+| `static.mut.globals` | "What `acquire` gives is an ordinary memory permission" reads "is a `StaticCell`". Who needs `&Globals` does not change. |
+| `const.expr` | The initializer of a `static mut` may also call functions (`static.mut.init`). |
+| `env.fresh`, `mach.model` | Every live block is tagged by exactly one Corp, held by exactly one `Fresh`, or the storage of a `static mut`. The storage is with the static, or out as exactly one `StaticCell`, or, after `into_raw`, held by its `Fresh`. |
+| `core.ctx.own`, `core.ghost.homes` | A `static mut` that has not been acquired is the home of its `StaticCell`, in place of a `PointsTo`. The storage of a `StaticCell` is the home of what its value holds. |
+| `core.dyn.static`, `core.sound.trusted`, `trust.base` | "the permission" of a `static mut` reads "the `StaticCell`". |
+| `X.acquire()` in chapter 14 | A call of a `StaticMut` method like any other; the row goes. |
 | `core.check.static-mut` | A `static mut X: T` declares a constant of type `StaticMut<T>` and the storage for a `T`. The core checks its initializer as the body of a function with no parameters. |
 
 The examples of the old rules, `litmus/static-mut/static-mut-acquire.accept.prvb`,
 `static-mut-initial-value.reject.prvb` and `static-mut-not-released.reject.prvb`,
 and the three of `litmus-packages/static-globals`, keep their question and
 outcome. The build rewrites them to the new calls, as expectation changes.
+`static-mut-no-permission.reject.prvb`, which writes `COUNT = 1`, stays a
+rejection with another reason: `COUNT` is a `StaticMut<u32>`, so P0224 becomes
+P0200.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
 | Types and interfaces | Two new std types. A public static's type is `StaticMut<T>` to other modules. |
-| Contracts, logic and proofs | `id()` and `value()` are opaque logic fns. Nothing changes in proof search. |
+| Contracts, logic and proofs | `id()` and `value()` read private fields. Nothing shows that two acquisitions give the same location. Nothing changes in proof search. |
 | Ownership and permissions | `StaticCell` is a new sealed linear value. No `PointsTo` comes from a static. |
 | Erasure and runtime behavior | A static is its storage and one flag. `StaticCell`, `into_raw` and `from_raw` have no run-time form. |
 | Modules, compilation and caching | A static's initial bytes depend on the bodies its initializer calls. A change to one of them rebuilds the static and no proof. |
-| C interoperability | None. A `Fresh` whose origin is a static's id cannot reach a C function, which must name its origin with a declared constant (`env.fresh`). |
-| Diagnostics | Existing codes: P0224, P0311, P0312. |
-| Trust model and Lean model | Trusted: `acquire`, `release`, `get`, `get_mut`, `into_raw` and `from_raw`, in place of `trusted.statics`. The Lean model gains the static's storage and flag, and runs the initializer. |
+| C interoperability | None. A trusted C declaration that takes or gives a `Fresh` asserts that the origin it names is its own allocator's. One that names a static's id is false, as is one that names another allocator's. |
+| Diagnostics | Existing codes: P0224, P0311, P0312, and P0901 for an initializer that cannot run and a static aligned to too much. |
+| Trust model and Lean model | Trusted: `acquire`, `release`, `get`, `get_mut`, `into_raw` and `from_raw`, in place of `trusted.statics`; and a new entry, `trusted.static-init`, that the compiler runs an initializer as the program would and places its value in the type's layout. The Lean model gains the static's storage and flag, and runs the initializer. |
 
 ## Alternatives
 
@@ -214,7 +253,7 @@ a linear value and whose lock is a flag.
 
 ## Unresolved questions
 
-The owner's choices left are S4 to S7 of the
+The owner's choices left are S4 to S8 of the
 [issue](../../issues/static-mut-for-every-type.md), each with a
 recommendation, which this text follows.
 

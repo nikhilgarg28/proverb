@@ -1,0 +1,20 @@
+//~ question: May a using block lend the bytes of a page in a static mut?
+//~ spec: static.mut.cell, mem.block
+//~ rfc: 0128
+
+use foundation::corp::AllocId;
+use std::mem::MemBlock;
+use std::ops::abort;
+use std::perm::{Abort, Globals, Heap};
+
+static mut POOL: MemBlock<65536, 4096> = MemBlock::new();
+
+fn main() -> u32 needs(Globals, Heap, Abort) {
+    let id: AllocId = POOL.id();
+    let Some((_a, p, mut cell, _at)) = POOL.acquire<id>() else { abort() };
+    using <_b> cell.get_mut(p) as _q { }
+    POOL.release(p, cell);
+    42
+}
+
+//~ run: main() => 42

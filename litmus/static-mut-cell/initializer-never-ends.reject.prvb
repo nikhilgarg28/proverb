@@ -1,0 +1,7 @@
+//~ question: Is an initializer that never ends a compile error?
+//~ spec: static.mut.init
+//~ rfc: 0128
+
+fn forever() -> u32 { forever() }
+
+static mut COUNT: u32 = forever(); //~ error[P0901]: the initializer takes more than 512 nested calls

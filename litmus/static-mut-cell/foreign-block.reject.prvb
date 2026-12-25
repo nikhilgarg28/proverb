@@ -1,0 +1,20 @@
+//~ question: Does a static mut take back a block that came from elsewhere?
+//~ spec: static.mut.handle
+//~ rfc: 0128
+
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::{Loc, aligned};
+use std::mem::MemBlock;
+
+static mut POOL: MemBlock<4096, 4096> = MemBlock::new();
+
+fn bad<a: Loc, from: AllocId>(
+    q: Ptr<u8>,
+    block: Fresh<a, 4096, 4096, from>,
+    at: @(q.loc() === a),
+    aligned: @(aligned(a, 4096)),
+) {
+    let (p, cell, _back) = MemBlock::from_raw(q, block);
+    POOL.release(p, cell); //~ error[P0312]: nothing shows that `from` is POOL's id
+}
+//~ if-run: the block is lost, and POOL is marked free while it may be held

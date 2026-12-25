@@ -1,0 +1,16 @@
+//~ question: Does a block of the exact size become a MemBlock, given that it is aligned?
+//~ spec: mem.block.raw
+//~ rfc: 0128
+
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::{Loc, aligned};
+use std::mem::{MemBlock, StaticCell};
+
+fn back<a: Loc, id: AllocId>(
+    q: Ptr<u8>,
+    block: Fresh<a, 64, 16, id>,
+    at: @(q.loc() === a),
+    aligned: @(aligned(a, 16)),
+) -> (p: Ptr<MemBlock<64, 16>>, cell: StaticCell<MemBlock<64, 16>, a, id>, back: @(p.loc() === a)) {
+    MemBlock::from_raw(q, block)
+}

@@ -1,0 +1,10 @@
+//~ question: May the initializer of a static mut reach a function imported from C?
+//~ spec: static.mut.init
+//~ rfc: 0128
+
+use "unistd.h" {
+    trusted "getpid(2) only reads the process's own number"
+    fn getpid() -> i32;
+}
+
+static mut OWNER: i32 = getpid(); //~ error[P0901]: the compiler cannot run a C function during the build
