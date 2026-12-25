@@ -1000,12 +1000,6 @@ impl Kernel {
                         .filter(|d| !d.opaque && !self.preserve_definitions)
                         .map(|d| d.value)
                 }
-                Node::App(..) if !self.unfold_quotients => {
-                    match self.native_quotient(context, value)? {
-                        Some(v) => Some(v),
-                        None => self.whnf_app(context, value)?,
-                    }
-                }
                 Node::App(..) => self.whnf_app(context, value)?,
                 Node::Sort(_) | Node::Lam(..) | Node::Pi(..) | Node::Nat(_) => None,
             };
@@ -1026,8 +1020,12 @@ impl Kernel {
     /// numerals, computed natively, when the admitted definition is the
     /// prelude's (`Admitted::native`): the same value its unfolding reaches,
     /// in one step. `n / 0` is `0` and `n % 0` is `n`.
-    fn native_quotient(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
-        let (head, args) = self.spine(e);
+    fn native_quotient(
+        &mut self,
+        context: &mut Context,
+        head: Id,
+        args: &[Id],
+    ) -> Result<Option<Id>> {
         let Node::Constant(name, _) = self.node(head) else {
             return Ok(None);
         };
@@ -1060,50 +1058,32 @@ impl Kernel {
         };
         Ok(Some(self.mk_nat(v)))
     }
-    /// An application of several arguments whose head reduces to nested
-    /// functions, with as many arguments put into the body as it takes, in
-    /// one pass.
-    fn beta(&mut self, context: &mut Context, value: Id) -> Result<Option<Id>> {
+    /// One step of a whole application: a quotient of numerals, beta with as
+    /// many arguments as the head takes, in one pass, or a primitive's
+    /// reduction.
+    fn whnf_app(&mut self, context: &mut Context, value: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(value);
-        if args.len() < 2 {
-            return Ok(None);
+        if !self.unfold_quotients
+            && let Some(quotient) = self.native_quotient(context, head, &args)?
+        {
+            return Ok(Some(quotient));
         }
-        let mut body = self.whnf(context, head)?;
-        let mut taken = 0;
+        let function = self.whnf(context, head)?;
+        let (mut body, mut taken) = (function, 0);
         while taken < args.len()
             && let Node::Lam(_, b) = self.node(body)
         {
             body = b;
             taken += 1;
         }
-        if taken == 0 {
-            return Ok(None);
+        if taken > 0 {
+            let applied = self.instantiate(body, &args[..taken])?;
+            return Ok(Some(self.apps(applied, &args[taken..])));
         }
-        let applied = self.instantiate(body, &args[..taken])?;
-        Ok(Some(self.apps(applied, &args[taken..])))
-    }
-    /// One step of an application: beta, or a primitive's reduction.
-    fn whnf_app(&mut self, context: &mut Context, value: Id) -> Result<Option<Id>> {
-        let Node::App(f, a) = self.node(value) else {
-            return Ok(None);
-        };
-        if let Some(applied) = self.beta(context, value)? {
-            return Ok(Some(applied));
+        if function != head {
+            return Ok(Some(self.apps(function, &args)));
         }
-        let f = self.whnf(context, f)?;
-        if let Node::Lam(_, b) = self.node(f) {
-            return Ok(Some(self.instantiate(b, &[a])?));
-        }
-        let rebuilt = self.app(f, a);
-        Ok(
-            if let Some(reduced) = self.reduce_primitive(context, rebuilt)? {
-                Some(reduced)
-            } else if rebuilt != value {
-                Some(rebuilt)
-            } else {
-                None
-            },
-        )
+        self.reduce_primitive(context, head, &args)
     }
     /// Constructor view of a well-typed natural, including open successors.
     fn natural_constructor(
@@ -1125,26 +1105,14 @@ impl Kernel {
     /// `Nat.add` of a numeral.
     fn offset(&self, mut e: Id) -> (Id, BigUint) {
         let mut n = BigUint::zero();
-        loop {
-            let (head, args) = self.spine(e);
-            let Node::Constant(name, _) = self.node(head) else {
-                return (e, n);
-            };
-            match (name.as_str(), args.as_slice()) {
-                ("Nat.succ", [t]) => {
-                    n += 1u32;
-                    e = *t;
-                }
-                ("Nat.add", [t, k]) => match self.node(*k) {
-                    Node::Nat(k) => {
-                        n += &*k;
-                        e = *t;
-                    }
-                    _ => return (e, n),
-                },
-                _ => return (e, n),
+        while let Some((t, by)) = self.one_step(e, "Nat.succ", "Nat.add") {
+            match by {
+                Some(k) => n += &*k,
+                None => n += 1u32,
             }
+            e = t;
         }
+        (e, n)
     }
     /// `e` as `n` units of `Nat.succ` over `t`, or over `0` for `None`: a
     /// numeral, or [`Self::offset`].
@@ -1168,25 +1136,34 @@ impl Kernel {
     /// `Nat.sub` of a numeral.
     fn pred_offset(&self, mut e: Id) -> (Id, BigUint) {
         let mut n = BigUint::zero();
-        loop {
-            let (head, args) = self.spine(e);
-            let Node::Constant(name, _) = self.node(head) else {
-                return (e, n);
-            };
-            match (name.as_str(), args.as_slice()) {
-                ("Nat.pred", [t]) => {
-                    n += 1u32;
-                    e = *t;
-                }
-                ("Nat.sub", [t, k]) => match self.node(*k) {
-                    Node::Nat(k) => {
-                        n += &*k;
-                        e = *t;
-                    }
-                    _ => return (e, n),
-                },
-                _ => return (e, n),
+        while let Some((t, by)) = self.one_step(e, "Nat.pred", "Nat.sub") {
+            match by {
+                Some(k) => n += &*k,
+                None => n += 1u32,
             }
+            e = t;
+        }
+        (e, n)
+    }
+    /// `t` where `e` is `one t`, and with the numeral `k` where it is
+    /// `many t k`.
+    fn one_step(&self, e: Id, one: &str, many: &str) -> Option<(Id, Option<Num>)> {
+        let View::App { r#fn: f, arg } = self.store.view(e) else {
+            return None;
+        };
+        let is = |head: Id, name: &str| match self.store.view(head) {
+            View::Constant { name: s, .. } => self.names[s.0 as usize].as_deref() == Some(name),
+            _ => false,
+        };
+        if is(f, one) {
+            return Some((arg, None));
+        }
+        match self.store.view(f) {
+            View::App { r#fn: head, arg: t } if is(head, many) => match self.node(arg) {
+                Node::Nat(k) => Some((t, Some(k))),
+                _ => None,
+            },
+            _ => None,
         }
     }
     fn sub_numeral(&mut self, t: Id, n: BigUint) -> Id {
@@ -1248,12 +1225,16 @@ impl Kernel {
         }
         Ok(self.natural_constructor(context, args[0])?.is_none())
     }
-    fn reduce_primitive(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
-        let (head, args) = self.spine(e);
+    fn reduce_primitive(
+        &mut self,
+        context: &mut Context,
+        head: Id,
+        args: &[Id],
+    ) -> Result<Option<Id>> {
         let Node::Constant(name, levels) = self.node(head) else {
             return Ok(None);
         };
-        if let Some(reduced) = self.reduce_recursor(context, head, &name, &args)? {
+        if let Some(reduced) = self.reduce_recursor(context, head, &name, args)? {
             return Ok(Some(reduced));
         }
         // Constructor numerals share one canonical representation.
