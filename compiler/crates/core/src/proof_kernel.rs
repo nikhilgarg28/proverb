@@ -11,6 +11,8 @@ mod inductive;
 pub use inductive::{Ctor, Inductive};
 mod memo;
 mod prelude;
+mod record;
+pub use record::{Judgement, Judgements};
 pub mod seal;
 pub mod stored;
 pub mod unfold;
@@ -2534,6 +2536,7 @@ pub struct CheckedLogicEnv {
     /// a caller that checks many judgements under contexts sharing a
     /// prefix checks each entry of the prefix once.
     telescope: Context,
+    record: record::Record,
     /// In a trial ([`Self::start_trial`]), how many definitions and
     /// inductive declarations there were before it.
     before_trial: Option<(usize, usize)>,
@@ -2750,6 +2753,7 @@ impl CheckedLogicEnv {
             kernel: Kernel::default(),
             complete: 0,
             telescope: Context::default(),
+            record: record::Record::default(),
             before_trial: None,
         };
         env.kernel.lineage = st.lineage();
@@ -2983,6 +2987,7 @@ impl CheckedLogicEnv {
             complete: 0,
             telescope: Context::default(),
             before_trial: None,
+            record: self.record.clone(),
         };
         // An inductive declaration comes before every definition, or right
         // after the one that it follows.
@@ -3063,6 +3068,7 @@ impl CheckedLogicEnv {
                 0
             },
             telescope: Context::default(),
+            record: self.record.clone(),
             before_trial: None,
         }
     }
@@ -3591,7 +3597,12 @@ impl CheckedLogicEnv {
         ty: &Term,
     ) -> Result<()> {
         self.own();
-        self.in_telescope(extra, |k, c| check_judgements(k, c, [(term, ty)]))
+        let record = self.record.clone();
+        self.in_telescope(extra, |k, c| {
+            check_judgements(k, c, [(term, ty)])?;
+            let (term, ty) = (k.input_under(c, term)?, k.input_under(c, ty)?);
+            record.typed(k, c, term, ty)
+        })
     }
 
     /// The type of `term` under the kept telescope, and the universe that
@@ -3600,13 +3611,19 @@ impl CheckedLogicEnv {
         self.here([term])?;
         let a = self.kernel.infer(term)?;
         let u = self.kernel.sort_of(a)?;
+        self.record
+            .typed(&mut self.kernel, &self.telescope, term, a)?;
         Ok((a, u))
     }
 
     /// The universe the type `ty` is in, under the kept telescope.
     pub fn sort_id_here(&mut self, ty: Id) -> Result<u32> {
         self.here([ty])?;
-        self.kernel.sort_of(ty)
+        let u = self.kernel.sort_of(ty)?;
+        let sort = self.kernel.intern(Node::Sort(u));
+        self.record
+            .typed(&mut self.kernel, &self.telescope, ty, sort)?;
+        Ok(u)
     }
 
     /// [`Self::equal_under`] under the kept telescope.
@@ -3668,7 +3685,9 @@ impl CheckedLogicEnv {
     /// [`Self::check_here`] at interned terms, with no extra entries.
     pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
         self.here([term, ty])?;
-        self.kernel.check(term, ty)
+        self.kernel.check(term, ty)?;
+        self.record
+            .typed(&mut self.kernel, &self.telescope, term, ty)
     }
 
     /// Two interned types, each well formed, equal under the kept
@@ -3678,13 +3697,21 @@ impl CheckedLogicEnv {
         let k = &mut self.kernel;
         k.sort_of(a)?;
         k.sort_of(b)?;
-        k.equal(a, b)
+        let equal = k.equal(a, b)?;
+        if equal {
+            self.record.equal(k, &self.telescope, a, b)?;
+        }
+        Ok(equal)
     }
 
     /// [`Self::equal_here`] at interned terms ([`Self::input_here`]).
     pub fn equal_ids_here(&mut self, left: Id, right: Id) -> Result<bool> {
         self.here([left, right])?;
-        equal_ids(&mut self.kernel, left, right)
+        let equal = equal_ids(&mut self.kernel, left, right)?;
+        if equal {
+            (self.record).equal(&mut self.kernel, &self.telescope, left, right)?;
+        }
+        Ok(equal)
     }
 
     /// [`Self::first_equal_here`] at interned terms; a candidate that does
@@ -3693,9 +3720,13 @@ impl CheckedLogicEnv {
         self.here([target])?;
         let (k, telescope) = (&mut self.kernel, &self.telescope);
         k.infer(target)?;
-        Ok(candidates
+        let equal = candidates
             .iter()
-            .position(|&u| k.stands_under(telescope, u).is_ok() && checked_equal(k, u, target)))
+            .position(|&u| k.stands_under(telescope, u).is_ok() && checked_equal(k, u, target));
+        if let Some(i) = equal {
+            self.record.equal(k, telescope, candidates[i], target)?;
+        }
+        Ok(equal)
     }
 
     /// [`Self::first_equal_under`] under the kept telescope.

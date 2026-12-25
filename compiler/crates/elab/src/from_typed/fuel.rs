@@ -4,7 +4,10 @@
 //! The fn's body is lowered once, as the functional `f.body`, which takes
 //! the fn's binders and then `r`, the recursion: each recursive call
 //! `f(ys)` is `r ys hy`, `hy` the proof (a hole for the search) that the
-//! call's measure is below the fn's own. Then
+//! call's measure is below the fn's own. In an arm of a `match` on a value
+//! the measure mentions, the hole is stated at the arm's constructor, and a
+//! proof that the `match` takes, that the measure there is at most the
+//! fn's own, completes `hy` (`Bound` in `logic.rs`). Then
 //!
 //! * `f.fuel k xs h`, for `h: m(xs) < k`, is `Nat.rec` on `k`: at `0`, `h`
 //!   is absurd; at `k + 1`, `f.body xs` with `f.fuel k` as the recursion;
@@ -36,8 +39,6 @@ use proverb_core::chapter13::Tm;
 use proverb_core::chapter13::kernel::Kernel;
 use proverb_core::chapter13::terms::{self, Terms, View, mk};
 use proverb_core::chapter13::tree::{app, apps};
-use proverb_core::layered::LayeredVec;
-use proverb_core::proof_kernel::Inductive;
 use proverb_store::terms::Store;
 
 use super::binding;
@@ -379,7 +380,6 @@ pub type Refused = &'static str;
 pub fn equation(
     kernel: &Kernel,
     st: &mut Store,
-    inductives: &LayeredVec<Inductive>,
     f: &str,
     shape: &Fuel,
     functional: &c::TmTree,
@@ -444,7 +444,6 @@ pub fn equation(
             .collect();
         let mut cx = Cong {
             kernel,
-            inductives,
             names: &names,
             ctx,
             r1: mk::var(st, &r1),
@@ -649,7 +648,6 @@ pub fn equation(
 struct Cong<'a> {
     kernel: &'a Kernel<'a>,
     st: &'a mut Store,
-    inductives: &'a LayeredVec<Inductive>,
     names: &'a Names,
     /// The binders in scope, outermost first, each named.
     ctx: Vec<(String, c::LogicalTy)>,
@@ -946,23 +944,24 @@ impl Cong<'_> {
     /// elimination, arm by arm. `None` when the recursive calls are
     /// elsewhere than in the arms.
     fn split(&mut self, head: Tm, ind: &str, args: &[Tm]) -> Result<Option<Tm>, Refused> {
-        let params = match ind {
-            "Bool" | "Nat" | "Int" => 0,
-            _ => match c::lookup::declared(self.inductives, ind) {
-                Some(i) => i.params as usize,
-                None => return Ok(None),
-            },
-        };
-        // The recursor's telescope: parameters, motive, minors, major.
+        // The recursor's telescope: parameters, motive, minors, major. Its
+        // result is the motive at the major, which says where the motive is.
         let mut rty = self.infer_whnf(head)?;
         let mut count: usize = 0;
         while let View::Pi { body, .. } = self.st.tm_view(rty) {
             count += 1;
             rty = body;
         }
-        let Some(minors) = count.checked_sub(params + 2) else {
+        let (motive, at) = mk::spine(self.st, rty);
+        let View::Bound { i: after } = self.st.tm_view(motive) else {
             return Ok(None);
         };
+        let after = after as usize;
+        // a family with an index is not a type of values
+        if at.len() != 1 || after == 0 || after >= count {
+            return Ok(None);
+        }
+        let (params, minors) = (count - 1 - after, after - 1);
         let major_at = params + 1 + minors;
         if args.len() <= major_at {
             return Ok(None);

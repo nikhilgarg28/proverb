@@ -701,6 +701,11 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
             continue;
         }
         let checked = Checked13::new(&mut st, &program).unwrap();
+        let mut target = proverb_target::Target::LITTLE_64;
+        if let Some(bits) = program.pointer_width {
+            target.pointer_width = proverb_target::PointerWidth::from_bits(bits).unwrap();
+        }
+        target.scalar_align = program.scalar_align;
         for specialization in [
             Specialization::AlwaysShare,
             Specialization::AlwaysSpecialize,
@@ -711,7 +716,7 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
                     specialization,
                     entries,
                 };
-                let plan = Erasure::new(&checked, proverb_target::Target::LITTLE_64, policy)?;
+                let plan = Erasure::new(&checked, target, policy)?;
                 let roots = program.fns.names().filter(|n| plan.root(n).is_some());
                 plan.collect(threads).map(|p| (p, roots.count()))
             };
