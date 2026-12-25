@@ -14,8 +14,8 @@ conservative-extern/ordinary-type.reject.prvb: P0221
 core-case-consume/linear-payload-not-dropped.reject.prvb: P0225
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
-fn-accessor/accessor-no-yield-fact.reject.prvb: P0230 P0203
-fn-accessor/accessor-write-updates-model.accept.prvb: P0230 P0203
+fn-accessor/accessor-no-yield-fact.reject.prvb: P0230 P0203 P0200
+fn-accessor/accessor-write-updates-model.accept.prvb: P0230 P0203 P0225 P0200
 fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: P0210 P0210
 fn-closure/for-filter-captures-ref.accept.prvb: P0203
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
@@ -181,6 +181,7 @@ mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
 mod-method/two-traits-still-clash.reject.prvb: P0219
+mod-prelude/prelude-names-need-no-import.accept.prvb: P0200 P0225
 mod-vis/field-other-file.reject.prvb: P0204
 mod-vis/private-trait-through-receiver.reject.prvb: P0204
 name-binding/constant-call.reject.prvb: P0209
@@ -215,6 +216,7 @@ ops-using/exclusive-of-shared-place.reject.prvb: P0210
 ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-block-value.accept.prvb: P0203
 ops-using/using-enter-called.reject.prvb: P0229
+ops-using/using-in-loop.accept.prvb: P0225 P0203
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200
@@ -381,11 +383,12 @@ types-class/structural-written-eq.accept.prvb: P0206
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
-types-groups/literals-of-syntax.accept.prvb: P0203 P0203 P0203 P0203 P0203
+types-groups/literals-of-syntax.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 types-groups/logical-function-of-other.reject.prvb: P0239 P0239
 types-groups/logical-group.accept.prvb: P0239 P0239
 types-groups/logical-proof-about-other.reject.prvb: P0239 P0239
 types-groups/logical-through-list.accept.prvb: P0239 P0239
+types-groups/other-arguments.reject.prvb: P0237 P0237
 types-groups/other-parameters.reject.prvb: P0239 P0239
 types-logical/aggregate-model-visibility.reject.prvb: P0204
 types-logical/enum-model-annotations-variant-2.reject.prvb: P0225
@@ -444,15 +447,15 @@ types-logical/snapshots-in-signatures-variant-9.reject.prvb: P0200
 types-param/logical-type-arguments.reject.prvb: P0200
 types-param/runtime-type-not-logical-param.reject.prvb: P0225
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
-types-recursive/values-of-a-list.accept.prvb: P0203 P0203 P0203
+types-recursive/values-of-a-list.accept.prvb: P0203 P0203 P0203 P0203 P0203
 types-static/reference-field.reject.prvb: P0217
 unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-7.reject.prvb: P0250
-values-alias/alias-read-keeps-root-readable.accept.prvb: P0230
-values-alias/alias-returned-final.accept.prvb: P0230 P0203 P0230 P0203
-values-alias/alias-root-read-in-proof.reject.prvb: P0230
+values-alias/alias-read-keeps-root-readable.accept.prvb: P0230 P0225 P0225 P0225
+values-alias/alias-returned-final.accept.prvb: P0230 P0203 P0225 P0200 P0230 P0203
+values-alias/alias-root-read-in-proof.reject.prvb: P0230 P0225 P0200
 values-alias/alias-root-used.reject.prvb: P0230
 values-alias/alias-slice.accept.prvb: P0230
 values-drop/drop-concrete-argument.reject.prvb: P0259
@@ -460,7 +463,7 @@ values-drop/drop-extra-bound.reject.prvb: P0259
 values-drop/drop-missing-bound.reject.prvb: P0259
 values-drop/drop-swapped-parameters.reject.prvb: P0259
 values-drop/not-discard-with-drop.reject.prvb: P0216
-values-exclusive/two-mut-vec-elements.reject.prvb: P0230 P0230
+values-exclusive/two-mut-vec-elements.reject.prvb: P0230 P0230 P0225 P0225
 values-fresh-field/assigned.reject.prvb: P0220
 values-fresh-field/lent-mut.reject.prvb: P0220
 values-fresh-field/lent.reject.prvb: P0220

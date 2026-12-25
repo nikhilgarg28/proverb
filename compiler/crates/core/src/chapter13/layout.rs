@@ -328,12 +328,13 @@ impl Rule {
 /// One computation of a layout: what it reads, and the layouts it has found.
 struct Walk<'w, D> {
     d: &'w mut D,
-    /// By the type and the depth left, for a type with arguments: one that
-    /// holds its argument twice would double the walk at each level. Two
-    /// types that differ only in their evidence are equal, and stand here
-    /// side by side.
-    found: crate::intern::FxMap<(Ty, u32), Vec<(Ty, Option<Layout>)>>,
+    found: Found,
 }
+
+/// Layouts by the type and the depth left, for types with arguments: one that
+/// holds its argument twice would double the walk at each level. Two types
+/// that differ only in their evidence are equal, and stand here side by side.
+type Found = crate::intern::FxMap<(Ty, u32), Vec<(Ty, Option<Layout>)>>;
 
 fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
     let depth = depth.checked_sub(1)?;
