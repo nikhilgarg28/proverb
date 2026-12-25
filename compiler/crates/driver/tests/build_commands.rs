@@ -12161,6 +12161,29 @@ fn main() -> u32 {
     assert_eq!(result.status.code(), Some(42), "{}", text(&result));
 }
 
+/// The number that `fold` starts from is a part of the closure's interface,
+/// and only the closure's body says which type it has.
+#[test]
+fn a_closure_can_fix_the_type_of_a_number() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"numbers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+fn main() -> u32 {
+    let mut n = 0u32;
+    let a = (0u32..4u32).fold(0, |a, b| a.wrapping_add(b));
+    let b = (0u32..4u32).fold(0, [&mut n] |a, b| { n = b; b.wrapping_add(a) });
+    let c = (0u32..4u32).fold(0, |a, b| 1);
+    if a == 6 && b == 6 && c == 1 && n == 3u32 { 42u32 } else { 0u32 }
+}
+"#,
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+}
+
 #[test]
 fn spec_compares_associated_bindings_by_type() {
     let w = Workspace::new();
