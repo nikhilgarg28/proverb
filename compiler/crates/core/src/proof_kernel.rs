@@ -374,7 +374,7 @@ struct Kernel {
     checked_defs: HashMap<String, Arc<Definition>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
-    inductives: HashMap<String, inductive::Admitted>,
+    inductives: HashMap<String, Arc<inductive::Admitted>>,
     inductive_types: Memo<String, Id>,
     ctor_of: HashMap<String, (String, usize)>,
     /// Reserved inductive types: their constructors and recursor may not
@@ -2516,6 +2516,23 @@ impl CheckedLogicEnv {
         self.kernel.admit_inductive(&inductive)?;
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
+    }
+    /// Declare `more` inductive types after those declared, as if all had
+    /// been declared together before the definitions admitted so far: those
+    /// that follow no definition are admitted now, the others after theirs
+    /// ([`Self::admit_following`]). One that rests on a definition admitted
+    /// so far is refused, since it would not come where it is declared. An
+    /// error leaves the environment not to be used again.
+    pub(crate) fn declare(&mut self, more: impl IntoIterator<Item = Inductive>) -> Result<()> {
+        self.own();
+        let declared = self.inductives.len();
+        let inductives = Arc::make_mut(&mut self.inductives);
+        inductives.extend(more);
+        let more = &inductives[declared..];
+        if let Some(i) = more.iter().find(|i| self.kernel.rests_on_definition(i)) {
+            return Err(format!("{} rests on a definition before it", i.name));
+        }
+        self.kernel.admit_inductives_after(more, None)
     }
     /// Admit the inductive declarations that follow the definition admitted
     /// last. [`Self::admit`] does both; a caller that says which of them

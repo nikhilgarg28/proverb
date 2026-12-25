@@ -1,0 +1,21 @@
+{
+  "question": "Does `continue 'a` forget what an earlier pass of the inner loop wrote?",
+  "spec": [
+    "elab.loop.writes",
+    "ops.loop.label.continue"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(n: u32) needs(@(n < 2)) {}\nfn f() {\n    let mut m = 0u32;\n    let mut k = 0u32;\n    'a: while k < 9 {\n        small(m);\n        let mut j = 0u32;\n        while j < 5 {\n            if j == 3 { k = k + 1; continue 'a; }\n            m = j;\n            j = j + 1;\n        }\n        return;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the condition required by this call"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

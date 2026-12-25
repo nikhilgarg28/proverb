@@ -138,7 +138,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .float w => pure (.float w)
   | .ptr t => return .ptr (← rty P t)
   | .array t (.lit n) => return .array (← rty P t) n
-  | .array _ (.param _) => throw (unsupported "an array whose length is a parameter")
+  | .array _ (.word _ _) | .array _ (.param _) => throw (unsupported "an array whose length is a parameter")
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
   | .tuple ts .. => return .tuple (← ts.mapM (rty P))
@@ -557,6 +557,8 @@ structure Fx where
   of one closes and a member call runs. -/
   params : List Kernel.TyParam := []
   evidence : List (String × List Kernel.Ev) := []
+  /-- The length parameters `types` replaces, as terms (`lengthTerms`). -/
+  lengths : List (String × KTm) := []
   /-- Runtime types named only by a size, an alignment or a cast. -/
   used : Array RTy := #[]
   /-- The width in bits of the target's pointers and `usize`: the type of
@@ -610,15 +612,59 @@ def bindTypes' (params : List Kernel.TyParam) (args : List Kernel.Ty) :
 section
 variable (P : Kernel.Program)
 
+/-- The parameters of a signature that are the length of an array in one of
+its types, at any depth. They fix the layout, so an instance is keyed by
+them; no other logical index changes a runtime type. -/
+def lengthParams (sig : FnSig KTm KTy) : List String :=
+  let ns := sig.lens.filterMap Len.name?
+  (sig.generic.map Prod.fst).filter ns.contains
+
+/-- The instance argument that gives a length parameter the length `n`: an
+array type of that length, of which only the length is read. -/
+def lengthKey (n : Len) : Kernel.Ty := .array (.tuple []) n
+
+/-- The arguments of an instance by parameter: its types, then a
+`lengthKey` for each of its `lengthParams`. -/
+def bindMember (sig : FnSig KTm KTy) (args : List Kernel.Ty) :
+    Except String (List (String × Kernel.Ty)) := do
+  let mut subst ← bindTypes' sig.typeParams (args.take sig.typeParams.length)
+  let mut lengths := args.drop sig.typeParams.length
+  if lengths.isEmpty then return subst
+  for x in lengthParams sig do
+    let t@(.array _ (.lit _)) :: rest := lengths | throw (unsupported "an open array length")
+    if sig.typeParams.any (·.name == x) then throw (unsupported "an invalid array length binder")
+    subst := subst ++ [(x, t)]
+    lengths := rest
+  if !lengths.isEmpty then throw (unsupported "an extra array length")
+  return subst
+
+/-- The `lengthKey` of each of the signature's `lengthParams` that `indices`
+gives an index. -/
+def lengthKeys (sig : FnSig KTm KTy) (indices : List (String × KTm)) : Except String (List Kernel.Ty) :=
+  ((lengthParams sig).filter fun x => (indices.lookup x).isSome).mapM fun x => do
+    let some n := (sig.lens.find? (·.name? == some x)).bind fun n =>
+        (indices.lookup x).bind (Len.atIndex n)
+      | throw (unsupported "a computed array length")
+    pure (lengthKey n)
+
+/-- The length parameters `s` binds (`bindMember`), each as the term its
+length is, by which substitution replaces it in types and evidence alike. -/
+def lengthTerms (sig : FnSig KTm KTy) (s : List (String × Kernel.Ty)) : List (String × KTm) :=
+  (lengthParams sig).filterMap fun x => do
+    let .array _ (.lit n) ← s.lookup x | none
+    match ← sig.lens.find? (·.name? == some x) with
+    | .word _ w => pure (x, intConst n w false)
+    | _ => pure (x, .nat n)
+
 def closeTy (t : Kernel.Ty) : FxM Kernel.Ty := do
   let fx ← get
-  return normTy { P with scope := fx.scope } (P.substTyEv fx.types [] fx.evidence fx.params t)
+  return normTy { P with scope := fx.scope } (P.substTyEv fx.types fx.lengths fx.evidence fx.params t)
 
 /-- Evidence with the function's type parameters replaced, a bound of one
 becoming the evidence for it (`core.check.evidence`). -/
 def closeEv (e : Kernel.Ev) : FxM Kernel.Ev := do
   let fx ← get
-  return (P.substEv fx.types [] fx.evidence fx.params e).getD e
+  return (P.substEv fx.types fx.lengths fx.evidence fx.params e).getD e
 
 def rtyM (t : Kernel.Ty) : FxM RTy := liftM (rty P t)
 
@@ -657,6 +703,29 @@ def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
       pure (d.fields.map fun (f, ft) => (f, normTy P (P.substTyEv s [] evs d.typeParams ft)))
     | none => .error (unsupported "a field of a value that is not a struct")
   | _ => .error (unsupported "a field of a value that is not a struct")
+
+/-- Whether a place of this type is held as a descriptor, the address of its
+data and a length: a slice, text, or a struct around one of them (the
+compiler's `Cx::descriptor`).
+
+A descriptor lives in a slot of some function, and the slot may end before
+the data does. So a place leaves a function as its descriptor, by value, and
+never as the address of the slot. A copy is the same place only if the
+descriptor is all there is: a write to another field of the struct would be
+lost. -/
+partial def descriptor (t : Kernel.Ty) : Except String Bool :=
+  match t with
+  | .slice _ | .str => pure true
+  | .named n .. => match P.structs.find? (·.name == n) with
+    | some d => do
+      if d.phantom then return false
+      let fields := (← structFields P t).map (·.2)
+      let around ← fields.anyM descriptor
+      if around && (← fields.filterM fun t => return (← rty P t).isRuntime).length != 1 then
+        .error (unsupported "a place that holds a slice next to other fields")
+      pure around
+    | none => pure false
+  | _ => pure false
 
 /-- The variants of an enum type, each with its payload as closed types. -/
 def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty)) :=
@@ -793,14 +862,7 @@ def mentionsParam : Kernel.Ty → Bool :=
 
 /-- A bound length in the ABI requires a concrete instance, unlike an
 ordinary logical index. -/
-def hasOpenLength (sig : FnSig KTm KTy) : Bool :=
-  let depends := anyComponent fun
-    | .array _ (.param name) => sig.generic.any fun (x, _) => x == name
-    | _ => false
-  !sig.generic.isEmpty && (sig.params.any (fun (_, _, t) => depends t) ||
-    match sig.ret with
-    | .owned t => depends t
-    | .places cs => cs.any fun (_, t) => depends t)
+def hasOpenLength (sig : FnSig KTm KTy) : Bool := !(lengthParams sig).isEmpty
 
 /-- A key for a type, up to its indices (which do not change a layout). -/
 partial def tyKey : Kernel.Ty → String
@@ -810,7 +872,7 @@ partial def tyKey : Kernel.Ty → String
   | .float w => s!"float {w}"
   | .ptr t => s!"ptr ({tyKey t})"
   | .array t (.lit n) => s!"array ({tyKey t}) {n}"
-  | .array t (.param n) => s!"array ({tyKey t}) {n}"
+  | .array t (.word n _) | .array t (.param n) => s!"array ({tyKey t}) {n}"
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
   | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
@@ -872,11 +934,16 @@ def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Ker
   -- the implementation the receiver's evidence names: nothing is selected
   -- (`core.check.evidence`)
   let e :: _ := evs | throw (unsupported "a member call without its receiver's evidence")
-  let .impl name ps _ reqs := e
+  let .impl name ps idx reqs := e
     | throw (unsupported "a member call whose receiver's evidence names no implementation")
   let some i := P.implNamed name | throw (unsupported s!"no implementation {name}")
   match i.members.lookup m with
-  | some g => pure (g, ps.map (normTy P) ++ types, reqs ++ (← traitDecl P I).ownEv m evs)
+  | some g =>
+    -- the function takes the implementation's indices first; those that are
+    -- its lengths are arguments of the instance too
+    let some sig := runtimeSig P g | throw (unsupported s!"no function {g}")
+    let lengths ← lengthKeys sig ((sig.generic.map Prod.fst).zip (idx.take i.indices.length))
+    pure (g, ps.map (normTy P) ++ types ++ lengths, reqs ++ (← traitDecl P I).ownEv m evs)
   | none =>
     let some g := (← traitDecl P I).defaults.lookup m
       | throw (unsupported "a member its implementation does not name")
@@ -950,6 +1017,21 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
       !(u matches .param _) &&
         (boundRefs P p).any fun b => mentionsParam u || (boundAt P b params s evs).args.any mentionsParam)
 
+-- A place with a descriptor is returned as the descriptor, including when it
+-- is the only result. The shared byte-pointer ABI cannot represent it.
+def returnsDescriptor : Result KTm KTy → Bool
+  | .places cs => cs.any fun e => match descriptor P e.2 with
+    | .ok d => d
+    | .error _ => true
+  | _ => false
+
+-- The shared table ABI has entries only for members with owned results.
+def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
+  sig.typeParams.any fun p => (boundTables P p).any fun family =>
+    match runtimeMembers P family with
+    | .ok members => members.any fun m => (m.2.ret matches .places _)
+    | .error _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`). A declaration without a body has only its declared
 ABI, so there is no shared definition to call. Intrinsics lower directly.
@@ -964,8 +1046,10 @@ partial def forcedSpecialize : List String :=
       if !forced.contains n && (bodyTargets b).any (needsSpecializing P forced) then some n else none
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
-    if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if sig.typeParams.any (fun p => sig.closed.contains p.name) ||
+    if sig.erased || sig.intrinsic.isSome then none
+    else if hasOpenLength sig then some n
+    else if sig.typeParams.isEmpty then none
+    else if hasAccessorTable P sig || returnsDescriptor P sig.ret || sig.typeParams.any (fun p => sig.closed.contains p.name) ||
         (P.bodies.lookup n).isNone then some n
     else none
   go required
@@ -1695,7 +1779,7 @@ the type parameters `scope` of a shared body. -/
 def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty))
     (scope : List Kernel.TyParam := []) :
     List (String × Mode × Kernel.Ty) × Result KTm KTy :=
-  let c := fun (t : Kernel.Ty) => normTy { P with scope } (t.subst types id id)
+  let c := fun (t : Kernel.Ty) => normTy { P with scope } (t.subst types id id id)
   (sig.params.map fun (x, m, t) => (x, m, c t),
    match sig.ret with
    | .owned t => .owned (c t)
@@ -1707,7 +1791,7 @@ close (`core.check.evidence`). -/
 def closeSigEv (sig : FnSig KTm KTy) (params : List Kernel.TyParam) (types : List (String × Kernel.Ty))
     (evs : List (String × List Kernel.Ev)) (scope : List Kernel.TyParam := []) :
     List (String × Mode × Kernel.Ty) × Result KTm KTy :=
-  let c := fun (t : Kernel.Ty) => normTy { P with scope } (P.substTyEv types [] evs params t)
+  let c := fun (t : Kernel.Ty) => normTy { P with scope } (P.substTyEv types (lengthTerms sig types) evs params t)
   (sig.params.map fun (x, m, t) => (x, m, c t),
    match sig.ret with
    | .owned t => .owned (c t)
@@ -1727,7 +1811,8 @@ def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
   else pure ((params.map TyParam.name).zip args)
 
 /-- The runtime result of a function: its value, or a pointer per yielded
-place (a tuple of them for more than one). -/
+place, or the place's descriptor if it has one (a tuple of them for more than
+one). -/
 def resultRty : Result KTm KTy → Except String RTy
   | .owned t => do
     match ← rty P t with
@@ -1737,7 +1822,8 @@ def resultRty : Result KTm KTy → Except String RTy
     let mut ptrs := []
     for (_, t) in cs do
       let r ← rty P t
-      if r.isRuntime then ptrs := ptrs ++ [RTy.ptr r]
+      if r.isRuntime then
+        ptrs := ptrs ++ [if ← descriptor P t then r else RTy.ptr r]
     match ptrs with
     | [one] => pure one
     | _ => pure (.tuple ptrs)
@@ -1770,7 +1856,12 @@ def targetEv (f : Target KTm KTy) :
       let args ← args.mapM fun t => liftM (closeTy P t)
       liftE (memberFn P I args m types evs)
   let some sig := runtimeSig P g | pure none
-  let s ← liftE (bindTypes sig.typeParams types)
+  -- the function's own indices come last; an implementation's came with its
+  -- evidence (`memberFn`)
+  let own := (sig.generic.map Prod.fst).drop (sig.generic.length - f.indices.length)
+  let lengths ← liftE (lengthKeys sig (own.zip f.indices))
+  let types := types ++ (← lengths.mapM fun t => liftM (closeTy P t))
+  let s ← liftE (bindMember sig types)
   let fx ← getThe Fx
   let (params, ret) := closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams evs) fx.scope
   pure (some (g, types, evs, params, ret, sig.intrinsic))
@@ -2535,8 +2626,10 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     | some o => pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
   | .len p => do
-    let .whole path _ ← place P p
+    let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")
+    if let .array _ (.lit n) := source then
+      return some (.use (← liftM (wordC n)))
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
     pure (some (.len path.ir w))
   | .replace p o => do
@@ -2799,13 +2892,16 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
       pure (.call g as)
   emit (.assign ⟨tmp, []⟩ v)
   match comps with
-  | [(_, t)] => setName x (.place ⟨tmp, [.deref]⟩ t)
+  | [(_, t)] =>
+    setName x (.place ⟨tmp, if ← liftE (descriptor P t) then [] else [.deref]⟩ t)
   | _ => do
     let mut parts := []
     let mut i := 0
     for (_, t) in comps do
       if (← liftE (rty P t)).isRuntime then
-        parts := parts ++ [some (Path.mk tmp [.field i, .deref])]
+        let path : List Proj :=
+          if ← liftE (descriptor P t) then [.field i] else [.field i, .deref]
+        parts := parts ++ [some (Path.mk tmp path)]
         i := i + 1
       else parts := parts ++ [none]
     setName x (.split parts (.tuple (comps.map (·.2))))
@@ -2817,9 +2913,14 @@ def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
     | .whole path t => do
       let rt ← liftE (rty P t)
       if !rt.isRuntime then continue
-      let tmp ← liftM (temp (.ptr rt))
-      emit (.assign ⟨tmp, []⟩ (.address path.ir))
-      addrs := addrs ++ [(tmp, .ptr rt)]
+      if ← liftE (descriptor P t) then
+        let tmp ← liftM (temp rt)
+        emit (.assign ⟨tmp, []⟩ (.use (.read path.ir)))
+        addrs := addrs ++ [(tmp, rt)]
+      else
+        let tmp ← liftM (temp (.ptr rt))
+        emit (.assign ⟨tmp, []⟩ (.address path.ir))
+        addrs := addrs ++ [(tmp, .ptr rt)]
     | .erased _ => pure ()
     -- A dynamic place in a shared body: its address, as bytes.
     | .dyn l _ => addrs := addrs ++ [(l, bytePtr)]
@@ -3228,7 +3329,7 @@ def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)
 def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
-  let s ← bindTypes sig.typeParams inst.types
+  let s ← bindMember sig inst.types
   let evs := evidenceFor sig.typeParams inst.evidence
   let (params, ret) := closeSigEv P sig sig.typeParams s evs
   let go : FxM (List (Nat × IMode) × List (Nat × Nat × Nat) × RTy × Option IStmt) := do
@@ -3244,7 +3345,7 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
       | some b => do pure (some (← block P b))
       | none => pure none
     pure (out, limits, result, body)
-  let ((ps, limits, result, body), fx) ← go.run { types := s, word, params := sig.typeParams, evidence := evs }
+  let ((ps, limits, result, body), fx) ← go.run { types := s, word, params := sig.typeParams, evidence := evs, lengths := lengthTerms sig s }
   let name := if inst.types.isEmpty then inst.name else inst.key
   pure { finish fx name sig.cAbi ps result body with limits }
 
@@ -3636,23 +3737,6 @@ end
 
 /-! ## Linking -/
 
-/-- How deeply a type nests: 1 for a type with no type in it. -/
-partial def tyDepth : Kernel.Ty → Nat
-  | .ptr t | .array t _ | .slice t | .any _ _ t => 1 + tyDepth t
-  | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => 1 + (ts.map tyDepth).foldl max 0
-  | .fnPtr _ ps r | .externFn ps r => 1 + ((r :: ps).map tyDepth).foldl max 0
-  | _ => 1
-
-/-- The deepest type argument an instance may take. A generic function that
-calls itself at ever larger types would ask for instances without end, so
-compiling it once per argument stops here. -/
-def instanceDepth : Nat := 64
-
-/-- The error of an instance whose function asks for instances at ever
-larger types. -/
-def unbounded (f : String) : String :=
-  s!"{f} is called at ever larger types, so it cannot be compiled once per type"
-
 /-- The drop entry of the record of the concrete type `t`, of runtime type
 `rt`: its drop glue, or the entry that does nothing when `t` has no
 cleanup. -/
@@ -3686,8 +3770,6 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
         | .ok l => pure l
         | .error e => throw { e with message := s!"{inst.name}: {e.message}" }
       for c in l.callees do
-        if c.types.any fun t => tyDepth t > instanceDepth then
-          throw (EraseError.of (unbounded inst.name))
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       for (k, t, evs) in l.tables do
         let rt ← rty P t

@@ -1,0 +1,9 @@
+//~ question: Is an index past the end of a borrowed range rejected?
+//~ spec: types.slice, core.check.element
+
+fn read(s: &[u32]) -> u32
+    needs(@(4 <= s.len()))
+{
+    let v = &s[1..4];
+    v[3] //~ error[P0312]: cannot prove this index is in bounds
+}

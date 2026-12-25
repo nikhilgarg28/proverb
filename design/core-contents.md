@@ -121,7 +121,9 @@ accepted program means.
 
 `Lifetime`, `Alive`, `Dead`, `Ref`, `RefMut`, `Lent`, `Lending` and
 `LendingMut` are types of `std::lifetime`. The eleven rules are trusted
-declarations of that module: functions with contracts and no checked body.
+declarations of that module: functions with contracts and no checked body,
+except that Project and Split have checked bodies and are trusted only to
+build the reference (RFC 0105).
 The core has no rule that mentions them. The trust does not shrink; it
 moves from checker rules to declared contracts, which is where the memory
 primitives' trust already is, and the soundness argument shows each

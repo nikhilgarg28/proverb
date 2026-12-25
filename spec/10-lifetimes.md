@@ -62,9 +62,12 @@ rule states.
 r[life.rules]
 The library rests on eleven trusted rules. Each is a trusted declaration of
 `std::lifetime` ([mod.std.trusted](16-modules.md)): a logic fn or a runtime
-function with an assumed contract and no checked body. The core has no rule
-for any of them; a call of one is checked against its declaration as any
-call is.
+function with an assumed contract and no checked body. *Project* and
+*Split* are the exception: they are functions with checked bodies, trusted
+only to build the references they return
+([mod.std.trusted.checked](16-modules.md)). The core has no rule for any of
+the eleven; a call of one is checked against its declaration as any call
+is.
 
 "Fresh" in the rule *New*, and in the `enter` functions that rest on it,
 means a lifetime different from every lifetime that exists, each time the
@@ -82,12 +85,73 @@ values, so the names prove nothing about distinctness.
 | Open | A `RefMut<k, T>` with `&Alive(k)` yields the place it refers to |
 | Freeze | A `RefMut<k, T>` becomes a `Ref<k, T>` |
 | Read | A `Ref<k, T>` with `&Alive(k)` yields a read-only place with the captured model |
-| Project | A `Ref<k, T>` gives a `Ref<k, U>` with the model of the selected subplace |
-| Split | A `RefMut<k, T>` gives `RefMut`s to disjoint parts |
+| Project | A `Ref<k, T>` gives a `Ref<k, U>` with the model of the place a selector yields for the referent, and a `RefMut<k, T>` becomes a `RefMut<k, U>` to a part of its referent |
+| Split | A `RefMut<k, T>` becomes two `RefMut`s to disjoint parts of its referent |
 | Final value | When a `RefMut` is given up, its final value is the value then in the place |
 | Lend held | A place held by `&` gives a `Ref<k, T>` with the held value's model for a fresh `k`, and one held by `&mut` a `RefMut<k, T>` with the held value's model as its starting model, provided `Alive(k)` is consumed while the place is still held |
 
 The rules are stated over any permission, not only memory.
+
+### Selecting a part
+
+A program says which part it wants with a *selector*, a small copyable
+value whose type implements one of three traits of `std::lifetime`. An
+accessor of the selector yields the place, so the core checks where the
+place comes from as it does for any accessor.
+
+```
+pub trait Part<T: ?Discard> {
+    type Out: ?Discard;
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<T>) -> Prop;      // the whole `w` has the part
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<T>, v: ModelOf<Self::Out>) -> Prop;
+    fn check(self, whole: &T) -> (b: bool)
+        gives(@(b === true ==> Self::ok(self, whole)), @(b === false ==> !Self::ok(self, whole)));
+    fn get(self, whole: &T) -> (r: &Self::Out)
+        needs(@(Self::ok(self, whole))) gives(@(Self::shows(self, whole, r)));
+}
+pub trait PartMut<T: ?Discard>: Part<T> {
+    fn get_mut(self, whole: &mut T) -> &mut <Self as Part<T>>::Out
+        needs(@(<Self as Part<T>>::ok(self, whole)));
+}
+pub trait Split<T: ?Discard> {
+    type Left: ?Discard;
+    type Right: ?Discard;
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<T>) -> Prop;
+    fn check(self, whole: &T) -> (b: bool) gives(@(b === true ==> Self::ok(self, whole)));
+    fn split(self, whole: &mut T) -> (a: &mut Self::Left, b: &mut Self::Right)
+        needs(@(Self::ok(self, whole)));
+}
+```
+
+r[life.project]
+`project_ref(r, part)` takes a `Ref<k, T>`, a selector that is `Part<T>`
+and the proof of its `ok`, borrows `&Alive<k>`, and returns a
+`Ref<k, Part::Out>` to the place `part.get` yields, with the proof of
+`shows`. The part has the lifetime of the whole. Nothing says that it lies
+within the whole: `get` may yield a static ([static.read](03-values-and-places.md)),
+which outlives every lifetime. `find_ref` checks `ok` first and returns
+`None`, with the proof that `ok` is false, when the part does not exist.
+
+r[life.project.exclusive]
+`project_mut(r, part)` consumes a `RefMut<k, T>` and returns `Ok` of a
+`RefMut<k, Part::Out>` to the place `part.get_mut` yields when `part.check`
+holds, and `Err` of a `RefMut` to the whole when it does not. This part lies
+within the whole, or in storage reached through a permission the whole
+holds. Consuming the whole does not settle its final value: the part can
+still be written, so nothing is known of `final!(r)` until the lifetime ends
+(`life.final`).
+
+r[life.split]
+`split_mut(r, part)` consumes a `RefMut<k, T>` and returns `Ok` of a
+`RefMut` to each of the two places `part.split` yields, or `Err` of a
+`RefMut` to the whole. The two places are apart, as the components of any
+accessor's result are ([fn.accessor.one](04-functions.md)). As for
+[life.project.exclusive], the final value of the whole stays unknown until
+the lifetime ends.
+
+The parts are not joined back into the whole. The owner has its place
+again when the lifetime ends; to have the whole again sooner, lend the
+part for a shorter lifetime.
 
 r[life.final]
 `final!(r)` for a `RefMut` `r` is the value the referent has when the borrow

@@ -1,0 +1,10 @@
+error[P0281]: nothing determines `x` in this call of `only`
+  --> app/main.prvb:26:5
+   |
+ 7 | logic fn only<x: Nat>(p: Nat -> Prop, h: @(p(x))) -> @(p(x)) { h }
+   |          ---- declared here
+...
+26 |     only(|n: Nat| pos(n), h)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ `x` is not written, and no proof argument finds it
+help: write it in `only<..>`, or pass a proof whose stated proposition has the form the parameter's has, as written
+
