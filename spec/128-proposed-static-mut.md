@@ -76,3 +76,8 @@ Both need a proof that the size of `MemBlock<N, ALIGN>` is `N`, so that the
 `Fresh` covers the whole storage and no more. It is, unless `N` is not a
 multiple of `ALIGN`. `from_raw` also needs a proof that its alignment is
 `ALIGN`.
+
+## What this changes in other chapters
+
+`mod.prelude`: the table gains the row "`Literal` | `std::marker`". RFC 0052
+puts `Literal` in the prelude, and this RFC's build is the first to have it.
