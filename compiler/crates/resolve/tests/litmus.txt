@@ -120,6 +120,7 @@ types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
+types-recursive/values-of-a-list.accept.prvb: std::alloc
 types-slice/array-loan-width.reject.prvb: std::slice
 types-slice/array-loan.accept.prvb: std::slice
 types-slice/empty-array-loan.accept.prvb: std::slice
