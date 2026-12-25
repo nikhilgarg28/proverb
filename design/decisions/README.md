@@ -194,6 +194,7 @@ when it is out of date.
 | [Logical results allowed from any fn, bodies included (RFC 0077)](logical-results-from-any-fn.md) | 2026-12-13 02:25Z | Core | D71 |
 | [Logical twins of native types live in the Core prelude and are declared in std by language item; the compiler checks they are identical (reverses [D18](array-model-is-std-list.md))](logical-twins-in-core-prelude.md) | 2026-12-12 06:43Z | Core, std | D57 |
 | [**Decision 11: a lone normal loop exit exports its negated condition**, else keep the 12-09 rule; never special-case breakless loops](lone-loop-exit-exports-negation.md) | 2026-12-15 | ch40 | D95 |
+| [RFC 0132 is accepted: a loop forgets only what a path back to its top writes](loop-forgets-only-what-comes-back.md) | 2026-12-25 06:30Z | `elab.loop.writes`, `elab.join`, `ops.loop.gives`, `logic.facts.loop-exit` | — |
 | [Loop names (`h`, `st`) never in scope after the loop; facts leave only via `gives`/`else`](loop-names-not-in-scope-after-loop.md) | 2026-12-09 19:06Z | ch40 | D31 |
 | [M1 exit: every surviving parity-corpus program becomes an ordinary litmus program; legacy harness sources are verified in the corpus before deletion](m1-exit-corpus-programs-become-litmus.md) | 2026-12-16 09:20Z | process | D116 |
 | [The machine model is the processor only; memory enters and leaves through trusted declarations of the environment (birth, retire)](machine-model-is-processor-only.md) | 2026-12-16 16:11Z | `mach.model`, `env.birth` | D149 |
