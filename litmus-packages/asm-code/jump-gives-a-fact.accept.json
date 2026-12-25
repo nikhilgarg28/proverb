@@ -3,7 +3,8 @@
   "spec": [
     "asm.jump",
     "asm.label.facts",
-    "asm.proof"
+    "asm.proof",
+    "core.asm.jump"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
