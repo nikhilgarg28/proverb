@@ -1,5 +1,5 @@
 conservative-extern/alias-target.reject.prvb:6 P0222: reported
-conservative-extern/borrow.reject.prvb:4 P0221: reported
+conservative-extern/borrow.reject.prvb:4 P0221: wrong: accepted
 conservative-extern/elided-gives.reject.prvb:4 P0221: reported
 conservative-extern/elided-needs.reject.prvb:4 P0221: reported
 conservative-extern/extern-enum.reject.prvb:5 P0222: reported

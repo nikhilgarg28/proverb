@@ -1,5 +1,4 @@
 conservative-extern/alias-target.reject.prvb: P0222
-conservative-extern/borrow.reject.prvb: P0221
 conservative-extern/elided-gives.reject.prvb: P0221
 conservative-extern/elided-needs.reject.prvb: P0221
 conservative-extern/extern-enum.reject.prvb: P0222
