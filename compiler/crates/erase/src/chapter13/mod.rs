@@ -206,6 +206,7 @@ pub(crate) struct Cx<'p> {
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
     constraints: Sharing,
+    specialization: Specialization,
     entries: Entries,
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
@@ -345,6 +346,7 @@ impl<'p> Cx<'p> {
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
+            specialization: Specialization::AlwaysSpecialize,
             entries: Entries::All,
             prebuilt: 0,
             overridden: Default::default(),
@@ -755,18 +757,6 @@ pub(crate) fn runtime_members<'p>(
     Ok(decl.members.iter().filter(|(_, s)| !s.erased).collect())
 }
 
-/// How one instance of a generic function is compiled
-/// (issues/witness-table-dictionaries.md, plan step 9). Both give a function
-/// of the instance's name and concrete signature, so callers, function
-/// addresses and the backends never see which was chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Compile {
-    /// The generic body with the type arguments substituted.
-    Specialized,
-    /// An adapter that passes witnesses to the one shared body.
-    Shared,
-}
-
 /// Which instances of generic functions are specialized and which go
 /// through their function's shared body (issues/witness-table-dictionaries.md,
 /// P1). The choice is made per generic function from the program alone, so
@@ -813,24 +803,29 @@ impl From<Specialization> for Policy {
     }
 }
 
-impl Specialization {
-    /// How an instance of the generic function `name` is compiled.
+impl Cx<'_> {
+    /// Whether calls of the function `name`, declared `sig`, run its one
+    /// shared body. A call passes that body what it needs to know of the type
+    /// arguments, so it is another call than one of a specialized instance.
+    /// Only where a function of the instance's own signature is needed, as
+    /// for its address, an adapter calls the shared body.
+    ///
     /// A function forced by [`Cx::constraints`] is compiled once per argument
     /// whatever the policy, and so is one without type parameters, whose
-    /// instances differ only in the lengths of arrays.
-    pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
-        let generic = |sig: std::borrow::Cow<'_, c::FnSig>| !sig.type_params.is_empty();
-        if !cx.signature(name).is_some_and(generic) || cx.forced(name) {
-            return Compile::Specialized;
+    /// instances differ only in the lengths of arrays. A primitive operation
+    /// has no body.
+    pub(crate) fn shares(&self, name: &str, sig: &c::FnSig) -> bool {
+        if sig.type_params.is_empty() || sig.intrinsic.is_some() {
+            return false;
         }
-        match self {
-            Specialization::AlwaysSpecialize => Compile::Specialized,
-            Specialization::AlwaysShare => Compile::Shared,
-            Specialization::Threshold(n) => match cx.body(name) {
-                Some(body) if statement_count(&body) > n => Compile::Shared,
-                _ => Compile::Specialized,
-            },
-        }
+        let by_policy = match self.specialization {
+            Specialization::AlwaysSpecialize => false,
+            Specialization::AlwaysShare => true,
+            Specialization::Threshold(n) => self
+                .body(name)
+                .is_some_and(|body| statement_count(&body) > n),
+        };
+        by_policy && !self.forced(name)
     }
 }
 

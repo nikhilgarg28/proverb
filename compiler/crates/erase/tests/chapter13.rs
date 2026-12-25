@@ -440,8 +440,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert_ne!(before, digest(&patched_catalog));
     assert_eq!(digest(&old_catalog), before);
     drop((old_catalog, patched_catalog));
-    // The case fact is checked but erased. Both the shared generic
-    // function and the adapter must agree with a clean build.
+    // The case fact is checked but erased, so what calls the function stays.
     let specialized = updated.ir().clone();
     let generic = p.bodies.names().position(|n| n == "get_or").unwrap();
     let rename_fact = |body: &mut c::Stmt, name: &str| {
@@ -509,7 +508,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     p.bodies
         .edit(generic, |body| rename_fact(body, "another_fact"));
     let renamed = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
-    assert_eq!(renamed.lowered_instances, 2);
+    assert_eq!(renamed.lowered_instances, 1);
     assert_eq!(renamed.linked_instances, 0);
     assert!(Arc::ptr_eq(renamed.ir(), &original_shared));
     renamed
@@ -2185,7 +2184,7 @@ fn a_dropped_call_gives_the_one_value_of_its_result() {
 }
 
 #[test]
-fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
+fn sibling_targets_reuse_the_library_generic() {
     use proverb_erase::chapter13::{Erasure, LibraryInstances, LiveSession, Specialization::*};
     use proverb_target::Target;
     use std::sync::Arc;
@@ -2201,7 +2200,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
     let kernel = Arc::new(c::kernel::LibraryKernel::admit(&mut st, &base).unwrap());
     let sealed = Arc::new(st);
     let target = Target::LITTLE_64;
-    for (policy, extra) in [(AlwaysSpecialize, 1), (AlwaysShare, 2)] {
+    for policy in [AlwaysSpecialize, AlwaysShare] {
         let cache = LibraryInstances::new(kernel.clone(), target, policy);
         let mut st = Store::over_sealed(sealed.clone());
         let checked = Checked13::new(&mut st, &base).unwrap();
@@ -2227,7 +2226,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .unwrap();
         rev.ir().matches(&cold).unwrap();
         assert!(
-            rev.retained_instances >= roots + extra,
+            rev.retained_instances > roots,
             "{policy:?} retained {} for {roots} roots",
             rev.retained_instances
         );

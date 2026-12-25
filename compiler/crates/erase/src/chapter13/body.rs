@@ -18,6 +18,7 @@ use super::ty::{EvSubst, RTy, RTyKind, Subst, bind, length_key, length_params};
 use super::{Cx, Instance, InstanceKey, Key, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
+use shared::shared_sig;
 pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
 
 /// A local data relocation. A table slot indexes only this body's table
@@ -108,6 +109,16 @@ fn lend(mode: CMode, p: Place) -> Arg {
 }
 
 impl Bind {
+    fn ty(&self) -> &Ty {
+        match self {
+            Self::Place(_, t)
+            | Self::Split(_, t)
+            | Self::Group(_, t)
+            | Self::Erased(t)
+            | Self::Dyn(_, t) => t,
+        }
+    }
+
     fn as_place(&self) -> PlaceL {
         match self {
             Self::Place(path, t) => PlaceL::Whole(path.clone(), t.clone()),
@@ -176,7 +187,7 @@ fn runtime_position(rts: &[RTy], i: usize) -> usize {
     rts[..i].iter().filter(|t| t.is_runtime()).count()
 }
 
-impl Fx<'_, '_> {
+impl<'p> Fx<'_, 'p> {
     fn emit(&mut self, s: Stmt) -> StmtId {
         self.stmts.push(s);
         StmtId(self.stmts.len() - 1)
@@ -537,6 +548,7 @@ impl Fx<'_, '_> {
                     }
                 }
                 PlaceL::Group(parts, t) => self.read_group(&parts, &t)?,
+                PlaceL::Split(parts, _) if parts.is_empty() => Some(Operand::Unit),
                 PlaceL::Split(parts, t) => {
                     let rt = self.rty(&t)?;
                     let ops = parts
@@ -587,10 +599,9 @@ impl Fx<'_, '_> {
 
     // ---- calls ----
 
-    /// The function a target names, its type arguments and the evidence
-    /// for its bounds there, and its signature at them, or nothing for an
-    /// erased function.
-    fn target(&mut self, f: &c::Target) -> Result<Option<Resolved>> {
+    /// The function a target names, its type arguments, the evidence for its
+    /// bounds there, and its declaration, or nothing for an erased function.
+    fn resolve(&mut self, f: &c::Target) -> Result<Option<Called<'p>>> {
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
         let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
         let (g, mut types, evs) = match &f.callee {
@@ -618,10 +629,23 @@ impl Fx<'_, '_> {
                 types.push(self.close(&length_key(len)));
             }
         }
-        let s = bind_member(&sig, &types)?;
-        let es = c::kernel::evidence_for(&sig.type_params, &evs);
-        let sig = close_sig_ev(self.cx, &sig, &s, &es, &self.scope);
-        Ok(Some((g, types, evs, sig)))
+        Ok(Some(Called { g, types, evs, sig }))
+    }
+
+    /// The signature of what a call runs, at its type arguments.
+    fn signature_at(&self, f: &Called<'_>) -> Result<RuntimeSig> {
+        let s = bind_member(&f.sig, &f.types)?;
+        let es = c::kernel::evidence_for(&f.sig.type_params, &f.evs);
+        Ok(close_sig_ev(self.cx, &f.sig, &s, &es, &self.scope))
+    }
+
+    /// [`Self::resolve`] with the signature at the type arguments.
+    fn target(&mut self, f: &c::Target) -> Result<Option<Resolved>> {
+        let Some(f) = self.resolve(f)? else {
+            return Ok(None);
+        };
+        let sig = self.signature_at(&f)?;
+        Ok(Some((f.g, f.types, f.evs, sig)))
     }
 
     fn args(&mut self, params: &[(String, (CMode, Ty))], args: &[CArg]) -> Result<Vec<Arg>> {
@@ -641,6 +665,9 @@ impl Fx<'_, '_> {
         let rt = self.rty(t)?;
         if !rt.is_runtime() {
             return Ok(None);
+        }
+        if parts.is_empty() {
+            return Ok(Some(Operand::Unit));
         }
         let mut ops = vec![];
         for b in parts {
@@ -761,9 +788,17 @@ impl Fx<'_, '_> {
         if let Some(v) = self.call_shared(f, args, None)? {
             return Ok(Some(v));
         }
-        let Some((g, types, evs, sig)) = self.target(f)? else {
+        let Some(f) = self.resolve(f)? else {
             return Ok(None);
         };
+        if self.cx.shares(&f.g, &f.sig) {
+            let sig = shared_sig(self.cx, Some(f.sig))?;
+            return self
+                .call_shared_fn(&f.g, &sig, &f.types, &f.evs, args, None)
+                .map(Some);
+        }
+        let sig = self.signature_at(&f)?;
+        let Called { g, types, evs, .. } = f;
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args).map(Some);
         }
@@ -878,9 +913,28 @@ impl Fx<'_, '_> {
         };
         // the type's own evidence for its bounds, which its drop function's
         // match (`core.check.drop-def`)
-        if let Some((f, args, evidence)) = decl_drop {
-            let id = self.callee(&f, args, evidence)?;
-            return Ok(call(self, id, p));
+        if let Some((g, types, evidence)) = decl_drop {
+            let this = "$dropped".to_string();
+            self.names.insert(this.clone(), Bind::Place(p, t.clone()));
+            let f = c::Target {
+                callee: Callee::Fn { g },
+                types,
+                indices: vec![],
+                evidence,
+            };
+            let start = self.stmts.len();
+            let p = c::Place::Loc { x: this };
+            let Some(v) = self.call(&f, &[CArg::Mut { p }])? else {
+                return Err(unsupported("a drop with an erased function"));
+            };
+            let u = self.new_local(&format!("$u{}", self.locals.len()), RTy::unit());
+            self.emit(Stmt::Assign(Place::local(u), v));
+            let mut out = vec![];
+            self.flush(start, &mut out);
+            return Ok(match out.as_slice() {
+                [one] => *one,
+                _ => self.emit(Stmt::Block(out)),
+            });
         }
         if let Ty::Array { elem, len } = t {
             // Each element's glue, first to last, in a loop over the index.
@@ -1877,9 +1931,15 @@ impl Fx<'_, '_> {
             return Ok(());
         }
         let start = self.stmts.len();
-        let Some((g, types, evs, sig)) = self.target(f)? else {
+        let Some(f) = self.resolve(f)? else {
             return Err(unsupported("an erased accessor"));
         };
+        if self.cx.shares(&f.g, &f.sig) {
+            let sig = shared_sig(self.cx, Some(f.sig))?;
+            return self.hold_shared_fn(x, (&f.g, &sig), &f.types, &f.evs, args, out);
+        }
+        let sig = self.signature_at(&f)?;
+        let Called { g, types, evs, .. } = f;
         let FnResult::Places { components } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
@@ -2257,6 +2317,13 @@ fn bind_member(sig: &c::FnSig, args: &[Ty]) -> Result<Subst> {
 /// What a call runs: the function, its type arguments, the evidence for
 /// its bounds there, and its signature at them.
 pub(crate) type Resolved = (String, Vec<Ty>, Vec<c::Ev>, RuntimeSig);
+/// [`Resolved`] with the signature as it is declared.
+struct Called<'p> {
+    g: String,
+    types: Vec<Ty>,
+    evs: Vec<c::Ev>,
+    sig: std::borrow::Cow<'p, c::FnSig>,
+}
 /// [`Resolved`] without the signature.
 pub(crate) type Resolved3 = (String, Vec<Ty>, Vec<c::Ev>);
 
@@ -2559,7 +2626,7 @@ pub(crate) fn instance_name(inst: &Instance) -> String {
 
 /// Lower one instance: the work item. `shared` says to compile a generic
 /// function at its type arguments as an adapter to its shared body.
-pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowered> {
+pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     match &*inst.key {
         InstanceKey::Shared(_) => return shared::lower_shared(cx, inst),
         InstanceKey::Thunk {
@@ -2573,14 +2640,14 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         InstanceKey::SharedNamedGlue(_) | InstanceKey::SharedTupleGlue(_) => {
             return shared::lower_shared_glue(cx, inst);
         }
-        InstanceKey::Function { .. } if shared && !inst.types.is_empty() => {
-            return shared::lower_adapter(cx, inst);
-        }
         InstanceKey::Function { .. } => {}
     }
     let sig = cx
         .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    if cx.shares(&inst.name, &sig) {
+        return shared::lower_adapter(cx, inst, &sig);
+    }
     let s = bind_member(&sig, &inst.types)?;
     let evs = c::kernel::evidence_for(&sig.type_params, &inst.evidence);
     let closed = close_sig(cx, &sig, &s, &evs);

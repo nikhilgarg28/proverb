@@ -525,7 +525,7 @@ pub enum Arg {
 
 /// Interpret a shared tuple shape. No leaf can be skipped or used twice
 /// by the encoding. Repeated loans are separate checked places.
-fn group_places<T>(
+pub fn group_places<T>(
     shape: &[usize],
     mut leaves: impl Iterator<Item = T>,
     mut join: impl FnMut(Vec<T>) -> T,

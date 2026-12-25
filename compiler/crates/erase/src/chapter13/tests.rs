@@ -146,8 +146,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
                 c::Functions::new(&broken).into_positions(),
             )
             .unwrap();
-            let Err(e) = link::lower_one(&cx, Specialization::AlwaysSpecialize.into(), &instance)
-            else {
+            let Err(e) = link::lower_one(&cx, &instance) else {
                 panic!("{name}: no error at {path:?}");
             };
             assert_eq!(e.path, path, "{name}: {e}");
@@ -212,8 +211,10 @@ fn data_imports_can_be_requested_before_linking() {
     let mut identities = std::collections::HashSet::new();
     let mut thunks = std::collections::HashSet::new();
     let mut records = 0;
-    for request in main.callees().collect::<Vec<_>>().into_iter().rev() {
-        let body = request.lower().unwrap();
+    // `main` itself passes the shared functions what they need.
+    let callees = main.callees().collect::<Vec<_>>().into_iter().rev();
+    let callees = callees.map(|request| request.lower().unwrap());
+    for body in callees.chain([plan.root("main").unwrap().lower().unwrap()]) {
         for data in body.data_requests() {
             let local = data.lower().unwrap();
             let item = local.initializer();
@@ -483,9 +484,13 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
         let main = plan.root("main").unwrap().lower().unwrap();
         let keep = main
             .callees()
-            .find(
-                |r| matches!(&*r.identity(), InstanceKey::Function { name, .. } if name == "keep"),
-            )
+            .find(|r| match &*r.identity() {
+                InstanceKey::Function { name, .. } => {
+                    name == "keep" && spec == Specialization::AlwaysSpecialize
+                }
+                InstanceKey::Shared(name) => name == "keep" && spec == Specialization::AlwaysShare,
+                _ => false,
+            })
             .unwrap_or_else(|| panic!("{spec:?}: main calls keep"));
         let body = keep.lower().unwrap();
         assert!(

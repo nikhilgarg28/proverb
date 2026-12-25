@@ -3,7 +3,7 @@
 use super::limits::limits;
 use super::mentions::Mentions;
 use super::{
-    Checked13, Cx, Erasure, Instance, InstanceKey, Key, Overridden, Policy, Roots,
+    Checked13, Cx, Erasure, Instance, InstanceKey, Key, Overridden, Policy, Roots, Specialization,
     body::{Data, LocalSlots, Lowered},
     c, link, rejected,
 };
@@ -270,7 +270,7 @@ impl LibraryInstances {
                 Some(Ok((old.body.function.clone(), Source::Hit(old))))
             },
             |input| {
-                let body = link::lower_one(cx, policy, &input)?;
+                let body = link::lower_one(cx, &input)?;
                 if Self::exportable(cx, base, &input, &body) {
                     Ok((
                         body.function.clone(),
@@ -396,6 +396,15 @@ impl Readers {
         }
     }
 
+    /// The slots that looked for the function at this position, or for one
+    /// that is not there.
+    fn of_function(&self, read: Option<usize>) -> &[u32] {
+        match read {
+            Some(i) => self.of.get(i).map_or(&[], Vec::as_slice),
+            None => &self.missed,
+        }
+    }
+
     fn of_changed(&self, signatures: &Signatures) -> impl Iterator<Item = usize> {
         let missed = signatures.named.then_some(&self.missed);
         let changed = signatures.positions.iter().filter_map(|&i| self.of.get(i));
@@ -518,15 +527,15 @@ impl Snapshot {
             let calls = |entry: &Entry| entry.defaults.iter().any(|m| overridden.contains(m));
             slots.extend(entries().filter(|(_, entry)| calls(entry)).map(|(i, _)| i));
         }
-        // Whether a default can be shared decides how it is called.
-        for callee in constraints.iter().filter_map(|name| cx.fn_id(name)) {
-            let readers = self.readers.of.get(callee).into_iter().flatten();
-            let readers = readers.map(|&slot| slot as usize);
-            let calls = |slot: &usize| {
-                let entry = self.slots[*slot].as_ref();
-                entry.is_some_and(|entry| !entry.defaults.is_empty())
-            };
-            slots.extend(readers.filter(calls));
+        // Whether a function is shared decides how it is called
+        // (`Cx::shares`).
+        let mut called: Vec<&String> = constraints.iter().collect();
+        if let Specialization::Threshold(_) = self.policy.specialization {
+            called.extend(&edits.bodies);
+        }
+        for callee in called {
+            let readers = self.readers.of_function(cx.fn_id(callee));
+            slots.extend(readers.iter().map(|&slot| slot as usize));
         }
         slots.sort_unstable();
         slots.dedup();
@@ -653,7 +662,7 @@ impl Snapshot {
             jobs.into_iter(),
             threads,
             |(slot, input)| {
-                let body = link::lower_one(cx, policy, &input);
+                let body = link::lower_one(cx, &input);
                 if let (Some(drawings), Ok(body)) = (&drawings, &body) {
                     drawings.make(cx, &body.slots);
                 }
@@ -1333,7 +1342,7 @@ impl Snapshot {
                 Some(Ok((old.body.function.clone(), Source::Library(old, true))))
             },
             |input| {
-                let body = link::lower_one(cx, policy, &input)?;
+                let body = link::lower_one(cx, &input)?;
                 if exporting
                     .is_some_and(|ext| LibraryInstances::exportable(cx, ext.base, &input, &body))
                 {

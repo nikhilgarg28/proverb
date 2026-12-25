@@ -15,17 +15,14 @@ use super::data;
 use super::mentions::Mentions;
 use super::ty::{RTy, RTyKind};
 use super::{
-    Compile, Cx, Entries, Instance, InstanceKey, Key, Policy, Table, runtime_members, trait_decl,
+    Cx, Entries, Instance, InstanceKey, Key, Policy, Table, runtime_members, trait_decl,
     unsupported,
 };
 use crate::Result;
 use crate::ir::*;
 
-pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<Lowered> {
-    let shared = !inst.types.is_empty()
-        && matches!(*inst.key, InstanceKey::Function { .. })
-        && policy.specialization.compile(cx, &inst.name) == Compile::Shared;
-    let mut item = lower(cx, inst, shared).map_err(|mut e| {
+pub(super) fn lower_one(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let mut item = lower(cx, inst).map_err(|mut e| {
         e.function = Some(inst.name.to_string());
         e
     })?;
@@ -60,7 +57,7 @@ pub(super) fn link_roots(
         (roots, policy.entries),
         threads,
         |_| None,
-        |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
+        |inst| lower_one(cx, &inst).map(Lowered::into_parts),
         |slots| slots,
         |_, _| {},
     )
