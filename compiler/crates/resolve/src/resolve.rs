@@ -90,7 +90,7 @@ pub enum Def {
     Unresolved,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Use {
     /// the token of the name, in the file's tree
     pub at: u32,
