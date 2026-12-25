@@ -61,6 +61,8 @@ impl Body<'_> {
             .filter(|x| !kept.contains(x))
             .cloned()
             .collect();
+        // each holds something, if nothing that is known (`asm.reg`)
+        self.seg.flow.whole.extend(new.iter().cloned());
         self.asm_registers = Some(inputs.iter().chain(&new).cloned().collect());
         self.push(Frame::Asm {
             arch: asm.arch.clone(),

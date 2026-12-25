@@ -75,6 +75,17 @@ impl<'a> Emit<'a> {
             .copied()
     }
 
+    /// The struct of `names` that says which register a type is of.
+    fn register_name(&self, ty: Ty) -> &'a str {
+        if let Kind::Adt(_, args) = self.view.kind(ty)
+            && let Some(&which) = self.view.list(args).first()
+            && let Kind::Adt(name, _) = self.view.kind(which)
+        {
+            return &self.resolved.world.item(name).name;
+        }
+        "register"
+    }
+
     /// The type of what an expression that names a register holds.
     pub(super) fn held_ty(&self, n: Node<'_>) -> Option<Ty> {
         self.register_holds(*self.body.exprs.get(&n.index())?)
@@ -140,6 +151,9 @@ impl<'a> Emit<'a> {
                 new.push(self.register_local(self.node(token))?);
             }
         }
+        let given = inputs.iter().map(|(register, _)| *register);
+        let named: Vec<t::LocalId> = given.chain(new.iter().copied()).collect();
+        new.extend(self.implied_registers(body, &named)?);
         let mut block = self.block(body)?;
         // an instruction at the end is a statement like the others
         if let Some(tail) = block
@@ -164,6 +178,37 @@ impl<'a> Emit<'a> {
             kept,
             body: block,
         })))
+    }
+
+    /// The registers that an instruction under `body` takes by its `needs`
+    /// (`asm.instr.needs`) and that the block does not name, in the order
+    /// in which they are first taken.
+    fn implied_registers(&mut self, body: Node<'a>, named: &[t::LocalId]) -> R<Vec<t::LocalId>> {
+        let mut known: Vec<t::TyId> = named.iter().map(|l| self.locals[l.0 as usize].ty).collect();
+        let mut out = Vec::new();
+        for i in body.index()..body.end_index() {
+            let Some(call) = self.body.calls.get(&i) else {
+                continue;
+            };
+            let f = &self.sigs.fns[call.function.0 as usize];
+            if f.instruction.is_none() {
+                continue;
+            }
+            for slot in f.needs.iter().filter_map(|n| n.permission) {
+                let entry = f.contract_tys[slot].ty;
+                if self.register_holds(entry).is_none() {
+                    continue;
+                }
+                let at = self.node(i);
+                let ty = self.ty(at, entry)?;
+                if !known.contains(&ty) {
+                    known.push(ty);
+                    let name = self.register_name(entry).to_lowercase();
+                    out.push(self.declare(at, &name, ty, true));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// The registers named under `n`, each by the token that declares it, in

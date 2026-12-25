@@ -5736,6 +5736,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if s.child(K::PermBinds).is_some() {
                 self.named_call = init.map(|e| Self::outermost_call(e).index());
             }
+            // in asm code, `let n: Nat = rax.get();` is logical code
+            let asm_code = self.asm_code;
+            self.asm_code = asm_code && !annotated.is_some_and(|(ty, _)| self.logical_type(ty));
             let ty = match init {
                 Some(e) => self.check(e, exp.as_ref()),
                 None => exp
@@ -5743,6 +5746,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .map(|e| e.ty)
                     .unwrap_or_else(|| self.fresh(VarKind::Any)),
             };
+            self.asm_code = asm_code;
             // An annotation fixes the local's type, but cannot make a diverging
             // initializer finish. Preserve that control fact before coercion.
             let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);

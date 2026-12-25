@@ -1277,6 +1277,15 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
             continue;
         }
         for entry in &f.contract_tys {
+            // There is one register of each type, so a call finds the right
+            // one by its type (`asm.instr.needs`).
+            if f.instruction.is_some()
+                && let Kind::Adt(id, _) = sigs.interner.global_kind(entry.ty)
+                && let world = &reader.unrecorded().world
+                && world.in_arch(world.item(id).module)
+            {
+                continue;
+            }
             if !matches!(
                 sigs.interner.global_kind(entry.ty),
                 Kind::Associated(..) | Kind::Unknown | Kind::Error | Kind::Proof

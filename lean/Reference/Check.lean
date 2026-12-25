@@ -3261,7 +3261,14 @@ partial def letStmt (n : Nat) : B Bool := do
       if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
       else if mode == .mut then changeable (f.nodes e)[0]! e
     else
+      -- in asm code, `let n: Nat = rax.get();` is logical code
+      let asmCode := (← get).asmCode
+      let logical ← match annTy with
+        | some a => if asmCode then asmLogical a else pure false
+        | none => pure false
+      modify fun s => { s with asmCode := asmCode && !logical }
       let found ← expr e annTy
+      modify fun s => { s with asmCode }
       diverges := (← shallow found) == .never
       t := annTy.getD found
       -- a pattern that takes apart a place reached through a local held
@@ -3688,19 +3695,18 @@ partial def asmBlock (n : Nat) (exp : Option Ty) : B Ty := do
   for i in inputs do
     let some value := (f.nodes i)[0]? | continue
     let found ← expr value none
-    if ["x86_64", "aarch64"].contains arch && body.isSome then
+    if known && body.isSome then
       let some tok := f.child i "Ident" | continue
       let register ← asmRegister arch tok
       if let some held ← registerHolds register then
         if !(← unify held found) then report "P0200" value
   let some body := body | return .error
-  if !["x86_64", "aarch64"].contains arch then return .error
-  if known then
-    for i in [body : f.elems[body]!.next] do
-      if f.kind i == "PathExpr" then
-        if let #[tok] := pathToks f i then
-          if let .loc d "register" ← nameOf tok then
-            if !(← get).locals.contains d then let _ ← asmRegister arch d
+  if !known then return .error
+  for i in [body : f.elems[body]!.next] do
+    if f.kind i == "PathExpr" then
+      if let #[tok] := pathToks f i then
+        if let .loc d "register" ← nameOf tok then
+          if !(← get).locals.contains d then let _ ← asmRegister arch d
   let outside := (← get).asmCode
   modify fun st => { st with asmCode := true }
   let t ← block body exp
@@ -7883,6 +7889,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
           if f.kind item != "ContractItem" || f.has item "If" || (proofAnnotation f item).isSome then continue
           let some ty := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
           let receiver := (modeTy w sc ty).2
+          -- there is one register of each type (`asm.instr.needs`)
+          let register := match receiver with
+            | .adt key _ => (w.adts[key]?).any fun a =>
+              w.files[a.file]!.standard && w.files[a.file]!.src.dirs.head? == some "arch"
+            | _ => false
+          if s.instruction && register then continue
           if !Founded.contractEvidence w tb sc s key receiver then
             out := out.modify s.file fun r => {r with errors := r.errors.push ("P0266", f.line item)}
     if unsupportedShortAssociated w sc s.node then

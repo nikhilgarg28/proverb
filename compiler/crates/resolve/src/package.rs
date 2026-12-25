@@ -830,10 +830,15 @@ impl World {
     /// The type of a register, `Rax` of `foundation::arch::x86_64`, if this
     /// build has the architecture and declares it (`asm.reg`).
     pub fn register_type(&self, arch: &str, name: &str) -> Option<ItemId> {
+        let module = self.arch_module(arch)?;
+        self.module(module).names.get(name)?.first().copied()
+    }
+
+    /// `foundation::arch::x86_64`, if this build has the architecture.
+    pub fn arch_module(&self, arch: &str) -> Option<ModuleId> {
         let root = self.packages[self.foundation?.0 as usize].root;
         let arches = *self.module(root).children.get("arch")?;
-        let module = *self.module(arches).children.get(arch)?;
-        self.module(module).names.get(name)?.first().copied()
+        self.module(arches).children.get(arch).copied()
     }
 
     /// Whether a module is `foundation::arch` or one inside it, which alone

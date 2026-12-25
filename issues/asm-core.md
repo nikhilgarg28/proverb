@@ -68,3 +68,14 @@ contracts and the step from a checked block to machine code, which RFC 0121 alre
   Not built yet, each an error that says so: a variable or memory as an
   operand, a register as the block's value, reading a part of a register,
   flags from source.
+- 2026-12-25: registers and flags that an instruction takes in `needs` are
+  found without being named (`asm.instr.needs`), and `linear` reads what a
+  register holds: `r.get()` where `r === Set(e)` is `e` (`asm.reg.facts`).
+  `add`, `adc`, `sub`, `sbb`, `cmp`, `test`, `inc`, `dec` and `mul` are in
+  `foundation::arch::x86_64`. A 128-bit sum with its carry is proved and
+  runs. Three differences from the rules for now:
+  - The range of `r.get()` and `num(b) <= 1` are stated by the
+    instructions' contracts, not known to `linear` by themselves.
+  - An alias of a register (`let a = &mut rax;`) can't be an operand, an
+    error that says so: the core allows only the block's own locals there.
+  - Flags still have no name in source.

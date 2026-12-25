@@ -1240,15 +1240,42 @@ impl<'a, 'k> Scope<'a, 'k> {
             // (`core.model`): the kernel computes each to that form, so
             // atoms that differ only so are one atom. So does a model that
             // is a number, as a generic contract writes it: a goal states
-            // the number itself. Any other model stays as written: the
-            // facts in scope state models so, and the kernel's form of one
+            // the number itself. The model of a struct stays as written:
+            // the facts in scope state it so, and the kernel's form of one
             // unfolds the fields under it.
             View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.read(st, t),
             View::Model { r, .. } if is_const(st, r, "Nat") => self.read(st, t),
+            // The model of an enum's or a union's value is written in two
+            // forms: named, and as cases on the value, where a contract over
+            // a type parameter states it. Both read as the named one, and at
+            // a written variant as that variant's case.
+            View::Model { t: value, .. }
+                if matches!(st.tm_view(term::head(st, value)), View::Variant { .. }) =>
+            {
+                match self.k.reduce_head(st, self.l, &t) {
+                    Some(r) => self.normal(st, r),
+                    None => t,
+                }
+            }
+            View::Cases { t: value, r, .. } => match self.k.reduce_head(st, self.l, &t) {
+                Some(r) => self.normal(st, r),
+                None => self.named_model(st, t, value, r).unwrap_or(t),
+            },
             _ => t,
         };
         self.normal.insert(t, r);
         r
+    }
+
+    /// The model of `value`, where `cases`, into the constant family `r`, is
+    /// that model written out.
+    fn named_model(&mut self, st: &mut Store, cases: Tm, value: Tm, r: Tm) -> Option<Tm> {
+        let View::Lam { body, .. } = st.tm_view(r) else {
+            return None;
+        };
+        let ty = c::terms::instantiate(st, body, value);
+        let named = mk::model(st, value, ty);
+        self.k.same(st, self.l, &cases, &named).then_some(named)
     }
 
     /// [`Self::normal`] of `t` as the kernel reads it, or `t` when the
@@ -1273,6 +1300,18 @@ impl<'a, 'k> Scope<'a, 'k> {
             let value = num(st, value);
             if self.k.same(st, self.l, &t, &value) {
                 return value;
+            }
+        }
+        // `r.get()` where `r === Set(e)` is `e` (`asm.reg.facts`). The name
+        // only selects a candidate: the kernel computes the read.
+        if let Some((name, args)) = spine(st, t)
+            && name.starts_with("foundation::arch::")
+            && name.ends_with("::get")
+            && args.last().is_some_and(|r| written_case(st, *r))
+        {
+            let name = name.to_string();
+            if let Some(held) = self.k.unfold_head(st, self.l, &t, &name) {
+                return self.normal(st, held);
             }
         }
         match projected(self.k, st, t).or_else(|| self.model_field(st, t)) {
@@ -1625,6 +1664,11 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
         }
         _ => {}
     }
+}
+
+/// Whether the model `t` is written as a case of an enum or a union.
+fn written_case(st: &Store, t: Tm) -> bool {
+    term::head_const(st, t).is_some_and(|name| name.contains(".model."))
 }
 
 /// The natural that the `Int` numeral `t` is, where it is not negative.

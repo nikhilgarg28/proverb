@@ -5466,8 +5466,11 @@ impl Types<'_> {
             t::DeclKind::Fn(f) => f
                 .params
                 .iter()
-                .find(|p| p.local == x && p.mode == t::Mode::Mut)
-                .map(|p| p.ty),
+                .map(|p| (p.local, p.mode, p.ty))
+                // an entry of `needs` is a parameter that the call finds
+                .chain(f.needs.iter().map(|q| (q.local, q.mode, q.ty)))
+                .find(|(local, mode, _)| *local == x && *mode == t::Mode::Mut)
+                .map(|(.., ty)| ty),
             _ => None,
         };
         let Some(ty) = borrowed.filter(|_| s.modeled.contains(&x)) else {

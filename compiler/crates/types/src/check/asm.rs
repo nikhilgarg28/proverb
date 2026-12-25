@@ -42,7 +42,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .collect();
         let arch = n
             .child(K::Ident)
-            .and_then(|name| proverb_resolve::asm::arch(name.text(self.text)));
+            .and_then(|name| proverb_resolve::asm::arch(name.text(self.text)))
+            .filter(|arch| self.cx.reader.std().arch_module(arch.name).is_some());
         let (Some(arch), Some(body)) = (arch, n.child(K::Block)) else {
             // reported where the names are looked up, or by the parser
             for value in inputs.iter().filter_map(|i| first_expr(*i)) {
@@ -108,25 +109,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The local that the register named at `decl` is, and its type.
     fn register_local(&mut self, arch: &Arch, decl: Node<'r>) -> Ty {
         let name = decl.text(self.text);
-        // no register of that name: reported by name lookup
-        let Some(shown) = arch.register_type(name) else {
-            return self.error_ty();
-        };
-        let declared = self.cx.reader.std().register_type(arch.name, &shown);
-        let ty = match declared {
-            Some(id) => self.type_lowerer().alias(id, decl),
-            None => {
-                self.report(
-                    Diagnostic::new(
-                        proverb_resolve::codes::NOT_YET,
-                        format!("`{name}` is not supported in asm code yet"),
-                        decl.span(),
-                        "the compiler cannot use this register yet",
-                    )
-                    .note("the general registers are supported"),
-                );
-                self.error_ty()
-            }
+        let ty = match arch.register_type(name) {
+            Some(shown) => match self.cx.reader.std().register_type(arch.name, &shown) {
+                Some(id) => self.type_lowerer().alias(id, decl),
+                None => {
+                    self.report(
+                        Diagnostic::new(
+                            proverb_resolve::codes::NOT_YET,
+                            format!("`{name}` is not supported in asm code yet"),
+                            decl.span(),
+                            "the compiler cannot use this register yet",
+                        )
+                        .note("the general registers are supported"),
+                    );
+                    self.error_ty()
+                }
+            },
+            // no register of that name: reported by name lookup
+            None => self.error_ty(),
         };
         self.locals.insert(
             decl.index(),
@@ -433,7 +433,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// A type whose values are not there at run time.
-    fn logical_type(&mut self, ty: Ty) -> bool {
+    pub(super) fn logical_type(&mut self, ty: Ty) -> bool {
         let ty = self.resolved_type(ty);
         match self.kind(ty) {
             Kind::Error | Kind::Unknown => true,

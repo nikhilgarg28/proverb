@@ -10628,3 +10628,110 @@ fn main() -> u32 {
         text(&refused)
     );
 }
+
+/// Instructions that take registers and flags without naming them
+/// (`asm.instr.needs`), and what is proved of numbers in registers and of a
+/// carry between instructions (`asm.reg.facts`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_code_proves_arithmetic_through_registers_and_flags() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{adc, add, mov, mul};
+
+// 128 bits, and the carry as 0 or 1
+fn add128(a: (u64, u64), b: (u64, u64)) -> (r: (u64, u64, u64))
+    gives(@(r.0 + r.1 * 18446744073709551616 + r.2 * 340282366920938463463374607431768211456
+        === a.0 + a.1 * 18446744073709551616 + (b.0 + b.1 * 18446744073709551616)))
+{
+    asm x86_64 [rax = a.0, rdx = a.1, rsi = b.0, rdi = b.1] {
+        add(&mut rax, rsi);
+        adc(&mut rdx, rdi);
+        mov(&mut rcx, 0);
+        adc(&mut rcx, 0);
+        (rax.get(), rdx.get(), rcx.get())
+    }
+}
+
+fn wide(a: u64, b: u64) -> (r: (u64, u64))
+    gives(@(r.0 + r.1 * 18446744073709551616 === a * b))
+{
+    asm x86_64 [rax = a, rcx = b] {
+        mul(rcx);
+        (rax.get(), rdx.get())
+    }
+}
+
+fn next(a: u64) -> u64 {
+    asm x86_64 [rax = a] {
+        let was: Nat = rax.get();
+        add(&mut rax, 1);
+        prove!(rax.get() <= was + 1);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    let m = 18446744073709551615;
+    let (lo, hi, c) = add128((m, m), (1, 5));
+    let (x, y) = wide(m, m);
+    if lo == 0 && hi == 5 && c == 1 && x == 1 && y == 18446744073709551614 && next(m) == 0 {
+        42
+    } else {
+        1
+    }
+}
+",
+    );
+    for backend in ["llvm", "c"] {
+        let out = w.run(&[
+            "run",
+            "main.prvb",
+            "--backend",
+            backend,
+            "--profile=release",
+        ]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+    for (file, code) in [
+        // `mul` writes the upper half to `rdx`
+        (
+            "overwritten.prvb",
+            "use foundation::arch::x86_64::mul;
+fn kept(a: u64, b: u64) -> (r: u64) gives(@(r === b)) {
+    asm x86_64 [rax = a, rdx = b] { mul(rdx); rdx.get() }
+}
+fn main() {}
+",
+        ),
+        // no instruction has set the carry that `adc` reads
+        (
+            "unset.prvb",
+            "use foundation::arch::x86_64::adc;
+fn carry(a: u64) -> u64 {
+    asm x86_64 [rax = a] { adc(&mut rax, 1); rax.get() }
+}
+fn main() {}
+",
+        ),
+        // the sum may wrap
+        (
+            "wraps.prvb",
+            "use foundation::arch::x86_64::add;
+fn sum(a: u64, b: u64) -> (r: u64) gives(@(r === a + b)) {
+    asm x86_64 [rax = a, rcx = b] { add(&mut rax, rcx); rax.get() }
+}
+fn main() {}
+",
+        ),
+    ] {
+        w.write(file, code);
+        let out = w.run(&["check", file]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{file}: {}",
+            text(&out)
+        );
+    }
+}

@@ -1,5 +1,10 @@
 foundation/arch/mod.prvb:
   6:18 b: bool
+foundation/arch/x86_64.prvb:
+  111:22 self: Gpr<R>
+  113:22 v: u64
+  120:22 self: Flag<R>
+  122:23 v: bool
 std/logical.prvb:
   29:20 a: Nat
   29:28 b: Nat

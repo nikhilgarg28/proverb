@@ -3,6 +3,8 @@
 // A register is an ordinary value of a union that says whether it holds
 // something. `Set` and `Unset` do not exist at run time.
 
+use foundation::arch::num;
+
 // One empty struct for each register, so each has a type of its own.
 pub mod names {
     pub struct Rax {}
@@ -36,6 +38,14 @@ pub mod names {
     pub struct R15 {}
 
     pub struct Carry {}
+
+    pub struct Zero {}
+
+    pub struct Sign {}
+
+    pub struct Overflow {}
+
+    pub struct Parity {}
 }
 
 // The structs that name a general register, and those that name a flag.
@@ -75,6 +85,14 @@ impl General for names::R15 {}
 
 impl Status for names::Carry {}
 
+impl Status for names::Zero {}
+
+impl Status for names::Sign {}
+
+impl Status for names::Overflow {}
+
+impl Status for names::Parity {}
+
 #[derive(Copy)]
 pub union Gpr<R: General> {
     Unset,
@@ -85,6 +103,35 @@ pub union Gpr<R: General> {
 pub union Flag<R: Status> {
     Unset,
     Set(bool),
+}
+
+// What a register holds in logical code. Of one that is `Unset` nothing is
+// known.
+impl<R: General> Gpr<R> {
+    pub logic fn get(self) -> Nat {
+        match self {
+            Gpr::Set(v) => v,
+            Gpr::Unset => unset_number(),
+        }
+    }
+}
+
+impl<R: Status> Flag<R> {
+    pub logic fn get(self) -> bool {
+        match self {
+            Flag::Set(v) => v,
+            Flag::Unset => unset_flag(),
+        }
+    }
+}
+
+// No program can look into these two, so nothing is known of their values.
+logic fn unset_number() -> Nat {
+    0
+}
+
+logic fn unset_flag() -> bool {
+    false
 }
 
 pub type Rax = Gpr<names::Rax>;
@@ -119,15 +166,245 @@ pub type R15 = Gpr<names::R15>;
 
 pub type Carry = Flag<names::Carry>;
 
+pub type Zero = Flag<names::Zero>;
+
+pub type Sign = Flag<names::Sign>;
+
+pub type Overflow = Flag<names::Overflow>;
+
+pub type Parity = Flag<names::Parity>;
+
 #[instruction("mov {d}, {s}")]
 pub trusted "Intel SDM, MOV"
 fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
 
+// The flags after an instruction that sets all of them are its result: `z`
+// says whether it is 0 and `g` its highest bit. Nothing is said yet of what the
+// overflow and the parity flag hold.
+
+// `d = d + s`, with the carry in `c`.
+#[instruction("add {d}, {s}")]
+pub trusted "Intel SDM, ADD"
+fn add<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(matches!(d, Gpr::Set(_))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(num(final!(c).get()) <= 1),
+        @(final!(d).get() + num(final!(c).get()) * 18446744073709551616 === d.get() + s),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// `d = d + s + c`, with the carry in `c`.
 #[instruction("adc {d}, {s}")]
 pub trusted "Intel SDM, ADC"
-fn adc<D: General>(d: &mut Gpr<D>, s: u64, c: &mut Carry)
-    needs(@(matches!(d, Gpr::Set(_))), @(matches!(c, Flag::Set(_))))
-    gives(@(matches!(final!(d), Gpr::Set(_))), @(matches!(final!(c), Flag::Set(_))));
+fn adc<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(matches!(d, Gpr::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(num(final!(c).get()) <= 1),
+        @(
+            final!(d).get() + num(final!(c).get()) * 18446744073709551616
+                === d.get() + s + num(c.get())
+        ),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// `d = d - s`, with the borrow in `c`.
+#[instruction("sub {d}, {s}")]
+pub trusted "Intel SDM, SUB"
+fn sub<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(matches!(d, Gpr::Set(_))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(num(final!(c).get()) <= 1),
+        @(final!(d).get() + s === d.get() + num(final!(c).get()) * 18446744073709551616),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// `d = d - s - c`, with the borrow in `c`.
+#[instruction("sbb {d}, {s}")]
+pub trusted "Intel SDM, SBB"
+fn sbb<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(matches!(d, Gpr::Set(_))),
+        @(matches!(c, Flag::Set(_))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(num(final!(c).get()) <= 1),
+        @(
+            final!(d).get() + s + num(c.get())
+                === d.get() + num(final!(c).get()) * 18446744073709551616
+        ),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// Compare `a` with `b`: `c` says whether `a` is less, `z` whether they are equal.
+#[instruction("cmp {a}, {b}")]
+pub trusted "Intel SDM, CMP"
+fn cmp(a: u64, b: u64)
+    needs(c: &mut Carry, z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity)
+    gives(
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(final!(c).get() ==> a < b),
+        @(!final!(c).get() ==> b <= a),
+        @(final!(z).get() ==> a === b),
+        @(!final!(z).get() ==> a !== b),
+    );
+
+// The flags of `a & b`; `test(r, r)` says whether `r` is 0.
+#[instruction("test {a}, {b}")]
+pub trusted "Intel SDM, TEST"
+fn test(a: u64, b: u64)
+    needs(c: &mut Carry, z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity)
+    gives(
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(!final!(c).get()),
+        @(!final!(o).get()),
+        @(a === b && final!(z).get() ==> a === 0),
+        @(a === b && !final!(z).get() ==> 0 < a),
+        @(a === b && final!(g).get() ==> 9223372036854775808 <= a),
+        @(a === b && !final!(g).get() ==> a < 9223372036854775808),
+    );
+
+// Keeps the carry flag.
+#[instruction("inc {d}")]
+pub trusted "Intel SDM, INC"
+fn inc<D: General>(d: &mut Gpr<D>)
+    needs(z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity, @(matches!(d, Gpr::Set(_))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(d.get() < 18446744073709551615 ==> final!(d).get() === d.get() + 1),
+        @(d.get() === 18446744073709551615 ==> final!(d).get() === 0),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// Keeps the carry flag.
+#[instruction("dec {d}")]
+pub trusted "Intel SDM, DEC"
+fn dec<D: General>(d: &mut Gpr<D>)
+    needs(z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity, @(matches!(d, Gpr::Set(_))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 18446744073709551616),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(0 < d.get() ==> final!(d).get() + 1 === d.get()),
+        @(d.get() === 0 ==> final!(d).get() === 18446744073709551615),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// `rdx * 2^64 + rax = rax * b`. `c` and `o` say whether `rdx` is not 0; the
+// other flags hold nothing that is known.
+#[instruction("mul {b}")]
+pub trusted "Intel SDM, MUL"
+fn mul(b: u64)
+    needs(
+        lo: &mut Rax,
+        hi: &mut Rdx,
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(matches!(lo, Gpr::Set(_))),
+    )
+    gives(
+        @(matches!(final!(lo), Gpr::Set(_))),
+        @(final!(lo).get() < 18446744073709551616),
+        @(matches!(final!(hi), Gpr::Set(_))),
+        @(final!(hi).get() < 18446744073709551616),
+        @(final!(lo).get() + final!(hi).get() * 18446744073709551616 === lo.get() * b),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(final!(c).get() ==> 0 < final!(hi).get()),
+        @(!final!(c).get() ==> final!(hi).get() === 0),
+        @(final!(o).get() === final!(c).get()),
+    );
 
 #[instruction("nop")]
 pub trusted "Intel SDM, NOP"
