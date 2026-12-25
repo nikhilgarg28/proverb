@@ -26,7 +26,10 @@ pub fn main() -> u32 {
 ";
 
 fn erase(source: &str) -> Program {
-    let target = Target::host();
+    erase_for(source, Target::host())
+}
+
+fn erase_for(source: &str, target: Target) -> Program {
     checked::with_program(source, target, |checked, _| {
         Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
             .unwrap()
@@ -61,6 +64,27 @@ fn c_output_is_deterministic_and_malformed_ir_is_rejected() {
         expected
     );
     assert_eq!(proverb_backend_c::header(&ir).unwrap_err(), expected);
+}
+
+/// The length in C is as wide as the target's `usize`.
+#[test]
+fn c_slices_store_a_usize_length() {
+    use proverb_target::{Endian, PointerWidth};
+    let source = "fn size(xs: &[u32]) -> usize { xs.len() }
+pub fn main() -> u32 { let xs = [1u32, 2, 3]; if size(&xs[1..]) == 2 { 42 } else { 7 } }";
+    for (width, bits) in [(PointerWidth::W32, 32), (PointerWidth::W64, 64)] {
+        let target = Target::new(width, Endian::Little);
+        let ir = erase_for(source, target);
+        let c = proverb_backend_c::emit(&ir, &test_options()).unwrap();
+        let lengths: Vec<&str> = c.lines().filter(|l| l.contains("*data; ")).collect();
+        assert!(!lengths.is_empty(), "{c}");
+        for line in lengths {
+            assert!(
+                line.contains(&format!("*data; uint{bits}_t len; }}")),
+                "{line}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -177,6 +201,7 @@ pub fn main() -> u32 {{ kernel(7) }}"
 /// A borrowed slice is passed as the address of its elements, which carries
 /// the promise that nothing else reaches them, and its length. The promise
 /// lets LLVM swap several elements at once when one part is read backwards.
+/// The length ends where the elements would take more than `isize::MAX` bytes.
 #[test]
 fn llvm_borrowed_slices_are_a_pointer_and_a_length() {
     let text = llvm_kernel(
@@ -209,7 +234,10 @@ pub fn main() -> u32 { kernel(7) }",
         .lines()
         .find(|l| l.starts_with("define internal void") && l.contains("i64 %a6"))
         .unwrap_or_else(|| panic!("{text}"));
-    let slice = |facts: &str, i: usize| format!("ptr {facts} %a{i}, i32 %a{}", i + 1);
+    let slice = |facts: &str, i: usize| {
+        let end = (1u64 << 63) / 4;
+        format!("ptr {facts} %a{i}, i64 range(i64 0, {end}) %a{}", i + 1)
+    };
     let params = [
         slice("noalias", 0),
         slice("noalias", 2),
@@ -282,6 +310,46 @@ pub fn main() -> u32 { kernel(7) }";
     let text = llvm_kernel(source, false);
     assert_eq!(facts(&text), if known { 2 } else { 0 }, "{text}");
     if known {
+        let text = llvm_kernel(source, true);
+        assert!(text.contains("load <16 x i8>"), "{text}");
+    }
+}
+
+/// A search that counts as it goes, and stops the program where the count
+/// would overflow, compares several elements at once only if LLVM knows that a
+/// slice is too short for that. Elements without bytes can be that many.
+#[test]
+fn llvm_vectorizes_a_search_that_counts_with_a_check() {
+    let source = "use std::ops::{abort};
+use std::perm::Abort;
+fn find(xs: &[u8], x: u8) -> usize needs(Abort) {
+    let mut i = 0usize;
+    let mut n = 0usize;
+    while i < xs.len() {
+        if xs[i] == x { return n; }
+        i = i + 1;
+        if n < 18446744073709551615 { n = n + 1; } else { abort() }
+    }
+    n
+}
+fn size(xs: &[()]) -> usize { xs.len() }
+pub fn kernel(n: u32) -> u32 needs(Abort) {
+    let xs = [u8::truncate(n); 999];
+    let none = [(); 3];
+    u32::truncate(find(&xs[..], 7).wrapping_add(size(&none[..])))
+}
+pub fn main() -> u32 needs(Abort) { kernel(7) }";
+    let text = llvm_kernel(source, false);
+    let ends = |end: &str| {
+        text.matches(&format!("i64 range(i64 0, {end}) %a1"))
+            .count()
+    };
+    assert_eq!(ends("-9223372036854775808"), 1, "{text}");
+    let size = text
+        .lines()
+        .find(|l| l.starts_with("define internal i64") && l.contains("i64 %a1)"));
+    assert!(size.is_some(), "{text}");
+    if proverb_backend_llvm::llvm_major().unwrap() >= 23 {
         let text = llvm_kernel(source, true);
         assert!(text.contains("load <16 x i8>"), "{text}");
     }
