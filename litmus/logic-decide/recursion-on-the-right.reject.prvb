@@ -1,0 +1,10 @@
+//~ question: May the call on the right of `&&` be one at the same measure?
+//~ spec: logic.decide.fn
+
+#[decidable]
+#[decreases(n)]
+logic fn small(n: Nat) -> Prop {
+    if decide!(n < 1) { true === true } else { n <= 9 && small(n) } //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
