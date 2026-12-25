@@ -164,7 +164,7 @@ struct ContextId(usize);
 /// and its value when it is a `let` (a local definition, unfolded where
 /// reduction reaches it, as Lean's kernel does), with the identity of the
 /// context it ends.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Context {
     // Diagnostic only. A definition can report a binding precisely if
     // this node belongs to its leading chain of lets.
@@ -2150,6 +2150,8 @@ pub struct CheckedLogicEnv {
     /// a caller that checks many judgements under contexts sharing a
     /// prefix checks each entry of the prefix once.
     telescope: Context,
+    /// A checked telescope set aside ([`Self::swap_telescope`]).
+    aside: Context,
 }
 
 /// By the name of a definition, the positions of the inductive
@@ -2303,16 +2305,14 @@ impl CheckedLogicEnv {
         r
     }
 
-    /// Drop the kept telescope when it names a node past the first `nodes`.
+    /// Drop a kept telescope that names a node past the first `nodes`.
     fn forget_telescope_past(&mut self, nodes: u32) {
         let ok = |i: Id| i.0 < nodes;
-        if !self
-            .telescope
-            .entries
-            .iter()
-            .all(|&(t, v, _)| ok(t) && v.is_none_or(ok))
-        {
-            self.telescope = Context::default();
+        for telescope in [&mut self.telescope, &mut self.aside] {
+            let mut entries = telescope.entries.iter();
+            if !entries.all(|&(t, v, _)| ok(t) && v.is_none_or(ok)) {
+                *telescope = Context::default();
+            }
         }
     }
 
@@ -2346,6 +2346,7 @@ impl CheckedLogicEnv {
             kernel: Kernel::default(),
             complete: 0,
             telescope: Context::default(),
+            aside: Context::default(),
         };
         env.kernel.lineage = st.lineage();
         env.with_store(st, |env| {
@@ -2574,6 +2575,7 @@ impl CheckedLogicEnv {
             kernel,
             complete: 0,
             telescope: Context::default(),
+            aside: Context::default(),
         };
         // An inductive declaration comes before every definition, or right
         // after the one that it follows.
@@ -2663,6 +2665,7 @@ impl CheckedLogicEnv {
                 0
             },
             telescope: Context::default(),
+            aside: Context::default(),
         }
     }
     /// Admit one more inductive type (RFC 0031) after what is admitted. An
@@ -3011,6 +3014,20 @@ impl CheckedLogicEnv {
     /// The number of entries of the kept telescope.
     pub fn telescope_len(&self) -> usize {
         self.telescope.entries.len()
+    }
+
+    /// Set the kept telescope aside, and keep the one that was aside.
+    pub(crate) fn swap_telescope(&mut self) {
+        self.own();
+        std::mem::swap(&mut self.telescope, &mut self.aside);
+    }
+
+    /// Set the kept telescope aside, in place of the one there, and keep a
+    /// copy of its first `keep` entries.
+    pub(crate) fn part_telescope(&mut self, keep: usize) {
+        self.own();
+        self.aside.clone_from(&self.telescope);
+        self.telescope.truncate(keep);
     }
 
     /// Keep the first `keep` entries of the kept telescope and extend it

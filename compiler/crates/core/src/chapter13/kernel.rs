@@ -1979,7 +1979,7 @@ pub struct Kernel<'p> {
     head_images: Rc<RefCell<std::collections::HashMap<usize, Option<Rc<super::TmTree>>>>>,
     /// The context of the last judgement, lowered, which `env` keeps
     /// checked: shared with `env`.
-    tele: Rc<RefCell<Telescope>>,
+    tele: Rc<RefCell<[Telescope; 2]>>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
     /// What the types met so far are in the logic.
@@ -2167,6 +2167,18 @@ struct Telescope {
 }
 
 impl Telescope {
+    /// The first `p` entries, `keep` of them bound.
+    fn part(&self, p: usize, keep: usize) -> Telescope {
+        Telescope {
+            full: self.full[..p].to_vec(),
+            names: self.names[..keep].to_vec(),
+            before: self.before[..p].to_vec(),
+            ids: vec![],
+            closed: Rc::clone(&self.closed),
+            lineage: self.lineage.clone(),
+        }
+    }
+
     /// Make the tables for up to `n` entries. What they hold of closed
     /// terms they share.
     fn tables(&mut self, n: usize) {
@@ -5791,7 +5803,9 @@ impl<'p> Kernel<'p> {
     /// context then `l`, lowered (`Kernel.telescope`): `f` is given that
     /// context and the names bound, to lower its terms under, and what was
     /// lowered there before. The prefix
-    /// shared with the last context is neither lowered nor checked again.
+    /// shared with the last context is neither lowered nor checked again. A
+    /// second context is kept beside it, for a search that asks about two
+    /// versions of one scope in turn: the one that shares more is taken.
     fn under<T>(
         &self,
         st: &mut Store,
@@ -5801,16 +5815,39 @@ impl<'p> Kernel<'p> {
         let program = self.program;
         let scope = self.scope_context(st);
         let wanted = scope.iter().chain(l);
-        let mut tele = self.tele.borrow_mut();
-        let tele = &mut *tele;
-        let p = tele
-            .full
-            .iter()
-            .zip(wanted.clone())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         let lineage = st.lineage();
+        let mut teles = self.tele.borrow_mut();
+        let [tele, aside] = &mut *teles;
+        let shared = |tele: &Telescope| {
+            let both = tele.full.iter().zip(wanted.clone());
+            both.take_while(|(a, b)| a == b).count()
+        };
+        let mut p = shared(tele);
+        if p < tele.full.len().min(scope.len() + l.len()) {
+            // an id of another store may name another term here
+            let q = match proverb_store::terms::grown(&aside.lineage, &lineage) {
+                true => shared(aside),
+                false => 0,
+            };
+            if q > p {
+                std::mem::swap(tele, aside);
+                self.with_env(st, |env| {
+                    env.swap_telescope();
+                    Ok(())
+                })?;
+                p = q;
+            } else if tele.full.len() - p > p {
+                // most of it would go: it is kept beside the new one
+                let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
+                self.with_env(st, |env| {
+                    env.part_telescope(keep);
+                    Ok(())
+                })?;
+                *aside = tele.part(p, keep);
+                std::mem::swap(tele, aside);
+            }
+        }
+        let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         // the tables of the telescopes `wanted` shares
         tele.ids.truncate(p + 1);
         if !proverb_store::terms::grown(&tele.lineage, &lineage) {
@@ -7482,6 +7519,54 @@ mod graph_tests {
             let expected = env.take_here(|st| lower_id(st, &scope, &mut Memo::default(), t));
             assert_eq!(got, expected);
         });
+    }
+
+    /// Whatever contexts a kernel was asked about before, and in whatever
+    /// order, it answers as a kernel does that is asked for the first time.
+    #[test]
+    fn answers_do_not_depend_on_the_contexts_asked_about_before() {
+        let program = crate::chapter13::prelude();
+        let st = &mut crate::chapter13::new_store();
+        let used = Kernel::new(st, program);
+        let (nat, bool) = (mk::c(st, "Nat", &[]), mk::c(st, "Bool", &[]));
+        let zero = mk::nat(st, "0");
+        let names: Vec<String> = (0..12).map(|i| format!("x{i}")).collect();
+        let vars: Vec<Tm> = names.iter().map(|x| mk::var(st, x)).collect();
+        let mut seed = 5u32;
+        let mut draw = |n: usize| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize % n
+        };
+        let mut scopes = [vec![], vec![], vec![]];
+        let mut kept = 0;
+        for _ in 0..600 {
+            let l = &mut scopes[draw(3)];
+            if draw(6) == 0 {
+                l.truncate(draw(l.len() + 1));
+            }
+            while l.len() < 12 && draw(3) > 0 {
+                let r#type = [nat, bool][draw(2)];
+                let ty = LogicalTy::Ty { r#type };
+                // a variable of an earlier entry, or of none, whose type may
+                // be another: the context is then refused
+                let value = [zero, vars[draw(l.len() + 1)]][draw(2)];
+                let entry = match draw(8) {
+                    0 => LogicalTy::Defined {
+                        r#type: std::sync::Arc::new(ty),
+                        value,
+                    },
+                    _ => ty,
+                };
+                l.push((names[l.len()].clone(), entry));
+            }
+            let t = vars[draw(12)];
+            let new = used.worker()();
+            assert_eq!(used.type_of(st, l, &t), new.type_of(st, l, &t), "{l:?}");
+            let a = LogicalTy::Ty { r#type: nat };
+            assert_eq!(used.check(st, l, &t, &a), new.check(st, l, &t, &a));
+            kept += usize::from(used.tele.borrow().iter().all(|t| t.full.len() > 4));
+        }
+        assert!(kept > 100, "two contexts were kept {kept} times");
     }
 
     /// A program over a library is admitted, or refused for the same
