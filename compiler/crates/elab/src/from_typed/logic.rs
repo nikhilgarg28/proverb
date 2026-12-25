@@ -1070,7 +1070,7 @@ impl Types<'_> {
     /// A logical struct or enum type's inductive type (its name and
     /// declaration) and arguments; for a runtime struct or enum, its
     /// model's.
-    fn adt_at(
+    pub(super) fn adt_at(
         &self,
         node: t::NodeId,
         ty: t::TyId,
@@ -1690,13 +1690,26 @@ impl Types<'_> {
         let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
         let value = self.term(scrutinee, s)?;
         let prop = self.logical_type(e.node, e.ty)?;
+        self.matched_prop(ty, value, pat, prop, s, &mut |s| match guard {
+            Some(g) => self.term(g, s),
+            None => Ok(t_::c("True", &[])),
+        })
+    }
+
+    /// The proposition that `value`, a model of type `ty`, matches `pat`, and
+    /// that `guard` holds, read where `pat`'s bindings are in scope
+    /// (`logic.matches`).
+    pub(super) fn matched_prop(
+        &self,
+        ty: c::TmTree,
+        value: c::TmTree,
+        pat: &t::Pat,
+        prop: c::TmTree,
+        s: &mut Scope,
+        guard: &mut dyn FnMut(&mut Scope) -> R<c::TmTree>,
+    ) -> R<c::TmTree> {
         let level = s.binders.len();
-        let body = s.under(None, |s| {
-            self.shape_prop(level, pat, &prop, s, &mut |s: &mut Scope<'_>| match guard {
-                Some(g) => self.term(g, s),
-                None => Ok(t_::c("True", &[])),
-            })
-        })?;
+        let body = s.under(None, |s| self.shape_prop(level, pat, &prop, s, guard))?;
         Ok(c::TmTree::LetE {
             ty: Box::new(ty),
             value: Box::new(value),
@@ -2143,6 +2156,35 @@ impl Types<'_> {
         };
         let b = self.term(base, s)?;
         Ok(project_field(path, &adt.params, fields, &[], &args, at, b))
+    }
+
+    /// The field `field` of `base`, a value whose type is a shape. Core
+    /// reads it from a term that says its shape (`core.syntax.terms`). One
+    /// that does not, as a call, is read from a `let` at the type of `base`,
+    /// whose binder says it.
+    fn shape_field(&self, base: &t::Expr, field: &str, s: &mut Scope) -> R<c::TmTree> {
+        use c::TmTree as T;
+        let value = Box::new(self.term(base, s)?);
+        let read = |value| T::Field {
+            t: value,
+            f: field.to_string(),
+        };
+        Ok(match *value {
+            T::Var { .. }
+            | T::Bound { .. }
+            | T::Field { .. }
+            | T::SetField { .. }
+            | T::Record { .. }
+            | T::Cases { .. }
+            | T::Model { .. }
+            // what the place holds is written here later
+            | T::Now { .. } => read(value),
+            _ => T::LetE {
+                ty: Box::new(self.logical_type(base.node, base.ty)?),
+                value,
+                body: Box::new(read(Box::new(T::Bound { i: 0 }))),
+            },
+        })
     }
 
     /// The function the callee `callee`, a logical member of a trait,
@@ -3763,10 +3805,7 @@ impl Types<'_> {
             // a field of a snapshot is that field's snapshot: the shape's
             // field (`types.logical.snapshot`)
             K::Field { base, field } if matches!(self.d.ty(base.ty), t::Ty::Snap(_)) => {
-                Ok(c::TmTree::Field {
-                    t: Box::new(self.term(base, s)?),
-                    f: field.clone(),
-                })
+                self.shape_field(base, field, s)
             }
             K::Field { base, field } if t::is_evidence(&self.d.tys, base.ty) => {
                 let t::Ty::Tuple(parts) = self.d.ty(base.ty) else {
@@ -3796,10 +3835,7 @@ impl Types<'_> {
             // the positional record of its components' models
             // (`Kernel::model_of_ty`)
             K::Field { base, field } if matches!(self.d.ty(base.ty), t::Ty::Tuple(ts) if !ts.is_empty()) => {
-                Ok(c::TmTree::Field {
-                    t: Box::new(self.term(base, s)?),
-                    f: field.clone(),
-                })
+                self.shape_field(base, field, s)
             }
             // A field of a run-time place is read as the place it is: its own
             // model, which does not need the model of the value around it.
