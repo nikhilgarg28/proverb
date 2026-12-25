@@ -94,41 +94,42 @@ def Inst.fields {Tm LT : Type} (values : List (String × Tm)) : Inst Tm LT :=
   { terms := values.map fun e => (fieldName e.1, e.2) }
 
 mutual
-/-- A runtime type with type parameters replaced, and with `tm` and `lt`
-applied to the terms and logical types in it. -/
-def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+/-- A runtime type with type parameters replaced, and with `ln`, `tm`
+and `lt` applied to the array lengths, terms and logical types in it. A type
+put in for a parameter is the caller's own, so nothing in it is replaced. -/
+def CTy.subst (types : List (String × CTy Tm LT)) (ln : Len → Len) (tm : Tm → Tm) (lt : LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
     CTy Tm LT → CTy Tm LT
-  | .ptr t => .ptr (subst types tm lt ev t)
-  | .array t n => .array (subst types tm lt ev t) n
-  | .slice t => .slice (subst types tm lt ev t)
-  | .tuple ts ps => .tuple (substAll types tm lt ev ts) ps
-  | .named n ts is es => .named n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
-  | .fnPtr ms ps r => .fnPtr ms (substAll types tm lt ev ps) (subst types tm lt ev r)
-  | .externFn ps r => .externFn (substAll types tm lt ev ps) (subst types tm lt ev r)
-  | .assoc i n ts is es => .assoc i n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
+  | .ptr t => .ptr (subst types ln tm lt ev t)
+  | .array t n => .array (subst types ln tm lt ev t) (ln n)
+  | .slice t => .slice (subst types ln tm lt ev t)
+  | .tuple ts ps => .tuple (substAll types ln tm lt ev ts) ps
+  | .named n ts is es => .named n (substAll types ln tm lt ev ts) (is.map tm) (es.map ev)
+  | .fnPtr ms ps r => .fnPtr ms (substAll types ln tm lt ev ps) (subst types ln tm lt ev r)
+  | .externFn ps r => .externFn (substAll types ln tm lt ev ps) (subst types ln tm lt ev r)
+  | .assoc i n ts is es => .assoc i n (substAll types ln tm lt ev ts) (is.map tm) (es.map ev)
   | .param a => (types.lookup a).getD (.param a)
   | .logical A => .logical (lt A)
-  | .any bs ls b => .any (substBinders types tm lt ev bs) (ls.map lt) (subst types tm lt ev b)
+  | .any bs ls b => .any (substBinders types ln tm lt ev bs) (ls.map lt) (subst types ln tm lt ev b)
   | t => t
 termination_by structural t => t
-def CTy.substBinders (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+def CTy.substBinders (types : List (String × CTy Tm LT)) (ln : Len → Len) (tm : Tm → Tm) (lt : LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
     List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
   | [] => []
-  | (bs, d) :: rest => (substBounds types tm lt ev bs, d) :: substBinders types tm lt ev rest
+  | (bs, d) :: rest => (substBounds types ln tm lt ev bs, d) :: substBinders types ln tm lt ev rest
 termination_by structural bs => bs
-def CTy.substBounds (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+def CTy.substBounds (types : List (String × CTy Tm LT)) (ln : Len → Len) (tm : Tm → Tm) (lt : LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
     List (String × List (CTy Tm LT)) → List (String × List (CTy Tm LT))
   | [] => []
-  | (i, args) :: rest => (i, substAll types tm lt ev args) :: substBounds types tm lt ev rest
+  | (i, args) :: rest => (i, substAll types ln tm lt ev args) :: substBounds types ln tm lt ev rest
 termination_by structural bs => bs
-def CTy.substAll (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+def CTy.substAll (types : List (String × CTy Tm LT)) (ln : Len → Len) (tm : Tm → Tm) (lt : LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) :
     List (CTy Tm LT) → List (CTy Tm LT)
   | [] => []
-  | t :: ts => CTy.subst types tm lt ev t :: substAll types tm lt ev ts
+  | t :: ts => CTy.subst types ln tm lt ev t :: substAll types ln tm lt ev ts
 termination_by structural ts => ts
 end
 
@@ -306,7 +307,8 @@ mutual
 logical variable `a` occurs in a term or logical type in it, as `tm` and
 `lt` decide (`core.any.witness`, `core.any.exit`). -/
 def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT → Bool
-  | .ptr t | .array t _ | .slice t => mentions a tm lt t
+  | .array t n => n.name? == some a || mentions a tm lt t
+  | .ptr t | .slice t => mentions a tm lt t
   | .tuple ts .. => mentionsAll a tm lt ts
   | .named _ ts is _ | .assoc _ _ ts is _ => mentionsAll a tm lt ts || is.any tm
   | .fnPtr _ ps r | .externFn ps r => mentionsAll a tm lt ps || mentions a tm lt r
@@ -331,10 +333,43 @@ def CTy.mentionsBounds (a : String) (tm : Tm → Bool) (lt : LT → Bool) :
 termination_by structural bs => bs
 end
 
+mutual
+/-- The array lengths a type mentions, at every depth. -/
+def CTy.lens : CTy Tm LT → List Len
+  | .array t n => n :: lens t
+  | .ptr t | .slice t => lens t
+  | .tuple ts .. | .named _ ts .. | .assoc _ _ ts .. => lensAll ts
+  | .fnPtr _ ps r | .externFn ps r => lensAll ps ++ lens r
+  | .any bs _ b => lensBinders bs ++ lens b
+  | _ => []
+termination_by structural t => t
+def CTy.lensAll : List (CTy Tm LT) → List Len
+  | [] => []
+  | t :: ts => lens t ++ lensAll ts
+termination_by structural ts => ts
+def CTy.lensBinders : List (List (String × List (CTy Tm LT)) × Bool) → List Len
+  | [] => []
+  | (bs, _) :: rest => lensBounds bs ++ lensBinders rest
+termination_by structural bs => bs
+def CTy.lensBounds : List (String × List (CTy Tm LT)) → List Len
+  | [] => []
+  | (_, args) :: rest => lensAll args ++ lensBounds rest
+termination_by structural bs => bs
+end
+
+def Bound.tys (b : Bound Tm LT) : List (CTy Tm LT) := b.args ++ b.bindings.map Prod.snd
+
+/-- The array lengths the types of a signature mention. -/
+def FnSig.lens (fs : FnSig Tm LT) : List Len :=
+  CTy.lensAll (fs.typeParams.flatMap (fun q => q.bounds.flatMap Bound.tys) ++ fs.params.map (·.2.2) ++
+    match fs.ret with
+    | .owned T => [T]
+    | .places cs => cs.map Prod.snd)
+
 /-- A bound with the type parameters in its arguments replaced. -/
 def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound Tm LT :=
-  { b with args := b.args.map (CTy.subst types id id),
-           bindings := b.bindings.map fun (n, t) => (n, t.subst types id id) }
+  { b with args := b.args.map (CTy.subst types id id id),
+           bindings := b.bindings.map fun (n, t) => (n, t.subst types id id id) }
 
 /-- `core.ctx.unsized`. -/
 def CTy.unsized : CTy Tm LT → Bool
@@ -360,6 +395,19 @@ def mergePayload {α : Type} : List (CTy Tm LT) → List α → List α → List
       | t :: ts => t :: mergePayload Us ts lts
       | [] => []
   | [], _, _ => []
+
+/-- An array length with the parameters `σ` names replaced: each becomes the
+length its index is, as `indexLen` reads it. An index that is no length
+leaves the name, which could then be read as another variable of the scope
+the index is from, so whoever puts indices in asks `lensGiven` first. -/
+def Len.subst (indexLen : Len → Tm → Option Len) (σ : List (String × Tm)) (n : Len) : Len :=
+  ((n.name?.bind (σ.lookup ·)).bind (indexLen n)).getD n
+
+/-- Each of the lengths `ns` that is a parameter `σ` names has an index
+there that is itself a length: a literal or a parameter
+(`core.syntax.types`). -/
+def lensGiven (indexLen : Len → Tm → Option Len) (σ : List (String × Tm)) (ns : List Len) : Bool :=
+  ns.all fun n => (n.name?.bind (σ.lookup ·)).all fun t => (indexLen n t).isSome
 
 /-- What the core takes from the logic (`core.syntax.terms`): the kernel
 judgement, the types and terms that describe runtime values, and the
@@ -418,13 +466,20 @@ structure Logic (Tm LT : Type) where
   count : CTy Tm LT → Tm → Tm
   /-- The length an array type gives. -/
   lenOf : Len → Tm
+  /-- The part of a checked index representable by an array length. -/
+  indexLen : Len → Tm → Option Len := fun _ _ => none
   /-- The content of the element at the index model `i` of an array or a
   slice of content `t`, given `h : @(i < len)` (`core.check.element`). -/
   elem : CTy Tm LT → Tm → Tm → Tm → Tm
   /-- The content of the range `lo..hi` of an array or a slice of content
   `t`, a slice, given `f`, a proof that `hi` fits `usize`
-  (`core.check.element`). -/
+  (`core.check.element`). A range that `covers` an array has the element
+  list of `t` itself. -/
   range : CTy Tm LT → Tm → Tm → Tm → Tm → Tm
+  /-- The range `lo..hi` covers an array of length `n`
+  (`core.check.element`): `lo` is the literal 0 and `hi` is `n`, the same
+  literal or the same const parameter. Nothing is computed or proved. -/
+  covers : Tm → Tm → Tm → Bool := fun _ _ _ => false
   /-- The proof that the model of an index, a snapshot of the unsigned type
   of the width given, fits `usize`. -/
   indexFits : Nat → Tm → Tm
@@ -448,6 +503,8 @@ structure Logic (Tm LT : Type) where
   given, a natural: what an index stands for in a path and in the
   propositions below (`core.check.element`). -/
   indexModel : Nat → Tm → Tm
+  /-- Exclusive upper endpoint of an element, in mathematical naturals. -/
+  nextIndex : Tm → Option Tm := fun _ => none
   /-- The value a primitive operation computes, over its parameters `x..`
   of the types given, where the logic states it (`core.check.prim`): a
   comparison's is its decider, a `Bool` that is `true` exactly when the
@@ -483,8 +540,9 @@ namespace Logic
 
 variable (K : Logic Tm LT)
 
+/-- A runtime type under an instantiation. -/
 def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
-  (K.annotateEv σ T).subst σ.types (K.substTm σ) (K.subst σ) (K.substEv σ)
+  (K.annotateEv σ T).subst σ.types (Len.subst K.indexLen σ.terms) (K.substTm σ) (K.subst σ) (K.substEv σ)
 
 /-- A bound under an instantiation: its arguments and its logical indices,
 which may name the callee's logical parameters. -/
@@ -1111,8 +1169,10 @@ def ClosedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
 
 /-- `Closed` is a bound, checked where a bound is (`core.any.witness`): the
 type argument and the logical index given for a parameter the signature
-bounds `Closed` are closed. -/
+bounds `Closed` are closed. Where the index is the length of an array in the
+signature, it is itself a length (`core.syntax.types`). -/
 def ClosedArgs (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Prop :=
+  lensGiven K.indexLen ((fs.generic.map Prod.fst).zip f.indices) fs.lens = true ∧
   (∀ e ∈ fs.typeParams.zip f.types, e.1.name ∈ fs.closed → TyClosed K S e.2) ∧
   (∀ e ∈ fs.generic.zip f.indices, e.1.1 ∈ fs.closed → TmClosed K S e.2)
 

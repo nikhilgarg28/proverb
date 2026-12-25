@@ -593,9 +593,12 @@ A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
 leaves `r` whole. Afterwards the content of `r` is its old content with the
 part replaced by the fresh variable `v`: `t{f := v}` for a field,
 `t.update(i, v)` for an element at `i`, `t.splice(lo, hi, v)` for a range,
-composed along the path. Where, at any level of the path, the field the
-path goes through is mentioned by the type of a sibling field at that
-level, the part is not passed so: the struct at that level is opened first
+composed along the path. For a range that covers an array
+([core.check.element](#checking-statements)) and is the whole of `q`, `v`
+has type `Snap [T; n]` and replaces that array's content, and the final
+content of the argument is the content the range has at `v`. Where, at any
+level of the path, the field the path goes through is mentioned by the type
+of a sibling field at that level, the part is not passed so: the struct at that level is opened first
 ([values.open.dependent](03-values-and-places.md)). Facts stated before the
 call keep their meaning: they mention the old content, which is the version
 they are about ([core.ctx.read](#contexts)), and nothing about the new
@@ -617,8 +620,11 @@ An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and
 `t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s
 content for a slice. Its content is the element of `p`'s content at `o`. A
 range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`; its type is
-`[T]` and its content is the subsequence from `o1` to `o2`. An element or
-range place is copied, passed or held by `&` or `&mut`, or branched on by
+`[T]` and its content is the subsequence from `o1` to `o2`. A range
+*covers* an array when the content term of `o1` is the literal 0 and that of
+`o2` is the literal `n` or the const parameter `n`. Neither term is computed
+further, and no proof is used. The content of a range that covers `p` is the
+element list of `p`'s content itself. An element or range place is copied, passed or held by `&` or `&mut`, or branched on by
 `case &` or `case &mut`. It is never the operand of `move`, the target of
 `:=`, opened by `unpack`, or the place of a `take` or `put`. Its whole
 changes only by [core.check.call.part](#checking-statements) or
@@ -694,7 +700,8 @@ path `p` from the binding to the end of the alias's block; an alias of an
 accessor's result is a hold of the accessor call. Each index in the path is
 an immutable temporary that elaboration evaluated at the binding, so a
 later change to the variables the index was computed from does not change
-the place.
+the place. An alias of a range that covers an array is a hold of the array, and each use of the alias as a slice is the range of
+the held name that covers it.
 
 r[core.check.release]
 `release x -> (zs)` ends the parent hold `x` and all its yielded names;
@@ -896,7 +903,8 @@ bound by a hold of a place or an accessor call so rooted, or in storage
 reached through a permission held by `&` or `&mut`. A `&mut` result needs a
 `&mut` root, and a static is never one. A local, including a by-value
 parameter, is not a root. A trusted declaration has no body, and this rule
-does not apply to it. The rule applies to every yielded component, and two
+does not apply to it. It does apply to a trusted function that has one
+([mod.std.trusted.checked](16-modules.md)). The rule applies to every yielded component, and two
 yielded components of which one is exclusive are apart
 ([fn.accessor.one](04-functions.md)). The
 body additionally proves [fn.accessor.restore](04-functions.md) for the

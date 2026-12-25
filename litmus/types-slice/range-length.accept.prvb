@@ -1,0 +1,22 @@
+//~ question: Is the length of a borrowed range the distance between its ends?
+//~ spec: types.slice, core.check.element
+
+fn three(s: &[u32]) -> u32 needs(@(s.len() === 3)) { s[2] }
+
+fn part(s: &[u32], a: usize, b: usize)
+    needs(@(a <= b && b <= s.len()))
+{
+    let v = &s[a..b];
+    let _length: @(v.len() + a === b) = _;
+}
+
+fn array() -> u32 {
+    let mut a = [1u32, 2u32, 3u32, 4u32];
+    {
+        let half = &mut a[2..];
+        half[1] = 7;
+    }
+    three(&a[1..4])
+}
+
+//~ run: array() => 7

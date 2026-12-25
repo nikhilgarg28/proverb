@@ -1,0 +1,64 @@
+//~ question: Can both fields of a struct be written through two references at once?
+//~ spec: life.split
+//~ rfc: 0105
+
+use std::lifetime::{Split, split_mut};
+use std::logical::{ModelOf, subst, sym};
+
+pub struct Pair<T: ?Discard> {
+    a: T,
+    b: T,
+}
+
+#[derive(Copy)]
+struct Both {}
+
+impl<T: ?Discard> Split<Pair<T>> for Both {
+    type Left = T;
+
+    type Right = T;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Pair<T>>) -> Prop {
+        0 === 0
+    }
+
+    fn check(self, whole: &Pair<T>) -> (b: bool)
+        gives(@(b === true ==> <Self as Split<Pair<T>>>::ok(self, whole)))
+    {
+        let holds: @(0 === 0) = _;
+        let e = prove!(
+            <Self as Split<Pair<T>>>::ok(self, whole)
+                === unfold!(<Self as Split<Pair<T>>>::ok(self, whole))
+        );
+        let ok: @(<Self as Split<Pair<T>>>::ok(self, whole)) = subst(sym(e), |p: Prop| p, holds);
+        true
+    }
+
+    fn split(self, whole: &mut Pair<T>) -> (a: &mut T, b: &mut T)
+        needs(@(<Self as Split<Pair<T>>>::ok(self, whole)))
+    {
+        (whole.a, whole.b)
+    }
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: 1u32, b: 2u32 };
+    using p.lend_mut() as r {
+        match split_mut(r, Both {}) {
+            Ok((mut first, mut second)) => {
+                let x = &mut first.deref_mut();
+                let y = &mut second.deref_mut();
+                x = 5;
+                y = 42;
+            }
+            Err(_) => {},
+        }
+    }
+    if p.a == 5 {
+        p.b
+    } else {
+        0
+    }
+}
+
+//~ run: main() => 42

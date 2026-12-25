@@ -1,0 +1,68 @@
+use std::lifetime::{Lifetime, Ref, Alive};
+use std::array::{Scoped, Views};
+use std::iter::Iter;
+
+fn encode<k: Lifetime>(
+    it: Iter<Scoped<k, Ref<k, [u32]>, Views<k, Ref<k, [u32]>>>, Ref<k, [u32]>>,
+) -> u64 needs(&Alive<k>) {
+    let mut result = 0u64;
+    for part in it {
+        result = result.wrapping_mul(10).wrapping_add(9);
+        let view = &part.deref();
+        for i in 0usize..view.len() {
+            let digit = view[i] as u64;
+            result = result.wrapping_mul(10).wrapping_add(digit);
+        }
+    }
+    result
+}
+
+fn views(lo: usize, hi: usize, width: usize, w: u64, c: u64, b: u64) -> bool {
+    let a = [1u32, 2u32, 3u32, 4u32];
+    if lo > hi { return false; }
+    if hi > a.len() { return false; }
+    if width == 0 { return false; }
+    let s = &a[lo..hi];
+    using s.lend() as r {
+        if encode(r.windows(width)) != w { return false; }
+        if encode(r.chunks(width)) != c { return false; }
+        encode(r.rchunks(width)) == b
+    }
+}
+
+// Hold the first overlapping view across another step and exhaustion.
+fn retained() -> u32 {
+    let a = [13u32, 29u32, 7u32];
+    let s = &a[..];
+    using s.lend() as r {
+        let mut it = r.windows(2);
+        let _fresh: @(model!(it).source.done === false) = _;
+        let first = it.next();
+        let second = it.next();
+        match it.next() {
+            Some(_) => return 0,
+            None => {},
+        }
+        match it.next() {
+            Some(_) => return 0,
+            None => {},
+        }
+        match second {
+            Some(x) => {
+                let v = &x.deref();
+                if v.len() < 2 { return 0; }
+                if v[0] != 29 { return 0; }
+                if v[1] != 7 { return 0; }
+            },
+            None => return 0,
+        }
+        match first {
+            Some(x) => {
+                let v = &x.deref();
+                if v.len() < 2 { return 0; }
+                v[0].wrapping_add(v[1])
+            },
+            None => 0,
+        }
+    }
+}
