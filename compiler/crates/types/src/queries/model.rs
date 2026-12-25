@@ -3,7 +3,7 @@
 //! the solver, never terms that require evaluating a proof or a body.
 use proverb_resolve::ItemId;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
     Length(u64),
     Var(String),
@@ -12,14 +12,14 @@ pub enum Term {
     /// components' keys (`gen.scope.tuple`).
     Part(usize, Box<Term>),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Val,
     Shr,
     Mut,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Param(String),
     Apply(String, Vec<Ty>, Vec<Term>),
@@ -40,7 +40,7 @@ pub struct TypeParameter {
     pub copy: bool,
     pub discard: bool,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TraitApplication {
     pub name: String,
     pub receiver: Ty,
@@ -78,6 +78,12 @@ pub struct ImplDecl {
     pub bounds: Vec<TraitApplication>,
     pub application: TraitApplication,
     pub associated: Vec<AssociatedDefinition>,
+    /// the positions of the projected bounds in `bounds`
+    /// (`core.check.impl.founded`): almost always none
+    pub projected: Vec<usize>,
+    /// the parameters that only a binding fixes, in the order they are
+    /// fixed, each with the associated type it stands for
+    pub fixed: Vec<(String, Ty)>,
 }
 pub struct StructDecl {
     pub name: String,

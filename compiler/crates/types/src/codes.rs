@@ -111,6 +111,8 @@ pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
+/// a search for an implementation through associated types goes on too long
+pub const ENDLESS_SEARCH: Code = Code(288);
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
@@ -193,6 +195,7 @@ pub const ALL: &[Code] = &[
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
     DROP_HEAD,
+    ENDLESS_SEARCH,
     TRY_CARRIER,
     WITNESS_ESCAPES,
     PROOF_PARTS,

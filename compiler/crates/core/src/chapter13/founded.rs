@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use super::error::{CoreError, Rule};
 use super::kernel::ty_params_in;
-use crate::chapter13::{Program, Ty};
+use crate::chapter13::{Impl, Program, Ty};
 use proverb_store::terms::Store;
 
 type Chk<T> = Result<T, CoreError>;
@@ -102,8 +102,50 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
     }
 }
 
+/// The type parameters of an implementation that only a binding fixes, `X`
+/// in `a: Source<Item = X>`: found in rounds, from those its type and
+/// arguments name, each by a bound whose own parameters are known.
+pub(super) fn fixed_params(st: &Store, i: &Impl) -> Vec<String> {
+    let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
+    if i.type_params
+        .iter()
+        .all(|q| q.bounds.iter().all(|b| b.bindings.is_empty()))
+    {
+        return vec![];
+    }
+    let sz = Sizes { st, vars: &vars };
+    let head: Vec<Ty> = std::iter::once(&i.ty).chain(&i.args).cloned().collect();
+    let mut known = sz.params(&head);
+    let mut fixed = vec![];
+    loop {
+        let mut round = vec![];
+        for q in i.type_params.iter().filter(|q| known.contains(&q.name)) {
+            for b in &q.bounds {
+                if !sz.params(&b.args).iter().all(|a| known.contains(a)) {
+                    continue;
+                }
+                for (_, u) in &b.bindings {
+                    if let Ty::Param { name } = u
+                        && !known.contains(name)
+                        && !round.contains(name)
+                    {
+                        round.push(name.clone());
+                    }
+                }
+            }
+        }
+        if round.is_empty() {
+            return fixed;
+        }
+        known.extend(round.iter().cloned());
+        fixed.extend(round);
+    }
+}
+
 /// `core.check.impl.founded` and `core.check.impl.founded.assoc`, per
-/// implementation.
+/// implementation. A bound that names an associated type, or a parameter
+/// that only a binding fixes, may be any size: Core follows the evidence it
+/// is given and looks for no implementation.
 pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
     for i in &p.impls {
         let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
@@ -130,7 +172,9 @@ pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
                 "its type or arguments name an associated type".into(),
             );
         }
-        let in_head = sz.params(&head);
+        let fixed = fixed_params(st, i);
+        let mut known = sz.params(&head);
+        known.extend(fixed.iter().cloned());
         for q in &i.type_params {
             for b in &q.bounds {
                 let goal: Vec<Ty> = std::iter::once(Ty::Param {
@@ -139,26 +183,23 @@ pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
                 .chain(b.args.iter().cloned())
                 .collect();
                 let shown = format!("{}: {}", q.name, b.r#trait);
-                if b.args.iter().any(names_assoc) {
-                    return bad(
-                        Rule::CheckImplFounded,
-                        format!("the bound {shown} names an associated type"),
-                    );
-                }
-                if !sz.params(&goal).iter().all(|a| in_head.contains(a)) {
+                let named = sz.params(&goal);
+                if !named.iter().all(|a| known.contains(a)) {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} names a parameter not in its type or arguments"),
                     );
                 }
-                if !sz.below(&goal, &head) {
+                let projected =
+                    b.args.iter().any(names_assoc) || named.iter().any(|a| fixed.contains(a));
+                if !projected && !sz.below(&goal, &head) {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} is not below the implemented type"),
                     );
                 }
                 // a binding `N = U` names no associated type, and only
-                // parameters of the head
+                // parameters of the head or that a binding fixes
                 for (n, u) in &b.bindings {
                     if names_assoc(u) {
                         return bad(
@@ -169,7 +210,7 @@ pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
                     if !sz
                         .params(std::slice::from_ref(u))
                         .iter()
-                        .all(|a| in_head.contains(a))
+                        .all(|a| known.contains(a))
                     {
                         return bad(
                             Rule::CheckImplFounded,
@@ -185,7 +226,7 @@ pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
             let mut goals = vec![];
             assoc_goals(t, &mut goals);
             for g in goals {
-                if g.iter().any(names_assoc) {
+                if g.iter().any(names_assoc) || sz.params(g).iter().any(|a| fixed.contains(a)) {
                     return bad(
                         Rule::CheckImplFoundedAssoc,
                         format!("{n} names an associated type of an associated type"),
@@ -436,6 +477,72 @@ mod tests {
                     json!([]),
                 ),
                 "core.check.impl.founded",
+            ),
+            (
+                "bound on a parameter a binding fixes",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "ok",
+            ),
+            (
+                "bound on an associated type through two bindings",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("V")]]}]},
+                        {"name": "V", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "ok",
+            ),
+            (
+                "binding to a type over a fresh parameter",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", wrap(param("U"))]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "core.check.impl.founded",
+            ),
+            (
+                "binding to an associated type",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", assoc("Src", "Item", param("T"))]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "core.check.impl.founded",
+            ),
+            (
+                "associated type of a fixed parameter",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([["N", assoc("Src", "Item", param("U"))]]),
+                ),
+                "core.check.impl.founded.assoc",
             ),
             (
                 "head names an associated type",

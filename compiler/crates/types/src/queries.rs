@@ -831,7 +831,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     value: self.encode(*value, false)?,
                 });
             }
+            let fixed = crate::founded::fixed(&self.sigs.interner, imp);
+            let projected = crate::founded::projected_bounds(&self.sigs.interner, imp, &fixed);
+            let fixed = fixed
+                .into_iter()
+                .map(|(i, t)| Ok((parameter(false, i), self.encode(t, false)?)))
+                .collect::<Result<_>>()?;
             self.program.impls.push(model::ImplDecl {
+                projected,
+                fixed,
                 source: Some(*selected),
                 name: numbered("source implementation ", selected.0),
                 parameters: ps,
@@ -878,6 +886,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             componentwise("Held", true),
         ];
         self.program.impls.push(model::ImplDecl {
+            projected: vec![],
+            fixed: vec![],
             source: None,
             name: format!("source tuple scope {n}"),
             parameters: ps
@@ -922,6 +932,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             indices: vec![],
         };
         self.program.impls.push(model::ImplDecl {
+            projected: vec![],
+            fixed: vec![],
             source: None,
             name: format!("source tuple fungible {n}"),
             parameters: ps
@@ -1801,6 +1813,8 @@ pub(crate) enum RequirementFailure {
     Copy(usize),
     Discard(usize),
     Bound(usize),
+    /// finding what meets the bound goes on too long
+    Endless(usize),
 }
 
 /// Logical primitives, tuples and declarations carry their own evidence.
@@ -2185,6 +2199,9 @@ pub(crate) fn parameter_requirements(
                 continue;
             }
             match env.evidence(&context, goal) {
+                Err(_) if env.endless() => {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Endless(i)));
+                }
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
                 Ok(Evidence::Bound) => picked.push(Picked::Bound),
                 Ok(Evidence::Implementation(selected, _)) => picked.push(match selected.source {
@@ -2318,7 +2335,11 @@ pub(crate) fn default_requirements(
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(&context, goal).is_err() {
-            return Ok(Some(RequirementFailure::Bound(i)));
+            return Ok(Some(if env.endless() {
+                RequirementFailure::Endless(i)
+            } else {
+                RequirementFailure::Bound(i)
+            }));
         }
     }
     Ok(None)

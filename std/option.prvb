@@ -1,6 +1,6 @@
 // `Option`: a value, or none (`types.class.discard.param`).
 
-use std::logical::{DecidableEq, Equiv, False, ModelOf, PartialEquiv, TotalOrder};
+use std::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv, TotalOrder};
 use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 use std::ops::{Branch, Try};
@@ -163,6 +163,31 @@ impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
             Some(x) => {
                 let r = <ModelOf<T> as Equiv>::refl(x);
                 prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+            },
+        }
+    }
+}
+
+// Two options are the same when what they hold is (`gen.std.exact-equiv`).
+impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: ExactEquiv {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        match a {
+            None => match b {
+                None => _,
+                Some(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+            },
+            Some(x) => match b {
+                None => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+                Some(y) => {
+                    let k: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let e = <ModelOf<T> as ExactEquiv>::exact(x, y, k);
+                    _
+                },
             },
         }
     }
