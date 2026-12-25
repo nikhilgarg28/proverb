@@ -2478,19 +2478,7 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                     Yielded::Dyn(_) => unreachable!("an adapter's types are concrete"),
                 }
             }
-            match ptrs.as_slice() {
-                [one] => Operand::Read(Place::local(*one)),
-                _ => {
-                    let sid = fx.type_id(result_rt.clone()).0;
-                    let tmp = fx.temp(result_rt.clone());
-                    let ops = ptrs
-                        .iter()
-                        .map(|p| Operand::Read(Place::local(*p)))
-                        .collect();
-                    fx.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
-                    Operand::Read(Place::local(tmp))
-                }
-            }
+            fx.yield_pointers(&ptrs)
         }
         (FnResult::Places { .. }, FnResult::Owned { .. }) => {
             unreachable!("closing keeps a result's form")

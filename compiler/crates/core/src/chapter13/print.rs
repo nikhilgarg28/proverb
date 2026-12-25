@@ -460,18 +460,28 @@ fn places(st: &Store, ps: &[Place]) -> String {
     format!("({})", commas(ps.iter().map(|x| place(st, x))))
 }
 
+fn grouped(st: &Store, g: &super::Grouped<'_, &Place>) -> String {
+    let (parts, proofs) = match g {
+        super::Grouped::Leaf(p) => return place(st, p),
+        super::Grouped::Node { parts, proofs } => (parts, proofs),
+    };
+    let parts = commas(parts.iter().map(|g| grouped(st, g)));
+    if proofs.is_empty() {
+        return format!("({parts})");
+    }
+    let proofs = commas(proofs.iter().map(|t| term(st, t)));
+    format!("({parts}; {proofs})")
+}
+
 fn arg(st: &Store, a: &Arg) -> String {
     match a {
         Arg::Val { o } => operand(st, o),
         Arg::Shr { p } => format!("&{}", place(st, p)),
         Arg::Mut { p } => format!("&mut {}", place(st, p)),
-        Arg::Group { ps, shape } => format!(
+        Arg::Group { ps, shape, proofs } => format!(
             "&{}",
-            super::group_places(shape, ps.iter().map(|p| place(st, p)), |xs| format!(
-                "({})",
-                commas(xs.into_iter())
-            ))
-            .unwrap_or_else(|| "?".into())
+            super::group_places(shape, proofs, ps.iter())
+                .map_or_else(|| "?".into(), |g| grouped(st, &g))
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),

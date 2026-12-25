@@ -9113,7 +9113,7 @@ impl Types<'_> {
                     let callee = path.rsplit("::").next().unwrap_or(path);
                     self.hole(e.node, *domain, callee, s)?
                 }
-                t::Entry::Perm { .. } => {
+                t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
                 }
             };
@@ -9662,7 +9662,7 @@ impl Types<'_> {
             let proof = match need {
                 t::Entry::Given(p) => self.given_proof(p, goal, s)?,
                 t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
-                t::Entry::Perm { .. } => {
+                t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
                 }
             };

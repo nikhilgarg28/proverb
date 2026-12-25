@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### `by search` (RFC 0144, accepted, being built)
+
+- `search` is in the prelude beside `check`, `compute` and `linear`, so
+  `prove!(_) by search` replaces `prove!(_) by |g: Goal| g.search(names!())`
+  (`logic.prove.strategy`).
+
 ### Equal structs have equal fields (RFC 0141, accepted, not on main yet)
 
 - From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
