@@ -1,0 +1,13 @@
+{
+  "question": "Does a fact a call proves about an element of `a[..]` hold of `a`?",
+  "spec": [
+    "core.check.element",
+    "core.check.call.part"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn set(s: &mut [u32])\n    needs(@(1 <= s.len()))\n    gives(@(final!(s).len() === s.len()), @(final!(s)[0] == 7))\n{\n    loop {}\n}\n\nfn wants(a: &[u32; 3]) needs(@(a[0] == 7)) {}\n\nfn go() {\n    let mut a = [3u32, 1u32, 2u32];\n    set(&mut a[..]);\n    wants(&a);\n}\n"
+  }
+}

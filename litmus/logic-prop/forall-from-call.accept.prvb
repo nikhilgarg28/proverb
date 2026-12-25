@@ -1,0 +1,23 @@
+//~ question: Is a `forall` a call returns applied by its name, as a written one is?
+//~ spec: logic.prop.forall, logic.hole
+
+fn below(n: usize)
+    gives(@(forall |j: Nat| j < n ==> j < n + 1))
+{
+    let h: @(forall |j: Nat| j < n ==> j < n + 1) = |_j, _b| _;
+    () # (h)
+}
+
+fn at(n: usize, i: usize)
+    needs(b: @(i < n))
+{
+    let () # (h) = below(n);
+    let _found: @(i < n + 1) = h(i, _);
+    let _given: @(i < n + 1) = h(i, b);
+    let one = h(i, _);
+    let _one: @(i < n + 1) = one;
+    let some = h(i);
+    let _some: @(i < n + 1) = some(_);
+    let other = h;
+    let _other: @(i < n + 1) = other(i, _);
+}

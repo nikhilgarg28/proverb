@@ -9,7 +9,8 @@ names need no import is the table of `mod.prelude`.
 Declare a single-file module in [lib.prvb](lib.prvb) and put its contents
 in `std/<module>.prvb`. The generator keeps `prim.template` and
 `range.template` beside their generated files. The two blocks of
-`std::iter` share a directory and have explicit paths in the crate root.
+`std::iter`, `std::ascii` and `std::num` share a directory each and have
+explicit paths in the crate root.
 
 ## What is here
 
@@ -22,9 +23,12 @@ in `std/<module>.prvb`. The generator keeps `prim.template` and
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
-| `prim` | Integer methods generated from `prim.template` |
+| `prim` | Integer methods and the Boolean total order |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
 | [`iter`](iter/README.md) | Lazy adapters and consumers over `Iterator::next`, plus the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
+| [`ascii`, `num`](num/README.md) | ASCII classes and case of bytes and byte slices, and integers read from bytes |
+| `slice` | [Borrowed slice signatures](../spec/slice.md), bounds predicates, shared and exclusive loans, checked writes and exact partitions |
+| `array` | [Array reference iterators, ranges and borrowed steps](../spec/array.md) |
 | `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
@@ -84,8 +88,14 @@ and requires its own guarantee on each component.
   gap is listed in the issue above: a missing contract promises less, and
   is never trusted.
 - **Generated files.** `cargo xtask std` generates the `prim.prvb` module
-  from `prim.template`.
-  Edit the template; `cargo xtask check` checks the generated files.
+  from `prim.template`, the Boolean implementations in `prim-bool.template` and
+  the methods only `u8` has in `prim-u8.template`.
+  Tuple comparison uses `tuple/order.template` for the logical laws and
+  `tuple/compare.template` to prove the direction of each runtime
+  comparison.
+  The helpers compare borrowed components in order and inspect the last
+  component only if the prefix compared equal. `cargo xtask check` checks
+  the generated files.
 - **Built in.** Manifest builds load the embedded crate from `lib.prvb` and
   follow its module declarations. The primitive inherent implementations
   share the `std::prim` module. `proverb typecheck --std std` checks
