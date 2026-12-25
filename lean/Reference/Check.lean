@@ -4337,22 +4337,40 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   expect n unit exp
   return unit
 
-/-- One argument against a parameter of mode `m` and type `t`
-(`values.modes.call-site`). -/
-partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+/-- One argument, or one part of it, for a parameter of mode `m`: a value, or
+a borrow of a place in that mode (`values.modes.call-site`). Its type. -/
+partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   let f ← file
   let (written, inner) :=
     if f.kind g == "RefExpr" then
       (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
-    else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
+    else if m == .shr && exp == some .str && f.kind g == "Lit" && (f.child g "Str").isSome then
       (.shr, g)
     else (.val, g)
   if written != m then report "P0202" g
   if written == .mut && m == .mut then changeable inner g
   if written == .mut then changesPlace inner
-  let _ ← expr inner (some t)
+  let t ← expr inner exp
   -- only a place is borrowed (`P0220`)
   if f.kind g == "RefExpr" && !(← isPlaceExpr inner) then report "P0220" inner
+  return t
+
+/-- One argument against a parameter of mode `m` and type `t`: a value, a
+place, or a tuple of places, each lent in the parameter's mode
+(`values.place.tuple`). -/
+partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+  let f ← file
+  let parts := f.nodes g
+  if m == .val || f.kind g != "TupleExpr" || !parts.any (f.kind · == "RefExpr") then
+    let _ ← lentPlace g m (some t)
+    return
+  let expected : List (Option Ty) := match t with
+    | .tuple ts => if ts.length == parts.size then ts.map some else parts.toList.map fun _ => none
+    | _ => parts.toList.map fun _ => none
+  let ts ← (parts.toList.zip expected).mapM fun (p, e) => lentPlace p m e
+  let whole := Ty.tuple ts
+  expect g whole (some t)
+  record g whole
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
@@ -6559,7 +6577,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         if f.kind item != "ContractItem" then continue
         let some name := f.child item "Ident" | continue
         if let some mode := unitNeed f item then
-          modify fun st => { st with locals := st.locals.insert name { ty := .tuple [], mode, mutable := mode == .mut, origin := .exempt } }
+          modify fun st => { st with locals := st.locals.insert name { ty := .tuple [], mode, mutable := f.has item "Mut" || mode == .mut, origin := .exempt } }
           continue
         if (proofAnnotation f item).isSome then
           modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
@@ -6569,7 +6587,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         if f.has item "If" then continue
         let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
         let (mode, ty) := modeTy w sc written
-        let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
+        let l : Local := { ty, mode, mutable := f.has item "Mut" || mode == .mut, origin := .exempt }
         modify fun st => { st with locals := st.locals.insert name l }
     -- Resolution restricts named output proofs to later guarantees.
     if let some gives := f.child s.node "Gives" then
