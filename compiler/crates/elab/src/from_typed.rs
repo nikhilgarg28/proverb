@@ -5504,7 +5504,6 @@ fn fill_definitions(
             }
             if batch.len() > 1 {
                 let shared = k.shared();
-                let inductives = &p.inductives;
                 let found = holes::each(
                     st,
                     threads,
@@ -5517,7 +5516,7 @@ fn fill_definitions(
                         let job = pending[batch[i].1].as_ref().expect("not admitted yet");
                         let Filled { value, marked } = fill_value(k, st, env, sources, job).ok()?;
                         let made: Option<Vec<_>> = k.trial(|k| {
-                            let made = admit_filled(k, st, env, sources, inductives, job, value);
+                            let made = admit_filled(k, st, env, sources, job, value);
                             made.ok()?.iter().map(|d| k.certified(&d.name)).collect()
                         });
                         Some((made?, marked))
@@ -5544,7 +5543,7 @@ fn fill_definitions(
             }
             None => {
                 let Filled { value, marked } = fill_value(&k, st, env, sources, &job)?;
-                let made = admit_filled(&mut k, st, env, sources, &p.inductives, &job, value)?;
+                let made = admit_filled(&mut k, st, env, sources, &job, value)?;
                 p.definitions.extend(made);
                 marked
             }
@@ -5658,7 +5657,6 @@ fn admit_filled(
     st: &mut Store,
     env: &Env,
     sources: &Sources,
-    inductives: &LayeredVec<proverb_core::proof_kernel::Inductive>,
     pending: &Pending,
     value: c::terms::TmId,
 ) -> R<Vec<proverb_core::proof_kernel::Definition>> {
@@ -5675,9 +5673,7 @@ fn admit_filled(
     let value = c::kernel::lower_closed_at(st, env.type_decls(), value).or_else(refused)?;
     if let Some(shape) = &def.fuel {
         let at = (file, decl);
-        let equation = admit_measured(
-            st, k, env, inductives, sources, at, name, shape, value, &mut made,
-        )?;
+        let equation = admit_measured(st, k, env, sources, at, name, shape, value, &mut made)?;
         if shape.level == 1 {
             // The standard library's power (language item
             // `logic.pow`): its recursion equations, from its equation,
@@ -5748,7 +5744,6 @@ fn admit_measured(
     st: &mut Store,
     k: &mut c::kernel::Admission<'_>,
     env: &Env,
-    inductives: &LayeredVec<proverb_core::proof_kernel::Inductive>,
     sources: &Sources,
     at: (u32, t::NodeId),
     name: &str,
@@ -5783,7 +5778,7 @@ fn admit_measured(
         return Ok(false);
     }
     let functional = c::tree::embed(&functional);
-    let theorems = fuel::equation(k.view(), st, inductives, name, shape, &functional);
+    let theorems = fuel::equation(k.view(), st, name, shape, &functional);
     let Ok(theorems) = theorems else {
         return Ok(false);
     };
@@ -5864,18 +5859,7 @@ fn admit_decider(
             let mut made = vec![];
             for (name, shape, value) in [(&name, &shape, &functional), (&ok, &ok_shape, &proof)] {
                 let value = lower(value)?;
-                let whole = admit_measured(
-                    st,
-                    k,
-                    env,
-                    &p.inductives,
-                    sources,
-                    at,
-                    name,
-                    shape,
-                    value,
-                    &mut made,
-                )?;
+                let whole = admit_measured(st, k, env, sources, at, name, shape, value, &mut made)?;
                 // the proof reads the decider by its equation
                 if !whole && *name == d.name {
                     return unsupported(d.node, equation);
