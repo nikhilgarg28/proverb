@@ -853,6 +853,10 @@ borrow the `Current` of its thread (`foreign.thread.current`)".
 program that several threads enter share this memory. That each call may be judged as if
 it ran alone is what `foreign.thread` and `foreign.caller` promise".
 
+`env.birth` gains: "A trusted declaration in any module may give an `Own<T>`
+(`foreign.own`) in its results or `gives`, since only foreign code knows that it made an
+object".
+
 `static.mut.globals` gains: "`acquire` and `release` are each one atomic step. If several
 threads acquire a static at once, one of them gets it, and what a thread wrote before a
 `release` is visible to the thread whose `acquire` follows".
