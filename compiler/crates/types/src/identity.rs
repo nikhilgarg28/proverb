@@ -432,7 +432,7 @@ impl<'a> FileIndex<'a> {
             let bytes = &mut self.scratch;
             bytes.clear();
             bytes.extend_from_slice(within);
-            bytes.push(child.kind() as u8);
+            bytes.extend(child.kind().tag());
             bytes.extend_from_slice(&(head.len() as u64).to_le_bytes());
             bytes.extend_from_slice(head.as_bytes());
             bytes.extend_from_slice(&ordinal.to_le_bytes());
