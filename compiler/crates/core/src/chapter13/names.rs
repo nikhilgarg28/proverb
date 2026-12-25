@@ -106,8 +106,15 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 binds.iter().for_each(|x| f(x));
                 rest
             }
-            Stmt::HoldCall { x, binds, rest, .. } => {
+            Stmt::HoldCall {
+                x,
+                binds,
+                rest,
+                value,
+                ..
+            } => {
                 f(x);
+                value.iter().for_each(|x| f(x));
                 binds.iter().for_each(|x| f(x));
                 rest
             }

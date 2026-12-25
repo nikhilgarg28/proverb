@@ -342,8 +342,8 @@ inductive Stmt (Tm LT : Type) where
   | break (l : String) (args : List (LArg Tm LT))
   /-- `return (o; t..)` -/
   | ret (o : Operand Tm LT) (gives : List (LArg Tm LT))
-  /-- `return places (p..; t..)` -/
-  | retPlaces (ps : List (Place Tm LT)) (gives : List (LArg Tm LT))
+  /-- `return places (p..; o; t..)`: `o` is the owned part, moved out. -/
+  | retPlaces (ps : List (Place Tm LT)) (gives : List (LArg Tm LT)) (value : Option (Operand Tm LT) := none)
   /-- `absurd t`: `t` proves `False`, so no run reaches this point
   (`core.check.absurd`, `logic.unreachable`). -/
   | absurd (t : Tm)
@@ -353,9 +353,10 @@ inductive Stmt (Tm LT : Type) where
   | clear (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `hold x = M p apart (t..); s` -/
   | hold (x : String) (exclusive : Bool) (p : Place Tm LT) (apart : List Tm) (rest : Stmt Tm LT)
-  /-- `hold x = f(arg..; a..) -> (y..) apart (t..); s` -/
+  /-- `hold x, v = f(arg..; a..) -> (y..) apart (t..); s`: `v` is a new local
+  that owns the owned part of the result. -/
   | holdCall (x : String) (f : Target Tm LT) (args : List (Arg Tm LT)) (largs : List (LArg Tm LT))
-      (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
+      (binds : List String) (apart : List Tm) (rest : Stmt Tm LT) (value : Option String := none)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
   /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
@@ -394,12 +395,12 @@ structure TyParam (Tm LT : Type) where
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
 
-/-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
-owned result, or the places an accessor yields, each with its mode. `& T` is
-one place. -/
+/-- `R ::= val T | & T | &mut T | (B T, ..; T)` (`core.syntax.functions`): an
+owned result, or the places an accessor yields, each with its mode, and the
+value it returns beside them, if any. `& T` is one place. -/
 inductive Result (Tm LT : Type) where
   | owned (ty : CTy Tm LT)
-  | places (components : List (Bool × CTy Tm LT))
+  | places (components : List (Bool × CTy Tm LT)) (value : Option (CTy Tm LT) := none)
 
 /-- A binary arithmetic or bitwise operation. -/
 inductive ArithOp where
@@ -505,7 +506,7 @@ structure FnSig (Tm LT : Type) where
   gives : List (String × LT) := []
   /-- How many of `gives`, from the first, are logical results: a call binds
   them before the result, whose type may name them
-  (`core.check.call`). Only a function with no body has any. -/
+  (`core.check.call`). -/
   results : Nat := 0
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/
@@ -527,6 +528,10 @@ structure FnSig (Tm LT : Type) where
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x
 
+/-- The name of the owned part of an accessor's result in `gives`, where the
+result's own name is the contents of the places (`core.check.accessor`). -/
+def valueName (result : String) : String := "value " ++ result
+
 /-- What the type of a struct's field calls an earlier field `f`, or a
 component of a tuple an earlier one, outside the struct
 (`core.syntax.decls`): no program binds a name spelled so
@@ -534,9 +539,9 @@ component of a tuple an earlier one, outside the struct
 struct is never taken for a field. -/
 def fieldName (f : String) : String := "field " ++ f
 
-/-- A name kept for what `finalName` and `fieldName` name. -/
+/-- A name kept for what `finalName`, `valueName` and `fieldName` name. -/
 def reservedName (x : String) : Bool :=
-  x.startsWith (finalName "") || x.startsWith (fieldName "")
+  x.startsWith (finalName "") || x.startsWith (valueName "") || x.startsWith (fieldName "")
 
 /-- A call of an erased function, whose runtime result is `()`: the call
 assigns a local of type `()`, which then ends (RFC 0023; the core's one

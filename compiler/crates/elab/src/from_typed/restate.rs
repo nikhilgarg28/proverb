@@ -458,6 +458,21 @@ pub(super) fn runtime(
             x: result.into(),
         },
     )];
+    // the value an accessor returns beside its places
+    let owned = "$own";
+    let beside = match &sig.ret {
+        c::FnResult::Places { value, .. } => value.as_ref(),
+        c::FnResult::Owned { .. } => None,
+    };
+    if beside.is_some() {
+        subst.push((
+            c::kernel::value_name(&sig.result),
+            Term::Now {
+                id: 1,
+                x: owned.into(),
+            },
+        ));
+    }
     let mut args = vec![];
     for (x, (mode, ty)) in &sig.params {
         args.push(match mode {
@@ -589,7 +604,7 @@ pub(super) fn runtime(
     };
     // Several places are bound together, as a tuple of them.
     let yielded = match &sig.ret {
-        c::FnResult::Places { components } if components.len() > 1 => (0..components.len())
+        c::FnResult::Places { components, .. } if components.len() > 1 => (0..components.len())
             .map(|i| Place::Field {
                 p: Box::new(local(result)),
                 f: i.to_string(),
@@ -598,7 +613,11 @@ pub(super) fn runtime(
         _ => vec![local(result)],
     };
     let mut rest = match &returned {
-        None => Stmt::RetPlaces { ps: yielded, gives },
+        None => Stmt::RetPlaces {
+            ps: yielded,
+            gives,
+            value: beside.map(|ty| operand(owned, ty)),
+        },
         Some(ty) => Stmt::Ret {
             o: operand(result, ty),
             gives,
@@ -623,6 +642,7 @@ pub(super) fn runtime(
             apart: vec![],
             largs,
             rest: Box::new(rest),
+            value: beside.map(|_| owned.into()),
         },
         Some(ty) => Stmt::Var {
             x: result.into(),

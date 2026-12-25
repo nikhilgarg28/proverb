@@ -650,6 +650,7 @@ fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
         }
         match s {
             Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => address(o),
+            Stmt::RetPlaces { value, .. } => value.iter().for_each(&mut address),
             Stmt::HoldCall { args, .. } => arguments(args, &mut address),
             Stmt::Assign { r, .. } => match r {
                 RVal::Use { o }

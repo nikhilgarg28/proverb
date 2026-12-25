@@ -203,7 +203,10 @@ impl FnSig {
         self.needs.iter_mut().for_each(|n| n.ids(m));
         match &mut self.ret {
             FnResult::Owned { ty } => ty.ids(m),
-            FnResult::Places { components } => components.iter_mut().for_each(|(_, t)| t.ids(m)),
+            FnResult::Places { components, value } => {
+                components.iter_mut().for_each(|(_, t)| t.ids(m));
+                value.iter_mut().for_each(|t| t.ids(m));
+            }
         }
         logical(&mut self.gives, m);
     }

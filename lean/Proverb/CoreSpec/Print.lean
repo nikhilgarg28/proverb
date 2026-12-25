@@ -285,14 +285,16 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .continue l as => indent d ++ "continue " ++ l ++ "(" ++ commas (as.map larg) ++ ")\n"
   | .break l as => indent d ++ "break " ++ l ++ "(" ++ commas (as.map larg) ++ ")\n"
   | .ret o gs => indent d ++ "return " ++ groups [operand o] (gs.map larg) ++ "\n"
-  | .retPlaces ps gs => indent d ++ "return places " ++ groups (ps.map place) (gs.map larg) ++ "\n"
+  | .retPlaces ps gs none => indent d ++ "return places " ++ groups (ps.map place) (gs.map larg) ++ "\n"
+  | .retPlaces ps gs (some o) =>
+      indent d ++ "return places (" ++ commas (ps.map place) ++ "; " ++ operand o ++ "; " ++ commas (gs.map larg) ++ ")\n"
   | .absurd t => indent d ++ "absurd " ++ term t ++ "\n"
   | .endE x s => line ("end " ++ x ++ ";") s
   | .clear p s => line ("clear " ++ place p ++ ";") s
   | .hold x m p ap s =>
       line ("hold " ++ x ++ " = " ++ (if m then "&mut " else "&") ++ place p ++ apart ap ++ ";") s
-  | .holdCall x f args largs bs ap s =>
-      line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
+  | .holdCall x f args largs bs ap s v =>
+      line ("hold " ++ commas (x :: v.toList) ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
   | .enter v f x k facts s =>
       line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ");") s
@@ -318,8 +320,8 @@ def needs (n : NeedsParam KTy) : String :=
 
 def result : CoreSpec.Result KTm KTy → String
   | .owned t => "val " ++ ty t
-  | .places [(x, t)] => (if x then "&mut " else "&") ++ ty t
-  | .places cs => "(" ++ commas (cs.map fun (x, t) => (if x then "&mut " else "&") ++ ty t) ++ ")"
+  | .places [(x, t)] none => (if x then "&mut " else "&") ++ ty t
+  | .places cs v => groups (cs.map fun (x, t) => (if x then "&mut " else "&") ++ ty t) (v.toList.map ty)
 
 def opMode : CoreSpec.OpMode → String
   | .proved => "proved"

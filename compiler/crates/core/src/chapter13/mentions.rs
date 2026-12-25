@@ -241,8 +241,10 @@ impl Stmt {
                 | Stmt::Continue { args, .. }
                 | Stmt::Break { args, .. } => return largs(args, p),
                 Stmt::Ret { o, gives } => return o.mentions(p) || largs(gives, p),
-                Stmt::RetPlaces { ps, gives } => {
-                    return ps.iter().any(|q| q.mentions(p)) || largs(gives, p);
+                Stmt::RetPlaces { ps, gives, value } => {
+                    return ps.iter().any(|q| q.mentions(p))
+                        || value.iter().any(|o| o.mentions(p))
+                        || largs(gives, p);
                 }
                 Stmt::OpenAny { p: q, body, .. } => return q.mentions(p) || body.mentions_in(p),
                 Stmt::Absurd { t } => return p.tm(t),

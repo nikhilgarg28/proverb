@@ -364,7 +364,7 @@ def FnSig.lens (fs : FnSig Tm LT) : List Len :=
   CTy.lensAll (fs.typeParams.flatMap (fun q => q.bounds.flatMap Bound.tys) ++ fs.params.map (·.2.2) ++
     match fs.ret with
     | .owned T => [T]
-    | .places cs => cs.map Prod.snd)
+    | .places cs v => cs.map Prod.snd ++ v.toList)
 
 /-- A bound with the type parameters in its arguments replaced. -/
 def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound Tm LT :=

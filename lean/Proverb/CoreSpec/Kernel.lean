@@ -3491,7 +3491,7 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     params := sig.params.map fun q => (rename q.1, q.2.1, ty q.2.2)
     ret := match sig.ret with
       | .owned T => .owned (ty T)
-      | .places cs => .places (cs.map fun c => (c.1, ty c.2))
+      | .places cs v => .places (cs.map fun c => (c.1, ty c.2)) (v.map ty)
     result := rename sig.result
     gives := sig.gives.map fun e => (rename e.1, lt e.2)
     closed := sig.closed.map rename }
@@ -3902,14 +3902,14 @@ result, the logical results, and the two signatures may name them
 differently. Of two binders of one name, the later is the one meant. -/
 def namesOf (sig other : FnSig KTm KTy) : FnSig KTm KTy :=
   let binders (s : FnSig KTm KTy) := s.generic.map (·.1) ++ s.params.map (·.1)
-    ++ (s.gives.take sig.results).map (·.1)
+    ++ (s.gives.take sig.results).map (·.1) ++ [s.result]
   let names := ((binders sig).zip ((binders other).map KTm.var)).reverse
   let ty (T : Ty) : Ty := T.subst [] (Len.subst Len.atIndex names) (KTm.subst names) (KTy.subst names)
   { sig with
     params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
     ret := match sig.ret with
       | .owned T => .owned (ty T)
-      | .places cs => .places (cs.map fun c => (c.1, ty c.2)) }
+      | .places cs v => .places (cs.map fun c => (c.1, ty c.2)) (v.map ty) }
 
 /-- A signature's logical entries match another's (`core.check.trait`): the
 generic parameters, the `needs` entries and the `gives` entries pairwise,
@@ -3945,12 +3945,15 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
   rename := (other.result, .var sig.result) :: rename
   match sig.ret with
   | .owned T => L := L ++ [(sig.result, K.snap T)]
-  | .places cs =>
+  | .places cs v =>
     let T := match cs with
       | [(_, t)] => t
       | _ => .tuple (cs.map (·.2)) []
     L := L ++ [(sig.result, K.snap T), (finalName sig.result, K.snap T)]
     rename := (finalName other.result, .var (finalName sig.result)) :: rename
+    if let some U := v then
+      L := L ++ [(valueName sig.result, K.snap U)]
+      rename := (valueName other.result, .var (valueName sig.result)) :: rename
   for (q, r) in sig.params.zip other.params do
     if q.2.1 == .mut then
       L := L ++ [(finalName q.1, K.snap q.2.2)]
@@ -4267,7 +4270,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
             | .owned T => [(false, normTy Pi T)]
-            | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy Pi c.2)
+            | .places cs v => (true, .never) :: (cs.map fun c => (c.1, normTy Pi c.2))
+                ++ (v.toList.map fun T => (false, normTy Pi T))
           unless tys fs == tys exp && ret fs == ret exp &&
               fs.typeParams.length == exp.typeParams.length &&
               fs.results == exp.results &&
@@ -4335,7 +4339,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTys s
-  | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
+  | .holdCall _ f _ _ _ _ s _ | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTys b ++ stmtTys s
@@ -4349,7 +4353,7 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .endE _ s | .clear _ s => stmtNames s
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
-  | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
+  | .holdCall x _ _ _ xs _ s v => x :: v.toList ++ xs ++ stmtNames s
   | .enter v _ _ key xs s => v :: key :: xs ++ stmtNames s
   | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
   | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
@@ -4376,7 +4380,7 @@ def Program.names (P : Program) : List (String × List String) :=
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
   sig.params.map (·.2.2) ++ match sig.ret with
     | .owned R => [R]
-    | .places cs => cs.map (·.2)
+    | .places cs v => cs.map (·.2) ++ v.toList
 
 /-- The program with the kernel's constant for each trait value type it
 writes (`core.any.kernel`), one per skeleton. A skeleton does not change
@@ -4476,7 +4480,13 @@ def checkTupleSignature (P : Program) (name : String) (sig : FnSig KTm KTy) : Ch
     if dependentTuple t then
       if let .snap s := K.snap t then
         let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
-                   else L ++ sig.gives.take sig.results
+                   else L ++ sig.gives.take sig.results ++ match sig.ret with
+                     -- the value beside the places may name what they hold
+                     | .places cs _ => if i < sig.params.length + cs.length then [] else
+                       [(sig.result, K.snap (match cs with
+                         | [(_, T)] => T
+                         | _ => .tuple (cs.map (·.2)) []))]
+                     | .owned _ => []
         unless accepted (Kernel.check P ctx (.shapeTy s) (.ty (.sort 1))) do
           throw { decl := name, rule := "types.tuple.dependent"
                   detail := "the dependent tuple's snapshot is ill-typed at its listed proof positions" }
@@ -4612,6 +4622,11 @@ def Program.check (P : Program) : Chk Unit := do
     if sig.cAbi && (P.bodies.lookup name).isSome then checkForeign P name sig
     if sig.results > sig.gives.length then
       throw { decl := name, rule := "core.check.call", detail := "more logical results than gives" }
+    -- the caller owns the value before it has written the places
+    if let .places _ (some T) := sig.ret then
+      if T.mentions "" (·.anyVar isFinal) (·.anyVar isFinal) then
+        throw { decl := name, rule := "core.check.accessor-def"
+                detail := "the type of the value beside the places mentions a final content" }
   for d in P.statics do
     let T ← (constTy d.init : Chk Ty)
     unless normTy P T == normTy P d.ty do

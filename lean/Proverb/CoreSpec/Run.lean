@@ -79,8 +79,8 @@ inductive Stop where
 /-- How a statement ended. -/
 inductive Flow where
   | ret (cells : List Cell)
-  /-- An accessor's yielded places. -/
-  | retPlaces (bs : List Binding)
+  /-- An accessor's yielded places, and the cells of the value beside them. -/
+  | retPlaces (bs : List Binding) (value : Option (List Cell) := none)
   | jump (j : String)
   | cont (l : String)
   | brk (l : String)
@@ -770,12 +770,22 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   | .hold x _ p _ s => do
     let b ← place P fr p
     exec P { fr with names := (x, b) :: fr.names } s
-  | .holdCall x f args _ _ _ s => do
-    match ← call P fr f args with
-    | some (.retPlaces [b]) => exec P { fr with names := (x, b) :: fr.names } s
-    | some (.retPlaces bs) =>
-      exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
-    | _ => stuck "an accessor that yields no place"
+  | .holdCall x f args _ _ _ s v => do
+    let some (.retPlaces bs cells) ← call P fr f args | stuck "an accessor that yields no place"
+    let b := match bs with
+      | [b] => b
+      | bs => .parts bs (.tuple [])
+    let fr := { fr with names := (x, b) :: fr.names }
+    match v, cells with
+    | none, none => exec P fr s
+    -- the value beside the places is a new local
+    | some v, some cells => do
+      let some (g, types, evs, indices) ← resolve P fr f | stuck "an accessor call names no function"
+      let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+      let .places _ (some T) := sig.ret | stuck "the accessor returns no value"
+      let l ← alloc cells
+      exec P { fr with names := (v, .at l (close P (frameAt sig types evs indices) T) none) :: fr.names } s
+    | _, _ => stuck "a hold and its accessor differ in the value returned"
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.
   | .enter v f x _ _ s => do
@@ -862,7 +872,9 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   | .continue l _ => pure (.cont l)
   | .break l _ => pure (.brk l)
   | .ret o _ => do return .ret (← operand P fr o)
-  | .retPlaces ps _ => do return .retPlaces (← ps.mapM (place P fr))
+  | .retPlaces ps _ o => do
+    let cells ← o.mapM (operand P fr)
+    return .retPlaces (← ps.mapM (place P fr)) cells
   -- Unreachable: its proof of `False` says the run never gets here.
   | .absurd _ => stuck "an absurd statement reached"
 

@@ -826,11 +826,15 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 );
                 return;
             }
-            Stmt::RetPlaces { ps, gives } => {
-                let text = groups(
-                    ps.iter().map(|x| place(st, x)).collect(),
-                    gives.iter().map(|x| larg(st, x)).collect(),
-                );
+            Stmt::RetPlaces { ps, gives, value } => {
+                let ps: Vec<String> = ps.iter().map(|x| place(st, x)).collect();
+                let gives: Vec<String> = gives.iter().map(|x| larg(st, x)).collect();
+                let text = match value {
+                    None => groups(ps, gives),
+                    Some(o) => {
+                        format!("({}; {}; {})", commas(ps), operand(st, o), commas(gives))
+                    }
+                };
                 line(out, d, &format!("return places {text}"));
                 return;
             }
@@ -862,8 +866,13 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 binds: bs,
                 apart: ap,
                 rest,
+                value,
             } => (
-                format!("hold {x} = {};", call(st, f, args, largs, bs, ap)),
+                format!(
+                    "hold {} = {};",
+                    commas(std::iter::once(x).chain(value).cloned()),
+                    call(st, f, args, largs, bs, ap)
+                ),
                 rest,
             ),
             Stmt::Release { x, binds: bs, rest } => (format!("release {x}{};", binds(bs)), rest),
@@ -959,10 +968,14 @@ fn result(st: &Store, r: &FnResult) -> String {
         |(x, t): &(bool, Ty)| format!("{}{}", if *x { "&mut " } else { "&" }, ty(st, t));
     match r {
         FnResult::Owned { ty: t } => format!("val {}", ty(st, t)),
-        FnResult::Places { components } if components.len() == 1 => component(&components[0]),
-        FnResult::Places { components } => {
-            format!("({})", commas(components.iter().map(component)))
-        }
+        FnResult::Places {
+            components,
+            value: None,
+        } if components.len() == 1 => component(&components[0]),
+        FnResult::Places { components, value } => groups(
+            components.iter().map(component).collect(),
+            value.iter().map(|t| ty(st, t)).collect(),
+        ),
     }
 }
 

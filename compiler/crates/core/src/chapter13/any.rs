@@ -721,17 +721,18 @@ impl FnSig {
             .chain(self.signature_types())
     }
 
-    /// Parameter types followed by the owned result or each place result.
+    /// Parameter types followed by the owned result, or by each place result
+    /// and the type of the value beside them.
     pub(super) fn signature_types(&self) -> impl Iterator<Item = &Ty> {
         let (owned, places): (_, &[(bool, Ty)]) = match &self.ret {
             FnResult::Owned { ty } => (Some(ty), &[]),
-            FnResult::Places { components } => (None, components),
+            FnResult::Places { components, value } => (value.as_ref(), components),
         };
         self.params
             .iter()
             .map(|q| &q.1.1)
-            .chain(owned)
             .chain(places.iter().map(|c| &c.1))
+            .chain(owned)
     }
 }
 
