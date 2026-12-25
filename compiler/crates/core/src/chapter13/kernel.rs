@@ -3696,6 +3696,55 @@ impl<'p> Impls<'p, '_> {
         Some(self.subst_ty_ev(st, &sigma, &terms, &evs, ps, d))
     }
 
+    /// A type a declaration writes over its type parameters `params`, at
+    /// the types `sigma` and the indices `iota` (`under` in
+    /// `Kernel.checkEvidence` and `Kernel.boundsMetBy`): the logical
+    /// variables of the parameters are instantiated with them.
+    fn ty_at(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+        sigma: &[(String, Ty)],
+        iota: &[(String, Tm)],
+        evs: &[(String, Vec<super::Ev>)],
+        t: &Ty,
+    ) -> Ty {
+        let terms = self.binding_terms(st, sigma, iota, params, evs, std::iter::once(t));
+        self.subst_ty_ev(st, sigma, &terms, evs, params, t)
+    }
+
+    /// Each bound of the type parameters `params` with the type it is
+    /// asked of, at the types `sigma` and the indices `iota`.
+    fn bounds_at(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+        sigma: &[(String, Ty)],
+        iota: &[(String, Tm)],
+        evs: &[(String, Vec<super::Ev>)],
+    ) -> Vec<(Ty, Bound)> {
+        let mut out = vec![];
+        for q in params {
+            for b in &q.bounds {
+                let mut at = |t: &Ty| self.ty_at(st, params, sigma, iota, evs, t);
+                let args = b.args.iter().map(&mut at).collect();
+                let bindings = b.bindings.iter().map(|(n, t)| (n.clone(), at(t))).collect();
+                let t = lookup(sigma, q.name.as_str()).cloned();
+                let b = Bound {
+                    r#trait: b.r#trait.clone(),
+                    args,
+                    indices: b.indices.iter().map(|x| x.subst(st, iota)).collect(),
+                    bindings,
+                };
+                let own = || Ty::Param {
+                    name: q.name.clone(),
+                };
+                out.push((t.unwrap_or_else(own), b));
+            }
+        }
+        out
+    }
+
     /// A type with the type parameters of `sigma` replaced and the indices
     /// of `iota`, substitution carrying evidence (`Kernel.Program.substTyEv`,
     /// `core.check.evidence`): each projection of one of `params` first
@@ -3927,13 +3976,8 @@ impl<'p> Impls<'p, '_> {
                 // a projection of one of the implementation's parameters is
                 // read by the evidence for that parameter's bound
                 let evs = evidence_for(&m.type_params, reqs);
-                let under = |st: &mut Store, u: &Ty| {
-                    let ps = &m.type_params;
-                    let terms = self.binding_terms(st, &sigma, &iota, ps, &evs, std::iter::once(u));
-                    self.subst_ty_ev(st, &sigma, &terms, &evs, ps, u)
-                };
                 let inst = |st: &mut Store, u: &Ty| {
-                    let u = under(st, u);
+                    let u = self.ty_at(st, &m.type_params, &sigma, &iota, &evs, u);
                     self.norm_ty(st, &u)
                 };
                 let head = inst(st, &m.ty);
@@ -3958,27 +4002,7 @@ impl<'p> Impls<'p, '_> {
                 if impl_indices(st, &m, &ts, Some(&b.indices), &iota).is_none() {
                     return false;
                 }
-                let mut req_bounds = vec![];
-                for q in &m.type_params {
-                    let u = lookup(&sigma, q.name.as_str())
-                        .cloned()
-                        .unwrap_or(Ty::Param {
-                            name: q.name.clone(),
-                        });
-                    for j in &q.bounds {
-                        let j = Bound {
-                            r#trait: j.r#trait.clone(),
-                            args: j.args.iter().map(|a| under(st, a)).collect(),
-                            indices: j.indices.iter().map(|x| x.subst(st, &iota)).collect(),
-                            bindings: j
-                                .bindings
-                                .iter()
-                                .map(|(n, a)| (n.clone(), under(st, a)))
-                                .collect(),
-                        };
-                        req_bounds.push((u.clone(), j));
-                    }
-                }
+                let req_bounds = self.bounds_at(st, &m.type_params, &sigma, &iota, &evs);
                 if reqs.len() != req_bounds.len() {
                     return false;
                 }
@@ -5173,33 +5197,37 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.boundsMetBy`, `core.check.instance`): by the evidence `es`
     /// the type instance carries, one per bound in order
     /// (`core.check.evidence`). A const parameter takes a const argument,
-    /// any other a type.
+    /// any other a type. A bound is read at the arguments, its logical
+    /// variables and the declaration's indices `iota` included, as an
+    /// implementation's requirement is.
     fn bounds_met_by(
         &self,
         st: &mut Store,
         params: &[TyParam],
         types: &[Ty],
         es: &[super::Ev],
+        mut iota: Vec<(String, Tm)>,
     ) -> bool {
+        if !super::kinds_match(params, types)
+            || es.len() != params.iter().map(|q| q.bounds.len()).sum::<usize>()
+        {
+            return false;
+        }
+        if es.is_empty() {
+            return true;
+        }
         let sigma: Vec<(String, Ty)> = params
             .iter()
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let bounds: Vec<(&Ty, Bound)> = params
-            .iter()
-            .zip(types)
-            .flat_map(|(q, t)| {
-                let sigma = &sigma;
-                q.bounds.iter().map(move |b| (t, b.subst(sigma)))
-            })
-            .collect();
-        super::kinds_match(params, types)
-            && es.len() == bounds.len()
-            && es
-                .iter()
-                .zip(&bounds)
-                .all(|(e, (t, b))| self.impls().check_evidence(st, e, t, b))
+        let impls = self.impls();
+        iota.extend(impls.const_terms(st, &sigma));
+        let evs = evidence_for(params, es);
+        let bounds = impls.bounds_at(st, params, &sigma, &iota, &evs);
+        es.iter()
+            .zip(&bounds)
+            .all(|(e, (t, b))| impls.check_evidence(st, e, t, b))
     }
 
     /// The fields of `d` at type arguments and indices
@@ -5217,9 +5245,15 @@ impl<'p> Kernel<'p> {
         es: &[super::Ev],
         scope: FieldScope,
     ) -> Option<Vec<(String, Ty)>> {
+        let iota: Vec<(String, Tm)> = d
+            .indices
+            .iter()
+            .cloned()
+            .zip(indices.iter().cloned())
+            .collect();
         let fits = indices.len() == d.indices.len()
             && types.len() == d.type_params.len()
-            && self.bounds_met_by(st, &d.type_params, types, es);
+            && self.bounds_met_by(st, &d.type_params, types, es, iota.clone());
         if !fits {
             return None;
         }
@@ -5247,12 +5281,6 @@ impl<'p> Kernel<'p> {
                 s.push((reader, self.model_fn_within(st, walk.read, walk.at, t)));
             }
         }
-        let iota: Vec<(String, Tm)> = d
-            .indices
-            .iter()
-            .cloned()
-            .zip(indices.iter().cloned())
-            .collect();
         s.extend(iota.iter().cloned());
         let mut fields = Vec::with_capacity(d.fields.len());
         let at = |st: &mut Store, s: &[(String, Tm)], t: &Ty| {
@@ -5345,8 +5373,8 @@ impl<'p> Kernel<'p> {
         types: &[Ty],
         es: &[super::Ev],
     ) -> Option<Vec<(String, Vec<Ty>)>> {
-        let fits =
-            types.len() == d.type_params.len() && self.bounds_met_by(st, &d.type_params, types, es);
+        let fits = types.len() == d.type_params.len()
+            && self.bounds_met_by(st, &d.type_params, types, es, vec![]);
         if !fits {
             return None;
         }
