@@ -1,0 +1,13 @@
+{
+  "question": "Does an entry by value leave the same `Abort` free for a later entry by `&`?",
+  "spec": [
+    "fn.contract.find.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::Abort;\n\nfn both() needs(Abort, &Abort) {}\n\nfn main() -> u32 needs(Abort) {\n    both();\n    0\n}\n"
+  }
+}

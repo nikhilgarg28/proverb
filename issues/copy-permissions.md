@@ -30,3 +30,13 @@ Raised in the design of threads. The owner asked why these permissions should be
 cloned and not copied, and why they are not passed by value everywhere, and
 later: "sounds like we could make Abort etc just Copy and have everyone take
 Abort, not &Abort?"
+
+### 2026-12-25, adversarial review of RFC 0137
+
+A separate session tried about 80 programs on a trial compiler. It found no way to break
+memory safety. It showed that a call that writes `# (&a)` has to change together with the
+function it calls, that an entry by value kept the same `Abort` from a later entry by
+`&`, that a loan of a root no longer ends, that several rules were missing from the list
+of revisions, and that `std::perm::start` lets any program make the roots. The text, the
+rules and the examples were changed accordingly, and the last point has its own issue,
+[start-makes-root-permissions](start-makes-root-permissions.md).
