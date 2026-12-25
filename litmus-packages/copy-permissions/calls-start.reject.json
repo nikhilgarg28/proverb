@@ -1,0 +1,18 @@
+{
+  "question": "Can a program call the function that makes the roots for the host?",
+  "spec": [
+    "perm.root.copy",
+    "fn.entry.roots"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`start`"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::{Abort, start};\n\nfn make() gives(Abort) {\n    let (a, h, g) = start();\n}\n\nfn main() -> u32 {\n    make();\n    0\n}\n"
+  }
+}

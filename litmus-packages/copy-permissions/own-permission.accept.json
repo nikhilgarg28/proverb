@@ -1,0 +1,13 @@
+{
+  "question": "May a program declare a permission of its own that is `Copy`?",
+  "spec": [
+    "perm.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::Snap;\nuse std::marker::{Copy, Phantom};\nuse std::perm::Fungible;\n\n#[derive(Phantom, Copy)]\npub struct Audit {\n    _seal: (),\n}\n\nimpl Fungible for Audit {\n    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {\n        _\n    }\n}\n\nfn log(x: u32) -> u32 needs(Audit) {\n    x\n}\n\nfn main() -> u32 {\n    let audit = Audit { _seal: () };\n    log(1) ^ log(2)\n}\n"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "May a closure list `Abort` by its type where only a borrow of one is in scope?",
+  "spec": [
+    "fn.contract.find.copy",
+    "fn.capture.by-type"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::Abort;\n\nfn apply(x: u32, f: |u32| -> u32) -> u32 {\n    f(x)\n}\n\nfn small(x: u32) -> u32 needs(&Abort) {\n    apply(x, [Abort] |y| { assert(y < 9); y })\n}\n\nfn main() -> u32 needs(Abort) {\n    small(3)\n}\n"
+  }
+}
