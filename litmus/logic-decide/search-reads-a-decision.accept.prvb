@@ -1,0 +1,28 @@
+//~ question: Does `g.search` read a `decide!` of any form, in a fact, a goal and a condition?
+//~ spec: logic.decide.facts, logic.strategy.search
+
+use std::logical::DecidableEq;
+use std::proof::Goal;
+
+#[decidable]
+logic fn even(n: Nat) -> Prop { n % 2 === 0 }
+
+logic fn flag(n: Nat) -> Nat { if decide!(even(n)) { 1 } else { 0 } }
+
+logic fn known(n: Nat, h: @(even(n))) -> @(flag(n) === 1) { prove!(_) by |g: Goal| g.search(names!(flag)) }
+logic fn denied(n: Nat, h: @(!even(n))) -> @(flag(n) === 0) { prove!(_) by |g: Goal| g.search(names!(flag)) }
+logic fn fact(n: Nat, h: @(decide!(even(n)) === true)) -> @(even(n)) { prove!(_) by |g: Goal| g.search(names!()) }
+logic fn goal(n: Nat, h: @(even(n))) -> @(decide!(even(n) && n <= n + 1) === true) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+logic fn cases(n: Nat, p: Prop, h: @(even(n) ==> p)) -> @(flag(n) === 0 || p) {
+    prove!(_) by |g: Goal| g.search(names!(flag))
+}
+logic fn parts(n: Nat, m: Nat, h: @(even(n)), l: @(m <= 3)) -> @((if decide!(!even(n) || m <= 3) { 1 } else { 0 }) === 1) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+logic fn generic<T: Copy + DecidableEq>(x: T, y: T, z: T, h: @(x === y), j: @(y === z)) -> @((if decide!(x === z) { 1 } else { 0 }) === 1) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+fn main() {}

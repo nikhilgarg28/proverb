@@ -255,6 +255,20 @@ only the current rules; the history lives here.
 - A `return` accepts the same open locals as `end` (`core.check.return`).
   It asked for "moved-out or plain", which the model never did.
 
+### Slice operations are methods with Rust's names
+
+- `std::slice` had 103 free functions. The ones Rust has are now methods on
+  `[T]`, with Rust's argument order: `s.last()` takes no index,
+  `s.binary_search(&k)` returns a `Result`, and callbacks go by value. Where
+  Rust returns an `Option`, they take a proof and return the value itself.
+  The other functions are gone. Indexing, `std::mem::replace` and a comparison
+  with `s.len()` say the same.
+- Element, split and bulk-write contracts promise snapshots, so a type whose
+  model leaves out a field keeps that field too.
+- A proof inside an accessor's entry that is known at once no longer rests on
+  an entry known only when the access ends (`fn.accessor.yield`). The
+  compiler rejected its own output for such a call.
+
 ### Named results are one dependent tuple (RFC 0077, accepted, being built)
 
 - A function's named results are the parts of one dependent tuple in every

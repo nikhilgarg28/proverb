@@ -185,15 +185,15 @@ fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
         "fn wrong_value<k: Lifetime>(s: Ref<k, [u32]>, i: usize, other: Ref<k, u32>) -> (x: Option<Ref<k, u32>>) "
         "needs(&Alive<k>) gives(@(match x { Some(v) => v === other, None => true, })) "
         "{ project_index(s, i) }",
-        "fn past_end(s: &mut [u32]) { let _rest = &mut advance_mut(&mut s, 1); }",
+        "fn past_end(s: &mut [u32]) { let _rest = &mut s[1..]; }",
         "fn wrong(s: &[u32]) { using s.lend() as r { let it = r.iter(); "
         "let _wrong: @(it.source.pos === 1) = _; } }",
         "fn wrong(s: &[u32]) { using s.lend() as r { let mut it = r.iter(); "
         "let _item = it.next(); let _wrong: @(it.source.pos === 0) = _; } }",
-        "fn exhausted(s: &[u32]) { let end = &advance(&s, s.len()); "
-        "let (_x, _tail) = &next(&end); }",
+        "fn exhausted(s: &[u32]) { let end = &s[s.len()..]; "
+        "let (_x, _tail) = &end.split_first(); }",
         "fn wrong(s: &mut [u32]) -> (r: &mut [u32]) "
-        "gives(@(final!(s) === s)) { advance_mut(&mut s, 0) }",
+        "gives(@(final!(s) === s)) { s[0..] }",
         "fn wrong(a: &mut [u32; 2]) -> (s: &mut [u32]) "
         "gives(@(final!(a) === a)) { a.as_mut_slice() }",
         "fn bad(s: &[u32]) { for i in 0usize..s.len() { let _x = s[s.len()]; } }",
@@ -202,9 +202,9 @@ fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
           for method in ("windows", "chunks", "rchunks", "chunks_exact", "rchunks_exact")],
         *[f"fn bad(s: &mut [u32]) {{ using s.lend_mut() as r {{ let _it = r.{method}(0); }} }}"
           for method in ("chunks_mut", "rchunks_mut", "chunks_exact_mut", "rchunks_exact_mut")],
-        "fn bad(a: &[u32]) { let (x, r) = &next(&a); }",
-        "fn bad(a: &mut [u32]) { let (x, r) = &mut next_back_mut(&mut a, 0); }",
-        "fn bad(a: &[u32]) { let r = &advance(&a, 1); }",
+        "fn bad(a: &[u32]) { let (x, r) = &a.split_first(); }",
+        "fn bad(a: &mut [u32]) { let (x, r) = &mut a.split_last_mut(); }",
+        "fn bad(a: &[u32]) { let r = &a[1..]; }",
         "fn bad(a: &mut [u32; 2], i: usize) needs(&()) { "
         "<[u32; 2] as IndexMut<usize>>::index_mut(&mut a, i) = 42; }",
         "fn bad<T: Index<I>, I>(a: &T, i: I) -> &T::Output "
@@ -212,8 +212,7 @@ fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
         "fn bad<T: IndexMut<I>, I>(a: &mut T, i: I) -> &mut <T as Index<I>>::Output "
         "needs(&<T as Index<I>>::Needs, &()) { &mut a[i] }",
     ]:
-        case.write_text("use std::array::{next, next_back_mut, advance, advance_mut};\n"
-                        "use std::ops::{Index, IndexMut};\n" + bad)
+        case.write_text("use std::ops::{Index, IndexMut};\n" + bad)
         run = subprocess.run([DRIVER, "check", case], cwd=tmp,
                              capture_output=True, text=True)
         if run.returncode == 0 or "P0312" not in run.stderr + run.stdout:

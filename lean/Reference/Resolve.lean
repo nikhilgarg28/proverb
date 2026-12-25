@@ -54,7 +54,7 @@ def prelude : List (String × String) :=
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
    ("Or", "logical"), ("Exists", "logical"),
    ("snap", "logical"), ("final", "logical"),
-   ("check", "proof"), ("compute", "proof"), ("linear", "proof"),
+   ("check", "proof"), ("compute", "proof"), ("linear", "proof"), ("search", "proof"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
    ("Any", "any")]
 
