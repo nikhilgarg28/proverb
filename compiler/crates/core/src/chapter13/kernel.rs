@@ -4650,6 +4650,14 @@ impl<'p> Kernel<'p> {
         env.fork()
     }
 
+    /// Names what the judgements asked next are for, where they are kept
+    /// ([`CheckedLogicEnv::record`]).
+    pub(super) fn checking(&self, name: &str) {
+        if let Ok(env) = &*self.env.borrow() {
+            env.recording(name);
+        }
+    }
+
     /// This kernel, for the workers of a pass to each make their own copy
     /// of. Call it only after the global checks. Nothing can be admitted
     /// while it is held.
@@ -8763,6 +8771,28 @@ mod graph_tests {
         for body in 0..3 {
             let st = &mut Store::over_sealed(lib.clone());
             assert_eq!(k.check(st, &l, &h, &l[1].1), Ok(()), "body {body}");
+        }
+    }
+
+    /// The same for terms of the library's that name no variable, whatever
+    /// the context: what they were lowered to went with the first body.
+    #[test]
+    fn a_library_term_is_lowered_again_for_the_next_body() {
+        let mut lib = crate::chapter13::new_store();
+        let k = Kernel::new(&mut lib, crate::chapter13::prelude());
+        // the snapshot types of three tuples
+        let [a, b, c] = [("Nat", "Bool"), ("Bool", "Nat"), ("Nat", "Nat")].map(|(x, y)| {
+            let parts = [x, y].map(|t| {
+                let t = mk::c(&mut lib, t, &[]);
+                mk::scalar(&mut lib, t)
+            });
+            let s = positional(&mut lib, "", parts.to_vec());
+            mk::shape_ty(&mut lib, s)
+        });
+        let lib = std::sync::Arc::new(lib);
+        for (first, then) in [(a, b), (b, a), (c, b), (a, c)] {
+            let st = &mut Store::over_sealed(lib.clone());
+            assert!(!k.same(st, &[], &first, &then));
         }
     }
 

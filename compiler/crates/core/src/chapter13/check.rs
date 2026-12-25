@@ -7654,6 +7654,20 @@ pub fn check_program_over(
     check_parallel(st, p, search, Some(library), 1)
 }
 
+/// Every judgement that checking `p`, a finished library that no other
+/// precedes, rests on besides its definitions: what the kernel is asked
+/// for the bodies and implementations. `logic` is what `p` was admitted
+/// to. Nothing is searched for, so `p` has every proof written.
+pub fn judgements(
+    st: &mut Store,
+    p: &Program,
+    mut logic: CheckedLogicEnv,
+) -> Chk<crate::proof_kernel::Judgements> {
+    logic.record();
+    let mut logic = Some(logic);
+    check_program_bodies(st, p, None, None, 1, None, Some(&mut logic))?;
+    Ok(logic.expect("a checked program is admitted").recorded())
+}
 /// The same global admission and body obligations as check_program_over.
 /// Only the final independent function judgments may run concurrently.
 pub fn check_parallel(
@@ -9439,10 +9453,12 @@ fn check_program_bodies(
 fn check_job(
     k: &Kernel<'_>,
     st: &mut Store,
+    name: &str,
     sig: &FnSig,
     body: &Stmt,
     search: Option<&dyn Search>,
 ) -> Chk<BodyResult> {
+    k.checking(name);
     let result = check_recorded(k, st, sig, body, search);
     let (signatures, ran) = k.take_reads();
     let mut result = result?;
@@ -9504,6 +9520,7 @@ fn check_local(
                         let mut local = Store::over_sealed(shared.clone());
                         let Some(i) = i.checked_sub(first) else {
                             kernel.rescope(vec![]);
+                            kernel.checking(impl_owner(impls[i]));
                             impl_ok(&kernel, &mut local, impls[i])?;
                             // Only bodies record what they read.
                             kernel.take_reads();
@@ -9513,7 +9530,7 @@ fn check_local(
                         let body = &*job.body.read();
                         kernel.rescope(super::any::fn_scope(&mut local, job.sig, body));
                         let BodyResult { mut fills, reads } =
-                            check_job(&kernel, &mut local, job.sig, body, search)?;
+                            check_job(&kernel, &mut local, job.name, job.sig, body, search)?;
                         if fills.is_empty() {
                             return Ok(Some((reads, None)));
                         }
@@ -9557,6 +9574,7 @@ fn check_local(
         return Ok(out);
     }
     for i in impls {
+        k.checking(impl_owner(i));
         impl_ok(&k, st, i)?;
     }
     if tracking {
@@ -9576,7 +9594,7 @@ fn check_local(
         }
         let body = body.read();
         k.rescope(super::any::fn_scope(st, sig, &body));
-        match check_job(&k, st, sig, &body, search) {
+        match check_job(&k, st, name, sig, &body, search) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);
                 if !fills.is_empty() {

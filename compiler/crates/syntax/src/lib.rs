@@ -54,10 +54,11 @@ impl Parsed {
         if self.ordinals.is_some() || !self.diags.is_empty() || self.tree.is_empty() {
             return None;
         }
-        let mut bytes = Vec::with_capacity(4 + 13 * self.tree.len() + 8 * self.comments.len());
+        let mut bytes =
+            Vec::with_capacity(4 + tree::ROW * self.tree.len() + 8 * self.comments.len());
         bytes.extend((self.tree.len() as u32).to_le_bytes());
         for elem in self.tree.flat().iter() {
-            bytes.push(elem.kind as u8);
+            bytes.extend(elem.kind.tag());
             bytes.extend(elem.start.to_le_bytes());
             bytes.extend(elem.end.to_le_bytes());
             bytes.extend(elem.next.to_le_bytes());
@@ -85,10 +86,10 @@ impl Parsed {
         }
         let (count, bytes) = bytes.split_at_checked(4)?;
         let count = word(count);
-        let (nodes, comments) = bytes.split_at_checked((count as usize).checked_mul(13)?)?;
+        let (nodes, comments) = bytes.split_at_checked((count as usize).checked_mul(tree::ROW)?)?;
         let mut elems = Vec::with_capacity(if image.is_some() { 0 } else { count as usize });
         let mut ends = vec![count];
-        for (i, node) in nodes.as_chunks::<13>().0.iter().enumerate() {
+        for (i, node) in nodes.as_chunks::<{ tree::ROW }>().0.iter().enumerate() {
             let i = i as u32;
             while ends.last() == Some(&i) {
                 ends.pop();
@@ -281,11 +282,11 @@ mod image_tests {
         assert_eq!(original.tree.image_work(), (len, len));
         // Invalid tag, broken nesting and a non-character boundary in an
         // otherwise unrequested row must all fail at load time.
-        let last = 4 + (len - 1) * 13;
+        let last = 4 + (len - 1) * tree::ROW;
         for (at, data) in [
-            (last, vec![255]),
-            (last + 9, vec![0; 4]),
-            (last + 5, ((text.len() - 1) as u32).to_le_bytes().to_vec()),
+            (last, vec![255; 2]),
+            (last + 10, vec![0; 4]),
+            (last + 6, ((text.len() - 1) as u32).to_le_bytes().to_vec()),
         ] {
             let mut bad = bytes.clone();
             bad[at..at + data.len()].copy_from_slice(&data);

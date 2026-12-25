@@ -693,6 +693,11 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
             continue;
         }
         let checked = Checked13::new(&mut st, &program).unwrap();
+        let mut target = proverb_target::Target::LITTLE_64;
+        if let Some(bits) = program.pointer_width {
+            target.pointer_width = proverb_target::PointerWidth::from_bits(bits).unwrap();
+        }
+        target.scalar_align = program.scalar_align;
         for specialization in [
             Specialization::AlwaysShare,
             Specialization::AlwaysSpecialize,
@@ -703,11 +708,18 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
                     specialization,
                     entries,
                 };
-                let plan = Erasure::new(&checked, proverb_target::Target::LITTLE_64, policy)?;
+                let plan = Erasure::new(&checked, target, policy)?;
                 let roots = program.fns.names().filter(|n| plan.root(n).is_some());
                 plan.collect(threads).map(|p| (p, roots.count()))
             };
-            let (all, roots) = erase(Entries::All, 1).unwrap();
+            let (all, roots) = match erase(Entries::All, 1) {
+                // a type that has no layout at the arguments of one instance
+                Err(e) if e.kind == ErrorKind::Refused => {
+                    assert_eq!(erase(Entries::All, 8).unwrap_err(), e, "{name}");
+                    continue;
+                }
+                erased => erased.unwrap_or_else(|e| panic!("{name}: {e:?}")),
+            };
             let (called, _) = erase(Entries::Called, 1).unwrap();
             assert_same_but_for_uncalled(&name, &all, &called, roots);
             assert_eq!(called, erase(Entries::Called, 8).unwrap().0, "{name}");

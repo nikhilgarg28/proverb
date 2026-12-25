@@ -761,6 +761,13 @@ fn a_measured_logic_fn_opens_at_run_time_values() {
     assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
 }
 
+/// A logic fn with a measure may match on the value it measures, and its
+/// equation is proved through the `match` (`logic.fn.total`).
+#[test]
+fn a_measured_logic_fn_matches_on_its_measured_value() {
+    assert_source_returns_42(include_str!("source-runs/match-on-measured-value.prvb"));
+}
+
 #[test]
 fn select_the_first_matching_borrowed_payload() {
     for text in [
