@@ -1002,7 +1002,7 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     assert!(arms[1].1.0.is_none(), "Empty binds nothing");
     // `s` is moved in the `Dot` arm only; its enum is plain, so the join
     // after the match takes it as unavailable (`values.open.join`).
-    fill_check(&p).expect("a plain scrutinee merges at the join");
+    fill_check(&p.after(c::prelude())).expect("a plain scrutinee merges at the join");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.
@@ -3998,7 +3998,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         name: "lib::Holding".into(),
         c_abi: false,
         type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
-        indices: vec!["x".into()],
+        indices: vec![("x".into(), c::LogicalTy::None)],
         fields: vec![("_seal".into(), c::Ty::unit())],
         proofs: vec![],
         plain: true,
