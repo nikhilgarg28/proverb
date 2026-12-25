@@ -5710,6 +5710,33 @@ fn main() -> u32 {
     assert!(c.contains("(pv_arg0);"), "{c}");
 }
 
+/// A place whose type has no value at run time is returned as nothing, from
+/// a shared body too.
+#[test]
+fn a_function_returns_a_borrowed_permission() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"returned_permission\"\n",
+    );
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/returned-permission.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 #[test]
 fn index_and_range_need_bounds_proofs() {
     let w = Workspace::new();
@@ -9319,7 +9346,7 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
 /// The examples of proof strategies (RFC 0101), each checked the same way.
 #[test]
 fn proof_strategy_packages_reach_their_verdicts() {
-    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 66);
+    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 70);
 }
 
 /// The laws that a derive writes prove themselves on types of each shape,
@@ -11371,6 +11398,21 @@ fn closures_borrow_slices_and_text() {
             );
         }
     }
+}
+
+/// A proof by cases in a closure of a run-time function, of a goal that
+/// holds a proof itself, as `s[j]` does.
+#[test]
+fn a_closure_proves_a_goal_about_an_element_by_cases() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"closure_cases\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-cases.prvb"),
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 }
 
 /// The key of a `using` block, a number and a logical parameter in the type

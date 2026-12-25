@@ -27,7 +27,9 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
-use proverb_core::chapter13::terms::{ShapeView, Terms, View, instantiate, mk, shift, unshift};
+use proverb_core::chapter13::terms::{
+    self, ShapeView, Terms, View, instantiate, mk, shift, unshift,
+};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store};
 
@@ -35,9 +37,9 @@ use super::arrays::{AtLengths, Measured};
 use super::embedded::SetAside;
 use super::term::{
     Along, Tm, abstract_term, any, any_part, app, args_of, beta_head, bind_var, bool_const,
-    bool_eq, bool_value, closed, each, each_of, eq_at, eq_parts, has_loose, head, head_const,
-    is_const, is_nat, konst, lacks, lets, negation, occurs, pi, plain_parts, replace, rewrite_term,
-    spine, subst_var, tm, under, used, value_parts, visit,
+    bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts, field, has_loose, head,
+    head_const, is_const, is_nat, konst, lacks, lets, negation, occurs, pi, plain_parts, replace,
+    rewrite_term, spine, subst_var, tm, under, used, value_parts, visit,
 };
 use super::{by_form, deciders, decisions, equations as steps};
 
@@ -328,11 +330,13 @@ fn check_aside(
     a: &c::LogicalTy,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
-    if let Some(aside) = SetAside::of(k, st, l, a) {
-        let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
-        return aside.restore(st, p);
-    }
-    check_scope(plans, k, st, l, a, failure)
+    k.keeping_found(|| {
+        if let Some(aside) = SetAside::of(k, st, l, a) {
+            let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
+            return aside.restore(st, p);
+        }
+        check_scope(plans, k, st, l, a, failure)
+    })
 }
 
 /// [`check`] in a scope whose large proofs are set aside.
@@ -1131,6 +1135,16 @@ pub(super) fn split_fact(
         split_fact(k, st, left, a, out);
         split_fact(k, st, right, b, out);
     }
+    // `true === b` is also `b === true`, which is how each step reads a `bool`.
+    if let Some([ty, value, b]) = eq_parts(st, t)
+        && is_const(st, ty, "Bool")
+        && bool_value(st, value).is_some()
+        && bool_value(st, b).is_none()
+    {
+        let e = Along::new(ty, value, b, p).back(st);
+        let turned = tm!(st, ["Eq" @[1] ty b value]);
+        split_fact(k, st, e.h, turned, out);
+    }
     // `b` known `true` (or `false`) is also the equation `b === true`,
     // which it is in the kernel: so the halves of a `<==>` about `b`
     // apply to it.
@@ -1199,7 +1213,7 @@ fn facts_after(
             split_fact(k, st, x, t, &mut out);
         } else if let Some(shape) = b.shape()
             && let ShapeView::Scalar { r#type } = st.shape_view(shape)
-            && r#type == c::tree::id(st, &c::tree::char_ty())
+            && r#type == k.char_ty(st)
             && let Some([nat, range]) = args_of(st, r#type, "PSigma")
         {
             // Scalar validity travels with the snapshot even across a call.
@@ -1893,11 +1907,11 @@ fn solve_reporting(
     let defs = definitions(st, l);
     let read = |st: &mut Store, t: Tm| {
         let t = t.subst(st, &defs);
-        record_fields(st, t)
+        written_fields(st, t, &mut FxMap::default())
     };
     let goal = stated.subst(st, &defs);
     let goal = component_comparisons(k, st, l, goal, &mut FxMap::default());
-    let goal = record_fields(st, goal);
+    let goal = written_fields(st, goal, &mut FxMap::default());
     let changed = goal != stated;
     let a = &prop(goal);
     if let Some(p) = comparison_iff(k, st, l, goal).or_else(|| ordering_prefix(k, st, l, goal))
@@ -2799,9 +2813,6 @@ impl<'a> Moves<'a> {
             let done = if pass == 0 { done } else { 0 };
             let mut again = false;
             for (e, premises) in self.eqs.iter().zip(&mut self.premises).skip(done) {
-                if let Some((k, l)) = self.scope {
-                    t = respelled(k, st, l, t, e.t);
-                }
                 let Some((at, body)) = moved_once(st, t, e) else {
                     continue;
                 };
@@ -2951,8 +2962,7 @@ fn read_along(
     // the goal, moved along every equation it names
     let mut back = vec![];
     for e in eqs.all {
-        let g = respelled(k, st, l, goal, e.t);
-        if let Some((at, body)) = moved_once(st, g, e) {
+        if let Some((at, body)) = moved_once(st, goal, e) {
             back.push((*e, body));
             goal = at;
         }
@@ -2968,37 +2978,9 @@ fn read_along(
     })
 }
 
-/// `t` with the model `call` of a value written one way. A generic
-/// contract maps an enum's payloads with explicit cases, which at a
-/// concrete call are the caller's structural model by conversion.
-fn respelled(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    mut t: Tm,
-    call: Tm,
-) -> Tm {
-    let Some(value) = modeled(st, call) else {
-        return t;
-    };
-    let mut others: Vec<Tm> = vec![];
-    any(st, t, &mut |u| {
-        if modeled(st, u) == Some(value) && u != call && !has_loose(st, u) {
-            others.push(u);
-        }
-        false
-    });
-    for u in others {
-        if same(k, st, l, u, call) {
-            t = rewrite_term(st, t, u, call).unwrap_or(t);
-        }
-    }
-    t
-}
-
 /// The run-time value whose model `t` is: `v` of `M[v]`, written as a
 /// model or as the cases that map its payload.
-fn modeled(st: &Store, t: Tm) -> Option<Tm> {
+pub(super) fn modeled(st: &Store, t: Tm) -> Option<Tm> {
     match st.tm_view(t) {
         View::Model { t, .. } | View::Cases { t, .. } => Some(t),
         _ => None,
@@ -3031,85 +3013,24 @@ fn abstract_outside_proofs(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Opt
     (!left).then_some(out)
 }
 
-/// `t` with each field of a record value written out replaced by that
-/// field's value.
-pub(super) fn record_fields(st: &mut Store, t: Tm) -> Tm {
-    fn written(st: &Store, t: Tm) -> bool {
-        matches!(st.tm_view(t), View::Field { t, .. }
-            if matches!(st.tm_view(t), View::Record { .. }))
+/// `t` with each field of a value that is written out, whole or by the fields
+/// that were assigned, replaced by that field's value.
+pub(super) fn written_fields(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
+    if !st.info(t.0).has_other_core() {
+        return t;
     }
-    fn go(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
-        if let Some(&r) = memo.get(&t) {
-            return r;
-        }
-        let r = match st.tm_view(t) {
-            View::Field { t: r, f } => {
-                let r = go(st, r, memo);
-                match field_value(st, r, f) {
-                    Some(v) => v,
-                    None => {
-                        let f = st.name(f).to_owned();
-                        mk::field(st, r, &f)
-                    }
-                }
-            }
-            View::App { f, a } => {
-                let (f, a) = (go(st, f, memo), go(st, a, memo));
-                mk::app(st, f, a)
-            }
-            View::Lam { domain, body } => {
-                let (domain, body) = (go(st, domain, memo), go(st, body, memo));
-                mk::lam(st, domain, body)
-            }
-            View::Pi { domain, body } => {
-                let (domain, body) = (go(st, domain, memo), go(st, body, memo));
-                mk::pi(st, domain, body)
-            }
-            View::LetE { ty, value, body } => {
-                let [ty, value, body] = [ty, value, body].map(|t| go(st, t, memo));
-                mk::let_e(st, ty, value, body)
-            }
-            View::Record { s, values } => {
-                let values: Vec<Tm> = st.tms_items(values);
-                let values: Vec<Tm> = values.into_iter().map(|v| go(st, v, memo)).collect();
-                mk::record(st, s, &values)
-            }
-            View::Variant { s, v, values } => {
-                let (v, values) = (st.name(v).to_owned(), st.tms_items(values));
-                let values: Vec<Tm> = values.into_iter().map(|v| go(st, v, memo)).collect();
-                mk::variant(st, s, &v, &values)
-            }
-            _ => t,
-        };
-        memo.insert(t, r);
-        r
+    if let Some(&r) = memo.get(&t) {
+        return r;
     }
-    let mut found = false;
-    each(st, t, value_parts, &mut |t| {
-        found |= written(st, t);
-        found
-    });
-    if found {
-        go(st, t, &mut FxMap::default())
-    } else {
-        t
+    let mut r = terms::map_children(st, t, &mut |st, x, _| {
+        Ok::<_, std::convert::Infallible>(written_fields(st, x, memo))
+    })
+    .unwrap_or_else(|never| match never {});
+    if let View::Field { t: of, f } = st.tm_view(r) {
+        r = field(st, of, f);
     }
-}
-
-/// The value of the field `f` of `r`, a record value written out.
-fn field_value(st: &Store, r: Tm, f: proverb_store::terms::Sym) -> Option<Tm> {
-    let View::Record { s, values } = st.tm_view(r) else {
-        return None;
-    };
-    let ShapeView::Record { fields, .. } = st.shape_view(s) else {
-        return None;
-    };
-    let (fields, values) = (st.parts_items(fields), st.tms_items(values));
-    if fields.len() != values.len() {
-        return None;
-    }
-    let i = fields.iter().position(|(g, _)| *g == f)?;
-    Some(values[i])
+    memo.insert(t, r);
+    r
 }
 
 /// A number for the names a step adds, `{stem}{n}` and `{stem}{n}.i`,
@@ -3273,7 +3194,30 @@ pub(super) fn derive(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<Tm> {
-    derive_reporting(k, st, l, a, None, &mut None)
+    derive_with(k, st, l, a, None)
+}
+
+/// [`derive`], reusing the cancellation plans of `plans`, which make a proof
+/// faster to find and never find another. A goal that was asked for before in
+/// this scope is not searched for again.
+fn derive_with(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
+) -> Option<Tm> {
+    let goal = prop_of(a);
+    if let Some(goal) = goal
+        && let Some(found) = k.found(l, goal)
+    {
+        return found;
+    }
+    let found = derive_reporting(k, st, l, a, plans, &mut None);
+    if let Some(goal) = goal {
+        k.keep_found(l, goal, found);
+    }
+    found
 }
 
 fn derive_reporting(
@@ -3304,7 +3248,7 @@ fn derive_reporting(
     }
     // Preserve the plan store on mandatory subgoals. Keep speculative
     // alternatives (including either side of Or) on ordinary derive.
-    let required = |st: &mut Store, t: Tm| derive_reporting(k, st, l, &prop(t), plans, &mut None);
+    let required = |st: &mut Store, t: Tm| derive_with(k, st, l, &prop(t), plans);
     // A goal under a `let` is its body at the value.
     if let View::LetE { value, body, .. } = st.tm_view(goal) {
         let goal = instantiate(st, body, value);
@@ -3392,7 +3336,7 @@ fn by_form(
     plans: Option<&super::linear::Plans>,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
-    let required = |st: &mut Store, t: Tm| derive_reporting(k, st, l, &prop(t), plans, &mut None);
+    let required = |st: &mut Store, t: Tm| derive_with(k, st, l, &prop(t), plans);
     let mut linear = |st: &mut Store| match super::linear::prove_id(k, st, l, goal, plans) {
         Ok(p) => Some(p),
         Err(why) => {
@@ -4443,15 +4387,7 @@ fn compute_branch(
 /// Each occurrence of a read has a different fill slot. Within one
 /// statement reads of the same local observe the same version.
 pub(super) fn same_site(st: &mut Store, a: Tm, b: Tm) -> bool {
-    fn normalized(st: &mut Store, t: Tm) -> Tm {
-        let reads: Vec<(u32, Tm)> = t
-            .holes(st)
-            .into_iter()
-            .filter_map(|(id, x)| Some((id, mk::now(st, 0, &x?))))
-            .collect();
-        t.fill(st, &reads)
-    }
-    a == b || normalized(st, a) == normalized(st, b)
+    a == b || by_place(st, a) == by_place(st, b)
 }
 
 /// The last fact of the scope that states `goal`, word for word.
@@ -6156,14 +6092,15 @@ fn known_constructors(
 }
 
 /// Whether `t` is a variable, or the model of a run-time place. That of an
-/// integer is the number it holds, its first component.
+/// integer is the number it holds, its first component, and that of a
+/// `bool` or a `char` is the place's snapshot itself.
 fn named_value(st: &Store, t: Tm) -> bool {
     fn number(st: &Store, t: Tm) -> Option<Tm> {
         let [ty, _, of] = args_of(st, t, "PSigma.fst")?;
         (is_const(st, ty, "Nat") || is_const(st, ty, "Int")).then_some(of)
     }
-    let of = modeled(st, t).or_else(|| number(st, t));
-    mk::as_var(st, t).is_some() || of.is_some_and(|of| snapshot_place(st, of).is_some())
+    let place = modeled(st, t).or_else(|| number(st, t)).unwrap_or(t);
+    snapshot_place(st, place).is_some()
 }
 
 /// The fact `g : f`, a match on a value that equations of `known` fix,
@@ -6895,6 +6832,38 @@ mod comparison_tests {
         assert_eq!(stored_comparison(&k, st, &marked, &target), Some(t));
         let hole = super::super::holes::written_proof(7);
         assert_eq!(solve_id(None, hole, &k, st, &marked, &target), Err(None));
+    }
+
+    #[test]
+    fn a_goal_is_searched_for_once_in_a_scope_of_a_hole() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = super::prop(tm!(st, ["Nat"]));
+        let [x, y] = ["x", "y"].map(|v| mk::var(st, v));
+        let (goal, less) = (
+            tm!(st, ["Nat.le" x y]),
+            tm!(st, ["Nat.le" ["Nat.succ" x] y]),
+        );
+        let l = [
+            ("x".to_string(), nat.clone()),
+            ("y".to_string(), nat),
+            ("h".to_string(), super::prop(less)),
+        ];
+        let proof = derive_t(&k, st, &l, goal).expect("no hole, so nothing is kept");
+        k.keeping_found(|| {
+            assert_eq!(derive_t(&k, st, &l, goal), Some(proof));
+            assert_eq!(k.found(&l, goal), Some(Some(proof)));
+            // another scope, though it begins with the same facts
+            assert_eq!(k.found(&l[..2], goal), None);
+            assert_eq!(derive_t(&k, st, &l[..2], goal), None);
+            assert_eq!(k.found(&l[..2], goal), Some(None));
+            // the answer kept is the one given
+            k.keep_found(&l, goal, None);
+            assert_eq!(derive_t(&k, st, &l, goal), None);
+        });
+        // the next hole starts anew
+        assert_eq!(k.found(&l, goal), None);
+        assert_eq!(derive_t(&k, st, &l, goal), Some(proof));
     }
 
     #[test]

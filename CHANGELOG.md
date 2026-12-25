@@ -19,6 +19,17 @@ only the current rules; the history lives here.
 - `Box`, `Vec` and `Arena` always name their allocator.
 - A call or variable whose type nothing says is the error `P0334`.
 
+### `by search` (RFC 0144, accepted, being built)
+
+- `search` is in the prelude beside `check`, `compute` and `linear`, so
+  `prove!(_) by search` replaces `prove!(_) by |g: Goal| g.search(names!())`
+  (`logic.prove.strategy`).
+
+### Equal structs have equal fields (RFC 0141, accepted, not on main yet)
+
+- From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
+  goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
 ### What `needs` and `gives` are
 
 - Chapter 4 says that they are sugar for a longer parameter and result list, and
@@ -46,6 +57,12 @@ only the current rules; the history lives here.
   ([chapter 140](spec/140-proposed-asm-core.md)). Before, the arm could use the payload and knew
   nothing about the union.
 - The core writes an asm block as two statements, and its labels as a group of join points.
+
+### Memory operands of asm code in the core (RFC 0142, accepted, not built)
+
+- The core writes an instruction's operand in memory as a kind of argument of its own, for places in
+  the function's own frame ([chapter 142](spec/142-proposed-asm-memory-operands.md)). Nothing changes
+  in what a source program means.
 
 ### Labels in asm code (RFC 0130, accepted, not built)
 
@@ -244,6 +261,20 @@ only the current rules; the history lives here.
   left it out.
 - A `return` accepts the same open locals as `end` (`core.check.return`).
   It asked for "moved-out or plain", which the model never did.
+
+### Slice operations are methods with Rust's names
+
+- `std::slice` had 103 free functions. The ones Rust has are now methods on
+  `[T]`, with Rust's argument order: `s.last()` takes no index,
+  `s.binary_search(&k)` returns a `Result`, and callbacks go by value. Where
+  Rust returns an `Option`, they take a proof and return the value itself.
+  The other functions are gone. Indexing, `std::mem::replace` and a comparison
+  with `s.len()` say the same.
+- Element, split and bulk-write contracts promise snapshots, so a type whose
+  model leaves out a field keeps that field too.
+- A proof inside an accessor's entry that is known at once no longer rests on
+  an entry known only when the access ends (`fn.accessor.yield`). The
+  compiler rejected its own output for such a call.
 
 ### Named results are one dependent tuple (RFC 0077, accepted, being built)
 
