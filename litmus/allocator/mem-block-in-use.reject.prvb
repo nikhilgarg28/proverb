@@ -2,14 +2,14 @@
 //~ spec: mem.block
 //~ rfc: 0090
 
-use std::alloc::{Arena, Global, Raw};
+use std::alloc::{Arena, Raw};
 use std::mem::{INLINE, MemBlock};
 use std::perm::Heap;
 
 fn main() -> u32 needs(Heap) {
     let mut page = MemBlock<64, 16>::new();
     using<a> &mut page as p {
-        let (k, arena) = Arena::start_in(Raw<a, 64>::adopt<16, INLINE>(p), 64, 16, Global {});
+        let (k, arena) = Arena::start_in(Raw<a, 64>::adopt<16, INLINE>(p), 64, 16, Malloc {});
         0
     } //~ error[P0316]: `Fresh<a, 64, 16, INLINE>`
 }

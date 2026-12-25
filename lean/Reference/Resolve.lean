@@ -43,7 +43,7 @@ def prelude : List (String × String) :=
   [("Option", "option"), ("Some", "option"), ("None", "option"),
    ("Result", "result"), ("Ok", "result"), ("Err", "result"),
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
-   ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
+   ("Malloc", "alloc"), ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
    ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
@@ -356,13 +356,14 @@ def below (w : World) (m above : Nat) : Bool :=
   a.pkg == b.pkg && a.path.size < b.path.size && a.path.isPrefixOf b.path
 
 /-- Whether a declaration can be seen from a file (`mod.vis`). A private one
-is seen in the modules below its own too (`mod.vis.default`). -/
+is seen in the modules below its own too (`mod.vis.default`), also where the
+module is written as two blocks. -/
 def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   match it.vis with
   -- A completed declaration remains visible in the spec that declares it.
   | .file => it.file == file || it.spec.any (·.1 == file) || w.below fm it.module
-  | .modl => it.module == fm
+  | .modl => it.module == fm || (w.files[it.file]!.src.block.isSome && w.below fm it.module)
   | .pkg => w.modules[it.module]!.pkg == w.modules[fm]!.pkg
   | .pub => true
 
@@ -514,11 +515,12 @@ where
 def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let name ← words.head?
   let wf := w.files[fi]!
-  -- the file's imports, then, in a module loaded from its module roots,
-  -- its other files' (`moduleImports`)
-  let sources := #[fi] ++ (if w.isLibrary wf.pkg then
-    ((List.range w.files.size).filter fun j => j != fi && w.files[j]!.module == wf.module).toArray
-    else #[])
+  -- the file's imports, then its module's other files': the two blocks of
+  -- a module share theirs (`mod.spec.items`), and so do the files of one
+  -- loaded from its module roots (`moduleImports`)
+  let sources := #[fi] ++ ((List.range w.files.size).filter fun j =>
+    j != fi && w.files[j]!.module == wf.module &&
+      (w.isLibrary wf.pkg || (wf.src.block.isSome && w.files[j]!.src.block.isSome))).toArray
   let imported := sources.toList.findSome? fun j =>
     let f := w.files[j]!.src
     (f.nodes 0).toList.findSome? fun n => Id.run do
