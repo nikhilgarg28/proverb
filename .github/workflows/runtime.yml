@@ -21,7 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: compiler
@@ -48,7 +49,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - name: Select LLVM 23
         run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - name: Install measurement dependencies on hosted runner
