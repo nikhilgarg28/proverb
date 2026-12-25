@@ -1,6 +1,7 @@
 // Values of one to five words as arguments and results, with bytes that mean
 // nothing in several places. Each function calls itself and uses the result
 // afterwards, so that calls are left in an optimized build too.
+//~ exit 42
 #[derive(Copy)]
 struct Four { a: u64, b: u64, c: u64, d: u64 }
 #[derive(Copy)]
