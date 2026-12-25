@@ -5553,6 +5553,13 @@ impl Types<'_> {
         if let t::ExprKind::ConstParam(_) = &place.kind {
             return self.term(place, s);
         }
+        // a constant's number or truth value is the literal it stands for
+        // (`const.use`)
+        if let t::ExprKind::Lit(l @ (t::Lit::Int(_) | t::Lit::Bool(_) | t::Lit::Char(_))) =
+            &place.kind
+        {
+            return self.lit(place, l);
+        }
         if let t::ExprKind::Local(x) = &place.kind
             && !s.is_component(*x)
             && let Some(v) = s.local_at(*x)
@@ -7164,8 +7171,18 @@ impl Types<'_> {
     /// logic reads a static as that starts with it, since a static never
     /// changes.
     pub(super) fn static_value(&self, e: &t::Expr) -> R<c::TmTree> {
+        self.value(e, &mut |part| self.static_value(part))
+    }
+
+    /// The snapshot of a value written out: a literal, or a tuple, struct,
+    /// variant or array of the snapshots `part` gives for what it holds.
+    fn value(
+        &self,
+        e: &t::Expr,
+        part: &mut dyn FnMut(&t::Expr) -> R<c::TmTree>,
+    ) -> R<c::TmTree> {
         use t::ExprKind as K;
-        let all = |es: &[t::Expr]| es.iter().map(|e| self.static_value(e)).collect::<R<Vec<_>>>();
+        let shape = || self.snapshot_shape(e.node, e.ty, &mut vec![]);
         Ok(match &e.kind {
             K::Lit(t::Lit::Int(digits)) if let t::Ty::Int(i) = self.d.ty(e.ty) => {
                 let (width, signed) = self.int(*i);
@@ -7179,37 +7196,38 @@ impl Types<'_> {
             K::Lit(t::Lit::Unit) => t_::c("PUnit.unit", &[1]),
             K::Tuple(es) if es.is_empty() => t_::c("PUnit.unit", &[1]),
             K::Tuple(es) => c::TmTree::Record {
-                s: self.snapshot_shape(e.node, e.ty, &mut vec![])?,
-                values: all(es)?,
+                s: shape()?,
+                values: es.iter().map(part).collect::<R<_>>()?,
             },
             K::Struct { fields, base: None } => {
-                let s = self.snapshot_shape(e.node, e.ty, &mut vec![])?;
+                let s = shape()?;
                 let c::ShapeTree::Record { fields: parts, .. } = &s else {
                     return unsupported(e.node, "a struct of this type");
                 };
                 let values = parts
                     .iter()
                     .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
-                        Some((_, x)) => self.static_value(x),
+                        Some((_, x)) => part(x),
                         None => unsupported(e.node, "a struct with a field left out"),
                     })
                     .collect::<R<_>>()?;
                 c::TmTree::Record { s, values }
             }
             K::Variant { variant, fields } => c::TmTree::Variant {
-                s: self.snapshot_shape(e.node, e.ty, &mut vec![])?,
+                s: shape()?,
                 v: variant.clone(),
-                values: all(fields)?,
+                values: fields.iter().map(part).collect::<R<_>>()?,
             },
-            K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => {
-                t_::array_of(self.snapshot_type(e.node, *elem)?, all(es)?)
-            }
+            K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => t_::array_of(
+                self.snapshot_type(e.node, *elem)?,
+                es.iter().map(part).collect::<R<_>>()?,
+            ),
             K::Repeat { value, len } => t_::array_repeated(
                 self.snapshot_type(e.node, value.ty)?,
                 len_tm(len),
-                self.static_value(value)?,
+                part(value)?,
             ),
-            _ => return unsupported(e.node, "this static initializer"),
+            _ => return unsupported(e.node, "this value in logic"),
         })
     }
 
@@ -7271,21 +7289,15 @@ impl Types<'_> {
             }),
             // a borrowed place's content is its referent's
             K::Deref { base, via: None } => self.snapshot(base, s),
-            // a variant built where its snapshot is taken (`snap!(Slot::Uninit)`):
-            // that variant of the shape, its payload's snapshots
+            // a value built where its snapshot is taken: a constant's
+            // (`const.use`), or a variant as in `snap!(Slot::Uninit)`
             // (`types.logical.snapshot`)
-            K::Variant { variant, fields } => {
-                let shape = self.snapshot_shape(e.node, e.ty, &mut vec![])?;
-                let values = fields
-                    .iter()
-                    .map(|f| self.snapshot(f, s))
-                    .collect::<R<Vec<_>>>()?;
-                Ok(c::TmTree::Variant {
-                    s: shape,
-                    v: variant.clone(),
-                    values,
-                })
-            }
+            K::Lit(_)
+            | K::Tuple(_)
+            | K::Struct { .. }
+            | K::Variant { .. }
+            | K::Array(_)
+            | K::Repeat { .. } => self.value(e, &mut |part| self.snapshot(part, s)),
             K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
                 Some(value) => Ok(value),
                 None => unsupported(e.node, "a static of this type in logic"),
