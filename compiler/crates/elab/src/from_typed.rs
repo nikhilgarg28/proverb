@@ -2065,7 +2065,7 @@ impl Env {
                     .ok()
                     .and_then(|s| c::kernel::static_mut_value(s, path))
             } else {
-                tys.static_value(ty, init)
+                tys.static_value(init).ok()
             };
             if let Ok(ty) = tys.ty(st, d.node, ty) {
                 let indices = match &ty {
@@ -2845,14 +2845,11 @@ fn elaborate_with_reads(
             mutable,
             init,
         } => {
-            let t::ExprKind::Lit(lit) = &init.kind else {
-                return unsupported(init.node, "this static initializer");
-            };
             Ok(Elaborated::Static(c::StaticDecl {
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: *mutable,
-                init: tys.literal(st, init, lit)?,
+                init: tys.datum(st, init)?,
             }))
         }
         // a logical type bound to a prelude inductive by language item
@@ -4502,7 +4499,7 @@ pub(crate) fn elaborate_program_over(
                         name,
                         ty: c::Ty::Str,
                         mutable: false,
-                        init: c::Const::Str { value },
+                        init: c::Datum::str(value),
                     });
                 }
                 let contract = adapter.map(|pair| {
@@ -6433,6 +6430,49 @@ impl<'a> Types<'a> {
 }
 
 impl Types<'_> {
+    /// What a static starts with: the constant expression `e`, evaluated
+    /// (`const.expr`).
+    fn datum(&self, st: &mut Store, e: &t::Expr) -> R<c::Datum> {
+        use t::ExprKind as K;
+        let all = |st: &mut Store, es: &[t::Expr]| {
+            es.iter().map(|e| self.datum(st, e)).collect::<R<Vec<_>>>()
+        };
+        Ok(match &e.kind {
+            K::Lit(lit) => c::Datum::Const {
+                c: self.literal(st, e, lit)?,
+            },
+            K::Tuple(es) if es.is_empty() => c::Datum::Const { c: c::Const::Unit },
+            K::Tuple(es) => c::Datum::Fields { xs: all(st, es)? },
+            K::Struct { fields, base: None } => {
+                let declared = match self.ty(st, e.node, e.ty)? {
+                    c::Ty::Named { name, .. } => self.env.structs.get(&name),
+                    _ => None,
+                };
+                let Some(declared) = declared else {
+                    return unsupported(e.node, "a struct of this type");
+                };
+                let xs = declared
+                    .fields
+                    .iter()
+                    .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
+                        Some((_, x)) => self.datum(st, x),
+                        None => unsupported(e.node, "a struct with a field left out"),
+                    })
+                    .collect::<R<_>>()?;
+                c::Datum::Fields { xs }
+            }
+            K::Variant { variant, fields } => c::Datum::Variant {
+                v: variant.clone(),
+                xs: all(st, fields)?,
+            },
+            K::Array(es) => c::Datum::Array { xs: all(st, es)? },
+            K::Repeat { value, .. } => c::Datum::Repeated {
+                x: Box::new(self.datum(st, value)?),
+            },
+            _ => return unsupported(e.node, "this static initializer"),
+        })
+    }
+
     fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
         Ok(match lit {
             t::Lit::Int(digits) => {

@@ -392,6 +392,17 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
+fn datum(d: &Datum) -> String {
+    let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
+    match d {
+        Datum::Const { c } => constant(c),
+        Datum::Fields { xs } => format!("({})", all(xs)),
+        Datum::Variant { v, xs } => format!("{v}({})", all(xs)),
+        Datum::Array { xs } => format!("[{}]", all(xs)),
+        Datum::Repeated { x } => format!("[{}; _]", datum(x)),
+    }
+}
+
 pub fn constant(c: &Const) -> String {
     match c {
         Const::Int {
@@ -1258,7 +1269,7 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
         if s.mutable { "mut " } else { "" },
         s.name,
         ty(st, &s.ty),
-        constant(&s.init)
+        datum(&s.init)
     )
 }
 

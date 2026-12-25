@@ -239,7 +239,10 @@ impl Snapshot {
             let ir = Arc::make_mut(&mut self.ir);
             let decl = &program.statics[src];
             debug_assert_eq!(ir.statics[dst].name, decl.name);
-            ir.statics[dst].init[0] = super::body::constant(&decl.init)?;
+            let c::Datum::Const { c } = &decl.init else {
+                unreachable!("only a scalar is changed in place");
+            };
+            ir.statics[dst].init[0] = super::body::constant(c)?;
             written.push(dst);
         }
         Ok(written)
@@ -755,7 +758,7 @@ impl<'p> PendingRevision<'_, 'p> {
             .statics
             .iter()
             .enumerate()
-            .filter(|(_, decl)| !decl.mutable && !matches!(decl.init, c::Const::Str { .. }))
+            .filter(|(_, decl)| !decl.mutable && matches!(decl.init, c::Datum::Const { .. }) && decl.init.text().is_none())
             .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
             .collect();
         *publish = Some(Snapshot {

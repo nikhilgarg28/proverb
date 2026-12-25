@@ -455,6 +455,53 @@ pub enum Const {
     },
 }
 
+/// What a static starts with: a constant expression, evaluated
+/// (`const.expr`). It holds data only, and its type gives the types of its
+/// parts (`CoreSpec.Datum`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Datum {
+    Const {
+        c: Const,
+    },
+    /// A tuple's components or a struct's fields, in the type's order.
+    Fields {
+        xs: Vec<Datum>,
+    },
+    /// A variant of an enum or a union, with its payload.
+    Variant {
+        v: String,
+        xs: Vec<Datum>,
+    },
+    Array {
+        xs: Vec<Datum>,
+    },
+    /// An array of one value at every index.
+    Repeated {
+        x: Box<Datum>,
+    },
+}
+
+impl Datum {
+    pub fn str(value: impl Into<String>) -> Datum {
+        Datum::Const {
+            c: Const::Str {
+                value: value.into(),
+            },
+        }
+    }
+
+    /// The text of a string literal's static.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Datum::Const {
+                c: Const::Str { value },
+            } => Some(value),
+            _ => None,
+        }
+    }
+}
+
 /// `p` of `core.syntax.places`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -1765,7 +1812,7 @@ pub enum BoundDecl {
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
-/// initializer is a constant. A string literal is a static of type `str`
+/// initializer is data. A string literal is a static of type `str`
 /// with no name in the source (`Kernel.StaticDecl`).
 ///
 /// The type of a `static mut` is the one of its place, a `StaticMut<T>`
@@ -1775,7 +1822,7 @@ pub enum BoundDecl {
 pub struct StaticDecl {
     pub name: String,
     pub ty: Ty,
-    pub init: Const,
+    pub init: Datum,
     #[serde(default)]
     pub mutable: bool,
 }

@@ -302,15 +302,15 @@ impl<'p> Cx<'p> {
             may_misalign: Default::default(),
         };
         for decl in &p.statics {
-            let storage = match &decl.init {
-                c::Const::Str { value } => ty::RTy::Array(
+            let storage = match decl.init.text() {
+                Some(value) => ty::RTy::Array(
                     Box::new(ty::RTy::Int {
                         bits: 8,
                         signed: false,
                     }),
                     value.len() as u64,
                 ),
-                _ => cx.rty(&decl.ty)?,
+                None => cx.rty(&decl.ty)?,
             };
             if storage.is_runtime() {
                 cx.static_ids.insert(decl.name.as_str(), cx.statics.len());

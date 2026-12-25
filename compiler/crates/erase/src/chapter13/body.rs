@@ -259,11 +259,10 @@ impl Fx<'_, '_> {
                     .ok_or_else(|| unsupported("a static with no runtime value"))?;
                 let decl = self.cx.statics[i].decl;
                 let data = self.data_place(Data::Static(x.clone()));
-                match &decl.init {
-                    _ if decl.mutable => PlaceL::Whole(data, decl.ty.clone()),
+                match decl.init.text() {
                     // A `str` place is its bytes as a slice; the static
                     // stores them as an array.
-                    Const::Str { value } => {
+                    Some(value) => {
                         let tmp = self.temp(RTy::Str);
                         self.emit(Stmt::Assign(
                             Place::local(tmp),
@@ -275,7 +274,7 @@ impl Fx<'_, '_> {
                         ));
                         PlaceL::Whole(Place::local(tmp), Ty::Str)
                     }
-                    _ => PlaceL::Whole(data, decl.ty.clone()),
+                    None => PlaceL::Whole(data, decl.ty.clone()),
                 }
             }
             c::Place::Field { p, f } => match self.place(p)? {

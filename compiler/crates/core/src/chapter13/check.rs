@@ -151,7 +151,7 @@ fn is_move(o: &Operand) -> bool {
 }
 
 /// `ConstOk`: the type of a constant.
-fn const_ty(c: &Const) -> Chk<Ty> {
+pub(super) fn const_ty(c: &Const) -> Chk<Ty> {
     match c {
         Const::Int {
             value,
@@ -8107,10 +8107,8 @@ impl Snapshot {
             // storage and any change in identity or type on the cold path.
             let scalar = |d: &super::StaticDecl| {
                 !d.mutable
-                    && matches!(
-                        d.init,
-                        Const::Bool { .. } | Const::Int { .. } | Const::Char { .. } | Const::Unit
-                    )
+                    && matches!(d.init, super::Datum::Const { .. })
+                    && d.init.text().is_none()
             };
             if old.name != new.name || old.ty != new.ty || !scalar(old) || !scalar(new) {
                 return None;
@@ -8375,7 +8373,6 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         }
     }
     for d in &p.statics {
-        let t = const_ty(&d.init)?;
         let mut ty = k.norm_ty(st, &d.ty);
         if d.mutable {
             let fail =
@@ -8389,12 +8386,11 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
             }
             ty = k.norm_ty(st, &stored);
         }
-        if k.norm_ty(st, &t) != ty {
-            return Err(
-                CoreError::new(Rule::CheckStatic, "the initializer has another type")
-                    .in_decl(&d.name),
-            );
+        let refuse = |detail| CoreError::new(Rule::CheckStatic, detail).in_decl(&d.name);
+        if !k.discard(st, 64, &ty) {
+            return Err(refuse("its value would never be consumed"));
         }
+        k.datum(st, &ty, &d.init).map_err(refuse)?;
     }
     Ok(())
 }

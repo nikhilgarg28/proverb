@@ -3,7 +3,7 @@
 use super::ty::RTy;
 use super::{
     Cx, Instance, InstanceKey, RECORD_DROP, RECORD_DROP_NONE, RuntimeStatic, Table, body,
-    runtime_members, trait_decl,
+    runtime_members, trait_decl, unsupported,
 };
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::{self as c, Ty};
@@ -53,30 +53,89 @@ impl Recipe {
     }
 }
 
+/// The scalars of the data `d` of type `t` that have a runtime value, in
+/// order, and the variants it is of, as in a value a function builds
+/// (`Erase.datumInit`).
+fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
+    let each = |us: &[Ty], xs: &[c::Datum], out: &mut Static| {
+        for (u, x) in us.iter().zip(xs) {
+            if cx.rty(u)?.is_runtime() {
+                datum(cx, u, x, out)?;
+            }
+        }
+        Ok(())
+    };
+    match (d, t) {
+        (c::Datum::Const { c }, _) => out.init.push(body::constant(c)?),
+        (c::Datum::Fields { xs }, Ty::Tuple { elems, .. }) => each(elems, xs, out)?,
+        (c::Datum::Fields { xs }, _) => {
+            let fields = cx.struct_fields(t)?;
+            let us: Vec<_> = fields.into_iter().map(|(_, u)| u).collect();
+            each(&us, xs, out)?;
+        }
+        (c::Datum::Variant { v, xs }, _) => {
+            let variants = cx.enum_variants(t)?;
+            let i = variants
+                .iter()
+                .position(|(w, _)| w == v)
+                .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+            out.variants.push(i);
+            each(&variants[i].1, xs, out)?;
+        }
+        (c::Datum::Array { xs }, Ty::Array { elem, .. }) => {
+            for x in xs {
+                datum(cx, elem, x, out)?;
+            }
+        }
+        (
+            c::Datum::Repeated { x },
+            Ty::Array {
+                elem,
+                len: c::Len::Lit { n },
+            },
+        ) => {
+            let (at, tags) = (out.init.len(), out.variants.len());
+            datum(cx, elem, x, out)?;
+            let (one, tag) = (out.init[at..].to_vec(), out.variants[tags..].to_vec());
+            let n = *n as usize;
+            out.init.truncate(at);
+            out.variants.truncate(tags);
+            out.init.extend(one.iter().cycle().take(one.len() * n).cloned());
+            out.variants.extend(tag.iter().cycle().take(tag.len() * n));
+        }
+        _ => return Err(unsupported("an array of a type that is not one")),
+    }
+    Ok(())
+}
+
 pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
     let mut out = Recipe::new(s.decl.name.clone(), s.storage.clone());
-    out.item.init = match &s.decl.init {
-        c::Const::Str { value } => value
+    if let Some(text) = s.decl.init.text() {
+        out.item.init = text
             .bytes()
             .map(|b| Operand::Integer {
                 bits: 8,
                 signed: false,
                 value: IntegerValue::Unsigned(u128::from(b)),
             })
-            .collect(),
-        other => vec![body::constant(other)?],
-    };
+            .collect();
+        return Ok(out);
+    }
+    if !s.decl.mutable {
+        datum(cx, &s.decl.ty, &s.decl.init, &mut out.item)?;
+        return Ok(out);
+    }
+    let stored = cx
+        .static_mut_of(&s.decl.ty)
+        .ok_or_else(|| unsupported("a static mut whose place is not a `StaticMut`"))?;
     // A `static mut` starts out free: its storage and its mark are each a
     // union that holds a value. A type with no bytes has no storage.
-    if let Some(stored) = cx.static_mut_of(&s.decl.ty) {
-        if !cx.rty(&stored)?.is_runtime() {
-            out.item.init.clear();
-        } else {
-            out.item.variants.push(1);
-        }
-        out.item.init.push(Operand::Bool(false));
+    if cx.rty(&stored)?.is_runtime() {
         out.item.variants.push(1);
+        datum(cx, &stored, &s.decl.init, &mut out.item)?;
     }
+    out.item.variants.push(1);
+    out.item.init.push(Operand::Bool(false));
     Ok(out)
 }
 
