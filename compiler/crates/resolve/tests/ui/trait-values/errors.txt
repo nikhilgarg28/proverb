@@ -22,20 +22,20 @@ help: name it, as in `S: Show`
 error[P0101]: `S` is declared twice
   --> app/main.prvb:45:32
    |
-45 | pub type Twice = Any<|S: Show, S: Show| -> Box<S>>;
+45 | pub type Twice = Any<|S: Show, S: Show| -> Box<S, Malloc>>;
    |                       - the first
    |                                ^ a second hidden type named `S`
 
 error[P0100]: nothing named `S` is in scope
   --> app/main.prvb:46:24
    |
-46 | pub type Escaped = Box<S>;
+46 | pub type Escaped = Box<S, Malloc>;
    |                        ^ not found
 
 error[P0100]: nothing named `k` is in scope
   --> app/main.prvb:47:49
    |
-47 | pub type Logical = Any<|k: Nat, S: Show| -> Box<k>>;
+47 | pub type Logical = Any<|k: Nat, S: Show| -> Box<k, Malloc>>;
    |                                                 ^ not found
 
 error[P0129]: a closure's parameter has one type
