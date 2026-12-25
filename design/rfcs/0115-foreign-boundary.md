@@ -1066,6 +1066,10 @@ The build, in order:
 3. Borrowed parameters in imports, foreign objects, `Own` and `Here`. The
    compiler first has to reject such an object by value
    ([issue](../../issues/imported-opaque-struct-by-value.md)).
+   A parameter that borrows a foreign object gets none of the attributes that the
+   LLVM backend gives other borrows (`noalias`, `readonly`, `writable`,
+   `dereferenceable`), since C may write to the object behind `&`
+   (`foreign.frame.shared`).
 4. `extern enum`, `Option` and `Result`, after RFC 0111's layouts, and `CStr`.
 5. Callbacks. Generic ones depend on RFC 0062.
 6. The trust list and `[native]`.
