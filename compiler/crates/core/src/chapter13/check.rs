@@ -7462,9 +7462,9 @@ fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
     };
     d.params == 2
         && d.after.is_none()
-        && Ok(&d.r#type) == over(prop()).as_ref()
-        && Ok(&left.r#type) == over(side(1)).as_ref()
-        && Ok(&right.r#type) == over(side(0)).as_ref()
+        && over(prop()).is_ok_and(|t| d.r#type == t)
+        && over(side(1)).is_ok_and(|t| left.r#type == t)
+        && over(side(0)).is_ok_and(|t| right.r#type == t)
 }
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
