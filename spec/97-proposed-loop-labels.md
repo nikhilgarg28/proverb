@@ -22,9 +22,11 @@ is an expression of its own, and a label may follow `break` and
 `continue`:
 
 ```
-labeled     = label `:` needs? (while | loop | for | gives? block)
-break       = `break` label? (expr | entries)?
-continue    = `continue` label? (`#` proofs)?
+labeled     = label `:` needs? (while | loop | for | ends? block)
+ends        = (`->` `(` name `:` type `)`)? gives
+break       = `break` label? expr? entries?
+continue    = `continue` label? entries?
+entries     = `#` ( `(` list(expr) `)` | `{` list(name `:` expr) `}` )
 ```
 
 A labeled loop or block is an expression, also as a match arm or as the
@@ -35,7 +37,7 @@ as for a branch of an `if` or a function's body. A labeled loop or block as
 the value of a `break`, labeled or not, stands in parentheses:
 `break ('a: loop { .. })`. Without them a reader takes the label for the
 one that `break` leaves. A `#` after `continue` belongs to it, as after
-`break`, and `proofs` is what stands there after `break`.
+`break`. `ends` also stands where a loop's `gives` does.
 
 ## What a label names
 
@@ -72,7 +74,8 @@ the `break`. It proves nothing for the `gives` of a loop between, runs
 none of their `else` blocks nor that of `'a`, and gives them no value. A
 `try` block between is left as by a `return`, with nothing wrapped
 (`ops.try.control`).
-Every scope it leaves ends first, innermost first, as at a `return`:
+After its value and entries are evaluated and proved, every scope it leaves
+ends, innermost first, as at a `return`:
 locals are dropped, `using` scopes are exited, and a linear value still
 owned is an error.
 
@@ -96,10 +99,11 @@ proved there, and each entry of the `needs` of `'a`
 
 r[ops.block.label]
 `'a: { .. }` is a block that `break 'a` leaves early, and what follows the
-block runs next. The block has no value: its body is checked at type `()`,
-as a loop's is, and `break 'a` with a value, `()` included, is an error. It
-has type `!` where nothing arrives at its end, neither its own last
-statement nor a `break 'a`. `continue 'a` is an error, since a block has no
+block runs next. Its value is that of its last expression or of the `break
+'a v` that leaves it, all of one type, and `break 'a` alone gives `()`. As
+a statement with no `;` after it a labeled block has type `()`, as any
+block has. It has type `!` where nothing arrives at its end, neither its
+own last statement nor a `break 'a`. `continue 'a` is an error, since a block has no
 next pass. The scopes that `break 'a` leaves end as at
 `ops.loop.label.break`.
 
@@ -125,16 +129,35 @@ r[ops.block.gives]
 A labeled block may state what holds when it ends, `'a: gives(@Q) { .. }`.
 The `gives` holds what a loop's does and names what a loop's may
 (`ops.loop.gives`). Its entries are proved at each `break 'a`, as at a
-`break` of a loop, `break 'a # (p)` included, and at the end of the block,
-as at the end of a loop's `else` block, where a last `() # (p)` passes them.
-They are bound where the block is used, as a loop's are, or else known
-unnamed. A block without a label has no `gives`.
+`break` of a loop, `break 'a v # (p)` included, and at the end of the
+block, as at the end of a loop's `else` block, where a last `v # (p)` or `()
+# (p)` passes them. They are bound where the block is used, as a loop's
+are, or else known unnamed. A block without a label has no `gives`.
 
 ```
 let () # (le) = 'done: gives(@(r <= 10)) {
     if n > 10 { r = 10; break 'done; }
     r = n;
 };
+```
+
+r[ops.loop.gives.value]
+`-> (r: T)` before the `gives` of a loop or labeled block names its value,
+which then has type `T`, for the entries of that `gives` and nowhere else.
+Each way out proves the entries for the value that it gives: `v` at a
+`break v`, the value of the last expression at the end of a block or of an
+`else` block, and `()` where there is none. Where the loop or block is
+used, the entries are about its value, as those of a call are about its
+result.
+
+```
+let i = 'find: -> (i: usize) gives(@(i < xs.len())) {
+    for j in 0..xs.len() {
+        if xs[j] == k { break 'find j; }    // j < xs.len()
+    }
+    0 # (some)                              // some: 0 < xs.len()
+};
+xs[i]
 ```
 
 ## What a label asks for
@@ -160,29 +183,32 @@ Each way passes every entry, for the places as they are then. An entry not
 given is found as for a call: a proof is searched for, and another entry is
 found by exactly its type (`fn.contract.find`). At the end of the body and
 at a `continue`, only what came into scope at the point or after it is
-eligible for that, so that a pass does not take what the next one needs. A
+eligible for an entry that is not a proof, so that a pass does not take what
+the next one needs. An outer local is passed explicitly. Nor is eligible
+what a scope that ends there holds or needs. A proof may use every fact
+known there. A
 `continue` may pass the entries explicitly, `continue 'a # (h, p)` or
 `continue 'a # {name: h}`, or without the label for the innermost loop. It
 is an error if the label has no `needs` or the loop no label. A permission
 whose type differs in an index has to be moved to the right one first,
 `let q: P(i) = p by h;` (`logic.transport`).
 
-The entries of a jump are evaluated and proved before any scope that it
-leaves ends, so they may use the locals of these scopes. They may not read
-a place that such a scope holds exclusively, nor take what its end needs.
-So it is at a `break`, too.
+The entries of every way back and every way out, the end of the body or
+block included, are evaluated and proved before any scope that is left
+there ends, so they may use the locals of these scopes. They may not read a
+place that such a scope holds exclusively, nor take what its end needs.
 
-From the point on, in the condition of a `while`, in the body and in the
-`else` block, the entries are in scope under their names, or else unnamed,
+From the point on, in the condition of a `while`, in the body, in the
+`else` block and at the condition-false exit (for a `for`, where the
+iteration ends), the entries are in scope under their names, or else unnamed,
 as a function's are in its body. A name cannot be assigned. A condition
-that writes a place or takes an entry has done so in the body and in the
-`else` block. The names are not in scope in the head of a `for` or in the
+that writes a place or takes an entry has done so in all that follows it. The names are not in scope in the head of a `for` or in the
 `gives` of the loop or block.
 
 After the loop or block neither the names nor the facts are known: they
-leave through its `gives` (`ops.loop.gives`). An entry that is still held
-at an exit, or at a jump out of the loop, goes out of scope there, which is
-an error if its type is `!Discard`.
+leave through its `gives` (`ops.loop.gives`). An entry whose scope ends
+while it is still held, at a way out or at a way back that passes another,
+is dropped there, which is an error if its type is `!Discard`.
 
 ```
 'next: needs(@(i <= n), so_far: @(all_below(i)))
@@ -251,7 +277,12 @@ only an inner loop" reads "a `break` of another loop or of a block". What
 the condition-false exit knows of facts from before the loop, for `while`
 and for `for`, is what `elab.loop.writes` says, in place of "the facts
 about places the loop does not write (`core.check.loop`); facts from
-before the loop about a place the loop writes are not known there".
+before the loop about a place the loop writes are not known there". Beside
+the kept bindings it knows the entries of the `needs` of its label, for
+`while` and for `for`. "A `gives` cannot mention the value a `break v` gives
+the loop; the value is named by a `let` after the loop" reads "A `gives` may
+mention the value that a `break v` gives the loop if `-> (r: T)` names it
+(`ops.loop.gives.value`)".
 
 `logic.kept.loop`, revised: "on every path back to the top" gains "a
 `continue` of this loop inside a nested loop included".
@@ -262,6 +293,18 @@ hold across iterations is an entry of the `needs` of the loop's label
 (`ops.label.needs`), or a `let mut` binding". The first sentence of the
 examples of `ops.loop.gives`, "A loop invariant is a kept proof binding;
 there is no other construct", is dropped.
+
+`elab.join`, revised: "At a merge after an `if` or `match`, each place
+written in some branch" reads "At a merge after an `if` or `match`, or at
+the end of a labeled block (`ops.block.label`), each place written on some
+path that arrives there", and "assigned in some branch" and "known in only
+one branch" read "assigned on some such path" and "known on only one
+path". RFC 0125, proposed, adds "A loop lists in the same way each place
+that its body writes"; with both accepted, "that its body writes" reads
+"that a path back or a way to one of its exits writes
+(`elab.loop.writes`)". `elab.join.value` stays about `if` alone. The table
+of chapter 14 gains the row "`'a: { body }` followed by more code | A join
+point that the end of `body` and each `break 'a` jump to".
 
 `syntax.lex.contextual`, revised: `needs` has its meaning also after the
 `:` of a label, and `gives` after the `:` or the `needs` of the label of a
@@ -279,7 +322,8 @@ has the same `#[cfg]` is dropped. One that no path reaches stays an error.
 `asm.label.facts`, revised: the names in scope after a label are also those
 of the entries of its `needs`, which are not in scope before it or at the
 jumps. An entry that is not a proof is moved on the way into the label, and
-only there: at a conditional jump the next statement still has it. Going on
+only there. It is found by exactly its type (`fn.contract.find`), or given
+after the `#` of a jump that names the label. At a conditional jump the next statement still has it. Going on
 into a label from the line above is such a way too, and moves it. The move
 counts as a change on that path, so after the label it is known only as the
 entry.

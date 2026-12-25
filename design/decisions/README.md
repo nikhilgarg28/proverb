@@ -36,6 +36,7 @@ when it is out of date.
 | [In asm code a register is a place with its bare name](asm-registers-have-bare-names.md) | 2026-12-24 19:02Z | `asm.reg` (proposed) | — |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
 | [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
+| [A labeled block gives a value, beside the proofs of its `gives`](blocks-give-values.md) | 2026-12-25 04:24Z | `ops.block.label` (proposed) | — |
 | [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
 | [Require bounds for Index observations and separate independent cells from general IndexMut](bounded-index-observation.md) | 2026-12-21 | `ops.index`, std | — |

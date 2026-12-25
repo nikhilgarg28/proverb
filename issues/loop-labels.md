@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0097; leaving or continuing an outer loop
-- **Rules:** `syntax.lex.label`, `syntax.loop.label`, `ops.loop.label`, `ops.loop.label.distinct`, `ops.loop.label.unused`, `ops.loop.label.break`, `ops.loop.label.continue`, `ops.block.label`, `ops.block.gives`, `ops.label.needs`, `elab.loop.writes`
+- **Rules:** `syntax.lex.label`, `syntax.loop.label`, `ops.loop.label`, `ops.loop.label.distinct`, `ops.loop.label.unused`, `ops.loop.label.break`, `ops.loop.label.continue`, `ops.block.label`, `ops.block.gives`, `ops.loop.gives.value`, `ops.label.needs`, `elab.loop.writes`
 
 ## Question
 
@@ -20,7 +20,7 @@ Three choices are open.
 | B4 | Which facts does a loop forget at its top? | (a) those about places that a path back to its top writes; (b) those about every place its body writes, as today, so that a `continue` of an outer loop after `i = i + 1` loses `i < n` in the whole inner loop | (a) |
 
 B3 asked what takes a label, and is decided: loops and plain blocks. A
-block gives no value.
+block gives a value, decided on 2026-12-25.
 
 B4 has an effect without labels too: it accepts a program whose inner
 loop writes a place and then returns. It says which paths count, not which
@@ -76,4 +76,13 @@ revision of `asm.label`. What it changed: a permission is found by exactly
 its type; at a way back only what the pass has brought is eligible; the
 order of proofs and scope ends; what a condition, the head of a `for`, an
 exit and the end of a block do to an entry; the scope of the names; and, in
-asm code, that an entry moves only on the way that jumps.
+asm code, that an entry moves only on a way into the label.
+
+A third review read these answers. It found that the revision of `elab.join`
+had been lost, that the condition-false exit no longer knew the entries, and
+places open to two readings. All are answered in the text.
+
+The owner then said that "blocks should obviously give values back if needed
+in addition to proofs"
+([blocks-give-values](../design/decisions/blocks-give-values.md)). `-> (r:
+T)`, which lets a `gives` speak of the value, is a proposal made with it.
