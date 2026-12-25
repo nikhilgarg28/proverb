@@ -93,6 +93,45 @@ pub(super) fn eq_parts(st: &Store, t: Tm) -> Option<[Tm; 3]> {
     eq_at(st, t).and_then(|(u, args)| (u == 1).then_some(args))
 }
 
+/// The type `ty` that an equation is at, in the universe `level`: 1 for the
+/// data of a program, 2 for logical data that holds types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct At {
+    pub(super) ty: Tm,
+    pub(super) level: u32,
+}
+
+impl At {
+    /// A type of data.
+    pub(super) fn data(ty: Tm) -> At {
+        At { ty, level: 1 }
+    }
+
+    /// `x = y`.
+    pub(super) fn eq(self, st: &mut Store, x: Tm, y: Tm) -> Tm {
+        let At { ty, level } = self;
+        tm!(st, ["Eq" @[level] ty x y])
+    }
+
+    /// The proof of `x = x`.
+    pub(super) fn refl(self, st: &mut Store, x: Tm) -> Tm {
+        let At { ty, level } = self;
+        tm!(st, ["Eq.refl" @[level] ty x])
+    }
+
+    /// The equation `h : t = v`.
+    pub(super) fn along(self, t: Tm, v: Tm, h: Tm) -> Along {
+        let At { ty, level } = self;
+        Along { level, ty, t, v, h }
+    }
+}
+
+/// `Eq.{u} A a b`, an equation of values: `A` at `u`, `a` and `b`.
+pub(super) fn equation(st: &Store, t: Tm) -> Option<(At, Tm, Tm)> {
+    let (level, [ty, a, b]) = eq_at(st, t)?;
+    (level != 0).then_some((At { ty, level }, a, b))
+}
+
 /// `P` and `Q` of `(_: P) -> Q`, `Q` under the binder.
 pub(super) fn pi(st: &Store, t: Tm) -> Option<(Tm, Tm)> {
     match st.tm_view(t) {

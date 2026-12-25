@@ -10,7 +10,9 @@
 //! [`through_not`] reads a fact `!b === v` as `b === !v`.
 
 use super::search::{Facts, derive_t, has_type, known_fact, prop, same};
-use super::term::{Along, Tm, args_of, bool_const, bool_eq, bool_value, eq_parts, is_const, tm};
+use super::term::{
+    Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_parts, equation, is_const, tm,
+};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk, shift};
 use proverb_store::terms::Store;
@@ -24,10 +26,10 @@ pub(super) fn reversed(
     goal: Tm,
     known: &Facts,
 ) -> Option<Tm> {
-    let [ty, a, b] = eq_parts(st, goal)?;
-    let back = tm!(st, ["Eq" @[1] ty b a]);
+    let (at, a, b) = equation(st, goal)?;
+    let back = at.eq(st, b, a);
     let h = known_fact(k, st, l, back, known)?;
-    Some(Along::new(ty, b, a, h).back(st).h)
+    Some(at.along(b, a, h).back(st).h)
 }
 
 /// `a = c` from two facts `a = b` and `b = c`, each as written or turned
@@ -39,17 +41,17 @@ pub(super) fn through(
     goal: Tm,
     known: &Facts,
 ) -> Option<Tm> {
-    let [ty, a, z] = eq_parts(st, goal)?;
+    let (at, a, z) = equation(st, goal)?;
     // `a = b` and `b = z`, by the facts with `a`, or `z`, on one side
     let (mut from, mut to) = (vec![], vec![]);
     for &(h, fact) in known {
-        let Some([t, x, y]) = eq_parts(st, fact) else {
+        let Some((of, x, y)) = equation(st, fact) else {
             continue;
         };
-        if t != ty {
+        if of != at {
             continue;
         }
-        let e = Along::new(ty, x, y, h);
+        let e = at.along(x, y, h);
         if same(k, st, l, x, a) {
             from.push(e);
         }
@@ -71,8 +73,8 @@ pub(super) fn through(
             }
             // `a = x`, for the `x` that `second` takes from `b` to `z`
             let body = {
-                let [ty, a] = [ty, a].map(|t| shift(st, t, 2));
-                tm!(st, ["Eq" @[1] ty a {1}])
+                let (ty, a, x) = (shift(st, at.ty, 2), shift(st, a, 2), mk::bound(st, 1));
+                At { ty, ..at }.eq(st, a, x)
             };
             let proof = second.forward(st, body, first.h);
             if has_type(k, st, l, proof, &want) {
@@ -94,7 +96,7 @@ pub(super) fn arguments(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Option<Tm> {
-    let [ty, x, y] = eq_parts(st, goal)?;
+    let (at, x, y) = equation(st, goal)?;
     let ((f, xs), (g, ys)) = (mk::spine(st, x), mk::spine(st, y));
     if f != g || xs.is_empty() || xs.len() != ys.len() {
         return None;
@@ -102,25 +104,26 @@ pub(super) fn arguments(
     if matches!(st.tm_view(f), View::Const { name, .. } if st.name(name).ends_with(".rec")) {
         return None;
     }
-    // `x = f(at)`, where `at` starts as `xs` and ends as `ys`
-    let mut at = xs.clone();
-    let mut proof = tm!(st, ["Eq.refl" @[1] ty x]);
+    // `x = f(now)`, where `now` starts as `xs` and ends as `ys`
+    let mut now = xs.clone();
+    let mut proof = at.refl(st, x);
     for (i, (a, b)) in xs.into_iter().zip(ys).enumerate() {
         if a == b {
             continue;
         }
-        let (t, _) = k.type_of(st, l, &a)?;
-        let differs = tm!(st, ["Eq" @[1] t a b]);
+        let (ty, level) = k.type_of(st, l, &a)?;
+        let of = At { ty, level };
+        let differs = of.eq(st, a, b);
         let h = derive_t(k, st, l, differs)?;
         let body = {
-            let [ty, x, f] = [ty, x, f].map(|t| shift(st, t, 2));
-            let mut args: Vec<Tm> = at.iter().map(|t| shift(st, *t, 2)).collect();
+            let [ty, x, f] = [at.ty, x, f].map(|t| shift(st, t, 2));
+            let mut args: Vec<Tm> = now.iter().map(|t| shift(st, *t, 2)).collect();
             args[i] = mk::bound(st, 1);
             let applied = mk::apps(st, f, args);
-            tm!(st, ["Eq" @[1] ty x applied])
+            At { ty, ..at }.eq(st, x, applied)
         };
-        proof = Along::new(t, a, b, h).forward(st, body, proof);
-        at[i] = b;
+        proof = of.along(a, b, h).forward(st, body, proof);
+        now[i] = b;
     }
     has_type(k, st, l, proof, &prop(goal)).then_some(proof)
 }

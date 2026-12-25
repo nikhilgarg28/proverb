@@ -318,11 +318,11 @@ theorem hretire_ok (v : View Vs) (x : HStake Vs) (i n al : Nat)
 
 /-- The stake family when the Heap is tag 0 and `R` gives every other
     tag's stake type. -/
-noncomputable def heapFamily (Vs : Values) (R : Nat → Type) [∀ n, Charter (R n)] : Family where
+noncomputable def heapFamily (Vs : Values) (R : Nat → Type _) [∀ n, Charter (R n)] : Family where
   S := fun | 0 => HStake Vs | n + 1 => R n
   ch := fun | 0 => inferInstanceAs (Charter (HStake Vs)) | n + 1 => inferInstanceAs (Charter (R n))
 
-variable (R : Nat → Type) [∀ n, Charter (R n)]
+variable (R : Nat → Type _) [∀ n, Charter (R n)]
 
 /-- The Heap as a Corp. -/
 noncomputable def heapCorp : Corp Vs (heapFamily Vs R) 0 where
@@ -336,7 +336,6 @@ noncomputable def heapCorp : Corp Vs (heapFamily Vs R) 0 where
     · cases h
     · cases h
   books_valid _ _ h := h.1
-  books_drop := hbooks_drop
   born_ok v x i n al h hi := hborn_ok 0 v x i n al h hi
   retire_ok := hretire_ok
   born_live v x i n al h := by
@@ -356,7 +355,6 @@ noncomputable def heapCorpSucc (n : Nat) : Corp Vs (heapFamily Vs (fun _ => HSta
     · cases h
     · cases h
   books_valid _ _ h := h.1
-  books_drop := hbooks_drop
   born_ok v x i n al h hi := hborn_ok _ v x i n al h hi
   retire_ok := hretire_ok
   born_live v x i n al h := by
