@@ -3624,6 +3624,14 @@ def foreignCases : List TraitCase :=
       TraitCase :=
     { case_ name { params := [("a", mode, ownOf t)], ret := .owned (ownOf t), cAbi := true } pair expect
         (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
+  -- a box of an object of Proverb: a pointer, facts and rights
+  let box : StructDecl :=
+    { name := "Box", typeParams := [{ name := "T" }], linear := true, sealed := some "std",
+      fields := [("pointer", .ptr (.param "T")), ("at", .logical (.ty (c "Nat"))), ("grant", named "Claim")] }
+  let boxOf (t : Ty) : Ty := .named "Box" [t] [] []
+  let boxed (name : String) (t : Ty) (owner := box) (expect := "core.check.foreign") : TraitCase :=
+    { case_ name { params := [("a", .val, boxOf t)], ret := .owned (boxOf t), cAbi := true } pair expect
+        (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
   let returning (name : String) (ps : List (Mode × Ty)) (places : List (Bool × Ty))
       (what : List (Place KTm KTy)) (expect := "core.check.foreign") : TraitCase :=
     case_ name { taking ps with ret := .places places } pair expect (.retPlaces what [])
@@ -3672,6 +3680,18 @@ def foreignCases : List TraitCase :=
     held "an owner that anyone can build" .val (named "list") { own with sealed := none },
     held "an owner with more at run time" .val (named "list")
       { own with fields := own.fields ++ [("more", .bool)] },
+    boxed "a box of an object, taken and given back" table box "ok",
+    boxed "a box of a plain value" wire box "ok",
+    boxed "a box of an integer" u8 box "ok",
+    boxed "a box of a slice" (.slice u8),
+    boxed "a box of a tuple" (.tuple [table]),
+    boxed "a box of a right" (named "Abort"),
+    boxed "a box that may be forgotten" table { box with linear := false },
+    boxed "a box that anyone can build" table { box with sealed := none },
+    boxed "a box with more at run time" table { box with fields := box.fields ++ [("more", .bool)] },
+    boxed "a box whose pointer is not first" table { box with fields := box.fields.reverse },
+    boxed "a box that points to something else" table
+      { box with fields := ("pointer", .ptr u8) :: box.fields.drop 1 },
     case_ "a borrowed tuple" (taking [(.shr, .tuple [table])]),
     returning "a borrowed field" [(.shr, table)] [(false, .bool)] (field "a0") "ok",
     returning "a field that may be changed" [(.mut, table)] [(true, .bool)] (field "a0") "ok",
