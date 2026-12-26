@@ -31,9 +31,15 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             === <Self as Model>::model(self)
     );
 
+    // Proofs see as many elements as there are, so a bound on `elems` is one
+    // for `v[i]`.
+    pub logic fn counted(self: Snap<Self>) -> @(
+        length(<Self as Model>::model(self)) === len(Self::elems(self))
+    );
+
     // An empty vector, which holds no memory.
     pub fn new() -> (v: Self)
-        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0));
+        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0), @(length(model!(v)) === len(Self::elems(snap!(v)))));
 
     // The number of elements.
     pub fn len(&self) -> (n: usize)
@@ -55,8 +61,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
                     Err(y) => y === snap!(x)
                         && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
-            ),
-        );
+            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))));
 
     // Removes the last element.
     pub fn pop(&mut self) -> (r: Option<T>)
@@ -70,8 +75,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
                     None => Self::elems(snap!(self)) === List::Nil
                         && Self::elems(snap!(final!(self))) === List::Nil,
                 }
-            ),
-        );
+            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))));
 
     // Element `i`, read in place.
     pub fn at(&self, i: usize) -> (e: &T)
@@ -148,7 +152,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Index<usize> for Vec<T, A> {
     type Needs = ();
 
     logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
-        <[T] as Index<usize>>::in_bounds(v, i)
+        i < length(v)
     }
 
     logic fn index_value(
@@ -205,14 +209,13 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
                         === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
                     Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
-            ),
-        );
+            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))));
 }
 
 // Elements that may be let go.
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
     // Drops every element; the block stays.
-    pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil));
+    pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))));
 }
 
 // A vector whose type does not say which allocator its block is from. A

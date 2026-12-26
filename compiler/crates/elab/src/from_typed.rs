@@ -48,6 +48,7 @@ mod equations;
 
 mod fuel;
 mod holes;
+mod index_bound;
 mod laws;
 
 /// Whether the hole `id` stands for a written proof met along the rewrites
@@ -11461,7 +11462,11 @@ impl<'a> Body<'a> {
         args.extend(entries);
         self.alias_temps
             .extend(self.seg.flow.scope[start..].iter().cloned());
-        largs.extend(self.entries(e.node, needs, false)?);
+        let entries = self.entries(e.node, needs, false)?;
+        largs.extend(match self.tys.env.indexes(self.tys.d, callee) {
+            true => self.index_bounds(e.node, entries),
+            false => entries,
+        });
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds: Vec<String> = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
@@ -11590,9 +11595,14 @@ impl<'a> Body<'a> {
                 "an assignment through an accessor's place, of a type with something to drop",
             );
         }
+        // The new value first, as in every assignment (`elab.overwrite`):
+        // `v[i] = v[j]` reads `v` before the accessor borrows it.
+        let o = self.operand_before(value, true)?;
+        if self.ended() {
+            return Ok(());
+        }
         let depth = self.holds.len();
         let p = self.place(place)?;
-        let o = self.operand(value)?;
         if self.ended() {
             return Ok(());
         }
@@ -17031,6 +17041,22 @@ impl<'a> Body<'a> {
             self.bounds.insert(id, node);
         }
         Ok(term)
+    }
+
+    /// The entries of a call of `Index::index` or `IndexMut::index_mut`, a
+    /// bound left to find as `v[i]` asks for it.
+    fn index_bounds(&mut self, node: t::NodeId, entries: Vec<c::LArg>) -> Vec<c::LArg> {
+        use c::terms::{Terms, View};
+        let mut bound = |t: c::Tm| {
+            let View::Hole { id } = self.st.tm_view(t) else {
+                return t;
+            };
+            self.bounds.insert(id, node);
+            let asks = c::tree::c(strategy::INDEX, &[]);
+            c::tree::id(self.st, &strategy::request(id, asks, "", [], vec![]))
+        };
+        let entry = |c::LArg::Term { t }| c::LArg::Term { t: bound(t) };
+        entries.into_iter().map(entry).collect()
     }
 
     /// Evaluate explicit evidence only after the operands it refers to.

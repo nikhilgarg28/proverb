@@ -804,7 +804,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 
     fn new() -> (v: Self)
-        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0))
+        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0), @(length(model!(v)) === len(Self::elems(snap!(v)))))
     {
         let p: Parts<T> = Parts::new(A::id());
         let l: List<Snap<T>> = Parts::elems(snap!(p));
@@ -814,6 +814,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         let moved: @(Self::elems(snap!(v)) === l) = _;
         let empty: @(Self::elems(snap!(v)) === List::Nil) = logical::trans(moved, bare);
         let none = no_elements(Self::elems(snap!(v)), empty);
+        let shown = Self::counted(snap!(v));
         v
     }
 
@@ -884,11 +885,11 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
                     Err(y) => y === snap!(x)
                         && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
-            ),
-        )
+            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))))
     {
         let before = snap!(self);
         if !self.reserve_one() {
+            let shown = Self::counted(snap!(self));
             return Err(x);
         }
         let ready = snap!(self);
@@ -898,6 +899,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             pushed(Self::elems(before), Self::elems(ready), Self::elems(snap!(next)), v, _, _);
         let grown = grown_len(Self::elems(before), Self::elems(snap!(next)), v, added);
         self = next;
+        let shown = Self::counted(snap!(self));
         Ok(())
     }
 
@@ -1000,19 +1002,20 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
                     None => Self::elems(snap!(self)) === List::Nil
                         && Self::elems(snap!(final!(self))) === List::Nil,
                 }
-            ),
-        )
+            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))))
     {
         let me = snap!(self);
         if self.len == 0 {
             let measured = self.elems_len();
             let length = Self::length_is(me, self.len, measured, me.counted);
             let empty = logical::len_zero(Self::elems(me), _);
+            let shown = Self::counted(snap!(self));
             return None;
         }
         let (x, next) = self.remove_last();
         let shrunk = grown_len(Self::elems(snap!(next)), Self::elems(me), snap!(x), _);
         self = next;
+        let shown = Self::counted(snap!(self));
         Some(x)
     }
 
@@ -1653,7 +1656,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
-    fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil)) {
+    fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self)))))) {
         while self.len > 0 {
             let _ = self.pop();
         }
@@ -1661,6 +1664,7 @@ impl<T, A: ?Discard + Allocator> Vec<T, A> {
         let measured = self.elems_len();
         let length = Self::length_is(me, self.len, measured, me.counted);
         let empty = logical::len_zero(Self::elems(me), _);
+        let shown = Self::counted(snap!(self));
     }
 }
 
@@ -3940,18 +3944,19 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
                         === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
                     Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
-            ),
-        )
+            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))))
     {
         let before = snap!(self);
         let count = self.len();
         let counted: @(count === len(Self::elems(before))) = _;
         if xs.len() > usize::MAX - count {
+            let shown = Self::counted(snap!(self));
             return Err(());
         }
         let end = count + xs.len();
         let sum: @(end === count + xs.len()) = _;
         if !self.reserve_to(end) {
+            let shown = Self::counted(snap!(self));
             return Err(());
         }
         let ready = snap!(self);
@@ -3976,6 +3981,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
                 logical::congr(kept, |l: List<Snap<T>>| append(l, snapshots<T>(snap!(xs)))),
             );
         self = next;
+        let shown = Self::counted(snap!(self));
         Ok(())
     }
 
@@ -4063,6 +4069,18 @@ impl<T: ?Discard, A: ?Discard + Allocator> Model for Vec<T, A> {
 
 // What a slice of a vector's elements shows is what the vector shows.
 impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
+    logic fn counted(self: Snap<Self>) -> @(
+        length(<Self as Model>::model(self)) === len(Self::elems(self))
+    ) {
+        let n = len(Self::elems(self));
+        let same: @(n === n) = _;
+        let seen = model_length(Self::elems(self), n, same);
+        logical::trans(
+            logical::congr(logical::sym(Self::modeled(self)), |l: List<ModelOf<T>>| length(l)),
+            logical::sym(seen),
+        )
+    }
+
     logic fn shown(v: Snap<Self>, s: Snap<[T]>, at: @(Self::elems(v) === snapshots<T>(s))) -> @(
         project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x)) === <Self as Model>::model(v)
     ) {

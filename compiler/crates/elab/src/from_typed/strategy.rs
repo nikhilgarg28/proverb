@@ -39,7 +39,7 @@ use super::term::{
     Along, At, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, head_const, is_const, konst,
     occurs, pi, spine, tm,
 };
-use super::{holes, linear, trees};
+use super::{holes, index_bound, linear, trees};
 use opening::{Constructors, Defined};
 use run::{List, Machine, R, Stop, Thunk, Value};
 use term::{Binder, Context, Form, Logic, apps, arguments, closed, conditional, replaced, within};
@@ -132,6 +132,8 @@ pub(super) fn name(path: &str, opens: Option<Opens>) -> Tree {
 /// themselves: they take the goal as it is.
 pub(super) const COMPUTE: &str = "$compute";
 pub(super) const LINEAR: &str = "$linear";
+/// In a request, what `v[i]` asks for its bound (`ops.index.bound`).
+pub(super) const INDEX: &str = "$index";
 
 /// The hole `id` for a proof that `strategy` finds, in a declaration of the
 /// crate `within`. `locals` are those of its place whose names here are not
@@ -338,9 +340,27 @@ struct Host<'a, 'p> {
     tried: Option<(&'static str, GoalId)>,
 }
 
-/// The proof of `want` that the strategy of `hole` finds, a hole applied to
-/// its [`request`].
+/// The proof of `want` that `hole`, a hole applied to its [`request`], asks
+/// for: of a strategy, or of an index for its bound.
 pub(super) fn prove(
+    search: &FactSearch,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    hole: Tm,
+    want: &c::LogicalTy,
+) -> Result<Tm, Option<Why>> {
+    let (id, args) = mk::spine(st, hole);
+    if let (View::Hole { id }, [asks, ..]) = (st.tm_view(id), args.as_slice())
+        && is_const(st, *asks, INDEX)
+        && let Some(want) = prop_of(want)
+    {
+        return index_bound::prove(search, id, k, st, l, want);
+    }
+    by_strategy(search, k, st, l, hole, want).map_err(Some)
+}
+
+fn by_strategy(
     search: &FactSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,

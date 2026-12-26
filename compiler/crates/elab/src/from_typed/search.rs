@@ -259,9 +259,47 @@ impl FactSearch {
             return written(id, k, st, l, a).ok_or(None);
         }
         if let View::App { .. } = st.tm_view(hole) {
-            return super::strategy::prove(self, k, st, l, hole, a).map_err(Some);
+            return super::strategy::prove(self, k, st, l, hole, a);
         }
         self.check(k, st, l, a).ok_or(None)
+    }
+
+    /// The proof of `a` for the hole `id` with no request, or why there is
+    /// none.
+    pub(super) fn unasked(
+        &self,
+        id: u32,
+        kernel: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Result<Tm, Option<Why>> {
+        let found = solve_id(id, kernel, st, l, a);
+        // The kernel reads no goal about such a value, so a proof found
+        // for one fails its check.
+        if unrepresented(st, a) {
+            return match found {
+                Ok(p) if kernel.check(st, l, &p, a).is_ok() => Ok(p),
+                _ => Err(Some(Why::Note(UNREPRESENTED.into()))),
+            };
+        }
+        let why = match found {
+            Ok(p) => return Ok(p),
+            Err(why) => why,
+        };
+        if !super::holes::is_written(id)
+            && let Some(p) = by_laws(kernel, st, l, a)
+        {
+            return Ok(p);
+        }
+        if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, l, a)) {
+            return Err(Some(Why::Note(UNREPRESENTED.into())));
+        }
+        if let Some(fact) = self.split_needed(id, kernel, st, l, a) {
+            return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
+        }
+        let why = why.or_else(|| stopped(id, kernel, st, l, a));
+        Err(why.map(|why| note(&why)))
     }
 
     /// The strategy `check` (`logic.hole`): what fills a hole that asks for
@@ -309,7 +347,7 @@ fn check(
 /// nearly all that hold. So they come before the steps for goals of every
 /// kind, each of which reads the whole scope to find that it proves no
 /// comparison.
-fn comparison(
+pub(super) fn comparison(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -539,35 +577,9 @@ impl c::check::Search for FactSearch {
         let kernel = context.kernel;
         let l = visible(l);
         if let Some(request) = context.request {
-            let proof = super::strategy::prove(self, kernel, st, &l, request, a);
-            return proof.map_err(Some);
+            return super::strategy::prove(self, kernel, st, &l, request, a);
         }
-        let found = solve_id(id, kernel, st, &l, a);
-        // The kernel reads no goal about such a value, so a proof found
-        // for one fails its check.
-        if unrepresented(st, a) {
-            return match found {
-                Ok(p) if kernel.check(st, &l, &p, a).is_ok() => Ok(p),
-                _ => Err(Some(Why::Note(UNREPRESENTED.into()))),
-            };
-        }
-        let why = match found {
-            Ok(p) => return Ok(p),
-            Err(why) => why,
-        };
-        if !super::holes::is_written(id)
-            && let Some(p) = by_laws(kernel, st, &l, a)
-        {
-            return Ok(p);
-        }
-        if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) {
-            return Err(Some(Why::Note(UNREPRESENTED.into())));
-        }
-        if let Some(fact) = self.split_needed(id, kernel, st, &l, a) {
-            return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
-        }
-        let why = why.or_else(|| stopped(id, kernel, st, &l, a));
-        Err(why.map(|why| note(&why)))
+        self.unasked(id, kernel, st, &l, a)
     }
 
     fn complete(
@@ -586,8 +598,7 @@ impl c::check::Search for FactSearch {
             && !has_holes(st, ty)
         {
             let goal = prop(ty);
-            let proof =
-                super::strategy::prove(self, context.kernel, st, &l, hole, &goal).map_err(Some)?;
+            let proof = super::strategy::prove(self, context.kernel, st, &l, hole, &goal)?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
                 true => Ok(vec![(id, proof)]),
                 false => Err(None),
@@ -1585,7 +1596,7 @@ fn opening(
 
 /// Expose one layer of a transparent predicate. Leave ordinary source
 /// definitions opaque even if their spelling matches a generated method.
-fn unfold_predicate(
+pub(super) fn unfold_predicate(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -3160,7 +3171,7 @@ fn premise_fact(
 
 /// `P` and `Q` of an implication `P -> Q`, whose `Q` names no proof of
 /// `P`.
-fn implication(st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
+pub(super) fn implication(st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
     let (domain, body) = pi(st, t)?;
     Some((domain, unshift(st, body, 1)?))
 }
