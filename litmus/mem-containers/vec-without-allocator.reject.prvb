@@ -1,0 +1,9 @@
+//~ question: Is a `Vec` in a signature rejected if it does not name its allocator?
+//~ spec: mem.containers.allocator
+//~ rfc: 0139
+
+fn total(v: &Vec<u32>) -> usize { //~ error[P0201]: `Vec` takes 2 generic arguments; there is no default allocator
+    v.len()
+}
+
+fn main() {}
