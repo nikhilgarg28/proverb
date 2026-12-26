@@ -17,17 +17,15 @@ struct LinTok { _seal: () }
 
 struct Held<T> { at: Ptr<T>, value: T }
 
-struct Chain { v: u8, next: Maybe<Held<Chain>> }
+struct Beside { v: u8, part: Left }
 
-struct BadLeft { v: u8, right: Maybe<Held<BadRight>> }
+struct Left { v: u8, right: Maybe<Held<Right>> }
 
-struct BadRight { v: u8, left: Maybe<Held<BadLeft>> }
+struct Right { v: u8, left: Maybe<Held<Left>> }
 
 enum Opt { None, Some(bool) }
 
 enum Maybe<T> { None, Some(T) }
-
-enum Bush { Leaf(u8), Fork(Held<Bush>, Held<Bush>) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
@@ -61,6 +59,11 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: &BadLeft) -> (result: val bool; p0: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x.v x.v) {
-    return (true; Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) x.v)
+fn main(x: &Beside, l: &Left) -> (result: val bool; p0: Eq.{1} Snap(Left) Beside{@46ea0af9, l}.part l, p1: Eq.{1} Snap(Beside) x Beside{x.v, x.part}) {
+    return (true; Eq.refl.{1} Snap(Left) Beside{@46ea0af9, l}.part, Eq.refl.{1} Snap(Beside) x)
 }
+
+@d15af1f2 := fun _: Nat.le 1 (Nat.add 1 #0) => Nat.le.step 1 (Nat.add 1 #1) #0
+@0bf6a13b := fun _: Nat => @d15af1f2
+@1e324f7e := Nat.rec.{0} (fun _: Nat => Nat.le 1 (Nat.add 1 #0)) (Nat.le.refl 1) @0bf6a13b 254
+@46ea0af9 := PSigma.mk.{1, 0} Nat u8.fits 1 @1e324f7e

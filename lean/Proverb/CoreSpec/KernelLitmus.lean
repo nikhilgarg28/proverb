@@ -1589,10 +1589,104 @@ def selfFactCases : List TraitCase :=
         fields := [("v", u8), ("next", maybe (held (one "BadProof"))),
           ("h", .logical (.ty (eq (.shapeTy (shapeOf "Maybe" [.shapeTy (heldOf (.shapeTy (shapeOf "BadProof")))])) (v "next") (v "next"))))] }],
    same (one "BadFn") "a fact about a struct with a function that takes it"
-     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)))] }],
-   same (one "BadLeft") "a fact about structs that contain each other"
-     [{ name := "BadLeft", fields := [("v", u8), ("right", maybe (held (one "BadRight")))] },
-      { name := "BadRight", fields := [("v", u8), ("left", maybe (held (one "BadLeft")))] }]]
+     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)))] }]]
+
+/-- Facts about values of types that contain each other (`types.group`),
+whose snapshot types are declared together.
+
+`enum Expr { Lit(u8), Block(Held<Statement>, Held<Expr>) }` and
+`enum Statement { Empty, Eval(Held<Expr>), Then(u8, Held<Statement>) }` form a
+group, and `struct Odd<T> { v: T, next: Maybe<Held<Even<T>>> }` and
+`struct Even<U> { next: Maybe<Held<Odd<U>>> }` one with a parameter that `Even`
+has for `Odd` alone. The types named `Bad..` have no snapshot type. -/
+def groupFactCases : List TraitCase :=
+  let held (T : Ty) : Ty := .named "Held" [T] [] []
+  let maybeDecl : EnumDecl :=
+    { name := "Maybe", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [.param "T"])] }
+  let maybe (T : Ty) : Ty := .named "Maybe" [T] [] []
+  let one (n : String) : Ty := .named n [] [] []
+  let shapeOf (n : String) (args : List KTm := []) : Shape := .named n (.ofList args)
+  let U8 := intTy 8 false
+  let byte (n : Nat) : KTm := intConst n 8 false
+  let x := v "x"
+  let exprDecl : EnumDecl :=
+    { name := "Expr", variants := [("Lit", [u8]), ("Block", [held (one "Statement"), held (one "Expr")])] }
+  let statementDecl : EnumDecl :=
+    { name := "Statement"
+      variants := [("Empty", []), ("Eval", [held (one "Expr")]), ("Then", [u8, held (one "Statement")])] }
+  let expr := shapeOf "Expr"
+  let statement := shapeOf "Statement"
+  let heldOf (s : Shape) := shapeOf "Held" [.shapeTy s]
+  let E := KTm.shapeTy (heldOf expr)
+  let S := KTm.shapeTy (heldOf statement)
+  let ofExpr (t : KTm) : KTm := .cases expr t (.lam (.shapeTy expr) U8) 1
+    (.ofList [.lam U8 (.bound 0), .lam S (.lam E (byte 1))])
+  let ofStatement (t : KTm) : KTm := .cases statement t (.lam (.shapeTy statement) U8) 1
+    (.ofList [byte 2, .lam E (byte 3), .lam U8 (.lam S (.bound 1))])
+  let oddDecl (n even : String) (T : Ty) : StructDecl :=
+    { name := n, typeParams := [{ name := "T" }]
+      fields := [("v", .param "T"), ("next", maybe (held (.named even [T] [] [])))] }
+  let evenDecl (n odd : String) : StructDecl :=
+    { name := n, typeParams := [{ name := "U" }], fields := [("next", maybe (held (.named odd [.param "U"] [] [])))] }
+  let case (T : Ty) (facts : List (KTm × KTm × KTm)) (expect name : String)
+      (structs : List StructDecl := []) (enums : List EnumDecl := []) (more : List (String × Mode × Ty) := []) : TraitCase :=
+    { name, structs := heldDecl :: structs, enums := maybeDecl :: enums, expect
+      body := .ret (.const (.bool true)) (facts.map fun (A, l, _) => .term (refl A l))
+      sig := { params := ("x", .shr, T) :: more, ret := .owned .bool
+               gives := facts.mapIdx fun i (A, l, r) => (s!"p{i}", .ty (eq A l r)) } }
+  let syntaxCase (T : Ty) (facts : List (KTm × KTm × KTm)) (expect name : String) : TraitCase :=
+    -- declared in the other order than the group's
+    case T facts expect name (enums := [statementDecl, exprDecl])
+      (more := [("e", .shr, held (one "Expr")), ("s", .shr, held (one "Statement"))])
+  let bad (T : String) (name : String) (structs : List StructDecl) : TraitCase :=
+    case (one T) [(U8, .field x "v", .field x "v")] "core.check.join" name structs
+  let row (n : String) (fields : List (String × Ty)) : StructDecl := { name := n, fields := ("v", u8) :: fields }
+  let lit (n : Nat) : KTm := .variant expr "Lit" (.ofList [byte n])
+  let block : KTm := .variant expr "Block" (.ofList [v "s", v "e"])
+  let thenOf (n : Nat) : KTm := .variant statement "Then" (.ofList [byte n, v "s"])
+  let left := shapeOf "Left"
+  let even := shapeOf "Even" [U8]
+  let maybeOdd := shapeOf "Maybe" [.shapeTy (heldOf (shapeOf "Odd" [U8]))]
+  let maybeEven := shapeOf "Maybe" [.shapeTy (heldOf even)]
+  [syntaxCase (one "Expr") [(U8, ofExpr (lit 7), byte 7), (U8, ofExpr block, byte 1), (U8, ofExpr x, ofExpr x)]
+     "ok" "a match on the first type of a group",
+   syntaxCase (one "Statement")
+     [(U8, ofStatement (.variant statement "Empty" .nil), byte 2), (U8, ofStatement (.variant statement "Eval" (.ofList [v "e"])), byte 3),
+      (U8, ofStatement (thenOf 9), byte 9), (U8, ofStatement x, ofStatement x)]
+     "ok" "a match on the second type of a group",
+   syntaxCase (one "Expr") [(U8, ofStatement (thenOf 9), byte 3)] "core.check.join" "a match on a group's second type takes its own arm",
+   syntaxCase (one "Expr") [(U8, ofExpr (.field (v "e") "value"), ofExpr (.field (v "e") "value")),
+       (U8, ofStatement (.field (v "s") "value"), ofStatement (.field (v "s") "value"))]
+     "ok" "matches on parts of a type of a group",
+   case (one "Left") [(U8, .field x "v", .field x "v"), (.shapeTy left, .setField x "v" (byte 3), .setField x "v" (byte 3)),
+       (U8, .field (.setField x "v" (byte 3)) "v", byte 3)]
+     "ok" "facts about structs that contain each other"
+     [row "Left" [("right", maybe (held (one "Right")))], row "Right" [("left", maybe (held (one "Left")))]],
+   -- a type of a group has no eta rule
+   case (one "Left") [(.shapeTy left, x, .record left (.ofList [.field x "v", .field x "right"]))]
+     "core.check.join" "a struct of a group is not its fields by computation alone"
+     [row "Left" [("right", maybe (held (one "Right")))], row "Right" [("left", maybe (held (one "Left")))]],
+   case (.named "Even" [u8] [] [])
+     [(.shapeTy maybeOdd, .field (.record even (.ofList [.field x "next"])) "next", .field x "next"),
+      (.shapeTy maybeEven, .field (.record (shapeOf "Odd" [U8]) (.ofList [byte 4, v "y"])) "next", v "y")]
+     "ok" "facts about generic structs that contain each other"
+     [oddDecl "Odd" "Even" (.param "T"), evenDecl "Even" "Odd"] (more := [("y", .shr, maybe (held (.named "Even" [u8] [] [])))]),
+   case (.named "BadOdd" [u8] [] []) [(U8, .field x "v", .field x "v")] "core.check.join"
+     "a fact about structs that contain each other at larger arguments"
+     [oddDecl "BadOdd" "BadEven" (.tuple [.param "T", .param "T"]), evenDecl "BadEven" "BadOdd"],
+   -- one type of the group without a snapshot type leaves the others without
+   bad "BadOne" "a fact about a struct of a group whose other type has an array of the first"
+     [row "BadOne" [("next", maybe (held (one "BadTwo")))], row "BadTwo" [("parts", .array (held (one "BadOne")) (.lit 2))]],
+   bad "BadOne" "a fact about a struct of a group whose other type has a proof about the first"
+     [row "BadOne" [("next", maybe (held (one "BadTwo")))],
+      { row "BadTwo" [("back", held (one "BadOne")), ("h", .logical (.ty (eq (.shapeTy (heldOf (shapeOf "BadOne"))) (v "back") (v "back"))))] with
+        proofs := ["h"] }],
+   -- a type beside the group that holds one of its types
+   case (one "Beside") [(.shapeTy left, .field (.record (shapeOf "Beside") (.ofList [byte 1, v "l"])) "part", v "l"),
+       (.shapeTy (shapeOf "Beside"), x, .record (shapeOf "Beside") (.ofList [.field x "v", .field x "part"]))]
+     "ok" "facts about a struct that holds one of a group"
+     [row "Beside" [("part", one "Left")], row "Left" [("right", maybe (held (one "Right")))], row "Right" [("left", maybe (held (one "Left")))]]
+     (more := [("l", .shr, one "Left")])]
 
 /-- Core accepts a value of a struct that holds itself at larger arguments
 and erasure does not (`Erase.tooLarge`), so it is no program of the corpus,
@@ -1773,7 +1867,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

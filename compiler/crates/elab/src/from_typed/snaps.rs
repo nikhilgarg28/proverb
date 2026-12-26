@@ -403,7 +403,7 @@ pub(super) fn declarations(
         let inductive = made
             .map_err(|why| format!("{}: {why}", d.type_name()))?
             .inductive;
-        d.recursive = snaps::mentions_itself(&inductive);
+        d.recursive = snaps::mentions_group(&inductive);
         out.push((d, inductive));
     }
     Ok(out)

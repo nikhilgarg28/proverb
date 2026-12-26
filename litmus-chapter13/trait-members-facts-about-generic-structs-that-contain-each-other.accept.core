@@ -1,0 +1,69 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+struct Held<T> { at: Ptr<T>, value: T }
+
+struct Odd<T> { v: T, next: Maybe<Held<Even<T>>> }
+
+struct Even<U> { next: Maybe<Held<Odd<U>>> }
+
+enum Opt { None, Some(bool) }
+
+enum Maybe<T> { None, Some(T) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn main(x: &Even<u8>, y: &Maybe<Held<Even<u8>>>) -> (result: val bool; p0: Eq.{1} @fadad4e0 Even<PSigma.{1, 0} Nat u8.fits>{x.next}.next x.next, p1: Eq.{1} @b4f4bb09 Odd<PSigma.{1, 0} Nat u8.fits>{@f1a384b4, y}.next y) {
+    return (true; Eq.refl.{1} @fadad4e0 Even<PSigma.{1, 0} Nat u8.fits>{x.next}.next, Eq.refl.{1} @b4f4bb09 Odd<PSigma.{1, 0} Nat u8.fits>{@f1a384b4, y}.next)
+}
+
+@fadad4e0 := Snap(Maybe<Snap(Held<Snap(Odd<PSigma.{1, 0} Nat u8.fits>)>)>)
+@b4f4bb09 := Snap(Maybe<Snap(Held<Snap(Even<PSigma.{1, 0} Nat u8.fits>)>)>)
+@6731aa42 := fun _: Nat.le 4 (Nat.add 4 #0) => Nat.le.step 4 (Nat.add 4 #1) #0
+@54f26870 := fun _: Nat => @6731aa42
+@434f6ad7 := Nat.rec.{0} (fun _: Nat => Nat.le 4 (Nat.add 4 #0)) (Nat.le.refl 4) @54f26870 251
+@f1a384b4 := PSigma.mk.{1, 0} Nat u8.fits 4 @434f6ad7

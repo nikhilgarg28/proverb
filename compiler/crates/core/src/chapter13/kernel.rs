@@ -5618,6 +5618,7 @@ impl<'p> Kernel<'p> {
             params,
             is_struct,
             variants,
+            group: vec![],
             recursive: false,
         })
     }

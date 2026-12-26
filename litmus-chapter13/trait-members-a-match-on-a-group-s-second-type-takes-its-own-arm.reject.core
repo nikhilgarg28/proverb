@@ -1,0 +1,77 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+struct Held<T> { at: Ptr<T>, value: T }
+
+enum Opt { None, Some(bool) }
+
+enum Maybe<T> { None, Some(T) }
+
+enum Statement { Empty, Eval(Held<Expr>), Then(u8, Held<Statement>) }
+
+enum Expr { Lit(u8), Block(Held<Statement>, Held<Expr>) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn main(x: &Expr, e: &Held<Expr>, s: &Held<Statement>) -> (result: val bool; p0: Eq.{1} (PSigma.{1, 0} Nat u8.fits) cases Statement::Then(@3fb85459, s) : (fun _: Snap(Statement) => PSigma.{1, 0} Nat u8.fits) {@ed4fbb3d, @447fe5dd, @b6f34bb1} @a28fff20) {
+    return (true; Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) cases Statement::Then(@3fb85459, s) : (fun _: Snap(Statement) => PSigma.{1, 0} Nat u8.fits) {@ed4fbb3d, @447fe5dd, @b6f34bb1})
+}
+
+@dba93da2 := fun _: Nat.le 9 (Nat.add 9 #0) => Nat.le.step 9 (Nat.add 9 #1) #0
+@0f06667f := fun _: Nat => @dba93da2
+@27065029 := Nat.rec.{0} (fun _: Nat => Nat.le 9 (Nat.add 9 #0)) (Nat.le.refl 9) @0f06667f 246
+@3fb85459 := PSigma.mk.{1, 0} Nat u8.fits 9 @27065029
+@60cf0b7e := fun _: Nat.le 2 (Nat.add 2 #0) => Nat.le.step 2 (Nat.add 2 #1) #0
+@4f22a492 := fun _: Nat => @60cf0b7e
+@164bc3af := Nat.rec.{0} (fun _: Nat => Nat.le 2 (Nat.add 2 #0)) (Nat.le.refl 2) @4f22a492 253
+@ed4fbb3d := PSigma.mk.{1, 0} Nat u8.fits 2 @164bc3af
+@5ff8a6ce := fun _: Nat.le 3 (Nat.add 3 #0) => Nat.le.step 3 (Nat.add 3 #1) #0
+@9b5c2301 := fun _: Nat => @5ff8a6ce
+@803674d0 := Nat.rec.{0} (fun _: Nat => Nat.le 3 (Nat.add 3 #0)) (Nat.le.refl 3) @9b5c2301 252
+@a28fff20 := PSigma.mk.{1, 0} Nat u8.fits 3 @803674d0
+@447fe5dd := fun _: Snap(Held<Snap(Expr)>) => @a28fff20
+@b6f34bb1 := fun _: PSigma.{1, 0} Nat u8.fits => fun _: Snap(Held<Snap(Statement)>) => #1

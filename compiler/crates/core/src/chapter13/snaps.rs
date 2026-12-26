@@ -35,7 +35,12 @@ pub struct SnapDecl {
     /// Each variant with the record shape of its fields, over the parameters
     /// by name; a struct's one is `mk`.
     pub variants: Vec<(String, Shape)>,
-    /// Whether a field's type mentions the type itself.
+    /// The declarations that contain each other, this one among them, in the
+    /// order of their names (`types.group`); none for one that is alone.
+    /// Their snapshot types are declared together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group: Vec<String>,
+    /// Whether a field's type mentions the type itself or one of its group.
     pub recursive: bool,
 }
 
@@ -99,6 +104,15 @@ impl SnapDecl {
         type_name(&self.name)
     }
 
+    /// The names of the declarations that this one is declared with, itself
+    /// among them.
+    pub fn members(&self) -> &[String] {
+        match self.group.is_empty() {
+            true => std::slice::from_ref(&self.name),
+            false => &self.group,
+        }
+    }
+
     /// The kernel's name of a variant's constructor.
     pub fn ctor(&self, v: &str) -> String {
         match self.is_struct {
@@ -129,8 +143,8 @@ impl SnapDecl {
     }
 
     /// Case analysis into `Sort u`: the recursor, and for a type that
-    /// mentions itself, whose recursor also takes what is known of its
-    /// parts, a definition by it.
+    /// mentions itself or one of its group, whose recursor also takes what is
+    /// known of its parts, a definition by it.
     pub fn cases(&self, st: &mut Store, u: u32) -> Tm {
         match self.recursive {
             true => mk::c(st, &format!("{}.snap.cases{u}", self.name), &[]),
@@ -209,7 +223,7 @@ impl SnapDecl {
         let r#type = close(st, mk::pi, &params, sort);
         Ok(Declared {
             inductive: Inductive {
-                group: vec![],
+                group: self.group.iter().map(|n| type_name(n)).collect(),
                 name: self.type_name(),
                 params: params.len() as u32,
                 r#type: shared(st, r#type),
@@ -228,9 +242,9 @@ impl SnapDecl {
         mk::apps(st, head, ps)
     }
 
-    /// The definitions of case analysis on a type that mentions itself, into
-    /// `Sort 0` and `Sort 1`, from the type of its recursor at each; none for
-    /// another type (`SnapDecl.casesDef`).
+    /// The definitions of case analysis on a type that mentions itself or one
+    /// of its group, into `Sort 0` and `Sort 1`, from the type of its recursor
+    /// at each; none for another type (`SnapDecl.casesDef`).
     pub fn cases_defs(
         &self,
         st: &mut Store,
@@ -249,10 +263,11 @@ impl SnapDecl {
     }
 
     /// Case analysis into `Sort u`, from the type `rec` of the recursor at
-    /// that universe. The recursor has a motive for the type and one for
-    /// each type its fields nest it in, then a case for each constructor of
-    /// those, which also takes what the motives give for the parts. Here the
-    /// other motives are trivial and what is known of a part is not used.
+    /// that universe. The recursor has a motive for each type of the group
+    /// and one for each type their fields nest them in, then a case for each
+    /// constructor of those, which also takes what the motives give for the
+    /// parts. Here the motives of other types are trivial and what is known
+    /// of a part is not used.
     fn cases_def(
         &self,
         st: &mut Store,
@@ -297,7 +312,8 @@ impl SnapDecl {
             ty = instantiate(st, body, p);
         }
         let major = self.applied(st, depth);
-        let (mut args, mut motives) = (vec![], 0);
+        let mut args = vec![];
+        let mut own = d.fields.iter().zip(0..);
         while let View::Pi { domain, body } = st.tm_view(ty) {
             // past the cases comes the value
             if domain == major {
@@ -305,22 +321,22 @@ impl SnapDecl {
             }
             let (ds, end) = domains(st, domain);
             let arg = if matches!(st.tm_view(end), View::Sort { .. }) {
-                motives += 1;
-                match (&ds[..], motives) {
-                    (_, 1) => mk::bound(st, arms + 1),
-                    ([t], _) => mk::lam(st, *t, trivial),
+                match ds[..] {
+                    [t] if t == major => mk::bound(st, arms + 1),
+                    [t] => mk::lam(st, t, trivial),
                     _ => return Err("a motive that takes other than one value".into()),
                 }
             } else {
-                let i = args.len() - motives;
                 let k = ds.len() as u32;
-                let body = match d.fields.get(i) {
-                    Some(ts) => {
-                        let arm = mk::bound(st, arms - i as u32 + k);
-                        let ys = bounds(st, ts.len() as u32, k - ts.len() as u32);
-                        mk::apps(st, arm, ys)
-                    }
-                    None => star,
+                // a case that gives the motive of the type is one of its own
+                let motive = mk::bound(st, arms + 1 + k);
+                let body = if mk::spine(st, end).0 == motive {
+                    let (ts, i) = own.next().ok_or("the recursor has too many cases")?;
+                    let arm = mk::bound(st, arms - i + k);
+                    let ys = bounds(st, ts.len() as u32, k - ts.len() as u32);
+                    mk::apps(st, arm, ys)
+                } else {
+                    star
                 };
                 close(st, mk::lam, &ds, body)
             };
@@ -398,13 +414,16 @@ impl SnapDecl {
     }
 }
 
-/// Whether a constructor's field mentions the type `i` itself.
-pub fn mentions_itself(i: &Inductive) -> bool {
+/// Whether a constructor's field mentions the type `i` itself or one of its
+/// group.
+pub fn mentions_group(i: &Inductive) -> bool {
+    let types = match i.group.is_empty() {
+        true => std::slice::from_ref(&i.name),
+        false => &i.group,
+    };
     let in_field = |st: &Store, t: Id| {
         let (fields, _) = domains(st, Tm(t));
-        fields
-            .iter()
-            .any(|&f| super::terms::names_constant(st, f, &i.name))
+        (fields.iter()).any(|&f| types.iter().any(|n| super::terms::names_constant(st, f, n)))
     };
     (i.ctors.iter()).any(|c| c.r#type.read(in_field) == Some(true))
 }
@@ -453,17 +472,18 @@ pub(super) fn checked(k: &Kernel<'_>, st: &mut Store, p: &Program, library: usiz
         let made = d.inductive(st, p.types(), None).map_err(|e| wrong(&e))?;
         let mut declared = (p.inductives.iter()).filter(|i| i.name == made.inductive.name);
         let is = |i: &Inductive| {
-            (i.params, &i.r#type, &i.ctors)
+            (i.params, &i.r#type, &i.ctors, &i.group)
                 == (
                     made.inductive.params,
                     &made.inductive.r#type,
                     &made.inductive.ctors,
+                    &made.inductive.group,
                 )
         };
         if !declared.next().is_some_and(is) || declared.next().is_some() {
             return Err(wrong("has another inductive type"));
         }
-        if d.recursive != mentions_itself(&made.inductive) {
+        if d.recursive != mentions_group(&made.inductive) {
             return Err(wrong("is wrong on whether it mentions itself"));
         }
         let rec = format!("{}.rec", d.type_name());
