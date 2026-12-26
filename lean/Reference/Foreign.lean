@@ -187,46 +187,50 @@ def exclusiveResultError (w : World) (s : FnSig) : Option Nat := do
     (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
   return ret.getD s.node
 
-/-- The type names a type parameter. -/
-private partial def namesParam : Ty → Bool
-  | .param _ => true
-  | .adt _ ts | .tuple ts => ts.any namesParam
-  | .array t _ | .slice t | .ptr t | .lent t _ => namesParam t
-  | .fnPtr ps r _ => ps.any namesParam || namesParam r
+/-- What C sees of the type names the type parameter `which`, or any: it sees
+nothing of a permission or a logical type. -/
+private partial def namesParam (w : World) (which : Option Nat := none) : Ty → Bool
+  | .param i => which.all (· == i)
+  | .adt key ts => !((w.adts[key]?).any fun a => hasClass w a.file a.node "Phantom" ||
+      hasClass w a.file a.node "Logical") && ts.any (namesParam w which)
+  | .tuple ts => ts.any (namesParam w which)
+  | .array t _ | .slice t | .ptr t | .lent t _ => namesParam w which t
+  | .fnPtr ps r _ => ps.any (namesParam w which) || namesParam w which r
   | _ => false
 
 /-- Each type parameter in the type of a parameter is what `&`, `&mut` or a
 `Box` points to, also in the type of a callback. -/
 private partial def behindPointers (w : World) : Mode → Ty → Bool
   | .val, .adt key (t :: ts) =>
-    if isLang w (.item key) "box" then
-      ((t matches .param _) || !namesParam t) && !ts.any namesParam
+    if !namesParam w none (.adt key (t :: ts)) then true
+    else if isLang w (.item key) "box" then
+      ((t matches .param _) || !namesParam w none t) && !ts.any (namesParam w)
     else if ts.isEmpty then !(t matches .param _) && behindPointers w .val t
-    else !(t :: ts).any namesParam
-  | .val, .fnPtr ps r true => !namesParam r &&
+    else !(t :: ts).any (namesParam w)
+  | .val, .fnPtr ps r true => !namesParam w none r &&
       ps.all fun p => behindPointers w (lentParam p).1 (lentParam p).2
-  | .val, t => !namesParam t
+  | .val, t => !namesParam w none t
   | _, .param _ => true
-  | _, t => !namesParam t
+  | _, t => !namesParam w none t
 
 /-- `foreign.callback`: a type parameter of an imported function stands only
-behind a pointer and has no bound but `?Discard`. -/
+behind a pointer and has no bound but `?Discard`, unless C sees nothing of it. -/
 def importedParameterErrors (w : World) (s : FnSig) : Array Nat := Id.run do
   let f := w.files[s.file]!.src
   if s.logic || s.generics.all (·.kind == .logical) || !isImported f s.node then return #[]
+  let needs := ((f.child s.node "Needs").map f.nodes).getD #[]
+  let lent := needs.filterMap fun item => if f.kind item != "ContractItem" then none else
+    ((f.nodes item).find? fun t => isType (f.kind t)).map fun t =>
+      (modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t).2
   let mut out := #[]
-  for g in s.generics do
+  for (g, i) in s.generics.zipIdx do
     if g.kind == .logical then continue
     if g.kind == .const then out := out.push g.decl
+    if !((s.params.map (·.ty) ++ lent).push s.ret).any (namesParam w (some i)) then continue
     out := out ++ g.boundNodes.filter fun b => !f.has b "Question"
   for p in s.params do
     if !behindPointers w p.mode p.ty then out := out.push p.decl
-  let needs := ((f.child s.node "Needs").map f.nodes).getD #[]
-  let lent := needs.any fun item => f.kind item == "ContractItem" &&
-    match (f.nodes item).find? (fun t => isType (f.kind t)) with
-    | some t => namesParam (modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t).2
-    | none => false
-  if namesParam s.ret || lent then
+  if namesParam w none s.ret || lent.any (namesParam w) then
     out := out.push (((f.child s.node "Ret").orElse fun _ => f.child s.node "Ident").getD s.node)
   return out
 

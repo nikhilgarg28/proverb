@@ -35,3 +35,12 @@ pub extern fn exported<T>(t: &mut T) { }
 pub extern fn given(f: extern fn(i32)) { }
 extern fn length<const N: usize>(t: &mut u8) { }
 extern fn value<T: Copy + Discard>(t: T) { }
+
+// C sees nothing of a permission, nor of the type parameters that only it names
+import c "pool.h" {
+    trusted "a claim on the pool" fn claim<K: Clone>(at: &Claimed<K>) -> Claimed<K>;
+    trusted "ctx is seen" fn both<K: Clone>(at: &Claimed<K>, ctx: &mut K);
+}
+
+#[derive(Phantom)]
+pub struct Claimed<K> { of: Snap<K> }

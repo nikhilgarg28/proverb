@@ -879,7 +879,8 @@ pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId
 }
 
 /// A type parameter of an imported function (`foreign.callback`): C sees a
-/// `void *`, so it stands only behind a pointer and has no bound.
+/// `void *`, so it stands only behind a pointer and has no bound. One that only
+/// permissions and logical types name has nothing in C.
 pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
     for f in &sigs.fns {
@@ -895,11 +896,19 @@ pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(File
             let d = Diagnostic::new(codes::FOREIGN_ENTRY, text, span, why);
             errors.push((f.file, d.help(help.to_string())));
         };
-        for g in f.generics.iter().filter(of_types) {
+        let lent = f.needs.iter().filter_map(|q| q.permission);
+        let signature = f.params.iter().map(|p| p.ty).chain([f.ret]);
+        let signature = signature.chain(lent.clone().map(|i| f.contract_tys[i].ty));
+        let signature: Vec<Ty> = signature.collect();
+        for (i, g) in f.generics.iter().enumerate().filter(|(_, g)| of_types(g)) {
             if g.kind == GenericKind::Const {
                 let at = reader.node(f.file, g.decl).span();
                 let help = "write the number in the declaration";
                 fail(at, "C has no parameter for a constant", help);
+            }
+            let i = Some(i as u32);
+            if !signature.iter().any(|&t| mentions_parameter(sigs, t, i)) {
+                continue;
             }
             for &bound in &g.bound_nodes {
                 let bound = reader.node(f.file, bound);
@@ -913,14 +922,13 @@ pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(File
             if !behind_pointers(sigs, p.mode, p.ty) {
                 fail(
                     p.span,
-                    "a type parameter is only what `&`, `&mut` or a `Box` points to",
+                    "a type parameter crosses only behind a pointer",
                     "take it behind `&` or `&mut`, or in a `Box`",
                 );
             }
         }
-        let lent = f.needs.iter().filter_map(|q| q.permission);
-        let named = |t: Ty| mentions_parameter(sigs, t);
-        if named(f.ret) || lent.into_iter().any(|i| named(f.contract_tys[i].ty)) {
+        let named = |t: Ty| mentions_parameter(sigs, t, None);
+        if named(f.ret) || lent.clone().any(|i| named(f.contract_tys[i].ty)) {
             fail(
                 f.ret_span.unwrap_or(f.name_span),
                 "a type parameter stands only in the types of the parameters",
@@ -935,6 +943,9 @@ pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(File
 /// or a `Box` points to, also in the type of a callback.
 fn behind_pointers(sigs: &Sigs, mode: Mode, t: Ty) -> bool {
     let types = &sigs.interner;
+    if !mentions_parameter(sigs, t, None) {
+        return true;
+    }
     match types.global_kind(t) {
         Kind::Param(_) if mode != Mode::Val => true,
         Kind::Adt(id, args) if Some(id) == sigs.box_adt && mode == Mode::Val => {
@@ -942,7 +953,7 @@ fn behind_pointers(sigs: &Sigs, mode: Mode, t: Ty) -> bool {
             let held = matches!(types.global_kind(args[0]), Kind::Param(_));
             args.iter()
                 .skip(usize::from(held))
-                .all(|&t| !mentions_parameter(sigs, t))
+                .all(|&t| !mentions_parameter(sigs, t, None))
         }
         Kind::Adt(_, args) if mode == Mode::Val && types.global_list(args).len() == 1 => {
             behind_pointers(sigs, mode, types.global_list(args)[0])
@@ -952,7 +963,7 @@ fn behind_pointers(sigs: &Sigs, mode: Mode, t: Ty) -> bool {
                 )
         }
         Kind::FnPtr(params, ret, true) if mode == Mode::Val => {
-            !mentions_parameter(sigs, ret)
+            !mentions_parameter(sigs, ret, None)
                 && types.global_list(params).iter().all(|&p| {
                     let (mode, p) = match types.global_kind(p) {
                         Kind::Lent(p, true) => (Mode::Mut, p),
@@ -962,23 +973,21 @@ fn behind_pointers(sigs: &Sigs, mode: Mode, t: Ty) -> bool {
                     behind_pointers(sigs, mode, p)
                 })
         }
-        _ => !mentions_parameter(sigs, t),
+        _ => false,
     }
 }
 
-fn mentions_parameter(sigs: &Sigs, t: Ty) -> bool {
+/// Whether what C sees of `t` names the type parameter `which`, or any.
+fn mentions_parameter(sigs: &Sigs, t: Ty, which: Option<u32>) -> bool {
     let types = &sigs.interner;
-    let any = |l| {
-        types
-            .global_list(l)
-            .iter()
-            .any(|&t| mentions_parameter(sigs, t))
-    };
+    let named = |t| mentions_parameter(sigs, t, which);
+    let any = |l| types.global_list(l).iter().any(|&t| named(t));
     match types.global_kind(t) {
-        Kind::Param(_) => true,
+        Kind::Param(i) => which.is_none_or(|which| which == i),
+        Kind::Adt(id, _) if (sigs.adts.get(&id)).is_some_and(|d| d.phantom || d.logical) => false,
         Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Tuple(l) => any(l),
-        Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => mentions_parameter(sigs, t),
-        Kind::FnPtr(l, t, _) => any(l) || mentions_parameter(sigs, t),
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => named(t),
+        Kind::FnPtr(l, t, _) => any(l) || named(t),
         _ => false,
     }
 }

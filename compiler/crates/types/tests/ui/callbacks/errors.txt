@@ -16,21 +16,21 @@ error[P0221]: `by_value` cannot be a C function
  --> app/main.prvb:8:53
   |
 8 |     trusted "takes the context" fn by_value<C>(ctx: C);
-  |                                                     ^ a type parameter is only what `&`, `&mut` or a `Box` points to
+  |                                                     ^ a type parameter crosses only behind a pointer
 help: take it behind `&` or `&mut`, or in a `Box`
 
 error[P0221]: `passed` cannot be a C function
  --> app/main.prvb:9:67
   |
 9 |     trusted "gives the context to f" fn passed<C>(ctx: &mut C, f: extern fn(C));
-  |                                                                   ^^^^^^^^^^^^ a type parameter is only what `&`, `&mut` or a `Box` points to
+  |                                                                   ^^^^^^^^^^^^ a type parameter crosses only behind a pointer
 help: take it behind `&` or `&mut`, or in a `Box`
 
 error[P0221]: `many` cannot be a C function
   --> app/main.prvb:10:45
    |
 10 |     trusted "many contexts" fn many<C>(all: &[C]);
-   |                                             ^^^^ a type parameter is only what `&`, `&mut` or a `Box` points to
+   |                                             ^^^^ a type parameter crosses only behind a pointer
 help: take it behind `&` or `&mut`, or in a `Box`
 
 error[P0221]: `back` cannot be a C function
@@ -107,4 +107,11 @@ error[P0221]: `value` cannot have an extern interface
    |
    = the rule applies to every defined extern function; no validation checks are inserted
 help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+
+error[P0221]: `both` cannot be a C function
+  --> app/main.prvb:42:38
+   |
+42 |     trusted "ctx is seen" fn both<K: Clone>(at: &Claimed<K>, ctx: &mut K);
+   |                                      ^^^^^ C cannot use a bound
+help: remove the bound, and ask for it where the callback is defined
 
