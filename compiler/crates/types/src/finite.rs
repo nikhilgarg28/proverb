@@ -6,6 +6,7 @@
 //! that holds its parameter inline, and through an associated type to
 //! whatever any implementation defines it to hold inline.
 
+use crate::FastMap;
 use crate::codes;
 use crate::items::{Reader, Sigs};
 use crate::ty::{Kind, Store, Ty};
@@ -23,7 +24,7 @@ enum Node {
 
 /// Which parameters each run-time struct and enum holds inline
 /// (`types.decl.finite`), by position.
-pub(crate) type HeldInline = HashMap<ItemId, Vec<bool>>;
+pub(crate) type HeldInline = FastMap<ItemId, Vec<bool>>;
 
 /// The types of what a run-time struct or enum has at run time.
 fn parts<'s>(sigs: &'s Sigs, id: &ItemId) -> impl Iterator<Item = Ty> + 's {
@@ -359,12 +360,7 @@ enum Reach {
 /// arguments of a struct or enum count where it holds that parameter
 /// inline; every argument of an associated type counts, since a definition
 /// of it may hold any part of them.
-fn reach(
-    store: &impl Store,
-    inline: &HashMap<ItemId, Vec<bool>>,
-    t: Ty,
-    f: &mut impl FnMut(Reach),
-) {
+fn reach(store: &impl Store, inline: &HeldInline, t: Ty, f: &mut impl FnMut(Reach)) {
     let list = |l| {
         (0..store.len(l))
             .map(|i| store.at(l, i))
