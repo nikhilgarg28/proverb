@@ -1101,12 +1101,6 @@ The reference model of `types/src/check/patterns.rs`: the patterns of a
 `match` read as `Usefulness` reads them (`ops.match.exhaustive`,
 `ops.match.unreachable`). -/
 
-/-- The value of a constant a pattern names, or of a literal. -/
-inductive ConstValue
-  | int (v : Int)
-  | char (c : Nat)
-  | bool (b : Bool)
-
 /-- What an opaque pattern becomes: it covers nothing, and is not checked. -/
 def opaqueCtor : Usefulness.Ctor := .lit (2 ^ 32 - 1)
 
@@ -1138,72 +1132,18 @@ def intDomain (name : String) : Nat × Nat :=
 def encodeInt (name : String) (v : Int) : Nat :=
   if isSignedInt name then encodeSigned v else v.toNat
 
-/-- The value of a lexer-validated character literal's body. -/
-def charBody : List Char → Option Nat
-  | ['\\', 'n'] => some 10
-  | ['\\', 'r'] => some 13
-  | ['\\', 't'] => some 9
-  | ['\\', '0'] => some 0
-  | ['\\', c] => if ['\\', '\'', '"'].contains c then some c.toNat else none
-  | '\\' :: 'x' :: digits => some (hexDigits digits)
-  | '\\' :: 'u' :: '{' :: rest => some (hexDigits (rest.takeWhile (· != '}')))
-  | [c] => some c.toNat
-  | _ => none
-where
-  hexDigits (cs : List Char) : Nat :=
-    cs.foldl (fun n c => if c == '_' then n else
-      16 * n + (if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87)) 0
+/-- Where a constant expression of the body stands. -/
+def constCx : B ConstCx := do
+  let c ← read
+  let owner := match (← scope).selfTy with
+    | some (.adt key args) => some (.item key, .adt key args)
+    | _ => none
+  return { w := c.w, file := c.fi, members := true, owner }
 
-/-- A character or byte literal token's value: a byte is an integer. -/
-def charLiteral (text : String) : Option ConstValue :=
-  let byte := text.startsWith "b"
-  let cs := (if byte then text.toList.drop 1 else text.toList)
-  match cs with
-  | '\'' :: rest =>
-    (charBody rest.dropLast).map fun (v : Nat) => if byte then ConstValue.int (Int.ofNat v) else ConstValue.char v
-  | _ => none
-
-/-- A literal token's value, negated if `negative`. -/
-def tokenValue (f : SFile) (tok : Nat) (negative : Bool) : Option ConstValue :=
-  match f.kind tok with
-  | "Int" => do
-    let v ← intValue (f.text tok)
-    if v ≥ 2 ^ 127 then none
-    else some (.int (if negative then -(v : Int) else v))
-  | "Char" => if negative then none else charLiteral (f.text tok)
-  | "True" => if negative then none else some (.bool true)
-  | "False" => if negative then none else some (.bool false)
-  | _ => none
-
-/-- The value of a constant whose initializer is a literal, a negated
-literal, or names another such constant. -/
+/-- The value of a constant that a pattern names. -/
 def constValue (key : String) : B (Option ConstValue) := do
-  let w := (← read).w
-  let mut key := key
-  for _ in [0:64] do
-    let some (fi, node) := w.locate key | return none
-    let tf := w.files[fi]!
-    let f := tf.src
-    if f.kind node != "ConstItem" then return none
-    let afterEq := (f.children node).toList.dropWhile (fun c => f.kind c != "Eq")
-    let some init := afterEq.find? (fun c => !f.isToken c) | return none
-    match f.kind init with
-    | "PrefixExpr" =>
-      if !f.has init "Minus" then return none
-      let some lit := (f.children init).find? (fun c => f.kind c == "Lit") | return none
-      let some tok := (f.children lit)[0]? | return none
-      return tokenValue f tok true
-    | "Lit" =>
-      let some tok := (f.children init)[0]? | return none
-      return tokenValue f tok false
-    | "PathExpr" =>
-      let some seg := ((f.children init).filter (fun c => f.kind c == "PathSeg")).back? | return none
-      let some tok := (f.children seg).find? (fun c => f.kind c == "Ident") | return none
-      match tf.names[tok]? with
-      | some (.item next) => key := next
-      | _ => return none
-    | _ => return none
-  return none
+  if (← read).w.kinds[key]? != some "ConstItem" then return none
+  return ((← constCx).item key).toOption
 
 /-- A single value of type `t` as a constructor. -/
 def valueCtor (t : Ty) (v : ConstValue) : B (Option Usefulness.Ctor) := do
@@ -1218,14 +1158,13 @@ def valueCtor (t : Ty) (v : ConstValue) : B (Option Usefulness.Ctor) := do
   | _, _ => return none
 
 /-- The value of a literal pattern or a range end written as a literal. -/
-def literalValue (f : SFile) (p : Nat) : Option ConstValue := do
-  let tok ← (f.children p).find? (fun c => f.kind c != "Minus")
-  tokenValue f tok (f.has p "Minus")
+def literalValue (p : Nat) : B (Option ConstValue) := do
+  return ((← constCx).literal p ((← file).has p "Minus")).toOption
 
 /-- The value of a range end: a literal or a constant. -/
 def endValue (f : SFile) (e : Nat) : B (Option ConstValue) := do
   match f.kind e with
-  | "LitPat" => return literalValue f e
+  | "LitPat" => literalValue e
   | "IdentPat" | "PathPat" =>
     let some tok := ((f.children e).filter (fun c => f.kind c == "Ident")).back? | return none
     match ← nameOf tok with
@@ -1341,7 +1280,7 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
     let some tok := (f.children p).find? (fun c => f.kind c != "Minus") | reported
     if f.kind tok == "Str" || f.kind tok == "Float" then
       return .ctor (.lit (← literalId (f.text tok))) []
-    let c ← match literalValue f p with
+    let c ← match ← literalValue p with
       | some v => valueCtor t v
       | none => pure none
     match c with
@@ -2365,37 +2304,6 @@ def declaredValue (n : Nat) : B (Option (Ty × Bool × Bool)) := do
     return (w.inherentConsts.find? fun c => c.base == base && c.name == f.text last).map fun c => (c.ty, false, false)
   | _ => return none
 
-/-- Whether an expression is written as a constant one (`const.eval`). Whether
-its value exists is not this stage's. -/
-partial def constantForm (n : Nat) : B Bool := do
-  let f ← file
-  let parts := f.nodes n
-  match f.kind n with
-  | "Lit" => return true
-  | "ParenExpr" | "PrefixExpr" | "TupleExpr" | "ArrayExpr" | "RepeatExpr" | "BinExpr" | "ChainExpr" =>
-    parts.allM constantForm
-  | "CastExpr" => constantForm parts[0]!
-  | "StructExpr" =>
-    if f.has n "DotDot" then return false
-    (parts.filter (f.kind · == "FieldInit")).allM fun init => do
-      match (f.nodes init).back? with
-      | some v => constantForm v
-      | none => return true
-  | "CallExpr" =>
-    let some callee := parts.find? (f.kind · == "PathExpr") | return false
-    let some last := (pathToks f callee).back? | return false
-    let adts := (← read).w.adts
-    let builds := match ← nameOf last with
-      | .variant .. => true
-      | .item key => (adts[key]?).any (·.tuple)
-      | _ => false
-    return builds && (← (((f.child n "Args").map f.nodes).getD #[]).allM constantForm)
-  | "PathExpr" =>
-    let some last := (pathToks f n).back? | return false
-    if (← nameOf last) matches .variant .. then return true
-    return (← declaredValue n).isSome
-  | _ => return false
-
 /-- What the handle that `n` forms leads to, where a `Static` is expected and
 `n` is a constant expression or the name of a static (`types.static.form`).
 None where `n` is checked as any other expression, as one that is of that
@@ -2407,17 +2315,20 @@ def handleTarget (n : Nat) (exp : Option Ty) : B (Option (Ty × Bool)) := do
   let .static _ ← shallow e | return none
   let .static target ← zonk e | return none
   if !isClosed target then return none
-  if f.kind n == "PathExpr" then
-    if let some (ty, isStatic, written) ← declaredValue n then
-      if handles ty > handles target then return none
-      if written then
-        report "P0200" n
-        return some (target, false)
-      if isStatic then return some (target, true)
   -- a text is only itself: `"seven"` is no `Static<u32>`
   let text := f.kind n == "Lit" && ((f.children n).back?).any (f.kind · == "Str")
   if text && !(target matches .str | .slice _ | .static _) then return none
-  return if ← constantForm n then some (target, true) else none
+  let c ← constCx
+  let formed := do match ← c.forms n (.type target) with
+    | .own => pure false
+    | .static _ => pure true
+    | .value e => c.isConstant e (.type target); pure true
+  match formed with
+  | .ok true => return some (target, true)
+  | .error .noHandle =>
+    report "P0200" n
+    return some (target, false)
+  | _ => return none
 
 mutual
 
@@ -2452,7 +2363,12 @@ partial def handleOr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let of ← match target, (← file).kind n with
       | .slice elem, k => if k == "Lit" then pure target else pure (Ty.array elem (← fresh))
       | _, _ => pure target
+    let reported := (← get).errors.size
     let _ ← handleOr n (some of) false
+    -- what the program would stop at has no value (`const.eval`)
+    if (← get).errors.size == reported then
+      if let .error (.stops code) := (← constCx).formed n (.type target) then
+        report code n
   return .static target
 
 /-- An expression in the place of the function's result, or not. -/

@@ -4095,7 +4095,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(values), Kind::Array(elem, _)) => {
                 t::ExprKind::Array(each(self, values, &vec![elem; values.len()], scope)?)
             }
-            (ConstValue::Repeat(value), Kind::Array(elem, _)) => {
+            (ConstValue::Repeat(value, _), Kind::Array(elem, _)) => {
                 let t::Ty::Array { len, .. } = self.tys[id.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -4196,7 +4196,7 @@ impl<'a> Emit<'a> {
                     .map(|v| self.constant_expr(at, v, elem, scope))
                     .collect::<R<_>>()?,
             ),
-            ConstValue::Repeat(value) => {
+            ConstValue::Repeat(value, _) => {
                 let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -4219,9 +4219,13 @@ impl<'a> Emit<'a> {
         };
         let target = self.view.list(target)[0];
         let reader = crate::items::Reader::new(self.resolved);
-        let of = (self.file, n);
-        match crate::constants::handle(&reader, self.sigs, self.view.local, self.owner, of, target)
-        {
+        let within = crate::constants::Within {
+            reader: &reader,
+            sigs: self.sigs,
+            local: self.view.local,
+            owner: self.owner,
+        };
+        match within.handle(self.file, n, target) {
             Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
             _ => unsupported(n, "a handle to this value"),
         }
@@ -4269,7 +4273,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(vs), Kind::Array(elem, _)) => {
                 (vs.iter().collect(), vec![elem; vs.len()])
             }
-            (ConstValue::Repeat(v), Kind::Array(elem, _)) => (vec![v], vec![elem]),
+            (ConstValue::Repeat(v, _), Kind::Array(elem, _)) => (vec![v], vec![elem]),
             (ConstValue::Variant(i, vs), Kind::Adt(item, _)) => (
                 vs.iter().collect(),
                 self.sigs.adts[&item].variants[*i as usize].payload.clone(),

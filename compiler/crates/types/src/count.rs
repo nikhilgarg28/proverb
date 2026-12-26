@@ -4,11 +4,12 @@
 
 use crate::arithmetic::{self, Stop};
 use crate::codes;
+use crate::constants::{self, NoValue};
 use crate::items::{Generic, GenericKind, Reader, last_segment, std_name};
 use crate::ty::{IntTy, Kind};
-use proverb_resolve::names::{BUILTIN, Standing};
-use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind};
-use proverb_syntax::{Diagnostic, Kind as K, Node};
+use proverb_resolve::names::Standing;
+use proverb_resolve::{Def, FileId, ItemKind, LocalKind};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_target::Target;
 
 /// Why a written const argument stands for no number.
@@ -77,7 +78,6 @@ pub(crate) fn read(
         reader,
         target,
         file,
-        busy: Vec::new(),
     }
     .value(only)
     .map(Count::Number)
@@ -87,17 +87,16 @@ struct Evaluator<'a, 'r> {
     reader: &'a Reader<'r>,
     target: Target,
     file: FileId,
-    /// the constants being worked out, against a cycle
-    busy: Vec<ItemId>,
 }
 
 impl Evaluator<'_, '_> {
-    fn value(&mut self, n: Node<'_>) -> Result<u64, NoCount> {
+    fn value(&self, n: Node<'_>) -> Result<u64, NoCount> {
         let n = sole(n);
         match n.kind() {
             K::Lit => self.literal(n),
             K::PathExpr | K::PathType => self.name(n),
             K::BinExpr => self.operator(n),
+            K::FieldExpr | K::IndexExpr | K::MethodCall => self.read(n),
             k if k.is_type_node() => Err(self.not_a_value(n, "is a type")),
             _ => Err(NoCount::Open),
         }
@@ -137,7 +136,7 @@ impl Evaluator<'_, '_> {
     }
 
     /// A constant by its name.
-    fn name(&mut self, n: Node<'_>) -> Result<u64, NoCount> {
+    fn name(&self, n: Node<'_>) -> Result<u64, NoCount> {
         let Some(last) = last_segment(n) else {
             return Err(NoCount::Open);
         };
@@ -178,43 +177,46 @@ impl Evaluator<'_, '_> {
             }
             _ => return Err(NoCount::Open),
         }
-        if self.busy.contains(&id) {
-            return Err(NoCount::Open);
+        self.constant(n)
+    }
+
+    /// A field, an element or the length of a constant.
+    fn read(&self, n: Node<'_>) -> Result<u64, NoCount> {
+        let at = (self.file, n);
+        for index in constants::reads(self.reader, self.target, at).map_err(|e| self.why(n, e))? {
+            self.value(index)?;
         }
-        let decl = self.reader.node(item.file, item.node);
-        let declared = decl
-            .children()
-            .find(|c| c.kind().is_type_node())
-            .and_then(last_segment)
-            .and_then(|last| self.reader.def(item.file, last.index()));
-        match declared {
-            Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "prim" => {
-                let name = BUILTIN[i as usize].0;
-                if name != "usize" {
-                    return Err(mismatch(n, &format!("`{name}`")));
-                }
-            }
-            _ => return Err(NoCount::Open),
+        self.constant(n)
+    }
+
+    /// The value that `n` reads from a constant.
+    fn constant(&self, n: Node<'_>) -> Result<u64, NoCount> {
+        match constants::count(self.reader, self.target, (self.file, n)) {
+            Ok(constants::Count::Number(n)) => Ok(n),
+            Ok(constants::Count::Of(found)) => Err(mismatch(n, &found)),
+            Err(why) => Err(self.why(n, why)),
         }
-        let Some(value) = decl
-            .children()
-            .skip_while(|c| c.kind() != K::Eq)
-            .find(|c| !c.is_token())
-        else {
-            return Err(NoCount::Open);
+    }
+
+    /// Why `n` stands for no number.
+    fn why(&self, n: Node<'_>, why: NoValue) -> NoCount {
+        let within = |file: FileId, at: Span| {
+            file == self.file && n.span().start <= at.start && at.end <= n.span().end
         };
-        self.busy.push(id);
-        let here = std::mem::replace(&mut self.file, item.file);
-        let value = self.value(value);
-        self.file = here;
-        self.busy.pop();
-        // what is wrong with a constant is reported at its declaration
-        value.map_err(|_| NoCount::Open)
+        match why {
+            NoValue::Stops(file, d) | NoValue::NotConstant(file, d)
+                if within(file, d.primary.span) =>
+            {
+                NoCount::Wrong(d)
+            }
+            // what is wrong with a constant is reported at its declaration
+            _ => NoCount::Open,
+        }
     }
 
     /// An integer operator on two constant expressions. The result is what
     /// the program would compute, and where it would stop there is none.
-    fn operator(&mut self, n: Node<'_>) -> Result<u64, NoCount> {
+    fn operator(&self, n: Node<'_>) -> Result<u64, NoCount> {
         let mut parts = n.children().filter(|c| !c.is_token());
         let (Some(left), Some(right)) = (parts.next(), parts.next()) else {
             return Err(NoCount::Open);
@@ -234,7 +236,13 @@ impl Evaluator<'_, '_> {
         })?;
         match arithmetic::binary(&operator, IntTy::Usize, self.target, a.into(), b.into()) {
             Some(Ok(v)) => u64::try_from(v).map_err(|_| NoCount::Open),
-            Some(Err(why)) => Err(self.none(n, why)),
+            Some(Err(why)) => Err(wrong(arithmetic::no_result(
+                &format!("{a} {operator} {b}"),
+                n.span(),
+                IntTy::Usize,
+                self.target,
+                why,
+            ))),
             None => Err(NoCount::Open),
         }
     }
@@ -278,7 +286,7 @@ impl Evaluator<'_, '_> {
         wrong(
             Diagnostic::new(
                 codes::COMPUTED_CONST_ARGUMENT,
-                format!("a constant expression cannot use the const parameter `{name}`"),
+                format!("cannot compute with the const parameter `{name}` in a type"),
                 n.span(),
                 format!("`{name}` has no value here"),
             )

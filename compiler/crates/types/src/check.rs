@@ -176,6 +176,8 @@ enum Reason<'r> {
     Plain,
     Returns,
     Annotated,
+    /// the type of a constant or a static
+    Declared,
     Param(&'r str),
     Field(&'r str),
     FirstBranch,
@@ -191,6 +193,7 @@ impl Reason<'_> {
             Reason::Plain => format!("`{want}` is expected because of this"),
             Reason::Returns => format!("the function returns `{want}`"),
             Reason::Annotated => format!("annotated as `{want}`"),
+            Reason::Declared => format!("declared as `{want}`"),
             // a function pointer's parameters have no names
             Reason::Param("") => format!("the parameter is `{want}`"),
             Reason::Param(name) => format!("the parameter `{name}` is `{want}`"),
@@ -1200,7 +1203,11 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let why = f.ret_span.map(|span| Why {
         file: f.file,
         span,
-        reason: Reason::Returns,
+        reason: if decl.kind() == K::ConstItem {
+            Reason::Declared
+        } else {
+            Reason::Returns
+        },
     });
     if logic {
         fcx.definition_calls = Some(fcx.calls.len());
@@ -1591,7 +1598,8 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
         && let Some(init) = crate::constants::initializer(decl)
     {
-        fcx.check(init, Some(&Exp { ty, why: None }));
+        let why = declared_type(item.file, decl);
+        fcx.check(init, Some(&Exp { ty, why }));
     }
     if item.kind == ItemKind::Static && crate::linear(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
@@ -1605,6 +1613,18 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
         fcx.literal_type(ty, item.kind.noun(), item.name_span);
     }
     fcx.finish().diags
+}
+
+/// Where the constant or static `decl` says its type.
+fn declared_type(file: FileId, decl: Node<'_>) -> Option<Why<'static>> {
+    let ty = decl
+        .children()
+        .find(|c| crate::items::is_type_node(c.kind()))?;
+    Some(Why {
+        file,
+        span: ty.span(),
+        reason: Reason::Declared,
+    })
 }
 
 /// The initializer of constant `k` of the implementation `id`, checked in
@@ -1625,7 +1645,8 @@ pub(crate) fn check_associated_constant(
     if imp.consts[k].function.is_none()
         && let Some(init) = crate::constants::initializer(decl)
     {
-        fcx.check(init, Some(&Exp { ty: *ty, why: None }));
+        let why = declared_type(imp.file, decl);
+        fcx.check(init, Some(&Exp { ty: *ty, why }));
     }
     fcx.literal_type(*ty, "constant", span);
     fcx.finish().diags

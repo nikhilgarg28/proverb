@@ -11691,7 +11691,10 @@ fn proof_strategy_packages_reach_their_verdicts() {
 #[test]
 fn deref_packages_reach_their_verdicts() {
     let unsized_argument = ["target-size.reject.json"];
-    assert_eq!(packages_reach_their_verdicts("deref", &unsized_argument), 42);
+    assert_eq!(
+        packages_reach_their_verdicts("deref", &unsized_argument),
+        42
+    );
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same
@@ -13279,12 +13282,12 @@ fn main() -> u32 {
         (
             "const A: u8 = 200 + 56;",
             "P0207",
-            "`200 + 56` is not a value of `u8`",
+            "`200 + 56` overflows `u8`",
         ),
         (
             "const A: u8 = 200 + 100 - 100;",
             "P0207",
-            "`200 + 100` is not a value of `u8`",
+            "`200 + 100` overflows `u8`",
         ),
         (
             "const A: usize = 1; const B: usize = A - 2;",
@@ -13294,7 +13297,7 @@ fn main() -> u32 {
         (
             "const A: i32 = 0; const B: i32 = 5 / A;",
             "P0207",
-            "a division by 0",
+            "`5 / 0` divides by 0",
         ),
         (
             "const A: i8 = -128; const B: i8 = A % -1;",
@@ -13309,7 +13312,7 @@ fn main() -> u32 {
         (
             "fn f() -> u32 { 1 } const A: u32 = f() + 1;",
             "P0330",
-            "a call is not a constant",
+            "a constant cannot call a function",
         ),
         (
             "const A: u8 = 1u32 + 1;",
@@ -13321,6 +13324,22 @@ fn main() -> u32 {
             "const A: u8 = 200 + 56; const B: u8 = A + 1; const C: u8 = A;",
             "P0207",
             "`200 + 56`",
+        ),
+        // the values that it works on, whatever stands for them
+        (
+            "const A: (u8, [u8; 2]) = (200, [1, 100]); const B: u8 = A.0 + A.1[1];",
+            "P0207",
+            "`200 + 100` overflows `u8`",
+        ),
+        (
+            "const A: u32 = 300; const B: u8 = A as u8;",
+            "P0207",
+            "`300 as u8` overflows `u8`",
+        ),
+        (
+            "const A: i8 = -128; const B: i8 = -A;",
+            "P0207",
+            "`-(-128)` overflows `i8`",
         ),
     ] {
         w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
