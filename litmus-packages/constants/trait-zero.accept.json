@@ -1,0 +1,15 @@
+{
+  "question": "May a trait constant have the type `Self`?",
+  "spec": [
+    "const.trait"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Zero where Self: Literal { const ZERO: Self; }\nimpl Zero for u32 { const ZERO: Self = 0; }\nfn zero<T: Zero>() -> T { T::ZERO }\nfn main() -> u32 { zero<u32>() }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

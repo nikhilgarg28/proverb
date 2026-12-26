@@ -1,0 +1,16 @@
+{
+ "question": "May a call pass a `needs` entry among its arguments?",
+ "spec": [
+  "fn.contract.sugar"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "use std::perm::Abort;\nfn f(n: u32) -> u32 needs(_b: Abort) { n }\nfn g(a: Abort) -> u32 { f(1, a) }\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "takes 1 argument, and 2 are given"
+ }
+}
