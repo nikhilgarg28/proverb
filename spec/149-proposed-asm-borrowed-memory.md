@@ -11,7 +11,7 @@ frame.
 r[mem.addr]
 `q.addr()`, for a `Ptr` `q`, is its virtual address, a `u64`. It exists in logic, and at run time in the
 inputs of an asm block. `q.block_addr()` is the allocation that `q` points into and the byte within it,
-a `BlockAddr`, and exists in logic only. The two are related by
+a `BlockAddr`, and exists in logic only. A `Loc` has the same `block_addr()`. The two are related by
 
     q.addr() === (base(q.block_addr().blk) + q.block_addr().off) mod 2^64
 

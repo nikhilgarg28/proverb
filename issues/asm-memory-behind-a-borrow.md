@@ -13,7 +13,8 @@ does the core write both?
 
 The owner decided on 2026-12-25 that `p.addr()` is the virtual address of the pointer. The pair of
 allocation and offset that has the name on main needs another one. The recommendation is
-`p.block_addr()`, of type `BlockAddr`.
+`p.block_addr()`, of type `BlockAddr`. `foundation::mem::aligned`, which takes a `Loc`, then becomes
+`loc_aligned`, since RFC 0121 gives the name `aligned` to the one that programs use.
 
 [RFC 0149](../design/rfcs/0149-memory-behind-a-borrow-in-asm-code.md) proposes the rest: a logical
 variable for the pointer of each place, and an address with its proof in the operand's argument.

@@ -12,7 +12,8 @@ frame, and left this out, because it needs an address and a proof that the addre
 This RFC adds both.
 
 1. `p.addr()`, for a pointer `p`, is its virtual address, a `u64`. The owner decided this on 2026-12-25.
-   The pair of allocation and offset that has this name on main is renamed to `p.block_addr()`.
+   The pair of allocation and offset that has this name on main is renamed to `p.block_addr()`, also on
+   `Loc`, and its type `Addr` to `BlockAddr`.
 2. Every name of a place in memory has a pointer in logic, `x.ptr()`. It belongs to the name, not to the
    value.
 3. The core's argument `mem` of RFC 0142 may carry an address and its proof: `mem &p at t # h`.
@@ -77,8 +78,8 @@ At run time `xs.ptr()` stands in the inputs of a block only. There it is the add
 
 `mem p at t # h`, `mem &p at t # h` and `mem &mut p at t # h` differ from the forms of RFC 0142 in where
 `p` may be: it may also be behind a borrow. `t` is the sum that the operand's registers and constants
-make, and `h` proves that `t` equals the address of `p`, modulo 2^64 as the processor adds. What the call reads, writes and learns is as in
-RFC 0142.
+make, and `h` proves that `t` equals the address of `p`, modulo 2^64 as the processor adds. What the call
+reads, writes and learns is as in RFC 0142.
 
 ### Offsets
 
@@ -91,10 +92,23 @@ and stays unknown where a type parameter's size decides it. Nothing about it is 
 |---|---|
 | `mem.addr` | `litmus-packages/asm-code/usize-from-memory.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json` |
 | `core.place.ptr` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/address-of-a-tuple-parameter.reject.json` |
-| `core.place.offset` | `litmus-packages/asm-code/field-of-any-layout-is-aligned.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json` |
+| `core.place.offset` | `litmus-packages/asm-code/field-of-any-layout-is-aligned.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/alignment-of-a-part.reject.json` |
 | `core.place.ptr.param` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json` |
 | `core.rval.ptr` | `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json` |
 | `core.asm.mem.at` | `litmus-packages/asm-code/stores-into-one-slice.accept.json`, `litmus-packages/asm-code/wrong-address.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json` |
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | `Ptr::addr`, `Loc::addr` and `Addr` of `foundation` get the names `block_addr` and `BlockAddr`, and `Ptr::addr` becomes the `u64`. |
+| Contracts, logic and proofs | A contract may speak of the address of a parameter by `&` or `&mut`. Proofs that use the pair keep it under its new name. |
+| Ownership and permissions | None new. An operand still needs an ordinary borrow of its place, and an address gives no right. |
+| Erasure and runtime behavior | The address of a place is computed where a block takes it as an input. Everything else here is erased. |
+| Modules, compilation and caching | A signature that mentions `x.ptr()` makes its callers pass the address of the place. |
+| C interoperability | None. |
+| Diagnostics | An unproved address is reported at the operand, with both sides of the equation. |
+| Trust model and Lean model | The Lean core model gains the statement, the pointer of a parameter and the argument. Newly trusted: the facts of `core.place.ptr` about real addresses, and that the backend's address of a place is the one named. |
 
 ## Alternatives
 
@@ -107,9 +121,24 @@ write other memory.
 **A pointer as part of the value of a borrow.** Then `a === b` for two slices would say that they are the
 same memory, and no two equal slices in different places could be proved equal.
 
+## Prior art
+
+Jasmin, CompCert's assembly semantics and Vale prove facts about addresses that a program computes, over
+one memory for the whole program. Here the proof ends at a borrowed place, and the borrow rules do the
+rest. CompCert's pointers are pairs of a block and an offset, as `block_addr` is.
+
+Rust separates a pointer's address from its provenance (`ptr.addr()` gives a `usize` and no right to
+memory), which is the same split as here. Its `asm!` takes addresses in registers and checks nothing
+about them.
+
 ## Unresolved questions
 
-- `foundation::mem` has `aligned(a: Loc, al: Nat)` on main, and RFC 0121 has `aligned(p: Ptr<T>, n)`. One
-  of them has to change.
-- Whether the rename lands before this RFC's build. The thread that owns the heap asks for a change of its
-  own, after PRs 754, 765 and 723.
+[The issue](../../issues/asm-memory-behind-a-borrow.md) asks whether these rules are what the owner
+meant, and for two names:
+
+- the pair on main becomes `block_addr()`, of type `BlockAddr`. Recommended;
+- `foundation::mem` has `aligned(a: Loc, al: Nat)` on main, and RFC 0121 has `aligned(p: Ptr<T>, n)` for
+  programs. Recommended: the one on `Loc`, which only `foundation` and `std` use, becomes `loc_aligned`.
+
+The renames are a pull request of their own, without any change of meaning. The Lean model comes next,
+then the compiler. Nothing of this RFC has been built, and its examples have not been run.

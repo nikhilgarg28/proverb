@@ -2,7 +2,9 @@
   "question": "On x86-64, does each part of a tuple of two lent variables have the address of its variable?",
   "spec": [
     "asm.mem.address",
-    "values.modes.meaning"
+    "values.modes.meaning",
+    "core.place.ptr",
+    "core.place.offset"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

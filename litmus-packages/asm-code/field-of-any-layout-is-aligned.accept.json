@@ -3,7 +3,8 @@
   "spec": [
     "asm.mem.address",
     "logic.hole.linear.facts",
-    "mach.value"
+    "mach.value",
+    "core.place.offset"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

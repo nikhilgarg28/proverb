@@ -3,7 +3,8 @@
   "spec": [
     "asm.mem.address",
     "builtin.syntax",
-    "syntax.expr.builtin"
+    "syntax.expr.builtin",
+    "core.rval.ptr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
