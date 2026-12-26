@@ -38,3 +38,10 @@ has no type, so the check of the implementation fails.
 
 Found by the work on concurrency, with a struct that holds a list node. That
 case works since the build of RFC 0108's third step, which has a test for it.
+
+### 2026-12-26, design of concurrency
+
+`Lazy<T>` in std is to keep a plain `fn() -> T` in a field and implement the
+trait that says which types a `static` may have. So the case of a function
+field has a use, and it isn't urgent: nothing is built before RFC 0134 is
+accepted. The other two shapes have no known use there.
