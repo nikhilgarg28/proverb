@@ -23,13 +23,6 @@ fn by_parameter<t: ThreadId>(c: &Current<t>) -> u32 {
     on<t>(1u32) # (&c)
 }
 
-// only `u`'s is there
-fn other<t: ThreadId, u: ThreadId>(n: u32) -> u32
-    needs(&Current<u>)
-{
-    on<t>(n)
-}
-
 fn keep<t: ThreadId>(c: Current<t>) -> Current<t> {
     c
 }

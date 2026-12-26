@@ -10052,6 +10052,9 @@ std/perm.prvb:
   31:23 b: Abort, held by `&`
   37:13 a: Globals, held by `&`
   37:23 b: Globals, held by `&`
+std/thread.prvb:
+  23:13 a: Current<t>, held by `&`
+  23:23 b: Current<t>, held by `&`
 std/result.prvb:
   15:19 self: Result<T, E>, held by `&`
   15:29 r: bool

@@ -46,6 +46,11 @@ fn a_snapshot_type_names_the_implementation_of_a_parameter_s_bound() {
 }
 
 #[test]
+fn main_acts_on_the_thread_it_runs_on() {
+    assert_source_returns_42(include_str!("source-runs/entry-thread.prvb"));
+}
+
+#[test]
 fn part_of_a_block_is_a_cell_and_the_whole_goes_back() {
     assert_source_returns_42(include_str!("source-runs/split-bytes.prvb"));
 }
