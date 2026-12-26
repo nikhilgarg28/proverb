@@ -44,7 +44,6 @@ only the current rules; the history lives here.
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
 
-<<<<<<< claude/rfc-0128-static-mut
 ### `static mut` for every type (RFC 0128, accepted, being built)
 
 - `COUNT.acquire()` returns an `Option<StaticCell<T>>`, one linear value that
@@ -58,14 +57,13 @@ only the current rules; the history lives here.
 - A union may declare `Literal` if every payload has it; RFC 0052 allowed none.
 - A program with a static aligned to more than 4096, or one that hands out the
   bytes of an empty `MemBlock`, is not built.
-=======
+
 ### Asm code in the core (RFC 0140, accepted, not built)
 
 - A `match` on a union by `&` or `&mut` tells what the union holds, as a `match` on an enum does
   ([chapter 140](spec/140-proposed-asm-core.md)). Before, the arm could use the payload and knew
   nothing about the union.
 - The core writes an asm block as two statements, and its labels as a group of join points.
->>>>>>> origin/main
 
 ### Memory operands of asm code in the core (RFC 0142, accepted, not built)
 
