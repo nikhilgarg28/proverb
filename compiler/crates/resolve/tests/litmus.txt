@@ -3,6 +3,7 @@ const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
+gen-impl/model-head-foreign.reject.prvb: P0109
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0103 Read Wrap Device
 gen-impl/std-dictionary-selection.reject.prvb: P0103 Read Wrap Other
 gen-impl/std-member-contracts-variant-2.reject.prvb: P0103 Measure

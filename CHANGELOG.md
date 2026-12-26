@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
+
+- The core gets a form for `rcx.u32()` as an input of an instruction, and for the address that `lea` takes
+  ([chapter 153](spec/153-proposed-asm-parts.md)). The text of an instruction names a part as `{d:32}`.
+
 ### Memory behind a borrow in asm code (RFC 0149, accepted, not built)
 
 - `p.addr()` is the virtual address of a pointer, a `u64` (`mem.addr`). The pair of allocation and offset
@@ -20,6 +25,18 @@ only the current rules; the history lives here.
   implement `Deref` to do the same (`ops.deref`, `ops.deref.trait`). The prefix `*x` goes.
 - `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
   (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
+
+### Arenas over any allocator (RFC 0152, accepted, on main)
+
+- `Arena<k, B>` takes its pages from any allocator `B`. Before, it needed a first page and took later ones
+  from the global heap. It can start in a page of its caller's, has a fixed
+  size over `NoPages`, and `reset` empties it for the next use (`mem.alloc.arena`).
+- A receipt's `Issuer` says who takes memory back: a C allocator, or the ledger of one written in Proverb.
+  It replaces an `AllocId` with a mark `direct` (`heap.bytes`, `mem.alloc.id`).
+- The trusted rule for two borrowed shares is One-or-two: their stakes are equal or have a valid join.
+  Validate-two, trusted before and in need of a proof that the stakes differ, follows from it (`perm.rules.validate-two.borrowed`).
+- A logical member of an implementation may name an index that the implementation's type fixes
+  (`core.check.trait`). Such a member was refused before.
 
 ### Constants (RFC 0138, accepted, partly on main)
 
@@ -142,7 +159,23 @@ only the current rules; the history lives here.
   No rule changes: `trust.abi.foreign` leaves their convention to the
   implementation, and `extern fn` keeps the C convention.
 
+### Any trait on the model of a struct or enum (RFC 0072, accepted, being built)
+
+- `impl<T: Ordered> Before for ModelOf<Maybe<T>>` is allowed for every trait, with
+  any type arguments, and such a model may also be a trait argument of the
+  implementation (`core.check.impl.founded`, `gen.impl.coherence`,
+  `mod.coherence.orphan`). Before, the compiler allowed it for five traits it
+  knew by name.
+
 ## 2026-12-24
+
+### A loop keeps what is known of the fields it does not write (RFC 0125, accepted, being built)
+
+- A join point and a loop list the fields written, such as `p.x`, instead of
+  the whole struct (`core.check.join`, `core.check.loop`, `elab.join`). What is
+  known of `p.y` stays known after a loop that writes only `p.x`
+  (`logic.version`). Before, the loop forgot it, and an `if` carried one fact
+  for each field it had not written.
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
 
