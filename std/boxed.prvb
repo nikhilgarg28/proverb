@@ -54,7 +54,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
 // Drops the value and gives the block back to `A` (`mem.containers.drop`).
 impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Drop for Box<T, A> {
     type Needs = (A::Needs, T::Needs);
+
     type NeedsMut = Merged<(A, A::NeedsMut), T::NeedsMut>;
+
     type Gives = ();
 
     fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives);

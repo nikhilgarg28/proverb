@@ -16,12 +16,12 @@ use foundation::proof::Goal;
 #[attr(Lang { item: "drop" })]
 pub trait Drop {
     type Needs: ?Discard + Fungible;
+
     type NeedsMut: ?Discard + Fungible;
+
     type Gives: ?Discard + Fungible;
 
-    fn drop(&mut self)
-        needs(&Needs, &mut NeedsMut)
-        gives(Gives);
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives);
 }
 
 // `typeid` (`logic.typeid`): a key the compiler gives each type without
