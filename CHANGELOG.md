@@ -21,7 +21,7 @@ only the current rules; the history lives here.
 - `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
   (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
 
-### Arenas over any allocator (RFC 0152, proposed, on main)
+### Arenas over any allocator (RFC 0152, accepted, on main)
 
 - `Arena<k, B>` takes its pages from any allocator `B`. Before, it needed a first page and took later ones
   from the global heap. It can start in a page of its caller's, has a fixed

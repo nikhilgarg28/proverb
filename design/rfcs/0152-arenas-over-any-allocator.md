@@ -1,6 +1,6 @@
 # RFC 0152: An arena takes its pages from any allocator
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/arenas-over-any-allocator.md
 - **Supersedes:** none
 
@@ -359,8 +359,7 @@ Not covered:
 ## Unresolved questions
 
 [arenas-over-any-allocator](../../issues/arenas-over-any-allocator.md) lists the
-choices that the owner has not made yet. The recommendation is to accept them as
-built. They block nothing.
+choices. The owner accepted them as built on 2026-12-26; none is open.
 
 A page of the caller's stays idle after a reset if the arena has grown past it.
 Lending from it again would need a list of free pages. A program that shows the
