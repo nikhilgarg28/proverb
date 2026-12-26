@@ -114,7 +114,7 @@ mod tests {
             lam(
                 nat(0),
                 Tm::ShapeTy {
-                    s: Shape::Proof { prop: Arc::new(p) },
+                    s: Arc::new(Shape::Proof { prop: Arc::new(p) }),
                 },
             )
         };
@@ -132,10 +132,10 @@ mod tests {
     fn cases_include_their_shape_and_arm_binders() {
         let term = |ty, argument, result, arm| Tm::Cases {
             u: 1,
-            s: Shape::Named {
+            s: Arc::new(Shape::Named {
                 name: "E".into(),
                 args: vec![ty],
-            },
+            }),
             t: Arc::new(argument),
             r: Arc::new(result),
             arms: vec![arm],

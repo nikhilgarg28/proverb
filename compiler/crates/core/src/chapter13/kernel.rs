@@ -2026,14 +2026,17 @@ pub fn static_mut_value(
         .into_iter()
         .map(|(s, unwritten)| match unwritten {
             Some(v) => TmTree::Variant {
-                s,
+                s: std::sync::Arc::new(s),
                 v,
                 values: vec![],
             },
             None => super::tree::c(&static_key(x), &[]),
         })
         .collect();
-    TmTree::Record { s, values }
+    TmTree::Record {
+        s: std::sync::Arc::new(s),
+        values,
+    }
 }
 
 /// A checked library image and its admitted environment. The image is
@@ -4815,6 +4818,9 @@ impl<'p> Kernel<'p> {
     /// of. Call it only after the global checks. Nothing can be admitted
     /// while it is held.
     pub fn shared(&self) -> Shared<'_, 'p> {
+        if let Ok(env) = &mut *self.env.borrow_mut() {
+            env.share();
+        }
         Shared {
             program: self.program,
             functions: self.functions.clone(),

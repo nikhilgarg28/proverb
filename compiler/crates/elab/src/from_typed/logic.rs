@@ -854,14 +854,14 @@ pub(super) fn shape_type(s: c::ShapeTree) -> c::TmTree {
         c::ShapeTree::Scalar { r#type } | c::ShapeTree::Proof { prop: r#type } => {
             Arc::unwrap_or_clone(r#type)
         }
-        s => c::TmTree::ShapeTy { s },
+        s => c::TmTree::ShapeTy { s: Arc::new(s) },
     }
 }
 
 /// The shape of the snapshot type `t`.
 fn shape_of(t: c::TmTree) -> c::ShapeTree {
     match t {
-        c::TmTree::ShapeTy { s } => s,
+        c::TmTree::ShapeTy { s } => Arc::unwrap_or_clone(s),
         t => c::ShapeTree::Scalar {
             r#type: Arc::new(t),
         },
@@ -1251,7 +1251,7 @@ impl Types<'_> {
                     })
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TmTree::ShapeTy {
-                    s: t_::positional("()", parts),
+                    s: Arc::new(t_::positional("()", parts)),
                 })
             }
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
@@ -2723,10 +2723,8 @@ impl Types<'_> {
     /// positional record of its model has them (`Kernel::model_of_ty`,
     /// `types.tuple.dependent`).
     fn tuple_component_types(&self, node: t::NodeId, ty: t::TyId) -> R<Vec<c::TmTree>> {
-        match self.model_type(node, ty)? {
-            c::TmTree::ShapeTy {
-                s: c::ShapeTree::Record { fields, .. },
-            } => Ok(fields
+        match shape_of(self.model_type(node, ty)?) {
+            c::ShapeTree::Record { fields, .. } => Ok(fields
                 .into_iter()
                 .map(|(_, f)| match f {
                     // a proof component: a proof of its proposition
@@ -2823,7 +2821,7 @@ impl Types<'_> {
             let body = self.term(&arm.body, s);
             s.binders.truncate(base);
             let at = c::TmTree::Variant {
-                s: shape.clone(),
+                s: Arc::new(shape.clone()),
                 v: variant.clone(),
                 values: (0..nf).rev().map(|i| c::TmTree::Bound { i }).collect(),
             };
@@ -2863,7 +2861,7 @@ impl Types<'_> {
                 } else {
                     1 + u32::from(self.env.large(&result))
                 },
-                s: shape,
+                s: Arc::new(shape),
                 arms: minors,
             },
             c::tree::apps(c::tree::c("Eq.refl", &[1]), [whole, scrut]),
@@ -3052,7 +3050,7 @@ impl Types<'_> {
             t: Arc::new(self.term(scrutinee, s)?),
             r: Arc::new(c::tree::lam(shape_type(shape.clone()), prop)),
             u: 1,
-            s: shape,
+            s: Arc::new(shape),
             arms: minors,
         })
     }
@@ -3281,7 +3279,7 @@ impl Types<'_> {
         if let T::ShapeTy { s } = &model {
             // An explicit Snap<U> field already contains its logical value.
             // Its product representation is not a model constructor.
-            if s == shape {
+            if **s == *shape {
                 return Ok(at);
             }
             // a tuple's is the tuple of its components' (`Self::model_of`)
@@ -3393,12 +3391,17 @@ impl Types<'_> {
             // The model of a payload reads its shape at its binder, a
             // scalar's as well.
             for (_, s) in fields.iter().rev() {
-                arm = c::tree::lam(T::ShapeTy { s: s.clone() }, arm);
+                arm = c::tree::lam(
+                    T::ShapeTy {
+                        s: Arc::new(s.clone()),
+                    },
+                    arm,
+                );
             }
             arms.push(arm);
         }
         Ok(T::Cases {
-            s: shape.clone(),
+            s: Arc::new(shape.clone()),
             t: Arc::new(at),
             r: Arc::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
             u: 1,
@@ -5326,7 +5329,10 @@ impl Types<'_> {
                     };
                     values.push(self.term(v, s)?);
                 }
-                Ok(c::TmTree::Record { s: shape, values })
+                Ok(c::TmTree::Record {
+                    s: Arc::new(shape),
+                    values,
+                })
             }
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
@@ -5380,7 +5386,7 @@ impl Types<'_> {
                     .map(|v| self.term(v, s))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TmTree::Variant {
-                    s: shape,
+                    s: Arc::new(shape),
                     v: variant.clone(),
                     values,
                 })
@@ -7227,7 +7233,9 @@ impl Types<'_> {
                         // writes it
                         let domain = match a {
                             c::Ty::Named { .. } => snapshot,
-                            _ => c::TmTree::ShapeTy { s: shape.clone() },
+                            _ => c::TmTree::ShapeTy {
+                                s: Arc::new(shape.clone()),
+                            },
                         };
                         let value = m
                             .as_ref()
@@ -7983,7 +7991,7 @@ impl Types<'_> {
             K::Lit(t::Lit::Unit) => t_::c("PUnit.unit", &[1]),
             K::Tuple(es) if es.is_empty() => t_::c("PUnit.unit", &[1]),
             K::Tuple(es) => c::TmTree::Record {
-                s: shape()?,
+                s: Arc::new(shape()?),
                 values: es.iter().map(part).collect::<R<_>>()?,
             },
             K::Struct { fields, base: None } => {
@@ -7998,10 +8006,13 @@ impl Types<'_> {
                         None => unsupported(e.node, "a struct with a field left out"),
                     })
                     .collect::<R<_>>()?;
-                c::TmTree::Record { s, values }
+                c::TmTree::Record {
+                    s: Arc::new(s),
+                    values,
+                }
             }
             K::Variant { variant, fields } => c::TmTree::Variant {
-                s: shape()?,
+                s: Arc::new(shape()?),
                 v: variant.clone(),
                 values: fields.iter().map(part).collect::<R<_>>()?,
             },
@@ -12446,7 +12457,7 @@ impl Types<'_> {
                 r#type: Arc::new(snapshot.clone()),
             };
             let f = c::TmTree::Lam {
-                domain: Arc::new(c::TmTree::ShapeTy { s: shape }),
+                domain: Arc::new(c::TmTree::ShapeTy { s: Arc::new(shape) }),
                 body: Arc::new(c::TmTree::Model {
                     t: Arc::new(c::TmTree::Bound { i: 0 }),
                     r: Arc::new(model.clone()),
@@ -12775,10 +12786,10 @@ fn component(at: &c::TmTree, i: usize) -> c::TmTree {
 /// The types of a tuple's components, from the tuple's own `ty`, where none
 /// names a component before it.
 fn components(ty: &c::TmTree) -> Option<Vec<c::TmTree>> {
-    let c::TmTree::ShapeTy {
-        s: c::ShapeTree::Record { name, fields },
-    } = ty
-    else {
+    let c::TmTree::ShapeTy { s } = ty else {
+        return None;
+    };
+    let c::ShapeTree::Record { name, fields } = &**s else {
         return None;
     };
     let part = |(i, (_, s)): (usize, &(String, c::ShapeTree))| {

@@ -1,0 +1,13 @@
+//~ question: Is a field refused that is not `Copy` for any argument?
+//~ spec: types.class.copy.param
+//~ rfc: 0162
+
+struct Name { id: u32 }
+
+#[derive(Copy)]
+struct Tagged<T> {
+    value: T,
+    name: Name, //~ error[P0215]: `Name` is not `Copy` for any `T`
+}
+
+fn main() {}
