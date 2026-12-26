@@ -1,0 +1,9 @@
+//~ question: Is nothing stronger known of `x & 15` than that it is at most `x` and at most 15?
+//~ rfc: 0156
+//~ spec: ops.result-facts
+
+fn below(x: u32) {
+    let r = x & 15;
+    prove!(r <= 15 && r <= x);
+    prove!(r < 15); //~ error[P0312]: cannot prove `(r < 15)`
+}
