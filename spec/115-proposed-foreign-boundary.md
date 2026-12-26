@@ -613,8 +613,11 @@ whatever its signature is. The function:
   the object is one that can be used there;
 - waits for nothing, such as a lock, a time or input, unless its `needs` block lists
   `&mut Suspend`, and holds a lock while it waits only if that lists `&Deadlock` too.
-  RFC 0134 defines both, and this promise applies once it does. A lock that a function
-  holds briefly, and never while it waits, is not waiting: `malloc` may take its own;
+  RFC 0150 defines `Suspend` and RFC 0134 `Deadlock`, and this promise applies once they
+  do. Called in a fiber, a function that lists `&mut Suspend` and no `Current` runs on a
+  helper thread, so all that its declaration takes and gives has `Send`, and otherwise the
+  declaration is an error. A lock that a function holds briefly, and never while it waits,
+  is not waiting: `malloc` may take its own;
 - keeps no pointer into what it is lent after it returns, except in a borrowed
   result or as `foreign.frame.kept` allows. What a borrowed result covers is live,
   and nothing changes it while the result is in use;

@@ -655,13 +655,14 @@ RFC adds. An imported function:
 - may run on any thread unless it borrows a `Current`, and at the same time as other calls,
   unless one of them has something with `&mut` that the other has too. A function borrows
   the `Current` if it depends on which thread calls it, such as one that reads what an
-  earlier call left in `errno`. RFC 0134 counts on this: a call that waits is made on a
-  helper thread when a fiber makes it, unless it borrows a `Current`;
+  earlier call left in `errno`. RFC 0150 counts on this: a call that waits is made on a
+  helper thread when a fiber makes it, unless it borrows a `Current`. So the declaration of
+  a function that borrows `&mut Suspend` and no `Current` names only types with `Send`;
 - lends Proverb code on another thread no `Current` but that of the thread;
 - waits for nothing, such as a lock, a time or input, unless it borrows `&mut Suspend`,
-  and holds a lock while it waits only if it borrows `&Deadlock` too. RFC 0134 defines
-  both, and this line applies once it does. A lock held briefly, and never while waiting,
-  is not waiting, so `malloc` may take its own;
+  and holds a lock while it waits only if it borrows `&Deadlock` too. RFC 0150 defines
+  `Suspend` and RFC 0134 `Deadlock`, and this line applies once they do. A lock held
+  briefly, and never while waiting, is not waiting, so `malloc` may take its own;
 - returns, on the thread that called it, or ends the program and borrows `&Abort`. It
   does not unwind into Proverb code, and no `longjmp` skips a Proverb function. Nor does
   Proverb unwind into foreign code.
