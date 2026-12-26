@@ -4453,6 +4453,56 @@ def exactCases (P : Program) : List TraitCase :=
     { moves "a parameter marked as a proof that is a number" u8 u8 "core.type.exact" with
         structs := [{ tag with proofIndices := ["i"] }] } ]
 
+/-- What no term is known for differs from type to type (`unknownOf`). A
+function gives a value of a type about its type argument, and another takes
+one: the value is accepted at the type it was made for and at no other. -/
+def unknownCases (P : Program) : List TraitCase :=
+  let next : TraitDecl :=
+    { name := "Next", interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)), assocs := ["Out", "Two"]
+      assocBounds := [("Out", "Next"), ("Two", "Next")] }
+  let into (name : String) : TraitDecl :=
+    { name, interface := .lam (.sort 1) (.lam (.sort 1) boolTy), params := ["A"] }
+  -- `struct Sized<; n: Nat>`, `struct Exact<; e: ExactType>`, `struct Kept<; A: Type>`
+  let about (name : String) (A : KTm) : StructDecl := { name, indices := [("x", .ty A)], fields := [("b", .bool)], plain := true }
+  let structs := [about "Sized" (c "Nat"), about "Exact" (c "ExactType"), about "Kept" (.sort 1)]
+  let sized (layout : KTm) : Ty := .named "Sized" [] [apps (c "Layout.size") [.nat P.maxSize, layout]] []
+  let exact (e : KTm) : Ty := .named "Exact" [] [.app e unitTy] []
+  let kept (A : KTm) : Ty := .named "Kept" [] [A] []
+  let P := { P with structs, traits := [next, into "Into", into "Onto"], scope := [{ name := "F", bounds := ["Next"] }] }
+  let case (name : String) (ofT ofMade : Ty) (made taken : Ty) (expect : String) : TraitCase :=
+    { name, structs, traits := P.traits, expect
+      fns := [("pair_get", pairGetSig), ("make", { typeParams := [{ name := "T" }], params := [], ret := .owned ofT }),
+        ("take", { typeParams := [{ name := "T" }], params := [("t", .val, ofT)], ret := .owned .bool })]
+      sig := { typeParams := P.scope, params := [], ret := .owned .bool }
+      body := .var "t" ofMade
+        (.assign (loc "t") (.call { callee := .fn "make", types := [made] } [] [] [] [])
+          (.var "r" .bool
+            (.assign (loc "r") (.call { callee := .fn "take", types := [taken] } [.val (.move (loc "t"))] [] [] [])
+              (.ret (.copy (loc "r")) [])))) }
+  -- `Any<|S: Into<u8>| -> Ptr<S>>`, and with `Onto<u8>` too, one table larger
+  let one : Ty := .any [([("Into", [u8])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  let both : Ty := .any [([("Into", [u8]), ("Onto", [u8])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  -- `<<F as Next>::Out as Next>::Out` and `<<F as Next>::Out as Next>::Two`
+  let out : Ty := .assoc "Next" "Out" [.param "F"] [] []
+  let outOut : Ty := .assoc "Next" "Out" [out] [] []
+  let outTwo : Ty := .assoc "Next" "Two" [out] [] []
+  let sizes := fun T => sized (layoutTerm P T)
+  let exacts := fun T => exact (exactTerm P T)
+  let snaps := fun T => kept (image P T)
+  let ofSize := sized (.var (layoutName "T"))
+  let ofExact := exact (.var (exactName "T"))
+  let ofSnap := kept (.var "T")
+  let other := "core.check.call"
+  [ case "one trait value's size" ofSize (sizes one) one one "ok",
+    case "two trait values' sizes" ofSize (sizes one) one both other,
+    case "the size of one associated type of an associated type" ofSize (sizes outOut) outOut outOut "ok",
+    case "the sizes of two associated types of an associated type" ofSize (sizes outOut) outOut outTwo other,
+    case "the exact type of one of them" ofExact (exacts outOut) outOut outOut "ok",
+    case "the exact types of two of them" ofExact (exacts outOut) outOut outTwo other,
+    case "the exact types of pointers to two of them" ofExact (exacts (.ptr outOut)) (.ptr outOut) (.ptr outTwo) other,
+    case "the snapshot type of one of them" ofSnap (snaps outOut) outOut outOut "ok",
+    case "the snapshot types of two of them" ofSnap (snaps outOut) outOut outTwo other ]
+
 /-- Admission order (`core.syntax.decls`): an inductive type whose
 constructor names a definition is admitted after it, and a definition
 names only what is admitted before it. -/
@@ -5251,6 +5301,7 @@ def programs (base : Program) : List (String × Program) :=
   arrayLengthCases.map (fun t => (s!"array lengths, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   (exactCases P).map (fun t => (s!"exact types, {t.name}", traitProgram P t)) ++
+  (unknownCases P).map (fun t => (s!"unknown types, {t.name}", traitProgram P t)) ++
   sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
   lengthCases.map (fun t => (s!"size at a length, {t.name}", traitProgram P t)) ++
   machineCases.map (fun t => (s!"layout of a target, {t.name}", machineProgram P t)) ++

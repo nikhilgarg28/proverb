@@ -1225,6 +1225,44 @@ abbrev TyParam := CoreSpec.TyParam KTm KTy
 abbrev Bound := CoreSpec.Bound KTm KTy
 abbrev Ev := CoreSpec.Ev KTm KTy
 
+/-- A text that two types share only when they are one type, up to the
+evidence in them, which their arguments fix. -/
+partial def tyKey (T : Ty) : String :=
+  let types (Ts : List Ty) := String.join (Ts.map fun T => " " ++ tyKey T)
+  let terms (ts : List KTm) := String.join (ts.map fun t => " " ++ t.key)
+  let len : Len → String
+    | .lit n => s!"{n}"
+    | .param a => s!"(length {keyName a})"
+  match T with
+  | .int w s size => s!"(int {w} {s} {size})"
+  | .bool => "bool"
+  | .char => "char"
+  | .float w => s!"(float {w})"
+  | .str => "str"
+  | .never => "never"
+  | .ptr T => s!"(ptr {tyKey T})"
+  | .slice T => s!"(slice {tyKey T})"
+  | .array T n => s!"(array {tyKey T} {len n})"
+  | .const n => s!"(const {len n})"
+  | .param a => s!"(param {keyName a})"
+  | .logical A => s!"(logical {A.key})"
+  | .tuple Ts proofs => s!"(tuple {proofs}{types Ts})"
+  | .named n Ts is _ => s!"(named {keyName n} {Ts.length}{types Ts}{terms is})"
+  | .assoc I n Ts is _ => s!"(assoc {keyName I} {keyName n} {Ts.length}{types Ts}{terms is})"
+  | .fnPtr modes Ts R =>
+    let modes := modes.map fun | .val => "val" | .shr => "shr" | .mut => "mut"
+    s!"(fn {modes}{types Ts} {tyKey R})"
+  | .externFn Ts R => s!"(extern{types Ts} {tyKey R})"
+  | .any bs ls body =>
+    let bound (b : String × List Ty) := s!" ({keyName b.1}{types b.2})"
+    let binder (b : List (String × List Ty) × Bool) := s!" ({b.2}{String.join (b.1.map bound)})"
+    s!"(any{String.join (bs.map binder)}{String.join (ls.map fun A => " " ++ A.key)} {tyKey body})"
+
+/-- What stands for something of `T` that no term is known for. It says
+which type, since a term that nothing is known of may still be compared as it
+is written: two such types never pass for one another. -/
+def unknownOf (what : String) (T : Ty) : KTm := .unrepresented s!"{what} of {tyKey T}"
+
 /-- Evidence with `tm d` and `lt d` applied to the terms and logical types in
 it, `d` as in `CTy.mapAt`: a type's evidence stays evidence for it when the
 type's own terms are replaced. -/
@@ -1802,10 +1840,9 @@ def boundKey (P : Program) (a I : String) (args : List Ty) : String :=
   let slots := (P.scope.find? (·.name == a)).toList.flatMap (boundSlots P)
   ((slots.find? (fun x => x.2.trait == I && x.2.args == args)).map Prod.fst).getD I
 
-def Shape.asType : Option Shape → KTm
-  | some (.scalar A) | some (.proof A) => A
-  | some s => .shapeTy s
-  | none => .unrepresented "the snapshot type of this type"
+def Shape.asType : Shape → KTm
+  | .scalar A | .proof A => A
+  | s => .shapeTy s
 
 /-- The declaration with each field's mention of a field before it made
 the bound variable of that field (`Shape`), before any argument is put in
@@ -2087,7 +2124,7 @@ def partsNamed (P : Program) (n : Nat) (Ts : List Ty) (proofs : List Nat) : List
 /-- A logical type as a term. -/
 def KTy.asType : KTy → KTm
   | .ty A => A
-  | .snap s => Shape.asType (some s)
+  | .snap s => s.asType
   | .defined A _ => A.asType
   | .none => .unrepresented "this logical type"
 
@@ -2103,21 +2140,6 @@ def Program.maxSize (P : Program) : Nat := 2 ^ (P.usize - 1) - 1
 /-- The type of a layout at a target whose largest size of a value is
 `maxSize`. -/
 def layoutType (maxSize : Nat) : KTm := .app (c "Layout") (.nat maxSize)
-
-private def imageWith (shape : Ty → Option Shape) (T : Ty) := Shape.asType (shape T)
-
-private def modelWith (shape : Ty → Option Shape) (model : Ty → Option KTm) (T : Ty) :=
-  (model T).getD (imageWith shape T)
-
-/-- What the model of a struct or enum takes for its arguments: a const
-one's number, and for a type its snapshot type and model type, the snapshot type again where it has
-no model, as a pointer has none. A snapshot field names the one, any other
-field the other (`types.logical.model.structural`). -/
-private def modelArgs (shape : Ty → Option Shape) (model : Ty → Option KTm) (Ts : List Ty) : Option (List KTm) :=
-  Ts.flatMapM fun T => do
-    if let .const n := T then return [lenTm n]
-    let S := shape T
-    pure [Shape.asType S, ← (model T) <|> (S.map fun s => Shape.asType (some s))]
 
 /-- The structs and enums a type mentions, in every position. -/
 partial def mentioned : Ty → List String
@@ -2275,7 +2297,7 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
   let mentions (p : String → Bool) := bindings.any fun
     | .logical A => A.anyVar p
     | _ => false
-  let image (T : Ty) : KTm := Shape.asType (shapeWithin P fuel T)
+  let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
   let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
   let ofType (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
     [(v, fun _ => image T), (modelName v, fun _ => model T),
@@ -2730,7 +2752,6 @@ computed, but two with the same bounds and one payload layout agree. A
 length that is a const parameter is a parameter where `T` stands: those of
 a declaration on the way are replaced by its arguments. -/
 partial def layoutTerm (P : Program) (T : Ty) : KTm :=
-  let unknown : KTm := .unrepresented "the layout of this type"
   let max : KTm := .nat P.maxSize
   let zero : KTm := .app (c "Layout.zero") max
   -- of a size and alignment in bytes; both are powers of two
@@ -2746,12 +2767,12 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
   let runtime (ts : List Ty) := ts.filter fun t => !(t matches .logical _)
   let rec go (depth : Nat) (T : Ty) : KTm :=
     let T := normTy P T
-    if depth == 0 then .unrepresented "the layout of a type this deep" else
+    let unknown := unknownOf "the layout" T
+    if depth == 0 then unknown else
     let all (ts : List Ty) := (runtime ts).map (go (depth - 1))
     match T with
     | .param a =>
-      if (anyBinderDepth? a).isSome then .unrepresented "the layout of a hidden type"
-      else .var (layoutName a)
+      if (anyBinderDepth? a).isSome then unknown else .var (layoutName a)
     | .assoc I N (.param a :: args) is _ => apps (.var (layoutName (assocName a (boundKey P a I args) N))) is
     | .assoc .. | .const _ => unknown
     | .int w _ size => if w == 0 || size then word else scalar (w / 8) (P.scalarAlign.int w)
@@ -2784,24 +2805,41 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         | _ => apps (c "Layout.tagged") [max, parts]
       | none, none => unknown
     | .any bs _ body =>
-      if bs.any fun (bounds, _) => bounds.any fun (_, args) => !args.isEmpty then
-        .unrepresented "the layout of this trait value"
-      else
+      if bs.any fun (bounds, _) => bounds.any fun (_, args) => !args.isEmpty then unknown else
         let key := TypeKey.spine ktmKeys 0 (bs.map fun (bounds, _) =>
           TypeKey.spine ktmKeys 1 (bounds.map fun (I, _) => TypeKey.path ktmKeys I))
         apps (c "Layout.package") [max, key, go (depth - 1) body]
   go fuel T
 
+/-- The snapshot type of `T`, which `shape` finds, as a term. -/
+partial def imageWith (P : Program) (shape : Ty → Option Shape) (T : Ty) : KTm :=
+  match shape T with
+  | some s => s.asType
+  | none => unknownOf "the snapshot type" (normTy P T)
+
+partial def modelWith (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm) (T : Ty) : KTm :=
+  (model T).getD (imageWith P shape T)
+
+/-- What the model of a struct or enum takes for its arguments: a const
+one's number, and for a type its snapshot type and model type, the snapshot type again where it has
+no model, as a pointer has none. A snapshot field names the one, any other
+field the other (`types.logical.model.structural`). -/
+partial def modelArgs (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm) (Ts : List Ty) : Option (List KTm) :=
+  Ts.flatMapM fun T => do
+    if let .const n := T then return [lenTm n]
+    let S := shape T
+    pure [imageWith P shape T, ← (model T) <|> (S.map Shape.asType)]
+
 /-- The exact type of a type (`mach.type`): a head, its name, applied to its
 arguments in order, as a function of the type that holds the parts of the
-tuple types around it, which `T` mentions none of. `.unrepresented` for a
-type that has none. A type that
-names records gives a term that the kernel refuses, since a value of it
-would be of no type in `Type` (`mach.type.records`, `hasExact`). -/
-partial def exactTerm (P : Program) (T : Ty) : KTm :=
+tuple types around it, which `T` mentions none of. A type that names records
+gives a term that the kernel refuses, since a value of it would be of no type
+in `Type` (`mach.type.records`, `hasExact`). `unnamed`, if given, stands for
+the exact type of an associated type that no variable is for, one of another
+associated type. -/
+partial def exactTerm (P : Program) (T : Ty) (unnamed : Option KTm := none) : KTm :=
   lamName "%outer" (.sort 1) (go { type := .var "%outer" } T)
 where
-  unknown : KTm := .unrepresented "the exact type of this type"
   name (n : Nat) : KTm := .app (c "ExactType.Name") (.nat n)
   apply (f : KTm) (xs : List KTm) : KTm := xs.foldl (fun f x => apps (c "ExactType.Apply") [f, x]) f
   head (h : ExactHead) (xs : List KTm) : KTm := apply (name h.number) xs
@@ -2809,11 +2847,13 @@ where
   /-- The value `t : A`, which may mention the parts of `Γ`. -/
   value (Γ : Around) (A t : KTm) : KTm := apps (c "ExactType.Value") [Γ.type, Γ.close A, Γ.close t]
   number (n : KTm) : KTm := value {} (c "Nat") n
-  image (T : Ty) : KTm := Shape.asType (shapeWithin P fuel T)
+  image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
   model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
   read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
   go (Γ : Around) (T : Ty) : KTm :=
-    match normTy P T with
+    let T := normTy P T
+    let unknown := unknownOf "the exact type" T
+    match T with
     | .int w s size => head .int [name w, flag s, flag size]
     | .bool => head .bool []
     | .char => head .char []
@@ -2830,7 +2870,7 @@ where
     | .assoc I N (.param a :: args) is _ =>
       if is.any (·.anyVar Γ.isPart) then unknown
       else apps (.var (exactName (assocName a (boundKey P a I args) N))) (is ++ [Γ.type])
-    | .assoc .. => unknown
+    | .assoc _ _ _ is _ => if is.any (·.anyVar Γ.isPart) then unknown else unnamed.getD unknown
     | .fnPtr ms ps r =>
       -- the modes as one number, in base 3 after a 1
       let modes := ms.foldl (fun n m => 3 * n + (match m with | .val => 0 | .shr => 1 | .mut => 2)) 1
@@ -3028,22 +3068,22 @@ partial def composedModel (P : Program) (shape : Ty → Option Shape) (model : T
     let fs := Us.mapIdx fun i U => (toString i, U)
     return .lam dom (.record (r.lift 1 0) (.ofList (parts fs (ps.map toString).contains)))
   | .named n ts is es =>
-    let args ← modelArgs shape model ts
+    let args ← modelArgs P shape model ts
     let argsUnder (k : Nat) := args.map (·.lift k 0)
     if let some e := P.enums.find? (·.name == n) then
       let m ← e.model
-      let vs ← e.variantsAt P (imageWith shape) (modelWith shape model) convert ts es
+      let vs ← e.variantsAt P (imageWith P shape) (modelWith P shape model) convert ts es
       let arms := vs.map fun (v, us) =>
         let under (k : Nat) := mapFreeTy fun i lvl => .bound (i + k + lvl)
         let k := us.length
         let fields := us.mapIdx fun i u => modelAt (under (k + 1) u) (.bound (k - 1 - i))
         let body := apps (c (m ++ "." ++ v)) (argsUnder (k + 1) ++ fields)
-        (us.mapIdx fun i u => imageWith shape (under (i + 1) u)).foldr .lam body
+        (us.mapIdx fun i u => imageWith P shape (under (i + 1) u)).foldr .lam body
       let r := KTm.lam (dom.lift 1 0) (apps (c m) (argsUnder 2))
       return .lam dom (.cases (s.lift 1 0) (.bound 0) r 1 (.ofList arms))
     let d ← P.structs.find? (·.name == n)
     let m ← d.model
-    let fields ← d.fieldsBound.fieldsAt P (imageWith shape) (modelWith shape model) convert ts is es
+    let fields ← d.fieldsBound.fieldsAt P (imageWith P shape) (modelWith P shape model) convert ts is es
       (bound := true)
     return .lam dom (apps (c (m ++ ".mk")) (argsUnder 1 ++ parts fields d.proofs.contains))
   | _ => none
@@ -3058,17 +3098,17 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
   -- or the list itself where an element is its own model (RFC 0031)
   let seq (U : Ty) (xs : KTm) : KTm :=
     match k, model U with
-    | k + 1, some M => .lam (imageWith shape T) (listMap (imageWith shape U) M (modelFnWith P shape model inside k U) xs)
-    | _, _ => .lam (imageWith shape T) xs
+    | k + 1, some M => .lam (imageWith P shape T) (listMap (imageWith P shape U) M (modelFnWith P shape model inside k U) xs)
+    | _, _ => .lam (imageWith P shape T) xs
   match normTy P T with
   | .char => .lam charTy (charModel (.bound 0))
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: args) is _ => apps (.var (modelFnName (assocName a (boundKey P a I args) N))) is
-  | .array U n => seq U (arrayList (imageWith shape U) (lenTm n) (.bound 0))
+  | .array U n => seq U (arrayList (imageWith P shape U) (lenTm n) (.bound 0))
   | .str =>
     let E := intTy 8 false
     seq (.int 8 false false) (seqList E (sliceRange P.usize E) (.bound 0))
-  | .slice U => seq U (seqList (imageWith shape U) (sliceRange P.usize (imageWith shape U)) (.bound 0))
+  | .slice U => seq U (seqList (imageWith P shape U) (sliceRange P.usize (imageWith P shape U)) (.bound 0))
   | T'@(.named n ts _ _) =>
     match k, P.structs.find? (·.name == n) with
     -- a struct's own model: its definition at the type arguments' logical
@@ -3076,11 +3116,11 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     | k + 1, some d@{ own := some o, .. } =>
       let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
         if let .const n := U then (constVarTerms P "" n).map (·.2) else
-        [imageWith shape U, modelWith shape model U, modelFnWith P shape model inside k U, layoutTerm P U,
+        [imageWith P shape U, modelWith P shape model U, modelFnWith P shape model inside k U, layoutTerm P U,
          exactTerm P U]
       let dom := match shape T' with
         | some s => .shapeTy s
-        | none => imageWith shape T'
+        | none => imageWith P shape T'
       .lam dom (apps (c o.fn) (args ++ [.bound 0]))
     | k + 1, _ =>
       if P.within inside T' then structural T' else
@@ -3097,7 +3137,7 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     -- model reads it (`KTm.shape?`)
     let dom := match shape T with
       | some s => .shapeTy s
-      | none => imageWith shape T
+      | none => imageWith P shape T
     match model T with
     | some R => .lam dom (.model (.bound 0) R)
     | none => .lam dom (.bound 0)
@@ -3130,7 +3170,7 @@ partial def shapeWithin (P : Program) : Nat → Ty → Option Shape
     let d ← P.snaps.find? (·.name == n)
     let shape := shapeWithin P fuel
     let model := modelWithin P fuel
-    let σ ← P.snapTerms (imageWith shape) (modelWith shape model)
+    let σ ← P.snapTerms (imageWith P shape) (modelWith P shape model)
       (modelFnWith P shape model [] Kernel.fuel) (d.params.map (·.1)) n ts is es
     let args ← d.params.mapM fun (x, _) => do
       match ← σ.lookup x with
@@ -3151,17 +3191,17 @@ partial def shapeWithin (P : Program) : Nat → Ty → Option Shape
   | _ + 1, .str => some (.scalar (sliceTy P.usize (intTy 8 false)))
   | fuel + 1, .slice T => do
     let s ← shapeWithin P fuel T
-    some (.scalar (sliceTy P.usize (Shape.asType (some s))))
+    some (.scalar (sliceTy P.usize s.asType))
   | fuel + 1, .array T n => do
     let s ← shapeWithin P fuel T
-    some (.scalar (arrayTy (Shape.asType (some s)) (lenTm n)))
+    some (.scalar (arrayTy s.asType (lenTm n)))
   -- a logical trait value is a Phantom value: its snapshot is `()`.
   | _, .any _ _ (.logical _) => some (.scalar unitTy)
   -- `core.any.kernel`: the opaque constant of the skeleton, applied to the
   -- snapshot types of the parts it abstracts.
   | fuel + 1, T@(.any ..) => do
     let (skeleton, holes) ← anySkeleton (normTy P T)
-    some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => Shape.asType (shapeWithin P fuel H))))
+    some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => imageWith P (shapeWithin P fuel) H)))
   | _, _ => none
 
 /-- The model type of a runtime type (`types.logical.model.structural`),
@@ -3185,14 +3225,14 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
       let d ← P.structs.find? (·.name == n)
       let σ ← (d.typeParams.zip ts).flatMapM fun (a, T) => do
         if let .const n := T then return constVarTerms P a.name n
-        let I := Shape.asType (shapeWithin P fuel T)
+        let I := imageWith P (shapeWithin P fuel) T
         pure [(a.name, I), (modelName a.name, (modelWithin P fuel T).getD I)]
       return o.ty.subst σ
     -- a struct's or enum's model, at each type argument's snapshot type
     -- and model type (`types.logical.model.structural`)
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
       ((P.enums.find? (·.name == n)).bind (·.model))
-    let args ← modelArgs (shapeWithin P fuel) (modelWithin P fuel) ts
+    let args ← modelArgs P (shapeWithin P fuel) (modelWithin P fuel) ts
     some (apps (c m) args)
   | fuel + 1, .assoc I N ts is es =>
     match normTy P (.assoc I N ts is es) with
@@ -3210,9 +3250,10 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
     let ms := kept.map fun i => modelWithin P fuel (Us.getD i .never)
     if ms.all Option.isNone then none
     let parts ← (kept.zip ms).mapM fun (i, m) => do
-      let s := shapeWithin P fuel (Us.getD i .never)
+      let U := Us.getD i .never
+      let s := shapeWithin P fuel U
       if s.any (·.boundBelow i 0) then none
-      let r := m.getD (Shape.asType s)
+      let r := m.getD (imageWith P (shapeWithin P fuel) U)
       if r.boundBelow i 0 then none
       pure (toString i, r.drop i 0)
     some (.shapeTy (.record "()" (.ofList (parts.mapIdx fun j (f, r) => (f, .scalar (r.lift j 0))))))
@@ -3220,7 +3261,7 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
   -- (`types.logical.model.structural`)
   | _ + 1, .str => some (listTy (c "Nat"))
   | fuel + 1, .array T _ | fuel + 1, .slice T => do
-    let M ← (modelWithin P fuel T) <|> ((shapeWithin P fuel T).map fun s => Shape.asType (some s))
+    let M ← (modelWithin P fuel T) <|> ((shapeWithin P fuel T).map Shape.asType)
     some (listTy M)
   | _, _ => none
 end
@@ -3232,7 +3273,7 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape := shapeWithin P
 def modelOfTy (P : Program) : Nat → Ty → Option KTm := modelWithin P
 
 /-- The snapshot type of a type argument, as a term. -/
-def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
+def image (P : Program) (T : Ty) : KTm := imageWith P (shapeOfTy P fuel) T
 
 /-- The model type of a type argument, as a term; a type whose
 declaration names no model, or that holds one, is seen by its snapshot
@@ -4169,9 +4210,11 @@ def staticAligned (P : Program) (T : Ty) : Bool :=
 
 /-- Whether `T`, a type argument under `L`, has an exact type
 (`core.type.exact`). One that names records has none (`mach.type.records`):
-the kernel refuses a value of a type outside `Type` in it. -/
+the kernel refuses a value of a type outside `Type` in it. An associated type
+of another has one, though no term is known for it, as none is for its
+snapshot type. -/
 def hasExact (P : Program) (L : List (String × KTy)) (T : Ty) : Bool :=
-  accepted (check P L (exactTerm P T) (.ty exactVarType))
+  accepted (check P L (exactTerm P T (unnamed := some (.app (c "ExactType.Name") (.nat 0)))) (.ty exactVarType))
 
 /-- Two runtime types are equal up to conversion of the logical parts in
 them, under `L` (`Logic.convTy`, `core.check.call`): the same shape, with
