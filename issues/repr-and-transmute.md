@@ -25,6 +25,8 @@ these choices.
 | T9 | How a call of `transmute` gets its types | A method whose target is written or comes from the context, `let x: f32 = n.transmute()`; RFC 0003 is corrected, since it was only to keep the caller's scope from choosing | the owner's choice, 2026-12-24 05:59Z and 06:12Z |
 | T10 | Whether `align(..)` takes a const parameter | Yes, on any struct, as well as a number | the owner agreed, 2026-12-24 03:43Z |
 | T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | the owner agreed, 2026-12-24 05:56Z |
+| T12 | Whether a view may give larger elements than its bytes | Yes: a slice view whose length divides, and a prefix view that gives the rest, with a proof or a run-time test | the owner agreed, 2026-12-26 08:58Z |
+| T13 | Whether `&T` can become `&W<T>` for a `repr(transparent)` `W` | Yes, wherever `W { f: t }` may be written | open |
 
 ## What earlier decisions settle
 
@@ -229,3 +231,21 @@ build: `array_part` and `transmute/two-bools-by-hand` index the snapshot of an a
 `s[0]` with `s: Snap<[u8; 2]>`, for the snapshot of an element. Main's type checker
 gives that the type `<Snap<[u8; 2]> as Index<usize>>::Output` and refuses it as a
 `Snap<u8>` (P0200).
+
+### 2026-12-26 08:44Z, the owner asked for an audit
+
+84 crates were scanned, about 9,500 conversions. Of these, 310 `transmute`-like
+calls and a sample of 260 pointer casts were read. Values and views of one size
+are covered. Not covered, and put to the owner one at a time: larger elements and
+prefixes (T12), a wrapper around a borrow (T13), arrays of any `T` regrouped, and
+the size of a generic struct whose fields have one type. `as_array` in std is
+`checked-array-loans.md`'s. Two smaller findings: the derive should give the law
+"the fields are valid, so the struct is", and proof search doesn't read
+`n * layout_size<u8>()` as `n`.
+
+### 2026-12-26 08:58Z, the owner on T12
+
+"Yes, slices and prefixes", on a card whose option said that `&[u8]` can be read
+as `&[u32]`, or as a header plus the rest, with a proof or a run-time test of
+length and address. The rules aren't written yet; they follow once the audit's
+other choices are settled.
