@@ -420,6 +420,17 @@ pub(super) fn parts_named(
 /// `unnamed` stands for that of an associated type of another, which no
 /// variable is for.
 pub fn exact_of(d: &impl Declarations, st: &mut Store, t: &Ty, unnamed: Option<Tm>) -> Tm {
+    let t = &d.normal(st, t);
+    // a variable is that function itself
+    let variable = match t {
+        Ty::Param { name } if any_binder_depth(name).is_none() => Some((name.clone(), &[][..])),
+        Ty::Assoc { indices, .. } => d.assoc_var(st, t).map(|x| (x, &indices[..])),
+        _ => None,
+    };
+    if let Some((x, indices)) = variable {
+        let x = mk::var(st, &exact_name(&x));
+        return apps(st, x, indices.iter().copied());
+    }
     let around = Around::of(mk::var(st, OUTER));
     let of = Walk { d, st, unnamed }.of(&around, t);
     let types = mk::sort(st, 1);
