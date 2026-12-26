@@ -573,7 +573,7 @@ fn emit(
                     proverb_codegen::Prepared::whole_program(ir, &bindings)
                 })
                 .map_err(|error| preparation_error(error, loaded, options))?;
-            let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
+            let gcc = |flags: &[&str], input: &Path, output: &Path, libraries: &[String], stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]
                 } else {
@@ -583,6 +583,8 @@ fn emit(
                     .iter()
                     .map(OsStr::new)
                     .chain([paths[0], OsStr::new("-o"), paths[1]])
+                    // a library follows the code that uses it
+                    .chain(libraries.iter().map(OsStr::new))
                     .collect();
                 match toolchain {
                     Some(pin) => pin.gcc(&scratch.path, &args, stage),
@@ -618,6 +620,7 @@ fn emit(
                                     &[standard, probes, optimize, "-fPIC"],
                                     &source,
                                     &executable,
+                                    &loaded.link_arguments,
                                     "C compilation and linking",
                                 )
                             })?;
@@ -629,6 +632,7 @@ fn emit(
                                     &[standard, probes, optimize, "-fPIC", "-c"],
                                     &source,
                                     &object,
+                                    &[],
                                     "C compilation",
                                 )
                             })?;
@@ -695,7 +699,7 @@ fn emit(
                 let exe = scratch.path.join("program");
                 timings.measure("link", || {
                     if extra_objects.is_empty() {
-                        gcc(&[], &object, &exe, "linking")
+                        gcc(&[], &object, &exe, &loaded.link_arguments, "linking")
                     } else {
                         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
                         tool(
@@ -703,7 +707,8 @@ fn emit(
                                 .arg(&object)
                                 .args(&extra_objects)
                                 .arg("-o")
-                                .arg(&exe),
+                                .arg(&exe)
+                                .args(&loaded.link_arguments),
                             "linking",
                         )
                     }

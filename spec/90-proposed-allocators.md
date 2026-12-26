@@ -2,9 +2,13 @@
 
 **Every rule in this chapter is from
 [RFC 0090](../design/rfcs/0090-allocators-feed-the-heap.md), which the owner
-accepted on 2026-12-25. None is implemented yet.** Until it is built,
-`env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
-`mem.alloc.sys` and `mem.containers` keep their current text.
+accepted on 2026-12-25, and std has the allocators, the arena, `Box` and `Vec`
+of it.** `env.birth` (chapter 82) and chapter 9's rules on allocators and
+containers still have the text from before; RFC 0090 says how each one changes.
+[RFC 0152](../design/rfcs/0152-arenas-over-any-allocator.md) revises `heap.bytes`,
+`mem.alloc.arena`, `heap.grants` and `perm.fungible.held` here, and says how
+`mem.alloc.id`, `mem.alloc.trait`, `mem.alloc.block`, `mem.alloc.ledger` and
+`mem.containers.release` read.
 
 r[env.fresh]
 `foundation::corp::Fresh<a, n, al, from>` is the right to a live block of `n`
@@ -48,23 +52,30 @@ birth into `Mem<K>`, so `adopt` keeps `K`'s books by `born_ok`, and
 
 r[heap.bytes]
 `std::heap::Bytes<a, n>` is an interval of uninitialized bytes at
-`a`. Its alignment and backing origin are read through logic accessors.
-`Heap::adopt` needs the root permission `Heap` and a positive-size
-`Fresh`. It gives the interval and a sealed linear `Receipt<a, n>`
-holding the unsplit `Born` record. `Heap::release` consumes that direct
-receipt and the matching whole uncarved interval to restore the `Fresh`.
+`a`. Its alignment, `align`, and that of the block it is in, `block_align`,
+are read through logic accessors. `Heap::adopt` needs the root permission
+`Heap` and a positive-size `Fresh` whose alignment is a power of two. It gives
+the interval and a sealed linear `Receipt<a, n>` holding the unsplit `Born`
+record. A receipt's `issuer` says who takes the bytes back. It is
+`Issuer::Direct(from)`, the source that the `Fresh` names, or
+`Issuer::Ledger(k)`, an allocator written in Proverb, and never
+`Issuer::Nobody`. `Heap::release<a, n, al, from>` consumes a receipt whose
+issuer is `Direct(from)` and the matching whole uncarved interval, both of
+block alignment `al`, to restore the `Fresh<a, n, al, from>`.
 A prefix or interior interval cannot release the backing allocation.
 
-An arena retains its backing receipt. Lending a free positive interval
-registers an exclusive loan for its exact base, length and arena key.
-The loan receipt names that arena as issuer. The backing origin stays
-unchanged. Returning a loan consumes its receipt and uncarved interval
-and clears only that entry. Direct and arena issuers are disjoint.
+An arena keeps its backing receipt. Lending a free positive interval
+enters an exclusive loan for its exact base and length in the arena's ledger
+`k`, under a number that no loan out has. The receipt for it has the issuer
+`Ledger(k)`. Returning a loan consumes its receipt and uncarved interval
+and clears only that entry. Loans do not overlap, because each one takes its
+`Bytes` out of what the arena holds. No receipt has both kinds of issuer.
 Backing release requires all loans returned and the whole interval rejoined.
 
-`nothing` creates a fresh aligned synthetic identity with a non-direct
-zero-length receipt. Only `forget_nothing` retires this identity once the interval is uncarved. It
-cannot be freed, split or joined to another interval.
+`nothing` creates a fresh aligned synthetic identity with a zero-length
+receipt. Its issuer is not stated, so no allocator accepts it. Only `forget_nothing` retires this
+identity once the interval is uncarved. It cannot be freed, split or joined
+to another interval.
 
 `into_grant<T>` needs
 `size_of<T>() === n` and `align_of<T>()` at most the block's alignment, and
@@ -72,12 +83,22 @@ gives an empty `Grant<T, a, 1>` with a `Spent<a, n>`; `from_grant` takes
 an empty Grant with its matching `Spent` of count one and the same width and gives the `Bytes` back.
 
 r[mem.alloc.arena]
-`std::alloc::Arena<k, a, n>` is an allocator made from a `Raw<a, n>` that its
-caller gives it, its first page. When its current page cannot hold a
-request, it takes another from `Global` that can. A returned allocation is
-not reused. `is_unused` tests at run time that no allocation is still out,
-`live() === 0`. `finish` needs that fact; it
-returns every later page to `Global` and gives back the `Raw<a, n>` whole.
+`std::alloc::Arena<k, B>` is a linear allocator that owns the allocator `B`
+its pages come from. Its identity is `Issuer::Ledger(k.loans)`, the ledger it
+creates. `new` starts it without a page. `start_in` starts it in a
+`Raw<page, room>` of its caller's, whose place, size, issuer and block
+alignment are `k.page`, `k.room`, `k.source` and `k.align`; `k.room` is 0 for
+an arena from `new`. When its current page cannot hold a request, it takes
+another from `B` that can, and the request fails, with nothing more lent, if
+`B` has none. A returned allocation is not reused before a reset. `is_unused`
+tests at run time that no allocation is still out, `live() === 0`. `reset`,
+`finish` and `finish_in` need that fact. `reset` keeps the current page and
+the caller's, returns every other page to `B`, and lends the current page from
+its start again. `finish` needs `k.room === 0`; it returns every page to `B`
+and gives back `B`. `finish_in` does the same for an arena from `start_in`,
+and also gives back its `Raw<page, room>` whole, with a receipt whose issuer
+is `k.source` and bytes whose block alignment is `k.align`. `std::alloc::NoPages` is an allocator whose every request
+fails; its identity is `Issuer::Nobody`, which no receipt names.
 
 r[fn.contract.ambient]
 `foundation::marker::Ambient` is derived, and the derive is accepted only
@@ -103,7 +124,7 @@ dividing both the backing block's alignment and the absolute byte offset
 `a.offset + k`. The left part keeps `self.align_at(0)`, the current
 alignment. Byte join requires adjacent positive intervals
 of one backing block, gives the whole the length its caller names, and
-restores the left alignment and common origin.
+restores the left alignment and the alignment of the block.
 
 For two disjoint whole runs of equal length, `move_cells` requires
 `count` equal to that length, an initialized source and an empty destination. It transfers each
@@ -123,5 +144,6 @@ When built, this replaces the law of `Fungible` in `fn.contract.fungible`
 @(snap!(a) === snap!(b))`: any two values of the type held at once have the
 same snapshot. It is an ordinary function, neither a logic fn nor erased.
 The two arguments may be one value, so an implementation that holds a Share
-needs a proof that the two stakes differ before it validates them together
-(`perm.rules.validate-two.borrowed`).
+learns that the two stakes are equal or have a valid join
+(`perm.rules.validate-two.borrowed`), and has to show the snapshots equal in
+both cases.
