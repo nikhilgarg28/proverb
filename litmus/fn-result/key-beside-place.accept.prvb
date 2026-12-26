@@ -1,6 +1,5 @@
 //~ question: May a function return a logical value beside a place?
 //~ spec: fn.result.logical, fn.accessor.mixed
-//~ rfc: 0135
 
 struct Cell { v: u32 }
 
