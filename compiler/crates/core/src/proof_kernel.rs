@@ -3146,14 +3146,17 @@ impl CheckedLogicEnv {
             reserved: &self.reserved,
         }
     }
-    /// Whether `ty`, a closed type, is a proposition: a proof of it is
-    /// never unfolded.
-    pub fn is_proposition(&mut self, ty: &Term) -> Result<bool> {
+    /// Whether the definition `d` of this environment is a proof, its type a
+    /// proposition: it is never unfolded.
+    pub fn is_proof(&mut self, d: &Definition) -> Result<bool> {
         self.own();
-        let input = self.kernel.input(ty)?;
-        let sort = self.kernel.infer(input)?;
+        let ty = match self.kernel.definitions.get(&d.name) {
+            Some(admitted) => admitted.ty,
+            None => self.kernel.input_shared(&d.r#type)?,
+        };
+        let sort = self.kernel.infer(ty)?;
         let sort = self.kernel.whnf(sort)?;
-        Ok(self.kernel.output(sort) == Term::Sort { level: 0 })
+        Ok(matches!(self.kernel.node(sort), Node::Sort(0)))
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
     /// may use this to construct candidates.
