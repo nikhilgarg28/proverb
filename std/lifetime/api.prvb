@@ -14,6 +14,7 @@ use std::logical::{
 };
 use std::mem::Ptr;
 use std::perm::{Asset, Charter, Share, Fungible};
+use std::ops::{Deref, DerefMut};
 use std::option::Option;
 use std::result::Result;
 
@@ -104,6 +105,49 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
     #[attr(Lang { item: "ref_mut.freeze" })]
     pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
     fn freeze(self) -> Ref<k, T>;
+
+    #[attr(Lang { item: "ref_mut.deref" })]
+    trusted "Open gives a read-only place while the reference is held by `&`"
+    fn read_place(&self) -> (place: &T) needs(&Alive<k>);
+}
+
+// `r.*` is the referent, with the model that the reference captured.
+impl<k: Lifetime, T: ?Discard> Deref for Ref<k, T> {
+    type Target = T;
+
+    type Needs = Alive<k>;
+
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop {
+        <T as Model>::model(v) === <Self as Model>::model(p)
+    }
+
+    fn deref(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))));
+}
+
+// `r.*` is the referent as it is now, of which the reference says nothing.
+impl<k: Lifetime, T: ?Discard> Deref for RefMut<k, T> {
+    type Target = T;
+
+    type Needs = Alive<k>;
+
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop {
+        true
+    }
+
+    fn deref(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(Self::shows(snap!(self), snap!(r))));
+}
+
+impl<k: Lifetime, T: ?Discard> DerefMut for RefMut<k, T> {
+    fn deref_mut(&mut self) -> (r: &mut T)
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(<Self as Deref>::shows(snap!(self), snap!(r))),
+            @(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r)))),
+        );
 }
 
 // The exclusive entry and exit borrow the same held place.

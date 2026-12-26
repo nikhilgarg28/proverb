@@ -504,6 +504,32 @@ pub trait Try {
     fn from_residual(x: Self::Residual) -> (r: Self) gives(@(Self::made(Branch::Break(x), r)));
 }
 
+// A type that leads to a value (`ops.deref.trait`), which `x.*` follows.
+pub trait Deref {
+    // The type of the value.
+    type Target: ?Discard;
+
+    // The permission that reading it takes, `()` if none.
+    type Needs: ?Discard + Fungible;
+
+    // What is known of the value `v` when the handle is `p`.
+    logic fn shows(p: Snap<Self>, v: Snap<Self::Target>) -> Prop;
+
+    fn deref(&self) -> (r: &Self::Target)
+        needs(&Self::Needs)
+        gives(@(Self::shows(snap!(self), snap!(r))));
+}
+
+// One whose value may be written too.
+pub trait DerefMut: Deref {
+    fn deref_mut(&mut self) -> (r: &mut <Self as Deref>::Target)
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(<Self as Deref>::shows(snap!(self), snap!(r))),
+            @(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r)))),
+        );
+}
+
 // Shared calling conventions for closure-typed parameters.
 pub trait Invoke<R> {
     fn invoke(&mut self) -> R;

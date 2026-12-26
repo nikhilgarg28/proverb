@@ -13,6 +13,36 @@ impl<k: Lifetime, T: Copy> Ref<k, T> {
     }
 }
 
+impl<k: Lifetime, T: ?Discard> Deref for Ref<k, T> {
+    fn deref(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
+    {
+        Ref::deref(self)
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> Deref for RefMut<k, T> {
+    fn deref(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(Self::shows(snap!(self), snap!(r))))
+    {
+        self.read_place()
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> DerefMut for RefMut<k, T> {
+    fn deref_mut(&mut self) -> (r: &mut T)
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(<Self as Deref>::shows(snap!(self), snap!(r))),
+            @(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r)))),
+        )
+    {
+        RefMut::deref_mut(&mut self)
+    }
+}
+
 impl<T: ?Discard> Scope for Lending<T> {
     fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value)) {
         begin_shared(&self.value)

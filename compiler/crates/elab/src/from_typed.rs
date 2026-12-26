@@ -8484,7 +8484,7 @@ impl Types<'_> {
             Some(item)
                 if matches!(
                     item.as_str(),
-                    "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+                    "ref.deref" | "ref_mut.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
                 ) && f.attrs.trusted
                     && f.body.is_none() =>
             {

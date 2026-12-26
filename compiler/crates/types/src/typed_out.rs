@@ -189,7 +189,7 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
                 proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text)
             && matches!(
                 item.as_str(),
-                "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+                "ref.deref" | "ref_mut.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
             )
         {
             return format!("${item}");

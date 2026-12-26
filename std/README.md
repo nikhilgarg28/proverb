@@ -21,7 +21,7 @@ explicit paths in the crate root.
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, `PartialEquiv`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
-| `ops` | `assert` |
+| `ops` | `assert`, the operator traits, the traits of calls, and `Deref` and `DerefMut` for a type that leads to another value |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
 | `prim` | Integer methods and the Boolean total order |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
