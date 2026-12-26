@@ -80,7 +80,8 @@ in scope have to give. Nothing is opened that no `unfold!` names. The error name
 `unfold!`, and the operand.
 
 In asm code `operand!(s)` is the term that the table of `core.asm.form` gives for `s`, and an ordinary
-logical value. A proof there opens a condition on it with an `unfold!` of its own.
+logical value, as in `prove!(operand!(r9) === Operand::Register(9))`. Outside `foundation::arch` a proof there
+can't open the conditions that `foundation::arch` declares ([logic.unfold.helpers](22-logical-unfolding.md)).
 
 r[core.asm.form.memory]
 In `core.asm.mem`, "Until `operand!` is built, the compiler refuses every instruction that names two" no

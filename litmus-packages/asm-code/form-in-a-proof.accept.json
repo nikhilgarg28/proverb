@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use foundation::arch::x86_64::{low16, no_memory};\nfn f(x: u64) -> u64 {\n    asm x86_64 [r9 = x] {\n        prove!(unfold!(no_memory(operand!(r9))) && unfold!(low16(operand!(r9))));\n        r9.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::Operand;\nfn f(x: u64) -> u64 {\n    asm x86_64 [r9 = x] {\n        prove!(operand!(r9) === Operand::Register(9));\n        r9.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
