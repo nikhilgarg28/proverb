@@ -6,7 +6,7 @@ use foundation::cmp::{PartialEq, Eq};
 use foundation::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv};
 
 #[attr(Lang { item: "option" })]
-#[derive(Literal, Model(derive(DecidableEq)))]
+#[derive(Copy, Literal, Model(derive(DecidableEq)))]
 pub enum Option<T: ?Discard> {
     Some(T),
     None,

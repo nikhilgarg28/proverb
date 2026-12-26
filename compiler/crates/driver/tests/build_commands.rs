@@ -5530,13 +5530,14 @@ fn chapter13_named_let_preserves_only_nonmoving_scrutinees() {
         w.write(
             "main.prvb",
             format!(
-                "fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) {{ x }}
+                "struct Kept {{ n: u32 }}
+                 fn get(m: Option<u32>, x: u32) -> u32 needs(@(m === Some(x))) {{ x }}
                  fn copied(m: Option<u32>) -> u32 {{
                      h: let Some(x) = m else {{ return 0; }};
                      get(m, x)#(h)
                  }}
-                 fn moved(m: Option<Option<u32>>) -> Option<u32> {{
-                     let Some(x) = m else {{ return None; }};
+                 fn moved(m: Option<Kept>) -> Kept {{
+                     let Some(x) = m else {{ return Kept {{ n: 0 }}; }};
                      {after_move}
                  }}"
             ),

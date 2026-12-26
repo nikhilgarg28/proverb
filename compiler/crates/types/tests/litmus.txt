@@ -350,6 +350,9 @@ type-numeric/statement-result.reject.prvb: P0200
 type-numeric/target-type-identity.reject.prvb: P0200
 type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
+types-class/copy-generic-bound.reject.prvb: P0225
+types-class/copy-generic-field.reject.prvb: P0215
+types-class/copy-generic-own-drop.reject.prvb: P0215
 types-class/copy-not-discard.reject.prvb: P0215
 types-class/copy-with-drop.reject.prvb: P0215
 types-class/evidence-type-args-discard.reject.prvb: P0225

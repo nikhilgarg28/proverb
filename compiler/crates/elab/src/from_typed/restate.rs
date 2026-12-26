@@ -527,7 +527,7 @@ pub(super) fn runtime(
     }
     let local = |x: &str| Place::Loc { x: x.to_owned() };
     let operand = |x: &str, ty| {
-        if env.classes(&sig.type_params).copy(ty) {
+        if env.copy(&sig.type_params, ty) {
             Operand::Copy { p: local(x) }
         } else {
             Operand::Move { p: local(x) }
