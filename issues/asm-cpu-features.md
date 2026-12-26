@@ -1,8 +1,8 @@
 # How code learns that the CPU has a feature
 
 - **Kind:** decision
-- **Status:** open
-- **Closed by:** —
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0171 on a decision card, 2026-12-26
 - **Blocks:** the build of `has_f()`
 - **Rules:** `asm.arch.has`
 
@@ -19,4 +19,5 @@ constant `true` where the target has the feature. The recommendation is to accep
 - 2026-12-26: opened. The owner was asked whether the core should read the build's target or only the call should
   prove a feature, and suggested that `has_popcnt()` be a function that returns `true` where the target has it, and
   else checks and keeps the answer. They then agreed that only the call proves it.
-  RFC 0171 writes it down and waits for the owner.
+  RFC 0171 writes it down.
+- 2026-12-26: the owner accepted RFC 0171.

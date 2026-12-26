@@ -1,6 +1,6 @@
 # RFC 0171: Only a test proves a CPU feature
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/asm-cpu-features.md
 - **Supersedes:** none
 

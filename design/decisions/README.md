@@ -48,6 +48,7 @@ when it is out of date.
 | [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
 | [Asm code names its architecture, and `cfg` selects it](asm-names-its-architecture.md) | 2026-12-24 19:32Z | `syntax.asm`, `asm.arch` (proposed) | — |
 | [`asm` is a keyword, and running assembly code needs no permission](asm-needs-no-permission.md) | 2026-12-23 23:05Z | `syntax.asm` (proposed) | — |
+| [Only a call of `has_f()` proves that the CPU has a feature](asm-only-a-test-proves-a-feature.md) | 2026-12-26 21:53Z | `asm.arch.has` | — |
 | [Asm code says so where an instruction uses only a part of a number, unless a proof shows that nothing is lost](asm-partial-reads-are-written.md) | 2026-12-24 16:32Z | `asm.reg.read`, `asm.operand` (proposed) | — |
 | [In asm code a pointer in memory has a rule of its own, and `bool` and `char` wait for `transmute`](asm-pointers-in-memory-have-their-own-rule.md) | 2026-12-26 07:14Z | `core.asm.mem.at`, `core.asm.mem.ptr` (proposed) | — |
 | [A register is a place of an ordinary union type, `Unset` or `Set`, with methods that read it as other types](asm-registers-are-unions.md) | 2026-12-24 18:10Z | `asm.reg`, `asm.reg.read` (proposed) | — |

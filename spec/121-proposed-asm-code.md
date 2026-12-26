@@ -3,7 +3,7 @@
 **Every rule in this chapter is from [RFC 0121](../design/rfcs/0121-asm-code.md) or, for labels,
 [RFC 0130](../design/rfcs/0130-asm-labels.md). The owner accepted both on 2026-12-25. None is
 implemented yet.** `asm.arch.has` is as [RFC 0171](../design/rfcs/0171-only-a-test-proves-a-cpu-feature.md)
-proposes to revise it. It uses the bytes of a value from chapter 111 (RFC 0111, not accepted yet) and
+revised it, which the owner accepted on 2026-12-26. It uses the bytes of a value from chapter 111 (RFC 0111, not accepted yet) and
 the memory rights of [chapter 82](82-proposed-machine-model.md). The revisions at the end say what
 changes in other chapters when this is built. What may be added later is on
 [asm-code](../issues/asm-code.md).
