@@ -908,6 +908,15 @@ def memType (S : State Tm LT) (T U : CTy Tm LT) : Bool :=
     | .int b false _, .int b' false _ => b == b'
     | _, _ => false
 
+/-- What an instruction reads of a place of type `T` with the content `t`, for
+a `U`: `t` where `same`, and else a pointer's address (`PointerRead`). -/
+def memRead (T U : CTy Tm LT) (t : Tm) (same : Bool) (x : String) : M Tm LT Tm :=
+  let address := if D.usize == 64 && U == .int 64 false false then K.pointerAddress T t else none
+  match same, address with
+  | true, _ => pure t
+  | false, some u => pure u
+  | false, none => throw (err "core.check.call" s!"the argument for {x} has another type")
+
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
     M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
@@ -959,14 +968,15 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let M := K.substTy σ P
     if m == .val then
       let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
-      need (memType O S T M) (err "core.check.call" s!"the argument for {x} has another type")
-      return ← args S as ps (σ.bind x t)
+      let u ← memRead K D T M t (memType O S T M) x
+      return ← args S as ps (σ.bind x u)
     let some (U, V) := D.memory M | throw (err "core.asm.mem" s!"the parameter {x} takes no place in memory")
-    need (memType O S T U) (err "core.check.call" s!"the argument for {x} has another type")
     if m == .shr then
       let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
-      let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.variant M V [t]))
+      let u ← memRead K D T U t (memType O S T U) x
+      let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.variant M V [u]))
       return (S2, σ2, ws, (rp, .shr) :: used, (rp, .shr) :: held)
+    need (memType O S T U) (err "core.check.call" s!"the argument for {x} has another type")
     -- `MemBefore`
     let (d, S1) ← match c with
       | .whole t => pure (K.variant M V [t], S)
@@ -1028,15 +1038,16 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
   | .mem .val p :: as, (x, .val, P) :: ps, σ => do
     let (_, T, c) ← memPlace p
     let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
-    need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
-    args S as ps (σ.bind x t)
+    let M := K.substTy σ P
+    let u ← memRead K D T M t (O.convTy S.logic [] T M) x
+    args S as ps (σ.bind x u)
   | .mem .shr p :: as, (x, .shr, P) :: ps, σ => do
     let (rp, T, c) ← memPlace p
     let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
     let M := K.substTy σ P
     let some (U, V) := D.memory M | throw (err "core.asm.mem" s!"the parameter {x} takes no place in memory")
-    need (O.convTy S.logic [] T U) (err "core.check.call" s!"the argument for {x} has another type")
-    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.variant M V [t]))
+    let u ← memRead K D T U t (O.convTy S.logic [] T U) x
+    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.variant M V [u]))
     pure (S2, σ2, ws, (rp, .shr) :: used, (rp, .shr) :: held)
   | .mem .mut p :: as, (x, .mut, P) :: ps, σ => do
     let (rp, T, c) ← memPlace p
@@ -1471,6 +1482,18 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     need (S.located.contains q) (err "core.rval.addr" s!"{q} is named for a place with an index that is no value")
     let some t := K.virtual (K.var q) | throw (err "core.rval.addr" "a pointer has no address")
     pure (.int 64 false false, t, S)
+  | .addrOf p => do
+    let (T, t, _) ← operand K D O S (.copy p)
+    let some a := K.pointerAddress T t | throw (err "core.rval.addr" "the address of a value that is no pointer")
+    pure (.int 64 false false, a, S)
+  | .ptr T p q h => do
+    let (U, t, _) ← operand K D O S (.copy p)
+    need (U == .int 64 false false) (err "core.rval.ptr" "a pointer from a register that holds no u64")
+    let some a := K.pointerAddress T q | throw (err "core.rval.ptr" "a pointer of a type that is none")
+    need (O.hasType S.logic q (K.snap T)) (err "core.rval.ptr" "the pointer named has another type")
+    let some A := K.sameAddress t a | throw (err "core.rval.ptr" "a pointer has no address")
+    need (O.hasType S.logic h A) (err "core.rval.ptr" "the number is not shown to be the pointer's address")
+    pure (T, q, S)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
@@ -2259,6 +2282,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .variant _ _ os _ | .tuple os .. | .array _ os => noStatic (os.all (·.noStatic))
   | .repeated o _ => noStatic o.noStatic
   | .addr _ => pure ()
+  | .addrOf p | .ptr _ p _ _ => noStatic p.noStatic
   | .len p => noStatic p.noStatic
   | .replace p o => noStatic (p.noStatic && o.noStatic)
   | .transport o _ _ => noStatic o.noStatic

@@ -39,6 +39,8 @@ pub enum Rule {
     PlaceOffset,
     #[serde(rename = "core.rval.addr")]
     RvalAddr,
+    #[serde(rename = "core.rval.ptr")]
+    RvalPtr,
     #[serde(rename = "core.any.close")]
     AnyClose,
     #[serde(rename = "core.any.construct")]
@@ -261,6 +263,7 @@ impl Rule {
             Rule::PlacePtr => "core.place.ptr",
             Rule::PlaceOffset => "core.place.offset",
             Rule::RvalAddr => "core.rval.addr",
+            Rule::RvalPtr => "core.rval.ptr",
             Rule::AnyClose => "core.any.close",
             Rule::AnyConstruct => "core.any.construct",
             Rule::AnyExit => "core.any.exit",

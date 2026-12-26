@@ -3063,6 +3063,7 @@ fn elaborate_with_reads(
                             strategies: body.strategies,
                             returned: body.returned,
                             registers: body.registers,
+                            pointers: body.pointers,
                             addresses: body.addresses,
                             parts: body.parts,
                             guarantees: body.guarantees,
@@ -8821,6 +8822,10 @@ pub struct Origins {
     /// The holes that say a register holds a value, each at the register it
     /// reads (`asm.reg.read`).
     pub registers: BTreeMap<u32, t::NodeId>,
+    /// The register and the pointer of each `r.ptr(q)`, by the hole of the
+    /// proof that the register holds that pointer's address
+    /// (`core.rval.ptr`).
+    pub pointers: BTreeMap<u32, (t::NodeId, t::NodeId)>,
     /// The place each memory operand of asm code lends, by the hole of the
     /// proof that its address is that place's.
     pub addresses: BTreeMap<u32, t::NodeId>,
@@ -10093,6 +10098,8 @@ struct Body<'a> {
     /// The holes of the `gives` proved at the exits of a try block.
     guarantees: BTreeSet<u32>,
     /// The holes that say a register holds a value.
+    /// See [`Origins::pointers`].
+    pointers: BTreeMap<u32, (t::NodeId, t::NodeId)>,
     registers: BTreeMap<u32, t::NodeId>,
     /// See [`Origins::parts`].
     parts: BTreeMap<u32, (t::NodeId, u32)>,
@@ -10946,6 +10953,7 @@ impl<'a> Body<'a> {
             returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
             registers: BTreeMap::new(),
+            pointers: BTreeMap::new(),
             addresses: BTreeMap::new(),
             parts: BTreeMap::new(),
             aliases: BTreeMap::new(),
@@ -19073,6 +19081,10 @@ impl<'a> Body<'a> {
                     q: self.pointer(e.node, p),
                 }
             }
+            K::PointerAddress { pointer } => c::RVal::AddrOf {
+                p: self.pointer_value(pointer)?,
+            },
+            K::PointerAt { register, pointer } => self.pointer_at(e, register, pointer)?,
             K::Len { base } => c::RVal::Len {
                 p: self.place(base)?,
             },

@@ -790,6 +790,17 @@ impl Verify<'_> {
                     signed: false,
                 })
             }
+            Value::AddressPointer(o) => {
+                let word = Type::Integer {
+                    bits: 64,
+                    signed: false,
+                };
+                self.expect(self.operand(o)?, self.ty(word)?)?;
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err("an address assigned to a non-pointer".into());
+                }
+                Ok(expected)
+            }
             Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;

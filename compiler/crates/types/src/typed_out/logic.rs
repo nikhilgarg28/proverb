@@ -1383,11 +1383,13 @@ impl<'a> Emit<'a> {
         };
         let ty = self.expr_ty(n)?;
         let was = std::mem::replace(&mut self.logic, false);
+        let outside = std::mem::replace(&mut self.term_index, true);
         let inner = if place.kind() == K::FinalExpr {
             self.final_value(place)
         } else {
             self.expr(place)
         };
+        self.term_index = outside;
         self.logic = was;
         Ok(t::Expr {
             node: t::NodeId(n.index()),

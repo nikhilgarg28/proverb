@@ -822,7 +822,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)
   -- the model's memory has blocks, and no virtual addresses
-  | .addr _ => stuck "an address"
+  | .addr _ | .addrOf _ | .ptr .. => stuck "an address"
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ => pure [.int n]

@@ -794,6 +794,19 @@ pub enum RVal {
     Addr {
         q: String,
     },
+    /// `addr copy p`, the address of the pointer that `p` holds, 0 where it
+    /// holds none (`core.rval.addr`).
+    AddrOf {
+        p: Place,
+    },
+    /// `ptr T p as q # h`: the pointer `q`, of the pointer type `T`, whose
+    /// address the register `p` holds, which `h` shows (`core.rval.ptr`).
+    Ptr {
+        ty: Ty,
+        p: Place,
+        q: Tm,
+        h: Tm,
+    },
     /// `replace(&mut p, o)`: the value at `p`, which `o` then replaces
     /// (`core.check.replace`).
     Replace {

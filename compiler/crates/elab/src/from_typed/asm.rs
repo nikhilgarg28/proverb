@@ -726,6 +726,31 @@ impl Body<'_> {
         q
     }
 
+    /// The place of the value `e`, a pointer.
+    pub(super) fn pointer_value(&mut self, e: &t::Expr) -> R<c::Place> {
+        if let c::Operand::Copy { p } | c::Operand::Move { p } = self.operand(e)? {
+            return Ok(p);
+        }
+        unsupported(e.node, "a pointer that is no place")
+    }
+
+    /// `r.ptr(q)` (`core.rval.ptr`): search proves that the register holds
+    /// `q.addr()`.
+    pub(super) fn pointer_at(
+        &mut self,
+        e: &t::Expr,
+        register: &t::Expr,
+        pointer: &t::Expr,
+    ) -> R<c::RVal> {
+        let ty = self.body_ty(e.node, e.ty)?;
+        let p = self.place(register)?;
+        let q = self.logic_id(pointer)?;
+        self.pointers
+            .insert(self.next_id, (register.node, pointer.node));
+        let h = self.hole();
+        Ok(c::RVal::Ptr { ty, p, q, h })
+    }
+
     /// `b + r * k + n`, of what registers hold.
     pub(super) fn address_sum(&mut self, address: &t::Address) -> R<c::AddrSum> {
         Ok(c::AddrSum {

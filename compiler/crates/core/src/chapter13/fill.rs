@@ -212,8 +212,14 @@ impl RVal {
                 m.ty(elem);
                 elems.iter_mut().for_each(|o| o.map(m))
             }
-            RVal::Len { p } => p.map(m),
+            RVal::Len { p } | RVal::AddrOf { p } => p.map(m),
             RVal::Addr { .. } => {}
+            RVal::Ptr { ty, p, q, h } => {
+                m.ty(ty);
+                p.map(m);
+                *q = m.tm(*q);
+                *h = m.tm(*h);
+            }
             RVal::Replace { p, o } => {
                 p.map(m);
                 o.map(m)

@@ -114,6 +114,12 @@ fn low32(s: u32, t: u64; h: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u32.fits s) (Nat.m
 #[instruction(x86_64, "num32 {s}, {t}")]
 fn num32(s: u32, t: u64; h: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u32.fits s) (PSigma.fst.{1, 0} Nat u64.fits t)) -> (result: val ());
 
+#[instruction(x86_64, "same {s}, {t}")]
+fn same(s: u64, t: u64; h: Eq.{1} (PSigma.{1, 0} Nat u64.fits) s t) -> (result: val ());
+
+#[instruction(x86_64, "same {s}, {t}")]
+fn samemem(s: &Mem<u64>, t: u64; h: Eq.{1} Snap(Mem<PSigma.{1, 0} Nat u64.fits>) s Mem<PSigma.{1, 0} Nat u64.fits>::Full(t)) -> (result: val ());
+
 #[instruction(x86_64, "low8 {s}")]
 fn low8(s: u8) -> (result: val ());
 

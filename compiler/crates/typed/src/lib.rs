@@ -1072,6 +1072,17 @@ pub enum ExprKind {
     Address {
         place: Box<Expr>,
     },
+    /// A pointer as an input of an `asm` block (`asm.input`): its address, a
+    /// `u64`, and 0 for `None`.
+    PointerAddress {
+        pointer: Box<Expr>,
+    },
+    /// `r.ptr(q)` (`asm.reg.read`): the pointer `q`, a term, whose address
+    /// `register`, a `Held`, is shown to be.
+    PointerAt {
+        register: Box<Expr>,
+        pointer: Box<Expr>,
+    },
     /// `b.index(r, k).at(n).mem(&p)` (`asm.mem.right`): `operand`, which
     /// reads or lends a place, reached by an address in registers.
     Memory(Box<Memory>),

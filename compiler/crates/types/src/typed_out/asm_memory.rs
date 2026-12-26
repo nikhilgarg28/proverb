@@ -68,9 +68,9 @@ impl<'a> Emit<'a> {
         let Some((place, _)) = operand.place() else {
             return unsupported(a, "a memory operand that lends nothing");
         };
-        let outside = std::mem::replace(&mut self.asm_place, true);
+        let outside = std::mem::replace(&mut self.term_index, true);
         let place = self.expr(place);
-        self.asm_place = outside;
+        self.term_index = outside;
         let place = Box::new(place?);
         let ty = place.ty;
         let lent = match m {

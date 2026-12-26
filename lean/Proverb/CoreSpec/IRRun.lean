@@ -558,7 +558,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let n ← asNat (← cell P fr bytes)
     pure (scalar (.ptr l.block (l.off + n)) (ptrBytes P))
   -- Memory is untyped bytes: a cast keeps the address.
-  | .pointerAddress _ => stuck "an address"
+  | .pointerAddress _ | .addressPointer _ => stuck "an address"
   | .pointerCast o _ => do pure (← operand P fr o).1
 
 partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow

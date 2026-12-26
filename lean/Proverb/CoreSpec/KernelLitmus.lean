@@ -4999,6 +4999,7 @@ def numOf (b : Nat) (x : KTm) : KTm :=
 def asmFns : List (String × Sig) :=
   let on (arch text : String) (s : Sig) : Sig := { s with instruction := some { arch, text } }
   let anyReg : Ty := .named "Reg" [.param "R", word] [] []
+  let u64 := intTy 64 false
   let full (x : String) := slotIs (intTy 64 false) (v x) "Full" "Reg"
   [("set", on "x86_64" "set {d}, {s}"
       { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg), ("s", .val, word)]
@@ -5028,6 +5029,10 @@ def asmFns : List (String × Sig) :=
    ("num32", on "x86_64" "num32 {s}, {t}"
       { params := [("s", .val, .int 32 false false), ("t", .val, word)]
         needs := [{ name := "h", ty := .ty (eq (c "Nat") (numOf 32 (v "s")) (numOf 64 (v "t"))) }] }),
+   ("same", on "x86_64" "same {s}, {t}"
+      { params := [("s", .val, word), ("t", .val, word)], needs := [{ name := "h", ty := .ty (eq u64 (v "s") (v "t")) }] }),
+   ("samemem", on "x86_64" "same {s}, {t}"
+      { params := [("s", .shr, memTy word), ("t", .val, word)], needs := [{ name := "h", ty := .ty (memIs "s" (v "t")) }] }),
    ("low8", on "x86_64" "low8 {s}" { params := [("s", .val, .int 8 false false)] }),
    ("signed", on "x86_64" "signed {s}" { params := [("s", .val, .int 32 true false)] }),
    ("size", on "x86_64" "size {s}" { params := [("s", .val, .int 64 false true)] }),
@@ -5146,6 +5151,38 @@ def asmCases : List TraitCase :=
   let ofType (T : Ty) (body : S) (name expect : String) : TraitCase :=
     { case_ name (start body) expect with
       sig := { lentSig .mut with params := [("p", .mut, T), ("s", .mut, word)] } }
+  -- a place that holds a pointer, or one or nothing
+  let slot : Ty := .ptr word
+  let maybe (T : Ty) : Ty := .named "Maybe" [T] [] []
+  let someOrNone : Shape := .named "Maybe" (.ofList [c "Ptr"])
+  let isAt (n : Nat) (q : KTm) : KTy := .ty (eq (c "Nat") (.nat n) (num (.app (c "Ptr.virtual") q)))
+  -- pointers `p` and `q`, where `p` has the address 1
+  let operand := slotShape u64 "Mem"
+  let withSlots (ret : Ty) (body : S) (name expect : String) : TraitCase :=
+    { case_ name body expect with
+      enums := [regDecl, memDecl, { name := "Maybe", typeParams := [{ name := "T" }], plain := true, copy := true
+                                    variants := [("None", []), ("Some", [.param "T"])] }]
+      sig := { params := [("p", .val, slot), ("q", .val, slot)], ret := .owned ret
+               needs := [{ name := "at", ty := isAt 1 (v "p") },
+                 { name := "back", ty := .ty (eq u64 (.app (c "Ptr.virtual") (v "p")) (intConst 1 64 false)) },
+                 { name := "lent", ty := .ty (eq (.shapeTy operand) (.variant operand "Full" (.ofList [.app (c "Ptr.virtual") (v "p")]))
+                     (.variant operand "Full" (.ofList [intConst 1 64 false]))) }] } }
+  -- an instruction that reads `x`, which is shown to hold `n`
+  let same_ (f x : String) (m : Mode) (n : Int) (h : KTm) : S := start (open_ (call f [] [.mem m (loc x), .val (.const (wordVal n))] [.term h] []
+    (close done)))
+  let inMaybe (T : Ty) (value : RVal KTm KTy) (rest : S) : S := .var "m" (maybe T) (.assign (loc "m") value rest)
+  -- the pointer of type `T` of what `n`, set to `value`, holds
+  let pointer (T N : Ty) (value : Const) (q h : KTm) : S :=
+    .var "n" N (.assign (loc "n") (.use (.const value)) (.var "r" T (.assign (loc "r") (.ptr T (loc "n") q h)
+      (.ret (.copy (loc "r")) []))))
+  let noPointer : KTm := .variant someOrNone "None" .nil
+  let zero : KTm := refl u64 (intConst 0 64 false)
+  let nowhere : KTm := refl (c "Nat") (.nat 0)
+  -- the pointer `q` of type `T` of the address of what `x` holds
+  let there (T : Ty) (x : String) (q h : KTm) : S :=
+    .var "n" word (.assign (loc "n") (.addrOf (loc x)) (.var "r" T (.assign (loc "r") (.ptr T (loc "n") q h)
+      (.ret (.copy (loc "r")) []))))
+  let itself : KTm := refl (c "Nat") (num (.app (c "Ptr.virtual") (v "p")))
   let direct (q : String) : MemAddr KTm KTy :=
     { base := .copy (payload "rax"), proof := apps (v "small") [v q, v "is.0", v "is"] }
   let read (x q _h : String) : S := inBlock fun s =>
@@ -5268,6 +5305,42 @@ def asmCases : List TraitCase :=
       [lab "end" 1 [] [] (close done)]
       (.goto (.call { callee := .fn "jmpmem" } [mem .shr "n"] [] [] []) (.jump "end" [])))))
       "asm.operand",
+    withSlots word (same_ "same" "p" .val 1 (v "back")) "a pointer in memory read as its address" "ok",
+    withSlots word (same_ "samemem" "p" .shr 1 (v "lent")) "a pointer in memory lent as its address" "ok",
+    withSlots word (same_ "same" "q" .val 1 (v "back")) "a pointer in memory read as another's address" "core.check.call",
+    withSlots word (inMaybe slot (.variant (maybe slot) "Some" [.copy (loc "p")] []) (same_ "same" "m" .val 1 (v "back")))
+      "a pointer or nothing, read as the pointer's address" "ok",
+    withSlots word (inMaybe slot (.variant (maybe slot) "None" [] []) (same_ "same" "m" .val 0 zero))
+      "no pointer, read as 0" "ok",
+    withSlots word (inMaybe slot (.variant (maybe slot) "None" [] []) (same_ "same" "m" .val 1 (v "back")))
+      "no pointer, read as an address" "core.check.call",
+    withSlots word (inMaybe word (.variant (maybe word) "None" [] []) (same_ "same" "m" .val 0 zero))
+      "a number or nothing, read as an address" "core.check.call",
+    withSlots word (inMaybe (maybe slot) (.variant (maybe (maybe slot)) "None" [] []) (same_ "same" "m" .val 0 zero))
+      "a nested enum of a pointer, read as an address" "core.check.call",
+    withSlots word (start (open_ (call "store" [] [.mem .mut (loc "p"), one] [] ["h"] (close done))))
+      "a number written to a pointer" "core.check.call",
+    withSlots word (start (open_ (call "low8" [] [.mem .val (loc "p")] [] [] (close done))))
+      "a pointer in memory read as a `u8`" "core.check.call",
+    ofType slot (named (read "p" "q" "a")) "a borrowed pointer read as its address" "ok",
+    ofType slot (named (store_ "p" "q" "a")) "a number written to a borrowed pointer" "core.check.call",
+    withSlots slot (pointer slot word (wordVal 1) (v "p") (v "at")) "a pointer from its address" "ok",
+    withSlots slot (pointer slot word (wordVal 2) (v "p") (v "at")) "a pointer from another number" "core.rval.ptr",
+    withSlots slot (pointer slot word (wordVal 1) (v "q") (v "at")) "a pointer from the address of another" "core.rval.ptr",
+    withSlots word (pointer word word (wordVal 1) (intConst 1 64 false) (v "at")) "a number as a pointer from an address" "core.rval.ptr",
+    withSlots slot (pointer slot (.int 32 false false) (.int 1 32 false false) (v "p") (v "at"))
+      "a pointer from 32 bits" "core.rval.ptr",
+    withSlots (maybe slot) (pointer (maybe slot) word (wordVal 0) noPointer nowhere) "no pointer from 0" "ok",
+    withSlots slot (there slot "p" (v "p") itself) "a pointer from the address of its value" "ok",
+    withSlots slot (there slot "q" (v "p") itself) "a pointer from the address of another value" "core.rval.ptr",
+    withSlots slot (inMaybe slot (.variant (maybe slot) "Some" [.copy (loc "p")] []) (there slot "m" (v "p") itself))
+      "a pointer from the address of a pointer or nothing" "ok",
+    withSlots (maybe slot) (inMaybe slot (.variant (maybe slot) "None" [] []) (there (maybe slot) "m" noPointer nowhere))
+      "no pointer from the address of nothing" "ok",
+    withSlots slot (.var "w" word (.assign (loc "w") (.use (.const (wordVal 1))) (there slot "w" (v "p") (v "at"))))
+      "the address of a number" "core.rval.addr",
+    withSlots (maybe slot) (pointer (maybe slot) word (wordVal 1) noPointer (v "at")) "no pointer from 1" "core.rval.ptr",
+    withSlots slot (pointer slot word (wordVal 1) noPointer nowhere) "nothing as a pointer" "core.rval.ptr",
     case_ "a place in memory for an ordinary function"
       (n true (call "plainread" [] [mem .val "n"] [] [] done)) "core.asm.mem",
     { case_ "a borrowed place in memory with no address"

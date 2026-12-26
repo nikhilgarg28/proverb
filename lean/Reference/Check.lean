@@ -3882,6 +3882,18 @@ partial def noBytes (t : Ty) : B Bool := do
       noBytes (field.ty.subst args.toArray)
   | _ => return false
 
+/-- Whether a type is `Ptr<T>` or `Option<Ptr<T>>`, a *pointer type*
+(`core.asm.mem.ptr`). -/
+partial def isPointer (t : Ty) : B Bool := do
+  match ← resolvedType t with
+  | .ptr _ => return true
+  | .adt key [held] =>
+    if (← read).w.lang.get? "option" != some key then return false
+    match ← zonk held with
+    | .ptr _ => return true
+    | _ => return false
+  | _ => return false
+
 /-- `rdi = p.ptr()`: the register gets the address of the place `p`
 (`asm.input`), if its type has no method `ptr` of its own. -/
 partial def asmPointer (e : Nat) : B (Option Ty) := do
@@ -4017,7 +4029,10 @@ partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
     | .int name => if isSignedInt name then none else intBits name
     | _ => none
   let width := number (← zonk actual)
-  let fits ← if width.isSome && width == number (← zonk holds) then pure true
+  -- an instruction that reads a `u64` gets a pointer's address
+  -- (`core.asm.mem.ptr`)
+  let address := m != .mut && (← zonk holds) == .int "u64" && (← isPointer actual)
+  let fits ← if address || (width.isSome && width == number (← zonk holds)) then pure true
     else unify holds actual
   if !(← isPlaceExpr place) || (← namesRegister place) || !fits then
     report "P0200" place
@@ -4048,7 +4063,8 @@ partial def asmBlock (n : Nat) (exp : Option Ty) : B Ty := do
       let some tok := f.child i "Ident" | continue
       let register ← asmRegister arch tok
       if let some held ← registerHolds register then
-        if !(← unify held found) then report "P0200" value
+        let address := held == .int "u64" && (← isPointer found)
+        if !address && !(← unify held found) then report "P0200" value
   let some body := body | return .error
   if !known then return .error
   for i in [body : f.elems[body]!.next] do
@@ -4269,7 +4285,9 @@ partial def asmValue (n : Nat) : B Unit := do
     for part in f.nodes n do
       if (f.kind part).endsWith "Expr" || ["Lit", "MethodCall", "WithPerms", "Hole"].contains (f.kind part) then asmValue part
   | "CallExpr" => asmCall n
-  | "MethodCall" => if !isRead (← methodName n) then asmStatement n
+  | "MethodCall" =>
+    let name ← methodName n
+    if !isRead name && name != "ptr" then asmStatement n
   | "PathExpr" | "Lit" | "FieldExpr" => return
   | _ => asmOther n
 
@@ -5042,7 +5060,14 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
     inFrame inner t
     if !(← unify t found) then report "P0200" inner
     return found
-  if code && m == .val && (← isPlaceExpr inner) then inFrame inner t
+  if code && m == .val && (← isPlaceExpr inner) then
+    inFrame inner t
+    -- a pointer in memory is read as its address (`core.asm.mem.ptr`)
+    if t == .int "u64" && ["PathExpr", "FieldExpr", "IndexExpr"].contains (f.kind inner) then
+      let found ← expr inner none
+      if ← isPointer found then return t
+      expect inner found exp
+      return found
   if written == .mut && m == .mut then changeable inner g
   if written == .mut then changesPlace inner
   let t ← expr inner exp
@@ -5853,6 +5878,21 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       if let some t := read then
         expect n t exp
         return t
+      -- `r.ptr(q)`: the pointer that the term `q` names (`core.rval.ptr`)
+      if name == "ptr" && held == .int "u64" then
+        let args := ((f.child n "Args").map f.nodes).getD #[]
+        if args.size != 1 then
+          for a in args do let _ ← expr a none
+          report "P0200" n
+          return .error
+        let named ← resolvedType (← expr args[0]! none)
+        if named matches .error then return .error
+        if let .snap pointer := named then
+          if ← isPointer pointer then
+            expect n pointer exp
+            return pointer
+        report "P0200" n
+        return .error
       -- the compiler does not do the other reads yet
       if isRead name then return .error
   -- A snapshot can select an inherent logical member whose explicit

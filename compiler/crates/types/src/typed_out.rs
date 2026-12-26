@@ -697,9 +697,9 @@ struct Emit<'a> {
     moves: bool,
     /// inside logical code: expressions are terms and propositions
     logic: bool,
-    /// Inside the place that a memory operand lends: its indices are terms
-    /// (`asm.mem.right`).
-    asm_place: bool,
+    /// Inside the place that a memory operand lends (`asm.mem.right`) or that
+    /// `snap!` reads (`logic.capture`): its indices are terms.
+    term_index: bool,
     /// Set by a checked final-place read during the current contract entry.
     mentions_final: bool,
     /// The call of `f(..) # (..)` being emitted, with what is written for
@@ -860,7 +860,7 @@ impl<'a> Emit<'a> {
             scope_keys: FastMap::default(),
             moves: false,
             logic: false,
-            asm_place: false,
+            term_index: false,
             mentions_final: false,
             givens: None,
             loop_binds: None,
@@ -4766,7 +4766,7 @@ impl<'a> Emit<'a> {
                 };
                 if index.kind() == K::RangeExpr {
                     self.index_range(n, base, index)?
-                } else if self.asm_place && !self.logic {
+                } else if self.term_index && !self.logic {
                     self.term_element(n, base, index)?
                 } else if self.projects_element(n) {
                     let (_, callee) = self.callee(n)?;
@@ -7532,6 +7532,9 @@ impl<'a> Emit<'a> {
     }
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if let Some(pointer) = self.pointer_at(n)? {
+            return Ok(pointer);
+        }
         if let Some((register, holds)) = self.register_read(n)? {
             return self.narrowed(n, register, holds);
         }

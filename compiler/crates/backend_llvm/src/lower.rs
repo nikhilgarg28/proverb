@@ -818,6 +818,16 @@ impl Lower<'_> {
                     v: self.expr(format!("ptrtoint ptr {p} to i64")),
                 }
             }
+            // through an empty asm statement: LLVM folds `inttoptr` of a
+            // `ptrtoint` back to the pointer, which may lead to other
+            // memory than the one that has this address now
+            Value::AddressPointer(o) => {
+                let at = self.operand(o).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("call ptr asm \"\", \"=r,0\"(i64 {at}) nounwind")),
+                }
+            }
             Value::TryAlloc(size, align) => {
                 let size = self.operand(size).v;
                 let align = self.operand(align).v;

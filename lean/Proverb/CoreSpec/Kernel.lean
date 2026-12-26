@@ -4067,6 +4067,31 @@ def memoryOf (P : Program) (T : Ty) : Option (Ty × String) := do
 def virtualOf (q : KTm) : KTm :=
   apps (c "PSigma.fst" [1, 0]) [embed (intParts 64 false).1, embed (intParts 64 false).2, .app (c "Ptr.virtual") q]
 
+/-- `q.addr()` for a value `q` of a pointer type: `Ptr<T>`, or an enum of
+nothing and one `Ptr`, whose address is 0 where it has none
+(`core.asm.mem.ptr`). -/
+def pointerAddress (P : Program) (T : Ty) (q : KTm) : Option KTm := do
+  let virtual (q : KTm) : KTm := .app (c "Ptr.virtual") q
+  match normTy P T with
+  | .ptr _ => some (virtual q)
+  | .named n Ts ts es =>
+    let d ← P.enums.find? (·.name == n)
+    guard (!d.union)
+    let [(_, F), (_, G)] := d.variants | none
+    let inst (Fs : List Ty) : List Ty := Fs.map fun F => normTy P (P.partTyAt d.typeParams Ts es F)
+    let stored : Bool := match inst F, inst G with
+      | [], [.ptr _] | [.ptr _], [] => true
+      | _, _ => false
+    guard stored
+    let s ← shapeOfTy P fuel (.named n Ts ts es)
+    let (_, vs) ← (P.types.variantsOf s "").toOption
+    let arms ← vs.mapM fun (_, fs) => match fs.toList with
+      | [] => some (intConst 0 64 false)
+      | [(_, f)] => some (.lam (.shapeTy f) (virtual (.bound 0)))
+      | _ => none
+    some (.cases s q (.lam (.shapeTy s) (intTy 64 false)) 1 (.ofList arms))
+  | _ => none
+
 /-- `b + i * k + n`, where a negative `n` counts as `2^64 + n`
 (`core.asm.mem.at`). -/
 def sumOf (b : KTm) (i : Option (KTm × Nat)) (disp : Int) : KTm :=
@@ -4330,11 +4355,13 @@ def logic (P : Program) : Logic KTm KTy where
   primValue := primValue
   defined := .defined
   virtual q := some (.app (c "Ptr.virtual") q)
+  pointerAddress := pointerAddress P
   ptrTy := some (.ty (c "Ptr"))
   stepWay := stepWay P
   addressFacts := addressFacts P
   addressIs b i disp q :=
     some (.ty (eq (c "Nat") (apps (c "Nat.mod") [sumOf b i disp, (.nat (2 ^ 64))]) (virtualOf q)))
+  sameAddress t a := some (.ty (apps (c "Eq" [1]) [c "Nat", numberOf t, numberOf a]))
   addressSum b i disp := some (lowBits 64 (sumOf b i disp) fittingAny)
   fitsPart b t := some (.ty (natLt (numberOf t) (.nat (2 ^ b))))
   partOf b t h := match h with
@@ -5455,7 +5482,8 @@ def rvalTys : RVal KTm KTy → List Ty
   | .repeated o n => .const n :: operandTys o
   | .anyMk T Cs _ _ o => T :: Cs ++ operandTys o
   | .transport o T _ => T :: operandTys o
-  | .term _ | .len _ | .addr _ => []
+  | .ptr T .. => [T]
+  | .term _ | .len _ | .addr _ | .addrOf _ => []
 
 /-- The types a body writes. -/
 partial def stmtTys : Stmt KTm KTy → List Ty

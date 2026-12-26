@@ -7735,6 +7735,60 @@ impl<'p> Kernel<'p> {
         app(st, f, q)
     }
 
+    /// `q.addr()` for a value `q` of a pointer type: `Ptr<T>`, or an enum of
+    /// nothing and one `Ptr`, whose address is 0 where it has none
+    /// (`core.asm.mem.ptr`, `Logic.pointerAddress`).
+    pub fn pointer_address(&self, st: &mut Store, t: &Ty, q: Tm) -> Option<Tm> {
+        let t = self.norm_ty(st, t);
+        if let Ty::Ptr { .. } = t {
+            return Some(self.virtual_address(st, q));
+        }
+        let Ty::Named { .. } = t else { return None };
+        let variants = self.variants(st, &t)?;
+        let [(_, a), (_, b)] = &variants[..] else {
+            return None;
+        };
+        let (([], [held]) | ([held], [])) = (&a[..], &b[..]) else {
+            return None;
+        };
+        let Ty::Ptr { .. } = self.norm_ty(st, held) else {
+            return None;
+        };
+        let s = self.enum_shape_of(st, &t)?;
+        let mut arms = Vec::new();
+        for (_, fields) in self.program.types().variants_of(st, s)? {
+            let fields: Vec<_> = match st.shape_view(fields) {
+                ShapeView::Record { fields, .. } => {
+                    st.parts_items(fields).into_iter().map(|e| e.1).collect()
+                }
+                _ => vec![],
+            };
+            arms.push(match fields[..] {
+                [] => int_const(st, 0u128.into(), 64, false),
+                [f] => {
+                    let d = mk::shape_ty(st, f);
+                    let x = mk::bound(st, 0);
+                    let at = self.virtual_address(st, x);
+                    mk::lam(st, d, at)
+                }
+                _ => return None,
+            });
+        }
+        let word = int_ty(st, 64, false);
+        let snap = mk::shape_ty(st, s);
+        let family = mk::lam(st, snap, word);
+        Some(mk::cases(st, s, q, family, 1, &arms))
+    }
+
+    /// `@(t === a)`, for the addresses `t` and `a` (`core.rval.ptr`,
+    /// `Logic.sameAddress`).
+    pub fn same_address(&self, st: &mut Store, t: Tm, a: Tm) -> LogicalTy {
+        let number = c(st, "Nat", &[]);
+        let t = int_model_of(st, 64, false, t);
+        let a = int_model_of(st, 64, false, a);
+        prop(eq(st, number, t, a))
+    }
+
     /// That address as a number (`Kernel.virtualOf`).
     fn address_number(&self, st: &mut Store, q: Tm) -> Tm {
         let v = self.virtual_address(st, q);

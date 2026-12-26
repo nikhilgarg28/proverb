@@ -1570,35 +1570,37 @@ foundation/marker/drop.prvb:
   89:45 d: @(..)
   91:13 e: @(..)
 foundation/mem/mod.prvb:
-  44:22 n: Nat
-  45:15 k: Nat
-  49:27 k: Nat
-  50:19 g: Goal
-  54:24 n: Nat
-  54:32 h: @(..)
-  54:47 k: Nat
-  55:19 g: Goal
-  59:24 n: Nat
-  59:32 h: @(..)
-  59:65 k: Nat
-  60:19 g: Goal
-  64:24 n: Nat
-  64:32 m: Nat
-  64:40 same: @(..)
-  64:58 power: @(..)
-  65:19 g: Goal
-  69:24 n: Nat
-  69:32 power: @(..)
-  71:13 some: @(..)
-  71:31 k: Nat
-  72:13 none: @(..)
-  72:29 k: Nat
-  73:14 k: Nat
-  74:21 one: @(..)
-  85:9 found: @(..)
-  86:19 g: Goal
-  116:29 self: Ptr<T>
-  129:22 f: Frac
+  45:22 n: Nat
+  46:15 k: Nat
+  50:27 k: Nat
+  51:19 g: Goal
+  55:24 n: Nat
+  55:32 h: @(..)
+  55:47 k: Nat
+  56:19 g: Goal
+  60:24 n: Nat
+  60:32 h: @(..)
+  60:65 k: Nat
+  61:19 g: Goal
+  65:24 n: Nat
+  65:32 m: Nat
+  65:40 same: @(..)
+  65:58 power: @(..)
+  66:19 g: Goal
+  70:24 n: Nat
+  70:32 power: @(..)
+  72:13 some: @(..)
+  72:31 k: Nat
+  73:13 none: @(..)
+  73:29 k: Nat
+  74:14 k: Nat
+  75:21 one: @(..)
+  86:9 found: @(..)
+  87:19 g: Goal
+  117:29 self: Ptr<T>
+  132:23 self: Option<Ptr<T>>
+  135:26 p: Ptr<T>
+  148:22 f: Frac
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:

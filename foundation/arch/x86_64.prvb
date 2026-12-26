@@ -227,10 +227,7 @@ fn movzx8<D: General>(d: &mut Gpr<D>, s: u8) gives(@(final!(d) === Gpr::Set(s)))
 #[instruction("lea {d}, {a}")]
 pub trusted "Intel SDM, LEA"
 fn lea<D: General>(d: &mut Gpr<D>, a: Address)
-    gives(
-        @(matches!(final!(d), Gpr::Set(_))),
-        @(final!(d).get() === a.get()),
-    );
+    gives(@(matches!(final!(d), Gpr::Set(_))), @(final!(d).get() === a.get()));
 
 // The flags after an instruction that sets all of them are its result: `z`
 // says whether it is 0 and `g` its highest bit. Nothing is said yet of what the

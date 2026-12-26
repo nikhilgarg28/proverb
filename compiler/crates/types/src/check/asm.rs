@@ -10,7 +10,7 @@
 use super::{Exp, Fcx, Local, Mode, Origin, exprs, first_expr, last_segment, segments};
 use crate::codes;
 use crate::items::Sigs;
-use crate::ty::{IntTy, Kind, Store, Ty};
+use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_resolve::asm::Arch;
 use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
@@ -84,6 +84,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let register = self.register_local(arch, name);
         let holds = self.register_holds(register);
         let Some(holds) = holds else { return };
+        if self.is_pointer(found) && self.kind(holds) == Kind::Int(IntTy::U64) {
+            return;
+        }
         // a literal, or anything else whose type is still open, is a `u64`
         if self.unify(holds, found) {
             return;
@@ -321,7 +324,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::CallExpr => self.asm_call(e),
             // whether it reads a register is known with the types
-            K::MethodCall if is_read(self.method_name(e)) => {}
+            K::MethodCall if is_read(self.method_name(e)) || self.method_name(e) == "ptr" => {}
             K::MethodCall => self.asm_statement(e),
             K::PathExpr | K::Lit | K::FieldExpr => {}
             _ => self.asm_other(e),
@@ -492,6 +495,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(if general && smaller { formal } else { holds })
             }
             K::MethodCall if self.read_of(a).is_some() => self.asm_read_operand(a, formal),
+            // a pointer in memory is read as its address (`core.asm.mem.ptr`)
+            K::PathExpr | K::FieldExpr | K::IndexExpr
+                if self.kind(formal) == Kind::Int(IntTy::U64) && self.is_place(a) =>
+            {
+                let held = self.check(a, None);
+                self.in_the_frame(a, formal, "&");
+                Some(if self.is_pointer(held) { formal } else { held })
+            }
             K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr | K::LabelExpr => None,
             K::PrefixExpr if let Some(tok) = negated(a) => self.asm_negative(a, tok, formal),
             _ => {
@@ -634,6 +645,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if name == "bool" {
             return Some(self.bool());
         }
+        if name == "ptr" && self.kind(holds) == Kind::Int(IntTy::U64) {
+            return Some(self.asm_pointer_at(n));
+        }
         if let Some(int) = IntTy::from_name(name)
             && matches!(self.kind(holds), Kind::Int(_))
         {
@@ -649,6 +663,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
             "the compiler cannot do this read yet",
         ));
         Some(self.error_ty())
+    }
+
+    /// `r.ptr(q)`: the pointer that the program names by the term `q`
+    /// (`core.rval.ptr`).
+    fn asm_pointer_at(&mut self, n: Node<'r>) -> Ty {
+        let args = Self::args_of(n);
+        let named = match args[..] {
+            [q] => {
+                let named = self.check(q, None);
+                match self.kind(named) {
+                    Kind::Std(Std::Snap, of) => Some(self.tys.at(of, 0)),
+                    Kind::Error => return self.error_ty(),
+                    _ => None,
+                }
+            }
+            _ => {
+                self.unchecked_args(&args);
+                None
+            }
+        };
+        if let Some(pointer) = named.filter(|t| self.is_pointer(*t)) {
+            return pointer;
+        }
+        self.report(
+            Diagnostic::new(
+                codes::MISMATCH,
+                "`ptr` takes the pointer whose address the register holds, as logical code names it",
+                n.span(),
+                "which pointer is this?",
+            )
+            .help("name it with `snap!`, as in `rax.ptr(snap!(p))`"),
+        );
+        self.error_ty()
+    }
+
+    /// Whether a type is `Ptr<T>` or `Option<Ptr<T>>`, a *pointer type*
+    /// (`core.asm.mem.ptr`).
+    pub(super) fn is_pointer(&mut self, ty: Ty) -> bool {
+        let ty = self.resolved_type(ty);
+        match self.kind(ty) {
+            Kind::Std(Std::Ptr, _) => true,
+            Kind::Adt(id, args) if self.cx.reader.std().lang_item("option") == Some(id) => {
+                let held = self.tys.at(args, 0);
+                matches!(self.kind(held), Kind::Std(Std::Ptr, _))
+            }
+            _ => false,
+        }
     }
 
     /// A type whose values are not there at run time.

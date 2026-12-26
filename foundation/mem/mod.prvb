@@ -4,6 +4,7 @@
 // here, and at `std::mem`, by rule. The machine model's typed memory (RFC
 // 0082 layer 1) will be written here.
 
+use foundation::option::Option;
 use foundation::proof::Goal;
 use foundation::logical::{Nat, pow, pow2_pos};
 
@@ -122,6 +123,17 @@ impl<T: ?Discard> Ptr<T> {
     #[attr(Lang { item: "ptr.addr" })]
     pub logic fn addr(self) -> u64 {
         ..
+    }
+}
+
+// The address of the pointer, and 0 where there is none: no `Ptr` has the
+// address 0 (RFC 0149 `mem.addr`).
+impl<T: ?Discard> Option<Ptr<T>> {
+    pub logic fn addr(self) -> u64 {
+        match self {
+            Option::None => 0,
+            Option::Some(p) => p.addr(),
+        }
     }
 }
 

@@ -234,6 +234,33 @@ pub fn rejection<'a>(
         return Ok((f.file, d));
     }
     if let Some(Cause::Hole(id)) = &e.cause
+        && let Some((register, pointer)) = f.origins.pointers.get(id)
+    {
+        let register = tree.node(register.0);
+        let named = tree.node(pointer.0);
+        let pointer = named.text(text);
+        let pointer = pointer
+            .strip_prefix("snap!(")
+            .and_then(|p| p.strip_suffix(')'))
+            .unwrap_or(pointer);
+        let mut d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!(
+                "nothing here proves `{} === Set({pointer}.addr())`",
+                register.text(text)
+            ),
+            named.span(),
+            "not known to have this address",
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(
+            "a number becomes a pointer only where the program can name that pointer and prove its address",
+        );
+        return Ok((f.file, d));
+    }
+    if let Some(Cause::Hole(id)) = &e.cause
         && let Some((node, bits)) = f.origins.parts.get(id)
     {
         let at = tree.node(node.0);

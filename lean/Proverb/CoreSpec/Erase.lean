@@ -319,6 +319,10 @@ inductive IValue where
   | pointerCast (o : IOperand) (t : IType)
   /-- The address in a pointer, a `u64` (`core.rval.addr`). -/
   | pointerAddress (o : IOperand)
+  /-- The pointer with an address, a `u64`, where 0 is null: a pointer into any
+  memory whose address was taken, whatever the number was made from
+  (`core.asm.ptr.code`). -/
+  | addressPointer (o : IOperand)
   deriving Inhabited
 
 /-- A register of an asm block (`asm.block`): where its value is loaded from
@@ -2977,6 +2981,14 @@ def zero (t : Kernel.Ty) : LM (Option IValue) := do
     else throwE (unsupported "an erased call with a runtime result")
   | _, _ => throwE (unsupported "an erased call with a runtime result")
 
+/-- The variants of an enum of nothing and one pointer, by their positions:
+the one of nothing, the other, and the pointer's type. -/
+def pointerVariants (t : Kernel.Ty) : Except String (Nat × Nat × RTy) := do
+  let vs ← enumVariants P t
+  let (some none_, some some_) := (vs.findIdx? (·.2.isEmpty), vs.findIdx? (!·.2.isEmpty))
+    | throw (unsupported "a pointer of a type that is none")
+  pure (none_, some_, ← rty P ((vs[some_]?.bind (·.2.head?)).getD (.tuple [])))
+
 def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   match r with
   | .term _ => return none
@@ -3035,6 +3047,31 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   | .addr q => do
     let some l := (← getThe Fx).pointers.lookup q | throwE (unsupported "the address of a place")
     pure (some (.pointerAddress (.read ⟨l, []⟩)))
+  | .addrOf p => do
+    let .whole path t ← place P p | throwE (unsupported "the address of a pointer in a split place")
+    let p := path.ir
+    if t matches .ptr _ then return some (.pointerAddress (.read p))
+    let (none_, some_, held) ← liftE (pointerVariants P t)
+    let q ← liftM (temp held)
+    let out ← liftM (temp (.int 64 false))
+    emit (.case (.read p) [(some_, [q], .assign ⟨out, []⟩ (.pointerAddress (.read ⟨q, []⟩))),
+      (none_, [], .assign ⟨out, []⟩ (.use (.integer 64 false 0)))])
+    pure (some (.use (.read ⟨out, []⟩)))
+  -- an enum of nothing and a pointer is nothing at 0 (`core.rval.ptr`)
+  | .ptr _ p _ _ => do
+    let some o ← operand P (.copy p) | throwE (unsupported "a pointer from no number")
+    let t ← liftM (closeTy P t)
+    if t matches .ptr _ then return some (.addressPointer o)
+    let (none_, some_, held) ← liftE (pointerVariants P t)
+    let rt ← liftE (rty P t)
+    let p ← liftM (temp held)
+    let null ← liftM (temp .bool)
+    let out ← liftM (temp rt)
+    emit (.assign ⟨p, []⟩ (.addressPointer o))
+    emit (.assign ⟨null, []⟩ (.isNull (.read ⟨p, []⟩)))
+    emit (.ite (.read ⟨null, []⟩) (.assign ⟨out, []⟩ (.enum rt.show none_ []))
+      (.assign ⟨out, []⟩ (.enum rt.show some_ [.read ⟨p, []⟩])))
+    pure (some (.use (.read ⟨out, []⟩)))
   | .len p => do
     let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")
@@ -4668,6 +4705,7 @@ def IValue.json : IValue → Json
   | .nullPtr => "nullPtr"
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
   | .pointerAddress o => tagged "pointerAddress" o.json
+  | .addressPointer o => tagged "addressPointer" o.json
 
 partial def IStmt.json : IStmt → Json
   | .block ss => tagged "block" (arr (ss.map IStmt.json))

@@ -11911,6 +11911,94 @@ fn main() -> u32 {
     }
 }
 
+/// Pointers go through registers and memory as their addresses, and come out
+/// as the pointers that the program names (`core.asm.mem.ptr`,
+/// `core.rval.ptr`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_loads_pointers_and_gives_them_back() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::mov;
+use std::ffi::{c_char, c_int};
+
+use \"string.h\" { trusted \"C standard\" fn strerror(n: c_int) -> Ptr<c_char>; }
+
+fn first(ps: &[Ptr<c_char>]) -> (r: Ptr<c_char>)
+    needs(@(0 < ps.len()))
+    gives(@(r === ps[0]))
+{
+    asm x86_64 [rdi = ps.ptr()] {
+        mov(&mut rax, rdi.mem(&ps[0]));
+        rax.ptr(snap!(ps[0]))
+    }
+}
+
+fn nth(ps: &[Ptr<c_char>], i: usize) -> (r: Ptr<c_char>)
+    needs(@(i < ps.len()))
+    gives(@(r === ps[i]))
+{
+    asm x86_64 [rdi = ps.ptr(), rcx = i as u64] {
+        mov(&mut rax, rdi.index(rcx, 8).mem(&ps[i]));
+        rax.ptr(snap!(ps[i]))
+    }
+}
+
+fn through(p: Ptr<c_char>) -> (r: Ptr<c_char>) gives(@(r === p)) {
+    asm x86_64 [rcx = p] {
+        mov(&mut rax, rcx);
+        rax.ptr(snap!(p))
+    }
+}
+
+fn number(p: Ptr<c_char>) -> u64 { asm x86_64 [rax = p] { rax.get() } }
+
+fn main() -> u32 {
+    let p = strerror(1);
+    let q = strerror(2);
+    if number(p) == number(q) { return 1; }
+    let ps: [Ptr<c_char>; 2] = [p, q];
+    if number(first(&ps[..])) != number(p) { return 2; }
+    if number(nth(&ps[..], 1)) != number(q) { return 3; }
+    if number(through(q)) != number(q) { return 4; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    // The number of a pointer may not lead a C compiler or LLVM back to the
+    // variable it came from: what is written through the pointer would be lost.
+    success(w.run(&["build", "main.prvb", "--emit=c", "-o", "out.c"]));
+    let c = fs::read_to_string(w.0.join("out.c")).unwrap();
+    assert!(c.matches("pv_pointer_at(").count() == 4, "{c}");
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "out.ll",
+    ]));
+    let ll = fs::read_to_string(w.0.join("out.ll")).unwrap();
+    assert!(ll.contains("call ptr asm \"\", \"=r,0\"(i64 "), "{ll}");
+    assert!(!ll.contains("inttoptr i64 %"), "{ll}");
+}
+
 /// `p.addr()` is the virtual address (`mem.addr`): a number of 64 bits, the
 /// same for equal pointers. Equal addresses say nothing of the pointers.
 #[test]

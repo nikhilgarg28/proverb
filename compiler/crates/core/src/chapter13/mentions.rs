@@ -113,8 +113,9 @@ impl RVal {
                 elems.iter().any(|o| o.mentions(p)) || terms(logical, p)
             }
             RVal::Array { elems, .. } => elems.iter().any(|o| o.mentions(p)),
-            RVal::Len { p: q } => q.mentions(p),
+            RVal::Len { p: q } | RVal::AddrOf { p: q } => q.mentions(p),
             RVal::Addr { q } => p.var(q),
+            RVal::Ptr { p: r, q, h, .. } => r.mentions(p) || p.tm(q) || p.tm(h),
             RVal::Replace { p: q, o } => q.mentions(p) || o.mentions(p),
             RVal::AnyMk { logical, o, .. } => terms(logical, p) || o.mentions(p),
         }

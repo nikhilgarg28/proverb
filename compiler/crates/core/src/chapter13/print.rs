@@ -643,6 +643,14 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             ty(st, t)
         ),
         RVal::Addr { q } => format!("addr {q}"),
+        RVal::AddrOf { p } => format!("addr copy {}", place(st, p)),
+        RVal::Ptr { ty: t, p, q, h } => format!(
+            "ptr {} {} as {} # {}",
+            ty(st, t),
+            place(st, p),
+            term(st, q),
+            term(st, h)
+        ),
         RVal::Len { p } => format!("len(&{})", place(st, p)),
         RVal::Replace { p, o } => format!("replace(&mut {}, {})", place(st, p), operand(st, o)),
         RVal::AnyMk {

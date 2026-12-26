@@ -414,6 +414,7 @@ impl Emit<'_> {
             }
             Value::IsNull(o) => format!("(({}) == NULL)", self.operand(o)),
             Value::PointerAddress(o) => format!("((uint64_t)(uintptr_t)({}))", self.operand(o)),
+            Value::AddressPointer(o) => format!("pv_pointer_at({})", self.operand(o)),
             Value::TryAlloc(size, align) => {
                 let size = self.operand(size);
                 let align = self.operand(align);

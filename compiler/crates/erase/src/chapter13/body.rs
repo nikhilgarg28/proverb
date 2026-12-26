@@ -1509,6 +1509,82 @@ impl Fx<'_, '_> {
         Ok(ops)
     }
 
+    /// The variants of an enum of nothing and one pointer, by their
+    /// positions: the one of nothing, the other, and the pointer's type.
+    fn pointer_or_nothing(&mut self, t: &Ty) -> Result<(usize, usize, RTy)> {
+        let variants = self.cx.enum_variants(t)?;
+        let some = variants.iter().position(|v| !v.1.is_empty());
+        let none = variants.iter().position(|v| v.1.is_empty());
+        let (Some(some), Some(none)) = (some, none) else {
+            return Err(unsupported("a pointer of a type that is none"));
+        };
+        Ok((none, some, self.rty(&variants[some].1[0])?))
+    }
+
+    /// The address of the pointer that `p` holds (`core.rval.addr`): 0 where
+    /// an enum of nothing and a pointer is nothing.
+    fn held_address(&mut self, p: &c::Place) -> Result<Value> {
+        let PlaceL::Whole(path, t) = self.place(p)? else {
+            return Err(unsupported("the address of a pointer in a split place"));
+        };
+        let held = Operand::Read(path);
+        if let Ty::Ptr { .. } = t {
+            return Ok(Value::PointerAddress(held));
+        }
+        let (none, some, pointer) = self.pointer_or_nothing(&t)?;
+        let q = self.temp(pointer);
+        let out = self.temp(RTy::Int {
+            bits: 64,
+            signed: false,
+        });
+        let zero = Operand::Integer {
+            bits: 64,
+            signed: false,
+            value: IntegerValue::Unsigned(0),
+        };
+        let arms = [
+            (
+                some,
+                vec![q],
+                Value::PointerAddress(Operand::Read(Place::local(q))),
+            ),
+            (none, vec![], Value::Use(zero)),
+        ];
+        let arms = arms.map(|(variant, binds, value)| {
+            let body = self.emit(Stmt::Assign(Place::local(out), value));
+            self.branch_arms.insert(body.0);
+            Arm {
+                variant,
+                binds,
+                body,
+            }
+        });
+        self.emit(Stmt::Case(held, arms.into()));
+        Ok(Value::Use(Operand::Read(Place::local(out))))
+    }
+
+    /// The value of the pointer type `t` with the address `o`
+    /// (`core.rval.ptr`): an enum of nothing and a pointer is nothing at 0.
+    fn pointer_at(&mut self, o: Operand, t: &Ty) -> Result<Value> {
+        let t = self.close(t);
+        if let Ty::Ptr { .. } = t {
+            return Ok(Value::AddressPointer(o));
+        }
+        let (none, some, held) = self.pointer_or_nothing(&t)?;
+        let rt = self.rty(&t)?;
+        let (p, null, out) = (self.temp(held), self.temp(RTy::Bool), self.temp(rt.clone()));
+        let read = |l| Operand::Read(Place::local(l));
+        self.emit(Stmt::Assign(Place::local(p), Value::AddressPointer(o)));
+        self.emit(Stmt::Assign(Place::local(null), Value::IsNull(read(p))));
+        let e = self.type_id(rt).0;
+        self.branch(
+            read(null),
+            Stmt::Assign(Place::local(out), Value::Enum(e, none, vec![])),
+            Stmt::Assign(Place::local(out), Value::Enum(e, some, vec![read(p)])),
+        );
+        Ok(Value::Use(read(out)))
+    }
+
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
             c::RVal::AnyMk {
@@ -1522,6 +1598,13 @@ impl Fx<'_, '_> {
                 let l =
                     *(self.pointers.get(q)).ok_or_else(|| unsupported("the address of a place"))?;
                 Some(Value::PointerAddress(Operand::Read(Place::local(l))))
+            }
+            c::RVal::AddrOf { p } => Some(self.held_address(p)?),
+            c::RVal::Ptr { p, .. } => {
+                let o = self
+                    .operand(&c::Operand::Copy { p: p.clone() })?
+                    .ok_or_else(|| unsupported("a pointer from no number"))?;
+                Some(self.pointer_at(o, t)?)
             }
             // the type a transport changes differs only in logical
             // indices, which erasure drops: the value is the same

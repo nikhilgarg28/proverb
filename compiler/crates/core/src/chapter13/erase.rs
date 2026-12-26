@@ -111,7 +111,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         | RVal::Tuple { elems: os, .. }
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
         RVal::Repeated { o, .. } => no_static(operand_ok(o)),
-        RVal::Len { p } => no_static(place_ok(p)),
+        RVal::Len { p } | RVal::AddrOf { p } | RVal::Ptr { p, .. } => no_static(place_ok(p)),
         RVal::Addr { .. } => Ok(()),
         RVal::Replace { p, o } => no_static(place_ok(p) && operand_ok(o)),
         RVal::AnyMk { .. } => Err(CoreError::new(

@@ -1750,7 +1750,7 @@ impl Fx<'_, '_> {
     }
 
     /// `if c { yes } else { no }`, neither of them in the block around it.
-    fn branch(&mut self, c: Operand, yes: Stmt, no: Stmt) -> StmtId {
+    pub(super) fn branch(&mut self, c: Operand, yes: Stmt, no: Stmt) -> StmtId {
         let (yes, no) = (self.emit(yes), self.emit(no));
         self.branch_arms.extend([yes.0, no.0]);
         self.emit(Stmt::If(c, yes, no))

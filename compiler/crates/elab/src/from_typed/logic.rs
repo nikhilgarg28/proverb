@@ -8019,6 +8019,19 @@ impl Types<'_> {
                 t: Box::new(self.snapshot(base, s)?),
                 f: field.clone(),
             }),
+            K::Index {
+                base,
+                index,
+                via: None,
+                ..
+            } => {
+                let i = self.term(index, s)?;
+                self.element_snapshot(e.node, base, base.ty, i, "slice bounds", s)?
+                    .map_or_else(
+                        || unsupported(e.node, "an index of something other than a sequence"),
+                        |(_, at)| Ok(at),
+                    )
+            }
             // a borrowed place's content is its referent's
             K::Deref { base, via: None } => self.snapshot(base, s),
             // a variant built where its snapshot is taken (`snap!(Slot::Uninit)`):
@@ -8800,24 +8813,39 @@ impl Types<'_> {
                 _ => None,
             }
             && matches!(needs, [t::Entry::Hole])
-            && let Some((elem, len)) = match self.d.ty(ty) {
-                t::Ty::Array { elem, len } => Some((*elem, Some(len_tm(len)))),
-                t::Ty::Slice(elem) => Some((*elem, None)),
-                _ => None,
-            }
         {
-            let base = self.snapshot(place, s)?;
-            let read = super::Element {
-                snapshot: self.snapshot_type(e.node, elem)?,
-                len,
-                i: self.term(index, s)?,
-            };
-            let value = read.read(self.env.pointer_width, base, |bound| {
-                self.hole(e.node, bound, path, s)
-            })?;
-            return Ok(Some((elem, value)));
+            let i = self.term(index, s)?;
+            return self.element_snapshot(e.node, place, ty, i, path, s);
         }
         Ok(None)
+    }
+
+    /// The element `i` of the snapshot of `place`, an array or a slice, with
+    /// its type. That `i` is within it is to be found, for the call of `path`.
+    fn element_snapshot(
+        &self,
+        node: t::NodeId,
+        place: &t::Expr,
+        ty: t::TyId,
+        i: c::TmTree,
+        path: &str,
+        s: &mut Scope,
+    ) -> R<Option<(t::TyId, c::TmTree)>> {
+        let (elem, len) = match self.d.ty(ty) {
+            t::Ty::Array { elem, len } => (*elem, Some(len_tm(len))),
+            t::Ty::Slice(elem) => (*elem, None),
+            _ => return Ok(None),
+        };
+        let base = self.snapshot(place, s)?;
+        let read = super::Element {
+            snapshot: self.snapshot_type(node, elem)?,
+            len,
+            i,
+        };
+        let value = read.read(self.env.pointer_width, base, |bound| {
+            self.hole(node, bound, path, s)
+        })?;
+        Ok(Some((elem, value)))
     }
 
     /// A call of a logic fn: the application of its definition, named by

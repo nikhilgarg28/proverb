@@ -489,6 +489,10 @@ structure Logic (Tm LT : Type) where
   eqAt : List (String × LT) → Tm → Tm → Option LT := fun _ _ _ => none
   /-- `q.addr()`, the virtual address of the pointer `q`, a `u64`. -/
   virtual : Tm → Option Tm := fun _ => none
+  /-- `q.addr()` for a value `q` of the pointer type given, which is `Ptr<T>`
+  or an enum that is stored as one: 0 where there is no pointer. None for
+  another type (`core.asm.mem.ptr`). -/
+  pointerAddress : CTy Tm LT → Tm → Option Tm := fun _ _ => none
   /-- `Ptr`, the type of a pointer in logic. -/
   ptrTy : Option LT := none
   /-- The way of one step out of a value of the type given, in bytes, with
@@ -503,6 +507,8 @@ structure Logic (Tm LT : Type) where
   /-- `@((b + i * c + n) mod 2^64 === q.addr())`, with `n` as `2^64 + n`
   where it is negative (`core.asm.mem.at`). -/
   addressIs : Tm → Option (Tm × Nat) → Int → Tm → Option LT := fun _ _ _ _ => none
+  /-- `@(t === a)`, for the addresses `t` and `a` (`core.rval.ptr`). -/
+  sameAddress : Tm → Tm → Option LT := fun _ _ => none
   /-- `b + i * c + n` modulo `2^64`, a `u64` (`core.asm.addr`). -/
   addressSum : Tm → Option (Tm × Nat) → Int → Option Tm := fun _ _ _ => none
   /-- `@(t < 2^b)`, for a `u64` `t` (`core.asm.part`). -/

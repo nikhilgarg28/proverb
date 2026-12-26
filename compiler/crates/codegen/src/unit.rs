@@ -731,9 +731,10 @@ fn eligible_body(
                     | Value::ArrayRepeat(o)
                     | Value::Count(_, o)
                     | Value::CharConversion(o) => operand(o)?,
-                    Value::Neg(_, o) | Value::PointerCast(o, _) | Value::PointerAddress(o) => {
-                        operand(o)?
-                    }
+                    Value::Neg(_, o)
+                    | Value::PointerCast(o, _)
+                    | Value::PointerAddress(o)
+                    | Value::AddressPointer(o) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,

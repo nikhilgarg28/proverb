@@ -468,6 +468,10 @@ pub enum Value {
     IsNull(Operand),
     /// The address in a pointer, a `u64` (`core.rval.addr`).
     PointerAddress(Operand),
+    /// The pointer with an address, a `u64`, where 0 is null. It leads to any
+    /// memory whose address was taken, whatever the number was made from: a
+    /// backend hides that from its optimizer (`core.asm.ptr.code`).
+    AddressPointer(Operand),
     /// The null pointer, which no source `Ptr` is (`types.ptr`): a variant
     /// of an enum stored as a pointer ([`Program::nullable`]).
     NullPtr,
@@ -635,7 +639,7 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::IsNull(o) | Value::PointerAddress(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::IsNull(o) | Value::PointerAddress(o) | Value::AddressPointer(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
@@ -726,6 +730,7 @@ impl Stmt {
                 | Value::PointerCast(o, _)
                 | Value::IsNull(o)
                 | Value::PointerAddress(o)
+                | Value::AddressPointer(o)
                 | Value::ArrayRepeat(o) => visit(o),
                 Value::Prim(_, _, a, b)
                 | Value::Offset(a, b)

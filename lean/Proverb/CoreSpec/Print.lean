@@ -261,6 +261,8 @@ def rval : RVal KTm KTy → String
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ len n ++ "]"
   | .addr q => "addr " ++ q
+  | .addrOf p => "addr copy " ++ place p
+  | .ptr T p q h => "ptr " ++ ty T ++ " " ++ place p ++ " as " ++ term q ++ " # " ++ term h
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .transport o T ps => operand o ++ " by (" ++ commas (ps.map term) ++ ") as " ++ ty T

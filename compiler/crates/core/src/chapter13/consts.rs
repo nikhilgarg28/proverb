@@ -84,7 +84,8 @@ fn right_side<'t>(r: &'t RVal, f: Visit<'_, 't>) {
             f(Written::Ty(ty));
             operand(o, f);
         }
-        RVal::Term { .. } | RVal::Len { .. } | RVal::Addr { .. } => {}
+        RVal::Ptr { ty, .. } => f(Written::Ty(ty)),
+        RVal::Term { .. } | RVal::Len { .. } | RVal::Addr { .. } | RVal::AddrOf { .. } => {}
     }
 }
 

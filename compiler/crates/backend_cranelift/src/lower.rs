@@ -1299,10 +1299,12 @@ impl Lower<'_, '_> {
                 }
             }
             // a pointer is its address
-            proverb_erase::Value::PointerAddress(o) => Value {
-                ty: expected,
-                value: self.operand(o).value,
-            },
+            proverb_erase::Value::PointerAddress(o) | proverb_erase::Value::AddressPointer(o) => {
+                Value {
+                    ty: expected,
+                    value: self.operand(o).value,
+                }
+            }
             proverb_erase::Value::TryAlloc(size, align) => {
                 let imports = self
                     .shared

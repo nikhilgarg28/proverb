@@ -2074,7 +2074,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     // `MemType`
                     let number = matches!(operand, Arg::MemAt { .. })
                         && unsigned_width(&t).is_some_and(|w| unsigned_width(held_type) == Some(w));
-                    if !number {
+                    // `PointerRead`: an instruction that reads a pointer as
+                    // a `u64` gets its address
+                    let address = match &c {
+                        Content::Whole(q)
+                            if *m != Mode::Mut && k.usize() == 64 && *held_type == U64 =>
+                        {
+                            k.pointer_address(self.st, &t, *q)
+                        }
+                        _ => None,
+                    };
+                    let c = address.map_or(c, Content::Whole);
+                    if !number && address.is_none() {
                         self.require_type(&s.logic, &t, held_type, Rule::CheckCall, || {
                             format!("the argument for {x} has another type")
                         })?;
@@ -3831,6 +3842,39 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let q = var(self.st, q);
                 let at = k.virtual_address(self.st, q);
                 Ok((U64, at, s))
+            }
+            RVal::AddrOf { p } => {
+                let (t, held, s) = self.operand(s, &Operand::Copy { p: p.clone() })?;
+                let Some(at) = k.pointer_address(self.st, &t, held) else {
+                    fail!(Rule::RvalAddr, "the address of a value that is no pointer")
+                };
+                Ok((U64, at, s))
+            }
+            RVal::Ptr { ty, p, q, h } => {
+                let (t, held, _) = self.operand(s.clone(), &Operand::Copy { p: p.clone() })?;
+                need!(
+                    t == U64,
+                    Rule::RvalPtr,
+                    "a pointer from a register that holds no u64"
+                );
+                let want = k.snap(self.st, ty);
+                let q = self.term_here(&s, q, &want)?;
+                let Some(at) = k.pointer_address(self.st, ty, q) else {
+                    fail!(Rule::RvalPtr, "a pointer of a type that is none")
+                };
+                need!(
+                    k.has_type(self.st, &s.logic, &q, &want),
+                    Rule::RvalPtr,
+                    "the pointer named has another type"
+                );
+                let want = k.same_address(self.st, held, at);
+                let h = self.term_here(&s, h, &want)?;
+                need!(
+                    k.has_type(self.st, &s.logic, &h, &want),
+                    Rule::RvalPtr,
+                    "the number is not shown to be the pointer's address"
+                );
+                Ok((ty.clone(), q, s))
             }
             RVal::Len { p } => {
                 let (rp, t, c) = self.place(&s, p)?;

@@ -5,12 +5,12 @@ use super::{Emit, R, Unsupported, unsupported};
 use crate::asm_flow::{Flow, Step};
 use crate::check::asm::register_variant;
 use crate::check::asm_jump::{label_needs, label_parameter};
-use crate::check::asm_memory::Operand;
+use crate::check::asm_memory::{Operand, method};
 use crate::check::asm_names::named_place;
 use crate::check::{exprs, first_expr};
 use crate::items::last_segment;
 use crate::items::{FnSig, Sigs};
-use crate::ty::{IntTy, Kind, Ty};
+use crate::ty::{IntTy, Kind, Std, Ty};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, Resolved};
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
@@ -255,7 +255,7 @@ impl<'a> Emit<'a> {
             };
             let value = match self.pointer_input(value)? {
                 Some(address) => address,
-                None => self.value(value)?,
+                None => self.input(value)?,
             };
             let register = self.register_local(name)?;
             let ty = self.locals[register.0 as usize].ty;
@@ -297,6 +297,58 @@ impl<'a> Emit<'a> {
             kept,
             body: block,
         })))
+    }
+
+    /// The value of an input, of a pointer its address (`asm.input`).
+    fn input(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let value = self.value(n)?;
+        let ty = self.body.exprs.get(&n.index());
+        if !ty.is_some_and(|ty| self.is_pointer(*ty)) {
+            return Ok(value);
+        }
+        let ty = self.intern(t::Ty::Int(t::IntTy::U64));
+        let pointer = Box::new(value);
+        Ok(self.node_expr(n, ty, t::ExprKind::PointerAddress { pointer }))
+    }
+
+    /// Whether a type is `Ptr<T>` or `Option<Ptr<T>>`.
+    fn is_pointer(&self, ty: Ty) -> bool {
+        let pointer = |ty| matches!(self.view.kind(ty), Kind::Std(Std::Ptr, _));
+        pointer(ty)
+            || matches!(self.view.kind(ty), Kind::Adt(id, args)
+                if self.resolved.world.lang_item("option") == Some(id)
+                    && self.view.list(args).first().is_some_and(|held| pointer(*held)))
+    }
+
+    /// `r.ptr(q)`, a pointer that leaves an asm block (`asm.reg.read`).
+    pub(super) fn pointer_at(&mut self, n: Node<'a>) -> R<Option<t::ExprKind>> {
+        if self.body.calls.contains_key(&n.index())
+            || method(n).is_none_or(|name| name.text(self.text) != "ptr")
+        {
+            return Ok(None);
+        }
+        let Some(register) = first_expr(n) else {
+            return Ok(None);
+        };
+        let Some(holds) = self.held_ty(register) else {
+            return Ok(None);
+        };
+        let Some(named) = n
+            .child(K::Args)
+            .and_then(|args| exprs(args).first().copied())
+        else {
+            return unsupported(n, "a pointer that is not named");
+        };
+        let held = self.ty(register, holds)?;
+        let of = Box::new(self.expr(register)?);
+        let register = self.node_expr(register, held, t::ExprKind::Held { register: of });
+        let was = std::mem::replace(&mut self.logic, true);
+        let pointer = self.term(named);
+        self.logic = was;
+        Ok(Some(t::ExprKind::PointerAt {
+            register: Box::new(register),
+            pointer: Box::new(pointer?),
+        }))
     }
 
     /// The registers that an instruction under `body` takes by its `needs`

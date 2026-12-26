@@ -244,6 +244,11 @@ inductive MemType (S : State Tm LT) (T U : CTy Tm LT) : Prop
   | same : K.convTy S.logic [] T U → MemType S T U
   | width {b s s'} : T = .int b false s → U = .int b false s' → MemType S T U
 
+/-- A place that holds a pointer, for an instruction that reads a `u64`,
+which gets the pointer's address `u` (`core.asm.mem.ptr`). -/
+def PointerRead (T U : CTy Tm LT) (t u : Tm) : Prop :=
+  D.usize = 64 ∧ U = .int 64 false false ∧ K.pointerAddress T t = some u
+
 /-- What an operand in memory of type `M` holds before an instruction writes
 it, `d`, for a place with the content `c`: the variant `V` of the place's
 value, or, where it has none, a fresh `M` (`core.asm.mem`). `L` is the
@@ -311,19 +316,21 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
   /-- `core.asm.mem`: the instruction reads the place, which is no use of it
   that outlasts the read. -/
-  | memRead {S S2 p rp x T P t as ps σ σ2 ws used held} :
+  | memRead {S S2 p rp x T P t u as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → OnFrame S rp → D.copy T → T.unsized = false →
       D.register T = none →
-      S.canRead K rp → K.convTy S.logic [] T (K.substTy σ P) →
-      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
+      S.canRead K rp →
+      (K.convTy S.logic [] T (K.substTy σ P) ∧ u = t ∨ PointerRead K D T (K.substTy σ P) t u) →
+      ArgsOk S as ps (σ.bind x u) S2 σ2 ws used held →
       ArgsOk S (.mem .val p :: as) ((x, .val, P) :: ps) σ S2 σ2 ws used held
   /-- A place lent to an instruction as a value of a memory operand's type,
   which holds the place's content. -/
-  | memShr {S S2 p rp x T P U V t as ps σ σ2 ws used held} :
+  | memShr {S S2 p rp x T P U V t u as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → OnFrame S rp → D.copy T → T.unsized = false →
       D.register T = none →
-      S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
-      ArgsOk S as ps (σ.bind x (K.variant (K.substTy σ P) V [t])) S2 σ2 ws used held →
+      S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) →
+      (K.convTy S.logic [] T U ∧ u = t ∨ PointerRead K D T U t u) →
+      ArgsOk S as ps (σ.bind x (K.variant (K.substTy σ P) V [u])) S2 σ2 ws used held →
       ArgsOk S (.mem .shr p :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
         ((rp, .shr) :: held)
   /-- A place that an instruction writes. It needs no value: then nothing is
@@ -340,17 +347,19 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         ((rp, .mut) :: used) ((rp, .mut) :: held)
   /-- `core.asm.mem.at`: as the three rules above, for a place whose address the
   registers are shown to hold, wherever it is. -/
-  | memAtRead {S S2 p a rp x T P t as ps σ σ2 ws used held} :
+  | memAtRead {S S2 p a rp x T P t u as ps σ σ2 ws used held} :
       PlaceAt K D S p rp T (.whole t) → AddressOk K D S rp a → D.copy T → T.unsized = false →
       D.register T = none →
-      S.canRead K rp → MemType K S T (K.substTy σ P) →
-      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
+      S.canRead K rp →
+      (MemType K S T (K.substTy σ P) ∧ u = t ∨ PointerRead K D T (K.substTy σ P) t u) →
+      ArgsOk S as ps (σ.bind x u) S2 σ2 ws used held →
       ArgsOk S (.memAt .val p a :: as) ((x, .val, P) :: ps) σ S2 σ2 ws used held
-  | memAtShr {S S2 p a rp x T P U V t as ps σ σ2 ws used held} :
+  | memAtShr {S S2 p a rp x T P U V t u as ps σ σ2 ws used held} :
       PlaceAt K D S p rp T (.whole t) → AddressOk K D S rp a → D.copy T → T.unsized = false →
       D.register T = none →
-      S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) → MemType K S T U →
-      ArgsOk S as ps (σ.bind x (K.variant (K.substTy σ P) V [t])) S2 σ2 ws used held →
+      S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) →
+      (MemType K S T U ∧ u = t ∨ PointerRead K D T U t u) →
+      ArgsOk S as ps (σ.bind x (K.variant (K.substTy σ P) V [u])) S2 σ2 ws used held →
       ArgsOk S (.memAt .shr p a :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
         ((rp, .shr) :: held)
   | memAtMut {S S2 p a rp x T P U V c d L v as ps σ σ2 ws used held} :
@@ -726,6 +735,17 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | addr {S q rp t} :
       (rp, q) ∈ S.ptrs → q ∈ S.located → K.virtual (K.var q) = some t →
       RValOk S (.addr q) (.int 64 false false) t S
+  /-- `core.rval.addr`, of a pointer that is a value. -/
+  | addrOf {S p T t a} :
+      OperandOk K D S (.copy p) T t S → K.pointerAddress T t = some a →
+      RValOk S (.addrOf p) (.int 64 false false) a S
+  /-- `core.rval.ptr`: the pointer is the one named, and `h` shows that the
+  register holds its address. -/
+  | ptr {S T p q h t a A} :
+      OperandOk K D S (.copy p) (.int 64 false false) t S →
+      K.hasType S.logic q (K.snap T) → K.pointerAddress T q = some a →
+      K.sameAddress t a = some A → K.hasType S.logic h A →
+      RValOk S (.ptr T p q h) T q S
   /-- `core.check.replace`: `o` first, then the whole place it replaces;
   the old content is the value, and nothing is dropped. -/
   | replace {S S1 S2 p rp o T U t t0} :
@@ -864,6 +884,8 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
   | addr {q} : ErasedRVal (.addr q)
+  | addrOf {p} : p.noStatic = true → ErasedRVal (.addrOf p)
+  | ptr {T p q h} : p.noStatic = true → ErasedRVal (.ptr T p q h)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)
   | replace {p o} : p.noStatic = true → o.noStatic = true → ErasedRVal (.replace p o)
   | transport {o T ps} : o.noStatic = true → ErasedRVal (.transport o T ps)

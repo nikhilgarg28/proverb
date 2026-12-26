@@ -54,15 +54,15 @@ and falls short of a rule or an example.
    - A closure whose block has instructions that write the flags is refused with P0225.
 8. **Memory behind a borrow** (`asm.mem.address`, `asm.mem.right`, the build of RFC 0149). A block takes
    `p.ptr()` as an input, and an instruction takes `rdi.index(rcx, 8).at(16).mem(&xs[i])`.
-   - `x.ptr()` stands only in a block's inputs. `x.ptr()` in contracts and other logical code, a pointer
-     value as an input (`[rdi = p]`), a parameter `ptr x.w` and a grant's memory are not built. For a
-     `Ptr` `p`, `p.addr()` is its virtual address in proofs. That it is above 0 is not stated yet, and
+   - `x.ptr()` stands only in a block's inputs. `x.ptr()` in contracts and other logical code, a
+     parameter `ptr x.w` and a grant's memory are not built. For a `Ptr` `p`, `p.addr()` is its virtual address in proofs. That it is above 0 is not stated yet, and
      neither is how it follows from `p.block_addr()`.
    - An operand holds an unsigned integer of the instruction's width, so a `usize` is a `u64` there. A
-     `bool`, a `char`, a pointer or eight bytes of a slice is refused with P0200. All but the pointer
-     wait for `transmute` (RFC 0111), whose conversions they would repeat. RFC 0111 never turns a
-     pointer into a number, so a pointer in memory gets a rule of its own: the register gets its
-     `addr()`.
+     `bool`, a `char` or eight bytes of a slice is refused with P0200. They wait for `transmute`
+     (RFC 0111), whose conversions they would repeat.
+   - A pointer in memory is loaded as its address, and `rax.ptr(snap!(p))` gives the pointer back
+     (RFC 0158). An instruction that writes memory does not store one yet. The core takes any enum of
+     nothing and one pointer where RFC 0158 names `Option<Ptr<T>>`; the type checker takes only that.
    - Cranelift builds refuse a block that names a variable and also reaches it by its address, with
      P0901. They copy a named variable into the block, so the two would not be one place.
 9. **Parts of registers and addresses as inputs** (`asm.reg.read`, `core.asm.part`, `core.asm.addr`, the
@@ -115,3 +115,8 @@ It is read and written as a `u64`. The owner decided that a `bool` and a `char` 
 
 ### 2026-12-26, the address of a pointer
 The heap's pair is `block_addr()`, and `p.addr()` is the number in proofs.
+
+### 2026-12-26, pointers in memory (RFC 0158)
+`mov(&mut rax, rdi.mem(&p.next))` and `rax.ptr(snap!(p.next))` are built, for `Ptr<T>`. The core takes
+any enum of nothing and one pointer, `Option<Ptr<T>>` among them, which source programs can load once
+`Option` is `Copy` where its type is (RFC 0162). Storing a pointer from a register isn't built.

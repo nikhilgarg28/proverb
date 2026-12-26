@@ -321,7 +321,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let has = self.resolved_type(actual);
         let width = number(self.kind(has));
-        if (width.is_some() && width == number(self.kind(holds))) || self.unify(holds, actual) {
+        let pointer = self.is_pointer(has);
+        // an instruction that reads a `u64` gets a pointer's address
+        // (`core.asm.mem.ptr`)
+        let address = pointer && !written && self.kind(holds) == Kind::Int(IntTy::U64);
+        if (width.is_some() && width == number(self.kind(holds)))
+            || address
+            || self.unify(holds, actual)
+        {
             return;
         }
         let bytes = |kind| match kind {
@@ -330,7 +337,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => None,
         };
         let does = if written { "writes" } else { "reads" };
-        let message = match (bytes(self.kind(actual)), bytes(self.kind(holds))) {
+        let size = if pointer {
+            Some(8)
+        } else {
+            bytes(self.kind(actual))
+        };
+        let message = match (size, bytes(self.kind(holds))) {
             (Some(has), Some(takes)) if has != takes => {
                 format!("`{shown}` has {has} bytes, and `{instruction}` {does} {takes}")
             }
