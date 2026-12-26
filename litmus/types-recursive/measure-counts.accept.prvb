@@ -1,0 +1,24 @@
+//~ question: Does the measure of a type take a function for a parameter that an array stores, and none for one that a pointer names?
+//~ spec: types.snapshot.size
+//~ rfc: 0154
+
+use std::logical::Snap;
+
+struct Hold<T> {
+    items: [T; 2],
+}
+
+logic fn of_hold(h: Snap<Hold<u8>>, f: Snap<u8> -> Nat) -> @(0 < Hold::measure_by(h, f)) {
+    let whole = Hold::measure_eq(h, f);
+    _
+}
+
+struct Handle<T> {
+    to: Ptr<T>,
+}
+
+logic fn of_handle(h: Snap<Handle<u8>>) -> @(Handle::measure(h) === Handle::measure_by(h)) {
+    _
+}
+
+fn main() {}

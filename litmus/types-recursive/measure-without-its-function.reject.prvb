@@ -1,0 +1,15 @@
+//~ question: Has a type that stores values of a type parameter a `measure` that takes no function?
+//~ spec: types.snapshot.size
+//~ rfc: 0154
+
+use std::logical::Snap;
+
+struct Hold<T> {
+    items: [T; 2],
+}
+
+logic fn total(h: Snap<Hold<u8>>) -> Nat {
+    Hold::measure(h) //~ error[P0203]: `Hold` has no function `measure`
+}
+
+fn main() {}
