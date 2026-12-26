@@ -35,6 +35,8 @@ pub enum Rule {
     AsmAddr,
     #[serde(rename = "core.place.ptr")]
     PlacePtr,
+    #[serde(rename = "core.place.ptr.param")]
+    PlacePtrParam,
     #[serde(rename = "core.place.offset")]
     PlaceOffset,
     #[serde(rename = "core.rval.addr")]
@@ -261,6 +263,7 @@ impl Rule {
             Rule::AsmPart => "core.asm.part",
             Rule::AsmAddr => "core.asm.addr",
             Rule::PlacePtr => "core.place.ptr",
+            Rule::PlacePtrParam => "core.place.ptr.param",
             Rule::PlaceOffset => "core.place.offset",
             Rule::RvalAddr => "core.rval.addr",
             Rule::RvalPtr => "core.rval.ptr",

@@ -459,6 +459,9 @@ inductive Stmt (Tm LT : Type) where
 structure NeedsParam (LT : Type) where
   name : String
   ty : LT
+  /-- `ptr x.w`: the entry is the pointer of the field `w` of what the
+  parameter `x` lends, or of all of it (`core.place.ptr.param`). -/
+  place : Option (String × List String) := none
 
 /-- A bound `I<U..; t..>`: a trait, its arguments after the receiver and
 its logical indices, which may name the bounded parameter and the others in

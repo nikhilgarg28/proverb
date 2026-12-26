@@ -5064,7 +5064,12 @@ def asmFns : List (String × Sig) :=
                gives := [("p", .ty (.pi (.isBool (v "result") true) (match full "d" with | .ty A => A | _ => c "False")))]
                instruction := some { arch := "x86_64", text := "jfull {d}, {to}", jump := some "to" } }),
    ("jmp", { ret := .owned .never, instruction := some { arch := "x86_64", text := "jmp {to}", jump := some "to" } }),
-   ("nopa", on "aarch64" "nop" {}), ("plainfn", {})]
+   ("nopa", on "aarch64" "nop" {}), ("plainfn", {}),
+   -- `core.place.ptr.param`: `ptr s` and `ptr s.0`, and what is known of them
+   ("whole", { params := [("s", .shr, word)], needs := [{ name := "q", ty := .ty (c "Ptr"), place := some ("s", []) }]
+               gives := [("k", .ty (eq (c "Nat") (virtualOf (v "q")) (.nat 4096)))] }),
+   ("first", { params := [("s", .mut, .tuple [word, word])]
+               needs := [{ name := "q", ty := .ty (c "Ptr"), place := some ("s", ["0"]) }] })]
 
 def asmCases : List TraitCase :=
   let nTy (r : String) : Ty := .named r [] [] []
@@ -5151,6 +5156,13 @@ def asmCases : List TraitCase :=
   let ofType (T : Ty) (body : S) (name expect : String) : TraitCase :=
     { case_ name (start body) expect with
       sig := { lentSig .mut with params := [("p", .mut, T), ("s", .mut, word)] } }
+  let callWhole (x q : String) (rest : S) : S := call "whole" [] [.shr (loc x)] [.term (v q)] ["k"] rest
+  let callFirst (q : String) (rest : S) : S := call "first" [] [.mut (loc "p")] [.term (v q)] [] rest
+  -- a function whose signature names the pointer `own`
+  let pointerSig (m : Mode) (T : Ty) (x : String) (w : List String) (body : S) (name expect : String) : TraitCase :=
+    { case_ name (start body) expect with
+      sig := { params := [("p", m, T)], ret := .owned word
+               needs := [{ name := "own", ty := .ty (c "Ptr"), place := some (x, w) }] } }
   -- a place that holds a pointer, or one or nothing
   let slot : Ty := .ptr word
   let maybe (T : Ty) : Ty := .named "Maybe" [T] [] []
@@ -5389,6 +5401,35 @@ def asmCases : List TraitCase :=
         (.release "y" [] (.holdCall "y" { callee := .fn "lend" } [.mut (loc "s")] [] [] []
           (setAddr "q" (.release "y" [] done))))))
       "the pointer of a place that an accessor had lent" "core.rval.addr",
+    -- the pointer of a parameter in a signature
+    behind (.address "q" "a" (.loc "p") (callWhole "p" "q" done)) "a call with the pointer of the place it lends" "ok",
+    behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "p") (callWhole "p" "r" done)))
+      "a call with the second pointer of the place it lends" "ok",
+    behind (.address "q" "a" (.loc "p") (.address "r" "b" (.loc "s") (callWhole "p" "r" done)))
+      "a call with the pointer of another place" "core.place.ptr.param",
+    { behind (callWhole "p" "u" done) "a call with a pointer that is named for no place" "core.place.ptr.param" with
+      sig := { lentSig .mut with params := (lentSig .mut).params ++ [("u", .val, slot)] } },
+    behind (.address "q" "a" (.loc "xs") (callWhole "p" "q" done))
+      "a call with the pointer of an array for a number" "core.place.ptr.param",
+    ofType pair (.address "q" "a" (.field (.loc "p") "0") (callFirst "q" done))
+      "a call with the pointer of the field it lends" "ok",
+    ofType pair (.address "q" "a" (.field (.loc "p") "1") (callFirst "q" done))
+      "a call with the pointer of another field" "core.place.ptr.param",
+    { ofType pair (.address "q" "a" (.loc "s") (.assign (loc "unit")
+        (.call { callee := .fn "first" } [.muts [.loc "s", .loc "p"]] [.term (v "q")] [] []) (.clear (loc "unit") done)))
+      "a call with a pointer for a tuple of places" "core.place.ptr.param" with
+      sig := { lentSig .mut with params := [("p", .mut, word), ("s", .mut, word)] } },
+    pointerSig .shr word "p" [] (setAddr "own" done) "the address of a parameter whose pointer the signature names" "ok",
+    pointerSig .shr word "p" [] (.address "q" "a" (.loc "p") (callWhole "p" "own" done))
+      "the pointer that the signature names passed on" "ok",
+    pointerSig .shr pair "p" ["1"] (setAddr "own" done) "the address of a field whose pointer the signature names" "ok",
+    pointerSig .val word "p" [] done "a pointer in the signature for a parameter by value" "core.place.ptr.param",
+    pointerSig .shr word "z" [] done "a pointer in the signature for no parameter" "core.place.ptr.param",
+    pointerSig .shr word "p" ["0"] done "a pointer in the signature for a field that is none" "core.place.ptr.param",
+    pointerSig .shr (.tuple []) "p" [] done "a pointer in the signature for a tuple that may be in parts" "core.place.ptr.param",
+    { pointerSig .shr word "p" [] done "a pointer in the signature of another type" "core.place.ptr.param" with
+      sig := { params := [("p", .shr, word)], ret := .owned word
+               needs := [{ name := "own", ty := .ty (c "Nat"), place := some ("p", []) }] } },
     case_ "a register set, changed in a block and read after it"
       (start (open_ (set "rax" "Rax" "h" (flip "rax" "Rax" "h" "g" (.endAsm ["rcx", "cf"] (readRax "g")))))) "ok",
     case_ "a register that goes in with a value"

@@ -361,7 +361,9 @@ def tyParam (p : Kernel.TyParam) : String :=
   | _ => p.name ++ ": " ++ " + ".intercalate bounds
 
 def needs (n : NeedsParam KTy) : String :=
-  n.name ++ ": " ++ kty n.ty
+  n.name ++ ": " ++ kty n.ty ++ match n.place with
+    | some (x, w) => " = ptr " ++ ".".intercalate (x :: w)
+    | none => ""
 
 def result : CoreSpec.Result KTm KTy → String
   | .owned t => "val " ++ ty t

@@ -231,6 +231,8 @@ enum Origin {
     Match,
     /// a register of an `asm` block (`asm.reg`)
     Register,
+    /// a name that logical code binds, as `i` in `forall |i| ..`
+    Logic,
 }
 
 /// What `<T as Tr>::f` names.
@@ -359,6 +361,8 @@ pub enum BuiltinOp {
     FloatFromBits,
     FloatToBits,
     SnapshotValue,
+    /// `x.ptr()` in logical code (`asm.mem.address`).
+    Pointer,
 }
 
 /// The types found in one body, for the stages after this one: of each
@@ -817,6 +821,8 @@ struct Fcx<'c, 'r> {
     unfolds: Vec<(u32, Span)>,
     /// Prefix of the openings which appear in the signature.
     signature_unfolds: usize,
+    /// checking the function's signature, not its body
+    in_signature: bool,
     /// First body call of a logical definition, after its signature.
     definition_calls: Option<usize>,
     exposure: Vec<Use>,
@@ -1028,7 +1034,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     }
     fcx.bind_value_params();
     fcx.params(decl);
+    fcx.in_signature = true;
     fcx.signature(decl);
+    fcx.in_signature = false;
     fcx.signature_unfolds = fcx.unfolds.len();
     fcx.measure(decl);
     fcx.decidable(decl);
@@ -1177,6 +1185,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             by_types: Vec::new(),
             unfolds: Vec::new(),
             signature_unfolds: 0,
+            in_signature: false,
             definition_calls: None,
             exposure: Vec::new(),
             implied_bounds: 0,
@@ -11669,6 +11678,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             return read;
         }
+        if self.logic && name == "ptr" && args.is_empty() && !self.has_own_method(rty, &name) {
+            return self.pointer_term(n, recv, rty);
+        }
         // A floating snapshot is the full IEEE word. Keep its bound so
         // a codec may return Snap<u32> or Snap<u64> without a new proof.
         if let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
@@ -14392,7 +14404,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 mode,
                 span: name.span(),
                 deferred: false,
-                origin: if mode == Mode::Val {
+                origin: if self.logic {
+                    Origin::Logic
+                } else if mode == Mode::Val {
                     Origin::Let
                 } else {
                     Origin::Match

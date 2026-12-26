@@ -54,8 +54,19 @@ and falls short of a rule or an example.
    - A closure whose block has instructions that write the flags is refused with P0225.
 8. **Memory behind a borrow** (`asm.mem.address`, `asm.mem.right`, the build of RFC 0149). A block takes
    `p.ptr()` as an input, and an instruction takes `rdi.index(rcx, 8).at(16).mem(&xs[i])`.
-   - `x.ptr()` stands only in a block's inputs. `x.ptr()` in contracts and other logical code, a
-     parameter `ptr x.w` and a grant's memory are not built. For a `Ptr` `p`, `p.addr()` is its virtual address in proofs. That it is above 0 is not stated yet, and
+   - `x.ptr()` stands in contracts and proofs for a variable, a parameter that is lent, and the fields and
+     elements of these. Refused with P0299 for now: a range, `xs[1..].ptr()`; a static; what a pattern
+     finds in an enum; an element in a signature. A tuple of places lent for a parameter whose pointer the
+     signature names is refused where it is called.
+   - A contract that names `x.ptr()` has a hidden `needs` entry in the core, the pointer, with the place it
+     is for (`core.place.ptr.param`). The caller passes the pointer it named for the place it lends.
+   - The contract of a closure type can't name `x.ptr()`, since closure types have no contracts yet.
+   - `is_aligned` reads the address through a function of `foundation::mem` whose body the compiler
+     writes, `r := addr q`. `core.rval.addr` says that the compiler writes it for the inputs of a block
+     only, and `asm.mem.address` asks for `is_aligned` on every target, where there may be no block.
+   - `@aligned(xs.ptr(), 32)` is refused with P0300, as `@f(..)` is for any logic fn `f`. Written out,
+     `@(aligned(xs.ptr(), 32))`, it works. Example: `asm-code/is-aligned.accept`.
+   - A grant's memory is not built. That `p.addr()` of a `Ptr` `p` is above 0 is not stated yet, and
      neither is how it follows from `p.block_addr()`.
    - An operand holds an unsigned integer of the instruction's width, so a `usize` is a `u64` there. A
      `bool`, a `char` or eight bytes of a slice is refused with P0200. They wait for `transmute`
@@ -120,3 +131,9 @@ The heap's pair is `block_addr()`, and `p.addr()` is the number in proofs.
 `mov(&mut rax, rdi.mem(&p.next))` and `rax.ptr(snap!(p.next))` are built, for `Ptr<T>`. The core takes
 any enum of nothing and one pointer, `Option<Ptr<T>>` among them, which source programs can load once
 `Option` is `Copy` where its type is (RFC 0162). Storing a pointer from a register isn't built.
+
+### 2026-12-26, addresses in contracts and proofs
+`needs(@(aligned(xs.ptr(), 32)))` and `xs.is_aligned(32)` work, and proofs know the alignment of a place
+that has bytes, and that a place written twice has one address, as `xs[i..]` in a test and in the call
+after it. An equation of two `Ptr` variables that the program states does not give one of their
+addresses yet. What else is missing is in 8.

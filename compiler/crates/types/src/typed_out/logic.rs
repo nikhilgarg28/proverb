@@ -747,6 +747,12 @@ impl<'a> Emit<'a> {
                 }
             }
             K::MethodCall
+                if let Some(&(crate::BuiltinOp::Pointer, place)) =
+                    self.body.builtins.get(&n.index()) =>
+            {
+                self.pointer_term(self.node(place))?
+            }
+            K::MethodCall
                 if let Some(&(
                     op @ (crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize),
                     recv,
@@ -1373,6 +1379,26 @@ impl<'a> Emit<'a> {
             role: t::Role::Term,
             kind: t::ExprKind::Model(Box::new(place)),
         })
+    }
+
+    /// `x.ptr()` in logical code.
+    fn pointer_term(&mut self, place: Node<'a>) -> R<t::ExprKind> {
+        let was = std::mem::replace(&mut self.logic, false);
+        let outside = std::mem::replace(&mut self.term_index, true);
+        let place = self.expr(place);
+        self.term_index = outside;
+        self.logic = was;
+        let place = Box::new(place?);
+        let (mut root, mut path) = (&*place, vec![]);
+        while let t::ExprKind::Field { base, field } = &root.kind {
+            path.push(field.clone());
+            root = base;
+        }
+        if let t::ExprKind::Local(x) = root.kind {
+            path.reverse();
+            self.pointers.push((x, path));
+        }
+        Ok(t::ExprKind::Pointer(place))
     }
 
     /// `snap!(x)`: the snapshot of the place `x`, which is the place as

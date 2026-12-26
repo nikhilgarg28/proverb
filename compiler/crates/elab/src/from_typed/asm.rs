@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::{
     Body, Closed, Dest, Frame, LogicalParams, R, SourceError, SourceMessage, Unsupported, close,
-    listed_core, payload_place, root, unsupported,
+    listed_core, payload_place, pointers, root, unsupported,
 };
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
@@ -719,11 +719,60 @@ impl Body<'_> {
     /// Name the pointer of the place `p` (`core.place.ptr`). What is known
     /// of its address is known from here on.
     pub(super) fn pointer(&mut self, node: t::NodeId, p: c::Place) -> String {
-        let (q, h) = (self.fresh("ptr"), self.fresh("address"));
-        let at = std::mem::replace(&mut self.at, node);
-        self.push(Frame::Address { q: q.clone(), h, p });
-        self.at = at;
+        let named = pointers::name(&p);
+        let q = named.unwrap_or_else(|| self.fresh("ptr"));
+        self.name_pointer(node, q.clone(), p);
         q
+    }
+
+    /// `x.ptr()` stands in the logical code of the next statement as `q`.
+    pub(super) fn point(&mut self, q: String, place: &t::Expr) -> R<()> {
+        if !self.seg.pointers.contains(&q) {
+            let p = self.place(place)?;
+            self.name_pointer(place.node, q, p);
+        }
+        Ok(())
+    }
+
+    /// Name the pointer of `p` as `q`, unless that is its name already.
+    fn name_pointer(&mut self, node: t::NodeId, q: String, p: c::Place) {
+        if !self.seg.pointers.insert(q.clone()) {
+            return;
+        }
+        // The signature gives the pointer alone. What is known of its address
+        // comes with a second name for it.
+        let q = match self.given_pointers.contains(&q) {
+            true => self.fresh("ptr"),
+            false => q,
+        };
+        let h = self.fresh(pointers::ADDRESS);
+        let at = std::mem::replace(&mut self.at, node);
+        self.push(Frame::Address { q, h, p });
+        self.at = at;
+    }
+
+    /// The pointers that the signature of the function at `path` names, of
+    /// the places that a call of it lends (`core.place.ptr.param`).
+    pub(super) fn call_pointers(
+        &mut self,
+        node: t::NodeId,
+        path: &str,
+        args: &[c::Arg],
+    ) -> R<Vec<c::LArg>> {
+        let mut largs = vec![];
+        for (i, way) in self.tys.gives_count(path).pointers {
+            let Some(c::Arg::Shr { p } | c::Arg::Mut { p }) = args.get(i) else {
+                return unsupported(node, "the address of several places lent as one tuple");
+            };
+            let part = way
+                .into_iter()
+                .fold(p.clone(), |p, f| c::Place::Field { p: Box::new(p), f });
+            let q = self.pointer(node, part);
+            largs.push(c::LArg::Term {
+                t: self.id(&c::TmTree::Var { x: q }),
+            });
+        }
+        Ok(largs)
     }
 
     /// The place of the value `e`, a pointer.

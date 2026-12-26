@@ -4,7 +4,7 @@
 // here and at `foundation::mem` by rule, as the same declaration (RFC
 // 0085). The layout functions are `foundation`'s.
 
-pub use foundation::mem::{size_of, align_of, layout_size, layout_align};
+pub use foundation::mem::{size_of, align_of, layout_size, layout_align, aligned};
 pub use std::mem_block::{INLINE, MemBlock};
 
 //

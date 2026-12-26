@@ -4581,7 +4581,8 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
   { sig with
     typeParams := sig.typeParams.map fun q =>
       { q with name := rename q.name, bounds := q.bounds.map bound }
-    needs := sig.needs.map fun n => { n with name := rename n.name, ty := lt n.ty }
+    needs := sig.needs.map fun n =>
+      { name := rename n.name, ty := lt n.ty, place := n.place.map fun (x, w) => (rename x, w) }
     generic := sig.generic.map fun e => (rename e.1, lt e.2)
     params := sig.params.map fun q => (rename q.1, q.2.1, ty q.2.2)
     ret := match sig.ret with
@@ -5042,6 +5043,10 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     rename := (r.1, .var q.1) :: rename
   for (n, m) in sig.needs.zip other.needs do
     unless conv L n.ty (m.ty.subst rename) do return false
+    -- the pointer of the same field of the same parameter
+    let place := m.place.map fun (x, w) =>
+      (((other.params.zip sig.params).findSome? fun (r, q) => if r.1 == x then some q.1 else none).getD x, w)
+    unless n.place == place do return false
     L := L ++ [(n.name, n.ty)]
     rename := (m.name, .var n.name) :: rename
   -- the result's type also names the logical results, the first `gives`

@@ -1153,6 +1153,10 @@ pub struct LabelHead {
 pub struct NeedsParam {
     pub name: String,
     pub ty: LogicalTy,
+    /// `ptr x.w`: the entry is the pointer of the field `w` of what the
+    /// parameter `x` lends, or of all of it (`core.place.ptr.param`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub place: Option<(String, Vec<String>)>,
 }
 
 /// A bound `I<U..; t..>`: a trait, its arguments after the receiver and

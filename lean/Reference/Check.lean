@@ -39,6 +39,9 @@ structure Local where
   /-- `let x;`: assigned later, with or without `mut` -/
   later : Bool := false
   origin : Origin := .binding
+  /-- a value in logical code, or a name that proofs can't name the address
+  of yet (`asm.mem.address`) -/
+  unaddressed : Bool := false
   deriving Inhabited
 
 structure BCx where
@@ -111,6 +114,8 @@ structure BSt where
   unsupported : Option String := none
   /-- checking logical code: a proposition, a quantifier, a proof -/
   logic : Bool := false
+  /-- checking the function's signature, not its body -/
+  inSignature : Bool := false
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
@@ -2938,7 +2943,7 @@ partial def bindComponents (ty : Nat) : B Unit := do
       bindComponents t
       let some name := f.child p "Ident" | continue
       let lowered := readTy (← read).w (← scope) t
-      modify fun s => { s with locals := s.locals.insert name { ty := lowered, mode := .val, mutable := false, origin := .exempt } }
+      modify fun s => { s with locals := s.locals.insert name { ty := lowered, mode := .val, mutable := false, origin := .exempt, unaddressed := true } }
   else
     for c in f.nodes ty do bindComponents c
 
@@ -3903,18 +3908,41 @@ partial def asmPointer (e : Nat) : B (Option Ty) := do
   let some place := (f.nodes e)[0]? | return none
   let before ← get
   let t ← resolvedType (← expr place none)
-  let own ← match t with
-    | .error | .unknown | .var _ => pure true
-    | .adt key _ => do
-      let w := (← read).w
-      pure ((w.methods[key]?.getD #[]).any fun i => w.fns[i]!.name == "ptr")
-    | _ => pure false
-  if own then
+  if ← ownPtr t then
     set before
     return none
-  if !(← isPlaceExpr place) || (← registerHolds t).isSome || (← asmLogical t) || (← noBytes t) then
-    report "P0299" place
+  if ← withoutAddress place t then report "P0299" place
   return some (.int "u64")
+
+/-- Whether `t` has a method `ptr` of its own. -/
+partial def ownPtr (t : Ty) : B Bool := do
+  let w := (← read).w
+  match t with
+  | .error | .unknown | .var _ => return true
+  | .adt key _ => return (w.methods[key]?.getD #[]).any fun i => w.fns[i]!.name == "ptr"
+  | _ => return false
+
+/-- Whether `place`, of type `t`, has no address (`asm.mem.address`). -/
+partial def withoutAddress (place : Nat) (t : Ty) : B Bool := do
+  return !(← isPlaceExpr place) || (← registerHolds t).isSome || (← asmLogical t) || (← noBytes t)
+
+/-- Whether logical code can't name the address of `place`: it goes with the
+name of a variable or of a parameter that is lent, and the way from it to a
+part (`asm.mem.address`). -/
+partial def withoutName (place : Nat) (element : Bool := false) : B Bool := do
+  let f ← file
+  let base := (f.nodes place)[0]?
+  match f.kind place, base with
+  | "ParenExpr", some e | "FieldExpr", some e => withoutName e element
+  | "IndexExpr", some e =>
+    if (f.nodes place)[1]?.any (f.kind · == "RangeExpr") then return true
+    withoutName e true
+  | "PathExpr", _ =>
+    let some (some d) ← placeRoot place | return true
+    let some l := (← get).locals[d]? | return true
+    let signature := (← get).inSignature
+    return l.unaddressed || (signature && (element || l.mode == .val))
+  | _, _ => return true
 
 /-- The number that a constant of an address is. -/
 partial def addressConstant (e : Nat) : B (Option Int) := do
@@ -5923,6 +5951,18 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       else args n #[(.val, .nat), (.val, .nat), (.val, .slice elem)]
       expect n rt exp
       return rt
+  if (← get).logic && name == "ptr" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
+    if !(← ownPtr rt) then
+      if (← withoutAddress recv rt) || (← withoutName recv) then
+        report "P0299" recv
+        return .error
+      checkBuiltinArgs n
+      let result := Ty.ptr (match ← resolvedType rt with
+        | .array e _ | .slice e => e
+        | .str => .int "u8"
+        | t => t)
+      expect n result exp
+      return result
   if hasLength && name == "len" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
     checkBuiltinArgs n
     let result := Ty.int "usize"
@@ -6334,7 +6374,8 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
   | "IdentPat" =>
     let some tok := f.child n "Ident" | return
     let declare : B Unit := do
-      let l : Local := { ty := t, mode, mutable := f.has n "Mut" || mode == .mut }
+      let l : Local := { ty := t, mode, mutable := f.has n "Mut" || mode == .mut,
+                         unaddressed := (← get).logic || mode != .val }
       modify fun s => { s with locals := s.locals.insert tok l }
       for sub in f.nodes n do pattern sub t mode
     let named ← nameFor tok t
@@ -6403,7 +6444,8 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
             let rt := match len, mode with
               | some k, .val => Ty.array elem (.number (k - parts.size))
               | _, _ => Ty.slice elem
-            let l : Local := { ty := rt, mode, mutable := f.has namePat "Mut" || mode == .mut }
+            let l : Local := { ty := rt, mode, mutable := f.has namePat "Mut" || mode == .mut,
+                               unaddressed := (← get).logic || mode != .val }
             modify fun s => { s with locals := s.locals.insert tok l }
   | "LitPat" =>
     let negative := f.has n "Minus"
@@ -6597,7 +6639,8 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       match (f.nodes fp)[0]? with
       | some p => pattern p ft mode
       | none =>
-        let l : Local := { ty := ft, mode, mutable := mode == .mut }
+        let l : Local := { ty := ft, mode, mutable := mode == .mut,
+                           unaddressed := (← get).logic || mode != .val }
         modify fun s => { s with locals := s.locals.insert tok l }
     if knownFields.isSome && !f.has n "RestPat" && fields.any (fun fl => !seen.contains fl.1) then
       report "P0205" n
@@ -7418,7 +7461,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
   let run : B Unit := do
     impliedWhereBounds
     for p in s.params do
-      let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut, origin := .param }
+      let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut, origin := .param,
+                         unaddressed := s.logic }
       modify fun st => { st with locals := st.locals.insert p.decl l }
     if let some needs := f.child s.node "Needs" then
       for item in f.nodes needs do
@@ -7444,7 +7488,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let some name := f.child item "Ident" | continue
         modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
     if let some (m, tok) := s.receiver then
-      let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt }
+      let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt,
+                         unaddressed := s.logic }
       modify fun st => { st with locals := st.locals.insert tok l }
     -- the signature's propositions, with the named results in scope
     if !props.isEmpty then
@@ -7458,12 +7503,14 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         for k in [:names.size] do
           let some name := names[k]! | continue
           let ty := if whole then parts[k]! else .unknown
-          modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false, origin := .exempt } }
+          modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false, origin := .exempt, unaddressed := true } }
       -- the named components of tuple types in the signature
       -- (`types.tuple.dependent`)
       for part in (f.nodes s.node).filter (fun c => f.kind c == "Params" || f.kind c == "Ret") do
         bindComponents part
+      modify fun st => { st with inSignature := true }
       for p in props do proposition p
+      modify fun st => { st with inSignature := false }
     -- `#[decreases(e)]` (`logic.fn.total`): logical code over the
     -- parameters, a `Nat` or an `Int`, on a logic function
     let measure := ((f.nodes s.node).filter (f.kind · == "Attr")).findSome? fun a =>

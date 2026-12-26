@@ -1,10 +1,10 @@
 //! Memory behind an address (`asm.mem.address`, `asm.mem.right`): the
 //! pointer of a place as an input of a block, and the operand `a.mem(&p)`.
 
-use super::{Exp, Fcx, exprs, first_expr};
+use super::{BuiltinOp, Exp, Fcx, Origin, exprs, first_expr};
 use crate::codes;
 use crate::items::{AdtKind, Mode};
-use crate::ty::{IntTy, Kind, Store, Ty};
+use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 
 /// The method that a call names, by its token.
@@ -122,8 +122,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.has_own_method(ty, "ptr") {
             return false;
         }
+        if let Some(message) = self.without_address(place, ty) {
+            self.no_address(place, message);
+        }
+        true
+    }
+
+    /// Why `place`, of type `ty`, has no address, if it has none.
+    fn without_address(&mut self, place: Node<'r>, ty: Ty) -> Option<String> {
         let shown = place.text(self.text);
-        let problem = if matches!(self.kind(ty), Kind::Error | Kind::Unknown) {
+        if matches!(self.kind(ty), Kind::Error | Kind::Unknown) {
             None
         } else if !self.is_place(place) {
             Some(format!(
@@ -139,16 +147,93 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(format!("`{shown}` has no bytes, so nothing points to it"))
         } else {
             None
-        };
-        if let Some(message) = problem {
-            self.report(Diagnostic::new(
-                codes::ASM_CODE,
-                message,
-                place.span(),
-                "has no address",
-            ));
         }
-        true
+    }
+
+    fn no_address(&mut self, place: Node<'r>, message: String) {
+        self.report(Diagnostic::new(
+            codes::ASM_CODE,
+            message,
+            place.span(),
+            "has no address",
+        ));
+    }
+
+    /// `place.ptr()` in logical code, of a place of type `ty`
+    /// (`asm.mem.address`): a pointer to it, or to its elements.
+    pub(super) fn pointer_term(&mut self, call: Node<'r>, place: Node<'r>, ty: Ty) -> Ty {
+        let message = match self.without_address(place, ty) {
+            Some(message) => Some(message),
+            None => self.without_name(place),
+        };
+        if let Some(message) = message {
+            self.no_address(place, message);
+            return self.error_ty();
+        }
+        self.builtin_call(call, place, BuiltinOp::Pointer);
+        let to = match self.kind(ty) {
+            Kind::Array(elem, _) | Kind::Slice(elem) => elem,
+            Kind::Str => self.mk(Kind::Int(IntTy::U8)),
+            _ => ty,
+        };
+        let to = self.tys.mk_list(&[to]);
+        self.mk(Kind::Std(Std::Ptr, to))
+    }
+
+    /// Why logical code can't name the address of `place`, if it can't: the
+    /// address goes with the name of a variable or of a parameter that is
+    /// lent, and with the way from it to a part.
+    fn without_name(&mut self, place: Node<'r>) -> Option<String> {
+        let shown = place.text(self.text);
+        let mut e = place;
+        let mut element = false;
+        loop {
+            match e.kind() {
+                K::ParenExpr | K::FieldExpr => {}
+                K::IndexExpr => {
+                    if exprs(e).get(1).is_some_and(|i| i.kind() == K::RangeExpr) {
+                        return Some(format!(
+                            "the address of a range, `{shown}`, is not supported in proofs yet"
+                        ));
+                    }
+                    element = true;
+                }
+                K::PathExpr => break,
+                _ => {
+                    return Some(format!(
+                        "`{shown}` is reached by a call, and proofs can't name its address yet"
+                    ));
+                }
+            }
+            e = first_expr(e)?;
+        }
+        let Some((_, local)) = self.root(e) else {
+            return Some(format!(
+                "`{shown}` is no local variable, and proofs can't name its address yet"
+            ));
+        };
+        let (name, mode, origin) = (local.name.clone(), local.mode, local.origin);
+        match origin {
+            Origin::Param | Origin::Receiver if self.f.logic => Some(format!(
+                "`{name}` is a value that a logic fn takes, and only a place has an address"
+            )),
+            Origin::Result => Some(format!(
+                "`{name}` is a result, and only a place has an address"
+            )),
+            Origin::Logic => Some(format!(
+                "`{name}` is a name in logical code, and only a place has an address"
+            )),
+            Origin::Match => Some(format!(
+                "`{name}` is what a pattern found, and proofs can't name its address yet"
+            )),
+            Origin::Param | Origin::Receiver if self.in_signature && mode == Mode::Val => Some(
+                format!("`{name}` is passed by value, so the caller knows no address of it"),
+            ),
+            _ if self.in_signature && element => Some(format!(
+                "the address of an element, `{shown}`, is not supported in a signature yet"
+            )),
+            _ => None,
+        }
     }
 
     /// Whether a type is known to have no bytes, and is no array.

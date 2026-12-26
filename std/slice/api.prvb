@@ -14,6 +14,7 @@ use std::logical::{
     join_at,
 };
 use std::clone::Clone;
+use std::mem::aligned;
 use std::iter::{Produce, Predicate, Compare, Mapper};
 use std::ops::{Index, IndexMut, Assurance};
 use std::range::Range;
@@ -23,6 +24,12 @@ use std::result::Result;
 impl<T: ?Discard> [T] {
     pub fn is_empty(&self) -> (empty: bool)
         gives(@(empty <==> self.len() === 0), @(!empty ==> 0 < self.len()));
+
+    // Whether its address is a multiple of `n`: what code for wide registers
+    // asks of its caller (`asm.mem.address`).
+    pub fn is_aligned(&self, n: usize) -> (r: bool)
+        needs(@(0 < n))
+        gives(@(r ==> aligned(self.ptr(), n)), @(aligned(self.ptr(), n) ==> r));
 
     pub fn first(&self) -> (e: &T)
         needs(h: @(0 < self.len()))

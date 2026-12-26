@@ -87,6 +87,7 @@ fn obligations_are_checked_before_they_disappear() {
     rejects(p, "arguments");
     rejects(
         program(vec![c::NeedsParam {
+            place: None,
             name: "h".into(),
             ty: c::LogicalTy::Ty { r#type: truth },
         }]),

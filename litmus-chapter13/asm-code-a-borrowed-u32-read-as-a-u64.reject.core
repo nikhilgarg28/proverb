@@ -172,6 +172,10 @@ fn nopa() -> (result: val ());
 
 fn plainfn() -> (result: val ());
 
+fn whole(s: &u64; q: Ptr = ptr s) -> (result: val (); k: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual q)) 4096);
+
+fn first(s: &mut (u64, u64); q: Ptr = ptr s.0) -> (result: val ());
+
 fn main(p: &mut u32, s: &mut u64; small: @260446c5, sum: @b1e8ca2f) -> (result: val u64) {
     var unit: ();
     var rax: Reg<Rax, u64>;

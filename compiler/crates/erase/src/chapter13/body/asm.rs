@@ -435,6 +435,31 @@ impl<'p> Fx<'_, 'p> {
         Ok(())
     }
 
+    /// Name the pointers of its parameters that a function's signature names
+    /// and the body `s` uses at run time (`core.place.ptr.param`).
+    pub(super) fn name_signature_pointers(
+        &mut self,
+        sig: &c::FnSig,
+        s: &c::Stmt,
+    ) -> Result<Vec<StmtId>> {
+        let start = self.stmts.len();
+        for need in sig.needs.iter() {
+            let Some((x, way)) = &need.place else {
+                continue;
+            };
+            if !uses_address(&need.name, s) {
+                continue;
+            }
+            let root = c::Place::Loc { x: x.clone() };
+            let part = way.iter().fold(root, |p, f| c::Place::Field {
+                p: Box::new(p),
+                f: f.clone(),
+            });
+            self.name_pointer(&need.name, &part)?;
+        }
+        Ok((start..self.stmts.len()).map(StmtId).collect())
+    }
+
     /// An operand as the assembler writes it: a register's name, or a
     /// constant in decimal (`asm.operand`), or a place in memory by its
     /// number ([`AsmMemory`]).

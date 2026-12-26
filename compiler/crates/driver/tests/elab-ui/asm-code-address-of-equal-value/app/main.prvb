@@ -1,0 +1,4 @@
+// What proofs do not know of an address (`asm.mem.address`).
+
+fn same_value(x: &u64, y: &u64) needs(@(x === y)) { prove!(x.ptr().addr() === y.ptr().addr()); }
+fn main() {}

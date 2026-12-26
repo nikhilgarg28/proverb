@@ -87,7 +87,7 @@ fn set_aside(st: &mut Store, a: &c::LogicalTy) -> c::LogicalTy {
 }
 
 /// `l` with the facts that `used` names set aside.
-fn without_facts(
+pub(super) fn without_facts(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     used: impl Fn(&str) -> bool,
@@ -320,7 +320,58 @@ fn check(
         let p = check_aside(plans, k, st, &known.scope, &prop(known.goal), failure)?;
         return known.restore(st, p);
     }
-    check_aside(plans, k, st, l, a, failure)
+    if let Some(p) = check_aside(plans, k, st, l, a, failure) {
+        return Some(p);
+    }
+    by_named_again(plans, k, st, l, prop_of(a)?)
+}
+
+/// `goal`, which speaks of the pointer `q` of a place, from what the scope
+/// says of another pointer named for the same place: `&xs[i..]` written
+/// twice names two, and what is known of the second says that they are
+/// equal (`core.place.ptr`).
+fn by_named_again(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let address = |x: &str| super::pointers::is_address(x);
+    if !l.iter().any(|(h, _)| address(h)) {
+        return None;
+    }
+    let mut equal = vec![];
+    for (h, a) in l.iter().filter(|(h, _)| address(h)) {
+        let Some(p) = prop_of(a) else { continue };
+        let (h, mut found) = (mk::var(st, h), vec![]);
+        split_fact(k, st, h, p, &mut found);
+        for (h, p) in found {
+            if let Some([ty, q, r]) = eq_parts(st, p)
+                && is_const(st, ty, "Ptr")
+            {
+                let e = Along::new(ty, q, r, h);
+                equal.push(e);
+                equal.push(e.back(st));
+            }
+        }
+    }
+    let said: Vec<Tm> = l
+        .iter()
+        .filter(|(h, _)| !address(h))
+        .filter_map(|(_, a)| prop_of(a))
+        .collect();
+    for e in equal {
+        if !occurs(st, e.t, goal) || !said.iter().any(|p| occurs(st, e.v, *p)) {
+            continue;
+        }
+        let body = abstract_term(st, goal, e.t, 1)?;
+        let moved = rewrite_term(st, goal, e.t, e.v)?;
+        if let Some(p) = check_aside(plans, k, st, l, &prop(moved), &mut None) {
+            return Some(e.transport(st, body, p));
+        }
+    }
+    None
 }
 
 /// [`check`], once the lengths of the arrays written out are known.
@@ -3095,7 +3146,7 @@ fn premise_fact(
 
 /// `P` and `Q` of an implication `P -> Q`, whose `Q` names no proof of
 /// `P`.
-fn implication(st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
+pub(super) fn implication(st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
     let (domain, body) = pi(st, t)?;
     Some((domain, unshift(st, body, 1)?))
 }

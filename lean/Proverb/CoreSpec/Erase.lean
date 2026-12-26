@@ -3524,6 +3524,14 @@ def namePointer (q : String) (p : Place KTm KTy) : LM Unit := do
   emit (.assign ⟨l, []⟩ (.address path.ir))
   modifyThe Fx fun fx => { fx with pointers := (q, l) :: fx.pointers }
 
+/-- Name the pointers of its parameters that a function's signature names
+and the body `s` uses at run time (`core.place.ptr.param`). -/
+def nameSignaturePointers (needs : List (NeedsParam KTy)) (s : Stmt KTm KTy) : FxM (Array IStmt) := do
+  let go : LM Unit := for need in needs do
+    if let some (x, way) := need.place then
+      if usesAddress need.name s then namePointer P need.name (way.foldl .field (.loc x))
+  return (← go.run #[]).2
+
 /-- An operand as the assembler writes it: a register's name, or a constant
 in decimal (`asm.operand`), or a place in memory by its number
 (`IMemory`). -/
@@ -4112,7 +4120,10 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
       out := out ++ ps
     let result ← liftM (resultRty P ret)
     let body ← match P.bodyOf inst.name with
-      | some b => do pure (some (← block P b))
+      | some b => do
+        let named ← nameSignaturePointers P sig.needs b
+        let body ← block P b
+        pure (some (if named.isEmpty then body else .block (named.toList ++ [body])))
       | none => pure none
     pure (out, limits, result, body)
   let ((ps, limits, result, body), fx) ← go.run { types := s, word, params := sig.typeParams, evidence := evs }
@@ -4162,8 +4173,9 @@ def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
     for (x, l, t) in dynParams do
       modify fun fx => { fx with names := (x, .dyn l t) :: fx.names }
     let some b := P.bodyOf inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
+    let named ← nameSignaturePointers P sig.needs b
     let body ← block P b
-    pure (params, result, .block ((← sh).prologue.toList ++ [body]))
+    pure (params, result, .block ((← sh).prologue.toList ++ named.toList ++ [body]))
   let ((ps, result, body), fx) ← go.run { types := [], word, scope := sig.typeParams }
   pure (finish fx s!"{inst.name}<shared>" false ps result (some body))
 

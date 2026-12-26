@@ -1111,6 +1111,13 @@ def stepTy (T : CTy Tm LT) : RProj Tm → CTy Tm LT
   | .payload V => (((D.variants T).orElse fun _ => D.union T).bind (·.lookup V)).elim T .tuple
   | .any => T
 
+/-- The type at a path of fields from a place of type `T`, each step to a field
+that there is. -/
+def fieldAt (T : CTy Tm LT) : List (RProj Tm) → Option (CTy Tm LT)
+  | [] => some T
+  | .field f :: π => do fieldAt (← (← D.fieldsOf T).lookup f) π
+  | _ => none
+
 /-- `t`, of type `T`, with the part at a path replaced by `v`, composed
 along the path (`core.check.call.part`). -/
 def withPath (T : CTy Tm LT) (t : Tm) : List (RProj Tm) → Tm → Tm

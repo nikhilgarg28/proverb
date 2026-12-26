@@ -1948,11 +1948,16 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         fx.names.insert(x, Bind::Dyn(l, t));
     }
     let result_id = fx.type_id(result);
+    let mut named;
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => fx.block(&b)?,
+        Some(b) => {
+            named = fx.name_signature_pointers(sig, &b)?;
+            fx.block(&b)?
+        }
         None => return Err(unsupported("a bodiless generic function, shared")),
     };
     let mut all = fx.sh().prologue.clone();
+    all.append(&mut named);
     all.push(body);
     let body = fx.emit(Stmt::Block(all));
     let name = format!("{}<shared>", inst.name);

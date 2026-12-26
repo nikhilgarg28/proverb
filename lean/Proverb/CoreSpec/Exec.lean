@@ -1092,6 +1092,18 @@ def largs (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Ins
     largs S as qs (σ.bind q.name t)
   | _, _, _ => throw (err "core.check.call" "the logical arguments do not match the needs block")
 
+/-- `PointersOk`. -/
+def pointers (S : State Tm LT) (as : List (Arg Tm LT)) (params : List (String × Mode × CTy Tm LT))
+    (ls : List (LArg Tm LT)) (needs : List (NeedsParam LT)) : M Tm LT Unit := do
+  for (q, .term t) in needs.zip ls do
+    let some (x, w) := q.place | continue
+    let some p := lentFor x as params
+      | throw (err "core.place.ptr.param" s!"no single place is lent for {x}")
+    let (rp, _, _) ← placeAt K D O S (w.foldl .field p)
+    let t ← termHere K O S t q.ty
+    need (S.ptrs.any fun e => (around O S e.1 (S.home rp)) == some [] && O.same S.logic t (K.var e.2))
+      (err "core.place.ptr.param" s!"the term for {q.name} is no pointer named for the place lent for {x}")
+
 /-- `GivesOk`. -/
 def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT) →
     Chk (State Tm LT × Inst Tm LT)
@@ -1133,6 +1145,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   if fs.instruction.isNone then ordinaryArgs as
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let σ2 ← largs K O S1 ls fs.needs σ1
+  pointers K D O S as fs.params ls fs.needs
   apartAll K O S (if fs.instruction.isSome then held else used) us
   pure (fs, σ2, S1, ws, held)
 
@@ -2326,7 +2339,20 @@ def entryState (sig : FnSig Tm LT) : State Tm LT :=
       openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
         (· ∉ sig.closed)
       closedVars := sig.closed
-      module := sig.module }
+      module := sig.module
+      ptrs := pointersOf sig
+      located := (pointersOf sig).map (·.2) }
+
+/-- `PointersNamed`. -/
+def pointersNamed (sig : FnSig Tm LT) (S : State Tm LT) : Chk Unit :=
+  for (rp, q) in pointersOf sig do
+    let x := match rp.root with | .loc x | .stat x => x
+    let some l := S.lookup x | throw (.here (err "core.place.ptr.param" s!"no parameter {x}"))
+    need (!(l.access matches .owned)) (.here (err "core.place.ptr.param" s!"{x} is no place that a call lends"))
+    let some U := fieldAt D l.ty rp.path
+      | throw (.here (err "core.place.ptr.param" s!"{x} has no such field"))
+    need (hasAddress D l.ty rp U true) (.here (err "core.place.ptr.param" s!"no address of a place that a call lends for {x}"))
+    need (K.ptrTy.any (O.hasType S.logic (K.var q))) (.here (err "core.place.ptr.param" s!"{q} is not the type of pointers"))
 
 /-- Fill in the holes and current values of a body (`elab.hole`): check
 it as `checkFn` does, resolving each where it stands, and list what each
@@ -2344,6 +2370,7 @@ def checkFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk Unit := do
     erasedBody D O body
   if let some (rule, detail) := asmFault D {} body then
     throw (.here (err rule detail))
+  pointersNamed K D O sig (entryState K sig)
   (checkStmt K D O sig [] (entryState K sig) body).run' {} |>.mapError CoreError.here
 
 end Proverb.CoreSpec

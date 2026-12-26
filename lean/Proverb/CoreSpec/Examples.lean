@@ -172,8 +172,8 @@ macro "side" : tactic => `(tactic| first
   | decide)
 
 example : FnChecks toy decls mainSig useOnce := by
-  unfold FnChecks useOnce mainSig callConsume
-  refine ⟨(fun h => nomatch h), rfl, ?_⟩
+  unfold FnChecks useOnce mainSig callConsume entry pointersOf
+  refine ⟨(fun h => nomatch h), rfl, by simp [PointersNamed, pointersOf], ?_⟩
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -199,6 +199,7 @@ example : FnChecks toy decls mainSig useOnce := by
         · rfl
         · exact ArgsOk.nil
       · exact LArgsOk.nil
+      · intro e he; simp at he
       · exact ApartAll.cons ApartFrom.nil ApartAll.nil
     · rfl
     · rfl
@@ -236,13 +237,13 @@ example : FnChecks toy decls mainSig useOnce := by
 /-- The second `consume` finds `k` moved-out: the first took it. -/
 example : ¬ FnChecks toy decls mainSig useTwice := by
   intro h
-  unfold FnChecks useTwice mainSig callConsume at h
-  replace h := h.2.2
+  unfold FnChecks useTwice mainSig callConsume entry pointersOf at h
+  replace h := h.2.2.2
   cases h with | var _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
-  cases hp with | intro hf _ _ _ _ _ ha hl _ =>
+  cases hp with | intro hf _ _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ ha =>
   cases ha
@@ -262,7 +263,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
-  cases hp with | intro hf _ _ _ _ _ ha _ _ =>
+  cases hp with | intro hf _ _ _ _ _ ha _ _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ _ =>
   cases ho with | move hp0 _ _ _ _ _ =>
@@ -273,13 +274,13 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
 `Tok` is not plain. -/
 example : ¬ FnChecks toy decls mainSig leak := by
   intro h
-  unfold FnChecks leak mainSig at h
-  replace h := h.2.2
+  unfold FnChecks leak mainSig entry pointersOf at h
+  replace h := h.2.2.2
   cases h with | var _ _ h =>
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
-  cases hp with | intro hf _ _ _ _ _ ha hl _ =>
+  cases hp with | intro hf _ _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | shr _ _ _ ha =>
   cases ha
@@ -317,8 +318,8 @@ def packWithoutPut : Stmt String LTy :=
     (.pack (.loc "b") [] (.ret (.move (.loc "b")) []))))
 
 example : FnChecks toy decls cellSig roundTrip := by
-  unfold FnChecks roundTrip cellSig own
-  refine ⟨(fun h => nomatch h), rfl, ?_⟩
+  unfold FnChecks roundTrip cellSig own entry pointersOf
+  refine ⟨(fun h => nomatch h), rfl, by simp [PointersNamed, pointersOf], ?_⟩
   apply Checks.unpack
   · exact PlaceOk.loc rfl
   · rfl
@@ -390,8 +391,8 @@ example : FnChecks toy decls cellSig roundTrip := by
 /-- `pack` finds the field `own` moved-out. -/
 example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   intro h
-  unfold FnChecks packWithoutPut cellSig own at h
-  replace h := h.2.2
+  unfold FnChecks packWithoutPut cellSig own entry pointersOf at h
+  replace h := h.2.2.2
   cases h with
   | unpackNew hp _ _ _ _ _ =>
     obtain ⟨_, _, hl⟩ := hp.loc_inv
@@ -454,8 +455,8 @@ def takeApart : Stmt String LTy :=
 def moveField : Stmt String LTy := .ret (.move (.field (.loc "p") "a")) []
 
 example : FnChecks toy decls pairSig takeApart := by
-  unfold FnChecks takeApart pairSig
-  refine ⟨(fun h => nomatch h), rfl, ?_⟩
+  unfold FnChecks takeApart pairSig entry pointersOf
+  refine ⟨(fun h => nomatch h), rfl, by simp [PointersNamed, pointersOf], ?_⟩
   apply Checks.destruct
   · exact PlaceOk.loc rfl
   · rfl
@@ -488,6 +489,7 @@ example : FnChecks toy decls pairSig takeApart := by
         · rfl
         · exact ArgsOk.nil
       · exact LArgsOk.nil
+      · intro e he; simp at he
       · exact ApartAll.cons ApartFrom.nil ApartAll.nil
     · rfl
     · rfl
@@ -537,8 +539,8 @@ example : FnChecks toy decls pairSig takeApart := by
 become moved-out. -/
 example : ¬ FnChecks toy decls pairSig moveField := by
   intro h
-  unfold FnChecks moveField pairSig at h
-  replace h := h.2.2
+  unfold FnChecks moveField pairSig entry pointersOf at h
+  replace h := h.2.2.2
   cases h with | ret _ _ _ _ ho _ _ _ _ _ _ _ _ =>
   cases ho with | move hp _ _ _ _ hw =>
   obtain ⟨_, _, _, hp0, rfl, _⟩ := hp.field_inv
@@ -585,8 +587,8 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
 /-- With the proof that the indices differ, both elements are passed by
 `&mut`, and afterwards `a` is its old content with the two parts replaced. -/
 example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
-  unfold FnChecks callBoth pickSig at_
-  refine ⟨(fun h => nomatch h), rfl, ?_⟩
+  unfold FnChecks callBoth pickSig at_ entry pointersOf
+  refine ⟨(fun h => nomatch h), rfl, by simp [PointersNamed, pointersOf], ?_⟩
   apply Checks.var <;> try side
   apply Checks.assign
   · exact PlaceOk.loc rfl
@@ -618,6 +620,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
         · side
         exact ArgsOk.nil
       · exact LArgsOk.nil
+      · intro e he; simp at he
       · exact ApartAll.cons
           (ApartFrom.proved (P := .prop "i != j") (by simp)
             (PlaceSep.paths rfl (PathSep.elems (by decide))) (Or.inl (by decide)) ApartFrom.nil)
@@ -658,12 +661,12 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
 /-- Without it, the two elements overlap and neither is passed by `&`. -/
 example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   intro h
-  unfold FnChecks callBoth pickSig at_ at h
-  replace h := h.2.2
+  unfold FnChecks callBoth pickSig at_ entry pointersOf at h
+  replace h := h.2.2.2
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
-  cases hp with | intro hf _ _ _ _ _ ha hl hap =>
+  cases hp with | intro hf _ _ _ _ _ ha hl _ hap =>
   simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ _ ha =>
   cases ha with | «mut» hp2 _ _ _ _ ha =>

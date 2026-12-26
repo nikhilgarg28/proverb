@@ -2829,7 +2829,15 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => Some(fx.block(&b)?),
+        Some(b) => {
+            let named = fx.name_signature_pointers(&sig, &b)?;
+            let body = fx.block(&b)?;
+            Some(if named.is_empty() {
+                body
+            } else {
+                fx.emit(Stmt::Block([named, vec![body]].concat()))
+            })
+        }
         None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {

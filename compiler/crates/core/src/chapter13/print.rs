@@ -1060,7 +1060,14 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
 }
 
 fn needs(st: &Store, n: &NeedsParam) -> String {
-    format!("{}: {}", n.name, logical_ty(st, &n.ty))
+    let ty = logical_ty(st, &n.ty);
+    match &n.place {
+        Some((x, w)) => {
+            let way: String = w.iter().map(|f| format!(".{f}")).collect();
+            format!("{}: {ty} = ptr {x}{way}", n.name)
+        }
+        None => format!("{}: {ty}", n.name),
+    }
 }
 
 fn result(st: &Store, r: &FnResult) -> String {

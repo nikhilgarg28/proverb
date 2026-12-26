@@ -2356,6 +2356,94 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(self.k.index_model(self.st, 64, &v))
     }
 
+    /// Does a place of type `t` have an address (`hasAddress`)? The places
+    /// from its root to it have the types `along`.
+    fn has_address(&mut self, along: &[Ty], t: &Ty, path: &[RProj], lent: bool) -> bool {
+        // a lent tuple is passed as its parts, so it has no place of its own
+        let parts = along.iter().all(|t| matches!(t, Ty::Tuple { .. }));
+        self.k.register(self.st, &along[0]).is_none()
+            && self.k.register(self.st, t).is_none()
+            && !t.is_logical()
+            && !path
+                .iter()
+                .any(|j| matches!(j, RProj::Payload(_) | RProj::Any))
+            && !(lent && parts)
+    }
+
+    /// `PointersNamed`: each entry `ptr x.w` of a signature is the pointer of
+    /// a place with an address that a parameter by `&` or `&mut` lends.
+    fn pointers_named(&mut self, s: &State) -> Chk<()> {
+        for (rp, q) in s.ptrs.iter() {
+            let (Root::Loc(x) | Root::Stat(x)) = &rp.root;
+            let Some(l) = s.lookup(x) else {
+                fail!(Rule::PlacePtrParam, "no parameter {x}")
+            };
+            need!(
+                l.access != Access::Owned,
+                Rule::PlacePtrParam,
+                "{x} is no place that a call lends"
+            );
+            let mut along = vec![l.ty.clone()];
+            for j in &rp.path {
+                let at = &along[along.len() - 1];
+                let next = match j {
+                    RProj::Field(f) => (self.k.fields_of(self.st, at))
+                        .and_then(|fs| lookup(&fs, f.as_str()).cloned()),
+                    _ => None,
+                };
+                let Some(next) = next else {
+                    fail!(Rule::PlacePtrParam, "{x} has no such field")
+                };
+                along.push(next);
+            }
+            let t = along[along.len() - 1].clone();
+            need!(
+                self.has_address(&along, &t, &rp.path, true),
+                Rule::PlacePtrParam,
+                "no address of a place that a call lends for {x}"
+            );
+            let (v, ptr) = (var(self.st, q), self.k.ptr_ty(self.st));
+            need!(
+                self.k.has_type(self.st, &s.logic, &v, &ptr),
+                Rule::PlacePtrParam,
+                "{q} is not the type of pointers"
+            );
+        }
+        Ok(())
+    }
+
+    /// `PointersOk`: an entry `ptr x.w` gets a pointer that is named for the
+    /// field `w` of the place lent for `x`.
+    fn pointers(&mut self, s: &State, args: &[Arg], fs: &FnSig, largs: &[LArg]) -> Chk<()> {
+        for (q, LArg::Term { t }) in fs.needs.iter().zip(largs) {
+            let Some((x, w)) = &q.place else { continue };
+            let lent = fs.params.iter().zip(args).find(|(p, _)| p.0 == *x);
+            let Some((_, Arg::Shr { p } | Arg::Mut { p })) = lent else {
+                fail!(Rule::PlacePtrParam, "no single place is lent for {x}")
+            };
+            let part = w.iter().fold(p.clone(), |p, f| Place::Field {
+                p: Box::new(p),
+                f: f.clone(),
+            });
+            let (rp, _, _) = self.place_at(s, &part)?;
+            let home = s.home(&rp);
+            let t = self.term_here(s, t, &q.ty)?;
+            let named = s.ptrs.iter().any(|(at, r)| {
+                self.around(s, at, &home).is_some_and(<[_]>::is_empty) && {
+                    let r = var(self.st, r);
+                    self.k.same(self.st, &s.logic, &t, &r)
+                }
+            });
+            need!(
+                named,
+                Rule::PlacePtrParam,
+                "the term for {} is no pointer named for the place lent for {x}",
+                q.name
+            );
+        }
+        Ok(())
+    }
+
     /// `let q, h = address p` (`core.place.ptr`): the state after it.
     fn address(&mut self, mut s: State, q: &str, h: &str, p: &Place) -> Chk<State> {
         let k = self.k;
@@ -2378,20 +2466,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             let next = self.step_ty(&at, j);
             along.push(std::mem::replace(&mut at, next));
         }
-        // a lent tuple is passed as its parts, so it has no place of its own
-        let parts = along
-            .iter()
-            .chain([&at])
-            .all(|t| matches!(t, Ty::Tuple { .. }));
+        along.push(at);
         need!(
-            k.register(self.st, &root).is_none()
-                && k.register(self.st, &t).is_none()
-                && !t.is_logical()
-                && !rp
-                    .path
-                    .iter()
-                    .any(|j| matches!(j, RProj::Payload(_) | RProj::Any))
-                && !(lent && parts),
+            self.has_address(&along, &t, &rp.path, lent),
             Rule::PlacePtr,
             "the place has no address"
         );
@@ -2736,8 +2813,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         if fs.instruction.is_none() {
             ordinary_args(args)?;
         }
+        let named = fs
+            .needs
+            .iter()
+            .any(|q| q.place.is_some())
+            .then(|| s.clone());
         let (s1, inst1, ws, used, held) = self.args(s, args, &fs.params, inst0)?;
         let (s2, inst2) = self.largs(&fs, s1, largs, inst1)?;
+        if let Some(s) = named {
+            self.pointers(&s, args, &fs, largs)?;
+        }
         // An instruction reads its inputs before it writes, so what it copies
         // may overlap what it changes (`asm.operand.order`).
         let apart = if fs.instruction.is_some() {
@@ -5849,6 +5934,7 @@ fn check_pass<'k>(
     let mut c = Checker::new(k, st);
     c.module = sig.module.clone();
     c.search = search;
+    c.pointers_named(&entry).map_err(|e| e.here())?;
     if let Err(mut e) = c.check_stmt(sig, Joins::Nil, entry, body) {
         // every kernel check under an entry context the kernel cannot
         // take fails; name the entry, so the error points at its cause
@@ -5908,6 +5994,16 @@ fn entry_logic(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Vec<(String, Logi
 
 fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
     let logic = entry_logic(k, st, sig);
+    // the pointers that the signature names, each with its place
+    let ptrs: Vec<(RPlace, String)> = (sig.needs.iter())
+        .filter_map(|q| {
+            let (x, w) = q.place.as_ref()?;
+            let path = w.iter().map(|f| RProj::Field(f.clone())).collect();
+            let root = Root::Loc(x.clone());
+            Some((RPlace { root, path }, q.name.clone()))
+        })
+        .collect();
+    let located: Vec<String> = ptrs.iter().map(|e| e.1.clone()).collect();
     State {
         locals: sig
             .params
@@ -5941,8 +6037,8 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             .cloned()
             .collect(),
         closed_vars: sig.closed.clone().into(),
-        ptrs: Shared::default(),
-        located: Shared::default(),
+        ptrs: ptrs.into(),
+        located: located.into(),
     }
 }
 
@@ -6571,7 +6667,12 @@ fn entries_convert(
     }
     for (n, m) in sig.needs.iter().zip(&other.needs) {
         let expected = m.ty.subst(st, &rename);
-        if !k.conv(st, &l, &n.ty, &expected) {
+        // and the pointer of the same field of the same parameter
+        let nth = |sig: &FnSig, q: &super::NeedsParam| {
+            let (x, w) = q.place.clone()?;
+            Some((sig.params.iter().position(|p| p.0 == x), w))
+        };
+        if !k.conv(st, &l, &n.ty, &expected) || nth(sig, n) != nth(other, m) {
             return Err(Cause::TraitSignature);
         }
         l.push((n.name.clone(), n.ty.clone()));

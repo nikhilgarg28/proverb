@@ -151,7 +151,22 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | _ => instFromJsonRVal.fromJson? j
 
 deriving instance ToJson, FromJson for LabelHead
-deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
+deriving instance ToJson, FromJson for NeedsParam
+
+/-- An entry that is no pointer of a parameter's place is written without the
+field, so programs that name none keep their form. -/
+instance (priority := high) {L : Type} [ToJson L] : ToJson (NeedsParam L) where
+  toJson q := match instToJsonNeedsParam.toJson q, q.place with
+    | .obj kvs, none => .obj (kvs.erase "place")
+    | j, _ => j
+
+instance (priority := high) {L : Type} [FromJson L] : FromJson (NeedsParam L) where
+  fromJson? j := match j with
+    | .obj kvs =>
+      instFromJsonNeedsParam.fromJson? (.obj (if kvs.contains "place" then kvs else kvs.insert "place" .null))
+    | _ => instFromJsonNeedsParam.fromJson? j
+
+deriving instance ToJson, FromJson for Stmt, TyParam, Result
 
 /-- A type parameter not bounded `Phantom` is written without the field, as
 is one that is not a const parameter, so programs that use neither keep

@@ -334,6 +334,10 @@ pub struct FnDecl {
     pub generic: Vec<(LocalId, Option<Expr>)>,
     pub params: Vec<Param>,
     pub needs: Vec<Need>,
+    /// The parameters taken by `&` or `&mut`, and the fields of them, whose
+    /// pointer the signature names (`core.place.ptr.param`), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pointers: Vec<(LocalId, Vec<String>)>,
     pub ret: TyId,
     /// An accessor's result mode, `-> &T` or `-> &mut T` (`fn.accessor`):
     /// its body yields a place. `val` for every other function.
@@ -1344,6 +1348,9 @@ pub enum ExprKind {
     /// A `Nat` where run-time code takes an `Int`: that `Int`.
     ToInt(Box<Expr>),
     Snap(Box<Expr>),
+    /// `x.ptr()` in logical code: the pointer of the place `x`
+    /// (`asm.mem.address`).
+    Pointer(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow
     /// ends.
     Final(LocalId),
@@ -1759,6 +1766,7 @@ mod tests {
                 result_parts: Vec::new(),
                 logical_results: Vec::new(),
                 gives: vec![],
+                pointers: vec![],
                 decreases: None,
                 decidable: None,
                 attrs: FnAttrs::default(),

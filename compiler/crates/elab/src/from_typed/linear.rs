@@ -1050,7 +1050,9 @@ impl<'a, 'k> Scope<'a, 'k> {
             return Rc::clone(found);
         }
         let mut found = vec![];
-        for (h, p) in super::search::facts_in_scope(self.k, st, self.l) {
+        let mut facts = super::search::facts_in_scope(self.k, st, self.l);
+        self.address_facts(st, &mut facts);
+        for (h, p) in facts {
             let mut states = comparisons(st, h, p);
             if states.is_empty() {
                 continue;
@@ -1067,6 +1069,47 @@ impl<'a, 'k> Scope<'a, 'k> {
         let found: Rc<[Premise]> = found.into();
         self.premises = Some(Rc::clone(&found));
         found
+    }
+
+    /// Adds what is known of the address of a place that has bytes, where
+    /// `linear` proves that it has some without what is known of any address
+    /// (`asm.mem.address`), and that two pointers named for one place have
+    /// one address.
+    fn address_facts(&self, st: &mut Store, facts: &mut Vec<(Tm, Tm)>) {
+        let address = |x: &str| super::pointers::is_address(x);
+        if !self.l.iter().any(|(x, _)| address(x)) {
+            return;
+        }
+        let l = super::search::without_facts(st, self.l, address);
+        let mut found = vec![];
+        for &(h, p) in facts.iter() {
+            let mut root = h;
+            while let View::App { a, .. } = st.tm_view(root) {
+                root = a;
+            }
+            if !mk::as_var(st, root).is_some_and(address) {
+                continue;
+            }
+            if let Some([ty, q, r]) = term::eq_parts(st, p)
+                && is_const(st, ty, "Ptr")
+            {
+                let from = self.k.address_number(st, q);
+                let moved = mk::bound(st, 1);
+                let to = self.k.address_number(st, moved);
+                let body = tm!(st, ["Eq" @[1] ["Nat"] from to]);
+                let refl = refl_nat(st, from);
+                let same = Along::new(ty, q, r, h).forward(st, body, refl);
+                let to = self.k.address_number(st, r);
+                found.push((same, tm!(st, ["Eq" @[1] ["Nat"] from to])));
+            }
+            if let Some((some, then)) = super::search::implication(st, p)
+                && let Ok(some) = prove(self.k, st, &l, some)
+            {
+                let known = mk::app(st, h, some);
+                super::search::split_fact(self.k, st, known, then, &mut found);
+            }
+        }
+        facts.extend(found);
     }
 
     /// Lets each premise left out be reached also from what its atoms stand

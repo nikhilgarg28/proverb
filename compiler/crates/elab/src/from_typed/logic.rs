@@ -19,7 +19,7 @@
 
 use super::props::{Recursion, Smaller};
 use super::telescope::Telescope;
-use super::{R, Types, unsupported};
+use super::{R, Types, pointers, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::layout;
@@ -89,6 +89,9 @@ pub(super) struct Scope<'s> {
     proof_sites: Vec<super::ProofSite>,
     /// The holes that a strategy fills, and where it is written.
     pub(super) strategies: Vec<(u32, t::NodeId)>,
+    /// The pointers that the terms lowered so far name, each with its place
+    /// (`core.place.ptr`).
+    pointers: Vec<(String, t::Expr)>,
     /// What each name of the strategy being lowered gives, by its number
     /// (`super::strategy::name`).
     given: Vec<c::TmTree>,
@@ -575,6 +578,15 @@ fn conjunction(props: &[c::TmTree]) -> c::TmTree {
         .expect("nonempty evidence tuple")
 }
 
+/// What a body takes over from a scope of it ([`Scope::numbered`]).
+pub struct Numbered {
+    /// The next free number.
+    pub next: Option<u32>,
+    /// The holes that strategies fill.
+    pub strategies: Vec<(u32, t::NodeId)>,
+    pub pointers: Vec<(String, t::Expr)>,
+}
+
 impl<'s> Scope<'s> {
     pub fn new(
         logical: &'s [t::LocalId],
@@ -600,6 +612,7 @@ impl<'s> Scope<'s> {
             holes: None,
             proof_sites: vec![],
             strategies: vec![],
+            pointers: vec![],
             given: vec![],
             interface: None,
             goal: None,
@@ -627,9 +640,13 @@ impl<'s> Scope<'s> {
         }
     }
 
-    /// The next free number, and the holes that strategies fill.
-    pub fn numbered(self) -> (Option<u32>, Vec<(u32, t::NodeId)>) {
-        (self.next_id, self.strategies)
+    /// What a body takes over from its scope.
+    pub fn numbered(self) -> Numbered {
+        Numbered {
+            next: self.next_id,
+            strategies: self.strategies,
+            pointers: self.pointers,
+        }
     }
 
     /// The type of local `x` where no written type says it: its binder's,
@@ -5227,6 +5244,7 @@ impl Types<'_> {
             }
             K::ToInt(natural) => self.term(natural, s).map(t_::int_of_nat),
             K::Snap(inner) => self.snap(e, inner, s),
+            K::Pointer(place) => Ok(self.pointer(place, s)),
             K::Decide(p) => self.decide(p, s),
             // the kernel's constant at the proposition (`logic.classical`)
             K::Classical(p) => Ok(t_::app(t_::c("Prop.classical", &[]), self.term(p, s)?)),
@@ -7359,6 +7377,20 @@ impl Types<'_> {
             return self.model(inner, s);
         }
         self.snapshot(inner, s)
+    }
+
+    /// `x.ptr()`: the variable that stands for the pointer of the place. A
+    /// body names it before the statement that `s` is in.
+    fn pointer(&self, place: &t::Expr, s: &mut Scope) -> c::TmTree {
+        let q = pointers::name_of(place, s.names).unwrap_or_else(|| {
+            let id = s.next_id.unwrap_or(0);
+            s.next_id = Some(id + 1);
+            format!("$ptr of {id}")
+        });
+        if s.pointers.iter().all(|(named, _)| *named != q) {
+            s.pointers.push((q.clone(), place.clone()));
+        }
+        c::TmTree::Var { x: q }
     }
 
     /// A value of `ty` is a logical value, its own snapshot and model, also

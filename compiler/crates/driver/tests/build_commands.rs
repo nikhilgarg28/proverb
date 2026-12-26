@@ -12045,6 +12045,59 @@ fn main() {}
     assert!(text(&out).contains("P0312"), "{}", text(&out));
 }
 
+/// `xs.is_aligned(n)` reads the address as the machine has it, on every
+/// backend, and a contract that names `xs.ptr()` gets the caller's place and
+/// no copy (`asm.mem.address`).
+#[test]
+fn a_slice_is_tested_for_its_alignment() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::mem::aligned;
+
+fn low(xs: &[u8]) -> u32 needs(@(aligned(xs.ptr(), 8))) {
+    if xs.is_aligned(4) { 1 } else { 100 }
+}
+
+struct Word { n: u64, bytes: [u8; 16] }
+
+fn main() -> u32 {
+    let w = Word { n: 1, bytes: [0; 16] };
+    let mut hits = 0u32;
+    let mut i = 0usize;
+    while i < 8 {
+        if w.bytes[i..].is_aligned(8) {
+            if hits != 0 { return 5; }
+            hits = low(&w.bytes[i..]);
+        }
+        i = i + 1;
+    }
+    if hits != 1 { return 1; }
+    if !w.bytes[3..].is_aligned(1) { return 2; }
+    if w.bytes[0..].is_aligned(2) == w.bytes[1..].is_aligned(2) { return 3; }
+    let ns: [u64; 2] = [1, 2];
+    if !ns[1..].is_aligned(8) { return 4; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// `zero` needs no value in its register and proves the 0. A jump may go back
 /// from a label in the middle of a round.
 #[test]

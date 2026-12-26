@@ -398,6 +398,23 @@ inductive LArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
       LArgsOk S (σ.bind q.name t) as qs σ2 →
       LArgsOk S σ (.term t :: as) (q :: qs) σ2
 
+/-- The place that the arguments of a call lend for the parameter `x`. -/
+def lentFor (x : String) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Option (Place Tm LT)
+  | a :: as, (y, _) :: ps =>
+    if x = y then match a with
+      | .shr p | .mut p => some p
+      | _ => none
+    else lentFor x as ps
+  | _, _ => none
+
+/-- `core.place.ptr.param`: an entry `ptr x.w` gets a pointer that is named for
+the field `w` of the place lent for `x`. -/
+def PointersOk (S : State Tm LT) (args : List (Arg Tm LT)) (params : List (String × Mode × CTy Tm LT))
+    (largs : List (LArg Tm LT)) (needs : List (NeedsParam LT)) : Prop :=
+  ∀ e ∈ needs.zip largs, ∀ x w, e.1.place = some (x, w) →
+    ∃ p rp T c t r, lentFor x args params = some p ∧ PlaceAt K D S (w.foldl .field p) rp T c ∧
+      e.2 = .term t ∧ NamedAround K S r (S.home rp) [] ∧ K.same S.logic t (K.var r.2)
+
 /-- The names `xs` are bound to the entries of a `gives` block, each fresh,
 with parameters replaced (`core.check.call`). A
 permission enters `L` as a permission whose snapshot is a fresh variable of
@@ -431,6 +448,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       (fs.instruction = none → ∀ a ∈ args, a.instructionOnly = false) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
       LArgsOk K S1 σ1 largs fs.needs σ2 →
+      PointersOk K D S args fs.params largs fs.needs →
       ApartAll K S.logic (if fs.instruction.isSome then held else used) us →
       Passes S f args largs us fs σ2 S1 ws held
 
@@ -1507,15 +1525,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       S.canWrite K { root := .loc x } → Writes K D S { root := .loc x } .moved S1 →
       Checks J S1 (.endAsm gone s) → Checks J S (.endAsm (x :: gone) s)
 
-/-- A function's body checks against its signature, starting from its
-parameters whole at their own names and its `needs` block in `L`
-(`core.syntax.functions`). `D` carries the bounds of the function's type
-parameters. An erased function's signature and body also meet
-`core.check.erase`, and every body `asm.code`. -/
-def FnChecks (body : Stmt Tm LT) : Prop :=
-  (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
-  asmFault D {} body = none ∧
-  Checks K D sig []
+/-- The pointers that a signature names, each with its place
+(`core.place.ptr.param`). -/
+def pointersOf (sig : FnSig Tm LT) : List (RPlace Tm × String) :=
+  sig.needs.filterMap fun q => q.place.map fun (x, w) => ({ root := .loc x, path := w.map .field }, q.name)
+
+/-- The state a function's body starts from: its parameters whole at their own
+names, its `needs` block in `L`, and its named pointers. -/
+def entry : State Tm LT :=
     { locals := sig.params.map fun q =>
         (q.1, { ty := q.2.2
                 access := (match q.2.1 with
@@ -1528,7 +1545,28 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
       openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
         (· ∉ sig.closed)
       closedVars := sig.closed
-      module := sig.module } body
+      module := sig.module
+      ptrs := pointersOf sig
+      located := (pointersOf sig).map (·.2) }
+
+/-- Each entry `ptr x.w` of a signature is a pointer, of a place with an address
+that a parameter by `&` or `&mut` lends (`core.place.ptr.param`). -/
+def PointersNamed (S : State Tm LT) : Prop :=
+  ∀ e ∈ pointersOf sig, ∃ l U Q, S.lookup (match e.1.root with | .loc x | .stat x => x) = some l ∧
+    l.access ≠ .owned ∧ fieldAt D l.ty e.1.path = some U ∧
+    hasAddress D l.ty e.1 U true = true ∧
+    K.ptrTy = some Q ∧ K.hasType S.logic (K.var e.2) Q
+
+/-- A function's body checks against its signature, starting from its
+parameters whole at their own names and its `needs` block in `L`
+(`core.syntax.functions`). `D` carries the bounds of the function's type
+parameters. An erased function's signature and body also meet
+`core.check.erase`, and every body `asm.code`. -/
+def FnChecks (body : Stmt Tm LT) : Prop :=
+  (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
+  asmFault D {} body = none ∧
+  PointersNamed K D sig (entry K sig) ∧
+  Checks K D sig [] (entry K sig) body
 
 /-- `core.check.foreign`: the conservative entry rules for a defined C-ABI
 function. Its types are complete, every parameter is by value, it has no

@@ -174,6 +174,10 @@ fn nopa() -> (result: val ());
 
 fn plainfn() -> (result: val ());
 
+fn whole(s: &u64; q: Ptr = ptr s) -> (result: val (); k: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u64.fits (Ptr.virtual q)) 4096);
+
+fn first(s: &mut (u64, u64); q: Ptr = ptr s.0) -> (result: val ());
+
 fn main() -> (result: val u64) {
     return (1u64)
 }

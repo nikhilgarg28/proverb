@@ -700,6 +700,9 @@ struct Emit<'a> {
     /// Inside the place that a memory operand lends (`asm.mem.right`) or that
     /// `snap!` reads (`logic.capture`): its indices are terms.
     term_index: bool,
+    /// The parameters and their fields whose pointer the signature being
+    /// emitted names (`asm.mem.address`).
+    pointers: Vec<(t::LocalId, Vec<String>)>,
     /// Set by a checked final-place read during the current contract entry.
     mentions_final: bool,
     /// The call of `f(..) # (..)` being emitted, with what is written for
@@ -861,6 +864,7 @@ impl<'a> Emit<'a> {
             moves: false,
             logic: false,
             term_index: false,
+            pointers: Vec::new(),
             mentions_final: false,
             givens: None,
             loop_binds: None,
@@ -2024,6 +2028,9 @@ impl<'a> Emit<'a> {
             None => None,
         };
         self.type_impls(decl)?;
+        let mut pointers = std::mem::take(&mut self.pointers);
+        pointers.sort();
+        pointers.dedup();
         let decidable = f.decidable.and_then(|by| {
             Some(match by {
                 Decidable::Body => t::Decidable::Body,
@@ -2094,6 +2101,7 @@ impl<'a> Emit<'a> {
             generic,
             params,
             needs,
+            pointers,
             ret,
             ret_mode,
             ret_places: f.ret_places.iter().map(|m| mode(*m)).collect(),
@@ -4952,7 +4960,10 @@ impl<'a> Emit<'a> {
             K::MethodCall
                 if matches!(
                     self.body.builtins.get(&n.index()),
-                    Some((crate::BuiltinOp::SnapshotValue, _))
+                    Some((
+                        crate::BuiltinOp::SnapshotValue | crate::BuiltinOp::Pointer,
+                        _
+                    ))
                 ) =>
             {
                 let was = std::mem::replace(&mut self.logic, true);

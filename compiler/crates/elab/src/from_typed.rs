@@ -72,6 +72,7 @@ mod found;
 mod logic;
 mod opening;
 mod order;
+mod pointers;
 mod projection;
 mod props;
 mod quotient;
@@ -162,6 +163,11 @@ pub struct GiveCounts {
     /// What the place an accessor yields wraps, where it states so.
     #[serde(default)]
     wraps: Option<Wraps>,
+    /// The parameters that a call lends a place for, each with a way of
+    /// fields, whose pointer the signature names: Core's first `needs`
+    /// entries (`core.place.ptr.param`).
+    #[serde(default)]
+    pointers: Vec<(usize, Vec<String>)>,
 }
 
 /// An accessor's entry `@(view.f === p)`: the field `f` of the place it
@@ -1510,7 +1516,10 @@ impl Env {
                             env.tuple_accessors.insert(path.to_string());
                         }
                     }
-                    if !f.gives.is_empty() || !f.logical_results.is_empty() {
+                    if !f.gives.is_empty()
+                        || !f.logical_results.is_empty()
+                        || !f.pointers.is_empty()
+                    {
                         let release = f.gives.iter().filter(|g| g.at_release).count();
                         env.gives.insert(
                             path.to_string(),
@@ -1520,6 +1529,7 @@ impl Env {
                                 results: f.logical_results.len(),
                                 open: 0,
                                 wraps: wraps(d, f),
+                                pointers: pointers::named(d, f),
                             },
                         );
                     }
@@ -3089,6 +3099,10 @@ fn elaborate_with_reads(
                     let copy = |t: &c::Ty| classes.copy(t);
                     let (body, prims) = intrinsic_body(st, d.node, f, &mut sig, &copy)?;
                     (Some(body), Origins::default(), prims)
+                }
+                None if f.attrs.lang.as_deref() == Some(ADDRESS) => {
+                    let body = address_body(st, d.node, &sig)?;
+                    (Some(body), Origins::default(), BTreeMap::new())
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
             };
@@ -6877,6 +6891,7 @@ fn intrinsic_sig(
             ty: c::LogicalTy::Ty {
                 r#type: c::check::prim_bound(st, i, &named, ret)?,
             },
+            place: None,
         }]
     } else {
         vec![]
@@ -8276,6 +8291,7 @@ impl Types<'_> {
             {
                 None
             }
+            Some(item) if item == ADDRESS && f.body.is_none() => None,
             // std's grant of the roots to the entry is a trusted erased fn
             Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
             Some(item)
@@ -8367,7 +8383,7 @@ impl Types<'_> {
         }
         // Each entry may mention the parameters; `gives` also the result.
         let params_only = &modeled[..params.len()];
-        let mut needs = vec![];
+        let mut needs = pointers::entries(st, f, names);
         let mut sig_holes = vec![];
         for p in &proofs {
             let prop = self.proof_pattern(
@@ -8380,6 +8396,7 @@ impl Types<'_> {
                 ty: c::LogicalTy::Ty {
                     r#type: c::tree::id(st, &prop),
                 },
+                place: None,
             });
         }
         for q in f.needs.iter().filter(|q| !self.value_entry(q.ty)) {
@@ -8397,6 +8414,7 @@ impl Types<'_> {
             needs.push(c::NeedsParam {
                 name: names[q.local.0 as usize].clone(),
                 ty,
+                place: None,
             });
         }
         // the logical results come first: the result's type and the later
@@ -8651,6 +8669,36 @@ fn prim_call_body(
         }),
     };
     (body, BTreeMap::from([(g, prim)]))
+}
+
+/// `r := addr q; return r`, with `q` the pointer that `sig` names: the body of
+/// [`ADDRESS`] (`core.rval.addr`). What it gives is proved like that of any
+/// other body.
+fn address_body(st: &mut Store, node: t::NodeId, sig: &c::FnSig) -> R<c::Stmt> {
+    let pointer = sig.needs.iter().find(|q| q.place.is_some());
+    let (Some(pointer), c::FnResult::Owned { ty }) = (pointer, &sig.ret) else {
+        return unsupported(node, "a function for an address of this signature");
+    };
+    let r = c::Place::Loc {
+        x: "$r".to_string(),
+    };
+    let gives = (0..sig.gives.len() as u32).map(|id| c::LArg::Term {
+        t: c::tree::id(st, &c::TmTree::Hole { id }),
+    });
+    Ok(c::Stmt::Var {
+        x: "$r".to_string(),
+        ty: ty.clone(),
+        rest: Box::new(c::Stmt::Assign {
+            p: r.clone(),
+            r: c::RVal::Addr {
+                q: pointer.name.clone(),
+            },
+            rest: Box::new(c::Stmt::Ret {
+                o: c::Operand::Copy { p: r },
+                gives: gives.collect(),
+            }),
+        }),
+    })
 }
 
 /// The primitive a language item `intrinsic.<op>.<mode>.<type>` names
@@ -9060,6 +9108,8 @@ const POW: &str = "logic.pow";
 const ABORT: &str = "abort";
 const UNREACHABLE: &str = "unreachable";
 const START: &str = "start";
+/// `foundation::mem::address`, whose body the compiler writes.
+const ADDRESS: &str = "mem.address";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {
@@ -9679,6 +9729,9 @@ struct Seg {
     /// by the local (see `Body::name_values`). A path starts with its
     /// parent's: what a path binds is not bound past its end.
     values: BTreeMap<String, String>,
+    /// The names of pointers that are named here ([`pointers::name`]), as
+    /// `values`.
+    pointers: BTreeSet<String>,
 }
 
 impl Seg {
@@ -9689,6 +9742,7 @@ impl Seg {
             written: BTreeSet::new(),
             tail: None,
             values: BTreeMap::new(),
+            pointers: BTreeSet::new(),
         }
     }
 
@@ -10033,6 +10087,9 @@ struct Body<'a> {
     /// What that call calls, and its arguments: its result's type is the
     /// declared one at these.
     fresh_call: Option<(c::Target, Vec<c::Arg>)>,
+    /// The names of the pointers that the signature gives the body
+    /// (`core.place.ptr.param`).
+    given_pointers: BTreeSet<String>,
     /// The permissions calls with logical results gave: the type of each,
     /// which may name those results, is the one its local was declared at.
     given_with_results: BTreeSet<t::LocalId>,
@@ -10934,6 +10991,7 @@ impl<'a> Body<'a> {
             locals: &f.locals,
             names,
             fresh: 0,
+            given_pointers: pointers::of_signature(sig),
             seg: Seg::new(flow),
             loops: vec![],
             owned,
@@ -11363,7 +11421,9 @@ impl<'a> Body<'a> {
         self.alias_temps
             .extend(self.seg.flow.scope[start..].iter().cloned());
         largs.extend(self.entries(e.node, needs, false)?);
-        let gives = self.tys.gives_count(&self.tys.path(callee.item));
+        let target = self.tys.path(callee.item);
+        largs.splice(..0, self.call_pointers(e.node, &target, &args)?);
+        let gives = self.tys.gives_count(&target);
         let binds: Vec<String> = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
         if self.in_head
@@ -13216,6 +13276,7 @@ impl<'a> Body<'a> {
     fn on_path<T>(&mut self, flow: Flow, f: impl FnOnce(&mut Self) -> R<T>) -> R<(T, Seg)> {
         let path = Seg {
             values: self.seg.values.clone(),
+            pointers: self.seg.pointers.clone(),
             ..Seg::new(flow)
         };
         let parent = mem::replace(&mut self.seg, path);
@@ -15973,6 +16034,13 @@ impl<'a> Body<'a> {
                 })
             }
             K::FnItem(callee) => {
+                let path = self.tys.path(callee.item);
+                if !self.tys.gives_count(&path).pointers.is_empty() {
+                    return unsupported(
+                        e.node,
+                        "a function whose signature names a pointer, as a value",
+                    );
+                }
                 let f = self.target(e.node, callee)?;
                 match f.callee {
                     c::Callee::Fn { g } => Ok(c::Operand::FnAddr {
@@ -16483,8 +16551,8 @@ impl<'a> Body<'a> {
                             logic::Scope::in_body(&self.contract, &self.names, self.next_id);
                         scope.parts = parts;
                         let prop = self.tys.proof_type(h, &value, &mut scope)?;
-                        let (next, strategies) = scope.numbered();
-                        self.numbered(next, strategies);
+                        let numbered = scope.numbered();
+                        self.numbered(numbered)?;
                         let Some(at) = self.integer_snapshot(&hi) else {
                             return unsupported(e.node, "a range endpoint without a snapshot");
                         };
@@ -16611,8 +16679,8 @@ impl<'a> Body<'a> {
             let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
             s.parts = parts;
             let r#type = self.tys.entry_type(a.node, a.ty, &mut s)?;
-            let (next, strategies) = s.numbered();
-            self.numbered(next, strategies);
+            let numbered = s.numbered();
+            self.numbered(numbered)?;
             logic::first_order_match(pattern, &r#type, &mut solved);
         }
         solved
@@ -16913,15 +16981,19 @@ impl<'a> Body<'a> {
         s.parts = parts;
         s.stated = &self.stated;
         let hole = self.tys.hole_at(id, node, &mut s)?;
-        let (next, strategies) = s.numbered();
-        self.numbered(next, strategies);
+        let numbered = s.numbered();
+        self.numbered(numbered)?;
         Ok(hole)
     }
 
     /// Take over what a scope of this body numbered.
-    fn numbered(&mut self, next: Option<u32>, strategies: Vec<(u32, t::NodeId)>) {
-        self.next_id = next.unwrap_or(self.next_id);
-        self.strategies.extend(strategies);
+    fn numbered(&mut self, numbered: logic::Numbered) -> R<()> {
+        self.next_id = numbered.next.unwrap_or(self.next_id);
+        self.strategies.extend(numbered.strategies);
+        for (q, place) in numbered.pointers {
+            self.point(q, &place)?;
+        }
+        Ok(())
     }
 
     /// A call of the primitive operation `prim` on `args`; a proved one
@@ -17054,8 +17126,8 @@ impl<'a> Body<'a> {
                 file: None,
             });
         }
-        let (next, strategies) = scope.numbered();
-        self.numbered(next, strategies);
+        let numbered = scope.numbered();
+        self.numbered(numbered)?;
         let supplied = holes::subst_under(&supplied, &[(PRED.into(), tr::bound(0))]);
         let required = holes::subst_under(&required, &[(PRED.into(), tr::bound(1))]);
         let mut subst = vec![];
@@ -18335,8 +18407,8 @@ impl<'a> Body<'a> {
             proof: c::TmTree::Hole { id },
         });
         let needs = needs.collect();
-        let (next, strategies) = s.numbered();
-        self.numbered(next, strategies);
+        let numbered = s.numbered();
+        self.numbered(numbered)?;
         holes::set_apart(&mut term, own, &mut self.next_id);
         Ok(Read {
             term,
@@ -18969,6 +19041,7 @@ impl<'a> Body<'a> {
                 let entries = self.value_args(e.node, &mut args, needs)?;
                 args.extend(entries);
                 largs.extend(self.entries(e.node, needs, false)?);
+                largs.splice(..0, self.call_pointers(e.node, &target, &args)?);
                 let counts = self.tys.gives_count(&target);
                 if !results.is_empty() && results.len() != counts.results {
                     return unsupported(e.node, "a call's logical results bound to other parts");

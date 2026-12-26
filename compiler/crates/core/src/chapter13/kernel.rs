@@ -361,12 +361,17 @@ pub fn binders(sig: &super::FnSig) -> impl Iterator<Item = &String> {
         .chain(sig.gives.iter().map(|g| &g.0))
 }
 
-/// [`binders`], and the names listed as `Closed`, which are some of them.
+/// [`binders`], and the names listed as `Closed` and the parameters that
+/// `needs` entries are pointers of, which are some of them.
 fn binders_mut(sig: &mut super::FnSig) -> impl Iterator<Item = &mut String> {
     (sig.type_params.iter_mut().map(|q| &mut q.name))
         .chain(sig.generic.iter_mut().map(|g| &mut g.0))
         .chain(sig.params.iter_mut().map(|q| &mut q.0))
-        .chain(sig.needs.iter_mut().map(|n| &mut n.name))
+        .chain(sig.needs.iter_mut().flat_map(|n| {
+            [&mut n.name]
+                .into_iter()
+                .chain(n.place.as_mut().map(|at| &mut at.0))
+        }))
         .chain([&mut sig.result])
         .chain(sig.gives.iter_mut().map(|g| &mut g.0))
         .chain(sig.closed.iter_mut())
@@ -7790,7 +7795,7 @@ impl<'p> Kernel<'p> {
     }
 
     /// That address as a number (`Kernel.virtualOf`).
-    fn address_number(&self, st: &mut Store, q: Tm) -> Tm {
+    pub fn address_number(&self, st: &mut Store, q: Tm) -> Tm {
         let v = self.virtual_address(st, q);
         int_model_of(st, 64, false, v)
     }
