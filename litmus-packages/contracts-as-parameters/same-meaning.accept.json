@@ -1,0 +1,13 @@
+{
+ "question": "Do a function with a contract and one with the same parameters and results mean the same?",
+ "spec": [
+  "fn.contract.sugar",
+  "syntax.fn"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "use std::perm::Abort;\nfn short(n: u32) -> (r: u32) needs(a: Abort) gives(@(r === n), Abort) { n }\nfn long(n: u32, a: Abort) -> (r: u32, h: @(r === n), b: Abort) { (n, _, a) }\nfn both(a: Abort) -> Abort {\n    let r # (_h, b) = short(3) # (a);\n    prove!(r === 3);\n    let (s, _k, c) = long(4, b);\n    prove!(s === 4);\n    c\n}\n"
+ }
+}

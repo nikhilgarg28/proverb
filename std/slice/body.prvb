@@ -1,3 +1,4 @@
+use std::proof::Goal;
 use std::logical::{
     trans,
     congr,
@@ -222,8 +223,7 @@ logic fn lift_bound<T: Logical + Copy>(
     h: @(j < length(xs)),
 ) -> @(j < length(modify(xs, i, |_t: T| x))) {
     let eq: @(length(modify(xs, i, |_t: T| x)) === length(xs)) = modified_length(xs, i, |_t: T| x);
-    rewrite length(modify(xs, i, |_t: T| x)) => length(xs) by eq;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn preserved_cells<T: Logical + Copy, M: Logical + Copy>(
@@ -608,8 +608,26 @@ logic fn restore_equal<X: Logical + Copy>(
     at_j(b)
 }
 
+// Two writes, with each value replaced by an equal one.
+logic fn both_written<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    j: Nat,
+    x: X,
+    y: X,
+    p: X,
+    q: X,
+    u: @(x === p),
+    v: @(y === q),
+) -> @(
+    modify(modify(xs, i, |_x: X| x), j, |_x: X| y)
+        === modify(modify(xs, i, |_x: X| p), j, |_x: X| q)
+) {
+    prove!(_) by |g: Goal| g.substitute().substitute().check()
+}
+
 // Equal indices leave the original list intact. In the distinct case,
-// rewrite the released cells with the entry snapshots of their partners.
+// replace each released cell by the entry snapshot of its partner.
 fn swap_snapshots<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
     needs(hi: @(i < s.len()), hj: @(j < s.len()))
     gives(
@@ -639,8 +657,18 @@ fn swap_snapshots<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
     let tmp = a;
     a = b;
     b = tmp;
-    rewrite snap!(a) => read_at(xs, j, hj) by fb;
-    rewrite snap!(b) => read_at(xs, i, hi) by fa;
+    let e =
+        both_written(
+            xs,
+            model!(i),
+            model!(j),
+            snap!(a),
+            snap!(b),
+            read_at(xs, j, hj),
+            read_at(xs, i, hi),
+            fb,
+            fa,
+        );
 }
 
 logic fn read_same_list<T: Logical + Copy>(
@@ -837,8 +865,7 @@ logic fn modify_last<X: Logical + Copy>(
 }
 
 logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(p(i))) -> @(p(j)) {
-    rewrite j => i by eq;
-    next
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn position<T: PartialEq>(s: &[T], key: &T) -> (i: usize)
@@ -1528,8 +1555,7 @@ logic fn projected_bound<T: Logical + Copy, M: Logical + Copy>(
     b: @(i < length(xs)),
 ) -> @(i < length(project(xs, f))) {
     let eq: @(length(project(xs, f)) === length(xs)) = project_length(xs, f);
-    rewrite length(project(xs, f)) => length(xs) by eq;
-    b
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn snapshot_bound<T: Logical + Copy, M: Logical + Copy>(
@@ -1578,25 +1604,21 @@ logic fn model_kept<T: Logical + Copy, M: Logical + Copy>(
 }
 
 logic fn transfer_bound<n: Nat, i: Nat>(m: Nat, e: @(n === m), b: @(i < m)) -> @(i < n) {
-    rewrite n => m by e;
-    b
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn transfer_out_of_bounds<n: Nat, i: Nat>(m: Nat, e: @(n === m), b: @(!(i < m))) -> @(
     !(i < n)
 ) {
-    rewrite n => m by e;
-    b
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn fold_valid<p: Prop, q: Prop>(h: @(p === q), b: @q) -> @p {
-    rewrite p => q by h;
-    b
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn fold_invalid<p: Prop, q: Prop>(h: @(p === q), b: @(!q)) -> @(!p) {
-    rewrite p => q by h;
-    b
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn model_bounds<T: Logical + Copy, M: Logical + Copy>(
@@ -2995,8 +3017,7 @@ logic fn equal_read<T: Logical + Copy>(
 }
 
 logic fn flip_bound(n: Nat, i: Nat, m: Nat, e: @(n === m), b: @(i < m)) -> @(i < n) {
-    rewrite n => m by e;
-    b
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 impl<T: ?Discard + Model> [T] {
@@ -3383,14 +3404,14 @@ logic fn read_prefix<X: Logical + Copy>(
     bound: @(n <= length(old)),
     full: @(n === length(xs)),
 ) -> @(take_list(n, unfold!(overwrite_from(take_list(n, xs), old, 0))) === xs) {
-    rewrite n => length(xs) by full;
-    rewrite take_list(length(xs), xs) => xs by take_whole(xs);
+    let whole: @(take_list(length(xs), xs) === xs) = take_whole(xs);
     let h: @(
         length(xs) <= length(old)
             ==> take_list(length(xs), unfold!(overwrite_from(xs, old, 0))) === xs
     ) =
         read_overwrite(xs, old);
-    h(_)
+    let k: @(take_list(length(xs), unfold!(overwrite_from(xs, old, 0))) === xs) = h(_);
+    prove!(_) by |g: Goal| g.substitute().substitute().check()
 }
 
 logic fn release_prefix<X: Logical + Copy>(old: List<X>, n: Nat, b: @(n <= length(old))) -> @(
@@ -4286,9 +4307,7 @@ logic fn settle_frame<T: Logical + Copy>(
             ==> forall |u: @(k < length(xs))|
                 forall |v: @(k < length(orig))| read_at(xs, k, u) === read_at(orig, k, v)
 ) {
-    rewrite l => lo by left;
-    rewrite h => hi by right;
-    prev
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn settle_block<T: Logical + Copy>(
@@ -4813,10 +4832,7 @@ logic fn conclude_permutation<X: Logical + Copy>(
 }
 
 logic fn unchanged<X: Logical + Copy>(xs: List<X>) -> @(permutation(xs, xs)) {
-    rewrite permutation(xs, xs)
-        => unfold!(permutation(xs, xs))
-        by prove!(permutation(xs, xs) === unfold!(permutation(xs, xs)));
-    |_p, h, _step| h
+    prove!(unfold!(permutation(xs, xs))) by |_p, h, _step| h
 }
 
 logic fn apply_invariant<X: Logical + Copy>(
@@ -5516,10 +5532,7 @@ logic fn conclude_stable_reordering<X: Logical + Copy>(
 logic fn stationary<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>) -> @(
     stable_reordering(le, xs, xs)
 ) {
-    rewrite stable_reordering(le, xs, xs)
-        => unfold!(stable_reordering(le, xs, xs))
-        by prove!(stable_reordering(le, xs, xs) === unfold!(stable_reordering(le, xs, xs)));
-    |_p, h, _step| h
+    prove!(unfold!(stable_reordering(le, xs, xs))) by |_p, h, _step| h
 }
 
 logic fn cross_step<X: Logical + Copy>(
@@ -5637,9 +5650,8 @@ logic fn relabel<X: Logical + Copy>(
     u: @(x === a),
     v: @(y === b),
 ) -> @(le((x, y))) {
-    rewrite x => a by u;
-    rewrite y => b by v;
-    h
+    let e: @((a, b) === (x, y)) = prove!(_) by |g: Goal| g.substitute().substitute().check();
+    subst(e, |p: (X, X)| le(p), h)
 }
 
 logic fn read_match<X: Logical + Copy>(
@@ -5701,59 +5713,45 @@ logic fn shifted<X: Logical + Copy>(
             |q: Prop| q,
             prior,
         );
-    rewrite rows_except(le, ys, end, p) => unfold!(rows_except(le, ys, end, p));
-    |r, reach, not_p, br, l, lt, bl| if decide!(r === j) {
-        let y = read_match(ys, read_at(xs, p, b), j, r, _, c, br, after_j);
-        if decide!(l === p) {
-            let x = read_match(ys, read_at(xs, j, a), p, l, _, d, bl, after_p);
-            relabel(
-                le,
-                read_at(xs, j, a),
-                read_at(xs, p, b),
-                read_at(ys, l, bl),
-                read_at(ys, r, br),
-                pair,
-                x,
-                y,
-            )
-        } else {
-            let u: @(l < length(xs)) = _;
-            let x = frame(l, bl, u, _, _);
-            let h = before(p, _, _, b, l, _, u);
-            relabel(
-                le,
-                read_at(xs, l, u),
-                read_at(xs, p, b),
-                read_at(ys, l, bl),
-                read_at(ys, r, br),
-                h,
-                x,
-                y,
-            )
-        }
-    } else {
-        let v: @(r < length(xs)) = _;
-        let y = frame(r, br, v, _, not_p);
-        if decide!(l === p) {
-            let x = read_match(ys, read_at(xs, j, a), p, l, _, d, bl, after_p);
-            let h = before(r, reach, _, v, j, _, a);
-            relabel(
-                le,
-                read_at(xs, j, a),
-                read_at(xs, r, v),
-                read_at(ys, l, bl),
-                read_at(ys, r, br),
-                h,
-                x,
-                y,
-            )
-        } else {
-            if decide!(l === j) {
-                let x = read_match(ys, read_at(xs, p, b), j, l, _, c, bl, after_j);
-                let h = before(r, reach, _, v, p, _, b);
+    prove!(unfold!(rows_except(le, ys, end, p)))
+        by |r, reach, not_p, br, l, lt, bl| if decide!(r === j) {
+            let y = read_match(ys, read_at(xs, p, b), j, r, _, c, br, after_j);
+            if decide!(l === p) {
+                let x = read_match(ys, read_at(xs, j, a), p, l, _, d, bl, after_p);
                 relabel(
                     le,
+                    read_at(xs, j, a),
                     read_at(xs, p, b),
+                    read_at(ys, l, bl),
+                    read_at(ys, r, br),
+                    pair,
+                    x,
+                    y,
+                )
+            } else {
+                let u: @(l < length(xs)) = _;
+                let x = frame(l, bl, u, _, _);
+                let h = before(p, _, _, b, l, _, u);
+                relabel(
+                    le,
+                    read_at(xs, l, u),
+                    read_at(xs, p, b),
+                    read_at(ys, l, bl),
+                    read_at(ys, r, br),
+                    h,
+                    x,
+                    y,
+                )
+            }
+        } else {
+            let v: @(r < length(xs)) = _;
+            let y = frame(r, br, v, _, not_p);
+            if decide!(l === p) {
+                let x = read_match(ys, read_at(xs, j, a), p, l, _, d, bl, after_p);
+                let h = before(r, reach, _, v, j, _, a);
+                relabel(
+                    le,
+                    read_at(xs, j, a),
                     read_at(xs, r, v),
                     read_at(ys, l, bl),
                     read_at(ys, r, br),
@@ -5762,22 +5760,36 @@ logic fn shifted<X: Logical + Copy>(
                     y,
                 )
             } else {
-                let u: @(l < length(xs)) = _;
-                let x = frame(l, bl, u, _, _);
-                let h = before(r, reach, _, v, l, lt, u);
-                relabel(
-                    le,
-                    read_at(xs, l, u),
-                    read_at(xs, r, v),
-                    read_at(ys, l, bl),
-                    read_at(ys, r, br),
-                    h,
-                    x,
-                    y,
-                )
+                if decide!(l === j) {
+                    let x = read_match(ys, read_at(xs, p, b), j, l, _, c, bl, after_j);
+                    let h = before(r, reach, _, v, p, _, b);
+                    relabel(
+                        le,
+                        read_at(xs, p, b),
+                        read_at(xs, r, v),
+                        read_at(ys, l, bl),
+                        read_at(ys, r, br),
+                        h,
+                        x,
+                        y,
+                    )
+                } else {
+                    let u: @(l < length(xs)) = _;
+                    let x = frame(l, bl, u, _, _);
+                    let h = before(r, reach, _, v, l, lt, u);
+                    relabel(
+                        le,
+                        read_at(xs, l, u),
+                        read_at(xs, r, v),
+                        read_at(ys, l, bl),
+                        read_at(ys, r, br),
+                        h,
+                        x,
+                        y,
+                    )
+                }
             }
         }
-    }
 }
 
 // Convert the remaining exception into a complete row by transitivity
@@ -5811,38 +5823,39 @@ logic fn closing<X: Logical + Copy>(
             |q: Prop| q,
             prior,
         );
-    rewrite rows_except(le, xs, end, 0) => unfold!(rows_except(le, xs, end, 0));
-    |r, reach, _not_end, br, l, lt, bl| if decide!(r === j) {
-        let y = read_match(xs, read_at(xs, j, a), j, r, _, a, br, _);
-        if decide!(l === p) {
-            let x = read_match(xs, read_at(xs, p, b), p, l, _, b, bl, _);
-            relabel(
-                le,
-                read_at(xs, p, b),
-                read_at(xs, j, a),
-                read_at(xs, l, bl),
-                read_at(xs, r, br),
-                step,
-                x,
-                y,
-            )
+    prove!(unfold!(rows_except(le, xs, end, 0)))
+        by |r, reach, _not_end, br, l, lt, bl| if decide!(r === j) {
+            let y = read_match(xs, read_at(xs, j, a), j, r, _, a, br, _);
+            if decide!(l === p) {
+                let x = read_match(xs, read_at(xs, p, b), p, l, _, b, bl, _);
+                relabel(
+                    le,
+                    read_at(xs, p, b),
+                    read_at(xs, j, a),
+                    read_at(xs, l, bl),
+                    read_at(xs, r, br),
+                    step,
+                    x,
+                    y,
+                )
+            } else {
+                let h = before(p, _, _, b, l, _, bl);
+                let u =
+                    transitive(read_at(xs, l, bl), read_at(xs, p, b), read_at(xs, j, a), h, step);
+                relabel(
+                    le,
+                    read_at(xs, l, bl),
+                    read_at(xs, j, a),
+                    read_at(xs, l, bl),
+                    read_at(xs, r, br),
+                    u,
+                    _,
+                    y,
+                )
+            }
         } else {
-            let h = before(p, _, _, b, l, _, bl);
-            let u = transitive(read_at(xs, l, bl), read_at(xs, p, b), read_at(xs, j, a), h, step);
-            relabel(
-                le,
-                read_at(xs, l, bl),
-                read_at(xs, j, a),
-                read_at(xs, l, bl),
-                read_at(xs, r, br),
-                u,
-                _,
-                y,
-            )
+            before(r, reach, _, br, l, lt, bl)
         }
-    } else {
-        before(r, reach, _, br, l, lt, bl)
-    }
 }
 
 logic fn start_row<X: Logical + Copy>(
@@ -5866,8 +5879,8 @@ logic fn start_row<X: Logical + Copy>(
             |q: Prop| q,
             prior,
         );
-    rewrite rows_except(le, xs, i + 1, i) => unfold!(rows_except(le, xs, i + 1, i));
-    |r, _reach, diff, br, l, lt, bl| before(r, _, diff, br, l, lt, bl)
+    prove!(unfold!(rows_except(le, xs, i + 1, i)))
+        by |r, _reach, diff, br, l, lt, bl| before(r, _, diff, br, l, lt, bl)
 }
 
 logic fn front_done<X: Logical + Copy>(
@@ -5893,8 +5906,8 @@ logic fn front_done<X: Logical + Copy>(
             |q: Prop| q,
             prior,
         );
-    rewrite rows_except(le, xs, end, end) => unfold!(rows_except(le, xs, end, end));
-    |r, reach, _diff, br, l, lt, bl| before(r, reach, _, br, l, lt, bl)
+    prove!(unfold!(rows_except(le, xs, end, end)))
+        by |r, reach, _diff, br, l, lt, bl| before(r, reach, _, br, l, lt, bl)
 }
 
 // Connect the ordered pairs to the exact two updates proved by swap.
@@ -5965,14 +5978,14 @@ logic fn shift_by_swap<X: Logical + Copy>(
 logic fn start_empty<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>) -> @(
     rows_except(le, xs, 0, 0)
 ) {
-    rewrite rows_except(le, xs, 0, 0) => unfold!(rows_except(le, xs, 0, 0));
-    |r, h, _d, br, l, _lt, bl| exclude_interval(
-        le((read_at(xs, l, bl), read_at(xs, r, br))),
-        r,
-        0,
-        h,
-        _,
-    )
+    prove!(unfold!(rows_except(le, xs, 0, 0)))
+        by |r, h, _d, br, l, _lt, bl| exclude_interval(
+            le((read_at(xs, l, bl), read_at(xs, r, br))),
+            r,
+            0,
+            h,
+            _,
+        )
 }
 
 logic fn finish_rows<X: Logical + Copy>(
@@ -6543,11 +6556,7 @@ logic fn restore_three<X: Logical + Copy>(
     )
         === selection_write(zs, i, (to_nat(n - (i + 1)) # (pos)), a, x, b)
 ) {
-    rewrite selection_write(zs, i, (to_nat(n - (i + 1)) # (pos)), a, x, b)
-        => unfold!(selection_write(zs, i, (to_nat(n - (i + 1)) # (pos)), a, x, b));
-    rewrite zs => ys by same;
-    rewrite m => (to_nat(n - (i + 1)) # (pos)) by eq;
-    _
+    prove!(_) by |g: Goal| g.open(names!(selection_write)).substitute().check()
 }
 
 impl<T: ?Discard + Model + Ord> [T] {
