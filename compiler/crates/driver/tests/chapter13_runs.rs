@@ -611,6 +611,22 @@ fn mixed_results_return_only_the_data_at_runtime() {
             "dependent",
             include_str!("../../elab/tests/dependent-result.prvb"),
         ),
+        (
+            "unnamed-proof",
+            include_str!("../../elab/tests/unnamed-proof-result.prvb"),
+        ),
+        (
+            "final",
+            include_str!("../../elab/tests/final-in-result.prvb"),
+        ),
+        (
+            "entries-leave-blocks",
+            include_str!("../../elab/tests/entries-leave-blocks.prvb"),
+        ),
+        (
+            "pointer-contracts",
+            include_str!("../../elab/tests/pointer-contracts.prvb"),
+        ),
     ] {
         let failures = run_source(name, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
@@ -627,6 +643,43 @@ fn shared_deed_fields_leave_the_record_owned() {
     let scratch = &Workspace::new().0;
     let failures = run_source("borrowed-deed", &source, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// `#` passes what an argument may be: a field, or the value of a call.
+#[test]
+fn written_entries_are_ordinary_arguments() {
+    let scratch = &Workspace::new().0;
+    let source = include_str!("../../elab/tests/written-entries.prvb");
+    let failures = run_source("written-entries", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    for (body, code) in [
+        (
+            "fn twice(p: Pair) -> u32 { take(1) # (p.a) | take(1) # (p.a) }",
+            "P0310",
+        ),
+        (
+            "fn lent(mut p: Pair) -> u32 { over(&p.a) # (&mut p.a) }",
+            "P0307",
+        ),
+        ("fn kept(p: &Pair) -> u32 { take(1) # (p.a) }", "P0308"),
+        (
+            "fn held(mut a: Abort) -> u32 { let h = &mut a; over(&a) # (&mut h) }",
+            "P0307",
+        ),
+        (
+            "fn fixed_twice<n: Nat>(x: u32) -> u32 needs(h: @(x === n)) { at(x) # (_, _) }",
+            "P0300",
+        ),
+    ] {
+        let over = "fn over(_a: &Abort) -> u32 needs(&mut Abort) { 1 }";
+        let rejected = format!("{source}\n{over}\n{body}\n");
+        let failures = run_source("written-entries-rejected", &rejected, 42, scratch);
+        assert!(
+            !failures.is_empty() && failures.iter().all(|f| f.contains(code)),
+            "{body}: {}",
+            failures.join("\n\n")
+        );
+    }
 }
 
 /// The max programs prove each branch's result reflexive by calling the

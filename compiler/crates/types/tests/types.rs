@@ -57,6 +57,7 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
 fn packages_check_as_recorded() {
     let mut wrong = Vec::new();
     let mut seen = Vec::new();
+    let mut library = None;
     for case in sorted(&here().join("tests/ui")) {
         let sources: Vec<PackageSource> = sorted(&case)
             .into_iter()
@@ -70,14 +71,33 @@ fn packages_check_as_recorded() {
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
         let checked = check_with_locals(&resolved, 0);
-        for f in &checked.files {
+        for f in checked.files.iter() {
             seen.extend(f.diags.iter().map(|d| d.code));
         }
         let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
         recorded(&case.join("errors.txt"), &errors, &mut wrong);
         let types = case.join("types.txt");
         if types.exists() {
-            recorded(&types, &checked.dump(&resolved), &mut wrong);
+            // Every UI package includes the same library locals. Compare
+            // them for every case but keep only one copy on disk.
+            let dump = checked.dump(&resolved);
+            let start = dump
+                .split_inclusive('\n')
+                .take_while(|line| {
+                    line.starts_with(' ')
+                        || line.starts_with("foundation/")
+                        || line.starts_with("std/")
+                })
+                .map(str::len)
+                .sum();
+            let (shared, local) = dump.split_at(start);
+            if let Some(first) = &library {
+                assert_eq!(first, shared, "different library in {}", case.display());
+            } else {
+                recorded(&here().join("tests/library-types.txt"), shared, &mut wrong);
+                library = Some(shared.to_owned());
+            }
+            recorded(&types, local, &mut wrong);
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -146,10 +166,17 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     // Check the merged index against resolution itself. Comparing
     // serial and parallel runs alone misses a consistent numbering bug.
     let mut functions = 0;
-    for (i, item) in resolved.world.items.iter().enumerate() {
-        if item.kind == proverb_resolve::ItemKind::Fn {
+    for (id, item) in resolved.world.items.iter() {
+        // A constant that is logical or has parts is a function too.
+        let constant = item.kind == proverb_resolve::ItemKind::Const
+            && checked
+                .sigs
+                .fns
+                .iter()
+                .any(|f| f.params.is_empty() && (f.file, f.node) == (item.file, item.node));
+        if item.kind == proverb_resolve::ItemKind::Fn || constant {
             functions += 1;
-            let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
+            let id = checked.sigs.fn_of_item[&id];
             let f = &checked.sigs.fns[id.0 as usize];
             assert_eq!((f.file, f.node), (item.file, item.node), "{}", item.name);
         }
@@ -191,7 +218,7 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
         out += &format!("typed {file}: {tree:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     for body in checked.bodies.iter().flatten() {
         bytes.extend(postcard::to_allocvec(&body.local).unwrap());
     }
@@ -317,7 +344,7 @@ fn damaged_programs_are_checked() {
     for case in sorted(&here().join("tests/ui")) {
         for dir in sorted(&case).into_iter().filter(|p| p.is_dir()) {
             let source = fixture::read(&dir).unwrap();
-            texts.extend(source.files.into_iter().map(|(_, t)| t));
+            texts.extend(source.files.into_iter().map(|(_, t)| t.to_string()));
         }
     }
     let mut damaged = Vec::new();
@@ -350,7 +377,7 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
             name: format!("p{i}"),
             standard: false,
             shown_under: String::new(),
-            files: vec![("f.prvb".to_string(), text.clone())],
+            files: vec![("f.prvb".to_string(), text.clone().into())],
         })
         .collect()
 }
@@ -639,7 +666,7 @@ fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked)
         out += &format!("{exprs:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     bytes
 }
 
@@ -823,7 +850,7 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
     let target = proverb_target::Target::host();
     let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
     let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
-    let ids = Identities::new(&resolved.world);
+    let ids = Identities::new(&resolved.world, 1);
     let key = |tree: &proverb_typed::TypedDecl| {
         ids.of(proverb_resolve::FileId(tree.file), tree.node.0)
             .unwrap()
@@ -877,7 +904,7 @@ fn direct_call_hints_follow_replay_and_retargeting() {
         ));
         let parsed = parse_all(&sources, 1);
         let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-        let ids = Identities::new(&resolved.world);
+        let ids = Identities::new(&resolved.world, 1);
         let target = Mutex::new(None);
         let hints = Mutex::new(Vec::new());
         let stream = ExportRequests {
@@ -977,7 +1004,7 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
         ids.sort_unstable();
         assert_eq!(ids, (0..typed.len()).collect::<Vec<_>>());
         assert_eq!(checked.exported_functions(), 4);
-        assert!(checked.structs.is_empty() && checked.associated.is_empty());
+        assert!(checked.written_types.is_empty() && checked.associated.is_empty());
         assert_eq!(checked.render(&resolved), batch.render(&resolved));
         assert_eq!(typed_out::emit_all(&resolved, &checked), expected);
         assert_eq!(typed_out::into_trees(&resolved, checked), expected);
@@ -1090,7 +1117,7 @@ fn written_contract_arguments_take_precedence_over_defaults() {
         use std::logical::Snap; use std::perm::Fungible;
         struct Tag<T> {}
         impl<T> Fungible for Tag<T> {
-            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+            fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
         }
         fn use_tag<T = u32>() needs(v: &Tag<T>) {}
         fn get<T = u32>() -> T needs(v: &Tag<T>) { loop {} }
@@ -1304,7 +1331,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             standard: false,
             shown_under: String::new(),
             files: vec![
-                ("a.prvb".into(), first),
+                ("a.prvb".into(), first.into()),
                 (
                     "b.prvb".into(),
                     "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }".into(),
@@ -1318,8 +1345,9 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             .world
             .items
             .iter()
-            .rposition(|item| item.name == "R")
-            .unwrap();
+            .rfind(|(_, item)| item.name == "R")
+            .unwrap()
+            .0;
         if let Some((old, was_extra)) = prior.replace((id, extra)) {
             assert_eq!(id != old, extra != was_extra);
         }
@@ -1336,7 +1364,8 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
         assert_eq!(
             cache.1.as_ref().unwrap().signature_hits,
             hits,
-            "extra={extra} id={id}"
+            "extra={extra} id={}",
+            id.0
         );
     }
 }
@@ -1444,6 +1473,12 @@ fn trusted_returns_require_the_same_root_by_value() {
         (grant.replace("Abort", "Globals"), Some("Globals")),
         (grant.replace("Abort", "Heap"), Some("Heap")),
         (
+            grant
+                .replace("Abort", "Heap")
+                .replace("fn grant", "fn start"),
+            Some("Heap"),
+        ),
+        (
             format!(
                 "use std::perm::Abort as Stop; {}",
                 grant.replace("Abort", "Stop")
@@ -1510,6 +1545,130 @@ fn trusted_returns_require_the_same_root_by_value() {
                 "{text}: {report}"
             );
         }
+    }
+}
+
+#[test]
+fn trusted_declarations_leave_other_modules_permissions_alone() {
+    let source = |items: &str, sig: &str| {
+        format!(
+            "use foundation::corp::{{AllocId, Claim, Corp, Fresh, Holding}}; \
+             use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
+             use std::heap::Grant; use std::mem::Ptr; \
+             struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>(); {items} \
+             use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
+        )
+    };
+    let slot = "pub struct Slot<a: Loc> { pub g: Grant<u32, a, 1> }";
+    let block = "#[derive(!Discard)] struct Block<a: Loc, k: AllocId> { f: Fresh<a, 64, 8, k> }";
+    let live = "#[derive(Phantom, !Discard)] pub struct Live { _seal: () }";
+    let gives = |name: &str| format!("cannot give `{name}`");
+    let changes = |name: &str| format!("cannot change `{name}`");
+    let open = |name: &str| format!("`{name}` can be any allocator");
+    let cases = [
+        // given, at any depth and in either place a result is written
+        (
+            "",
+            "() -> (a: Loc, g: Grant<u32, a, 1>)",
+            Some(gives("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>() gives(Grant<u32, a, 1>)",
+            Some(gives("Grant")),
+        ),
+        (
+            slot,
+            "() -> Option<(a: Loc, s: Slot<a>)>",
+            Some(gives("Grant")),
+        ),
+        (slot, "<a: Loc>() -> [Slot<a>; 2]", Some(gives("Grant"))),
+        (
+            "",
+            "<S: Charter, K: Corp<Stake = S>, x: S>() -> Holding<S, K, x>",
+            Some(gives("Holding")),
+        ),
+        (
+            "",
+            "<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I>() -> Claim<K, I, G, i>",
+            Some(gives("Claim")),
+        ),
+        // changed
+        (
+            "",
+            "<a: Loc>(g: &mut Grant<u32, a, 1>)",
+            Some(changes("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>() needs(&mut Grant<u32, a, 1>)",
+            Some(changes("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>(f: &mut Fresh<a, 64, 8, POOL>)",
+            Some(changes("Fresh")),
+        ),
+        // taken, by a declaration that does not say whose it was
+        (
+            "",
+            "<a: Loc, from: AllocId>(f: Fresh<a, 64, 8, from>)",
+            Some(open("from")),
+        ),
+        (
+            block,
+            "<a: Loc, from: AllocId>(f: Option<Block<a, from>>)",
+            Some(open("from")),
+        ),
+        (
+            "",
+            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
+            Some("is not a named constant".to_string()),
+        ),
+        // new memory, from any allocator
+        ("", "() -> Option<(a: Loc, f: Fresh<a, 64, 8, POOL>)>", None),
+        (
+            "",
+            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
+            None,
+        ),
+        // back to the one it names
+        ("", "<a: Loc>(f: Fresh<a, 64, 8, POOL>)", None),
+        (block, "<a: Loc>(f: Option<Block<a, POOL>>)", None),
+        // lent, or taken and not given back
+        (
+            "",
+            "<a: Loc, from: AllocId>(f: &Fresh<a, 64, 8, from>)",
+            None,
+        ),
+        ("", "<a: Loc>(g: &Grant<u32, a, 1>)", None),
+        ("", "<a: Loc>(g: Grant<u32, a, 1>)", None),
+        // a claim at an asset, and the module's own permission
+        (
+            "",
+            "<C: Charter, l: Asset<C>, x: C>() -> Share<C, l, x>",
+            None,
+        ),
+        (live, "(f: &mut Live) -> (g: Live)", None),
+        // a pointer to a permission, or its value in logic, holds none
+        (
+            "struct Slots<a: Loc> { p: Ptr<Grant<u32, a, 1>>, n: Snap<Grant<u32, a, 1>> }",
+            "<a: Loc>() -> Slots<a>",
+            None,
+        ),
+    ];
+    for (items, sig, error) in cases {
+        let text = source(items, sig);
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{sig}: {}", resolved.render());
+        let report = checked.render(&resolved);
+        let Some(what) = error else {
+            assert_eq!(checked.errors(), 0, "{sig}: {report}");
+            continue;
+        };
+        // a contract entry that is not `Fungible` has an error of its own
+        assert_eq!(report.matches("error[P0290]").count(), 1, "{sig}: {report}");
+        assert!(report.contains(&what), "{sig}: {report}");
     }
 }
 
@@ -1950,6 +2109,8 @@ fn a_stored_body_follows_an_edit_above_it() {
                 made.x
             }
             fn a_field(pair: &Pair) { same(&pair.x, &pair.x); }
+            const FULL: Nat = 10;
+            fn a_constant(of: &Of<FULL>) { same(&of, &of); }
             fn a_scope<S: Scope<Inside = u32>>(s: &S) -> u32 { using s as v { v } }"
             .to_string(),
     )];
@@ -2025,12 +2186,11 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         trait Pred { type Needs: Shareable; fn test(&self) -> bool needs(&Needs); }
     "#;
     let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
-    let std = packages
-        .iter_mut()
-        .find(|p| p.standard && p.name == "std")
-        .unwrap();
-    for (_, text) in &mut std.files {
-        *text = text.replace("Fungible", "Shareable");
+    // `Fungible` is declared in `foundation` and re-exported by `std`
+    for library in packages.iter_mut().filter(|p| p.standard) {
+        for (_, text) in &mut library.files {
+            *text = text.replace("Fungible", "Shareable").into();
+        }
     }
     let resolved = resolve(packages);
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -2203,6 +2363,30 @@ fn replay_keeps_logical_definitions_separate_from_erased_functions() {
 }
 
 #[test]
+fn a_logical_type_parameter_in_a_fungible_impl_preserves_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::iter::Iterator;
+         use std::marker::Logical;
+         use std::perm::Fungible;
+         struct Tag<T: Logical> { mark: u8 }
+         struct Held { tag: Tag<Nat> }
+         impl Fungible for Held {
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+         }
+         fn check_item<I: Iterator>(source: I) {
+             for value in source { let _wrong: bool = value; }
+         }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("Iterator>::Item"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
     let (resolved, checked) = after_prefix(PackageSource::from_example(
         "use std::perm::{Asset, Charter, Share};
@@ -2220,6 +2404,228 @@ fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
         errors.contains("P0200") && errors.contains("Iterator>::Item"),
         "{errors}"
     );
+}
+
+#[test]
+fn extending_one_primitive_shares_other_receivers_and_isolates_siblings() {
+    use proverb_types::{IntTy, Kind};
+    use std::sync::Arc;
+
+    let (_, first) = after_prefix(PackageSource::from_example("fn main() -> u32 { 0 }"));
+    let (resolved, extended) = after_prefix(PackageSource::from_example(
+        "trait Read { fn read_local(self) -> u32; }
+         impl Read for u32 { fn read_local(self) -> u32 { self } }
+         fn main() -> u32 { 42u32.read_local() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(extended.errors(), 0, "{}", extended.render(&resolved));
+    let (_, sibling) = after_prefix(PackageSource::from_example("fn main() -> u32 { 1 }"));
+    let u32_key = Kind::Int(IntTy::U32);
+    let u64_key = Kind::Int(IntTy::U64);
+    let before = &first.sigs.primitive_methods;
+    let after = &extended.sigs.primitive_methods;
+    assert!(Arc::ptr_eq(&before[&u64_key], &after[&u64_key]));
+    assert!(Arc::ptr_eq(
+        &before[&u32_key],
+        &sibling.sigs.primitive_methods[&u32_key]
+    ));
+    assert!(!before[&u32_key].contains_key("read_local"));
+    assert_eq!(after[&u32_key]["read_local"].len(), 1);
+    for (name, candidates) in before[&u32_key].iter() {
+        assert_eq!(&after[&u32_key][name], candidates);
+    }
+}
+
+#[test]
+fn sibling_identity_indices_match_clean_numbering_and_reverse_lookups() {
+    use proverb_resolve::{FileId, ItemId};
+    use proverb_types::identity::Identities;
+    let (std, _) = prefix();
+    let count = std.resolved().world.items.len();
+    assert!(count > 0);
+    let mut previous = None;
+    for name in ["left", "right"] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&format!(
+            "fn {name}() -> u32 {{ 1u32 }}"
+        )));
+        let world = &resolved.world;
+        let ids = &checked.sigs.identities;
+        let clean = Identities::new(world, 1);
+        assert_eq!(ids.item_counts(), (count, world.items.len() - count));
+        for i in 0..world.files.len() {
+            let file = FileId(i as u32);
+            let root = clean.file(file);
+            assert_eq!(ids.file(file), root);
+            assert_eq!(ids.file_of(&root), clean.file_of(&root));
+        }
+        for (id, item) in world.items.iter() {
+            assert_eq!(ids.item_identity(id), clean.item_identity(id));
+            let Some(key) = clean.item_identity(id) else {
+                continue;
+            };
+            assert_eq!(ids.of(item.file, item.node), Some(key));
+            assert_eq!(ids.locate(&key), clean.locate(&key));
+            assert_eq!(ids.item_of(&key), clean.item_of(&key));
+            assert_eq!(
+                ids.module_mark(item.file, item.node),
+                clean.module_mark(item.file, item.node)
+            );
+        }
+        if let Some(old) = previous {
+            assert_eq!(ids.locate(&old), None);
+        }
+        previous = Some(ids.item_identity(ItemId(count as u32)).unwrap());
+    }
+}
+
+#[test]
+fn layout_queries_in_proofs_use_the_logical_language_items() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::mem::{size_of as bytes, align_of};
+         logic fn size() -> Nat { bytes<u32>() }
+         logic fn alignment() -> Nat { align_of<u32>() }
+         fn runtime() -> usize { bytes<u32>() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "fn size_of<T>() -> usize { 0 } logic fn forged() -> Nat { size_of<u32>() }",
+    ));
+    assert!(checked.render(&resolved).contains("P0230"));
+}
+
+#[test]
+fn snapshot_dot_requires_a_logical_snapshot_receiver() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Flag { on: bool }
+         impl Flag {
+             logic fn same(self: Snap<Self>, other: Snap<Self>) -> Prop { self.on == other.on }
+         }
+         logic fn compare(a: Snap<Flag>, b: Snap<Flag>) -> Prop { a.same(b) }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Flag { on: bool }
+         impl Flag { fn consume(self) -> bool { self.on } }
+         logic fn forged(a: Snap<Flag>) -> bool { a.consume() }",
+    ));
+    assert!(checked.render(&resolved).contains("P0203"));
+}
+
+#[test]
+fn integer_snapshot_projections_require_matching_signedness() {
+    let source = r#"
+        logic fn word(x: Snap<u32>) -> Nat { x.as_nat() }
+        logic fn offset(x: Snap<isize>) -> Int { x.as_int() }
+        fn main() {}
+    "#;
+    for (text, accepted) in [
+        (source.to_owned(), true),
+        (source.replace("as_nat", "as_int"), false),
+        (source.replace("as_int", "as_nat"), false),
+        (source.replace("Snap<u32>", "Snap<bool>"), false),
+    ] {
+        let resolved = resolve(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        if accepted {
+            assert_eq!(checked.errors(), 0, "{diagnostics}");
+        } else {
+            assert!(diagnostics.contains("P0203"), "{diagnostics}");
+        }
+    }
+}
+
+#[test]
+fn mutable_access_requires_the_whole_grant() {
+    let source = r#"
+use foundation::mem::{Loc, FULL, HALF};
+use std::heap::{Grant, Slot};
+fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
+    needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
+{
+    let mut e = g.get_mut(p);
+    e = 42u32;
+}
+fn main() {}
+"#;
+    for fraction in ["FULL", "HALF"] {
+        let text = source.replace("a, FULL>", &format!("a, {fraction}>"));
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        for checked in [check(&r, 1), check_with_locals(&r, 1)] {
+            let msg = checked.render(&r);
+            if fraction == "FULL" {
+                assert_eq!(checked.errors(), 0, "{msg}");
+            } else {
+                assert_eq!(checked.errors(), 1, "{msg}");
+                assert!(
+                    msg.contains("P0200") && msg.contains("found `Grant<u32, a, HALF>`"),
+                    "{msg}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shorthand_self_must_match_the_impl_index() {
+    let source = r#"
+use foundation::mem::{Frac, FULL, HALF};
+struct Rights<f: Frac> {}
+impl Rights<FULL> {
+    fn use_whole(self) {}
+}
+fn attempt(r: Rights<HALF>) { r.use_whole(); }
+fn main() {}
+"#;
+    for fraction in ["FULL", "HALF"] {
+        let text = source.replace("Rights<HALF>", &format!("Rights<{fraction}>"));
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_with_locals(&r, 1);
+        let msg = checked.render(&r);
+        if fraction == "FULL" {
+            assert_eq!(checked.errors(), 0, "{msg}");
+        } else {
+            assert_eq!(checked.errors(), 1, "{msg}");
+            assert!(
+                msg.contains("P0200") && msg.contains("Rights<FULL>"),
+                "{msg}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_half_cannot_be_retagged_or_used_for_an_indexed_write() {
+    for code in [
+        r#"fn retag<a: Loc>(p: Ptr<u32>, g: Grant<u32, a, HALF>, old: Snap<u32>)
+             -> (q: Ptr<f32>, new: Snap<f32>, out: Grant<f32, a, FULL>)
+           { convert_at<u32, u32, f32>(a, g, p, old) }"#,
+        r#"fn write<a: Loc>(p: Ptr<u32>, g: &mut Grants<u32, a, 1, HALF>)
+           { g.get_mut(p, 0) = 42u32; }"#,
+    ] {
+        let source = format!(
+            "use foundation::mem::{{Loc, FULL, HALF}}; use std::heap::{{convert_at, Grant, Grants}}; {code} fn main() {{}}"
+        );
+        for fraction in ["FULL", "HALF"] {
+            let text = source.replace(", HALF>", &format!(", {fraction}>"));
+            let r = resolve(PackageSource::from_example(&text));
+            assert_eq!(r.errors(), 0, "{}", r.render());
+            let checked = check_with_locals(&r, 1);
+            let msg = checked.render(&r);
+            if fraction == "FULL" {
+                assert_eq!(checked.errors(), 0, "{msg}");
+            } else {
+                assert_eq!(checked.errors(), 1, "{msg}");
+                assert!(msg.contains("P0200") && msg.contains("HALF>"), "{msg}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -2296,6 +2702,36 @@ logic fn observe<T: ?Discard>(v: INPUT) -> Prop {
     }
 }
 
+/// `mod.spec.items`: a trusted declaration in a spec of `std` is complete
+/// without a body, so the implementation does not write it.
+#[test]
+fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
+    let mut packages = with_std(PackageSource::from_example("fn main() {}"));
+    let files = packages
+        .iter_mut()
+        .filter(|p| p.standard && p.name == "std")
+        .flat_map(|p| &mut p.files);
+    let mut declaration = String::new();
+    for (path, text) in files {
+        if path.ends_with("lifetime/api.prvb") {
+            let text: &str = text;
+            let start = text
+                .find("trusted \"End consumes the capability before the place")
+                .unwrap();
+            let end = start + text[start..].find(';').unwrap();
+            declaration = text[start..=end].to_string();
+        } else if path.ends_with("lifetime/body.prvb") {
+            assert!(!declaration.is_empty() && !text.contains("trusted "));
+            *text = format!("{}{declaration}", **text).into();
+        }
+    }
+    let rendered = resolve(packages).render();
+    assert!(
+        rendered.contains("`end_shared` is complete in the spec"),
+        "{rendered}"
+    );
+}
+
 /// `mod.std.trusted.checked`: privacy keeps other modules from building a
 /// reference, and this keeps the rest of `std::lifetime` from it.
 #[test]
@@ -2365,10 +2801,10 @@ fn only_the_three_projections_build_or_change_a_reference() {
         let (_, text) = std
             .files
             .iter_mut()
-            .find(|(path, _)| path.ends_with("lifetime.prvb"))
+            .find(|(path, _)| path.ends_with("lifetime/api.prvb"))
             .unwrap();
         assert_eq!(text.matches(marked).count(), 1);
-        *text = text.replace(marked, mark) + &added;
+        *text = (text.replace(marked, mark) + &added).into();
         let resolved = resolve(packages);
         assert_eq!(resolved.errors(), 0, "{added}: {}", resolved.render());
         let checked = check(&resolved, 1);

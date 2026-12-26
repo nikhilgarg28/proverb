@@ -1,0 +1,22 @@
+{
+  "question": "On x86-64, is anything known of the bytes above the one that `mov8` writes into a register that nothing had written?",
+  "spec": [
+    "asm.reg.read",
+    "asm.instr",
+    "asm.instr.text"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov8;\nfn f(b: u8) -> (r: u64)\n    gives(@(r === b))\n{\n    asm x86_64 [rdx = b as u64] {\n        mov8(&mut rax, rdx.u8());\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the function's guarantee"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

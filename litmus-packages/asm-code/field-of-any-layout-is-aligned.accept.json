@@ -1,0 +1,16 @@
+{
+  "question": "Is a field aligned for its type in a struct whose field order is not fixed?",
+  "spec": [
+    "asm.mem.address",
+    "logic.hole.linear.facts",
+    "mach.value",
+    "core.place.offset"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Pair { tag: u8, word: u64 }\nfn f(p: &Pair) {\n    prove!(p.word.ptr().addr() % 8 === 0);\n}\n"
+  }
+}

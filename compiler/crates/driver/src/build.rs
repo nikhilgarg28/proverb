@@ -7,6 +7,7 @@ use crate::{
     toolchain::Toolchain,
 };
 use proverb_core::chapter13 as core13;
+use proverb_core::chapter13::lookup::declared;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
@@ -26,7 +27,7 @@ pub(crate) fn preparation_error(
         let path = instance
             .split_once('<')
             .map_or(instance.as_str(), |(path, _)| path);
-        if let Some(&(file, span)) = loaded.pending_std.get(path) {
+        if let Some((file, span)) = loaded.pending_location(path) {
             let name = &loaded.files[file].text[span.start as usize..span.end as usize];
             let diagnostic = proverb_syntax::Diagnostic::new(
                 proverb_elab::codes::NOT_YET,
@@ -35,7 +36,7 @@ pub(crate) fn preparation_error(
                 "declared with a pending body `{ .. }`",
             )
             .help("use `proverb check` to check the declaration, or avoid this call when building");
-            pipeline::diagnostic(&loaded.files[file], &diagnostic, options.json);
+            pipeline::report(&loaded.files, [(file, &diagnostic)], options.json);
             return Failure::reported();
         }
     }
@@ -163,7 +164,7 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
 }
 
 /// The reference checks the identical unfilled program in the same term
-/// store serially, with no retained judgments or stored search plans.
+/// store serially, with no retained judgments.
 pub(crate) fn proof_reference(
     source: &Chapter13Source,
     options: &Options,
@@ -221,7 +222,6 @@ pub(crate) fn check_chapter13<'p>(
     // it stands (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
     let reference = proof_reference(source, options, timings, st, joined);
-    let search = crate::cache::proof_search(loaded.cache.as_ref());
     let checked = timings.measure("chapter13-check", || {
         if options.core {
             return Checked13::verifying_parallel(
@@ -234,15 +234,19 @@ pub(crate) fn check_chapter13<'p>(
         Checked13::filling_parallel(
             st,
             joined,
-            &search,
+            &proverb_elab::from_typed::FactSearch,
             source.library_kernel.as_deref(),
             options.threads,
         )
     });
-    timings.proof_plans(&search);
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
-    finish_chapter13_check(source, loaded, options, &checked)?;
+    if options.core {
+        // loading follows the instances of a source program
+        crate::core_io::follow_instances(checked.program(), source.library_kernel.is_some())
+            .map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    }
+    finish_chapter13_check(source, loaded, options, &checked, &mut Default::default())?;
     Ok(checked)
 }
 
@@ -259,12 +263,13 @@ pub(crate) fn chapter13_rejection(
             "Supply complete checked Core, including all proof terms.",
         );
     }
-    let result = proverb_elab::diagnostics::rejection(e, &source.origins, |index| {
+    let result = proverb_elab::diagnostics::rejection(e, &source.origins.to_vec(), |index| {
         loaded.files.get(index as usize).map(|file| file.source())
     });
     match result {
         Ok((file, diagnostic)) => {
-            pipeline::diagnostic(&loaded.files[file as usize], &diagnostic, options.json);
+            let at = file as usize;
+            pipeline::report(&loaded.files, [(at, &diagnostic)], options.json);
             Failure::reported()
         }
         Err(failure) => failure.into(),
@@ -276,40 +281,59 @@ pub(crate) fn finish_chapter13_check(
     loaded: &Metadata,
     options: &Options,
     checked: &proverb_erase::chapter13::Checked13<'_>,
+    (unused, reports): &mut (proverb_elab::from_typed::Unused, pipeline::Reports),
 ) -> Result<()> {
-    // the `needs` entries and proof names that no proof, written or found,
-    // uses (RFC 0050 U2): the filled program shows every proof
-    let warnings = proverb_elab::from_typed::unused_entries(
+    unused.update(
         checked.store(),
         checked.program(),
+        checked.functions(),
         &source.origins,
-        &|file, node| loaded.files[file as usize].span_of(node),
     );
-    for (file, d) in &warnings {
-        crate::pipeline::diagnostic(&loaded.files[*file as usize], d, options.json);
+    let warnings = unused.warnings(|file, node| loaded.files[file as usize].span_of(node));
+    let warnings = warnings.iter().map(|(file, d)| (*file as usize, d));
+    let warnings = reports.print(&loaded.files, warnings, options.json);
+    if warnings > 0 && !options.json {
+        eprintln!("{}", crate::warning_count(warnings));
     }
-    if !warnings.is_empty() && !options.json {
-        eprintln!("{}", crate::warning_count(warnings.len()));
-    }
-    if options.deny_warnings && !warnings.is_empty() {
-        eprintln!("{}", crate::denied_warnings(warnings.len()));
-        return Err(Failure::reported());
-    }
-    // a build binds each import to its C symbol (`emit`); a test build
-    // does not yet
-    if options.test_build
-        && let Some((file, span)) = source.unbound_import
-    {
-        let d = proverb_syntax::Diagnostic::new(
-            proverb_elab::codes::NOT_YET,
-            "the compiler cannot translate a trusted C import without a validated runtime binding yet",
-            span,
-            "trusted declaration",
-        );
-        pipeline::diagnostic(&loaded.files[file], &d, options.json);
+    if options.deny_warnings && warnings > 0 {
+        eprintln!("{}", crate::denied_warnings(warnings));
         return Err(Failure::reported());
     }
     Ok(())
+}
+
+/// Check each import block against its header, with the target's C
+/// compiler (`trust.import.check`).
+pub fn check_headers(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<()> {
+    if source.headers.is_empty() {
+        return Ok(());
+    }
+    let errors = timings
+        .measure("c-headers", || {
+            proverb_c_headers::check(&source.headers, |scratch, dir| match toolchain {
+                None => Ok(proverb_c_headers::host_compiler(scratch, dir)),
+                Some(pin) => {
+                    let mut command = pin.command(scratch, dir).map_err(|f| f.message)?;
+                    if dir.is_some() {
+                        command.args(["-iquote", crate::toolchain::INCLUDE]);
+                    }
+                    Ok(command)
+                }
+            })
+        })
+        .map_err(|message| Failure::new(903, message, "Check the C compiler."))?;
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let errors = errors.iter().map(|(file, d)| (*file, d));
+    pipeline::report(&loaded.files, errors, options.json);
+    Err(Failure::reported())
 }
 
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
@@ -339,37 +363,14 @@ fn build(
         source,
     } = input;
     let checked = check_chapter13(source, loaded, options, timings, st, joined)?;
-    // each import block against its header, with the target's C compiler
-    // (`trust.import.check`)
-    if !source.headers.is_empty() {
-        let errors = timings
-            .measure("c-headers", || {
-                proverb_c_headers::check(&source.headers, |scratch, dir| match toolchain {
-                    None => Ok(proverb_c_headers::host_compiler(scratch, dir)),
-                    Some(pin) => {
-                        let mut command = pin.command(scratch, dir).map_err(|f| f.message)?;
-                        if dir.is_some() {
-                            command.args(["-iquote", crate::toolchain::INCLUDE]);
-                        }
-                        Ok(command)
-                    }
-                })
-            })
-            .map_err(|message| Failure::new(903, message, "Check the C compiler."))?;
-        if !errors.is_empty() {
-            for (file, d) in &errors {
-                pipeline::diagnostic(&loaded.files[*file], d, options.json);
-            }
-            return Err(Failure::reported());
-        }
-    }
-    let policy = options.specialization();
+    check_headers(source, loaded, options, timings, toolchain)?;
+    let policy = options.erasure();
     let unsupported = |e: proverb_erase::Error| {
-        let failure = Failure::new(
+        let (code, help) = e.refusal().unwrap_or((
             proverb_elab::codes::NOT_YET.0,
-            e.message,
             proverb_elab::codes::NOT_YET_HELP,
-        );
+        ));
+        let failure = Failure::new(code, e.message, help);
         loaded.report_chapter13(
             source,
             e.function.as_deref(),
@@ -398,7 +399,13 @@ fn build(
             })?;
         executable = timings
             .measure("erase", || {
-                entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
+                entry.erase_foreign(
+                    options.target,
+                    policy,
+                    options.threads,
+                    source.library_kernel.as_deref(),
+                    &source.foreign,
+                )
             })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
@@ -406,20 +413,13 @@ fn build(
         ordinary = timings
             .measure("erase", || {
                 Erasure::new(&checked, options.target, policy)?
+                    .beside(source.library_kernel.as_deref())
                     .collect_foreign(options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
         (&ordinary, None)
     };
-    let artifact = emit(
-        ir,
-        entry,
-        loaded,
-        options,
-        timings,
-        toolchain,
-        &source.imports,
-    )?;
+    let artifact = emit(ir, entry, loaded, options, timings, toolchain)?;
     if let Some(path) = &options.trust_report {
         // Write only after the selected artifact passed backend validation.
         // The filled program and its store are the pair used by Checked13.
@@ -523,6 +523,20 @@ fn chapter13_report(
     })
 }
 
+/// The bindings of a build or a test build. An imported function is the
+/// C function its header declares, found when linking (`trust.import`).
+pub fn bindings(loaded: &Metadata, options: &Options) -> proverb_codegen::Options {
+    let mut bindings = proverb_codegen::Options::model_memory();
+    bindings.threads = options.threads;
+    for (function, symbol) in &loaded.imports {
+        bindings.bindings.insert(
+            function.clone(),
+            proverb_codegen::Binding::External(symbol.clone()),
+        );
+    }
+    bindings
+}
+
 /// The backend half of a build: an IR program, and its entry for an
 /// executable, to the requested artifact.
 fn emit(
@@ -532,7 +546,6 @@ fn emit(
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
-    imports: &[(String, String)],
 ) -> Result<Option<PathBuf>> {
     if options.mode == Mode::Check {
         timings
@@ -559,22 +572,13 @@ fn emit(
                 .map_err(backend_error)?;
             timings.measure("write-artifact", || scratch.write("program.h", header))?
         } else {
-            let mut bindings = proverb_codegen::Options::model_memory();
-            bindings.threads = options.threads;
-            // an imported function is the C function its header declares,
-            // found when linking (`trust.import`)
-            for (function, symbol) in imports {
-                bindings.bindings.insert(
-                    function.clone(),
-                    proverb_codegen::Binding::External(symbol.clone()),
-                );
-            }
+            let bindings = bindings(loaded, options);
             let prepared = timings
                 .measure("backend-prepare", || {
                     proverb_codegen::Prepared::whole_program(ir, &bindings)
                 })
                 .map_err(|error| preparation_error(error, loaded, options))?;
-            let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
+            let gcc = |flags: &[&str], input: &Path, output: &Path, libraries: &[String], stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]
                 } else {
@@ -584,6 +588,8 @@ fn emit(
                     .iter()
                     .map(OsStr::new)
                     .chain([paths[0], OsStr::new("-o"), paths[1]])
+                    // a library follows the code that uses it
+                    .chain(libraries.iter().map(OsStr::new))
                     .collect();
                 match toolchain {
                     Some(pin) => pin.gcc(&scratch.path, &args, stage),
@@ -619,6 +625,7 @@ fn emit(
                                     &[standard, probes, optimize, "-fPIC"],
                                     &source,
                                     &executable,
+                                    &loaded.link_arguments,
                                     "C compilation and linking",
                                 )
                             })?;
@@ -630,6 +637,7 @@ fn emit(
                                     &[standard, probes, optimize, "-fPIC", "-c"],
                                     &source,
                                     &object,
+                                    &[],
                                     "C compilation",
                                 )
                             })?;
@@ -696,7 +704,7 @@ fn emit(
                 let exe = scratch.path.join("program");
                 timings.measure("link", || {
                     if extra_objects.is_empty() {
-                        gcc(&[], &object, &exe, "linking")
+                        gcc(&[], &object, &exe, &loaded.link_arguments, "linking")
                     } else {
                         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
                         tool(
@@ -704,7 +712,8 @@ fn emit(
                                 .arg(&object)
                                 .args(&extra_objects)
                                 .arg("-o")
-                                .arg(&exe),
+                                .arg(&exe)
+                                .args(&loaded.link_arguments),
                             "linking",
                         )
                     }
@@ -811,16 +820,14 @@ pub(crate) fn cranelift_objects(
 ) -> Result<Vec<PathBuf>> {
     use crate::cache::{NativeStencils, encode};
     let program = prepared.program();
-    let by_name: BTreeMap<_, _> = loaded
-        .locations
-        .iter()
-        .map(|location| (location.name.as_str(), location.file))
-        .collect();
     let mut groups = BTreeMap::<usize, BTreeSet<usize>>::new();
     const GENERATED: usize = usize::MAX - 1;
     for (id, f) in program.functions.iter().enumerate() {
         if prepared.emits(id) {
-            let module = by_name.get(f.name.as_str()).copied().unwrap_or(GENERATED);
+            // Reuse objects by the same files that diagnostics show.
+            // Generated functions without origins stay together.
+            let origin = declared(&loaded.origins, &f.name);
+            let module = origin.map_or(GENERATED, |origin| origin.file as usize);
             groups.entry(module).or_default().insert(id);
         }
     }
@@ -865,63 +872,96 @@ pub(crate) fn cranelift_objects(
         );
     }
     encode(&mut context, &format!("{:?}", prepared.options().bindings));
-    let (mut reused, mut recomputed) = (0, 0);
-    let (mut reused_functions, mut compiled_functions) = (0, 0);
-    let mut files = Vec::new();
+    // A module or the generated functions can be most of a program, so no
+    // object holds more than some functions.
+    const LIMIT: usize = 256;
+    let mut pieces = Vec::new();
     for (module, functions) in groups {
+        let mut functions = functions.into_iter().peekable();
+        for piece in 0.. {
+            let part: BTreeSet<_> = functions.by_ref().take(LIMIT).collect();
+            pieces.push((module, piece, part));
+            if functions.peek().is_none() {
+                break;
+            }
+        }
+    }
+    let parts = proverb_backend_cranelift::ObjectParts::new(prepared, native, entry)
+        .map_err(backend_error)?;
+    struct Object {
+        bytes: Vec<u8>,
+        output: Option<proverb_backend_cranelift::Output>,
+        cache_ms: [f64; 2],
+    }
+    let threads = proverb_work::workers(prepared.options().threads);
+    let emit = |at: usize| -> Result<Object> {
+        let (module, piece, functions) = &pieces[at];
         let part = proverb_backend_cranelift::ObjectPart {
-            functions: &functions,
-            defines_statics: module == GENERATED,
+            functions,
+            defines_statics: (*module, *piece) == (GENERATED, 0),
         };
-        let entry = entry.filter(|e| functions.contains(&e.function()));
         let mut key = context.clone();
-        encode(&mut key, &(module, entry.map(|e| e.function())));
-        for &id in &functions {
+        let entry = entry.map(|e| e.function());
+        let entry = entry.filter(|entry| functions.contains(entry));
+        encode(&mut key, &(module, piece, entry));
+        for &id in functions {
             encode(&mut key, &(id, &program.functions[id]));
         }
         if part.defines_statics {
             encode(&mut key, &statics);
         }
-        let path = loaded
-            .cache
-            .as_ref()
-            .map(|cache| cache.object(key.finalize()));
-        let cached = path.as_ref().and_then(|path| {
-            timings.measure("native-object-cache-read", || crate::cache::read(path))
-        });
-        let bytes = if let Some(bytes) = cached {
-            reused += 1;
-            bytes
-        } else {
-            recomputed += 1;
-            let stencils = loaded
-                .cache
-                .as_ref()
-                .map(|cache| NativeStencils { cache, module });
-            let output = proverb_backend_cranelift::emit_part(
-                prepared,
-                native,
-                entry,
-                part,
-                stencils
-                    .as_ref()
-                    .map(|s| s as &dyn proverb_backend_cranelift::FunctionCache),
-            )
+        let path = (loaded.cache.as_ref()).map(|cache| cache.object(key.finalize()));
+        let clock = std::time::Instant::now();
+        let ms = |since: std::time::Instant| since.elapsed().as_secs_f64() * 1000.0;
+        let cached = path.as_ref().and_then(|path| crate::cache::read(path));
+        let read = ms(clock);
+        if let Some(bytes) = cached {
+            return Ok(Object {
+                bytes,
+                output: None,
+                cache_ms: [read, 0.0],
+            });
+        }
+        let module = *module;
+        let stencils = (loaded.cache.as_ref()).map(|cache| NativeStencils { cache, module });
+        let stencils =
+            (stencils.as_ref()).map(|s| s as &dyn proverb_backend_cranelift::FunctionCache);
+        let mut output = parts
+            .emit(part, stencils, threads.div_ceil(pieces.len()))
             .map_err(backend_error)?;
-            timings.add("codegen-cranelift", output.lower_compile_ms);
-            timings.work("native-lower-work", output.lower_work_ms);
-            timings.work("native-compile-work", output.compile_work_ms);
-            timings.add("native-object", output.object_ms);
-            reused_functions += output.reused_functions;
-            compiled_functions += output.compiled_functions;
-            if let Some(path) = path {
-                timings.measure("native-object-cache-write", || {
-                    crate::cache::write(&path, &output.object)
-                });
+        let clock = std::time::Instant::now();
+        if let Some(path) = path {
+            crate::cache::write(&path, &output.object);
+        }
+        Ok(Object {
+            bytes: std::mem::take(&mut output.object),
+            output: Some(output),
+            cache_ms: [read, ms(clock)],
+        })
+    };
+    let objects = timings.measure("codegen-cranelift", || {
+        proverb_erase::map_items(pieces.len(), threads, emit)
+    });
+    let (mut reused, mut recomputed) = (0, 0);
+    let (mut reused_functions, mut compiled_functions) = (0, 0);
+    let mut files = Vec::new();
+    for ((module, piece, _), object) in pieces.iter().zip(objects) {
+        let object = object?;
+        let [read, write] = object.cache_ms;
+        timings.work("native-object-cache-read", read);
+        timings.work("native-object-cache-write", write);
+        match object.output {
+            None => reused += 1,
+            Some(output) => {
+                recomputed += 1;
+                timings.work("native-lower-work", output.lower_work_ms);
+                timings.work("native-compile-work", output.compile_work_ms);
+                timings.work("native-object", output.object_ms);
+                reused_functions += output.reused_functions;
+                compiled_functions += output.compiled_functions;
             }
-            output.object
-        };
-        files.push(scratch.write(&format!("module-{module}.o"), bytes)?);
+        }
+        files.push(scratch.write(&format!("module-{module}-{piece}.o"), object.bytes)?);
     }
     timings.reuse("native-object", reused, recomputed);
     timings.reuse("native-functions", reused_functions, compiled_functions);
@@ -1041,7 +1081,12 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     let toolchain = package
         .as_ref()
         .and_then(|input| input.resolution.toolchain.as_ref());
-    let mut loaded = pipeline::load(options, &mut timings, &mut inputs, package);
+    let consumer = if mode == Mode::Check && !options.executable_check {
+        pipeline::Consumer::Check
+    } else {
+        pipeline::Consumer::Complete
+    };
+    let mut loaded = pipeline::load(options, &mut timings, &mut inputs, package, consumer);
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
     for path in reports.into_iter().flatten() {
@@ -1090,6 +1135,11 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         Err(_) => return ExitCode::FAILURE,
     };
     if mode == Mode::Check {
+        if let Ok(loaded) = &loaded
+            && let Some(cache) = &loaded.metadata.cache
+        {
+            cache.publish_components();
+        }
         eprintln!(
             "Checked {}",
             options

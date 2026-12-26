@@ -1,0 +1,17 @@
+{
+  "question": "Can a function change what a closure passed to it needs?",
+  "spec": [
+    "fn.closure.needs.lent"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn exclusive() needs(&mut Abort) {}\nfn call_it(f: |u32| -> bool) -> bool needs(&mut Abort) {\n    exclusive();\n    f(1)\n}\n\nfn total() -> bool needs(&mut Abort) {\n    call_it(|x| needs(&Abort) { assert!(x < 9); true })\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Abort"
+  }
+}

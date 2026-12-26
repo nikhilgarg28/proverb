@@ -17,13 +17,17 @@ error[P0109]: `Area` is implemented for `Square` in a module that declares neith
 help: move the implementation to `app::shapes`, or wrap `Square` in a struct of this module
 
 error[P0109]: `Copy` is implemented for `Vec` in a module that declares neither
- --> app/misc/misc.prvb:8:6
-  |
-8 | impl Copy for Vec<u32> {}
-  |      ^^^^^^^^^^^^^^^^^ written here
-  |
-  = the trait is declared in `std::marker`, the type in `std::vec`, and this module is `app::misc`
-  = an implementation is written beside its trait or beside its type, so that there is at most one and it can be found
+   --> app/misc/misc.prvb:8:6
+    |
+  8 | impl Copy for Vec<u32, Malloc> {}
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^ written here
+   ::: std/vec_impl.prvb:457:8
+    |
+457 | struct Vec<T: ?Discard, A: ?Discard + Allocator> {
+    |        --- the type, declared here
+    |
+    = the trait is declared in `std::marker`, the type in `std::vec`, and this module is `app::misc`
+    = an implementation is written beside its trait or beside its type, so that there is at most one and it can be found
 help: wrap `Vec` in a struct of this module and implement `Copy` for that
 
 error[P0109]: `Drop` is implemented for `Square` in a module that declares neither
@@ -31,16 +35,16 @@ error[P0109]: `Drop` is implemented for `Square` in a module that declares neith
    |
 11 | impl Drop for Square { fn drop(&mut self) {} }
    |      ^^^^^^^^^^^^^^^ written here
-  ::: std/marker.prvb:9:11
+  ::: foundation/marker/drop.prvb:11:11
    |
- 9 | pub trait Drop {
+11 | pub trait Drop {
    |           ---- the trait, declared here
   ::: app/shapes/shapes.prvb:1:12
    |
  1 | pub struct Square { pub side: u32 }
    |            ------ the type, declared here
    |
-   = the trait is declared in `std::marker`, the type in `app::shapes`, and this module is `app::misc`
+   = the trait is declared in `foundation::marker`, the type in `app::shapes`, and this module is `app::misc`
    = an implementation is written beside its trait or beside its type, so that there is at most one and it can be found
 help: move the implementation to `app::shapes`, or wrap `Square` in a struct of this module
 

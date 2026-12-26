@@ -36,6 +36,43 @@ jobs:
           BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
         run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
 
+  incremental:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PROVERB_SYSROOT: ${{ github.workspace }}/compiler/target/incremental-sysroot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          shared-key: incremental-jitter
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test live revisions, persistent caches and Jitter execution
+        working-directory: compiler
+        run: |
+          ulimit -c 0
+          cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- \
+            chapter13_live_ chapter13_kv_ chapter13_jitter_ chapter13_linear_plans_ warm_source_ --test-threads=2
+      - name: Test Jitter
+        working-directory: jitter
+        run: cargo test --release --locked -p jitter
+      - name: Test Gravel recovery and independent publication
+        working-directory: jitter
+        run: cargo test --release --locked -p jitter-store --features gravel
+      - name: Keep static symbol tables out of the release executable hash
+        run: |
+          sections=$(readelf --wide --sections compiler/target/release/proverb)
+          if grep -q ' SYMTAB ' <<< "$sections"; then
+            echo "The release driver still carries a static symbol table" >&2
+            exit 1
+          fi
+      - name: Check incremental work budgets and fresh equivalence
+        run: python3 perf/incremental.py compiler/target/release/proverb
+
   repository:
     if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
@@ -145,8 +182,6 @@ jobs:
       # `--jitter` is a feature no other job builds. It is here, not in a job
       # of its own, because this job has the compiler built and Linux is the
       # only system Jitter runs on.
-      - name: Install LLVM runtime
-        run: sudo apt-get update && sudo apt-get install -y libllvm19
       - name: Build Proverb with Jitter
         working-directory: compiler
         run: cargo build --locked --package proverb-driver --features jitter
@@ -203,13 +238,15 @@ jobs:
           rm -rf ../litmus-chapter13
           ./.lake/build/bin/export chapter13 ../litmus-chapter13
           test -z "$(git status --porcelain -- ../litmus-chapter13)"
-      - name: Explicit proof terms against Lean's kernel
+      - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
-          (cd lean && lake build proof-kernel term-store)
+          (cd lean && lake build proof-kernel term-store proof-library)
           cd compiler
           cargo xtask diff-proof --fuzz 2000
           cargo xtask diff-store --fuzz 2000
+          cargo xtask diff-library
+          cargo xtask diff-programs
       - name: The compiler's lexer, parser, name resolution and type checking against their Lean references
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
@@ -224,11 +261,12 @@ jobs:
         run: cargo test -p proverb-driver --test organization -- --ignored
       - name: Install LLVM 19 (the repository job runs LLVM 23)
         run: sudo apt-get update && sudo apt-get install -y libllvm19
-      - name: Chapter 13 erasure, and C (sanitized), Cranelift and LLVM execution, against the model
+      - name: Chapter 13 instances and erasure, and C (sanitized), Cranelift and LLVM execution, against the model
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
-          (cd lean && lake build core-erase core-run)
+          (cd lean && lake build core-instances core-erase core-run)
           cd compiler
+          cargo xtask lean-compare instances
           cargo xtask lean-compare erase
           cargo xtask diff-run
       - name: Random chapter 13 programs, run by the model and by every backend, and planted checker mistakes

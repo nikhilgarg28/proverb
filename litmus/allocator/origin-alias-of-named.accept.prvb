@@ -1,0 +1,17 @@
+//~ question: May a C declaration name its block's origin by a constant that renames a named one?
+//~ spec: env.fresh, mem.block
+//~ rfc: 0090
+
+use foundation::corp::{AllocId, Fresh};
+use std::mem::Ptr;
+
+struct Pool {}
+const POOL: AllocId = AllocId::of<Pool>();
+const MINE: AllocId = (POOL);
+
+use "pool.h" {
+    trusted "takes back a block"
+    fn pool_put(p: Ptr<u8>, f: Fresh<{p.loc()}, 64, 16, MINE>);
+}
+
+fn main() {}

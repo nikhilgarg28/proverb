@@ -6,81 +6,125 @@
 use std::collections::HashMap;
 
 use super::error::{CoreError, Rule};
-use super::kernel::ty_params_in;
-use crate::chapter13::{Program, Ty};
+use super::kernel::logical_names;
+use super::lookup::declared;
+use super::naming::{Row, Table};
+use crate::chapter13::{EnumDecl, Impl, Program, StructDecl, Ty, TyParam};
+use crate::intern::FxSet;
 use proverb_store::terms::Store;
 
 type Chk<T> = Result<T, CoreError>;
 
-/// What sizes read: the store a logical type's term is in, and the
-/// implementation's type parameters, which a logical type names through
-/// their snapshot, model and model function variables.
-struct Sizes<'a> {
+/// What the terms of logical types are read by: the store they are in, and
+/// the implementation's type parameters, which they name in their own way.
+#[derive(Clone, Copy)]
+struct Terms<'a> {
     st: &'a Store,
-    vars: &'a [String],
+    params: &'a [TyParam],
 }
 
-impl Sizes<'_> {
-    /// Each name and type parameter written in a type, each occurrence
-    /// counted. A logical type counts the constants and the type parameters
-    /// its term names, each occurrence counted; its logical variables count
-    /// nothing.
-    fn size(&self, t: &Ty) -> usize {
+/// Count type nodes and parameter occurrences in one walk. Parameter names
+/// are borrowed and repeated once per occurrence. A logical type counts
+/// the constants and the type parameters its term names, each occurrence
+/// counted; its logical variables count nothing.
+#[derive(Clone, Default)]
+struct Measure<'a> {
+    size: usize,
+    params: Vec<&'a str>,
+    /// the const parameters, whose arguments have no size
+    consts: Vec<&'a str>,
+    associated: bool,
+}
+
+impl<'a> Measure<'a> {
+    fn of(terms: Terms<'a>, t: &'a Ty) -> Self {
+        let mut measure = Self::default();
+        measure.add(terms, t);
+        measure
+    }
+
+    fn add(&mut self, terms: Terms<'a>, t: &'a Ty) {
+        if let Ty::Logical { ty } = t {
+            let before = self.params.len();
+            let params = terms.params.iter().filter(|q| !q.r#const);
+            let params = params.map(|q| q.name.as_str());
+            self.size += logical_names(terms.st, params, ty, &mut self.params);
+            self.size += self.params.len() - before;
+            return;
+        }
+        if let Ty::Const { arg } | Ty::Array { len: arg, .. } = t {
+            self.consts.extend(arg.param());
+        }
+        if matches!(t, Ty::Const { .. }) {
+            return;
+        }
+        self.size += 1;
         match t {
+            Ty::Param { name } => self.params.push(name),
+            Ty::Assoc { .. } => self.associated = true,
             Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                1 + self.size(t)
+                self.add(terms, t)
             }
-            Ty::Tuple { elems: ts, .. }
-            | Ty::Named { args: ts, .. }
-            | Ty::Assoc { args: ts, .. } => 1 + ts.iter().map(|t| self.size(t)).sum::<usize>(),
+            Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
+                self.extend(terms, ts);
+            }
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-                1 + self.size(ret) + params.iter().map(|t| self.size(t)).sum::<usize>()
+                self.add(terms, ret);
+                self.extend(terms, params);
             }
-            Ty::Logical { .. } => {
-                let mut ps = vec![];
-                super::kernel::logical_names_in(self.st, self.vars, t, &mut ps) + ps.len()
-            }
-            _ => 1,
+            _ => {}
         }
     }
 
-    fn params(&self, ts: &[Ty]) -> Vec<String> {
-        let mut out = vec![];
-        ts.iter()
-            .for_each(|t| ty_params_in(self.st, self.vars, t, &mut out));
-        out
+    fn extend(&mut self, terms: Terms<'a>, ts: &'a [Ty]) {
+        for t in ts {
+            self.add(terms, t);
+        }
     }
 
-    /// `goal` is smaller (`strict`) or not larger than `head`.
-    fn sized_below(&self, strict: bool, goal: &[Ty], head: &[Ty]) -> bool {
-        let size = |ts: &[Ty]| ts.iter().map(|t| self.size(t)).sum::<usize>();
-        let (g, h) = (size(goal), size(head));
-        let (gp, hp) = (self.params(goal), self.params(head));
-        let occ = |ps: &[String], a: &str| ps.iter().filter(|p| *p == a).count();
-        (if strict { g < h } else { g <= h }) && gp.iter().all(|a| occ(&gp, a) <= occ(&hp, a))
+    fn parameters_in(&self, other: &Self) -> bool {
+        self.params.iter().all(|a| other.params.contains(a))
+            && self.consts.iter().all(|a| other.consts.contains(a))
     }
 
-    /// `X, B..` is below `H, A..`: `X` smaller than `H`, or not larger and
-    /// the whole goal smaller.
-    fn below(&self, goal: &[Ty], head: &[Ty]) -> bool {
-        let (Some(x), Some(h)) = (goal.first(), head.first()) else {
-            return false;
-        };
-        let (x, h) = (std::slice::from_ref(x), std::slice::from_ref(h));
-        self.sized_below(true, x, h)
-            || (self.sized_below(false, x, h) && self.sized_below(true, goal, head))
+    fn no_more_than(&self, other: &Self) -> bool {
+        let occ = |ps: &[&str], a: &str| ps.iter().filter(|p| **p == a).count();
+        self.size <= other.size
+            && self
+                .params
+                .iter()
+                .all(|a| occ(&self.params, a) <= occ(&other.params, a))
     }
 }
 
 pub(super) fn names_assoc(t: &Ty) -> bool {
-    match t {
-        Ty::Assoc { .. } => true,
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),
-        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            names_assoc(ret) || params.iter().any(names_assoc)
-        }
-        _ => false,
+    let mut goals = vec![];
+    assoc_goals(t, &mut goals);
+    !goals.is_empty()
+}
+
+/// Compare receivers first. Only a tie in size requires comparing
+/// the complete goals. Both comparisons count parameter multiplicity.
+struct Goal<'a> {
+    receiver: Measure<'a>,
+    full: Measure<'a>,
+}
+
+impl<'a> Goal<'a> {
+    fn new(terms: Terms<'a>, t: &'a Ty, args: &'a [Ty]) -> Self {
+        Self::with_receiver(terms, Measure::of(terms, t), args)
+    }
+
+    fn with_receiver(terms: Terms<'a>, receiver: Measure<'a>, args: &'a [Ty]) -> Self {
+        let mut full = receiver.clone();
+        full.extend(terms, args);
+        Self { receiver, full }
+    }
+
+    fn below(&self, head: &Self) -> bool {
+        self.receiver.no_more_than(&head.receiver)
+            && (self.receiver.size < head.receiver.size
+                || (self.full.size < head.full.size && self.full.no_more_than(&head.full)))
     }
 }
 
@@ -102,12 +146,66 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
     }
 }
 
+/// The type parameters of an implementation that only a binding fixes, `X`
+/// in `a: Source<Item = X>`: found in rounds, from those its type and
+/// arguments name, each by a bound whose own parameters are known.
+pub(super) fn fixed_params(st: &Store, i: &Impl) -> Vec<String> {
+    if i.type_params
+        .iter()
+        .all(|q| q.bounds.iter().all(|b| b.bindings.is_empty()))
+    {
+        return vec![];
+    }
+    let terms = Terms {
+        st,
+        params: &i.type_params,
+    };
+    let mut known = Goal::new(terms, &i.ty, &i.args).full.params;
+    let mut fixed = vec![];
+    loop {
+        let mut round = vec![];
+        for q in (i.type_params.iter()).filter(|q| known.contains(&q.name.as_str())) {
+            for b in &q.bounds {
+                let mut named = Measure::default();
+                named.extend(terms, &b.args);
+                if !named.params.iter().all(|a| known.contains(a)) {
+                    continue;
+                }
+                for (_, u) in &b.bindings {
+                    if let Ty::Param { name } = u
+                        && !known.contains(&name.as_str())
+                        && !round.contains(&name.as_str())
+                    {
+                        round.push(name.as_str());
+                    }
+                }
+            }
+        }
+        if round.is_empty() {
+            return fixed;
+        }
+        fixed.extend(round.iter().map(|a| a.to_string()));
+        known.extend(round);
+    }
+}
+
 /// `core.check.impl.founded` and `core.check.impl.founded.assoc`, per
-/// implementation.
+/// implementation. A bound that names an associated type, or a parameter
+/// that only a binding fixes, may be any size: Core follows the evidence it
+/// is given and looks for no implementation.
 pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
-    for i in &p.impls {
-        let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
-        let sz = Sizes { st, vars: &vars };
+    check_impls(st, p.impls.iter())
+}
+
+// The only input to this judgment is the implementation itself, with the
+// terms it writes. In particular it cannot resolve associated types against
+// later impls.
+pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Impl>) -> Chk<()> {
+    for i in impls {
+        let terms = Terms {
+            st,
+            params: &i.type_params,
+        };
         // the error is the implementation's first member's, as the trait
         // checks name it (`CoreError.orDecl`)
         let owner = i
@@ -121,56 +219,53 @@ pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
             )
             .or_decl(owner))
         };
-        let head: Vec<Ty> = std::iter::once(i.ty.clone())
-            .chain(i.args.iter().cloned())
-            .collect();
-        if head.iter().any(names_assoc) {
+        let head = Goal::new(terms, &i.ty, &i.args);
+        if head.full.associated {
             return bad(
                 Rule::CheckImplFounded,
                 "its type or arguments name an associated type".into(),
             );
         }
-        let in_head = sz.params(&head);
+        let fixed = fixed_params(st, i);
+        let mut known = head.full.clone();
+        known.params.extend(fixed.iter().map(String::as_str));
+        let names_fixed = |m: &Measure<'_>| fixed.iter().any(|a| m.params.contains(&a.as_str()));
         for q in &i.type_params {
             for b in &q.bounds {
-                let goal: Vec<Ty> = std::iter::once(Ty::Param {
-                    name: q.name.clone(),
-                })
-                .chain(b.args.iter().cloned())
-                .collect();
+                let goal = Goal::with_receiver(
+                    terms,
+                    Measure {
+                        size: 1,
+                        params: vec![&q.name],
+                        ..Measure::default()
+                    },
+                    &b.args,
+                );
                 let shown = format!("{}: {}", q.name, b.r#trait);
-                if b.args.iter().any(names_assoc) {
-                    return bad(
-                        Rule::CheckImplFounded,
-                        format!("the bound {shown} names an associated type"),
-                    );
-                }
-                if !sz.params(&goal).iter().all(|a| in_head.contains(a)) {
+                if !goal.full.parameters_in(&known) {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} names a parameter not in its type or arguments"),
                     );
                 }
-                if !sz.below(&goal, &head) {
+                let projected = goal.full.associated || names_fixed(&goal.full);
+                if !projected && !goal.below(&head) {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} is not below the implemented type"),
                     );
                 }
                 // a binding `N = U` names no associated type, and only
-                // parameters of the head
+                // parameters of the head or that a binding fixes
                 for (n, u) in &b.bindings {
-                    if names_assoc(u) {
+                    let binding = Measure::of(terms, u);
+                    if binding.associated {
                         return bad(
                             Rule::CheckImplFounded,
                             format!("the binding {n} of {shown} names an associated type"),
                         );
                     }
-                    if !sz
-                        .params(std::slice::from_ref(u))
-                        .iter()
-                        .all(|a| in_head.contains(a))
-                    {
+                    if !binding.parameters_in(&known) {
                         return bad(
                             Rule::CheckImplFounded,
                             format!(
@@ -185,13 +280,14 @@ pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
             let mut goals = vec![];
             assoc_goals(t, &mut goals);
             for g in goals {
-                if g.iter().any(names_assoc) {
+                let goal = g.split_first().map(|(t, args)| Goal::new(terms, t, args));
+                if (goal.as_ref()).is_some_and(|x| x.full.associated || names_fixed(&x.full)) {
                     return bad(
                         Rule::CheckImplFoundedAssoc,
                         format!("{n} names an associated type of an associated type"),
                     );
                 }
-                if !sz.below(g, &head) {
+                if !goal.is_some_and(|x| x.below(&head)) {
                     return bad(
                         Rule::CheckImplFoundedAssoc,
                         format!(
@@ -259,24 +355,116 @@ pub(super) fn inline_params(held: &Held, t: &Ty) -> Vec<String> {
 /// A declaration's name, type parameters and the types it holds.
 type InlineDecl<'p> = (&'p str, Vec<&'p str>, Vec<&'p Ty>);
 
+fn inline_struct(d: &StructDecl) -> InlineDecl<'_> {
+    (
+        &d.name,
+        d.type_params.iter().map(|q| q.name.as_str()).collect(),
+        d.fields.iter().map(|f| &f.1).collect(),
+    )
+}
+
+fn inline_enum(d: &EnumDecl) -> InlineDecl<'_> {
+    (
+        &d.name,
+        d.type_params.iter().map(|q| q.name.as_str()).collect(),
+        d.variants.iter().flat_map(|v| v.1.iter()).collect(),
+    )
+}
+
 fn inline_decls(p: &Program) -> Vec<InlineDecl<'_>> {
-    p.structs
-        .iter()
-        .map(|d| {
-            (
-                d.name.as_str(),
-                d.type_params.iter().map(|q| q.name.as_str()).collect(),
-                d.fields.iter().map(|f| &f.1).collect(),
-            )
-        })
-        .chain(p.enums.iter().map(|d| {
-            (
-                d.name.as_str(),
-                d.type_params.iter().map(|q| q.name.as_str()).collect(),
-                d.variants.iter().flat_map(|v| v.1.iter()).collect(),
-            )
-        }))
-        .collect()
+    let structs = p.structs.iter().map(inline_struct);
+    structs.chain(p.enums.iter().map(inline_enum)).collect()
+}
+
+/// The definitions of each associated type, by `I|N`.
+type InlineDefs<'p> = HashMap<String, Vec<&'p Ty>>;
+
+fn defined<'p>(i: &'p Impl, defs: &mut InlineDefs<'p>) {
+    for (m, t) in &i.assoc_tys {
+        let name = format!("{}|{m}", i.r#trait);
+        defs.entry(name).or_default().push(t);
+    }
+}
+
+/// The declarations and the associated types that some types can hold
+/// inline, directly or through others: those of a program that the finite
+/// types of some of its declarations depend on.
+struct Inline<'p> {
+    program: &'p Program,
+    decls: Vec<InlineDecl<'p>>,
+    defs: InlineDefs<'p>,
+    seen: FxSet<&'p str>,
+    traits: FxSet<&'p str>,
+    open: Vec<&'p Ty>,
+}
+
+impl<'p> Inline<'p> {
+    fn decl(&mut self, d: InlineDecl<'p>) {
+        if self.seen.insert(d.0) {
+            self.open.extend(&d.2);
+            self.decls.push(d);
+        }
+    }
+
+    fn definitions(&mut self, of: &'p str) {
+        if self.traits.insert(of) {
+            for i in self.program.implementations_of(of) {
+                self.open.extend(i.assoc_tys.iter().map(|(_, t)| t));
+                defined(i, &mut self.defs);
+            }
+        }
+    }
+
+    fn follow(&mut self) {
+        while let Some(t) = self.open.pop() {
+            match t {
+                Ty::Tuple { elems, .. } => self.open.extend(elems),
+                Ty::Array { elem, .. } | Ty::Slice { elem } => self.open.push(elem),
+                Ty::Any { body, .. } => self.open.push(body),
+                Ty::Named { name, args, .. } => {
+                    self.open.extend(args);
+                    if let Some(d) = declared(&self.program.structs, name) {
+                        self.decl(inline_struct(d));
+                    } else if let Some(d) = declared(&self.program.enums, name) {
+                        self.decl(inline_enum(d));
+                    }
+                }
+                Ty::Assoc { r#trait, args, .. } => {
+                    self.open.extend(args);
+                    self.definitions(r#trait);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// [`finite_ok`] of a program in which only declarations that lead to one of
+/// these rows can hold themselves inline, or hold a parameter that they did
+/// not: every other one was fine before.
+pub(super) fn finite_from(p: &Program, rows: impl Iterator<Item = Row>) -> Chk<()> {
+    let mut inline = Inline {
+        program: p,
+        decls: vec![],
+        defs: HashMap::new(),
+        seen: FxSet::default(),
+        traits: FxSet::default(),
+        open: vec![],
+    };
+    for (table, i) in rows {
+        match table {
+            Table::Struct => inline.decl(inline_struct(&p.structs[i])),
+            Table::Enum => inline.decl(inline_enum(&p.enums[i])),
+            Table::Impl if !p.impls[i].assoc_tys.is_empty() => {
+                inline.definitions(&p.impls[i].r#trait);
+            }
+            _ => {}
+        }
+    }
+    inline.follow();
+    let result = finite(&inline.decls, &inline.defs);
+    debug_assert_eq!(result.is_ok(), finite_ok(p).is_ok());
+    result
 }
 
 /// For each struct and enum, which of its parameters it holds inline
@@ -311,21 +499,115 @@ fn held_of(decls: &[InlineDecl<'_>]) -> Held {
     held
 }
 
+/// The structs and enums a type mentions, in every position.
+fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
+    match t {
+        Ty::Named { name, args, .. } => {
+            out.push(name);
+            args.iter().for_each(|t| mentioned(t, out));
+        }
+        Ty::Tuple { elems: args, .. } | Ty::Assoc { args, .. } => {
+            args.iter().for_each(|t| mentioned(t, out));
+        }
+        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Ptr { target: t } => {
+            mentioned(t, out);
+        }
+        Ty::Any { body, .. } => mentioned(body, out),
+        _ => {}
+    }
+}
+
+/// The structs and enums whose values a value of the type holds, in its
+/// fields' types as they are written: not what a pointer points at
+/// (`heldBy`).
+pub fn held_by<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
+    match t {
+        Ty::Named { name, args, .. } => {
+            out.push(name);
+            args.iter().for_each(|t| held_by(t, out));
+        }
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| held_by(t, out)),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => held_by(elem, out),
+        _ => {}
+    }
+}
+
+/// Whether a value of the type holds one of an associated type, whose
+/// struct or enum the type as it is written does not name
+/// (`holdsProjection`).
+fn holds_projection(t: &Ty) -> bool {
+    match t {
+        Ty::Assoc { .. } => true,
+        Ty::Named { args: ts, .. } | Ty::Tuple { elems: ts, .. } => ts.iter().any(holds_projection),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => holds_projection(elem),
+        _ => false,
+    }
+}
+
+/// Whether `found` holds of the type of a field of the struct or enum
+/// `name`, or of one of a declaration that these fields name, themselves or
+/// through its own. `names` says what a field's type names
+/// (`Program.reached`).
+fn reaches<'p>(
+    p: &'p Program,
+    name: &'p str,
+    names: impl Fn(&'p Ty, &mut Vec<&'p str>),
+    found: impl Fn(&'p Ty) -> bool,
+) -> bool {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut next = vec![name];
+    while let Some(n) = next.pop() {
+        let fields: Vec<&Ty> = if let Some(d) = declared(&p.structs, n) {
+            d.fields.iter().map(|f| &f.1).collect()
+        } else if let Some(d) = declared(&p.enums, n) {
+            d.variants.iter().flat_map(|v| &v.1).collect()
+        } else {
+            vec![]
+        };
+        if fields.iter().any(|t| found(t)) {
+            return true;
+        }
+        let mut here = vec![];
+        fields.into_iter().for_each(|t| names(t, &mut here));
+        next.extend(here.into_iter().filter(|n| seen.insert(n)));
+    }
+    false
+}
+
+/// Whether the fields of the struct or enum `name` mention it, themselves
+/// or through the fields of the declarations they mention
+/// (`Program.mentionsItself`).
+pub fn mentions_itself(p: &Program, name: &str) -> bool {
+    reaches(p, name, mentioned, |t| {
+        let mut here = vec![];
+        mentioned(t, &mut here);
+        here.contains(&name)
+    })
+}
+
+/// Whether the struct or enum `name` has its own model or may hold a value
+/// of a struct that has one (`Program.holdsOwn`).
+pub(super) fn declares_own(p: &Program, name: &str) -> bool {
+    let own = |n: &str| declared(&p.structs, n).is_some_and(|d| d.own.is_some());
+    let holds = |t: &'_ Ty| {
+        let mut here = vec![];
+        held_by(t, &mut here);
+        holds_projection(t) || here.into_iter().any(own)
+    };
+    own(name) || p.structs.iter().any(|d| d.own.is_some()) && reaches(p, name, held_by, holds)
+}
+
 /// `types.decl.finite`: no struct or enum holds a value of its own type
 /// inline, also through the associated types implementations give. The
 /// graph is built once and its cycles found in one pass.
 pub fn finite_ok(p: &Program) -> Chk<()> {
-    let decls = inline_decls(p);
-    let held = held_of(&decls);
-    // the definitions of each associated type, by `I|N`
-    let mut defs: HashMap<String, Vec<&Ty>> = HashMap::new();
-    for i in &p.impls {
-        for (m, t) in &i.assoc_tys {
-            defs.entry(format!("{}|{m}", i.r#trait))
-                .or_default()
-                .push(t);
-        }
-    }
+    let mut defs = InlineDefs::new();
+    p.impls.iter().for_each(|i| defined(i, &mut defs));
+    finite(&inline_decls(p), &defs)
+}
+
+fn finite(decls: &[InlineDecl<'_>], defs: &InlineDefs<'_>) -> Chk<()> {
+    let held = held_of(decls);
     // nodes: the declarations first, then each associated type met
     let mut names: Vec<String> = decls.iter().map(|d| d.0.to_string()).collect();
     let mut index: HashMap<String, usize> = names
@@ -414,6 +696,44 @@ mod tests {
     }
 
     #[test]
+    fn shared_termination_checks_preserve_prefix_and_client_errors() {
+        let good = imp(
+            wrap(param("T")),
+            "Tr",
+            json!([{"name":"T","bounds":[]}]),
+            json!([]),
+        );
+        let bad = imp(
+            assoc("Src", "Item", param("T")),
+            "Tr",
+            json!([{"name":"T","bounds":[]}]),
+            json!([]),
+        );
+        let base = program(json!({"impls":[good]}));
+        let mut extended = base.clone();
+        let invalid = program(json!({"impls":[bad]}));
+        extended.impls.push(invalid.impls[0].clone());
+        let admit = |p: &Program| {
+            super::super::kernel::LibraryKernel::admit(&mut crate::chapter13::new_store(), p)
+                .ok()
+                .unwrap()
+        };
+        let checks = admit(&base);
+        let st = &crate::chapter13::new_store();
+        assert!(checks.founded_ok(st, &base).is_ok());
+        for client in [&extended, &invalid, &base] {
+            assert_eq!(checks.founded_ok(st, client), founded_ok(st, client));
+        }
+        let bad_prefix = admit(&invalid);
+        for _ in 0..2 {
+            assert_eq!(
+                bad_prefix.founded_ok(st, &invalid),
+                founded_ok(st, &invalid)
+            );
+        }
+    }
+
+    #[test]
     fn termination_by_form() {
         let t = param("T");
         let cases = [
@@ -436,6 +756,72 @@ mod tests {
                     json!([]),
                 ),
                 "core.check.impl.founded",
+            ),
+            (
+                "bound on a parameter a binding fixes",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "ok",
+            ),
+            (
+                "bound on an associated type through two bindings",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("V")]]}]},
+                        {"name": "V", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "ok",
+            ),
+            (
+                "binding to a type over a fresh parameter",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", wrap(param("U"))]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "core.check.impl.founded",
+            ),
+            (
+                "binding to an associated type",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", assoc("Src", "Item", param("T"))]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "core.check.impl.founded",
+            ),
+            (
+                "associated type of a fixed parameter",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([["N", assoc("Src", "Item", param("U"))]]),
+                ),
+                "core.check.impl.founded.assoc",
             ),
             (
                 "head names an associated type",
@@ -540,6 +926,34 @@ mod tests {
             let p = program_in(&mut st, json!({"impls": [imp(head, "Tr", params, assocs)]}));
             assert_eq!(rule(founded_ok(&st, &p)), want, "{name}");
         }
+    }
+
+    #[test]
+    fn receiver_ties_compare_the_whole_goal_with_multiplicity() {
+        let t = param("T");
+        let check = |receiver, head_arg, bound_arg| {
+            let mut i = imp(
+                receiver,
+                "Tr",
+                json!([{"name": "T", "bounds": [{"trait": "Tr", "args": [bound_arg]}]}]),
+                json!([]),
+            );
+            i["args"] = json!([head_arg]);
+            let p = program(json!({"impls": [i]}));
+            rule(founded_ok(&crate::chapter13::new_store(), &p))
+        };
+        assert_eq!(check(t.clone(), wrap(t.clone()), t.clone()), "ok");
+        // Smaller, but T occurs twice in the goal and just once in the head.
+        assert_eq!(
+            check(t.clone(), wrap(param("U")), t.clone()),
+            "core.check.impl.founded"
+        );
+        assert_eq!(
+            check(t.clone(), t.clone(), t.clone()),
+            "core.check.impl.founded"
+        );
+        // A strictly smaller receiver wins even with a larger argument.
+        assert_eq!(check(wrap(t.clone()), t.clone(), wrap(wrap(t))), "ok");
     }
 
     #[test]

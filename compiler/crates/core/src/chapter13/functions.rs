@@ -4,6 +4,7 @@
 use super::{FnSig, Program, Stmt};
 use crate::intern::FxMap;
 use std::collections::hash_map::Entry;
+use std::sync::{Arc, OnceLock};
 
 pub(super) struct Function<'p> {
     name: &'p str,
@@ -14,142 +15,397 @@ pub(super) struct Function<'p> {
     pub body: Option<(Slot, &'p Stmt)>,
 }
 
-/// Rows are in signature order. Body order is independent and determines
-/// the first diagnostic. Secondary indexes contain only row numbers.
-/// A read-only view of a program. Building the view does not validate it.
-pub struct Functions<'p> {
-    names: FxMap<&'p str, usize>,
-    rows: Vec<Function<'p>>,
-    ordinary_end: usize,
+/// The index owns positions, never references into a particular program.
+/// It can be used again after the checker proves the same name, signature
+/// and body positions, and the same implementations. Ordinary construction
+/// still validates duplicates, and so does [`Directory::revise`].
+#[derive(Default)]
+pub struct Directory {
+    names: Names,
+    /// Where the body of each ordinary signature is.
+    slots: Vec<Option<usize>>,
+    /// The signature of each ordinary body.
     order: Vec<usize>,
+    /// Read from the implementations alone, so revisions share it.
+    scopes: Arc<OnceLock<FxMap<String, ScopeMember>>>,
+}
+
+/// The table and the position of a function's signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Ordinary(usize),
+    Erased(usize),
+}
+
+/// The row of each name. A revision shares the map of the program it came
+/// from, and holds what differs.
+#[derive(Clone, Default)]
+struct Names {
+    first: Arc<FxMap<String, Row>>,
+    later: FxMap<String, Option<Row>>,
+}
+
+impl Names {
+    /// How many differences a revision takes along before they become part
+    /// of the map.
+    const LATER: usize = 512;
+
+    fn get(&self, name: &str) -> Option<Row> {
+        match self.later.get(name) {
+            Some(row) => *row,
+            None => self.first.get(name).copied(),
+        }
+    }
+
+    /// The row that had the name before.
+    fn set(&mut self, name: &str, row: Option<Row>) -> Option<Row> {
+        let old = self.get(name);
+        self.later.insert(name.to_owned(), row);
+        old
+    }
+
+    fn settle(&mut self) {
+        if self.later.len() <= Self::LATER {
+            return;
+        }
+        let first = Arc::make_mut(&mut self.first);
+        for (name, row) in self.later.drain() {
+            match row {
+                Some(row) => first.insert(name, row),
+                None => first.remove(&name),
+            };
+        }
+    }
+}
+
+/// What a function is to the implementations of the scope traits
+/// (`core.check.enter`).
+#[derive(Default)]
+pub(super) struct ScopeMember {
+    /// the first implementation that names it for `enter`
+    pub enter: Option<usize>,
+    /// that one names it for `exit`
+    pub exit: bool,
+}
+
+/// `r#trait` is the language item `scope` or `scope_mut`
+/// (`Kernel.isScopeTrait`).
+pub(super) fn is_scope_trait(p: &Program, r#trait: &str) -> bool {
+    [&p.scope_trait, &p.scope_trait_mut]
+        .into_iter()
+        .any(|t| t.as_deref() == Some(r#trait))
+}
+
+fn scope_members(p: &Program) -> FxMap<String, ScopeMember> {
+    let mut members: FxMap<String, ScopeMember> = FxMap::default();
+    for (i, d) in p.impls.iter().enumerate() {
+        if !is_scope_trait(p, &d.r#trait) {
+            continue;
+        }
+        for (member, function) in &d.members {
+            match member.as_str() {
+                "enter" => {
+                    let known = members.entry(function.clone()).or_default();
+                    known.enter.get_or_insert(i);
+                }
+                "exit" => members.entry(function.clone()).or_default().exit = true,
+                _ => {}
+            }
+        }
+    }
+    members
+}
+
+impl Directory {
+    /// Ordinary slots only. This requires neither a decoded signature
+    /// nor a body. Inline erased functions have no ordinary positions.
+    pub fn positions(&self, name: &str) -> Option<(usize, Option<usize>)> {
+        match self.names.get(name)? {
+            Row::Ordinary(i) => Some((i, self.slots[i])),
+            Row::Erased(_) => None,
+        }
+    }
+
+    /// The position of an erased function.
+    pub fn erased(&self, name: &str) -> Option<usize> {
+        match self.names.get(name)? {
+            Row::Ordinary(_) => None,
+            Row::Erased(i) => Some(i),
+        }
+    }
+
+    /// Whether the functions at the same places have a body.
+    pub(super) fn defines_as(&self, other: &Self) -> bool {
+        let defined = |d: &'_ Self| d.slots.iter().map(Option::is_some).collect::<Vec<_>>();
+        std::ptr::eq(self, other) || defined(self) == defined(other)
+    }
+
+    /// The index of `new`, which differs from the program `old` of this one
+    /// in the ordinary signatures and bodies at these positions alone. None
+    /// if two functions or two bodies of `new` have one name, or a body has
+    /// no signature.
+    pub(super) fn revise(
+        &self,
+        old: &Program,
+        new: &Program,
+        signatures: &[usize],
+        bodies: &[usize],
+    ) -> Option<Self> {
+        let (mut names, mut slots) = (self.names.clone(), self.slots.clone());
+        let mut order = self.order.clone();
+        // What stood at a position goes first, for a row can have moved.
+        for &b in bodies {
+            if let Some(&i) = order.get(b) {
+                slots[i] = None;
+            }
+        }
+        let mut unplaced = bodies.to_vec();
+        for &i in signatures {
+            if i < old.fns.len() {
+                names.set(old.fns.name(i), None);
+                unplaced.extend(slots[i].take());
+            }
+        }
+        slots.resize(new.fns.len(), None);
+        order.resize(new.bodies.len(), 0);
+        for &i in signatures {
+            if i < new.fns.len() && names.set(new.fns.name(i), Some(Row::Ordinary(i))).is_some() {
+                return None;
+            }
+        }
+        for b in unplaced {
+            let Some((name, _)) = new.bodies.get(b) else {
+                continue;
+            };
+            let Some(Row::Ordinary(i)) = names.get(name) else {
+                return None;
+            };
+            if slots[i].replace(b).is_some() {
+                return None;
+            }
+            order[b] = i;
+        }
+        names.settle();
+        Some(Self {
+            names,
+            slots,
+            order,
+            scopes: self.scopes.clone(),
+        })
+    }
+
+    /// Read the implementations again: they are others now.
+    pub(super) fn forget_implementations(&mut self) {
+        self.scopes = Default::default();
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn assert_same(&self, whole: &Self) {
+        fn rows(names: &Names) -> std::collections::BTreeMap<&str, Row> {
+            let first = names.first.iter().map(|(n, row)| (n.as_str(), Some(*row)));
+            let later = names.later.iter().map(|(n, row)| (n.as_str(), *row));
+            let rows: std::collections::BTreeMap<_, _> = first.chain(later).collect();
+            rows.into_iter()
+                .filter_map(|(n, row)| Some((n, row?)))
+                .collect()
+        }
+        assert_eq!(rows(&self.names), rows(&whole.names));
+        assert_eq!((&self.slots, &self.order), (&whole.slots, &whole.order));
+    }
+}
+
+pub struct Functions<'p> {
+    p: &'p Program,
+    pub(super) directory: Arc<Directory>,
     pub(super) duplicate: Option<String>,
     pub(super) body_error: Option<(&'p str, &'static str)>,
 }
 
 impl<'p> Functions<'p> {
     pub fn new(p: &'p Program) -> Self {
-        let mut rows = Vec::with_capacity(p.fns.len() + p.erased_fns.len());
-        rows.extend(p.fns.iter().enumerate().map(|(i, (name, sig))| Function {
-            name,
-            sig,
-            signature: Some(i),
-            body: None,
-        }));
-        let ordinary_end = rows.len();
-        rows.extend(
-            p.erased_fns
-                .iter()
-                .enumerate()
-                .map(|(i, (name, (sig, b)))| Function {
-                    name,
-                    sig,
-                    signature: None,
-                    body: b.as_ref().map(|b| (Slot::Erased(i), b)),
-                }),
-        );
         let mut names = FxMap::default();
-        names.reserve(rows.len());
+        names.reserve(p.fns.len() + p.erased_fns.len());
         let mut duplicate = None;
-        for (i, row) in rows.iter().enumerate() {
-            // Keep the first match for provisional search. Final checking
-            // reports the first collision before any body error.
-            match names.entry(row.name) {
+        let ordinary = p
+            .fns
+            .names()
+            .enumerate()
+            .map(|(i, n)| (n, Row::Ordinary(i)));
+        let erased = p.erased_fns.iter().enumerate();
+        for (n, row) in ordinary.chain(erased.map(|(i, r)| (&r.0, Row::Erased(i)))) {
+            match names.entry(n.clone()) {
                 Entry::Vacant(e) => {
-                    e.insert(i);
+                    e.insert(row);
                 }
                 Entry::Occupied(e) => {
-                    duplicate.get_or_insert_with(|| e.key().to_string());
+                    duplicate.get_or_insert_with(|| e.key().clone());
                 }
             }
         }
+        let mut slots = vec![None; p.fns.len()];
         let mut order = Vec::with_capacity(p.bodies.len());
         let mut body_error = None;
-        for (i, (n, b)) in p.bodies.iter().enumerate() {
-            let Some(&id) = names.get(n.as_str()).filter(|&&id| id < ordinary_end) else {
-                body_error.get_or_insert((n.as_str(), "a body with no signature"));
+        for (i, n) in p.bodies.names().enumerate() {
+            let Some(&Row::Ordinary(id)) = names.get(n) else {
+                body_error.get_or_insert((n, "a body with no signature"));
                 continue;
             };
-            let slot = &mut rows[id].body;
-            if slot.is_some() {
-                body_error.get_or_insert((n.as_str(), "duplicate function body"));
+            if slots[id].is_some() {
+                body_error.get_or_insert((n, "duplicate function body"));
                 continue;
             }
-            *slot = Some((Slot::Ordinary(i), b));
+            slots[id] = Some(i);
             order.push(id);
         }
         Self {
-            names,
-            rows,
-            ordinary_end,
-            order,
+            p,
+            directory: Arc::new(Directory {
+                names: Names {
+                    first: Arc::new(names),
+                    ..Default::default()
+                },
+                slots,
+                order,
+                scopes: Default::default(),
+            }),
             duplicate,
             body_error,
         }
     }
-    /// Erasure sees only ordinary declarations with runtime signatures.
-    pub fn runtime(&self, name: &str) -> Option<(&'p FnSig, Option<&'p Stmt>)> {
-        let row = self.get(name)?;
-        (row.signature.is_some() && !row.sig.erased).then(|| (row.sig, row.body.map(|(_, b)| b)))
+
+    pub fn into_positions(self) -> super::check::FunctionPositions {
+        self.directory
     }
 
+    pub(super) fn retained(p: &'p Program, directory: Arc<Directory>) -> Self {
+        Self {
+            p,
+            directory,
+            duplicate: None,
+            body_error: None,
+        }
+    }
+
+    fn row(&self, row: Row) -> Function<'p> {
+        match row {
+            Row::Ordinary(id) => {
+                let (name, sig) = &self.p.fns[id];
+                let body = self.directory.slots[id];
+                Function {
+                    name,
+                    sig,
+                    signature: Some(id),
+                    body: body.map(|i| (Slot::Ordinary(i), &self.p.bodies[i].1)),
+                }
+            }
+            Row::Erased(i) => {
+                let (name, (sig, body)) = &self.p.erased_fns[i];
+                Function {
+                    name,
+                    sig,
+                    signature: None,
+                    body: body.as_ref().map(|b| (Slot::Erased(i), b)),
+                }
+            }
+        }
+    }
+
+    pub(super) fn scope_member(&self, name: &str) -> Option<&ScopeMember> {
+        self.directory
+            .scopes
+            .get_or_init(|| scope_members(self.p))
+            .get(name)
+    }
+
+    pub fn runtime(&self, name: &str) -> Option<(&'p FnSig, Option<&'p Stmt>)> {
+        let row = self.ordinary_by_name(name)?;
+        (!row.sig.erased).then(|| (row.sig, row.body.map(|(_, b)| b)))
+    }
     pub fn runtime_names(&self) -> impl Iterator<Item = &'p str> + '_ {
         self.ordinary()
             .filter_map(|(n, s, _)| (!s.erased).then_some(n))
     }
-
-    pub(super) fn ordinary_by_name(&self, name: &str) -> Option<&Function<'p>> {
+    pub(super) fn ordinary_by_name(&self, name: &str) -> Option<Function<'p>> {
         self.get(name).filter(|r| r.signature.is_some())
     }
-
-    pub(super) fn get(&self, name: &str) -> Option<&Function<'p>> {
-        self.names.get(name).map(|&id| &self.rows[id])
+    pub(super) fn get(&self, name: &str) -> Option<Function<'p>> {
+        self.directory.names.get(name).map(|row| self.row(row))
     }
-
     pub(super) fn ordinary(&self) -> impl Iterator<Item = (&'p str, &'p FnSig, bool)> + '_ {
-        self.rows[..self.ordinary_end]
+        self.p
+            .fns
             .iter()
-            .map(|r| (r.name, r.sig, r.body.is_some()))
+            .enumerate()
+            .map(|(i, (name, sig))| (name.as_str(), sig, self.directory.slots[i].is_some()))
     }
-
-    pub(super) fn signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
-        self.rows.iter().map(|r| (r.name, r.sig))
+    pub(super) fn admission(
+        &self,
+    ) -> impl Iterator<Item = (usize, (&'p str, &'p FnSig, bool))> + '_ {
+        self.p
+            .fns
+            .admission()
+            .map(|(i, (n, s))| (i, (n.as_str(), s, self.directory.slots[i].is_some())))
     }
-
+    pub(super) fn admission_signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
+        self.admission()
+            .map(|(_, (n, s, _))| (n, s))
+            .chain(self.erased().map(|(n, s, _)| (n, s)))
+    }
     pub(super) fn erased(
         &self,
     ) -> impl Iterator<Item = (&'p str, &'p FnSig, Option<&'p Stmt>)> + '_ {
-        self.rows[self.ordinary_end..]
+        self.p
+            .erased_fns
             .iter()
-            .map(|r| (r.name, r.sig, r.body.map(|(_, b)| b)))
+            .map(|(n, (s, b))| (n.as_str(), s, b.as_ref()))
     }
-
-    fn ordinary_bodies(&self) -> impl Iterator<Item = &Function<'p>> {
-        self.order.iter().map(|&id| &self.rows[id])
+    /// Every signature but those of the ordinary functions before `from`.
+    pub(super) fn signatures(
+        &self,
+        from: usize,
+    ) -> impl Iterator<Item = (&'p str, &'p FnSig)> + '_ {
+        let ordinary = self.p.fns.iter().skip(from).map(|(n, s)| (n.as_str(), s));
+        ordinary.chain(self.erased().map(|(n, s, _)| (n, s)))
     }
-
-    fn inline_bodies(&self) -> impl Iterator<Item = &Function<'p>> {
-        self.rows[self.ordinary_end..].iter()
+    /// The bodies that are to be checked, by their function's name.
+    pub(super) fn named_bodies<'a>(
+        &'a self,
+        base: Option<&'a Program>,
+    ) -> impl Iterator<Item = (&'p str, &'p Stmt)> + 'a {
+        let jobs = self.jobs(base).filter(|b| !b.checked);
+        jobs.map(|b| (b.name, b.body))
     }
-
-    /// Preserve the model's order of trait value constants.
-    pub(super) fn bodies(&self) -> impl Iterator<Item = &'p Stmt> + '_ {
-        self.named_bodies().map(|(_, body)| body)
+    fn ordinary_bodies(&self, checked: usize) -> impl Iterator<Item = Function<'p>> + '_ {
+        // Non-erased library bodies have no cycle checks or client jobs.
+        self.directory
+            .order
+            .iter()
+            .enumerate()
+            .filter(move |&(i, &id)| i >= checked || self.p.fns.erased(id))
+            .map(|(_, &id)| self.row(Row::Ordinary(id)))
     }
-
-    /// Each body with its function's name, in the order of [`Self::bodies`].
-    pub(super) fn named_bodies(&self) -> impl Iterator<Item = (&'p str, &'p Stmt)> + '_ {
-        self.ordinary_bodies()
-            .chain(self.inline_bodies())
-            .filter_map(|r| Some((r.name, r.body?.1)))
+    fn inline_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {
+        (0..self.p.erased_fns.len()).map(|i| self.row(Row::Erased(i)))
     }
-
+    pub(super) fn ordinary_job(&self, i: usize) -> Body<'p> {
+        let r = self.row(Row::Ordinary(self.directory.order[i]));
+        let (slot, body) = r.body.unwrap();
+        Body {
+            signature: r.signature,
+            slot,
+            name: r.name,
+            sig: r.sig,
+            body,
+            checked: false,
+        }
+    }
     /// The diagnostic order starts with inline bodies.
     pub(super) fn jobs<'a>(
         &'a self,
         base: Option<&'a Program>,
     ) -> impl Iterator<Item = Body<'p>> + 'a {
         self.inline_bodies()
-            .chain(self.ordinary_bodies())
+            .chain(self.ordinary_bodies(base.map_or(0, |p| p.bodies.len())))
             .filter_map(move |r| {
                 let (slot, body) = r.body?;
                 let checked = base.is_some_and(|p| match slot {
@@ -181,6 +437,13 @@ impl Slot {
         match self {
             Self::Ordinary(i) => &mut p.bodies[i].1,
             Self::Erased(i) => p.erased_fns[i].1.1.as_mut().expect("admitted erased body"),
+        }
+    }
+
+    pub fn ordinary(self) -> Option<usize> {
+        match self {
+            Self::Ordinary(i) => Some(i),
+            Self::Erased(_) => None,
         }
     }
 

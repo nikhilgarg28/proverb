@@ -69,7 +69,7 @@ fn elaborate_source(
     {
         return Err(("typed trees", format!("{}: {}", d.code, d.message)));
     }
-    chapter13_program(st, &resolved, &checked, 64)
+    chapter13_program(st, &resolved, &checked)
         .map(|(p, _)| p)
         .map_err(|s| {
             if s.stage != "typed trees" {
@@ -128,11 +128,8 @@ fn erase_source(
 ) -> Result<c::Program, (&'static str, String)> {
     let mut p = elaborate_source(st, text)?;
     let mut joined = p.clone().after(prelude);
-    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&joined) {
-        return Err((
-            "generic growth",
-            format!("P0237: unbounded type argument for `{}`", growth.parameter),
-        ));
+    if let Some(found) = proverb_core::generics::instances::check(&joined) {
+        return Err(("instances", format!("P0237: {}", found.detail)));
     }
     let checked = Checked13::filling(st, &mut joined, &proverb_elab::from_typed::FactSearch)
         .map_err(|e| ("the chapter 13 checker", e.to_string()))?;
@@ -140,7 +137,7 @@ fn erase_source(
         erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1)
             .map_err(|e| (stage(policy), e.to_string()))?;
     }
-    for b in &mut p.bodies {
+    for b in p.bodies.iter_mut() {
         if let Some(f) = checked.program().bodies.iter().find(|f| f.0 == b.0) {
             b.1 = f.1.clone();
         }
@@ -176,7 +173,7 @@ fn fixture(name: String, mut p: c::Program, entry: &str) -> c::Fixture {
             f.0 = "main".into();
         }
     }
-    for b in &mut p.bodies {
+    for b in p.bodies.iter_mut() {
         if b.0 == entry {
             b.0 = "main".into();
         }

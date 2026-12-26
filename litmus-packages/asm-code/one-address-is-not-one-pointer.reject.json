@@ -1,0 +1,22 @@
+{
+  "question": "On x86-64, does going through a register prove that two pointers of one address are the same?",
+  "spec": [
+    "asm.reg.read",
+    "core.rval.ptr",
+    "mem.addr"
+  ],
+  "rfc": "0158",
+  "issue": "issues/asm-pointers-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn other(p: Ptr<u8>, q: Ptr<u8>) -> (r: Ptr<u8>)\n    needs(@(p.addr() === q.addr()))\n    gives(@(r === p))\n{\n    asm x86_64 [rax = p] { rax.ptr(snap!(q)) }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the function's guarantee"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

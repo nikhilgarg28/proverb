@@ -25,8 +25,8 @@ signature types precede their container; nominal aggregate references may point
 forward. Integer constants retain their signedness, width and checked range.
 Static initializers are closed scalar constants (or arrays of them), and direct
 static writes and mutable arguments are rejected. Array/range shapes and indirect
-call signatures are checked. The current runtime length representation is u32;
-arrays longer than that representation are unsupported. The verifier checks
+call signatures are checked. Lengths are a `usize`, so a target with 32-bit
+pointers rejects longer arrays. The verifier checks
 initializer lengths before expanding any element checks. A verified local
 patch preserves unchanged initializers only when function signatures match,
 since a table may hold any function address. By-value aggregate cycles
@@ -67,7 +67,10 @@ the evidence. Pure postconditions remain checked. Library emission needs no entr
 It is only used after verification; it does not establish source soundness.
 Extern layouts obey C field order/padding. Other layouts remain private.
 
-## Packed IR
+## Units
+
+A unit is one function in arenas of its own, with the signatures, types and
+data that it refers to. Jitter compiles units.
 
 [UnitRequest::selected](src/unit.rs) checks the selected closure against
 the supported instruction and ABI subset before launch. It uses the AOT
@@ -87,11 +90,9 @@ table even if its function numbers or bytes match an earlier program.
 A verified local link patch can transfer the previously demanded recipes.
 Each recipe holds the localized header, relocations and fingerprint.
 `UnitRequest::fingerprint` can read an existing digest directly even
-before the request has a bound plan. On a native miss,
-`UnitRequest::unpack` checks a packed record against the retained header
-and fingerprint. It releases the plan table lock before decoding.
-Only a missing or rejected record requires binding the recipe to the
-current statements to repack them. A cold lookup uses ordinary
+before the request has a bound plan. Only compiling the unit requires
+binding the recipe to the
+current statements. A cold lookup uses ordinary
 localization to compute the digest. The compiler moves
 the index in the single-owner case, visits the preceding image's requested
 slots and removes every edited function. Concurrent readers keep their
@@ -121,7 +122,7 @@ can reuse its checks only for the same data plan and static slot. Its
 weak key retains neither the old layouts nor the program. Export roles
 are checked for each image.
 
-A packed unit retains integer widths through 128 bits, including types
+A unit retains integer widths through 128 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.
 Bit counts, character conversion, overflow flags and primitive arithmetic
@@ -133,7 +134,7 @@ the backend's diagnostic table. The child reports the index before
 aborting. The driver reconstructs the same stderr message as AOT.
 
 A fixed-size array qualifies when its element qualifies and the shared
-native layout can represent its full size. The packed type records its
+native layout can represent its full size. The local type records its
 length and the local ID of its element. Array literals and repetitions use
 the same operand and relocation checks as other constructors. A slice
 localizes its element type and uses the AOT address and length layout.
@@ -165,9 +166,7 @@ For a shared generic call, the image owns the slot stack and its top.
 The selected closure requests these two regions if any unit marks,
 allocates or releases slots. The Cranelift backend uses one layout for
 both AOT definitions and Jitter imports. An independently emitted unit
-loads the image addresses through relocations. The packed form stores
-the operations and their operands. It contains no process address or
-initial copy of the stack. Calls within one test see the same allocations,
+loads the image addresses through relocations. Calls within one test see the same allocations,
 including a caller's still-live values across a nested call.
 
 A witness record may refer to a type solely for its size and alignment.
@@ -182,24 +181,15 @@ The Cranelift byte writer is shared with AOT. Each function entry becomes
 a relocation to a lazy gate in the image. Editing only the initializer
 rebuilds the image data without recompiling readers.
 
-Each packed record starts with the bytes `PVIR` and version byte `4`.
 The localized header carries the generated symbols for its own body and
 imports. Ordinary declarations use their qualified path. Specializations,
 adapters, glue and thunks use a separate digest of their structured key.
 Cranelift obtains its symbol map directly from this header. Display labels
 remain available for diagnostics.
-Postcard encodes the header, instruction count and instruction sequence.
-Indices are local. Signed and unsigned integer constants have distinct tags.
-The schema is private to one compiler build. Changing enum order or layout
-requires a new compiler identity. The record omits callee bodies and the
-compiler's proof state.
-
-An IR hit supplies the actual instructions used by Cranelift. The decoder
-rejects trailing bytes, a different header or a different instruction
-fingerprint. The compiler and target are part of the surrounding artifact
-keys. A record cannot substitute for checking a program. Native cache hits
-skip this decoder. The current Cranelift adapter reconstructs one owned
-arena per object job, leaving unrelated records untouched.
+The fingerprint covers the header and the instructions with their local
+indices. It is private to one compiler build. The compiler and target are
+part of the surrounding artifact keys. `UnitPlan::unit` copies the
+instructions into the unit that Cranelift compiles.
 
 A live consumer can pass the previous `VerifiedProgram` to
 `VerifiedProgram::for_revision`. To export test bridges, pass their

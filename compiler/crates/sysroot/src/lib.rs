@@ -23,15 +23,65 @@
 //! tests and the `proverb` they run share one library.
 
 use proverb_core::chapter13 as c;
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
 use proverb_store::terms::{Frozen, Store};
-use proverb_target::{CModel, Endian, PointerWidth, Target};
+use proverb_target::{CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// A per-load observer. Worker intervals may overlap on the same clock.
+/// The byte count describes the input section, independent of page faults.
+pub type Observer<'a> =
+    dyn Fn(&'static str, std::time::Instant, std::time::Instant, usize) + Sync + 'a;
+#[derive(Default)]
+pub struct Startup<'a> {
+    observer: Option<&'a Observer<'a>>,
+    pool: Option<&'a rayon_core::ThreadPool>,
+}
+
+impl<'a> Startup<'a> {
+    pub fn new(observer: Option<&'a Observer<'a>>) -> Self {
+        Self {
+            observer,
+            pool: None,
+        }
+    }
+
+    // Reuse the session's large stacks. Standalone loaders may run on
+    // a small caller stack and must also handle deeply nested Core trees.
+    fn join<A: Send, B: Send>(
+        &self,
+        left: impl FnOnce() -> A + Send,
+        right: impl FnOnce() -> B + Send,
+    ) -> Option<(A, B)> {
+        if let Some(pool) = self.pool {
+            return Some(pool.join(left, right));
+        }
+        std::thread::scope(|scope| {
+            let worker = || std::thread::Builder::new().stack_size(1 << 30);
+            let a = worker().spawn_scoped(scope, left).ok()?;
+            let b = worker().spawn_scoped(scope, right).ok()?;
+            let a = a.join();
+            let b = b.join();
+            Some((a.ok()?, b.ok()?))
+        })
+    }
+
+    pub fn measure<T>(&self, name: &'static str, bytes: usize, f: impl FnOnce() -> T) -> T {
+        let Some(record) = self.observer else {
+            return f();
+        };
+        let start = std::time::Instant::now();
+        let value = f();
+        record(name, start, std::time::Instant::now(), bytes);
+        value
+    }
+}
 
 /// The digest of the library's source and of the compiler crates that make
 /// it, computed when this crate is built.
@@ -67,20 +117,25 @@ pub struct Library {
 }
 
 impl Library {
-    /// The library of a program and view whose terms are in `st`, its
-    /// logical declarations admitted in a layer over `st`.
+    /// The library of a program and view whose terms are in `terms`, its
+    /// logical declarations admitted in a layer over it.
     fn new(
         target: Target,
-        st: Store,
+        terms: Arc<Store>,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
+        trace: &Startup<'_>,
     ) -> Library {
         // shared by each build's view, not copied into it
-        env.freeze();
-        program.freeze();
-        let terms = Arc::new(st);
+        trace.measure("freeze", 0, || {
+            env.freeze();
+            program.freeze();
+        });
         let mut top = Store::over_sealed(terms.clone());
-        let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
+        let kernel = trace
+            .measure("admit", 0, || {
+                c::kernel::LibraryKernel::admit(&mut top, &program)
+            })
             .ok()
             .map(Arc::new);
         Library {
@@ -107,11 +162,15 @@ impl Library {
     fn write(&self) -> Result<Vec<u8>, postcard::Error> {
         let terms = self.terms.write();
         let mut st = Store::over_sealed(self.terms.clone());
+        let mut header = self.program.clone();
+        let bodies = std::mem::take(&mut header.bodies);
         let (program, env) = c::terms::with_ids(&mut st, || {
-            Ok::<_, postcard::Error>((
-                postcard::to_allocvec(&self.program)?,
-                postcard::to_allocvec(&self.env)?,
-            ))
+            let signatures = std::mem::take(&mut header.fns).write_image()?;
+            let program = pair(
+                &postcard::to_allocvec(&(&header, signatures))?,
+                &bodies.write_image()?,
+            );
+            Ok::<_, postcard::Error>((program, self.env.write_image()?))
         })?;
         Ok(container::write(
             Header {
@@ -123,20 +182,170 @@ impl Library {
                 (kind::TERMS, &terms),
                 (kind::CORE_PROGRAM, &program),
                 (kind::ELAB_ENV, &env),
+                (kind::RESOLVED_PREFIX, &prefix(self.target).encode()?),
             ],
         ))
     }
 }
 
+// A single checksum covers both related tables and the boundary between
+// them. The loader can then send borrowed slices to independent decoders.
+fn pair(first: &[u8], second: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(40 + first.len() + second.len());
+    out.extend_from_slice(&[0; 32]);
+    out.extend_from_slice(&(first.len() as u64).to_le_bytes());
+    out.extend_from_slice(first);
+    out.extend_from_slice(second);
+    let digest = blake3::hash(&out[32..]);
+    out[..32].copy_from_slice(digest.as_bytes());
+    out
+}
+
+fn split_pair(section: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (digest, data) = section.split_at_checked(32)?;
+    if digest != blake3::hash(data).as_bytes() {
+        return None;
+    }
+    let (size, data) = data.split_at_checked(8)?;
+    data.split_at_checked(usize::try_from(u64::from_le_bytes(size.try_into().ok()?)).ok()?)
+}
+
+fn decode_table<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> Option<T> {
+    let (table, tail) = postcard::take_from_bytes(bytes).ok()?;
+    tail.is_empty().then_some(table)
+}
+
 /// The standard library resolved and its signatures collected, for a
 /// target: the fixed prefix every program's resolution and type checking
 /// start from (`proverb_resolve::resolve_beside`,
-/// `proverb_types::check_beside_prefix`). Built once per process and
-/// target; building it costs about as little as loading it would, so it is
-/// not stored.
+/// `proverb_types::check_beside_prefix`). Stored with the checked library and
+/// shared by all clients of this target in a process.
 pub struct Prefix {
     pub resolved: proverb_resolve::StdPrefix,
     pub types: proverb_types::TypesPrefix,
+}
+
+impl Prefix {
+    // The resolver and type tables use the same closed numbering. Publish
+    // them together only in the trusted toolchain image, never a project KV.
+    fn encode(&self) -> Result<Vec<u8>, postcard::Error> {
+        Ok(pair(
+            &self.resolved.write_image()?,
+            &self.types.encode_library()?,
+        ))
+    }
+
+    fn read(target: Target, bytes: &Bytes, trace: &Startup<'_>) -> Option<Self> {
+        let image = container::open(bytes)?;
+        if image.header
+            != (Header {
+                key: STAMP,
+                width: target.pointer_width.bits(),
+            })
+            || postcard::from_bytes::<Target>(image.section(kind::FLAGS)?).ok()? != target
+        {
+            return None;
+        }
+        let section = image.section(kind::RESOLVED_PREFIX)?;
+        let (names, signatures) = split_pair(section)?;
+        let (names, signatures) = trace.join(
+            || {
+                trace.measure("restore-resolved", names.len(), || {
+                    proverb_resolve::StdPrefix::read_image(
+                        bytes::Bytes::from_owner(bytes.clone()).slice_ref(names),
+                    )
+                })
+            },
+            || {
+                trace.measure("restore-types", signatures.len(), || {
+                    proverb_types::LibrarySignatures::decode(
+                        bytes::Bytes::from_owner(bytes.clone()).slice_ref(signatures),
+                    )
+                })
+            },
+        )?;
+        let (resolved, decoded) = (names?, signatures?);
+        if resolved.target() != target {
+            return None;
+        }
+        let types = decoded.bind(&resolved)?;
+        Some(Self { resolved, types })
+    }
+}
+
+static BUILT: OnceLock<Mutex<HashMap<Target, Arc<Prefix>>>> = OnceLock::new();
+static LOADED: OnceLock<Mutex<HashMap<Target, Arc<Library>>>> = OnceLock::new();
+
+/// Prepare a fresh session alongside caller work such as reading the
+/// compiler identity. Only independent reads of one immutable image run
+/// inside the pool. In particular no worker waits on the library locks
+/// or enters the cold builder, which can itself request the prefix.
+/// Return false when the caller must run its work on the ordinary path.
+pub fn prepare_session(target: Target, trace: &Startup<'_>, work: impl FnOnce() + Send) -> bool {
+    let Some(bytes) = trace.measure("map", 0, || Bytes::map(&file(&dir()?, target))) else {
+        return false;
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let Some((library, prefix)) = restore_session(bytes, target, trace, threads, work) else {
+        return false;
+    };
+    // Publish only after both readers succeed and all workers have exited.
+    // Preserve the identity of any rows already returned to another caller.
+    BUILT
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(target)
+        .or_insert_with(|| Arc::new(prefix));
+
+    LOADED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(target)
+        .or_insert_with(|| Arc::new(library));
+    true
+}
+
+fn restore_session(
+    bytes: Bytes,
+    target: Target,
+    trace: &Startup<'_>,
+    threads: usize,
+    work: impl FnOnce() + Send,
+) -> Option<(Library, Prefix)> {
+    let (library, prefix) = rayon_core::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .stack_size(1 << 30)
+        .build_scoped(
+            |thread| thread.run(),
+            |pool| {
+                let trace = &Startup {
+                    observer: trace.observer,
+                    pool: Some(pool),
+                };
+                trace.measure("prepared-image", bytes.len(), || {
+                    pool.join(
+                        || {
+                            pool.join(
+                                || decode_observed(bytes.clone(), target, trace),
+                                || {
+                                    trace.measure("frontend-prefix", 0, || {
+                                        Prefix::read(target, &bytes, trace)
+                                    })
+                                },
+                            )
+                        },
+                        work,
+                    )
+                    .0
+                })
+            },
+        )
+        .ok()?;
+    Some((library?, prefix?))
 }
 
 /// The [`Prefix`] for `target`, built on first use in this process, of
@@ -146,15 +355,28 @@ pub struct Prefix {
 /// for packages without), so that it and the stored library name each item
 /// the same way.
 pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
-    type Built = std::collections::HashMap<proverb_target::Target, Arc<Prefix>>;
-    static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
+    prefix_observed(target, &Startup::default())
+}
+
+/// Record resolution and type collection separately on first use.
+pub fn prefix_observed(target: Target, trace: &Startup<'_>) -> Arc<Prefix> {
     let built = BUILT.get_or_init(Default::default);
     let mut built = built.lock().unwrap_or_else(|p| p.into_inner());
     built
         .entry(target)
         .or_insert_with(|| {
-            let resolved = proverb_resolve::StdPrefix::organized(target, 0);
-            let types = proverb_types::TypesPrefix::new(&resolved, 0);
+            if let Some(dir) = dir()
+                && let Some(bytes) = Bytes::map(&file(&dir, target))
+                && let Some(prefix) = Prefix::read(target, &bytes, trace)
+            {
+                return Arc::new(prefix);
+            }
+            let resolved = trace.measure("resolve-prefix", 0, || {
+                proverb_resolve::StdPrefix::organized(target, 0)
+            });
+            let types = trace.measure("types-prefix", 0, || {
+                proverb_types::TypesPrefix::new(&resolved, 0)
+            });
             Arc::new(Prefix { resolved, types })
         })
         .clone()
@@ -166,12 +388,24 @@ pub fn dir() -> Option<PathBuf> {
         return Some(PathBuf::from(d));
     }
     let exe = std::env::current_exe().ok()?;
-    let mut beside = exe.parent()?;
-    // a test executable: the compiler of its profile is one level up
-    if beside.file_name().is_some_and(|n| n == "deps") {
-        beside = beside.parent()?;
+    Some(beside(&exe)?.join("proverb-sysroot"))
+}
+
+/// The directory of the compiler that `exe` belongs to: its own or, for a
+/// test executable, that of its profile, so that every test shares one copy.
+/// Cargo keeps a test executable in the profile's `deps` or, since Rust
+/// 1.101, in `build/<package>/<hash>/out`.
+fn beside(exe: &Path) -> Option<&Path> {
+    let own = exe.parent()?;
+    let named = |d: &Path, name: &str| d.file_name().is_some_and(|n| n == name);
+    if named(own, "deps") {
+        return own.parent();
     }
-    Some(beside.join("proverb-sysroot"))
+    let build = own.ancestors().nth(3);
+    match build.filter(|build| named(own, "out") && named(build, "build")) {
+        Some(build) => build.parent(),
+        None => Some(own),
+    }
 }
 
 fn file(dir: &Path, target: Target) -> PathBuf {
@@ -186,8 +420,14 @@ fn file(dir: &Path, target: Target) -> PathBuf {
         let sign = if target.c.char_signed { "s" } else { "u" };
         c = format!("-c{sign}{}", target.c.long.bits());
     }
+    // The alignment of scalars, too, is named only when it is not their size.
+    let mut align = String::new();
+    if target.scalar_align != ScalarAlign::NATURAL {
+        let ScalarAlign { u64, u128, f64 } = target.scalar_align;
+        align = format!("-a{u64}.{u128}.{f64}");
+    }
     dir.join(format!(
-        "std-{}-{order}{c}.core",
+        "std-{}-{order}{c}{align}.core",
         target.pointer_width.bits()
     ))
 }
@@ -197,7 +437,15 @@ fn file(dir: &Path, target: Target) -> PathBuf {
 /// process. If it cannot be stored (a read-only toolchain directory), it
 /// is made and used anyway, and `warn` is told why.
 pub fn ensure(target: Target, warn: &mut dyn FnMut(String)) -> Result<Arc<Library>, String> {
-    static LOADED: OnceLock<Mutex<HashMap<Target, Arc<Library>>>> = OnceLock::new();
+    ensure_observed(target, warn, &Startup::default())
+}
+
+/// As in ensure, reporting only work actually performed.
+pub fn ensure_observed(
+    target: Target,
+    warn: &mut dyn FnMut(String),
+    trace: &Startup<'_>,
+) -> Result<Arc<Library>, String> {
     let loaded = LOADED.get_or_init(Default::default);
     // one target at a time: two threads never make the same library
     let mut loaded = loaded.lock().unwrap_or_else(|p| p.into_inner());
@@ -205,7 +453,7 @@ pub fn ensure(target: Target, warn: &mut dyn FnMut(String)) -> Result<Arc<Librar
         return Ok(library.clone());
     }
     let dir = dir().ok_or("the toolchain directory cannot be found")?;
-    let library = Arc::new(load_or_make(&dir, target, warn)?);
+    let library = Arc::new(load_or_make(&dir, target, warn, trace)?);
     loaded.insert(target, library.clone());
     Ok(library)
 }
@@ -214,9 +462,10 @@ fn load_or_make(
     dir: &Path,
     target: Target,
     warn: &mut dyn FnMut(String),
+    trace: &Startup<'_>,
 ) -> Result<Library, String> {
     let path = file(dir, target);
-    if let Some(library) = load(&path, target) {
+    if let Some(library) = load(&path, target, trace) {
         return Ok(library);
     }
     // Another process may be making it: wait for it rather than make it
@@ -225,11 +474,11 @@ fn load_or_make(
         .and_then(|()| File::create(path.with_extension("lock")))
         .and_then(|f| f.lock().map(|()| f));
     if lock.is_ok()
-        && let Some(library) = load(&path, target)
+        && let Some(library) = load(&path, target, trace)
     {
         return Ok(library);
     }
-    let library = make(target, 0)?;
+    let library = trace.measure("build-library", 0, || make(target, 0))?;
     if let Err(e) = store(&path, &library) {
         warn(format!(
             "the standard library is checked but cannot be stored at {}: {e}",
@@ -244,7 +493,7 @@ fn load_or_make(
 /// `threads` is a worker count (0 uses every core).
 pub fn make(target: Target, threads: usize) -> Result<Library, String> {
     let (st, program, env) = made(target, threads)?;
-    Ok(Library::kept(target, &st, program, env))
+    Library::kept(target, &st, program, env)
 }
 
 /// Use exactly the same target for source selection and proof checking.
@@ -254,17 +503,35 @@ fn made(
     target: Target,
     threads: usize,
 ) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
-    let (resolved, checked) = checked_source(target)?;
+    let (resolved, checked) = checked_source(&prefix(target))?;
     let mut st = c::new_store();
-    let (program, env, logic) =
-        proverb_elab::from_source::std_library(&mut st, &resolved, &checked, threads)?;
-    // Only erasure reads a library body again.
-    let program = program.stored_library(&mut st, logic)?;
+    let (program, env) =
+        proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked, threads)?;
+    if let Some(found) = proverb_core::generics::instances::check(&program) {
+        return Err(found.error().to_string());
+    }
     Ok((st, program, env))
 }
 
+/// The library elaborated and checked, with the environment its logical
+/// declarations were admitted to. That one has their proofs, which the
+/// stored library leaves out.
+pub fn elaborated(
+    st: &mut Store,
+    target: Target,
+    threads: usize,
+) -> Result<(c::Program, proverb_elab::from_typed::Env, CheckedLogicEnv), String> {
+    let (resolved, checked) = checked_source(&prefix(target))?;
+    let (program, env, logic) =
+        proverb_elab::from_source::std_library(st, &resolved, &checked, threads)?;
+    if let Some(found) = proverb_core::generics::instances::check(&program) {
+        return Err(found.error().to_string());
+    }
+    Ok((program, env, logic))
+}
+
 fn checked_source(
-    target: proverb_target::Target,
+    prefix: &Prefix,
 ) -> Result<(proverb_resolve::Resolved, proverb_types::Checked), String> {
     // The library as every build resolves it (its own module tree), beside
     // one package: only a world with a package beside the library names
@@ -275,7 +542,7 @@ fn checked_source(
         &Default::default(),
     )
     .map_err(|e| format!("the package beside the library: {e}"))?;
-    let prefix = prefix(target);
+    let target = prefix.resolved.target();
     let resolved = proverb_resolve::resolve_organized_beside(
         &prefix.resolved,
         vec![script.source],
@@ -302,12 +569,26 @@ impl Library {
         st: &Store,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
-    ) -> Library {
+    ) -> Result<Library, String> {
         let mut kept = c::new_store();
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        Library::new(target, kept, program, env)
+        let models = env.model_inductives.iter().flat_map(|i| i.terms());
+        for t in program.shared().chain(models) {
+            t.intern(&mut kept)?;
+        }
+        for t in env.shared() {
+            t.intern(&mut kept)?;
+        }
+        let kept = Arc::new(kept);
+        Ok(Library::new(
+            target,
+            kept,
+            program,
+            env,
+            &Startup::default(),
+        ))
     }
 }
 
@@ -322,31 +603,44 @@ pub fn rebuild(target: Target) -> Result<(PathBuf, u64), String> {
     Ok((path, size))
 }
 
-/// Written whole, then moved in place, so no reader sees half a library
-/// (and a reader that mapped the old file keeps its contents).
 fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
     let bytes = library.write().map_err(std::io::Error::other)?;
-    let part = path.with_extension(format!("part{}", std::process::id()));
-    let mut f = File::create(&part)?;
-    f.write_all(&bytes)?;
-    f.sync_all()?;
-    std::fs::rename(&part, path)?;
+    replace(path, &bytes)?;
     Ok(bytes.len() as u64)
+}
+
+/// Written whole, then moved in place, so no reader sees half a file (and a
+/// reader that mapped the old one keeps its contents).
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".part{}", std::process::id()));
+    let mut f = File::create(&part)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&part, path)
 }
 
 /// The library at `path` if it is stored under this compiler's stamp,
 /// mapped: its terms are read in place.
-fn load(path: &Path, target: Target) -> Option<Library> {
-    decode(Bytes::map(path)?, target)
+fn load(path: &Path, target: Target, trace: &Startup<'_>) -> Option<Library> {
+    let bytes = trace.measure("map", 0, || Bytes::map(path))?;
+    decode_observed(bytes, target, trace)
 }
 
 /// The library stored in `bytes`, or `None` when it is of another
-/// compiler or target or damaged. The term store is checked whole and must
-/// hold the prelude's terms at their ids; each term of the program and of
-/// the view is a checked id in it. Core bodies nest deeply: the decoding
-/// thread gets the stack that nesting needs.
+/// compiler or target or damaged. The term store is checked whole, and each
+/// term of the program and of the view is a checked id in it. It holds the
+/// prelude's terms at their ids, since [`Library::kept`] made it over the
+/// prelude's store and the stamp covers the prelude: a load need not read
+/// the prelude. Core bodies nest deeply: the decoding thread gets the stack
+/// that nesting needs.
+#[cfg(test)]
 fn decode(bytes: Bytes, target: Target) -> Option<Library> {
-    let file = container::open(&bytes)?;
+    decode_observed(bytes, target, &Startup::default())
+}
+
+fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<Library> {
+    let file = trace.measure("container", bytes.len(), || container::open(&bytes))?;
     let width = target.pointer_width.bits();
     if file.header != (Header { key: STAMP, width })
         || postcard::from_bytes::<Target>(file.section(kind::FLAGS)?).ok()? != target
@@ -362,27 +656,53 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         at(kind::CORE_PROGRAM)?,
         at(kind::ELAB_ENV)?,
     );
-    let frozen = Frozen::open(bytes.clone(), terms).ok()?;
-    let mut st = Store::over(Arc::new(frozen));
-    if !st.extends(c::prelude_store()) {
-        return None;
-    }
-    let (program, env) = std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(1 << 30)
-            .spawn_scoped(s, || {
-                c::terms::with_ids(&mut st, || {
-                    Some((
-                        postcard::from_bytes::<c::Program>(&bytes[program]).ok()?,
-                        postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()?,
-                    ))
-                })
-            })
-            .ok()?
-            .join()
-            .ok()?
+    let program_end = program.end;
+    let (program, bodies) = trace.measure("validate-program", program.len(), || {
+        split_pair(&bytes[program])
     })?;
-    Some(Library::new(target, st, program, env))
+    let frozen = Arc::new(
+        trace
+            .measure("frozen-terms", terms.len(), || {
+                Frozen::open(bytes.clone(), terms)
+            })
+            .ok()?,
+    );
+    // Both decoders accept only ids in this validated layer, each with an
+    // overlay and an id codec of its own.
+    let st = Arc::new(Store::over(frozen.clone()));
+    let (tables, runtime) = trace.join(
+        || {
+            let (mut header, signatures) =
+                trace.measure("decode-program", program.len(), || {
+                    c::terms::with_stored(&st, || decode_table::<(c::Program, &[u8])>(program))
+                })?;
+            if !header.bodies.is_empty() || !header.fns.is_empty() {
+                return None;
+            }
+            // The signature directory ends immediately before the body
+            // records, under the same checked section digest.
+            let end = program_end - bodies.len();
+            header.fns = trace.measure("index-signatures", signatures.len(), || {
+                c::Signatures::read_image(&bytes, end - signatures.len()..end, &frozen)
+            })?;
+            Some(header)
+        },
+        || {
+            let env = trace.measure("decode-env", env.len(), || {
+                proverb_elab::from_typed::Env::read_image(&bytes, env, &st)
+            })?;
+            let bodies = trace.measure("decode-bodies", bodies.len(), || {
+                c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &frozen)
+            })?;
+            Some((bodies, env))
+        },
+    )?;
+    let mut program = tables?;
+    let (bodies, env) = runtime?;
+    program.bodies = bodies;
+    Some(trace.measure("freeze-admit", 0, || {
+        Library::new(target, st, program, env, trace)
+    }))
 }
 
 #[cfg(test)]
@@ -390,9 +710,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_executable_of_a_profile_finds_the_same_directory() {
+        for exe in [
+            "target/debug/proverb",
+            "target/debug/deps/chapter13-0123",
+            "target/debug/build/proverb-testkit/0123/out/chapter13-0123",
+        ] {
+            assert_eq!(
+                beside(Path::new(exe)),
+                Some(Path::new("target/debug")),
+                "{exe}"
+            );
+        }
+        // a directory that is only called `out` holds a compiler of its own
+        for exe in ["out/proverb", "a/b/c/out/proverb"] {
+            assert_eq!(beside(Path::new(exe)), Path::new(exe).parent(), "{exe}");
+        }
+    }
+
+    #[test]
     fn building_with_the_prefix_keeps_every_standard_library_body() {
         for target in TARGETS {
-            let (resolved, checked) = checked_source(target).unwrap();
+            let (resolved, checked) = checked_source(&prefix(target)).unwrap();
             assert_eq!(checked.sigs.target, target);
             let whole = proverb_types::check_for_target(&resolved, 1, true, target);
             assert_eq!(whole.errors(), 0, "{}", whole.render(&resolved));
@@ -406,12 +745,147 @@ mod tests {
         }
     }
 
+    #[test]
+    fn restored_frontend_matches_clean_library_on_each_target() {
+        for target in TARGETS {
+            let resolved = proverb_resolve::StdPrefix::organized(target, 1);
+            let types = proverb_types::TypesPrefix::new(&resolved, 1);
+            let clean = Prefix { resolved, types };
+            let bytes = clean.encode().unwrap();
+            let header = Header {
+                key: STAMP,
+                width: target.pointer_width.bits(),
+            };
+            let flags = postcard::to_allocvec(&target).unwrap();
+            let packed = |section: &[u8]| {
+                container::write(
+                    header,
+                    &[(kind::FLAGS, &flags), (kind::RESOLVED_PREFIX, section)],
+                )
+            };
+            let image = packed(&bytes);
+            let restored = Prefix::read(target, &Bytes::from(image), &Startup::default())
+                .expect("restore shipped frontend");
+            for file in &restored.resolved.resolved().world.files {
+                assert_eq!(file.parsed.tree.image_work(), (file.parsed.tree.len(), 0));
+            }
+            let (functions, loaded) = restored.types.function_image_work();
+            assert!(functions > 0);
+            assert_eq!(loaded, 0);
+            let (rows, decoded) = restored.resolved.use_image_work();
+            assert!(rows > 0);
+            assert_eq!(decoded, 0);
+            let client = restored.resolved.resolved().files.clone();
+            assert_eq!(restored.resolved.use_image_work(), (rows, 0));
+            let emit = |p: &Prefix| {
+                let (r, c) = checked_source(p).expect("check every library body");
+                proverb_types::typed_out::emit_std_named(&r, &c)
+            };
+            assert_eq!(emit(&clean), emit(&restored));
+            assert_eq!(restored.types.function_image_work(), (functions, functions));
+            let original = &clean.resolved.resolved().files;
+            assert_eq!(original.len(), client.len());
+            for (a, b) in original.iter().zip(&client) {
+                assert_eq!(a.uses[..], b.uses[..]);
+            }
+            assert_eq!(restored.resolved.use_image_work(), (rows, rows));
+            let mut bad = bytes;
+            *bad.last_mut().unwrap() ^= 1;
+            assert!(
+                Prefix::read(target, &Bytes::from(packed(&bad)), &Startup::default()).is_none()
+            );
+            assert!(
+                Prefix::read(
+                    target,
+                    &Bytes::from(packed(&bad[..12])),
+                    &Startup::default()
+                )
+                .is_none()
+            );
+        }
+    }
+
+    // A missing admission position may be omitted in JSON. In the
+    // positional cache format it needs its own None tag, even when a
+    // second inductive (or the definition it follows) comes next.
+    #[test]
+    fn optional_program_fields_keep_their_binary_positions() {
+        use proverb_core::proof_kernel::{Inductive, Term};
+        let mut st = c::new_store();
+        for pointer_width in [Some(64), None] {
+            let mut p = c::Program {
+                pointer_width,
+                ..Default::default()
+            };
+            for (name, after) in [("First", None), ("Second", Some("first"))] {
+                p.inductives.push(Inductive {
+                    name: name.into(),
+                    params: 0,
+                    r#type: Term::Sort { level: 1 }.into(),
+                    ctors: vec![],
+                    after: after.map(str::to_owned),
+                });
+            }
+            c::terms::with_ids(&mut st, || {
+                let bytes = postcard::to_allocvec(&p).unwrap();
+                assert_eq!(postcard::from_bytes::<c::Program>(&bytes).unwrap(), p);
+            });
+        }
+    }
+
     fn round_trip(library: &Library) {
         let bytes = library.write().unwrap();
+        assert!(
+            Prefix::read(
+                library.target,
+                &Bytes::from(bytes.clone()),
+                &Startup::default()
+            )
+            .is_some()
+        );
         let back =
             decode(Bytes::from(bytes.clone()), library.target).expect("the library reads back");
+        assert!(back.kernel.is_some());
+        let (tables, loaded) = back.env.image_work();
+        assert!(tables > 0);
+        assert_eq!(loaded, 0);
+        let (rows, decoded) = back.program.bodies.image_work();
+        assert!(rows > 0);
+        assert_eq!(decoded, 0);
+        let clone = back.program.clone();
+        let (signatures, eager, decoded) = clone.fns.image_work();
+        assert_eq!(signatures, library.program.fns.len());
+        assert!(eager > 0 && eager < signatures);
+        assert_eq!(decoded, eager);
+        assert!(clone.fns.names().eq(library.program.fns.names()));
+        assert!(
+            clone
+                .fns
+                .generic_names()
+                .eq(library.program.fns.generic_names())
+        );
+        assert_eq!(clone.fns.image_work().2, eager);
+        // Sharing decisions consult exact calls and address requests even
+        // when the enclosing body has not been materialized.
+        let calls = |bodies: &c::Bodies, i| {
+            let mut result = Vec::new();
+            bodies.imports(i, |u| result.push(format!("{u:?}")));
+            result
+        };
+        for i in 0..clone.bodies.len() {
+            assert_eq!(calls(&clone.bodies, i), calls(&library.program.bodies, i));
+        }
+        assert_eq!(clone.bodies.image_work(), (rows, 0));
+        let mut fork = clone.clone();
+        fork.bodies[0].0.push_str("_edited");
+        assert_ne!(fork.bodies[0].0, clone.bodies[0].0);
+        assert_eq!(clone.definitions[0], library.program.definitions[0]);
         assert_eq!(back.program, library.program);
+        assert_eq!(back.program.bodies.image_work(), (rows, rows));
+        assert_eq!(back.program.fns.image_work().2, signatures);
         assert_eq!(back.env, library.env);
+        // what a load relies on without checking it
+        assert!(back.terms.extends(c::prelude_store()));
         // written again from what was read: the same bytes
         assert_eq!(back.write().unwrap(), bytes);
         for other in TARGETS {
@@ -421,11 +895,41 @@ mod tests {
                     file(Path::new("."), other)
                 );
                 assert!(decode(Bytes::from(bytes.clone()), other).is_none());
+                assert!(
+                    Prefix::read(other, &Bytes::from(bytes.clone()), &Startup::default()).is_none()
+                );
             }
         }
         // Rebuild a valid container with identical sections. A damaged
         // checksum would test corruption instead of stamp invalidation.
         let original = container::open(&bytes).unwrap();
+        for kind in [kind::CORE_PROGRAM, kind::ELAB_ENV] {
+            let mut bad = bytes.clone();
+            bad[original.offset(kind).unwrap() + 32] ^= 1;
+            assert!(decode(Bytes::from(bad), library.target).is_none());
+        }
+        let (header, bodies) = split_pair(original.section(kind::CORE_PROGRAM).unwrap()).unwrap();
+        for section in [
+            pair(header, &bodies[..bodies.len() - 1]),
+            pair(header, &[bodies, &[0]].concat()),
+            pair(&[header, &[0]].concat(), bodies),
+        ] {
+            let parts: Vec<_> = original
+                .kinds()
+                .map(|k| {
+                    (
+                        k,
+                        if k == kind::CORE_PROGRAM {
+                            section.as_slice()
+                        } else {
+                            original.section(k).unwrap()
+                        },
+                    )
+                })
+                .collect();
+            let damaged = container::write(original.header, &parts);
+            assert!(decode(Bytes::from(damaged), library.target).is_none());
+        }
         let mut stale = original.header;
         stale.key[0] ^= 1;
         let sections: Vec<_> = original
@@ -434,11 +938,55 @@ mod tests {
             .collect();
         let old = container::write(stale, &sections);
         assert!(container::open(&old).is_some());
+        assert!(
+            Prefix::read(
+                library.target,
+                &Bytes::from(old.clone()),
+                &Startup::default()
+            )
+            .is_none()
+        );
+        for threads in [1, 4] {
+            let observe = |name, _, _, _| {
+                if name != "prepared-image" {
+                    assert!(rayon_core::current_thread_index().is_some());
+                    assert_eq!(rayon_core::current_num_threads(), threads);
+                }
+            };
+            let trace = Startup::new(Some(&observe));
+            for (image, valid) in [(&bytes, true), (&old, false)] {
+                let mut ran = false;
+                let loaded = restore_session(
+                    Bytes::from(image.clone()),
+                    library.target,
+                    &trace,
+                    threads,
+                    || {
+                        assert!(rayon_core::current_thread_index().is_some());
+                        ran = true;
+                    },
+                );
+                assert!(ran);
+                assert_eq!(loaded.is_some(), valid);
+            }
+        }
         assert!(decode(Bytes::from(old), library.target).is_none());
         let mut bad = bytes.clone();
         let n = bad.len();
         bad[n / 2] ^= 0x55;
         let _ = decode(Bytes::from(bad), library.target);
+    }
+
+    /// Two targets that differ only in how they align scalars have two
+    /// libraries, since proofs know the sizes that follow from it.
+    #[test]
+    fn the_alignment_of_scalars_names_the_stored_library() {
+        let [linux, windows] = ["i686-unknown-linux-gnu", "i686-pc-windows-msvc"]
+            .map(|triple| Target::from_triple(triple).unwrap());
+        assert_eq!(linux.c, windows.c);
+        let name = |t| file(Path::new("."), t);
+        assert_eq!(name(windows), Path::new("./std-32-le.core"));
+        assert_eq!(name(linux), Path::new("./std-32-le-a4.16.4.core"));
     }
 
     /// The stored bytes do not depend on how many workers made them.
@@ -447,12 +995,13 @@ mod tests {
         let bytes = |threads| {
             let target = Target::LITTLE_64;
             let (st, program, env) = made(target, threads).expect("the standard library is made");
-            Library::kept(target, &st, program, env).write().unwrap()
+            Library::kept(target, &st, program, env)
+                .unwrap()
+                .write()
+                .unwrap()
         };
-        let (one, many) = std::thread::scope(|s| {
-            let one = s.spawn(|| bytes(1));
-            (bytes(8), one.join().unwrap())
-        });
+        // one after the other: making it takes several gigabytes
+        let (one, many) = (bytes(1), bytes(8));
         assert!(one == many, "the library differs on eight workers");
     }
 
@@ -470,7 +1019,8 @@ mod tests {
                 .any(|s| s.name == "std::range::Range"),
             "the library is not named by its own module tree"
         );
-        let library = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let kept = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let library = kept.unwrap();
         assert!(library.terms.len() < st.len());
         assert!(library.kernel.is_some(), "the library is admitted");
         std::thread::scope(|s| {

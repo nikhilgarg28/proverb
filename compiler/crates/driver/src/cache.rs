@@ -3,7 +3,6 @@ use crate::build::Scratch;
 use crate::build_options::Options;
 use crate::manifest::{Resolution, Selected};
 use proverb_resolve::CrateEdges;
-use proverb_syntax::{Parsed, parse_direct_captures};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -21,7 +20,19 @@ pub(crate) struct SessionBodies {
     bodies: proverb_types::replay::ResidentBodies,
 }
 
+#[cfg(feature = "kv")]
+impl SessionBodies {
+    pub(super) fn portable_candidates(&self) -> Self {
+        Self {
+            context: self.context,
+            bodies: self.bodies.portable_candidates(),
+        }
+    }
+}
+
 pub struct TargetCache {
+    pub(crate) component_builder: Option<crate::restart::Plan>,
+    pub(crate) pending_components: Option<(Digest, Digest, Vec<u8>)>,
     prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
     db: Option<&'static crate::kv::Database>,
@@ -39,81 +50,172 @@ pub struct TargetCache {
     usage: Mutex<Usage>,
 }
 
-pub(crate) fn proof_search(_cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
-    #[cfg(feature = "kv")]
-    if let Some(cache) = _cache
-        && let Some(db) = cache.db
-    {
-        return proverb_elab::from_typed::ProofSearch::with_plans(crate::kv::LinearPlans {
-            db,
-            context: cache.item_context,
-        });
+// A rebuild can replace the path while this revision is running.
+// /proc/self/exe pins the running executable on Linux. A private scoped
+// pool lets BLAKE3 split the exact same stream across available CPUs.
+// Its workers have exited before Jitter can fork a test process.
+#[cfg(target_os = "linux")]
+fn parallel_image(path: &Path, workers: usize) -> Option<Digest> {
+    if workers < 2 {
+        return None;
     }
-    proverb_elab::from_typed::FactSearch
+    rayon_core::ThreadPoolBuilder::new()
+        .num_threads(workers.min(4))
+        .build_scoped(
+            |worker| worker.run(),
+            |pool| pool.install(|| mapped_identity(path)),
+        )
+        .ok()?
 }
 
+#[cfg(target_os = "linux")]
+fn mapped_identity(path: &Path) -> Option<Digest> {
+    let mut hash = blake3::Hasher::new();
+    hash.update_mmap_rayon(path).ok()?;
+    Some(*hash.finalize().as_bytes())
+}
 pub(crate) fn compiler() -> Option<Digest> {
+    compiler_identity(false)
+}
+
+/// Called only on a scoped startup worker, before Jitter may fork.
+pub(crate) fn session_identity() -> Option<Digest> {
+    compiler_identity(true)
+}
+
+fn compiler_identity(_pooled: bool) -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {
-        let mut hash = blake3::Hasher::new();
-        // A rebuild can replace the path while this revision is running.
         #[cfg(target_os = "linux")]
-        let image = File::open("/proc/self/exe").ok()?;
+        let path = Path::new("/proc/self/exe");
+        #[cfg(target_os = "linux")]
+        if let Some(digest) = if _pooled {
+            mapped_identity(path)
+        } else {
+            parallel_image(
+                path,
+                std::thread::available_parallelism().map_or(1, usize::from),
+            )
+        } {
+            return Some(digest);
+        }
         #[cfg(not(target_os = "linux"))]
-        let image = File::open(std::env::current_exe().ok()?).ok()?;
-        hash.update_reader(image).ok()?;
+        let path = std::env::current_exe().ok()?;
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(File::open(path).ok()?).ok()?;
         Some(*hash.finalize().as_bytes())
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn parallel_identity_matches_reader_and_detects_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("image");
+    let mut data = vec![42u8; 3 * 1024 * 1024 + 123];
+    fs::write(&path, &data).unwrap();
+    let first = parallel_image(&path, 4).unwrap();
+    assert_eq!(parallel_image(&path, 2), Some(first));
+    assert_eq!(first, *blake3::hash(&data).as_bytes());
+    assert_eq!(parallel_image(&path, 1), None);
+    data[12345] ^= 1;
+    fs::write(&path, &data).unwrap();
+    let second = parallel_image(&path, 2).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(second, *blake3::hash(&data).as_bytes());
 }
 
 pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
     serde_json::to_writer(hash, data).expect("cache input can be serialized");
 }
 
-pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
-    let Some(compiler) = compiler() else {
-        return (parse_direct_captures(source), false);
-    };
-    let mut key = blake3::Hasher::new();
-    key.update(&compiler);
-    key.update(file.as_os_str().as_encoded_bytes());
-    let path = root
-        .join("parsed-v1")
-        .join(key.finalize().to_hex().as_str());
-    let digest = blake3::hash(source.as_bytes());
-    if let Some(stored) = read(&path)
-        && let Some((key, tree)) = stored.split_at_checked(32)
-        && key == digest.as_bytes()
-        && let Some(parsed) = Parsed::decode_clean(source, tree)
-    {
-        return (parsed, true);
-    }
-    let parsed = parse_direct_captures(source);
-    if let Some(tree) = parsed.encode_clean() {
-        let mut bytes = Vec::with_capacity(32 + tree.len());
-        bytes.extend_from_slice(digest.as_bytes());
-        bytes.extend(tree);
-        write(&path, &bytes);
-    }
-    (parsed, false)
-}
-
 impl TargetCache {
-    // Archive-backed builds track every read for eviction. Only bypass
-    // storage in the KV namespace, and never across a target change.
-    pub(crate) fn begin_session(&mut self, _state: &mut SessionBodies) {
+    pub(crate) fn component_key(&self, options: &Options, consumer: &str) -> Option<Digest> {
+        #[cfg(feature = "kv")]
+        {
+            self.db?.gravel()?;
+            let mut hash = blake3::Hasher::new();
+            hash.update(b"checked-components-v10");
+            hash.update(&self.configuration_context);
+            encode(
+                &mut hash,
+                &(consumer, options.release, options.backend.name()),
+            );
+            Some(*hash.finalize().as_bytes())
+        }
+        #[cfg(not(feature = "kv"))]
+        {
+            let _ = (options, consumer);
+            None
+        }
+    }
+
+    pub(crate) fn components(
+        &self,
+        key: Digest,
+        expected: Option<&str>,
+        sibling: Option<&std::sync::Arc<crate::restart::archive::Archive>>,
+    ) -> Option<std::sync::Arc<crate::restart::archive::Archive>> {
+        #[cfg(feature = "kv")]
+        {
+            let db = self.db?;
+            crate::restart::archive::Archive::open(
+                key,
+                &db.read_pinned(key)?,
+                expected,
+                sibling,
+                move |id| db.read_pinned(id),
+            )
+        }
+        #[cfg(not(feature = "kv"))]
+        {
+            let _ = (key, expected, sibling);
+            None
+        }
+    }
+
+    pub(crate) fn publish_components(&self) -> Option<String> {
+        #[cfg(feature = "kv")]
+        if let (Some((key, id, payload)), Some(db)) = (&self.pending_components, self.db) {
+            let puts = crate::restart::archive::pack(*key, payload, *id)
+                .into_iter()
+                .map(|(id, bytes)| (id, bytes.into()))
+                .collect();
+            return db
+                .try_publish(puts)
+                .then(|| blake3::Hash::from_bytes(*id).to_hex().to_string());
+        }
+        None
+    }
+
+    /// What a session keeps of type checking, if it can use any. Archive-backed
+    /// builds track every read for eviction. Only bypass storage in the KV
+    /// namespace, and never across a target change.
+    pub(crate) fn resident<'s>(
+        &self,
+        _state: &'s mut SessionBodies,
+    ) -> Option<&'s mut proverb_types::replay::ResidentBodies> {
         #[cfg(feature = "kv")]
         if self.db.is_some() {
-            let state = _state;
-            self.prior = Some(if state.context == self.item_context {
-                std::mem::take(&mut state.bodies)
-            } else {
-                *state = SessionBodies {
+            if _state.context != self.item_context {
+                *_state = SessionBodies {
                     context: self.item_context,
                     ..Default::default()
                 };
-                Default::default()
-            });
+            }
+            return Some(&mut _state.bodies);
+        }
+        None
+    }
+
+    pub(crate) fn begin_session(
+        &mut self,
+        state: &mut SessionBodies,
+        resolved: &proverb_resolve::Resolved,
+    ) {
+        if let Some(bodies) = self.resident(state) {
+            bodies.advance(resolved, crate::pipeline::is_generated);
+            self.prior = Some(std::mem::take(bodies));
         }
     }
 
@@ -190,6 +292,8 @@ impl TargetCache {
         };
         Some(Self {
             prior: None,
+            pending_components: None,
+            component_builder: None,
             #[cfg(feature = "kv")]
             db: crate::kv::database(),
             #[cfg(feature = "kv")]
@@ -251,27 +355,21 @@ impl TargetCache {
         if let Some(db) = self.db {
             let work = std::mem::take(&mut *groups);
             drop(groups);
-            let mut puts = Vec::new();
-            let mut size = 0;
-            for ((stage, module), archive) in work {
-                let context = if Self::SEVERAL_STAGES.contains(&stage) {
-                    &self.item_context
-                } else {
-                    &self.configuration_context
-                };
-                for ((slot, rev), payload) in archive.pending {
-                    size += payload.len();
-                    puts.push((
-                        crate::kv::key(context, stage, &module, &slot, &rev),
-                        payload.into(),
-                    ));
-                    if size >= 4 * 1024 * 1024 || puts.len() >= 512 {
-                        db.publish(std::mem::take(&mut puts));
-                        size = 0;
-                    }
-                }
-            }
-            db.publish(puts);
+            let (items, configuration) = (self.item_context, self.configuration_context);
+            db.publish_later(
+                work.into_iter()
+                    .flat_map(move |((stage, module), archive)| {
+                        let several = Self::SEVERAL_STAGES.contains(&stage);
+                        let context = if several { items } else { configuration };
+                        archive
+                            .pending
+                            .into_iter()
+                            .map(move |((slot, rev), payload)| {
+                                let key = crate::kv::key(&context, stage, &module, &slot, &rev);
+                                (key, payload.into())
+                            })
+                    }),
+            );
             return;
         }
         let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {
@@ -583,7 +681,40 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     }
 }
 
+#[cfg(feature = "kv")]
+impl proverb_types::replay::BodyReader for TargetCache {
+    fn read_bodies(&self, rows: &[(Identity, Identity, Digest)]) -> Option<Vec<Option<Vec<u8>>>> {
+        let db = self.db?;
+        let stage = "typed-body";
+        debug_assert!(Self::SEVERAL_STAGES.contains(&stage));
+        // Pending local writes take precedence, just as for single reads.
+        {
+            let groups = self.source.lock().unwrap();
+            if rows.iter().any(|&(archive, slot, revision)| {
+                groups
+                    .get(&(stage, archive))
+                    .is_some_and(|a| a.pending.contains_key(&(slot, revision)))
+            }) {
+                return None;
+            }
+        }
+        let keys = rows
+            .iter()
+            .map(|(archive, slot, revision)| {
+                crate::kv::key(&self.item_context, stage, archive, slot, revision)
+            })
+            .collect::<Vec<_>>();
+        db.runtime.block_on(db.gravel()?.read_many(&keys)).ok()
+    }
+}
+
 impl proverb_types::replay::SourceCache for TargetCache {
+    #[cfg(feature = "kv")]
+    fn body_reader(&self) -> Option<&dyn proverb_types::replay::BodyReader> {
+        self.db?.gravel()?;
+        Some(self)
+    }
+
     fn resident(&self) -> Option<&proverb_types::replay::ResidentBodies> {
         self.prior.as_ref()
     }

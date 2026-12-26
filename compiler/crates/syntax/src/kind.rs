@@ -7,7 +7,7 @@ macro_rules! kinds {
         nodes { $($node:ident,)* }
     ) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-        #[repr(u8)]
+        #[repr(u16)]
         pub enum Kind {
             $($tok,)*
             $($kw,)*
@@ -21,11 +21,22 @@ macro_rules! kinds {
         matches!(self, Self::ModItem | Self::SpecModItem | Self::ImplModItem)
     }
 
+            /// A node whose contents can have addresses of their own: an
+            /// implementation or a trait, and the braces around its members.
+            pub(crate) fn holds_members(self) -> bool {
+                matches!(self, Self::ImplItem | Self::TraitItem | Self::ItemList)
+            }
+
             /// All token and node kinds in tag order, including recovery kinds.
             pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
 
-            pub(crate) fn from_tag(tag: u8) -> Option<Self> {
-                Self::ALL.get(usize::from(tag)).copied()
+            /// The kind's place among all of them.
+            pub fn tag(self) -> [u8; 2] {
+                (self as u16).to_le_bytes()
+            }
+
+            pub(crate) fn from_tag(tag: [u8; 2]) -> Option<Self> {
+                Self::ALL.get(usize::from(u16::from_le_bytes(tag))).copied()
             }
 
             /// The keyword a word is, if it is one.
@@ -182,6 +193,8 @@ kinds! {
 
         // items
         Attr,
+        // `decidable(p)` of `#[decidable(p)]`
+        Decidable,
         CfgExpr,
         AttributedForm,
         AbortExpr,
@@ -222,6 +235,8 @@ kinds! {
         Bound,
         DeriveArgs,
         DeriveArg,
+        // `align(e)` in `#[repr(align(e))]`
+        ReprAlign,
         WhereClause,
         WherePred,
         Params,
@@ -325,6 +340,7 @@ kinds! {
         UnfoldExpr,
         AssumeExpr,
         DecideExpr,
+        ClassicalExpr,
         // `names!(f, ..)`: what a strategy may use
         NamesExpr,
         ModelExpr,

@@ -4,7 +4,10 @@ pub mod logical;
 
 pub mod prim;
 
-pub mod alloc;
+pub spec mod alloc;
+
+#[path = "alloc_impl.prvb"]
+impl mod alloc;
 
 pub mod any;
 
@@ -14,7 +17,15 @@ pub spec mod ascii;
 #[path = "ascii/body.prvb"]
 impl mod ascii;
 
-pub mod boxed;
+pub spec mod arena;
+
+#[path = "arena_impl.prvb"]
+impl mod arena;
+
+pub spec mod boxed;
+
+#[path = "boxed_impl.prvb"]
+impl mod boxed;
 
 pub mod marker;
 
@@ -31,6 +42,12 @@ pub mod fmt;
 
 pub mod hash;
 
+#[path = "heap/heap.prvb"]
+pub spec mod heap;
+
+#[path = "heap/heap_impl.prvb"]
+impl mod heap;
+
 #[path = "iter/api.prvb"]
 pub spec mod iter;
 
@@ -39,7 +56,23 @@ impl mod iter;
 
 pub use self::iter::Consume as IntoIterator;
 
-pub mod lifetime;
+pub spec mod inline;
+
+#[path = "inline_impl.prvb"]
+impl mod inline;
+
+pub mod mem_block;
+
+#[path = "lifetime/api.prvb"]
+pub spec mod lifetime;
+
+#[path = "lifetime/body.prvb"]
+impl mod lifetime;
+
+pub spec mod loans;
+
+#[path = "loans_impl.prvb"]
+impl mod loans;
 
 pub mod mem;
 
@@ -61,14 +94,28 @@ pub mod proof;
 
 pub mod result;
 
-#[path = "array/array.prvb"]
-pub mod array;
+#[path = "array/api.prvb"]
+pub spec mod array;
 
-#[path = "slice/slice.prvb"]
-pub mod slice;
+#[path = "array/body.prvb"]
+impl mod array;
+
+#[path = "slice/api.prvb"]
+pub spec mod slice;
+
+#[path = "slice/body.prvb"]
+impl mod slice;
+
+pub spec mod static_mut;
+
+#[path = "static_mut_impl.prvb"]
+impl mod static_mut;
 
 pub mod test;
 
 pub mod text;
 
-pub mod vec;
+pub spec mod vec;
+
+#[path = "vec_impl.prvb"]
+impl mod vec;

@@ -29,9 +29,9 @@ impl Constraints {
     pub(crate) fn new(cx: &Cx<'_>) -> Self {
         let mut graph = Self::default();
         let mut work = vec![];
-        for (name, _) in &cx.p.fns {
+        for name in cx.p.fns.generic_names() {
             if let Some(req) = requirement(cx, name)
-                && let Some(i) = graph.set(name, Some(req))
+                && let Some(i) = graph.set(name, req)
                 && graph.nodes[i].concrete
             {
                 work.push(i);
@@ -39,6 +39,39 @@ impl Constraints {
         }
         graph.propagate(work);
         graph
+    }
+
+    pub(crate) fn demand(&mut self, cx: &Cx<'_>, name: &str) -> bool {
+        self.discover(name, |n| requirement(cx, n))
+    }
+
+    // Before each query the existing graph is closed under outgoing
+    // edges. Newly interned names form a queue, including cycles only
+    // once. An edge to the old graph can import a forced answer but
+    // cannot change one: no old node has an edge into this suffix.
+    fn discover(&mut self, name: &str, mut read: impl FnMut(&str) -> Option<Requirement>) -> bool {
+        if let Some(&id) = self.ids.get(name) {
+            return self.nodes[id].forced;
+        }
+        let root = self.id(name);
+        let mut next = root;
+        let mut work = vec![];
+        while next < self.nodes.len() {
+            let name = self.nodes[next].name.clone();
+            let mut req = read(&name).unwrap_or_default();
+            if req.concrete {
+                // No update follows that could need its callees.
+                req.callees.clear();
+            }
+            self.set(&name, req);
+            let node = &self.nodes[next];
+            if node.concrete || node.callees.iter().any(|&j| self.nodes[j].forced) {
+                work.push(next);
+            }
+            next += 1;
+        }
+        self.propagate(work);
+        self.nodes[root].forced
     }
 
     fn id(&mut self, name: &str) -> usize {
@@ -60,17 +93,14 @@ impl Constraints {
 
     /// Replace the outgoing edges of one definition. Order and repeated
     /// calls have no bearing on the choice of ABI.
-    fn set(&mut self, name: &str, next: Option<Requirement>) -> Option<usize> {
-        let i = if next.is_none() {
+    fn set(&mut self, name: &str, next: Requirement) -> Option<usize> {
+        let Requirement { concrete, callees } = next;
+        let i = if !concrete && callees.is_empty() {
             *self.ids.get(name)?
         } else {
             self.id(name)
         };
-        let concrete = matches!(next, Some(Requirement::Concrete));
-        let mut callees = match next {
-            Some(Requirement::Calls(names)) => names.iter().map(|n| self.id(n)).collect::<Vec<_>>(),
-            _ => vec![],
-        };
+        let mut callees: Vec<_> = callees.iter().map(|n| self.id(n)).collect();
         callees.sort_unstable();
         callees.dedup();
         if self.nodes[i].concrete == concrete && self.nodes[i].callees == callees {
@@ -87,19 +117,44 @@ impl Constraints {
         Some(i)
     }
 
-    /// A transition affects the instance itself and dynamic callers, but
-    /// closed calls still use the same concrete interface in both profiles.
+    /// Bring the graph up to date with an edit that changed these functions'
+    /// bodies, and the signatures of the functions that `declared` names, as
+    /// they were or are. Those that lead to a type, a trait or an
+    /// implementation that differs count as changed too. A transition affects the instance itself and dynamic
+    /// callers, but closed calls still use the same concrete interface in
+    /// both profiles.
     pub(crate) fn update<'a>(
         &mut self,
         cx: &Cx<'_>,
-        names: impl Iterator<Item = &'a str>,
+        bodies: impl Iterator<Item = &'a str>,
+        declared: impl Iterator<Item = &'a str>,
     ) -> HashSet<String> {
-        self.revise(names.map(|name| (name, requirement(cx, name))))
+        let mut names: HashSet<Arc<str>> = bodies.map(Arc::from).collect();
+        for name in declared {
+            let callers = self.ids.get(name).map(|&i| self.nodes[i].callers.keys());
+            names.extend(
+                callers
+                    .into_iter()
+                    .flatten()
+                    .map(|&i| self.nodes[i].name.clone()),
+            );
+            names.insert(Arc::from(name));
+        }
+        let edits = (names.iter()).map(|name| (&**name, requirement(cx, name)));
+        let changed = self.revise(edits.map(|(name, req)| (name, req.unwrap_or_default())));
+        #[cfg(debug_assertions)]
+        {
+            let fresh = Self::new(cx);
+            for name in cx.p.fns.generic_names() {
+                assert_eq!(self.contains(name), fresh.contains(name), "{name}");
+            }
+        }
+        changed
     }
 
     fn revise<'a>(
         &mut self,
-        edits: impl Iterator<Item = (&'a str, Option<Requirement>)>,
+        edits: impl Iterator<Item = (&'a str, Requirement)>,
     ) -> HashSet<String> {
         let mut work: Vec<_> = edits
             .filter_map(|(name, req)| self.set(name, req))
@@ -148,20 +203,18 @@ mod tests {
     use super::*;
     const NAMES: [&str; 3] = ["a", "b", "c"];
 
-    // One bit per callee. The ninth choice requires a concrete ABI.
-    fn decode(row: u8) -> Option<Requirement> {
-        match row {
-            0 => None,
-            8 => Some(Requirement::Concrete),
-            _ => Some(Requirement::Calls(
-                NAMES
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| row & (1 << i) != 0)
-                    .map(|(_, name)| name.to_string())
-                    .collect(),
-            )),
+    // One bit per callee, and one for a concrete ABI.
+    fn decode(row: u8) -> Requirement {
+        let callees = NAMES.iter().enumerate();
+        let callees = callees.filter(|(i, _)| row & (1 << i) != 0);
+        Requirement {
+            concrete: row & 8 != 0,
+            callees: callees.map(|(_, name)| name.to_string()).collect(),
         }
+    }
+
+    fn rows(code: usize) -> [u8; 3] {
+        [0, 4, 8].map(|shift| (code >> shift & 15) as u8)
     }
 
     // Independent least fixed point from scratch on the outgoing edges.
@@ -170,7 +223,7 @@ mod tests {
         loop {
             let old = forced;
             for (i, row) in rows.iter().enumerate() {
-                if *row == 8 || row & forced != 0 {
+                if row & (8 | forced) != 0 {
                     forced |= 1 << i;
                 }
             }
@@ -203,14 +256,52 @@ mod tests {
     }
 
     #[test]
+    fn every_three_function_graph_matches_demand_in_every_order() {
+        for code in 0..1 << 12 {
+            let rows = rows(code);
+            let expected = solve(rows);
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let mut graph = Constraints::default();
+                let mut visited = 0u8;
+                let mut reachable = 0u8;
+                for i in order {
+                    reachable |= 1 << i;
+                    for _ in 0..3 {
+                        for (j, row) in rows.iter().enumerate() {
+                            if reachable & (1 << j) != 0 {
+                                reachable |= if row & 8 == 0 { row & 7 } else { 0 };
+                            }
+                        }
+                    }
+                    let got = graph.discover(NAMES[i], |name| {
+                        let j = NAMES.iter().position(|&n| n == name).unwrap();
+                        assert_eq!(visited & (1 << j), 0);
+                        visited |= 1 << j;
+                        Some(decode(rows[j]))
+                    });
+                    assert_eq!(got, expected & (1 << i) != 0, "{rows:?} {order:?}");
+                    assert_eq!(visited, reachable);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_three_function_graph_and_single_edit_matches_clean_propagation() {
         let mut graph = Constraints::default();
         let mut prior = [0; 3];
-        for code in 0..729 {
-            let rows = [(code % 9) as u8, (code / 9 % 9) as u8, (code / 81) as u8];
+        for code in 0..1 << 12 {
+            let rows = rows(code);
             replace(&mut graph, prior, rows);
             for i in 0..3 {
-                for value in 0..9 {
+                for value in 0..16 {
                     let mut edit = rows;
                     edit[i] = value;
                     replace(&mut graph, rows, edit);
@@ -229,7 +320,10 @@ mod tests {
             graph
                 .set(
                     "a",
-                    Some(Requirement::Calls(vec!["c".into(), "b".into(), "c".into()]))
+                    Requirement {
+                        concrete: false,
+                        callees: vec!["c".into(), "b".into(), "c".into()],
+                    }
                 )
                 .is_none()
         );

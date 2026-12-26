@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may a load reach past the end of a slice?",
+  "spec": [
+    "asm.mem.right",
+    "core.asm.mem.at"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov;\nfn f(xs: &[u64]) -> u64\n    needs(@(xs.len() === 1))\n{\n    asm x86_64 [rdi = xs.ptr()] {\n        mov(&mut rax, rdi.at(8).mem(&xs[1]));\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

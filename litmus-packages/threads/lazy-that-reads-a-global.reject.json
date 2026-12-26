@@ -1,0 +1,17 @@
+{
+  "question": "Can the function that makes a global use a global, which may be the same one?",
+  "spec": [
+    "static.lazy"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Lazy;\n\nstatic SIZE: Lazy<u32> = size;\n\nfn size() -> u32 needs(&Globals, &mut Suspend) { SIZE.get() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`size`"
+  }
+}

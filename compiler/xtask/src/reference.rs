@@ -148,6 +148,20 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
+    // the examples of bounds on associated types, each a package of one file
+    for path in repo::files(&root.join("litmus-packages/projected-bounds"), "json") {
+        let case: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
+                .unwrap_or_default();
+        let text = case["files"]["app/src/lib.prvb"]
+            .as_str()
+            .unwrap_or_default();
+        cases.push(Case {
+            pointer_bits: 64,
+            name: repo::rel(root, &path),
+            packages: PackageSource::from_example(text),
+        });
+    }
     for path in repo::files(&root.join("diagnostics"), "md") {
         let text = fs::read_to_string(&path).unwrap_or_default();
         for (i, (_, code)) in crate::page_examples(&text).into_iter().enumerate() {
@@ -515,15 +529,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
                 format!("({})", parts.join(", "))
             }
         }
-        Kind::Array(e, n) => format!(
-            "[{}; {}]",
-            ty_text(v, w, e),
-            match n {
-                Some(proverb_types::ArrayLen::Lit(n)) => n.to_string(),
-                Some(proverb_types::ArrayLen::Param(p)) => format!("param {p}"),
-                None => "_".to_string(),
-            }
-        ),
+        Kind::Array(e, n) => format!("[{}; {}]", ty_text(v, w, e), ty_text(v, w, n)),
         Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),
@@ -574,11 +580,17 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             ty_text(v, w, r)
         ),
         Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
+        Kind::Entry(t, gives) => {
+            let word = if gives { "gives" } else { "needs" };
+            format!("{word} {}", ty_text(v, w, t))
+        }
         Kind::Numeral(n) => n.to_string(),
         Kind::ValueParam(i) => format!("param{i}"),
         Kind::FieldParam(i) => format!("field{i}"),
         Kind::Component(d, i) => format!("component{d}.{i}"),
-        Kind::LocalTerm(_) | Kind::ArgTerm(_) | Kind::FieldOf(..) => "_".to_string(),
+        Kind::LocalTerm(_) | Kind::ArgTerm(_) | Kind::FieldOf(..) | Kind::Constant(_) => {
+            "_".to_string()
+        }
     }
 }
 
@@ -610,6 +622,13 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
     let mut out = Answer::default();
     for (i, f) in sigs.fns.iter().enumerate() {
         if w.beside_std(f.file) && !alone {
+            continue;
+        }
+        // the reference reads no run-time constant's initializer, nor the
+        // function the compiler makes of one with parts
+        let made_of_constant =
+            !f.logic && w.file(f.file).parsed.tree.node(f.node).kind().name() == "ConstItem";
+        if made_of_constant {
             continue;
         }
         let fa = out.files.entry(file_key(w, f.file)).or_default();
@@ -664,9 +683,9 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         }
     }
     // the logical code of declarations other than functions: struct field
-    // types and associated values with indices
-    let structs = checked
-        .structs
+    // types, statics' types and associated values with indices
+    let written = checked
+        .written_types
         .iter()
         .map(|(item, body)| (w.item(*item).file, body));
     let associated = sigs
@@ -674,7 +693,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         .iter()
         .zip(&checked.associated)
         .flat_map(|(imp, bodies)| bodies.iter().flatten().map(move |body| (imp.file, body)));
-    for (file, body) in structs.chain(associated) {
+    for (file, body) in written.chain(associated) {
         if w.beside_std(file) && !alone {
             continue;
         }
@@ -820,8 +839,9 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     }
 }
 
-/// How many programs are resolved and given to the reference at once.
-const CHUNK: usize = 256;
+/// How many programs are resolved and given to the reference at once: each
+/// takes about 40 MB.
+const CHUNK: usize = 128;
 
 fn compare_target(
     root: &Path,
@@ -848,23 +868,10 @@ fn compare_target(
         cases.retain(|c| c.name.contains(f));
     }
     if stage == Stage::Types {
-        let mut matrix = Vec::with_capacity(cases.len());
-        for c in cases {
-            {
-                let bits = pointer_bits;
-                let mut c = c;
-                c.name.push_str(&format!("@{bits}"));
-                c.pointer_bits = bits;
-                // Include the selected std sources in the serialized input too.
-                let target = proverb_target::Target {
-                    pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
-                    ..proverb_target::Target::host()
-                };
-                c.packages = proverb_resolve::with_std_for_target(c.packages, target);
-                matrix.push(c);
-            }
+        for c in &mut cases {
+            c.name.push_str(&format!("@{pointer_bits}"));
+            c.pointer_bits = pointer_bits;
         }
-        cases = matrix;
     }
     let dir = root.join("compiler/target/lean-compare");
     let _ = fs::create_dir_all(&dir);
@@ -876,16 +883,33 @@ fn compare_target(
     let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
     let mut not_checked: BTreeMap<String, usize> = BTreeMap::new();
     let mut shown = 0usize;
-    // A few hundred programs at a time: a resolved program holds its own
+    // Some of the programs at a time: a resolved program holds its own
     // copy of the standard library, so the whole corpus at once takes
     // more memory than a CI machine has.
-    let all = cases;
-    for cases in all.chunks(CHUNK) {
+    let compared = cases.len();
+    let mut rest = cases.into_iter();
+    loop {
+        let mut cases: Vec<Case> = rest.by_ref().take(CHUNK).collect();
+        if cases.is_empty() {
+            break;
+        }
+        if stage == Stage::Types {
+            // Include the selected std sources in the serialized input too,
+            // of these programs alone: each gets its own copy.
+            let target = proverb_target::Target {
+                pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
+                ..proverb_target::Target::host()
+            };
+            for c in &mut cases {
+                let packages = std::mem::take(&mut c.packages);
+                c.packages = proverb_resolve::with_std_for_target(packages, target);
+            }
+        }
         // each case resolved once, by the compiler
         let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
             proverb_resolve::resolve(cases[i].packages.clone())
         });
-        if let Err(e) = fs::write(&inp, input(cases, &resolved, stage).to_string()) {
+        if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
             eprintln!("error: cannot write {}: {e}", inp.display());
             return false;
         }
@@ -1006,8 +1030,8 @@ fn compare_target(
     println!(
         "{}: {} programs, {} compared ({uses} {}, {errors} errors), {bad_cases} disagree",
         stage.name(),
-        all.len(),
-        all.len() - skipped,
+        compared,
+        compared - skipped,
         match stage {
             Stage::Resolve => "names",
             Stage::Types => "types",
@@ -1040,7 +1064,7 @@ mod tests {
             .world
             .files
             .iter()
-            .find(|f| f.expansion.is_some())
+            .find(|f| f.expansion.is_some() && f.text.starts_with(source))
             .expect("the fixture should expand an implementation");
         let cases = [Case {
             name: "derived".into(),
@@ -1056,7 +1080,7 @@ mod tests {
                 tree["elems"].as_array().unwrap().len(),
                 file.parsed.tree.len() * 4
             );
-            assert_eq!(tree["text"], file.text);
+            assert_eq!(tree["text"], file.text.as_str());
 
             // The shared std tree is serialized separately from each
             // client. Closure bounds add tokens before later declarations.
@@ -1074,7 +1098,7 @@ mod tests {
                 .iter()
                 .find(|f| f["path"] == path)
                 .unwrap();
-            assert_eq!(shared["text"], expanded.text);
+            assert_eq!(shared["text"], expanded.text.as_str());
             assert_eq!(
                 shared["elems"].as_array().unwrap().len(),
                 expanded.parsed.tree.len() * 4

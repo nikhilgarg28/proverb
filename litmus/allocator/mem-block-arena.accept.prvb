@@ -1,0 +1,47 @@
+//~ question: May a mem block be an arena's first page, with later pages from Malloc, and be whole again when its block ends?
+//~ spec: mem.block, mem.alloc.arena
+//~ rfc: 0090
+
+use foundation::logical;
+use foundation::logical::Nat;
+use std::alloc::{Allocator, Arena, Issuer, Raw};
+use std::heap::{Bytes, Receipt};
+use std::mem::{INLINE, MemBlock};
+use std::ops::{abort, assert};
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn fill<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A) {
+    let mut v: Vec<u32, A> = Vec::new();
+    assert(v.push(40).is_ok());
+    assert(v.push(2).is_ok());
+    let mut sum: u32 = 0;
+    while let Some(x) = v.pop() { sum = sum.wrapping_add(x); }
+    v.clear();
+    v.deinit();
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut page = MemBlock<64, 16>::new();
+    using<a> &mut page as p {
+        let raw = Raw<a, 64>::adopt<16, INLINE>(p);
+        let issuer: Issuer = Receipt::issuer(snap!(raw.ticket));
+        let align: Nat = Bytes::block_align(snap!(raw.bytes));
+        let from: @(issuer === Issuer::Direct(INLINE)) = _;
+        let of: @(align === 16) = _;
+        let (k, arena) = Arena::start_in(raw, 64, 16, Malloc {});
+        let source: @(k.source === Issuer::Direct(INLINE)) = logical::trans(_, from);
+        let whole: @(k.align === 16) = logical::trans(_, of);
+        let mut arena = arena;
+        let sum = fill<Arena<k, Malloc>>();
+        if !arena.is_unused() { abort() }
+        let (raw, _global) = arena.finish_in<a, 64>();
+        let issued: @(raw.ticket.issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);
+        let aligned: @(raw.bytes.block_align() === 16) = logical::trans(_, whole);
+        let (_q, back) = raw.release<16, INLINE>();
+        sum
+    }
+}
+
+//~ run: main() => 42

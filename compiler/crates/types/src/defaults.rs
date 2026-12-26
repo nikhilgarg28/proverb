@@ -10,12 +10,14 @@ use crate::items::{
     Generic, GenericKind, Lower, Reader, Sigs, TraitApplication, last_segment, self_generic,
 };
 use crate::queries::{RequirementFailure, default_requirements};
+use crate::revise::Row;
 use crate::ty::{IntTy, Kind, Store, Ty, Types};
 use proverb_resolve::{Def, FileId};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 
 /// One declaration's parameters, as its signature records them.
 struct Declaration<'s> {
+    row: Row,
     file: FileId,
     /// the parameters in scope; for a trait, `Self` first
     generics: Vec<Generic>,
@@ -27,12 +29,17 @@ struct Declaration<'s> {
     trait_context: Option<TraitApplication>,
 }
 
-/// The parameters of each declaration in a file the passes over every
-/// declaration have not been through (`Sigs::done`).
+/// The parameters of each declaration with a default that the passes over
+/// every declaration still have to go through.
 fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<Declaration<'s>> {
+    let defaults = |generics: &[Generic]| generics.iter().any(|g| g.default.is_some());
     let mut declarations = Vec::new();
-    for adt in sigs.adts.values().filter(|a| !sigs.done(a.file)) {
+    for adt in sigs.pending_adts().iter().map(|id| &sigs.adts[id]) {
+        if !defaults(&adt.generics) {
+            continue;
+        }
         declarations.push(Declaration {
+            row: Row::Adt(adt.item),
             file: adt.file,
             generics: adt.generics.clone(),
             own: 0,
@@ -42,10 +49,15 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             trait_context: None,
         });
     }
-    for tr in sigs.traits.values().filter(|t| !sigs.done(t.file)) {
+    for id in sigs.pending_traits() {
+        let tr = &sigs.traits[&id];
+        if !defaults(&tr.generics) {
+            continue;
+        }
         let mut generics = vec![self_generic()];
         generics.extend(tr.generics.iter().cloned());
         declarations.push(Declaration {
+            row: Row::Trait(id),
             file: tr.file,
             generics,
             own: 1,
@@ -55,7 +67,11 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             trait_context: None,
         });
     }
-    for f in sigs.fns.iter().filter(|f| !sigs.done(f.file)) {
+    for i in sigs.pending_ids() {
+        let f = &sigs.fns[i];
+        if !defaults(&f.generics) {
+            continue;
+        }
         let declared = reader
             .node(f.file, f.node)
             .child(K::Generics)
@@ -63,6 +79,7 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
                 g.children().filter(|p| p.child(K::Ident).is_some()).count()
             });
         declarations.push(Declaration {
+            row: Row::Function(i),
             file: f.file,
             generics: f.generics.clone(),
             own: f.generics.len().saturating_sub(declared),
@@ -90,7 +107,9 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
     let mut work = Vec::new();
     for d in declarations(reader, sigs, self_param) {
         for g in &d.generics[d.own..] {
-            if let (Some(node), GenericKind::Type) = (g.default, g.kind) {
+            if let Some(node) = g.default
+                && (g.kind == GenericKind::Type || g.counts)
+            {
                 work.push((
                     d.file,
                     d.generics.clone(),
@@ -98,22 +117,25 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
                     d.trait_context.clone(),
                     g.decl,
                     node,
+                    g.kind,
                 ));
             }
         }
     }
     let Sigs {
+        target,
         interner,
         short_heads,
         aliases,
         defaults,
         ..
     } = sigs;
-    for (file, generics, self_ty, trait_context, decl, node) in work {
+    for (file, generics, self_ty, trait_context, decl, node, kind) in work {
         let mut scratch = Vec::new();
-        let ty = Lower {
+        let mut lower = Lower {
             heads: short_heads,
             reader,
+            target: *target,
             interner: &mut *interner,
             file,
             generics: &generics,
@@ -134,8 +156,13 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             short_queries: vec![],
             filled: None,
             equalities: Vec::new(),
-        }
-        .ty(reader.node(file, node));
+        };
+        let node = reader.node(file, node);
+        let ty = if kind == GenericKind::Const {
+            lower.const_argument(node)
+        } else {
+            lower.ty(node)
+        };
         defaults.insert((file, decl), ty);
     }
 }
@@ -146,6 +173,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     let self_param = types.mk(Kind::Param(0));
     for d in &declarations(reader, sigs, self_param) {
         for index in d.own..d.generics.len() {
+            let _row = sigs.report_reads.note(d.row);
             if let Some(diagnostic) = default_error(reader, sigs, &mut types, d, index) {
                 out.push((d.file, diagnostic));
             }
@@ -167,6 +195,13 @@ fn default_error(
     let text = reader.text(d.file);
     let written = default.text(text);
     match p.kind {
+        GenericKind::Const if p.counts => {
+            let earlier = &d.generics[..index];
+            match crate::count::read(reader, sigs.target, earlier, d.file, default) {
+                Err(crate::count::NoCount::Wrong(d)) => Some(*d),
+                _ => None,
+            }
+        }
         GenericKind::Const => {
             let declared = tree.node(p.decl);
             const_default_error(reader, sigs, d.file, declared, default, written)
@@ -219,6 +254,11 @@ fn default_error(
             let requirement = match failure {
                 RequirementFailure::Copy(_) => "Copy".to_string(),
                 RequirementFailure::Discard(_) => "Discard".to_string(),
+                RequirementFailure::Endless(i) => {
+                    let name = &reader.resolved().world.item(goals[i].interface).name;
+                    let written = format!("`{written}: {name}`");
+                    return Some(crate::founded::endless(&written, default.span()));
+                }
                 RequirementFailure::Bound(i) => {
                     let name = &reader.resolved().world.item(goals[i].interface).name;
                     bound_text(reader, d.file, p, goals[i].interface).unwrap_or(name.clone())
@@ -263,8 +303,8 @@ fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
             .iter()
             .chain(types.list(own))
             .any(|&t| mentions(types, t, i)),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions(types, e, i),
-        Kind::Arrow(a, b) => mentions(types, a, i) || mentions(types, b, i),
+        Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => mentions(types, e, i),
+        Kind::Array(a, b) | Kind::Arrow(a, b) => mentions(types, a, i) || mentions(types, b, i),
         Kind::FnPtr(l, r, _) => {
             types.list(l).iter().any(|&t| mentions(types, t, i)) || mentions(types, r, i)
         }

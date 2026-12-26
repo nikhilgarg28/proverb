@@ -3,7 +3,7 @@
   "paths": [
     "param_models::Span2"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 444,
   "tys": [
@@ -46,7 +46,7 @@
     "param_models::Addable::add_ok",
     "param_models::Addable::add"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 9,
   "tys": [],
@@ -74,9 +74,9 @@
   "paths": [
     "param_models::Addable::add_ok",
     "param_models::Addable",
-    "std::logical::Model"
+    "foundation::logical::Model"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 14,
   "tys": [
@@ -158,9 +158,9 @@
     "param_models::Addable::add",
     "param_models::Addable",
     "param_models::Addable::add_ok",
-    "std::logical::Model"
+    "foundation::logical::Model"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 52,
   "tys": [
@@ -317,7 +317,7 @@
   "paths": [
     "param_models::same"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 101,
   "tys": [
@@ -417,9 +417,9 @@
   "paths": [
     "param_models::keep",
     "param_models::same",
-    "std::logical::Model"
+    "foundation::logical::Model"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 154,
   "tys": [
@@ -576,7 +576,7 @@
   "paths": [
     "param_models::le_refl"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 219,
   "tys": [
@@ -674,7 +674,7 @@
     "param_models::uses_lemma",
     "param_models::le_refl"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 254,
   "tys": [
@@ -813,7 +813,7 @@
   "paths": [
     "param_models::weaken"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 294,
   "tys": [
@@ -968,7 +968,7 @@
     "param_models::use_weaken",
     "param_models::weaken"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 359,
   "tys": [
@@ -1346,9 +1346,9 @@
   "paths": [
     "param_models::bump",
     "param_models::Span2",
-    "std::logical::Model"
+    "foundation::logical::Model"
   ],
-  "file": 34,
+  "file": 65,
   "module": "param_models",
   "node": 463,
   "tys": [

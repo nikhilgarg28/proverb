@@ -572,11 +572,11 @@ def cases : List (String × Ty × S) := [
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
         (.ret (.copy (loc "r")) [])))))]
 
-/-- `fn relay<; N: Nat>(o: GOpt<[u32; N]>) -> GOpt<[u32; N]> { o }`: the
+/-- `fn relay<const N: usize>(o: GOpt<[u32; N]>) -> GOpt<[u32; N]> { o }`: the
 length is in the layout of a type that only holds the array. -/
 def relaySig : Sg :=
   let t := gopt (.array u32 (.param "N"))
-  { generic := [("N", .ty (c "Nat"))], params := [("o", .val, t)], ret := .owned t }
+  { typeParams := [{ name := "N", const := true }], params := [("o", .val, t)], ret := .owned t }
 
 /-- `last(relay::<2>(Some([5, 6]))) + last(relay::<3>(Some([7, 8, 9])))`,
 `last` the last element of the payload. -/
@@ -590,7 +590,7 @@ def lengthsProgram (base : Program) : Program :=
     .assign (loc (r ++ "o")) (.variant (gopt A) "Some" [.copy (loc (r ++ "a"))] []) <|
     .var (r ++ "p") (gopt A) <|
     .assign (loc (r ++ "p"))
-      (.call { callee := .fn "relay", indices := [.nat n] } [.val (.move (loc (r ++ "o")))] [] [] []) <|
+      (.call { callee := .fn "relay", types := [.const (.lit n)] } [.val (.move (loc (r ++ "o")))] [] [] []) <|
     .var (r ++ "b") A <|
     .assign (loc (r ++ "b")) (call "get_or" [A] [.val (.move (loc (r ++ "p"))), .val (.copy (loc (r ++ "a")))]) <|
     .var r u32 <|
@@ -625,10 +625,88 @@ def scopeProgram (P : Program) (tuple := false) : Program :=
   else
     program P u32 <| .var "x" u8 <| .assign (loc "x") (.use (int 3 8 false)) <| calls u8
 
+/-! Nested tuples lent by `&mut` (`values.place.tuple`): the parts may lie
+apart at every depth, and each function writes them where they are. -/
+def inner : Ty := .tuple [u32, u64]
+def nest : Ty := .tuple [u32, inner]
+
+/-- `trait Bump { fn bump(x: &mut Self) -> u32; }`, implemented for `nest`. -/
+def bumpTrait : TraitDecl :=
+  { name := "Bump", interface := .lam (.sort 1) boolTy
+    members := [("bump", { params := [("x", .mut, .param "Self")], ret := .owned u32 })] }
+def bumpImpl : Impl :=
+  { name := "bump_nest", ty := nest, trait := "Bump", witness := star, members := [("bump", "nest_bump")] }
+
+/-- `let r = f::<types>(args); r`, the body of a function that passes on. -/
+def passOn (r : RVal KTm KTy) : S := .var "r" u32 <| .assign (loc "r") r <| .ret (.copy (loc "r")) []
+
+/-- `p = r`, the old value of `p` ended first. -/
+def store (p : Place KTm KTy) (r : RVal KTm KTy) (rest : S) : S := .clear p <| .assign p r rest
+
+def nestedPlaces : List (String × Sg × S) :=
+  let x := loc "x"
+  let x1 := Place.field x "1"
+  let whole (n m : Int) (k : Int) (rest : S) : S :=
+    .var "i" inner <| .assign (loc "i") (.tuple [int m 32 false, int k 64 false]) <|
+    .var "v" nest <| .assign (loc "v") (.tuple [int n 32 false, .copy (loc "i")]) rest
+  let onNest : Sg := { params := [("x", .mut, nest)], ret := .owned u32 }
+  [ -- each part on its own
+    ("set_parts", onNest, .unpack x <| .unpack x1 <| store (.field x "0") (.use (int 1 32 false)) <|
+      store (.field x1 "0") (.use (int 2 32 false)) <|
+      store (.field x1 "1") (.use (int 3 64 false)) <|
+      .pack x1 [] <| .pack x [] <| .ret (.copy (.field x1 "0")) []),
+    -- the whole, and an inner tuple, at once
+    ("set_whole", onNest, whole 40 50 60 <| store x (.use (.copy (loc "v"))) <| .ret (.copy (.field x "0")) []),
+    ("set_inner", { params := [("x", .mut, inner)], ret := .owned u32 },
+      store x (.tuple [int 7 32 false, int 8 64 false]) <| .ret (.copy (.field x "0")) []),
+    -- read by value, and exchanged
+    ("swap_out", onNest, whole 100 200 300 <| .var "old" nest <|
+      .assign (loc "old") (.replace x (.copy (loc "v"))) <| .var "seen" nest <| .assign (loc "seen") (.use (.copy x)) <|
+      passOn (call "add" [] [.val (.copy (.field (.field (loc "old") "1") "0")), .val (.copy (.field (loc "seen") "0"))])),
+    -- passed on, whole, in part, and as parts of the parameter again
+    ("pass_whole", onNest, passOn (call "set_whole" [] [.mut x])),
+    ("pass_inner", onNest, passOn (call "set_inner" [] [.mut x1])),
+    ("pass_parts", onNest, passOn (call "set_parts" [] [.muts [.field x "0", x1]])),
+    -- a part of generic type, of which a caller writes back what changed
+    ("set_second", { typeParams := [{ name := "T" }], params := [("x", .mut, .tuple [u32, T]), ("v", .val, T)], ret := .owned T },
+      .var "old" T <| .assign (loc "old") (.replace x1 (.move (loc "v"))) <| .ret (.move (loc "old")) []),
+    ("second_of", onNest, whole 0 70 80 <| .var "old" inner <|
+      .assign (loc "old") (call "set_second" [inner] [.mut x, .val (.copy (.field (loc "v") "1"))]) <|
+      .ret (.copy (.field (loc "old") "0")) []),
+    -- through a bound
+    ("nest_bump", onNest, passOn (call "set_parts" [] [.mut x])),
+    ("bump_it", { typeParams := [{ name := "T", bounds := ["Bump"] }], params := [("x", .mut, T)], ret := .owned u32 },
+      passOn (.call { callee := .member "Bump" [T] "bump", evidence := [.bound T 0 []] } [.mut x] [] [] [])),
+    ("bump_of", onNest,
+      passOn (.call { callee := .fn "bump_it", types := [nest], evidence := [.impl "bump_nest" [] [] []] } [.mut x] [] [] [])) ]
+
+/-- `main` lends `f` a variable and a tuple, as one place, and returns the
+sum of what `f` returned and what the two variables then hold. -/
+def nestedPlacesProgram (P : Program) (f : String) : Program :=
+  let P := { P with
+    traits := P.traits ++ [bumpTrait]
+    impls := P.impls ++ [bumpImpl]
+    fns := P.fns ++ nestedPlaces.map (fun (n, s, _) => (n, s))
+    bodies := P.bodies ++ nestedPlaces.map (fun (n, _, b) => (n, b)) }
+  let b := loc "b"
+  program P u32 <| .var "a" u32 <| .assign (loc "a") (.use (int 10 32 false)) <|
+    .var "b" inner <| .assign b (.tuple [int 20 32 false, int 30 64 false]) <|
+    .var "r" u32 <| .assign (loc "r") (call f [] [.muts [loc "a", b]]) <|
+    .var "s" u32 <| .assign (loc "s") (call "add" [] [.val (.copy (loc "a")), .val (.copy (.field b "0"))]) <|
+    .var "t" u32 <| .assign (loc "t") (call "add" [] [.val (.copy (loc "r")), .val (.copy (loc "s"))]) <|
+    .ret (.copy (loc "t")) []
+
+def nestedPlacesCases : List (String × String) :=
+  [ ("written part by part", "set_parts"), ("written at once", "set_whole"), ("read and exchanged", "swap_out"),
+    ("passed on", "pass_whole"), ("its inner tuple passed on", "pass_inner"), ("passed on as places", "pass_parts"),
+    ("with a part of generic type", "second_of"), ("passed through a bound", "bump_of") ]
+
 def programs (base : Program) : List (String × Program) :=
   (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
     ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
       ("generic runs, a scope entered through a bound", scopeProgram base),
       ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true)]
+    ++ nestedPlacesCases.map fun (name, f) =>
+      (s!"generic runs, a nested tuple of places lent by &mut, {name}", nestedPlacesProgram base f)
 
 end Proverb.CoreSpec.Kernel.GenericRunLitmus

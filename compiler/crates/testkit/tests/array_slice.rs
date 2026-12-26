@@ -32,6 +32,90 @@ fn main() -> u32 needs(Abort) {
     source::compare(text, "returns 42", false);
 }
 
+/// Every range of up to nine elements, reversed and rotated by every number of
+/// places: std swaps two halves from opposite ends, so an odd length keeps its
+/// middle element, and the elements after the range stay.
+#[test]
+fn reversing_and_rotating_a_range_moves_each_element() {
+    let text = r#"
+fn fresh() -> (xs: [u32; 9]) { [1u32, 2, 3, 4, 5, 6, 7, 8, 9] }
+fn reversed(n: usize) -> bool needs(@(n <= 9)) {
+    let mut xs = fresh();
+    let ys = fresh();
+    { let s = &mut xs[0..n]; s.reverse(); }
+    let mut i = 0usize;
+    while i < 9 {
+        if i < n { if xs[i] != ys[n - 1 - i] { return false; } } else { if xs[i] != ys[i] { return false; } }
+        i = i + 1;
+    }
+    true
+}
+fn rotated(n: usize, k: usize, left: bool) -> bool needs(@(n <= 9), @(k <= n)) {
+    let mut xs = fresh();
+    let ys = fresh();
+    { let s = &mut xs[0..n]; if left { s.rotate_left(k); } else { s.rotate_right(k); } }
+    let mut i = 0usize;
+    while i < 9 {
+        if i < n {
+            let mut from = if left { i + k } else { i + (n - k) };
+            if n <= from { from = from - n; }
+            if n <= from { return false; }
+            if xs[i] != ys[from] { return false; }
+        } else { if xs[i] != ys[i] { return false; } }
+        i = i + 1;
+    }
+    true
+}
+fn main() -> u32 {
+    let mut n = 0usize;
+    while n <= 9 {
+        if !reversed(n) { return 1; }
+        let mut k = 0usize;
+        while k <= n {
+            if !rotated(n, k, true) { return 2; }
+            if !rotated(n, k, false) { return 3; }
+            k = k + 1;
+        }
+        n = n + 1;
+    }
+    42
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+/// A slice's length is a `usize`, stored in full. Elements without bytes make
+/// a slice of more than 2^32 of them without the memory.
+#[test]
+fn slices_of_more_than_four_billion_elements_keep_their_length() {
+    let text = r#"
+struct Both { first: usize, second: usize }
+fn size(a: &[()]) -> usize { a.len() }
+fn rest(a: &[()], from: usize) -> usize { if from <= a.len() { size(&a[from..]) } else { 0 } }
+fn borrowed(a: &mut [()]) -> usize { size(&a) }
+fn both(a: &[()], b: &[()]) -> Both { Both { first: a.len(), second: b.len() } }
+fn tail(a: &[()], from: usize) -> &[()] needs(@(from <= a.len())) { &a[from..] }
+fn last(a: &[()], from: usize) -> usize { if from <= a.len() { size(&tail(&a, from)) } else { 0 } }
+
+fn main() -> u32 {
+    let mut a = [(); 4294967301];
+    if size(&a[..]) != 4294967301 { return 1; }
+    if size(&a[5..]) != 4294967296 { return 2; }
+    if size(&a[..4294967295]) != 4294967295 { return 3; }
+    if rest(&a[..], 4294967299) != 2 { return 4; }
+    if borrowed(&mut a[..]) != 4294967301 { return 5; }
+    let pair = both(&a[1..], &a[2..4294967300]);
+    if pair.first != 4294967300 { return 6; }
+    if pair.second != 4294967298 { return 7; }
+    let all = [(); 18446744073709551615];
+    if size(&all[1..]) != 18446744073709551614 { return 8; }
+    if last(&a[..], 3) != 4294967298 { return 9; }
+    42
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
 /// One implementation for every array length: the evidence a call carries
 /// names the length, through arrays of arrays, a caller's own length and an
 /// associated type that is an array of it (`core.check.evidence`).
@@ -863,11 +947,11 @@ fn reading_an_array_after_moving_a_record_out_of_a_slice() {
     // Searching for the bounds of the second read also sees the equation
     // for the old record. Reducing its fields used to overflow the stack.
     let source = r#"
-use std::slice::replace;
+use std::mem::replace;
 struct Parcel { value: u32 }
 fn check() -> bool {
     let mut a = [Parcel { value: 1 }, Parcel { value: 2 }];
-    let old = replace(&mut a[..], 1, Parcel { value: 39 });
+    let old = replace(&mut a[..][1], Parcel { value: 39 });
     old.value == 2 && a[0].value == 1 && a[1].value == 39
 }
 "#;
@@ -1029,13 +1113,17 @@ fn binary_search_on_options_and_results_agrees_with_rust() {
 
     let mut program = String::from(
         r#"
-use std::slice::{binary_search, check_sorted};
+use std::result::Result;
+
+fn found_at(r: Result<usize, usize>, hit: bool, i: usize) -> bool {
+    match r { Ok(at) => hit && at == i, Err(at) => !hit && at == i }
+}
 
 fn main() -> u32 {
     let options: [Option<u8>; 3] = [None, Some(2), Some(4)];
     let results: [Result<u8, u8>; 4] = [Ok(2), Ok(4), Err(1), Err(3)];
-    if !check_sorted(&options[..]) { return 98; }
-    if !check_sorted(&results[..]) { return 99; }
+    if !options[..].check_sorted() { return 98; }
+    if !results[..].check_sorted() { return 99; }
 "#,
     );
     let mut case = 0;
@@ -1046,8 +1134,7 @@ fn main() -> u32 {
         writeln!(
             program,
             "    let key{case}: {ty} = {key};
-    let (hit{case}, i{case}) = binary_search(&{name}[..], &key{case});
-    if hit{case} != {found} || i{case} != {index} {{ return {case}; }}"
+    if !found_at({name}[..].binary_search(&key{case}), {found}, {index}) {{ return {case}; }}"
         )
         .unwrap();
     };
@@ -1197,49 +1284,48 @@ fn main() -> u32 {
 fn views_of_a_whole_array_share_their_facts() {
     let program = |body: &str| {
         format!(
-            "use std::slice::{{binary_search, sort}};
-             struct Grid {{ rows: [[u32; 3]; 2] }}
+            "struct Grid {{ rows: [[u32; 3]; 2] }}
              fn three(s: &[u32]) needs(@(s.len() === 3)) {{}}
              fn nine(x: u32) needs(@(x === 9)) {{}}
              fn touch(_s: &mut [u32]) {{}}
              {body}"
         )
     };
-    let search = "let (_found, _i) = binary_search";
+    let search = "let _found =";
     for body in [
         // one loan after another
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); {search} a[..].binary_search(&key); }}"
         ),
         // before a view is named, while it is, and after it ends
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); let v = &a[..]; {search}(&v, &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); let v = &a[..]; {search} v.binary_search(&key); }}"
         ),
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); let v = &mut a[..]; {search}(&v, &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); let v = &mut a[..]; {search} v.binary_search(&key); }}"
         ),
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[..]; v.sort() }} {search} a[..].binary_search(&key); }}"
         ),
         format!(
             "fn f<const N: usize>(a: &mut [u32; N], key: u32) {{
-                 {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &key);
+                 {{ let v = &mut a[..]; v.sort() }} {search} a[..].binary_search(&key);
              }}"
         ),
         // a view of a view, and of part of one
         format!(
             "fn f(b: [u32; 3], key: u32) {{ let mut a = b;
-                 let v = &mut a[..]; sort(&mut v); let w = &v[..]; {search}(&w, &key);
+                 let v = &mut a[..]; v.sort(); let w = &v[..]; {search} w.binary_search(&key);
              }}"
         ),
         format!(
             "fn f(b: [u32; 3], key: u32) {{ let mut a = b;
-                 let v = &mut a[..]; let w = &mut v[1..]; sort(&mut w); {search}(&w, &key);
+                 let v = &mut a[..]; let w = &mut v[1..]; w.sort(); {search} w.binary_search(&key);
              }}"
         ),
         format!(
             "fn f(g: &mut Grid, key: u32) {{
-                 let v = &mut g.rows[1][..]; sort(&mut v); {search}(&v, &key);
+                 let v = &mut g.rows[1][..]; v.sort(); {search} v.binary_search(&key);
              }}"
         ),
         // the view keeps the array's length, whatever a callee says
@@ -1256,18 +1342,18 @@ fn views_of_a_whole_array_share_their_facts() {
     for body in [
         // a write between the two
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); a[0] = 9; {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); a[0] = 9; {search} a[..].binary_search(&key); }}"
         ),
         // only part of the array was sorted
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[0..2]); {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[0..2].sort(); {search} a[..].binary_search(&key); }}"
         ),
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[0..2]; sort(&mut v) }} {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[0..2]; v.sort() }} {search} a[..].binary_search(&key); }}"
         ),
         // the callee does not say what it left
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); touch(&mut a[..]); {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); touch(&mut a[..]); {search} a[..].binary_search(&key); }}"
         ),
         "fn f() { let mut a = [7u32, 9u32, 2u32]; let v = &mut a[..]; touch(&mut v); nine(v[1]); }"
             .to_owned(),

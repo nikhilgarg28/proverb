@@ -1,0 +1,202 @@
+// Move a value into a representation R chosen by the two types.
+// R may contain arbitrary logical fields and linear permissions. Its
+// snapshot describes the result but cannot supply the value itself.
+
+use std::proof::Goal;
+
+pub trait Encode<R: ?Discard> {
+    logic fn encoded(x: Snap<Self>) -> Snap<R>;
+
+    fn encode(self) -> (r: R) gives(@(snap!(r) === Self::encoded(snap!(self))));
+}
+
+// The destination advertises the exact precondition for reconstruction.
+// It must restore its own proof fields and preserve the representation.
+pub trait Decode<R: ?Discard>: Encode<R> {
+    logic fn accepts(r: Snap<R>) -> Prop;
+
+    fn decode(r: R) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)));
+}
+
+logic fn transport<R: ?Discard, U: ?Discard + Decode<R>>(
+    x: Snap<R>,
+    y: Snap<R>,
+    e: @(y === x),
+    h: @(U::accepts(x)),
+) -> @(U::accepts(y)) {
+    prove!(_) by search
+}
+
+logic fn chain<R: ?Discard>(x: Snap<R>, y: Snap<R>, z: Snap<R>, e: @(x === y), f: @(y === z)) -> @(
+    x === z
+) {
+    prove!(_) by search
+}
+
+// The caller chooses R and proves that the destination accepts the
+// source representation. A codec for a word can use to_bits/from_bits.
+// This proves equality in R. It makes no claim about padding, physical
+// layout or storage reuse, which require separate evidence.
+pub fn convert<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(x: T) -> (y: U)
+    needs(ok: @(U::accepts(T::encoded(snap!(x)))))
+    gives(@(U::encoded(snap!(y)) === T::encoded(snap!(x))))
+{
+    let old = snap!(x);
+    let r = x.encode();
+    let same: @(snap!(r) === T::encoded(old)) = _;
+    let legal: @(U::accepts(snap!(r))) = transport<R, U>(T::encoded(old), snap!(r), same, ok);
+    let mid = snap!(r);
+    let y = U::decode(r) # (legal);
+    let exact: @(U::encoded(snap!(y)) === mid) = _;
+    let kept = chain<R>(U::encoded(snap!(y)), mid, T::encoded(old), exact, same);
+    y
+}
+
+// A total decoder can discharge the same precondition for every R.
+pub trait TotalDecode<R: ?Discard>: Decode<R> {
+    logic fn accepts_all(x: Snap<R>) -> @(Self::accepts(x));
+}
+
+// IEEE words retain every bit, including NaN payloads and signed zero.
+
+impl Encode<u32> for u32 {
+    logic fn encoded(x: Snap<Self>) -> Snap<u32> {
+        x
+    }
+
+    fn encode(self) -> (r: u32) gives(@(snap!(r) === Self::encoded(snap!(self)))) {
+        let r = self;
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
+        r
+    }
+}
+
+impl Decode<u32> for u32 {
+    logic fn accepts(r: Snap<u32>) -> Prop {
+        true === true
+    }
+
+    fn decode(r: u32) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let out = r;
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
+        out
+    }
+}
+
+impl TotalDecode<u32> for u32 {
+    logic fn accepts_all(x: Snap<u32>) -> @(Self::accepts(x)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::accepts)).check()
+    }
+}
+
+impl Encode<u32> for f32 {
+    logic fn encoded(x: Snap<Self>) -> Snap<u32> {
+        x.to_bits()
+    }
+
+    fn encode(self) -> (r: u32) gives(@(snap!(r) === Self::encoded(snap!(self)))) {
+        let r = self.to_bits();
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
+        r
+    }
+}
+
+impl Decode<u32> for f32 {
+    logic fn accepts(r: Snap<u32>) -> Prop {
+        true === true
+    }
+
+    fn decode(r: u32) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let out = f32::from_bits(r);
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
+        out
+    }
+}
+
+impl TotalDecode<u32> for f32 {
+    logic fn accepts_all(x: Snap<u32>) -> @(Self::accepts(x)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::accepts)).check()
+    }
+}
+
+impl Encode<u64> for u64 {
+    logic fn encoded(x: Snap<Self>) -> Snap<u64> {
+        x
+    }
+
+    fn encode(self) -> (r: u64) gives(@(snap!(r) === Self::encoded(snap!(self)))) {
+        let r = self;
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
+        r
+    }
+}
+
+impl Decode<u64> for u64 {
+    logic fn accepts(r: Snap<u64>) -> Prop {
+        true === true
+    }
+
+    fn decode(r: u64) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let out = r;
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
+        out
+    }
+}
+
+impl TotalDecode<u64> for u64 {
+    logic fn accepts_all(x: Snap<u64>) -> @(Self::accepts(x)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::accepts)).check()
+    }
+}
+
+impl Encode<u64> for f64 {
+    logic fn encoded(x: Snap<Self>) -> Snap<u64> {
+        x.to_bits()
+    }
+
+    fn encode(self) -> (r: u64) gives(@(snap!(r) === Self::encoded(snap!(self)))) {
+        let r = self.to_bits();
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
+        r
+    }
+}
+
+impl Decode<u64> for f64 {
+    logic fn accepts(r: Snap<u64>) -> Prop {
+        true === true
+    }
+
+    fn decode(r: u64) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let out = f64::from_bits(r);
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
+        out
+    }
+}
+
+impl TotalDecode<u64> for f64 {
+    logic fn accepts_all(x: Snap<u64>) -> @(Self::accepts(x)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::accepts)).check()
+    }
+}

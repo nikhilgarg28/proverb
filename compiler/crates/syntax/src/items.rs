@@ -231,7 +231,7 @@ impl P<'_> {
         }
         let kind = match self.nth(0) {
             Use => {
-                if vis && (!self.explicit_modules || self.nth(1) == Str) {
+                if vis && (!(self.explicit_modules || self.reexports) || self.nth(1) == Str) {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -372,7 +372,8 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]`.
+    /// `#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+    /// `#[repr(align(e))]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
@@ -385,6 +386,32 @@ impl P<'_> {
             self.bump();
             self.expr();
             self.expect(RParen, "`)`");
+        }
+        // `#[decidable(p)]`: `p` names a function (logic.decide.fn.proof).
+        if self.at_word(0, "decidable") {
+            let decidable = self.open();
+            self.bump();
+            if self.eat(LParen) {
+                self.expr();
+                self.expect(RParen, "`)`");
+            }
+            self.close(decidable, Decidable);
+        }
+        // `#[repr(align(e))]`: a const argument, an expression of the
+        // struct's const parameters (layout.repr.align)
+        if self.at_word(0, "repr")
+            && self.nth(1) == LParen
+            && self.at_word(2, "align")
+            && self.nth(3) == LParen
+        {
+            self.bump();
+            self.bump();
+            let align = self.open();
+            self.bump();
+            self.bump();
+            self.expr();
+            self.expect(RParen, "`)`");
+            self.close(align, ReprAlign);
         }
         let mut depth = 1;
         while depth > 0 {
@@ -665,9 +692,7 @@ impl P<'_> {
                     )
                 });
                 self.contract();
-            } else if self.nth(1) == LParen
-                && (self.at_word(0, "needs") || self.at_word(0, "gives"))
-            {
+            } else if self.at_contract("needs") || self.at_contract("gives") {
                 self.contract();
             } else {
                 break;
@@ -715,9 +740,14 @@ impl P<'_> {
                 },
             );
         } else {
-            self.ty();
+            self.result_ty();
         }
         self.close(m, Ret);
+    }
+
+    /// Whether `word(` stands here, `word` being `needs` or `gives`.
+    pub(crate) fn at_contract(&self, word: &str) -> bool {
+        self.nth(1) == LParen && self.at_word(0, word)
     }
 
     /// `needs(..)` or `gives(..)`, with the current token the word.
@@ -750,8 +780,20 @@ impl P<'_> {
                     p.bump();
                 }
                 p.ty();
-                if p.eat(If) {
-                    p.expr();
+                if p.at(If) {
+                    p.report(|p| {
+                        Diagnostic::new(
+                            codes::OLD_SPELLING,
+                            "an entry has no condition",
+                            p.tok(0).span(),
+                            "not written so",
+                        )
+                        .help(
+                            "return an `Option` to hand something back only sometimes, and put a \
+                             proof's condition in its proposition: `@(c ==> P)`",
+                        )
+                    });
+                    p.skip_until(|p| p.at(Comma));
                 }
                 p.close(m, ContractItem);
             },

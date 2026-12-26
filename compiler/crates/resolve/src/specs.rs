@@ -10,8 +10,8 @@
 use crate::organization::{BlockKind, Unloaded};
 use crate::package::Vis;
 use crate::{Def, FileId, FileNames, ItemId, ModuleId, World, codes};
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Span};
-use std::collections::{HashMap, HashSet};
 
 /// Whether a file is written inside an implementation: an `impl mod` block,
 /// or a module declared, at any depth, inside one (`mod.spec.closed`).
@@ -32,7 +32,7 @@ pub(crate) fn inside_implementation(world: &World, mut file: FileId) -> bool {
 /// Whether what a name refers to is declared inside an implementation. An
 /// open item of a spec, completed by its implementation, is declared by the
 /// spec.
-fn declared_inside(world: &World, inside: &HashSet<FileId>, def: Def) -> bool {
+fn declared_inside(world: &World, inside: &FastSet<FileId>, def: Def) -> bool {
     let item = |id: ItemId| {
         !world.spec_declarations.contains_key(&id) && inside.contains(&world.item(id).file)
     };
@@ -120,11 +120,20 @@ impl Report<'_> {
     }
 }
 
-pub(crate) fn report(world: &World, files: &mut [FileNames]) {
-    if world.spec_blocks.is_empty() {
+/// Every rule on the spec blocks of the crates being resolved.
+///
+/// The files before `done_files` belong to the resolved library, which
+/// reported on its own specs. No spec has its implementation in another
+/// crate, so a client without specs has nothing to check.
+pub(crate) fn report(world: &World, files: &mut [FileNames], done_files: usize) {
+    if world
+        .spec_blocks
+        .keys()
+        .all(|f| (f.0 as usize) < done_files)
+    {
         return;
     }
-    let inside: HashSet<FileId> = (0..world.files.len() as u32)
+    let inside: FastSet<FileId> = (0..world.files.len() as u32)
         .map(FileId)
         .filter(|&f| inside_implementation(world, f))
         .collect();
@@ -191,7 +200,7 @@ fn pairing(world: &World, out: &mut Report) {
     }
     // two specs of one name, or a plain module beside a spec, are two
     // declarations of one name (`mod.names.collision`)
-    let mut by_module: HashMap<ModuleId, Vec<FileId>> = HashMap::new();
+    let mut by_module: FastMap<ModuleId, Vec<FileId>> = FastMap::default();
     for (&file, block) in &world.spec_blocks {
         if block.kind == BlockKind::Spec {
             by_module
@@ -261,7 +270,7 @@ fn spec_items(world: &World, spec: FileId, out: &mut Report) {
 /// Where blocks and modules are declared: a spec holds no plain `mod` and
 /// no `impl mod` (`mod.spec.items`); no `spec mod` is written inside an
 /// implementation (`mod.spec.private`).
-fn placement(world: &World, inside: &HashSet<FileId>, out: &mut Report) {
+fn placement(world: &World, inside: &FastSet<FileId>, out: &mut Report) {
     for (&file, &(parent, at)) in &world.declared_in {
         let block = world.spec_blocks.get(&file).map(|b| b.kind);
         let parent_spec = world
@@ -298,7 +307,7 @@ fn placement(world: &World, inside: &HashSet<FileId>, out: &mut Report) {
 
 /// `mod.spec.closed`: outside function bodies nothing written in a spec
 /// refers to a declaration or an import written inside an implementation.
-fn closed(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Report) {
+fn closed(world: &World, inside: &FastSet<FileId>, spec: FileId, out: &mut Report) {
     let f = world.file(spec);
     let mut exempt = bodies(&f.parsed.tree, true);
     exempt.extend(body_attributes(&f.parsed.tree));
@@ -307,8 +316,8 @@ fn closed(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Repor
     let mut found: Vec<(Span, String, bool)> = Vec::new();
     for &(token, leaf) in &names.import_uses {
         let at = f.parsed.tree.node(token).span();
-        let from = world.imports.leaf_files.get(leaf);
-        if !within(&exempt, at) && from.is_some_and(|f| inside.contains(f)) {
+        let (from, _) = world.imports.places[leaf];
+        if !within(&exempt, at) && inside.contains(&from) {
             found.push((
                 at,
                 f.text[at.start as usize..at.end as usize].to_string(),
@@ -348,14 +357,9 @@ fn closed(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Repor
 /// functions that are not logic functions, an `unfold!` in a spec opens no
 /// body written inside an implementation, and no body of a spec that names
 /// a declaration written there.
-fn unfolds(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Report) {
+fn unfolds(world: &World, inside: &FastSet<FileId>, spec: FileId, out: &mut Report) {
     let f = world.file(spec);
     let exempt = bodies(&f.parsed.tree, false);
-    let uses: HashMap<u32, Def> = out.files[spec.0 as usize]
-        .uses
-        .iter()
-        .map(|u| (u.at, u.def))
-        .collect();
     for unfold in f.parsed.tree.all().filter(|n| n.kind() == Kind::UnfoldExpr) {
         if within(&exempt, unfold.span()) {
             continue;
@@ -368,7 +372,8 @@ fn unfolds(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Repo
         else {
             continue;
         };
-        let Some(&Def::Item(target)) = uses.get(&callee.index()) else {
+        let Some(Def::Item(target)) = definition(&out.files[spec.0 as usize], callee.index())
+        else {
             continue;
         };
         let item = world.item(target);
@@ -596,8 +601,18 @@ fn wider_than(world: &World, vis: Vis, module: ModuleId, owner: ModuleId) -> boo
     }
 }
 
+/// Resolution sorts uses by token, including after merging imports.
+/// Keep the final entry for a token, as collecting into a map would.
+fn definition(names: &FileNames, token: u32) -> Option<Def> {
+    let end = names.uses.partition_point(|u| u.at <= token);
+    names.uses[..end]
+        .last()
+        .filter(|u| u.at == token)
+        .map(|u| u.def)
+}
+
 /// The item the last segment of a path type names.
-fn path_item(uses: &HashMap<u32, Def>, ty: Node<'_>) -> Option<ItemId> {
+fn path_item(names: &FileNames, ty: Node<'_>) -> Option<ItemId> {
     if ty.kind() != Kind::PathType {
         return None;
     }
@@ -606,8 +621,8 @@ fn path_item(uses: &HashMap<u32, Def>, ty: Node<'_>) -> Option<ItemId> {
         .filter(|c| c.kind() == Kind::PathSeg)
         .last()?
         .child(Kind::Ident)?;
-    match uses.get(&last.index()) {
-        Some(Def::Item(id)) => Some(*id),
+    match definition(names, last.index()) {
+        Some(Def::Item(id)) => Some(id),
         _ => None,
     }
 }
@@ -619,41 +634,59 @@ fn head_types(n: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// The `impl` declared in the module's spec that a block written directly
-/// in its implementation restates: the same trait, or none, and the same
-/// implementing type, as written.
+/// in its implementation restates: the same trait, or none, the same
+/// implementing type, and the same bounds, as written. A spec may declare
+/// several `impl`s for one type that differ in their bounds alone. When none
+/// has the block's bounds, the first for the type is the one compared with,
+/// so the difference is reported there.
 pub(crate) fn declared_impl(world: &World, file: FileId, n: Node<'_>) -> Option<(FileId, u32)> {
     let f = world.file(file);
-    let heads = head_types(n);
     let trait_impl = n.child(Kind::For).is_some();
-    let written = |x: Node<'_>, text: &str| -> String {
+    let heads = written(head_types(n), &f.text);
+    let bounds = written(head_bounds(n), &f.text);
+    let candidates = || {
+        let module = world.module(f.module);
+        let specs = module.files.iter().copied().filter(|spec| {
+            world
+                .spec_blocks
+                .get(spec)
+                .is_some_and(|b| b.kind == BlockKind::Spec)
+        });
+        specs.flat_map(|spec| {
+            let root = world.file(spec).parsed.tree.root();
+            root.children().map(move |d| (spec, d))
+        })
+    };
+    let same_head = |&(spec, d): &(FileId, Node<'_>)| {
+        d.kind() == Kind::ImplItem
+            && d.child(Kind::For).is_some() == trait_impl
+            && written(head_types(d), &world.file(spec).text) == heads
+    };
+    let same_bounds =
+        |&(spec, d): &(FileId, Node<'_>)| written(head_bounds(d), &world.file(spec).text) == bounds;
+    let mut same = candidates().filter(same_head);
+    let first = same.next()?;
+    let exact = std::iter::once(first).chain(same).find(same_bounds);
+    let (spec, d) = exact.unwrap_or(first);
+    Some((spec, d.index()))
+}
+
+/// The generic parameters and the where-clause of an `impl` block.
+fn head_bounds(n: Node<'_>) -> Vec<Node<'_>> {
+    n.children()
+        .filter(|c| matches!(c.kind(), Kind::Generics | Kind::WhereClause))
+        .collect()
+}
+
+/// The text of each node, with every run of white space as one space.
+fn written(nodes: Vec<Node<'_>>, text: &str) -> Vec<String> {
+    let one = |x: Node<'_>| {
         x.text(text)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let module = f.module;
-    world.module(module).files.iter().copied().find_map(|spec| {
-        if !world
-            .spec_blocks
-            .get(&spec)
-            .is_some_and(|b| b.kind == BlockKind::Spec)
-        {
-            return None;
-        }
-        let sf = world.file(spec);
-        sf.parsed.tree.root().children().find_map(|d| {
-            if d.kind() != Kind::ImplItem || (d.child(Kind::For).is_some()) != trait_impl {
-                return None;
-            }
-            let dh = head_types(d);
-            let same = dh.len() == heads.len()
-                && dh
-                    .iter()
-                    .zip(&heads)
-                    .all(|(a, b)| written(*a, &sf.text) == written(*b, &f.text));
-            same.then_some((spec, d.index()))
-        })
-    })
+    nodes.into_iter().map(one).collect()
 }
 
 /// The member of the `impl` a spec declares that a member of a block
@@ -761,7 +794,7 @@ pub(crate) fn private_impls(
     if blocks.is_empty() {
         return Vec::new();
     }
-    let inside: HashSet<FileId> = (0..world.files.len() as u32)
+    let inside: FastSet<FileId> = (0..world.files.len() as u32)
         .map(FileId)
         .filter(|&f| inside_implementation(world, f))
         .collect();
@@ -778,18 +811,14 @@ pub(crate) fn private_impls(
 fn private_impl(
     world: &World,
     files: &[FileNames],
-    inside: &HashSet<FileId>,
+    inside: &FastSet<FileId>,
     file: FileId,
     node: u32,
     head_inside: bool,
 ) -> Vec<Diagnostic> {
     let f = world.file(file);
     let n = f.parsed.tree.node(node);
-    let uses: HashMap<u32, Def> = files[file.0 as usize]
-        .uses
-        .iter()
-        .map(|u| (u.at, u.def))
-        .collect();
+    let names = &files[file.0 as usize];
     let declared_inside_item = |id: ItemId| {
         !world.spec_declarations.contains_key(&id) && inside.contains(&world.item(id).file)
     };
@@ -802,14 +831,19 @@ fn private_impl(
         let (Some(tr), Some(head)) = (types.first(), types.get(1)) else {
             return Vec::new();
         };
-        let trait_inside = path_item(&uses, *tr).is_some_and(declared_inside_item);
+        let trait_inside = path_item(names, *tr).is_some_and(declared_inside_item);
         // a type of the implementation inside a head other modules can
         // name: the impl cannot be declared, since the spec cannot name it
-        let hidden_argument = uses.iter().any(|(&at, &def)| {
-            let span = f.parsed.tree.node(at).span();
-            within(&[head.span()], span) && declared_inside(world, inside, def)
-        });
-        if !trait_inside && !head_inside && hidden_argument {
+        if trait_inside || head_inside {
+            return Vec::new();
+        }
+        // The subtree occupies a contiguous interval of token indices.
+        let first = names.uses.partition_point(|u| u.at < head.index());
+        let hidden_argument = names.uses[first..]
+            .iter()
+            .take_while(|u| u.at < head.end_index())
+            .any(|u| declared_inside(world, inside, u.def));
+        if hidden_argument {
             let t = head.text(&f.text);
             let cut = t
                 .split('<')
@@ -828,7 +862,7 @@ fn private_impl(
                 ),
                 "an implementation for a type other modules can name",
             ));
-        } else if !trait_inside && !head_inside {
+        } else {
             // the type as written, without the path that leads to it
             let text = |x: Node<'_>| {
                 let t = x.text(&f.text);
@@ -902,7 +936,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
     }
     // what the implementation's restating blocks write, by the declared
     // `impl`'s node: (file, member name, where)
-    let mut written: HashMap<u32, Vec<(FileId, String, Span, u32)>> = HashMap::new();
+    let mut written: FastMap<u32, Vec<(FileId, String, Span, u32)>> = FastMap::default();
     for &file in &world.module(f.module).files {
         if world
             .spec_blocks
@@ -950,7 +984,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
                 .flatten()
                 .filter(|(_, w, _, _)| w == text)
                 .collect();
-            if m.child(Kind::Block).is_some() {
+            if !crate::package::open_declaration(m, world.in_std(f.module)) {
                 for &&(file, _, at, _) in &again {
                     out.push(
                         file,
@@ -960,7 +994,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
                             at,
                             "written again here",
                         )
-                        .note("a member the declared `impl` writes with its body is written once, in the spec"),
+                        .note("a member that is complete in the declared `impl` is written once, in the spec"),
                     );
                 }
             } else if again.is_empty() {
@@ -987,7 +1021,7 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
     for &spec in specs {
         let f = world.file(spec);
         let module = f.module;
-        let completed: HashSet<u32> = world
+        let completed: FastSet<u32> = world
             .spec_declarations
             .values()
             .filter(|(file, _)| *file == spec)
@@ -998,7 +1032,10 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
             .tree
             .root()
             .children()
-            .filter(|n| crate::package::open_declaration(*n) && !completed.contains(&n.index()))
+            .filter(|n| {
+                crate::package::open_declaration(*n, world.in_std(module))
+                    && !completed.contains(&n.index())
+            })
             .filter_map(|n| {
                 n.child(Kind::Ident)
                     .map(|i| (i.span(), i.text(&f.text).to_string()))
@@ -1095,7 +1132,8 @@ pub(crate) fn incomplete_modules(world: &World) -> Vec<(FileId, Span, String)> {
             continue;
         }
         let root = world.file(spec).parsed.tree.root();
-        if root.children().any(has_open) || nested_open(world, module) {
+        if root.children().any(|n| has_open(n, world.in_std(module))) || nested_open(world, module)
+        {
             let (name, at) = declared_name(world, declared);
             out.push((declared.0, at, name.to_string()));
         }
@@ -1106,12 +1144,13 @@ pub(crate) fn incomplete_modules(world: &World) -> Vec<(FileId, Span, String)> {
 
 /// Whether a declaration of a spec is open, or is an `impl` with an open
 /// member.
-fn has_open(n: Node<'_>) -> bool {
-    crate::package::open_declaration(n)
+fn has_open(n: Node<'_>, in_std: bool) -> bool {
+    crate::package::open_declaration(n, in_std)
         || n.kind() == Kind::ImplItem
             && n.child(Kind::ItemList).is_some_and(|l| {
-                l.children()
-                    .any(|m| m.kind() == Kind::FnItem && crate::package::open_declaration(m))
+                l.children().any(|m| {
+                    m.kind() == Kind::FnItem && crate::package::open_declaration(m, in_std)
+                })
             })
 }
 
@@ -1123,7 +1162,13 @@ fn nested_open(world: &World, module: ModuleId) -> bool {
                 .spec_blocks
                 .get(f)
                 .is_some_and(|b| b.kind == BlockKind::Spec)
-                && world.file(*f).parsed.tree.root().children().any(has_open)
+                && world
+                    .file(*f)
+                    .parsed
+                    .tree
+                    .root()
+                    .children()
+                    .any(|n| has_open(n, world.in_std(child)))
         }) || nested_open(world, child)
     })
 }

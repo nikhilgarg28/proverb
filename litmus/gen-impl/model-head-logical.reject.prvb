@@ -1,0 +1,11 @@
+//~ question: May a head name the model of a logical struct?
+//~ spec: core.check.impl.founded
+//~ rfc: 0072
+
+use std::logical::ModelOf;
+
+#[derive(Logical)]
+struct Point { n: Nat }
+trait Tag: Logical { logic fn tag(a: Self) -> Nat; }
+
+impl Tag for ModelOf<Point> { logic fn tag(a: Self) -> Nat { 0 } } //~ error[P0236]: the model of a logical struct is the struct itself

@@ -1,0 +1,96 @@
+// `Drop`: what runs when a value goes out of scope (`values.drop`). A type
+// that implements it is `Discard`, whatever its fields are, and its `drop`
+// consumes every linear field (`values.drop.discharges`).
+//
+// `Copy`, `Discard` and `Logical`, the other classes of this module, are
+// declared by `mod.std.builtin` and have no source.
+
+use foundation::proof::Goal;
+
+#[attr(Lang { item: "drop" })]
+pub trait Drop {
+    fn drop(&mut self);
+}
+
+// `typeid` (`logic.typeid`): a key the compiler gives each type without
+// logical indices, different for different types, like Rust's `TypeId`.
+// It is computed from the type's path and type arguments, never from its
+// logical image, so two unit structs have different keys. `Typed` says a
+// type has one; the compiler decides it from the type's structure, and no
+// `impl` names it. A type with a logical index has no key, as Rust's
+// `TypeId` needs `'static`.
+
+// A type's key: a tree of numbers, so different trees are different keys.
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "type_id" })]
+pub enum TypeId {
+    Atom(Nat),
+    App(TypeId, TypeId),
+}
+
+#[attr(Lang { item: "typed" })]
+pub trait Typed {
+    logic fn id() -> TypeId;
+}
+
+// The key of `T`.
+pub logic fn typeid<T: ?Discard + Typed>() -> TypeId {
+    <T as Typed>::id()
+}
+
+// Whether two keys are equal, for logical code that branches on it
+// (`decide!` decides numbers only).
+pub logic fn id_eq(a: TypeId, b: TypeId) -> bool {
+    match a {
+        TypeId::Atom(m) => match b {
+            TypeId::Atom(n) => decide!(m === n),
+            TypeId::App(_, _) => false,
+        },
+        TypeId::App(f, x) => match b {
+            TypeId::Atom(_) => false,
+            TypeId::App(g, y) => if id_eq(f, g) {
+                id_eq(x, y)
+            } else {
+                false
+            },
+        },
+    }
+}
+
+// A key is equal to itself.
+pub logic fn id_eq_refl(a: TypeId) -> @(id_eq(a, a) === true) {
+    match a {
+        TypeId::Atom(_m) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+        TypeId::App(_f, _x) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+    }
+}
+
+// Keys `id_eq` calls equal are equal.
+pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(a === b) {
+    match a {
+        TypeId::Atom(_m) => match b {
+            TypeId::Atom(_n) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+            TypeId::App(_, _) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+        },
+        TypeId::App(_f, _x) => match b {
+            TypeId::Atom(_) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+            TypeId::App(_g, _y) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+        },
+    }
+}
+
+// Equal keys compare equal.
+pub logic fn id_eq_of(a: TypeId, b: TypeId, e: @(a === b)) -> @(id_eq(a, b) === true) {
+    let found = id_eq_refl(b);
+    prove!(_) by search
+}
+
+// Different keys compare unequal.
+pub logic fn id_ne_of(a: TypeId, b: TypeId, d: @(a !== b)) -> @(id_eq(a, b) === false) {
+    if id_eq(a, b) {
+        let e: @(a === b) = id_eq_sound(a, b, _);
+        unreachable(_)
+    } else {
+        _
+    }
+}

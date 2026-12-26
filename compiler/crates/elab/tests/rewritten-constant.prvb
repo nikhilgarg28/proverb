@@ -1,0 +1,45 @@
+use std::alloc::AllocId;
+use std::logical;
+use std::marker::{Copy, Logical};
+use std::option::Option;
+
+#[derive(Logical, Copy)]
+enum Source {
+    Direct(AllocId),
+    Other,
+}
+
+struct Pool {}
+
+const FIRST: AllocId = AllocId::of<Pool>();
+
+fn ask() -> Option<(id: AllocId, x: u32, h: @(id === FIRST))> {
+    Some((FIRST, 42, _))
+}
+
+fn direct<id: AllocId>(x: u32) -> (s: Source, y: u32)
+    gives(@(s === Source::Direct(id)), @(y === x))
+{
+    (Source::Direct(id), x)
+}
+
+// The type of what `ask` gave names the constant too, and stays as it is.
+fn main() -> u32 {
+    match ask() {
+        None => 1,
+        Some((id, x, h)) => {
+            let first: @(id === FIRST) = h;
+            let (s, y) =
+                direct<
+                    {
+                        id
+                    },
+                >(x);
+            let _named: @(s === Source::Direct(FIRST)) = {
+                rewrite FIRST => id by logical::sym(first);
+                _
+            };
+            y
+        },
+    }
+}

@@ -16,6 +16,10 @@ root = "CoreRunMain"
 name = "core-erase"
 root = "CoreEraseMain"
 
+[[lean_exe]]
+name = "core-instances"
+root = "CoreInstancesMain"
+
 [[lean_lib]]
 name = "Reference"
 
@@ -30,6 +34,10 @@ root = "ProofKernelMain"
 [[lean_exe]]
 name = "term-store"
 root = "TermStoreMain"
+
+[[lean_exe]]
+name = "proof-library"
+root = "ProofLibraryMain"
 
 [[lean_lib]]
 name = "ExeRoots"
@@ -51,6 +59,10 @@ root = "CoreSpecKernelTests"
 [[lean_exe]]
 name = "test-trait-values"
 root = "TraitValueTests"
+
+[[lean_exe]]
+name = "test-instances"
+root = "InstanceTests"
 
 [[lean_exe]]
 name = "test-typed-postcondition-plan"

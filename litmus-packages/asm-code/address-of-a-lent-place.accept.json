@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may a proof speak of the address of a slice while a part of it is lent, and of a local without a value?",
+  "spec": [
+    "asm.mem.address",
+    "values.alias.exclusive",
+    "values.local",
+    "logic.capture",
+    "core.place.ptr"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(xs: &mut [u64])\n    needs(@(4 <= xs.len()))\n{\n    let y: u64;\n    prove!(0 < y.ptr().addr());\n    let head = &mut xs[0..4];\n    prove!(head.ptr().addr() === xs.ptr().addr());\n}\n"
+  }
+}

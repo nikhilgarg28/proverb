@@ -10,7 +10,19 @@ use std::sync::Arc;
 
 /// The checked standard library for this target.
 pub fn load(target: proverb_target::Target) -> Result<Arc<Library>> {
-    proverb_sysroot::ensure(target, &mut |warning| eprintln!("warning: {warning}")).map_err(|e| {
+    load_observed(target, &proverb_sysroot::Startup::default())
+}
+
+pub fn load_observed(
+    target: proverb_target::Target,
+    trace: &proverb_sysroot::Startup<'_>,
+) -> Result<Arc<Library>> {
+    proverb_sysroot::ensure_observed(
+        target,
+        &mut |warning| eprintln!("warning: {warning}"),
+        trace,
+    )
+    .map_err(|e| {
         Failure::new(
             903,
             format!("the toolchain's standard library cannot be made: {e}"),

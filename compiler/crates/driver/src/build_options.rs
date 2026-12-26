@@ -243,8 +243,7 @@ impl Options {
                         .ok()
                         .and_then(proverb_target::PointerWidth::from_bits)
                         .ok_or("--pointer-width needs 32 or 64")?;
-                    result.target.pointer_width = width;
-                    result.target.c = proverb_target::CModel::pointer_sized(width);
+                    result.target = proverb_target::Target::new(width, result.target.endian);
                 }
                 "--endian" => {
                     result.target_given = true;
@@ -464,12 +463,15 @@ impl Options {
     }
     /// How generic functions are compiled: through shared bodies in dev
     /// builds, specialized in release builds (owner default, 2026-12-09).
-    pub fn specialization(&self) -> proverb_erase::chapter13::Specialization {
-        use proverb_erase::chapter13::Specialization;
-        if self.release {
-            Specialization::AlwaysSpecialize
-        } else {
-            Specialization::AlwaysShare
+    pub fn erasure(&self) -> proverb_erase::chapter13::Policy {
+        use proverb_erase::chapter13::{Entries, Policy, Specialization};
+        Policy {
+            specialization: if self.release {
+                Specialization::AlwaysSpecialize
+            } else {
+                Specialization::AlwaysShare
+            },
+            entries: Entries::Called,
         }
     }
     pub fn needs_entry(&self) -> bool {

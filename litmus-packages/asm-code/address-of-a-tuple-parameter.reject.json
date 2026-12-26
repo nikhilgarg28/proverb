@@ -1,0 +1,18 @@
+{
+  "question": "Does a parameter of a tuple type, which may be a tuple of places that lie apart, have an address?",
+  "spec": [
+    "asm.mem.address",
+    "core.place.ptr"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(p: &(u64, u64))\n    needs(@(p.ptr().addr() % 16 === 0))\n{}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`p` may be a tuple of places that lie apart, so it has no one address: name `p.0` or `p.1`"
+  }
+}

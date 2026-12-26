@@ -1,0 +1,22 @@
+//~ question: May a type's equality be called exact because an Option of the type is?
+//~ spec: core.check.generic-logic, logic.fn.total
+
+use std::logical::{Equiv, ExactEquiv, ModelOf, PartialEquiv};
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq)]
+struct Key { id: u32 }
+
+logic fn through<T: ?Discard + Eq>(a: ModelOf<T>, b: ModelOf<T>, h: @(a == b)) -> @(a === b)
+    where ModelOf<T>: ExactEquiv
+{
+    let x: ModelOf<Option<T>> = Option<T>::Some(a);
+    let y: ModelOf<Option<T>> = Option<T>::Some(b);
+    let some: @(x == y) = h;
+    let same = <ModelOf<Option<T>> as ExactEquiv>::exact(x, y, some);
+    _
+}
+impl ExactEquiv for ModelOf<Key> {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) { //~ error[P0326]: `exact` depends on itself
+        through<Key>(a, b, h)
+    }
+}

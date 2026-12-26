@@ -1,0 +1,16 @@
+//~ question: May code box a value over `Malloc` without holding an allocator?
+//~ spec: fn.contract.ambient, mem.containers
+//~ rfc: 0090
+
+use std::boxed::Box;
+use std::perm::Heap;
+use std::perm::Abort;
+
+fn twice(x: u32) -> u32 needs(&Heap, &Abort) {
+    let b: Box<u32, Malloc> = Box::new(x).or_abort();   // needs &mut Malloc: made at the call
+    *b + *b                   // b drops here, again through an ambient Malloc
+}
+
+fn main() -> u32 needs(Heap, Abort) { twice(21) }
+
+//~ run: main() => 42

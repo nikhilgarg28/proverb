@@ -3,7 +3,7 @@
   "paths": [
     "matching::Shape"
   ],
-  "file": 34,
+  "file": 65,
   "module": "matching",
   "node": 1,
   "tys": [
@@ -60,7 +60,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 34,
+  "file": 65,
   "module": "matching",
   "node": 32,
   "tys": [
@@ -109,7 +109,7 @@
     "matching::area",
     "matching::Shape"
   ],
-  "file": 34,
+  "file": 65,
   "module": "matching",
   "node": 52,
   "tys": [
@@ -508,7 +508,7 @@
   "paths": [
     "matching::classify"
   ],
-  "file": 34,
+  "file": 65,
   "module": "matching",
   "node": 162,
   "tys": [
@@ -730,7 +730,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 34,
+  "file": 65,
   "module": "matching",
   "node": 238,
   "tys": [
@@ -1096,10 +1096,10 @@
     "matching::first",
     "std::ops::Index::index",
     "std::ops::Proved",
-    "std::slice::impl#f82220ec3c7751a146cbd713965b22c1c06503eac9b6f8c3f67eb96dd824ea6e",
-    "std::ops::impl#edcab743bc2f06d16f2f5c78fb989d3587c0bd9c8dcd029b89d0684542646141"
+    "std::slice::impl#4b35fd4fa8c70c6d5cf125753da9c81559501de3f57652e5c7b7048388d3937f",
+    "std::ops::impl#bede77d231ef076b3eb69010a220ea51e77b3301bc3140a1ff1875ca128b31c3"
   ],
-  "file": 34,
+  "file": 65,
   "module": "matching",
   "node": 345,
   "tys": [
@@ -1122,6 +1122,11 @@
         "path": 2,
         "args": [],
         "indices": []
+      }
+    },
+    {
+      "const": {
+        "lit": 3
       }
     }
   ],
@@ -1211,7 +1216,8 @@
                                   "impl": {
                                     "path": 3,
                                     "args": [
-                                      0
+                                      0,
+                                      4
                                     ],
                                     "impls": []
                                   }
@@ -1275,7 +1281,8 @@
                                   "impl": {
                                     "path": 3,
                                     "args": [
-                                      0
+                                      0,
+                                      4
                                     ],
                                     "impls": []
                                   }

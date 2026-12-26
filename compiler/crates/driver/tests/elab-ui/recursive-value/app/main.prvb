@@ -1,0 +1,10 @@
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Quad { value: u32, parts: [Option<Box<Quad, Malloc>>; 4] }
+
+fn value(q: &Quad) -> (v: u32) gives(@(v === q.value)) {
+    q.value
+}
+
+fn main() {}

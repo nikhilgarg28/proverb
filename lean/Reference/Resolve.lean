@@ -30,9 +30,9 @@ def primitives : List String :=
 /-- `mod.std.builtin`: a name, and its module of `std`. -/
 def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
-  [("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
+  [("Ptr", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"),
+   ("Literal", "marker"), ("Phantom", "marker"), ("Ambient", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
@@ -43,9 +43,9 @@ def prelude : List (String × String) :=
   [("Option", "option"), ("Some", "option"), ("None", "option"),
    ("Result", "result"), ("Ok", "result"), ("Err", "result"),
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
-   ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
+   ("Malloc", "alloc"), ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"), ("Closed", "marker"),
+   ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
@@ -54,7 +54,7 @@ def prelude : List (String × String) :=
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
    ("Or", "logical"), ("Exists", "logical"),
    ("snap", "logical"), ("final", "logical"),
-   ("check", "proof"), ("compute", "proof"), ("linear", "proof"),
+   ("check", "proof"), ("compute", "proof"), ("linear", "proof"), ("search", "proof"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
    ("Any", "any")]
 
@@ -95,6 +95,10 @@ structure Item where
   /-- a tuple struct: its name is also its constructor, a value
   (`mod.names.struct`) -/
   ctor : Bool := false
+  /-- for an implementation's copy of an open declaration of a spec, the
+  spec's declaration, which writes its classes and attributes (`mod.spec`,
+  `mod.spec.fields`): its file and node -/
+  spec : Option (Nat × Nat) := none
   deriving Inhabited
 
 structure Module where
@@ -109,18 +113,6 @@ structure WFile where
   src : SFile
   deriving Inhabited
 
-structure World where
-  pkgs : Array SPackage
-  roots : Array Nat
-  modules : Array Module
-  files : Array WFile
-  items : Array Item
-  std : Option Nat
-  /-- the crate below it, `foundation` (RFC 0082), loaded with it -/
-  foundation : Option Nat := none
-  planned : Array (String × String)
-  deriving Inhabited
-
 /-- What a name refers to. -/
 inductive Def
   | item (i : Nat)
@@ -133,6 +125,27 @@ inductive Def
   | member
   | unresolved
   deriving BEq, Inhabited
+
+structure World where
+  pkgs : Array SPackage
+  roots : Array Nat
+  modules : Array Module
+  files : Array WFile
+  items : Array Item
+  std : Option Nat
+  /-- the crate below it, `foundation` (RFC 0082), loaded with it -/
+  foundation : Option Nat := none
+  planned : Array (String × String)
+  /-- the `pub use` re-exports of a standard crate loaded without its
+  module roots (RFC 0085 `mod.foundation.basics`): module, name, target -/
+  reexports : Array (Nat × String × Def) := #[]
+  deriving Inhabited
+
+
+/-- The declaration that writes an item's classes and attributes: for an
+implementation's copy of a spec's open declaration, the spec's; else its
+own (`mod.spec.fields`). -/
+def Item.attributed (it : Item) : Nat × Nat := it.spec.getD (it.file, it.node)
 
 /-- A declaration belongs to exactly one source namespace. Proposition and
 permission families name types; their constructors are values. -/
@@ -153,7 +166,7 @@ def builtinType (n : String) : Bool :=
   !["size_of", "align_of", "snap", "final", "assert", "unreachable",
     "cell_ref", "cell_mut", "init", "take", "free", "leak", "swap", "replace",
     "as_bytes", "as_cells", "range_at", "range_at_mut", "range_slice", "range_slice_mut",
-    "move_range", "offset", "cast", "with_cell", "SYS", "aligned_alloc", "sym", "trans",
+    "move_range", "offset", "cast", "with_cell", "aligned_alloc", "sym", "trans",
     "congr", "subst", "False", "Dead"].contains n
 
 /-- Namespace recorded separately from a local's stable declaration identity. -/
@@ -176,7 +189,7 @@ def visOf (f : SFile) (i : Nat) : Vis :=
   | some v =>
     let words := (f.children v).map f.text
     if words.contains "mod" then .modl
-    else if words.contains "pkg" then .pkg
+    else if words.contains "pkg" || words.contains "crate" then .pkg
     else .pub
 
 /-- The token naming a declaration: its first name, after `perm`, which is
@@ -225,9 +238,21 @@ partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
     else out := out.push n
   return out
 
+/-- Whether a declaration of a spec is open (`mod.spec`): a function
+without a body, a struct whose fields end `..`. The implementation
+completes it. -/
+def openDecl (f : SFile) (i : Nat) : Bool :=
+  (f.nodes 0).contains i &&
+  match f.kind i with
+  | "FnItem" => !f.has i "Block"
+  | "StructItem" => (f.child i "FieldList").any (fun l => f.has l "Elided")
+  | _ => false
+
 def build (pkgs : Array SPackage) (planned : Array (String × String)) : World := Id.run do
   let mut w : World := { pkgs, roots := #[], modules := #[], files := #[], items := #[],
                          std := none, planned }
+  -- the spec declarations an implementation completed (`mod.spec`)
+  let mut completed : Array Nat := #[]
   for pi in [0:pkgs.size] do
     let p := pkgs[pi]!
     let root : Module := { pkg := pi, path := #[p.name], children := #[] }
@@ -245,6 +270,30 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
       for c in fileDecls f 0 do
         if itemKinds.contains (f.kind c) then
           if let some n := nameTokOf f c then
+            -- `mod.spec`: an implementation's copy of an open declaration
+            -- of the module's spec completes it, so the module has one
+            -- declaration, the copy, with the spec's visibility; any other
+            -- declaration of a name the spec declares is written again and
+            -- is not a name of the module (`mod.spec.final`)
+            if f.block == some "impl" then
+              let name := f.text n
+              let fromSpec (it : Item) : Bool :=
+                it.module == m && it.name == name && w.files[it.file]!.src.block == some "spec"
+              let open_ := (List.range w.items.size).find? fun i =>
+                let it := w.items[i]!
+                fromSpec it && it.kind == f.kind c && !completed.contains i &&
+                  openDecl w.files[it.file]!.src it.node
+              match open_ with
+              | some i =>
+                completed := completed.push i
+                w := { w with items := w.items.modify i fun it =>
+                  { it with file := fi, node := c, nameTok := n, ctor := false,
+                            spec := some (it.file, it.node) } }
+                continue
+              | none =>
+                if w.items.any (fun it => fromSpec it) ||
+                    completed.any (fun i => w.items[i]!.module == m && w.items[i]!.name == name) then
+                  continue
             let vs := variantsOf f c
             let it : Item :=
               { name := f.text n, kind := f.kind c, vis := visOf f c, file := fi, node := c,
@@ -280,9 +329,15 @@ def stdModule (w : World) (name : String) : Option Nat := do
   let s ← w.std
   (w.modules[w.roots[s]!]!.children.find? (·.1 == name)).map (·.2)
 
-/-- The name of a module of `std`: `mem` for `std::mem`. -/
+/-- The module `foundation::<name>`, if the crate below `std` is loaded and
+has it. -/
+def foundationModule (w : World) (name : String) : Option Nat := do
+  let f ← w.foundation
+  (w.modules[w.roots[f]!]!.children.find? (·.1 == name)).map (·.2)
+
+/-- The name of a module of `std` or `foundation`: `mem` for `std::mem`. -/
 def stdName (w : World) (m : Nat) : Option String :=
-  if w.std == some w.modules[m]!.pkg && w.modules[m]!.path.size == 2 then
+  if w.isLibrary w.modules[m]!.pkg && w.modules[m]!.path.size == 2 then
     some w.modules[m]!.path[1]!
   else none
 
@@ -301,12 +356,14 @@ def below (w : World) (m above : Nat) : Bool :=
   a.pkg == b.pkg && a.path.size < b.path.size && a.path.isPrefixOf b.path
 
 /-- Whether a declaration can be seen from a file (`mod.vis`). A private one
-is seen in the modules below its own too (`mod.vis.default`). -/
+is seen in the modules below its own too (`mod.vis.default`), also where the
+module is written as two blocks. -/
 def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   match it.vis with
-  | .file => it.file == file || w.below fm it.module
-  | .modl => it.module == fm
+  -- A completed declaration remains visible in the spec that declares it.
+  | .file => it.file == file || it.spec.any (·.1 == file) || w.below fm it.module
+  | .modl => it.module == fm || (w.files[it.file]!.src.block.isSome && w.below fm it.module)
   | .pkg => w.modules[it.module]!.pkg == w.modules[fm]!.pkg
   | .pub => true
 
@@ -322,22 +379,84 @@ def byRule (w : World) (m : Nat) (name : String) : Option Def := do
   else if w.planned.contains (name, sm) then some (.planned sm name)
   else none
 
+/-- A prelude name declared in module `m`: an item, a variant of an enum
+there, or (when `byRule`) a built-in the module provides by rule. -/
+def preludeIn (w : World) (m : Nat) (name : String) (byRule : Bool) : Option Def :=
+  match w.named m name with
+  | i :: _ => some (.item i)
+  | [] =>
+    let inModule := (List.range w.items.size).filter (fun i => w.items[i]!.module == m)
+    let variant := inModule.findSome? fun i =>
+      let it := w.items[i]!
+      if it.kind == "EnumItem" then (it.variants.findIdx? (· == name)).map (Def.variant i)
+      else none
+    match variant with
+    | some d => some d
+    | none => if byRule then w.byRule m name else none
+
+/-- A standard crate's re-export of `name` from module `m`. -/
+def reexport (w : World) (m : Nat) (name : String) : Option Def :=
+  (w.reexports.find? (fun (m', n, _) => m' == m && n == name)).map (·.2.2)
+
 /-- What each name of the prelude refers to: a declaration of its module, a
 variant of an enum of its module, or a name declared by rule. -/
 def preludeDefs (w : World) : List (String × Def) :=
-  prelude.filterMap fun (name, m) => do
-    let sm ← w.stdModule m
-    match w.named sm name with
-    | i :: _ => some (name, .item i)
-    | [] =>
-      let inModule := (List.range w.items.size).filter (fun i => w.items[i]!.module == sm)
-      let variant := inModule.findSome? fun i =>
-        let it := w.items[i]!
-        if it.kind == "EnumItem" then (it.variants.findIdx? (· == name)).map (Def.variant i)
-        else none
-      match variant with
-      | some d => some (name, d)
-      | none => (w.byRule sm name).map (name, ·)
+  prelude.filterMap fun (name, m) =>
+    -- a basic `foundation` declares is found there; `std` re-exports it
+    -- (RFC 0085 `mod.foundation.basics`)
+    let found := ((w.foundationModule m).bind (w.preludeIn · name true)) <|>
+      ((w.stdModule m).bind fun mod => w.preludeIn mod name true <|> w.reexport mod name)
+    found.map (name, ·)
+
+/-- An import's path from a crate root: `self::` names the module the
+import is in (`mod.use`). -/
+def absolute (w : World) (m : Nat) (segs : List String) : List String :=
+  match segs with
+  | "self" :: rest => w.modules[m]!.path.toList ++ rest
+  | _ => segs
+
+/-- The leaves of a standard crate's `pub use` items: the module, the path
+from a crate root, and the bound name (`as` included). -/
+def reexportSites (w : World) : Array (Nat × List String × String) := Id.run do
+  let mut out := #[]
+  for wf in w.files do
+    if !w.isLibrary wf.pkg then continue
+    let f := wf.src
+    for it in f.nodes 0 do
+      if f.kind it != "UseItem" || (f.child it "Vis").isNone then continue
+      let u := f.useParts it
+      let segs := w.absolute wf.module (u.segs.toList.map f.text)
+      match u.list with
+      | none =>
+        if let some last := segs.getLast? then
+          out := out.push (wf.module, segs, (u.alias.map f.text).getD last)
+      | some es =>
+        for (t, a) in es do
+          if f.kind t == "SelfLower" then
+            if let some last := segs.getLast? then
+              out := out.push (wf.module, segs, (a.map f.text).getD last)
+          else out := out.push (wf.module, segs ++ [f.text t], (a.getD t) |> f.text)
+  return out
+
+/-- Settle the re-exports in rounds: a target may itself be re-exported. -/
+def withReexports (w : World) : World := Id.run do
+  let sites := w.reexportSites
+  let mut w := w
+  for _ in [0:sites.size + 1] do
+    let before := w.reexports.size
+    for (m, path, name) in sites do
+      if (w.reexport m name).isSome then continue
+      let some last := path.getLast? | continue
+      let some first := path.head? | continue
+      let some pkg := w.package first | continue
+      let mods := (path.drop 1).dropLast
+      let target := mods.foldlM (fun mi seg =>
+        (w.modules[mi]!.children.find? (·.1 == seg)).map (·.2)) w.roots[pkg]!
+      if let some tm := target then
+        if let some d := w.preludeIn tm last true <|> w.reexport tm last then
+          w := { w with reexports := w.reexports.push (m, name, d) }
+    if w.reexports.size == before then break
+  return w
 
 /-- A declaration, as the comparison writes it. -/
 def itemKey (w : World) (i : Nat) : String :=
@@ -364,6 +483,7 @@ def headerSegments (f : SFile) (n : Nat) : List String :=
 def moduleMember (w : World) (fi m : Nat) (name : String) : Option Def :=
   ((w.named m name).find? (fun i => w.items[i]!.inNs true && w.visible w.items[i]! fi)).map Def.item
     <|> ((w.modules[m]!.children.find? (·.1 == name)).map (fun (_, m) => Def.module m))
+    <|> w.reexport m name
     <|> w.byRule m name
 
 def follow (w : World) (fi : Nat) (start : Def) (rest : List String) : Option Def :=
@@ -392,46 +512,36 @@ where
     | "super" :: rest => do climb (← w.parentModule m) rest
     | rest => some (m, rest)
 
-/-- The tokens of an import list: the grammar groups each entry in a
-`UseTree` of its own. -/
-def importEntries (f : SFile) (list : Nat) : Array Nat :=
-  (f.children list).flatMap fun t =>
-    if f.kind t == "UseTree" then f.children t else #[t]
-
 def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let name ← words.head?
   let wf := w.files[fi]!
-  let f := wf.src
-  let imported := (f.nodes 0).toList.findSome? fun n => Id.run do
+  -- the file's imports, then its module's other files': the two blocks of
+  -- a module share theirs (`mod.spec.items`), and so do the files of one
+  -- loaded from its module roots (`moduleImports`)
+  let sources := #[fi] ++ ((List.range w.files.size).filter fun j =>
+    j != fi && w.files[j]!.module == wf.module &&
+      (w.isLibrary wf.pkg || (wf.src.block.isSome && w.files[j]!.src.block.isSome))).toArray
+  let imported := sources.toList.findSome? fun j =>
+    let f := w.files[j]!.src
+    (f.nodes 0).toList.findSome? fun n => Id.run do
     if f.kind n != "UseItem" then return none
-    let tree := (f.child n "UseTree").getD n
-    let mut source := []
-    let mut alias := none
-    let mut afterAs := false
-    for t in f.children tree do
-      if f.kind t == "As" then afterAs := true
-      if ["Ident", "SelfLower"].contains (f.kind t) then
-        if afterAs then alias := some (f.text t) else source := source ++ [f.text t]
-    let target := fun (path : List String) => match w.anchored wf.module path with
+    let u := f.useParts n
+    let source := u.segs.toList.map f.text
+    let target := fun (path : List String) => match w.anchored w.files[j]!.module path with
       | some (m, rest) => w.follow fi (.module m) rest
       | none => w.packagePath fi path
-    if let some l := f.child tree "ImportList" then
-      let es := importEntries f l
-      let mut i := 0
-      while i < es.size do
-        let t := es[i]!
-        i := i + 1
+    match u.list with
+    | some es =>
+      for (t, a) in es do
         -- `self` is the module before the list, under that module's name
         let own := f.kind t == "SelfLower"
-        if f.kind t != "Ident" && !own then continue
-        let mut dest := if own then source.getLast?.getD "" else f.text t
-        if i + 1 < es.size && f.kind es[i]! == "As" then
-          dest := f.text es[i+1]!
-          i := i + 2
-        if dest == name then return target (if own then source else source ++ [f.text t])
+        let dest := if own then source.getLast?.getD "" else f.text t
+        if (a.map f.text).getD dest == name then
+          return target (if own then source else source ++ [f.text t])
       return none
-    else if alias.getD (source.getLast?.getD "") == name then return target source
-    else return none
+    | none =>
+      if ((u.alias.map f.text).getD (source.getLast?.getD "")) == name then return target source
+      else return none
   let outer := imported <|> w.moduleMember fi wf.module name <|>
     (if primitives.contains name then some (.builtin "prim" name) else none) <|>
     ((w.preludeDefs.find? (·.1 == name)).map (·.2))
@@ -464,14 +574,17 @@ def isAny (w : World) (d : Def) : Bool := anyBuiltin (w.canonical d)
 def logicalType (w : World) (d : Def) : Bool :=
   match w.canonical d with
   | .builtin _ n | .planned _ n =>
-    ["Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"].contains n
+    ["Nat", "Int", "Prop", "Set", "Seq", "Snap", "Lifetime", "AllocId", "Addr", "Asset", "Bool"].contains n
   | .item i =>
     let it := w.items[i]!
     if it.kind == "TraitItem" then false else
     let f := w.files[it.file]!.src
+    -- its classes, where its declaration writes them
+    let (cf, cn) := it.attributed
+    let g := w.files[cf]!.src
     f.isPermRecord it.node ||
-    ((f.child it.node "Bounds").map fun bs => (f.nodes bs).any fun b =>
-      (f.nodes b).any fun p => w.headerName it.file (headerSegments f p) == some (.builtin "marker" "Logical")).getD false
+    ((g.child cn "Bounds").map fun bs => (g.nodes bs).any fun b =>
+      (g.nodes b).any fun p => w.headerName cf (headerSegments g p) == some (.builtin "marker" "Logical")).getD false
   | .loc _ "generic" => true
   | _ => false
 
@@ -505,6 +618,7 @@ def argumentSpaces (w : World) (d : Def) : Array Bool :=
     match f.child it.node "Generics" with
     | none => #[]
     | some g => (f.nodes g).map (fun p => w.genericType it.file g p)
+  | .builtin _ "Ptr" | .builtin _ "Snap" | .planned _ "ModelOf" => #[true]
   | .planned _ "Ref" | .planned _ "RefMut" | .planned _ "VecIn" => #[false, true]
   | .planned _ "Lent" | .planned _ "Alive" | .planned _ "Dead" | .planned _ "Allocator" | .planned _ "Raw" | .planned _ "StringIn" => #[false]
   | _ => #[]
@@ -743,6 +857,9 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
     if let some i ← hidden here name ty then
       report "P0102" tok
       return some (.item i)
+  -- a module of `std` has the names it declares with no source
+  if let some d := c.w.byRule here name then
+    if ← fits d ty then return some d
   if ty && primitives.contains name then return some (.builtin "prim" name)
   if let some (_, d) := c.prelude.find? (·.1 == name) then
     if ← fits d ty then return some d
@@ -755,6 +872,8 @@ def memberOf (prev : Def) (name : String) (tok : Nat) (ty : Bool := false) : M D
   match prev with
   | .module m =>
     if let some d ← inModule m name ty then return d
+    if let some d := c.w.reexport m name then
+      if ← fits d ty then return d
     if let some d := c.w.byRule m name then
       if ← fits d ty then return d
     if ty then
@@ -808,8 +927,17 @@ def path (segs : Array Nat) (ty : Bool := false) (absolute : Bool := false) : M 
           else match (← lookup name tok (ty := ty || segs.size > 1)) with
             | some d => pure d
             | none => do
-              notFound name tok
-              pure Def.unresolved
+              -- Organized library files can qualify a path by its package
+              -- without a leading ::. Preserve local names and never let a
+              -- library reach into a client package through this fallback.
+              let c ← read
+              let pi := c.w.package name
+              if segs.size > 1 && c.w.isLibrary c.w.files[c.fi]!.pkg &&
+                  pi.any (c.w.isLibrary ·) then
+                pure (.module c.w.roots[pi.get!]!)
+              else
+                notFound name tok
+                pure Def.unresolved
       else memberOf prev name tok (ty || k + 1 < segs.size)
     use tok d
     prev := d
@@ -1204,7 +1332,8 @@ partial def generics (n : Nat) : M Unit := do
         ty := !(c.w.logicalType d || match d with | .member => true | _ => false)
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   -- `gen.param.default.order`: no default mentions its own parameter or a
-  -- later one, and none is missing after the first
+  -- later one, and none is missing after the first. No list of arguments
+  -- writes the type of a closure, so its hidden parameter needs none.
   let decls := params.filterMap (fun p => f.child p "Ident")
   let mut defaulted := false
   for p in f.nodes g do
@@ -1221,7 +1350,9 @@ partial def generics (n : Nat) : M Unit := do
           | _ => false
       if let some (tok, _) := later then report "P0116" tok
       defaulted := true
-    | none => if defaulted then report "P0116" p
+    | none =>
+      let closure := (f.child p "Ident").any (isClosureGeneric <| f.text ·)
+      if defaulted && !closure then report "P0116" p
 
 /-- Parameters in order: each type sees the parameters before it, and a
 name may not repeat (`P0101`). -/
@@ -1277,10 +1408,13 @@ partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   generics n
   if let some ps := f.child n "Params" then params ps "param"
   -- `#[decreases(e)]`: the measure is over the parameters
-  -- (`logic.fn.total`); it is the one attribute holding a node
+  -- (`logic.fn.total`); `#[decidable(p)]` names a function
+  -- (`logic.decide.fn.proof`). No other attribute holds a node.
   for a in f.nodes n do
     if f.kind a == "Attr" then
-      for m in f.nodes a do visit m
+      for m in f.nodes a do
+        if f.kind m == "Decidable" then for p in f.nodes m do visit p
+        else visit m
   let mut results := #[]
   if let some r := f.child n "Ret" then
     match f.child r "NamedRet" with
@@ -1351,6 +1485,8 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
   | "StructItem" =>
     push
     generics n
+    -- `#[repr(align(e))]` is over the const parameters (`layout.repr.align`)
+    if let some align := f.declaredAlign n then visit align
     for c in f.nodes n do
       if skip.contains (f.kind c) then continue
       if f.kind c == "FieldList" then
@@ -1400,21 +1536,19 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
       if f.has n "For" then
         if let (some (ip, id), some (tp, td)) := (heads[0]?, heads[1]?) then
           if let Def.item i := id then interface := some i
-          -- A structural model relation belongs to the modeled type.
-          -- Only std's marked relations get this coherence rule.
+          -- A structural model belongs to the modeled type (RFC 0072).
           let mut owner := td
-          if let (.item i, .planned "logical" "ModelOf") := (c.w.canonical id, c.w.canonical td) then
-            let item := c.w.items[i]!
-            let file := c.w.files[item.file]!
-            if some file.pkg == c.w.std &&
-                ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.total_order"].contains ((file.src.langAttr item.node).getD "") then
-              let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
-              if let some inner := args.back?.bind (fun a => f.child a "PathType") then
-                if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
-                  if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
-                    if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
+          if let .planned "logical" "ModelOf" := c.w.canonical td then
+            let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
+            if let some inner := args.back?.bind (fun a => f.child a "PathType") then
+              if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
+                if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
+                  if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
+          -- a crate loaded from its module roots is checked whole, by the
+          -- types (`mod.coherence`): the standard crates
           if let (some im, some tm) := (origin id, origin owner) then
-            if im != here && tm != here then report "P0109" ip
+            if im != here && tm != here && !c.w.isLibrary c.w.files[c.fi]!.pkg then
+              report "P0109" ip
       else if let some (tp, td) := heads[0]? then
         match c.w.canonical td with
         | .builtin "prim" _ =>
@@ -1589,6 +1723,8 @@ partial def closure (n : Nat) : M Unit := do
   push
   for c in f.nodes n do
     if f.kind c == "Params" then params c "param"
+    -- what each call supplies (`fn.closure.needs`)
+    else if f.kind c == "Needs" then contract c "held"
     else visit c
   pop
 
@@ -1766,9 +1902,9 @@ def importTargets (m : Nat) (tok : Nat) : M (Array Def) := do
     else if ty then
       if let some (_, cm) := c.w.modules[m]!.children.find? (·.1 == name) then
         ds := ds.push (.module cm)
-      else if let some d := c.w.byRule m name then
+      else if let some d := c.w.reexport m name <|> c.w.byRule m name then
         if ← fits d ty then ds := ds.push d
-    else if let some d := c.w.byRule m name then
+    else if let some d := c.w.reexport m name <|> c.w.byRule m name then
       if ← fits d ty then ds := ds.push d
   if ds.isEmpty then
     if let some i := (c.w.named m name).head? then
@@ -1800,23 +1936,17 @@ def imports : M Unit := do
   let f := c.f
   for it in f.nodes 0 do
     if f.kind it != "UseItem" then continue
-    let tree := (f.child it "UseTree").getD it
-    let list := f.child tree "ImportList"
-    let mut segs := #[]
-    let mut alias := none
-    let mut afterAs := false
-    for t in f.children tree do
-      if f.kind t == "As" then afterAs := true
-      else if ["Ident", "SelfLower"].contains (f.kind t) then
-        if afterAs then alias := some t else segs := segs.push t
+    let u := f.useParts it
+    let list := u.list
+    let segs := u.segs
+    let alias := u.alias
     if segs.isEmpty then continue
     let mut mod := c.w.files[c.fi]!.module
-    if f.kind segs[0]! != "SelfLower" then
-      match c.w.anchored mod [f.text segs[0]!] with
-      | some (m, _) => mod := m
-      | none =>
-        let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
-        mod := c.w.roots[pkg]!
+    match c.w.anchored mod [f.text segs[0]!] with
+    | some (m, _) => mod := m
+    | none =>
+      let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
+      mod := c.w.roots[pkg]!
     use segs[0]! (.module mod)
     if list.isSome && alias.isSome then
       report "P0103" alias.get!
@@ -1841,21 +1971,27 @@ def imports : M Unit := do
       let tok := alias.getD segs.back!
       if segs.size == 1 then bring tok (.module mod)
       else for d in (← importTargets mod segs.back!) do bring tok d
-    | some l =>
-      let ts := World.importEntries f l
-      let mut i := 0
-      while i < ts.size do
-        let t := ts[i]!
-        i := i + 1
-        -- `self` is the module before the list, under that module's name
-        let own := f.kind t == "SelfLower"
-        if f.kind t != "Ident" && !own then continue
-        let mut target := if own then segs.back! else t
-        if i + 1 < ts.size && f.kind ts[i]! == "As" then
-          target := ts[i+1]!
-          i := i + 2
-        if own then bring target (.module mod)
-        else for d in (← importTargets mod t) do bring target d
+    | some es =>
+      -- each entry, `name [as alias]`; `self` is the module itself
+      for (t, a) in es do
+        if f.kind t == "SelfLower" then bring (a.getD segs.back!) (.module mod)
+        else for d in (← importTargets mod t) do bring (a.getD t) d
+
+/-- A module loaded from its module roots imports for all its files: a
+file there sees the imports its module's other files write (`mod.use`),
+as a spec's implementation sees the spec's (`mod.spec`). The standard
+crates are loaded so. Each is resolved where it is written, and reported
+there. -/
+def moduleImports : M Unit := do
+  let c ← read
+  let wf := c.w.files[c.fi]!
+  if !c.w.isLibrary wf.pkg then return
+  for (other, j) in c.w.files.zipIdx do
+    if j == c.fi || other.module != wf.module then continue
+    let s ← get
+    let (_, s') := (imports.run { c with fi := j, f := other.src }).run
+      { s with uses := #[], errors := #[], missing := #[] }
+    set { s with imports := s'.imports }
 
 /-! ## The rules about packages and modules -/
 
@@ -1866,7 +2002,7 @@ def packageCycles (w : World) : Array (Nat × String × Nat) := Id.run do
     let wf := w.files[fi]!
     for n in wf.src.nodes 0 do
       if wf.src.kind n != "UseItem" then continue
-      if let some t := wf.src.child n "Ident" then
+      if let some t := (wf.src.useParts n).segs[0]? then
         if let some p := w.package (wf.src.text t) then
           if p != wf.pkg then edges := edges.modify wf.pkg (·.push (p, fi, t))
   let mut out := #[]
@@ -1935,6 +2071,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
           let (_, inherited) := (imports { ctx with fi := sibling, f := other.src }).run {}
           modify fun st => { st with imports := st.imports ++ inherited.imports }
     imports
+    moduleImports
     for c in f.nodes 0 do
       if f.kind c == "ForeignBlock" then
         if let some l := f.child c "ItemList" then
@@ -1952,7 +2089,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
 are not `std`, or of `std` when it is the only package. -/
 def resolveAll (pkgs : Array SPackage) (planned : Array (String × String)) :
     Array FileResult × Array String := Id.run do
-  let w := build pkgs planned
+  let w := (build pkgs planned).withReexports
   let pre := w.preludeDefs
   let alone := pkgs.all (·.standard)
   let mut out := #[]

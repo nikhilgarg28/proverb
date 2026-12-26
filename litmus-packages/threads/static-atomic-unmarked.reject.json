@@ -1,0 +1,17 @@
+{
+  "question": "Can a function use a shared global without saying so?",
+  "spec": [
+    "static.shared.globals"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstatic NEXT: Atomic<u64> = 0;\n\nfn next_id() -> u64 { NEXT.fetch_add(1, Relaxed) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Globals"
+  }
+}

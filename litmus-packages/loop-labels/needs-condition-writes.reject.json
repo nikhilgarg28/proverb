@@ -1,0 +1,20 @@
+{
+  "question": "Is an entry of a `needs` about the value before the condition, where the condition writes the place?",
+  "spec": [
+    "ops.label.needs"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn bump(i: &mut u32) -> bool { i = 90; i < 5 }\nfn f() {\n    let mut i = 0u32;\n    'next: needs(@(i <= 5))\n    while bump(&mut i) { i = 0; } else { prove!(i <= 5); }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

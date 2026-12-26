@@ -1,0 +1,15 @@
+//~ question: May a program's own C declaration take back what `Malloc` hands out?
+//~ spec: env.fresh, mem.alloc.origin
+//~ rfc: 0143
+
+use foundation::corp::Fresh;
+use foundation::mem::Loc;
+use std::alloc::SYS;
+use std::ffi::c_void;
+
+use "stdlib.h" {
+    trusted "free(3): takes back a block that malloc gave"
+    fn free<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 64, 16, SYS>) needs(@(p.loc() === a));
+}
+
+fn main() {}

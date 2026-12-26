@@ -1,0 +1,8 @@
+exit: 1
+error[P0291]: `Quad` has no value in proofs, because its field `parts` is an array
+ --> app/main.prvb:6:40
+  |
+6 | fn value(q: &Quad) -> (v: u32) gives(@(v === q.value)) {
+  |                                        ^^^^^^^^^^^^^ here
+help: State the fact about a part of the value that does not contain `Quad`, or hold `Quad` in a container that proofs can follow, such as `Box`, `Option` or `Vec`.
+

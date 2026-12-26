@@ -1,0 +1,13 @@
+{
+  "question": "Can a closure that uses no permission go where the bound says `Needs = Abort`?",
+  "spec": [
+    "fn.closure.needs.type"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Mapper;\n\nfn once<F: Mapper<u32, Output = u32, Needs = Abort> + Discard>(mut f: F) -> u32 needs(&Abort) {\n    f.apply(1)\n}\n\nfn total() -> u32 needs(&Abort) {\n    once(|x| x).wrapping_add(once(|x| needs(&Abort) { assert!(x < 4); x }))\n}\n\n// total() => 2\n"
+  }
+}

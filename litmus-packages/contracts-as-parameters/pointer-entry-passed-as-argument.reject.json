@@ -1,0 +1,17 @@
+{
+  "question": "Is an entry of a pointer's type refused among the arguments of a call through it?",
+  "spec": [
+    "fn.pointer.call"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\nfn tick(n: u32) -> u32 needs(&Abort) { n }\nfn f(a: &Abort, t: fn(u32) -> u32 needs(&Abort)) -> u32 { t(1, &a) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "takes 1 argument, and 2 are given"
+  },
+  "issue": "issues/contracts-differ-from-parameters.md"
+}

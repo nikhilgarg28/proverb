@@ -13,9 +13,9 @@ use crate::imports::{BlockImports, Lookup};
 use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
-use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use proverb_syntax::hash::{FastMap, FastSet};
+use proverb_syntax::{Diagnostic, Kind, Node, Source, Span, diag::Invented};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum LocalKind {
@@ -90,7 +90,7 @@ pub enum Def {
     Unresolved,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Use {
     /// the token of the name, in the file's tree
     pub at: u32,
@@ -275,6 +275,9 @@ enum DeclarationSite {
     Block,
 }
 
+/// For each item, the namespaces of its arguments, once a file has asked.
+type ArgumentSpaces = [OnceLock<Arc<[bool]>>];
+
 struct R<'w> {
     w: &'w World,
     id: FileId,
@@ -282,10 +285,12 @@ struct R<'w> {
     organized: bool,
     imports: Vec<Imported<'w>>,
     blocks: Vec<BlockImports>,
-    block_traits: Vec<(Span, HashSet<ItemId>)>,
+    block_traits: Vec<(Span, FastSet<ItemId>)>,
     // These namespaces come from each declaration and its file's imports.
-    argument_spaces: HashMap<ItemId, Rc<[bool]>>,
-    qualified_argument_spaces: HashMap<(ItemId, Kind, &'w str), Rc<[bool]>>,
+    argument_spaces: FastMap<ItemId, Arc<[bool]>>,
+    qualified_argument_spaces: FastMap<(ItemId, Kind, &'w str), Arc<[bool]>>,
+    /// in place of `argument_spaces`, when every file is resolved
+    shared_spaces: Option<&'w ArgumentSpaces>,
     locals: Vec<(&'w str, Local)>,
     /// the locals of the declaration being resolved that are out of scope
     gone: Vec<(&'w str, Local)>,
@@ -309,7 +314,7 @@ struct R<'w> {
     /// the names a glob of the module would have supplied, by glob
     glob_names: Vec<(usize, String)>,
     /// the module-level import entries this file used, by leaf (U1)
-    used_imports: Vec<usize>,
+    used_imports: Vec<(u32, usize)>,
     /// each name found through a module-level import: its token and the
     /// import's leaf (`mod.spec.closed`)
     import_uses: Vec<(u32, usize)>,
@@ -330,6 +335,8 @@ struct R<'w> {
     public_impls: Vec<Implementation>,
     signature_uses: Vec<SignatureUse>,
     record_signatures: bool,
+    /// Re-enter an unchanged impl scope for this method only.
+    selected_member: Option<u32>,
     /// whether `Self` means something here
     in_container: bool,
     /// the trait or `impl` block being resolved, whose members `Self::Name`
@@ -355,18 +362,8 @@ pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> 
         let mut names: Vec<_> = module.names.iter().collect();
         names.sort_by_key(|(n, _)| n.as_str());
         for (name, ids) in names {
-            for (i, &later) in ids.iter().enumerate().skip(1) {
-                let b = w.item(later);
-                // two that cannot both be seen from any one file do not clash
-                let clash = ids[..i].iter().copied().find(|&first| {
-                    let a = w.item(first);
-                    share_namespace(w, Def::Item(first), Def::Item(later))
-                        && (a.file == b.file || a.vis >= Vis::Module || b.vis >= Vis::Module)
-                });
-                let Some(a) = clash.map(|id| w.item(id)) else {
-                    continue;
-                };
-                let (fa, fb) = (w.file(a.file), w.file(b.file));
+            for (first, later) in clashes(w, ids) {
+                let (a, b) = (w.item(first), w.item(later));
                 let d = Diagnostic::new(
                     codes::DECLARED_TWICE,
                     format!(
@@ -380,10 +377,9 @@ pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> 
                 let d = if a.file == b.file {
                     d.also(a.name_span, first)
                 } else {
-                    d.related(&fa.source(), a.name_span, first)
+                    d.related(&w.file(a.file).source(), a.name_span, first)
                         .note("the files of a module share one set of names")
                 };
-                let _ = fb;
                 out.push((b.file, d));
             }
         }
@@ -391,6 +387,25 @@ pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> 
     out.extend(package_cycles(w));
     out.extend(named_std(w));
     out
+}
+
+/// Of the items of a module with one name, each that an earlier one clashes
+/// with, after the first such one.
+pub(crate) fn clashes<'a>(
+    w: &'a World,
+    ids: &'a [ItemId],
+) -> impl Iterator<Item = (ItemId, ItemId)> + 'a {
+    let clash = move |(i, &later): (usize, &ItemId)| {
+        let b = w.item(later);
+        // two that cannot both be seen from any one file do not clash
+        let first = ids[..i].iter().copied().find(|&first| {
+            let a = w.item(first);
+            share_namespace(w, Def::Item(first), Def::Item(later))
+                && (a.file == b.file || a.vis >= Vis::Module || b.vis >= Vis::Module)
+        });
+        Some((first?, later))
+    };
+    ids.iter().enumerate().skip(1).filter_map(clash)
 }
 
 /// The primitive types: usable in every file with no import
@@ -473,7 +488,7 @@ fn named_std(w: &World) -> Vec<(FileId, Diagnostic)> {
 }
 
 /// `mod.cycles`: if a package uses another, the other does not use it.
-fn package_cycles(w: &World) -> Vec<(FileId, Diagnostic)> {
+pub(crate) fn package_cycles(w: &World) -> Vec<(FileId, Diagnostic)> {
     // for each package, the packages its imports name, with one import of each
     let n = w.packages.len();
     let mut uses: Vec<Vec<(usize, FileId, Span)>> = vec![Vec::new(); n];
@@ -569,9 +584,42 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
         .collect()
 }
 
-pub(crate) fn file(w: &World, id: FileId) -> FileNames {
+/// What `file` finds in one function of the file, or in one member of the
+/// declaration `owner`. The names of the file's other declarations must not
+/// have changed since the whole file was resolved.
+pub(crate) fn function(w: &World, id: FileId, owner: u32, node: u32) -> FileNames {
+    let mut r = R::new(w, id);
+    // Exposure was checked on the identical headers. Recreate the
+    // receiver, generic and associated namespaces before entering a method.
+    r.record_signatures = false;
+    r.selected_member = (owner != node).then_some(node);
+    let tree = &w.file(id).parsed.tree;
+    r.top(tree.node(owner), DeclarationSite::ModuleOrMember);
+    let mut names = r.finish();
+    let node = tree.node(node);
+    let nodes = node.index()..node.end_index();
+    names.uses.edit().retain(|u| nodes.contains(&u.at));
+    names.local_functions.retain(|at| nodes.contains(at));
+    names
+        .owned_assumptions
+        .retain(|a| nodes.contains(&a.expression));
+    names.trusted_c_imports.retain(|at| nodes.contains(at));
+    names.used_imports.retain(|(at, _)| nodes.contains(at));
+    names.import_uses.retain(|(at, _)| nodes.contains(at));
+    let inside = |span: Span| node.span().start <= span.start && span.end <= node.span().end;
+    names.diags.retain(|d| inside(d.primary.span));
+    names.block_traits.retain(|(block, _)| inside(*block));
+    (names.trait_imports).retain(|import| import.within.is_some_and(inside));
+    names
+}
+
+/// Resolve a file, with what `spaces` shares between them all if they are.
+pub(crate) fn file(w: &World, id: FileId, spaces: Option<&ArgumentSpaces>) -> FileNames {
     let f = w.file(id);
     let mut r = R::new(w, id);
+    r.shared_spaces = spaces;
+    // about one node in eight is a name
+    r.uses.reserve(f.parsed.tree.len() / 8);
     let root = f.parsed.tree.root();
     for import in root.children().filter(|c| c.kind() == Kind::UseItem) {
         r.import(import);
@@ -579,27 +627,31 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     for item in root.children() {
         r.top(item, DeclarationSite::ModuleOrMember);
     }
-    r.report_missing();
-    r.uses.sort_by_key(|u| u.at);
-    r.local_functions.sort_unstable();
-    FileNames {
-        local_functions: r.local_functions,
-        owned_assumptions: r.owned_assumptions,
-        trusted_c_imports: r.trusted_c_imports,
-        block_traits: r.block_traits,
-        signature_uses: r.signature_uses,
-        public_impls: r.public_impls,
-        foreign_methods: r.foreign_methods,
-        uses: r.uses,
-        diags: r.diags,
-        glob_names: r.glob_names,
-        used_imports: r.used_imports,
-        import_uses: r.import_uses,
-        trait_imports: r.trait_imports,
-    }
+    r.finish()
 }
 
 impl<'w> R<'w> {
+    fn finish(mut self) -> FileNames {
+        self.report_missing();
+        self.uses.sort_by_key(|u| u.at);
+        self.local_functions.sort_unstable();
+        FileNames {
+            local_functions: self.local_functions,
+            owned_assumptions: self.owned_assumptions,
+            trusted_c_imports: self.trusted_c_imports,
+            block_traits: self.block_traits,
+            signature_uses: self.signature_uses,
+            public_impls: self.public_impls,
+            foreign_methods: self.foreign_methods,
+            uses: self.uses.into(),
+            diags: self.diags,
+            glob_names: self.glob_names,
+            used_imports: self.used_imports,
+            import_uses: self.import_uses,
+            trait_imports: self.trait_imports,
+        }
+    }
+
     fn new(w: &'w World, id: FileId) -> Self {
         let f = w.file(id);
         let module = f.module;
@@ -613,8 +665,9 @@ impl<'w> R<'w> {
             imports: Vec::new(),
             blocks: Vec::new(),
             block_traits: Vec::new(),
-            argument_spaces: HashMap::new(),
-            qualified_argument_spaces: HashMap::new(),
+            argument_spaces: FastMap::default(),
+            qualified_argument_spaces: FastMap::default(),
+            shared_spaces: None,
             locals: Vec::new(),
             gone: Vec::new(),
             branch_names: Vec::new(),
@@ -640,6 +693,7 @@ impl<'w> R<'w> {
             public_impls: Vec::new(),
             signature_uses: Vec::new(),
             record_signatures,
+            selected_member: None,
             in_container: false,
             container: None,
             trusted_body: None,
@@ -712,7 +766,9 @@ impl<'w> R<'w> {
             self.missing.truncate(save.2);
             self.type_namespace = save.3;
             let logical = match self.canonical(def) {
-                Def::Builtin(i) => ["Nat", "Int", "Prop", "Set"].contains(&BUILTIN[i as usize].0),
+                Def::Builtin(i) => {
+                    ["Nat", "Int", "Prop", "Set", "Seq", "Snap"].contains(&BUILTIN[i as usize].0)
+                }
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
@@ -798,7 +854,7 @@ impl<'w> R<'w> {
                     form.span(),
                     "no body",
                 )
-                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S>>`"),
+                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S, Malloc>>`"),
             );
         }
         let old = self.type_namespace;
@@ -846,37 +902,43 @@ impl<'w> R<'w> {
         self.leave(scope);
     }
 
-    fn argument_namespaces(&mut self, def: Def) -> Rc<[bool]> {
-        let item = match def {
-            Def::Item(id) => {
-                if let Some(spaces) = self.argument_spaces.get(&id) {
-                    return Rc::clone(spaces);
-                }
-                Some(id)
-            }
-            _ => None,
+    fn argument_namespaces(&mut self, def: Def) -> Arc<[bool]> {
+        let Def::Item(id) = def else {
+            return self.find_argument_namespaces(def).into();
         };
+        if let Some(shared) = self.shared_spaces {
+            let spaces = &shared[id.0 as usize];
+            return spaces
+                .get_or_init(|| self.find_argument_namespaces(def).into())
+                .clone();
+        }
+        if let Some(spaces) = self.argument_spaces.get(&id) {
+            return spaces.clone();
+        }
+        let spaces: Arc<[bool]> = self.find_argument_namespaces(def).into();
+        self.argument_spaces.insert(id, spaces.clone());
+        spaces
+    }
+
+    fn find_argument_namespaces(&self, def: Def) -> Vec<bool> {
         // an alias with parameters of its own takes their arguments, as
         // `Node<a>` for `type Node<a: AllocId> = Any<..>`; one without
         // passes its arguments to what it names
-        let own = item.filter(|&id| {
+        let own = matches!(def, Def::Item(id) if {
             let item = self.w.item(id);
-            item.kind == ItemKind::Type
-                && self
-                    .w
-                    .file(item.file)
-                    .parsed
-                    .tree
-                    .node(item.node)
-                    .child(Kind::Generics)
-                    .is_some()
+            item.kind == ItemKind::Type && {
+                let tree = &self.w.file(item.file).parsed.tree;
+                tree.node(item.node).child(Kind::Generics).is_some()
+            }
         });
-        let spaces: Rc<[bool]> = match own.map_or_else(|| self.canonical(def), Def::Item) {
+        match if own { def } else { self.canonical(def) } {
             Def::Item(id) => {
                 let item = self.w.item(id);
                 let node = self.w.file(item.file).parsed.tree.node(item.node);
                 self.declared_argument_namespaces(item.file, None, node)
             }
+            Def::Builtin(i) if ["Ptr", "Snap"].contains(&BUILTIN[i as usize].0) => vec![true],
+            Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf" => vec![true],
             Def::Planned(i) if ["Ref", "RefMut", "VecIn"].contains(&PLANNED[i as usize].0) => {
                 vec![false, true]
             }
@@ -888,11 +950,6 @@ impl<'w> R<'w> {
             }
             _ => vec![],
         }
-        .into();
-        if let Some(id) = item {
-            self.argument_spaces.insert(id, Rc::clone(&spaces));
-        }
-        spaces
     }
 
     fn declared_argument_namespaces(
@@ -904,19 +961,30 @@ impl<'w> R<'w> {
         let Some(generics) = declaration.child(Kind::Generics) else {
             return vec![];
         };
-        let mut resolver = Self::imported_file(self.w, file);
-        for group in [enclosing, Some(generics)].into_iter().flatten() {
-            for param in group.children() {
-                if let Some(name) = param.child(Kind::Ident) {
-                    resolver.type_namespace = true;
-                    resolver.bind(name, LocalKind::Generic);
-                }
-            }
-        }
-        generics
+        let params = generics
             .children()
-            .filter(|param| matches!(param.kind(), Kind::GenericParam | Kind::ConstParam))
-            .map(|param| resolver.generic_type(param))
+            .filter(|param| matches!(param.kind(), Kind::GenericParam | Kind::ConstParam));
+        // only a bound needs the names of the declaration's own file
+        let mut resolver = None;
+        params
+            .map(|param| {
+                if param.child(Kind::Bounds).is_none() {
+                    return param.kind() == Kind::GenericParam;
+                }
+                let resolver = resolver.get_or_insert_with(|| {
+                    let mut resolver = Self::imported_file(self.w, file);
+                    for group in [enclosing, Some(generics)].into_iter().flatten() {
+                        for param in group.children() {
+                            if let Some(name) = param.child(Kind::Ident) {
+                                resolver.type_namespace = true;
+                                resolver.bind(name, LocalKind::Generic);
+                            }
+                        }
+                    }
+                    resolver
+                });
+                resolver.generic_type(param)
+            })
             .collect()
     }
 
@@ -925,14 +993,14 @@ impl<'w> R<'w> {
         interface: Def,
         member: Node<'w>,
         kind: Kind,
-    ) -> Rc<[bool]> {
+    ) -> Arc<[bool]> {
         let Def::Item(id) = self.canonical(interface) else {
-            return Rc::default();
+            return Arc::default();
         };
         let name = self.text(member);
         let key = (id, kind, name);
         if let Some(spaces) = self.qualified_argument_spaces.get(&key) {
-            return Rc::clone(spaces);
+            return spaces.clone();
         }
         let item = self.w.item(id);
         let file = self.w.file(item.file);
@@ -956,9 +1024,8 @@ impl<'w> R<'w> {
                 )
             })
             .unwrap_or_default();
-        let spaces: Rc<[bool]> = spaces.into();
-        self.qualified_argument_spaces
-            .insert(key, Rc::clone(&spaces));
+        let spaces: Arc<[bool]> = spaces.into();
+        self.qualified_argument_spaces.insert(key, spaces.clone());
         spaces
     }
 
@@ -1287,6 +1354,14 @@ impl<'w> R<'w> {
         {
             definitions[0] = Some(Def::Module(child));
         }
+        // a standard crate's re-export (RFC 0085 `mod.foundation.basics`)
+        if let Some(&definition) = self.w.reexports.get(&(module, text.to_string())) {
+            for (slot, ty) in definitions.iter_mut().zip([true, false]) {
+                if self.in_namespace(definition, ty) {
+                    slot.get_or_insert(definition);
+                }
+            }
+        }
         if definitions.iter().any(Option::is_none)
             && let Some(definition) = self.w.std_by_rule(module, text)
         {
@@ -1411,6 +1486,13 @@ impl<'w> R<'w> {
                 self.used(name, def);
                 return def;
             }
+            // a standard crate's re-export (RFC 0085 `mod.foundation.basics`)
+            if let Some(&def) = self.w.reexports.get(&(module, text.to_string()))
+                && self.in_namespace(def, self.type_namespace)
+            {
+                self.used(name, def);
+                return def;
+            }
             let near = self.nearest(text, m.names.keys().map(String::as_str));
             let mut d = Diagnostic::new(
                 codes::UNRESOLVED,
@@ -1513,18 +1595,18 @@ impl<'w> R<'w> {
     }
 
     fn indexed_name(&mut self, module: ModuleId, name: Node<'w>) -> Option<Def> {
-        let before = self.used_imports.len();
+        let mut used = Vec::new();
         let lookup = self.w.imports.lookup(
             self.w,
             module,
             self.text(name),
             self.type_namespace,
             self.id,
-            &mut self.used_imports,
+            &mut used,
         );
-        for &origin in &self.used_imports[before..] {
-            self.import_uses.push((name.index(), origin));
-        }
+        let used = used.into_iter().map(|origin| (name.index(), origin));
+        self.used_imports.extend(used.clone());
+        self.import_uses.extend(used);
         self.select_name(name, lookup)
     }
 
@@ -2422,34 +2504,13 @@ impl<'w> R<'w> {
             .filter(|l| l.kind == LocalKind::Generic)
     }
 
+    /// What a pattern that is one name matches: a constant or a variant
+    /// without payload. `None` if the name binds (`mod.names.pattern`).
     fn matched_name(&mut self, name: Node<'w>) -> Option<Def> {
         let text = self.text(name);
-        let outer = if self
-            .locals
-            .iter()
-            .any(|(n, l)| *n == text && !l.type_namespace)
-        {
-            None
-        } else {
-            self.imports
-                .iter()
-                .find(|i| i.name == text && self.in_namespace(i.def, false))
-                .map(|i| i.def)
-                .or_else(|| {
-                    self.w
-                        .module(self.f.module)
-                        .names
-                        .get(text)
-                        .and_then(|ids| {
-                            ids.iter().find(|id| {
-                                self.w.visible(self.w.item(**id), self.id)
-                                    && self.in_namespace(Def::Item(**id), false)
-                            })
-                        })
-                        .map(|id| Def::Item(*id))
-                })
-                .or_else(|| self.w.prelude.get(text).copied())
-        };
+        let outer = self
+            .existing(text, false)
+            .filter(|def| !matches!(def, Def::Local(_)));
         let invalid = match outer {
             Some(Def::Item(id)) => self.w.item(id).kind == ItemKind::Static,
             Some(Def::Variant(id, i)) => !self.w.unit_variant(id, i),
@@ -2473,12 +2534,15 @@ impl<'w> R<'w> {
                 }
                 Some(Def::Variant(id, i)) => self.w.unit_variant(id, i),
                 Some(Def::Planned(i)) => PLANNED[i as usize].2 == Standing::Value,
+                // an ambiguous name, or one whose import failed
+                Some(Def::Unresolved) => true,
                 _ => false,
             };
-        match (matched, outer) {
-            (true, Some(def)) => Some(def),
-            _ => None,
-        }
+        // the lookup of a use also counts the imports it goes through
+        let types = std::mem::replace(&mut self.type_namespace, false);
+        let def = matched.then(|| self.lookup(name));
+        self.type_namespace = types;
+        def
     }
 
     /// `if c { a } else { b }` and `while c { a }`. The `let` links of `c`
@@ -2837,7 +2901,12 @@ impl<'w> R<'w> {
                     defaulted = Some(p);
                 }
                 None => {
-                    if let Some(first) = defaulted {
+                    // No list of arguments writes the type of a closure.
+                    let id = p.child(Kind::Ident);
+                    let closure = id.is_some_and(|n| {
+                        proverb_syntax::expansion::is_closure_generic(n.text(&self.f.text))
+                    });
+                    if let Some(first) = defaulted.filter(|_| !closure) {
                         let earlier = first.child(Kind::Ident).map_or("", |n| self.text(n));
                         self.error(
                             Diagnostic::new(
@@ -2949,13 +3018,13 @@ impl<'w> R<'w> {
         }
         // where the syntax is wrong, a name may be the parser's guess
         let span = n.span();
-        let broken = n.has_error()
-            || self
-                .f
-                .parsed
-                .diags
-                .iter()
-                .any(|d| (span.start..=span.end).contains(&d.primary.span.start));
+        let reported = &self.f.parsed.diags;
+        debug_assert!(!reported.is_empty() || !n.has_error());
+        let broken = !reported.is_empty()
+            && (n.has_error()
+                || reported
+                    .iter()
+                    .any(|d| (span.start..=span.end).contains(&d.primary.span.start)));
         self.gone.clear();
         let quiet = self.quiet;
         self.quiet = quiet || broken;
@@ -3135,7 +3204,13 @@ impl<'w> R<'w> {
                         self.walk(m);
                     }
                 }
-                Kind::Attr if proverb_syntax::decreases_measure(c).is_some() => {}
+                Kind::Attr => {
+                    // the fn `#[decidable(p)]` names (`logic.decide.fn.proof`)
+                    let decidable = c.child(Kind::Decidable);
+                    if let Some(p) = decidable.and_then(proverb_syntax::decidable_proof) {
+                        self.walk(p);
+                    }
+                }
                 Kind::Ret => {
                     if let Some(named) = c.child(Kind::NamedRet) {
                         let scope = self.locals.len();
@@ -3194,9 +3269,17 @@ impl<'w> R<'w> {
     fn structure(&mut self, n: Node<'w>, vis: Vis) {
         let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
         let checked = self.signature.is_some();
+        if let Some(generics) = n.child(Kind::Generics) {
+            self.generics(generics);
+        }
+        // `#[repr(align(e))]` is over the struct's const parameters
+        // (`layout.repr.align`)
+        if let Some(align) = proverb_syntax::declared_align(n) {
+            self.walk(align);
+        }
         for c in n.children() {
             match c.kind() {
-                Kind::Generics => self.generics(c),
+                Kind::Generics => {}
                 Kind::Params => self.params(c, LocalKind::Param),
                 Kind::FieldList => {
                     let from = self.locals.len();
@@ -3271,6 +3354,14 @@ impl<'w> R<'w> {
     }
 
     fn path_type(&mut self, n: Node<'w>) -> Def {
+        // Most paths are one name with nothing else to resolve in it.
+        if let Some(segment) = n.only_child()
+            && segment.kind() == Kind::PathSeg
+            && let Some(name) = segment.only_child()
+            && is_name(name.kind())
+        {
+            return self.path(&[name], false);
+        }
         let mut segments = n
             .children()
             .filter(|c| c.kind() == Kind::PathSeg)
@@ -3281,7 +3372,7 @@ impl<'w> R<'w> {
             names.extend(segments);
             self.path(&names, absolute_path(n))
         } else {
-            // Most paths are one name: resolve them without a heap allocation.
+            // resolved without a heap allocation
             self.path(first.as_slice(), absolute_path(n))
         };
         // type arguments and logical indices are ordinary uses
@@ -3309,7 +3400,7 @@ impl<'w> R<'w> {
                                 Some(spaces) => self.arguments_in(part, &spaces),
                                 None => self.arguments(part, target),
                             }
-                        } else {
+                        } else if !part.is_token() {
                             self.walk(part);
                         }
                     }
@@ -3341,8 +3432,7 @@ impl<'w> R<'w> {
     fn coherence(&mut self, iface: Node<'w>, iface_def: Def, ty: Node<'w>, ty_def: Def) {
         // A structural model belongs to the module of the modeled type.
         // The type checker rejects projections with replacement models.
-        let (ty, ty_def) = if matches!(self.canonical(iface_def), Def::Item(id) if self.w.is_model_relation(id))
-            && matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
+        let (ty, ty_def) = if matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
             && let Some(inner) = ty
                 .children()
                 .filter_map(|s| s.child(Kind::GenericArgs))
@@ -3610,8 +3700,17 @@ impl<'w> R<'w> {
                     } else {
                         None
                     };
+                    // No source names the record of a closure, so nothing
+                    // outside its file reaches what it implements.
+                    let closure = match types.get(1) {
+                        Some((_, Def::Item(id))) if implements => {
+                            Invented::spelled(&self.w.item(*id).name)
+                        }
+                        _ => false,
+                    };
+                    let implemented = iface.filter(|_| !closure);
                     self.member_visibility =
-                        inherited.or_else(|| iface.map(|id| self.w.item(id).vis));
+                        inherited.or_else(|| implemented.map(|id| self.w.item(id).vis));
                     let declared: Vec<_> = iface
                         .into_iter()
                         .flat_map(|id| {
@@ -3648,7 +3747,11 @@ impl<'w> R<'w> {
                             self.type_namespace = false;
                         }
                     }
-                    for member in c.children().filter(|m| ItemKind::of(m.kind()).is_some()) {
+                    let selected = self.selected_member.take();
+                    for member in c.children().filter(|m| {
+                        ItemKind::of(m.kind()).is_some()
+                            && selected.is_none_or(|at| at == m.index())
+                    }) {
                         if let Some(g) = member.child(Kind::Generics) {
                             if member.kind() == Kind::TypeItem {
                                 self.no_defaults(
@@ -3706,7 +3809,10 @@ impl<'w> R<'w> {
 
     fn children(&mut self, n: Node<'w>) {
         for c in n.children() {
-            self.walk(c);
+            // half of a tree is tokens, which hold nothing to resolve
+            if !c.is_token() {
+                self.walk(c);
+            }
         }
     }
 
@@ -3781,7 +3887,7 @@ impl<'w> R<'w> {
                 self.block_traits.push((n.span(), traits));
             }
             self.diags.extend(names.diags);
-            self.uses.extend(names.uses);
+            self.uses.extend(&names.uses);
             self.used_imports.extend(names.used_imports);
             self.blocks.push(imports);
         }
@@ -3856,7 +3962,7 @@ impl<'w> R<'w> {
                             member = Some(child);
                         }
                         Kind::GenericArgs => {
-                            let spaces = member.map_or_else(Rc::default, |name| {
+                            let spaces = member.map_or_else(Arc::default, |name| {
                                 self.qualified_argument_namespaces(interface, name, kind)
                             });
                             self.arguments_in(child, &spaces);
@@ -4093,6 +4199,8 @@ impl<'w> R<'w> {
                             }
                         }
                         Kind::Params => self.params(c, LocalKind::Param),
+                        // what each call supplies (`fn.closure.needs`)
+                        Kind::Needs => self.contract(c),
                         Kind::Param | Kind::ClosureParam => {
                             if n.kind() == Kind::ClosureType && entry_has_bounds(c) {
                                 self.error(

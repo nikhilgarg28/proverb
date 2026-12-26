@@ -46,6 +46,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | copy {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.copy p) [(rp, .shr)]
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
+  | param {S n} : OperandUses S (.param n) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
@@ -106,9 +107,34 @@ array, when it is the tuple of what the parts hold. -/
 def lentTuple (Ts : List (CTy Tm LT)) (ls : List (Lent Tm LT)) (v : Tm) : Tm :=
   if ls.any (·.whole) then K.tuple (.tuple Ts) (ls.mapIdx fun i l => l.final (lentPart K v i)) else v
 
-def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
-  let T := CTy.tuple (xs.map Prod.fst)
-  (T, K.tuple T (xs.map Prod.snd))
+mutual
+/-- A shared tuple of places against the type `U` that the parameter has
+there, with its value (`core.check.place-tuple`,
+`core.check.place-tuple.proofs`). A tuple gives a place or a tuple of places
+for each component but a proof, and a term for each proof. A type with a
+logical component that is not a proof (`ps`) takes one place. -/
+inductive GroupOk (S : State Tm LT) : Grouped Tm (CTy Tm LT × Tm) → CTy Tm LT → Tm → Prop
+  | leaf {T U t} : K.convTy S.logic [] T U → GroupOk S (.leaf (T, t)) U t
+  | node {parts es U Us ps fs vs} :
+      D.norm U = .tuple Us ps → ps.length = (Us.filter (·.isLogical)).length →
+      D.fieldsOf (.tuple Us ps) = some fs →
+      GroupComps S {} fs parts es vs → GroupOk S (.node parts es) U (K.tuple (.tuple Us ps) vs)
+
+/-- The components `fs` of a shared tuple of places, in order, each at its
+type with the values before it in place of their names, as those of a tuple
+built by value are (`TupleComps`). -/
+inductive GroupComps (S : State Tm LT) : Inst Tm LT → List (String × CTy Tm LT) →
+    List (Grouped Tm (CTy Tm LT × Tm)) → List Tm → List Tm → Prop
+  | nil {σ} : GroupComps S σ [] [] [] []
+  | proof {σ f U fs parts e es vs A} :
+      K.substTy σ U = .logical A → K.hasType S.logic e A →
+      GroupComps S (σ.bind (fieldName f) e) fs parts es vs →
+      GroupComps S σ ((f, U) :: fs) parts (e :: es) (e :: vs)
+  | part {σ f U fs g parts v es vs} :
+      (K.substTy σ U).isLogical = false → GroupOk S g (K.substTy σ U) v →
+      GroupComps S (σ.bind (fieldName f) v) fs parts es vs →
+      GroupComps S σ ((f, U) :: fs) (g :: parts) es (v :: vs)
+end
 
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
@@ -147,12 +173,12 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used held →
       ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
-  | group {S S2 qs shape rps Ts ts x P as ps σ σ2 ws used held T t} :
+  | group {S S2 qs shape proofs rps Ts ts x P as ps σ σ2 ws used held g t} :
       PartsOk K D false S qs rps Ts ts →
-      groupPlaces (groupTerm K) shape (Ts.zip ts) = some (T, t) →
-      K.convTy S.logic [] T (K.substTy σ P) →
+      groupPlaces shape proofs (Ts.zip ts) = some g →
+      GroupOk K D S g (K.substTy σ P) t →
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
-      ArgsOk S (.group qs shape :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+      ArgsOk S (.group qs shape proofs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
   /-- Each part is written as a `&mut` argument; after the call part `i`
   holds component `i` of the tuple's fresh content, or, where it covers an
@@ -228,14 +254,40 @@ def Defines (L : List (String × LT)) : Option Tm → Tm → Prop
   | none, _ => True
   | some u, t => K.same L t u
 
-/-- Each listed local is whole, with the content its variable is defined
+/-- Each listed place is whole, with the content its variable is defined
 as, if any; its content variable is bound to its content. -/
 inductive ListedWhole : State Tm LT → List (Listed Tm) → Inst Tm LT → Inst Tm LT → Prop
   | nil {S σ} : ListedWhole S [] σ σ
-  | cons {S x v d l t rest σ σ'} :
-      S.lookup x = some l → l.content = .whole t → Defines K S.logic d t →
-      ListedWhole S rest (σ.bind v t) σ' →
-      ListedWhole S ({ place := x, var := v, value := d } :: rest) σ σ'
+  | cons {S xv rp T t rest σ σ'} :
+      PlaceOk K D S xv.at rp T (.whole t) → Defines K S.logic xv.value t →
+      ListedWhole S rest (σ.bind xv.var t) σ' →
+      ListedWhole S (xv :: rest) σ σ'
+
+/-- What listed fields, each a path from a local, leave below its field
+`f`. -/
+def below (f : String) (listed : List (List String)) : List (List String) :=
+  listed.filterMap fun
+    | g :: rest => if g == f then some rest else none
+    | [] => none
+
+/-- `AgreeBut listed T c d`: a place of type `T` holds in `d` what it holds
+in `c`, but for its `listed` fields. -/
+inductive AgreeBut (L : List (String × LT)) :
+    List (List String) → CTy Tm LT → Content Tm LT → Content Tm LT → Prop
+  | listed {ps T c d} : [] ∈ ps → AgreeBut L ps T c d
+  | eq {ps T c} : AgreeBut L ps T c c
+  | same {ps T t u} : K.same L t u → AgreeBut L ps T (.whole t) (.whole u)
+  | fields {ps T t u fs} : D.fieldsOf T = some fs →
+      (∀ e ∈ fs, AgreeBut L (below e.1 ps) e.2
+        (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))) →
+      AgreeBut L ps T (.whole t) (.whole u)
+
+/-- Each listed local has the type and access it has in `base`, and every
+part of it that is not listed holds what it holds there. -/
+def ListedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Prop :=
+  ∀ xv ∈ listed, ∃ l b, S.lookup xv.place = some l ∧ base.lookup xv.place = some b ∧
+    l.ty = b.ty ∧ l.access = b.access ∧
+    AgreeBut K D S.logic (Listed.fieldsOf xv.place listed) l.ty b.content l.content
 
 /-- The locals a join point does not list, with each one that merges as
 unavailable taken as moved-out. -/
@@ -249,7 +301,8 @@ local has its shape, the arguments check, and every other place and every
 hold are as at the join statement (`core.check.join`,
 `core.check.hold.exit`). -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
-  ∃ σ, ListedWhole K S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params ∧
+  ∃ σ, ListedWhole K D S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params ∧
+    ListedAgree K D S sig.listed sig.base ∧
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
@@ -262,44 +315,42 @@ def Mergeable (S : State Tm LT) (x : String) : Prop :=
   ∃ l, S.lookup x = some l ∧ l.access = .owned ∧ D.plain l.ty ∧ ∀ e ∈ S.held, e.1.root ≠ .loc x
 
 /-- `entered` is the state at the start of a join point's body or after a
-loop: the listed places whole at fresh variables, the unavailable locals
+loop: each listed place written with a fresh variable, the unavailable locals
 moved-out, each shaped local in its shape with its whole components at
 fresh variables, and `L` what was known at the statement with the
 variables and the parameters. -/
 def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT))
     (entered : State Tm LT) : Prop :=
-  ∃ typed shapeVars : List (String × LT),
+  ∃ (typed shapeVars : List (String × LT)) (at_ : State Tm LT),
     (listed.map (·.var) ++ shapeVars.map Prod.fst ++ params.map Prod.fst).Nodup ∧
     (∀ v ∈ listed.map (·.var) ++ shapeVars.map Prod.fst ++ params.map Prod.fst, base.fresh v) ∧
     Forall₂ (fun (xv : Listed Tm) (vA : String × LT) =>
-      vA.1 = xv.var ∧ ∃ l, base.lookup xv.place = some l ∧
+      vA.1 = xv.var ∧ ∃ rp T c, PlaceOk K D base xv.at rp T c ∧
         match xv.value with
-        | none => vA.2 = K.snap l.ty
-        | some t => K.hasType base.logic t (K.snap l.ty) ∧ vA.2 = K.defined (K.snap l.ty) t)
+        | none => vA.2 = K.snap T
+        | some t => K.hasType base.logic t (K.snap T) ∧ vA.2 = K.defined (K.snap T) t)
       listed typed ∧
+    WritesAll K D base (listed.map fun xv => (xv.resolved, K.var xv.var)) at_ ∧
     (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map (·.place)) ∧
     (∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ listed.map (·.place) ∧ e.1 ∉ unavailable ∧
       (base.lookup e.1).isSome) ∧
     Forall₂ (fun (tT : Tm × CTy Tm LT) (vA : String × LT) => tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
       (shaped.flatMap fun e => e.2.wholeLeaves .bool) shapeVars ∧
     entered =
-      { locals := base.locals.map (fun e =>
-          match listed.find? (·.place = e.1) with
-          | some xv => (e.1, { e.2 with content := .whole (K.var xv.var) })
-          | none =>
-            match shaped.lookup e.1 with
-            | some c => (e.1, { e.2 with content := c })
-            | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
+      { locals := at_.locals.map (fun e =>
+          match shaped.lookup e.1 with
+          | some c => (e.1, { e.2 with content := c })
+          | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
         holds := base.holds
         logic := base.logic ++ typed ++ shapeVars ++ params
-        known := base.known.filter fun e =>
+        known := at_.known.filter fun e =>
           match e.1.root with
-          | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
+          | .loc x => x ∉ shaped.map Prod.fst
           | .stat _ => true
-        payloads := base.payloads.filter fun e =>
+        payloads := at_.payloads.filter fun e =>
           match e.1.root with
-          | .loc x => x ∉ listed.map (·.place) ++ shaped.map Prod.fst
+          | .loc x => x ∉ shaped.map Prod.fst
           | .stat _ => true
         opened := base.opened
         openParams := base.openParams
@@ -497,8 +548,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- `[o; n]`: more than one copy needs a `Copy` operand, and no copy at
   all would lose a value that is not. -/
   | repeated {S S1 o T t n} :
-      OperandOk K D S o T t S1 → (D.copy T ∨ n = 1) →
-      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
+      OperandOk K D S o T t S1 → (D.copy T ∨ n = .lit 1) →
+      RValOk S (.repeated o n) (.array T n) (K.repeated T t n) S1
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
@@ -612,14 +663,14 @@ def Place.noStatic : Place Tm LT → Bool
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ => true
+  | .const _ | .param _ => true
   | .fnAddr .. => false
 end
 
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
-  | .group ps _ | .shrs ps | .muts ps => ps.all (·.noStatic)
+  | .group ps .. | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .term _ => true
@@ -1036,12 +1087,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks ((j, { listed, params, base := S, unavailable := U, moved := Mv, shaped := Sh }) :: J) S rest →
       Checks J S (.join j listed params body rest)
   | jump {J S j js args} :
-      J.lookup j = some js → Arrives K S js args →
+      J.lookup j = some js → Arrives K D S js args →
       Checks J S (.jump j args)
   /-- `core.check.loop`: entering is arriving at the head; the body knows the
   head's parameters; the statement after knows only the exit's. -/
   | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sb Sa} :
-      Arrives K S { listed, params, base := S, unavailable := U } inits →
+      Arrives K D S { listed, params, base := S, unavailable := U } inits →
       Enters K D S listed params U [] [] Sb →
       Enters K D S exitListed exitParams Ue Me [] Sa →
       Checks ((l, { listed, params, base := S, unavailable := U }) ::
@@ -1050,10 +1101,10 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J Sa rest →
       Checks J S (.loop l listed params inits exitListed exitParams body rest)
   | continue {J S l js args} :
-      J.lookup l = some js → Arrives K S js args →
+      J.lookup l = some js → Arrives K D S js args →
       Checks J S (.continue l args)
   | break {J S l js args} :
-      J.lookup (l ++ ".exit") = some js → Arrives K S js args →
+      J.lookup (l ++ ".exit") = some js → Arrives K D S js args →
       Checks J S (.break l args)
   /-- `core.check.return`: the result checks; every `&mut` parameter is
   whole; every owned local is discardable; no hold is in force; the `gives`
@@ -1067,7 +1118,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       OperandOk K D S o T t S1 →
       K.convTy S1.logic [] T
         (if sig.results = 0 then R else K.substTy (resultsInst (sig.gives.take sig.results) gives) R) →
-      ListedWhole K S1 (mutParams sig) {} σ →
+      ListedWhole K D S1 (mutParams sig) {} σ →
       (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
@@ -1091,7 +1142,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       WritesAll K D (S.addLogic ((fvs.zip cs).map fun e => (e.1, K.snap e.2.2)))
         ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none) S1 →
       Unwinds K D S1 S2 →
-      ListedWhole K S2 (mutParams sig) {} σ →
+      ListedWhole K D S2 (mutParams sig) {} σ →
       JumpArgsOk K S2
         ((σ.bind sig.result (resultTerm K (.tuple (cs.map (·.2))) ts)).bind (finalName sig.result)
           (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))

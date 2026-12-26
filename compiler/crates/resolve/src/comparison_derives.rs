@@ -7,259 +7,305 @@ use proverb_syntax::{Expansion, Kind as K, Origin, Span, expansion::Tokens, quot
 mod template;
 use template::Declaration;
 
+/// What every name that a derive binds begins with.
+pub(super) const PREFIX: &str = "ProverbComparison";
+
+/// The language item `foundation::logical::DecidableEq`.
+const DECIDABLE_EQ: &str = "logic.decidable_eq";
+
 fn model_relation(w: &World, name: &str) -> Option<&'static str> {
-    ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"]
-        .into_iter()
-        .find(|key| w.lang_item(key).is_some_and(|id| w.item(id).name == name))
+    [
+        "logic.partial_equiv",
+        "logic.equiv",
+        "logic.exact_equiv",
+        DECIDABLE_EQ,
+    ]
+    .into_iter()
+    .find(|key| w.lang_item(key).is_some_and(|id| w.item(id).name == name))
 }
 
 pub(super) fn expand(world: &mut World, done: usize) {
     for i in done..world.files.len() {
-        let file = &world.files[i];
-        if world.in_std(file.module)
-            || !file.text.contains("derive")
-            || !file.parsed.diags.is_empty()
-        {
+        expand_file(world, FileId(i as u32));
+    }
+}
+
+/// Add to a file as it is written what its derives ask for.
+pub(super) fn expand_file(world: &mut World, id: FileId) {
+    let file = world.file(id);
+    if !file.text.contains("derive") || !file.parsed.diags.is_empty() {
+        return;
+    }
+    let text = &file.input(id);
+    let root = file.parsed.tree.root();
+    let paths: Vec<_> = root
+        .children()
+        .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem))
+        .filter_map(|decl| decl.child(K::Bounds))
+        .flat_map(|bounds| bounds.children().filter(|n| n.kind() == K::Bound))
+        .filter_map(|b| b.child(K::PathType))
+        .collect();
+    let defs: std::collections::HashMap<_, Def> = if paths.is_empty() {
+        Default::default()
+    } else {
+        paths
+            .iter()
+            .map(|p| p.index())
+            .zip(crate::resolve::derive_paths(world, id, &paths))
+            .collect()
+    };
+    let mut suffix = Tokens::default();
+    let mut expanded = vec![];
+    let mut output = Tokens::default();
+    // (generated range in `output` or `suffix`, request, what)
+    let mut imported: Vec<(u32, u32, Span, String)> = vec![];
+    let mut generated: Vec<(u32, u32, Span, String)> = vec![];
+    for decl in file
+        .parsed
+        .tree
+        .root()
+        .children()
+        .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem))
+    {
+        let Some(name) = decl.child(K::Ident).map(|n| n.text(text)) else {
             continue;
-        }
-        let text = &file.text;
-        let root = file.parsed.tree.root();
-        let paths: Vec<_> = root
-            .children()
-            .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem))
-            .filter_map(|decl| decl.child(K::Bounds))
-            .flat_map(|bounds| bounds.children().filter(|n| n.kind() == K::Bound))
-            .filter_map(|b| b.child(K::PathType))
-            .collect();
-        let defs: std::collections::HashMap<_, Def> = if paths.is_empty() {
-            Default::default()
-        } else {
-            paths
-                .iter()
-                .map(|p| p.index())
-                .zip(crate::resolve::derive_paths(
-                    world,
-                    FileId(i as u32),
-                    &paths,
-                ))
-                .collect()
         };
-        let mut suffix = Tokens::default();
-        let mut expanded = vec![];
-        let mut output = Tokens::default();
-        // (generated range in `output` or `suffix`, request, what)
-        let mut imported: Vec<(u32, u32, Span, String)> = vec![];
-        let mut generated: Vec<(u32, u32, Span, String)> = vec![];
-        for decl in file
-            .parsed
-            .tree
-            .root()
-            .children()
-            .filter(|n| matches!(n.kind(), K::StructItem | K::EnumItem))
-        {
-            let Some(name) = decl.child(K::Ident).map(|n| n.text(text)) else {
-                continue;
-            };
-            let mut imports = std::collections::BTreeMap::new();
-            let mut direct = Vec::new();
-            let mut model: Vec<(&'static str, Span)> = Vec::new();
-            for attr in decl.children().filter(|n| n.kind() == K::Attr) {
-                let words = attr.children().map(|c| c.text(text)).collect::<Vec<_>>();
-                if let [
-                    "#",
-                    "[",
-                    "model",
-                    "(",
-                    "derive",
-                    "(",
-                    args @ ..,
-                    ")",
-                    ")",
-                    "]",
-                ] = words.as_slice()
-                {
-                    for arg in args.split(|t| *t == ",") {
-                        if let [name] = arg
-                            && let Some(key) = model_relation(world, name)
-                        {
-                            model.push((key, attr.span()));
-                        }
-                    }
-                }
-            }
-            if let Some(bounds) = decl.child(K::Bounds) {
-                for b in bounds.children().filter(|n| n.kind() == K::Bound) {
-                    let Some(path) = b.child(K::PathType) else {
-                        continue;
-                    };
-                    // a built-in class, such as `Copy`, derives nothing here
-                    let Some(&Def::Item(id)) = defs.get(&path.index()) else {
-                        continue;
-                    };
-                    if world.is_lang(id, "model")
-                        && let Some(args) = b.child(K::DeriveArgs)
-                    {
-                        let mut complete = true;
-                        let start = model.len();
-                        for arg in args.children().filter(|n| n.kind() == K::DeriveArg) {
-                            let mut nested =
-                                arg.children().filter(|n| n.kind() == K::Bound).peekable();
-                            complete &= arg
-                                .child(K::Ident)
-                                .is_some_and(|n| n.text(text) == "derive")
-                                && nested.peek().is_some();
-                            for bound in nested {
-                                match model_relation(world, bound.text(text)) {
-                                    Some(r) => model.push((r, b.span())),
-                                    None => complete = false,
-                                }
-                            }
-                        }
-                        if complete && model.len() > start {
-                            expanded.push(b.index());
-                        }
-                    }
-                    if let Some(relation) = world
-                        .model_relation(id)
-                        .filter(|k| *k != "logic.total_order")
-                        .or_else(|| {
-                            ["cmp.partial_eq", "cmp.eq"]
-                                .into_iter()
-                                .find(|key| world.is_lang(id, key))
-                        })
-                    {
-                        direct.push((relation, Tokens::capture(path, text), id, b.span()));
-                        if b.child(K::DeriveArgs).is_none() {
-                            expanded.push(b.index());
-                        }
-                    }
-                }
-            }
-            if direct.is_empty() && model.is_empty() {
-                continue;
-            }
-            let input = Declaration::new(decl, text);
-            // Macro-local aliases must not capture a written path, including
-            // an import from another file in this module.
-            let mut prefix = format!("ProverbComparison{}X{name}X", name.len());
-            while world
-                .module(file.module)
-                .files
-                .iter()
-                .any(|&other| world.file(other).text.contains(&prefix))
+        let mut imports = std::collections::BTreeMap::new();
+        let mut direct = Vec::new();
+        let mut model: Vec<(&'static str, Span)> = Vec::new();
+        for attr in decl.children().filter(|n| n.kind() == K::Attr) {
+            let words = attr.children().map(|c| c.text(text)).collect::<Vec<_>>();
+            if let [
+                "#",
+                "[",
+                "model",
+                "(",
+                "derive",
+                "(",
+                args @ ..,
+                ")",
+                ")",
+                "]",
+            ] = words.as_slice()
             {
-                prefix.push('X');
+                for arg in args.split(|t| *t == ",") {
+                    if let [name] = arg
+                        && let Some(key) = model_relation(world, name)
+                    {
+                        model.push((key, attr.span()));
+                    }
+                }
             }
-            let receiver = input.receiver();
-            let mut generate = |suffix: &mut Tokens, item: Tokens, at: Span, what: String| {
-                let start = suffix.text_len();
-                suffix.splice(&item);
-                generated.push((start, suffix.text_len(), at, what));
-            };
-            let first = direct
-                .first()
-                .map(|d| d.3)
-                .or_else(|| model.first().map(|m| m.1));
-            // the law proofs open `PartialEquiv`'s relation by its path
-            let partial_equiv = world
-                .lang_item("logic.partial_equiv")
-                .map(|id| import(world, id, &prefix, &mut imports))
-                .unwrap_or_default();
-            for (relation, path, id, at) in direct {
-                let what = format!(
-                    "the `{}` implementation derived for `{name}`",
-                    world.item(id).name
-                );
-                let laws = template::Laws {
-                    partial_equiv: &partial_equiv,
-                    model_of: None,
-                };
-                let item = input.expand(relation, &path, &receiver, &path, &laws);
-                generate(&mut suffix, item, at, what);
-            }
-            for (relation, at) in model {
-                let Some(trait_id) = world.lang_item(relation) else {
+        }
+        if let Some(bounds) = decl.child(K::Bounds) {
+            for b in bounds.children().filter(|n| n.kind() == K::Bound) {
+                let Some(path) = b.child(K::PathType) else {
                     continue;
                 };
-                let path = import(world, trait_id, &prefix, &mut imports);
-                let model_of = Tokens::ident(format!("{prefix}ModelOf"));
-                imports
-                    .entry("model")
-                    .or_insert_with(|| quote!("use std::logical::ModelOf as" [model_of] ";"));
-                let target = quote!([model_of] "<" [receiver] ">");
-                let bound = if !input.generic() {
-                    Tokens::default()
-                } else {
-                    let prerequisite = match relation {
-                        "logic.partial_equiv" => "cmp.partial_eq",
-                        _ => "cmp.eq",
-                    };
-                    let Some(id) = world.lang_item(prerequisite) else {
-                        continue;
-                    };
-                    import(world, id, &prefix, &mut imports)
+                // a built-in class, such as `Copy`, derives nothing here
+                let Some(&Def::Item(id)) = defs.get(&path.index()) else {
+                    continue;
                 };
-                let what = format!(
-                    "the `{}` implementation derived for the model of `{name}`",
-                    world.item(trait_id).name
-                );
-                let laws = template::Laws {
-                    partial_equiv: &partial_equiv,
-                    model_of: Some(&model_of),
-                };
-                let item = input.expand(relation, &path, &target, &bound, &laws);
-                generate(&mut suffix, item, at, what);
-            }
-            let start = output.text_len();
-            for item in imports.values() {
-                output.splice(item);
-            }
-            if let Some(at) = first
-                && output.text_len() > start
-            {
-                let what = format!("the implementations derived for `{name}`");
-                imported.push((start, output.text_len(), at, what));
+                if world.is_lang(id, "model")
+                    && let Some(args) = b.child(K::DeriveArgs)
+                {
+                    let mut complete = true;
+                    let start = model.len();
+                    for arg in args.children().filter(|n| n.kind() == K::DeriveArg) {
+                        let mut nested = arg.children().filter(|n| n.kind() == K::Bound).peekable();
+                        complete &= arg
+                            .child(K::Ident)
+                            .is_some_and(|n| n.text(text) == "derive")
+                            && nested.peek().is_some();
+                        for bound in nested {
+                            match model_relation(world, bound.text(text)) {
+                                Some(r) => model.push((r, b.span())),
+                                None => complete = false,
+                            }
+                        }
+                    }
+                    if complete && model.len() > start {
+                        expanded.push(b.index());
+                    }
+                }
+                if let Some(relation) = world
+                    .model_relation(id)
+                    .filter(|k| *k != "logic.total_order")
+                    .or_else(|| {
+                        ["cmp.partial_eq", "cmp.eq"]
+                            .into_iter()
+                            .find(|key| world.is_lang(id, key))
+                    })
+                {
+                    direct.push((relation, Tokens::capture(path, text), id, b.span()));
+                    if b.child(K::DeriveArgs).is_none() {
+                        expanded.push(b.index());
+                    }
+                }
             }
         }
-        if suffix.is_empty() {
+        if direct.is_empty() && model.is_empty() {
             continue;
         }
-        let base = output.text_len();
-        output.splice(&suffix);
-        let file = &mut world.files[i];
-        let written = file.text.len() as u32;
-        let origins = imported
-            .into_iter()
-            .chain(
-                generated
-                    .into_iter()
-                    .map(|(s, e, at, what)| (s + base, e + base, at, what)),
-            )
-            .map(|(s, e, at, what)| Origin {
-                generated: Span::new(written + s, written + e),
-                at,
-                what,
-            })
-            .collect();
-        if output
-            .append_in_mode(
-                &mut file.parsed.tree,
-                &mut file.text,
-                world.organized_modules.contains_key(&file.module),
-            )
-            .is_err()
+        let input = Declaration::new(decl, text);
+        // Macro-local aliases must not capture a written path, including
+        // an import from another file in this module.
+        let mut prefix = format!("{PREFIX}{}X{name}X", name.len());
+        while world
+            .module(file.module)
+            .files
+            .iter()
+            .any(|&other| world.file(other).text.contains(&prefix))
         {
-            file.parsed.diags.push(proverb_syntax::Diagnostic::new(
-                crate::codes::UNRESOLVED,
-                "cannot derive comparison for this declaration",
-                file.parsed.tree.root().span(),
-                "write the implementation explicitly",
-            ));
-            continue;
+            prefix.push('X');
         }
-        file.expanded_derives = expanded.into_boxed_slice();
-        file.expansion = Some(Expansion { written, origins });
+        let receiver = input.receiver();
+        let mut generate = |suffix: &mut Tokens, item: Tokens, at: Span, what: String| {
+            let start = suffix.text_len();
+            suffix.splice(&item);
+            generated.push((start, suffix.text_len(), at, what));
+        };
+        // The names of `foundation::logical` that a derived item uses, each under its alias.
+        let std_name = |name: &str| Tokens::ident(format!("{prefix}{name}"));
+        let (model_of, refute) = (std_name("ModelOf"), std_name("refute"));
+        let use_model_of = || quote!("use foundation::logical::ModelOf as" [model_of] ";");
+        if direct
+            .iter()
+            .map(|d| d.0)
+            .chain(model.iter().map(|m| m.0))
+            .any(|relation| input.refutes(relation))
+        {
+            imports.insert(
+                "refute",
+                quote!("use foundation::logical::refute as" [refute] ";"),
+            );
+        }
+        // `eq` may compare numbers where the relation it decides is the
+        // one derived here, which computes from the variants.
+        let (number, read, compare) = (std_name("number"), std_name("read"), std_name("compare"));
+        let renumber = std_name("renumber");
+        let numbers = template::Numbers {
+            number: &number,
+            read: &read,
+            compare: &compare,
+            renumber: &renumber,
+            model_of: &model_of,
+        };
+        let numbered = input.numbered()
+            && (direct.iter().map(|d| d.0))
+                .chain(model.iter().map(|m| m.0))
+                .any(|relation| relation == "logic.partial_equiv");
+        let first = direct
+            .first()
+            .map(|d| d.3)
+            .or_else(|| model.first().map(|m| m.1));
+        for (relation, path, id, at) in direct {
+            let what = format!(
+                "the `{}` implementation derived for `{name}`",
+                world.item(id).name
+            );
+            if relation == DECIDABLE_EQ {
+                let item = input.decidable_eq(&path, &receiver, None);
+                generate(&mut suffix, item, at, what);
+                continue;
+            }
+            let laws = template::Laws {
+                refute: &refute,
+                model_of: None,
+            };
+            let numbers = (numbered && relation == "cmp.partial_eq").then_some(&numbers);
+            if numbers.is_some() {
+                imports.insert(
+                    "renumber",
+                    quote!("use foundation::logical::renumber as" [renumber] ";"),
+                );
+                imports.entry("model").or_insert_with(use_model_of);
+            }
+            let item = input.expand(relation, &path, &receiver, &path, &laws, numbers);
+            generate(&mut suffix, item, at, what);
+        }
+        for (relation, at) in model {
+            let Some(trait_id) = world.lang_item(relation) else {
+                continue;
+            };
+            let path = import(world, trait_id, &prefix, &mut imports);
+            imports.entry("model").or_insert_with(use_model_of);
+            let target = quote!([model_of] "<" [receiver] ">");
+            let what = format!(
+                "the `{}` implementation derived for the model of `{name}`",
+                world.item(trait_id).name
+            );
+            if relation == DECIDABLE_EQ {
+                let item = input.decidable_eq(&path, &target, Some(&model_of));
+                generate(&mut suffix, item, at, what);
+                continue;
+            }
+            let bound = if !input.generic() {
+                Tokens::default()
+            } else {
+                let prerequisite = match relation {
+                    "logic.partial_equiv" => "cmp.partial_eq",
+                    _ => "cmp.eq",
+                };
+                let Some(id) = world.lang_item(prerequisite) else {
+                    continue;
+                };
+                import(world, id, &prefix, &mut imports)
+            };
+            let laws = template::Laws {
+                refute: &refute,
+                model_of: Some(&model_of),
+            };
+            let item = input.expand(relation, &path, &target, &bound, &laws, None);
+            generate(&mut suffix, item, at, what);
+        }
+        let start = output.text_len();
+        for item in imports.values() {
+            output.splice(item);
+        }
+        if let Some(at) = first
+            && output.text_len() > start
+        {
+            let what = format!("the implementations derived for `{name}`");
+            imported.push((start, output.text_len(), at, what));
+        }
     }
+    if suffix.is_empty() {
+        return;
+    }
+    let base = output.text_len();
+    output.splice(&suffix);
+    let file = &mut world.files[id.0 as usize];
+    let written = file.text.len() as u32;
+    let origins = imported
+        .into_iter()
+        .chain(
+            generated
+                .into_iter()
+                .map(|(s, e, at, what)| (s + base, e + base, at, what)),
+        )
+        .map(|(s, e, at, what)| Origin {
+            generated: Span::new(written + s, written + e),
+            at,
+            what,
+        })
+        .collect();
+    let organized = world.organized_modules.contains_key(&file.module);
+    if file
+        .text
+        .extend(|text| output.append_in_mode(&mut file.parsed.tree, text, organized))
+        .is_err()
+    {
+        file.parsed.diags.push(proverb_syntax::Diagnostic::new(
+            crate::codes::UNRESOLVED,
+            "cannot derive comparison for this declaration",
+            file.parsed.tree.root().span(),
+            "write the implementation explicitly",
+        ));
+        return;
+    }
+    file.expanded_derives = expanded.into_boxed_slice();
+    file.expansion = Some(Expansion { written, origins });
 }
 
 fn import<'a>(

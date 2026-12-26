@@ -8,7 +8,9 @@ use super::TmTree as Tm;
 use super::kernel::{int_parts, kapps, kc, knat, numeral_le};
 use super::terms::{TmId, intern};
 use crate::proof_kernel::Term;
+use crate::shared::SharedTerm;
 use proverb_store::terms::Store;
+use std::collections::BTreeSet;
 
 /// The tree in the store.
 pub fn id(st: &mut Store, t: &Tm) -> TmId {
@@ -173,6 +175,30 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
     ))
 }
 
+/// The proof that the literal const argument `n` fits a `usize` of `width`
+/// bits (`Kernel.constVarTerms`).
+pub fn const_fits(width: u32, n: u64) -> Tm {
+    let max = super::kernel::usize_max(width);
+    embed(&numeral_le(u128::from(n), max))
+}
+
+/// The proposition that the number `n` fits a `usize` of `width` bits.
+pub fn fits_usize(width: u32, n: Tm) -> Tm {
+    app(c(&super::kernel::fits_name(width, false), &[]), n)
+}
+
+/// The `usize` of `width` bits whose model is the number `n`, by the proof
+/// that it fits (`Kernel.constArg`).
+pub fn usize_snap(width: u32, n: Tm, fits: Tm) -> Tm {
+    match int_parts(width, false) {
+        Ok((domain, range)) => apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), n, fits],
+        ),
+        Err(e) => Tm::Unrepresented { what: e },
+    }
+}
+
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
 pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
@@ -320,7 +346,8 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 }
 
 // Array and slice contents (RFC 0031), as [`super::kernel::list_ty`] ..
-// make them in the store.
+// make them in the store. An element type names the binders outside it
+// here, by name and not by index, so it reads the same under these binders.
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {
@@ -345,6 +372,32 @@ pub fn array_ty(e: Tm, n: Tm) -> Tm {
     apps(
         c("PSigma", &[1, 0]),
         [list_ty(e.clone()), array_range(e, n)],
+    )
+}
+
+/// The snapshot of the array of the elements `xs`, of snapshot type `E`
+/// (`Kernel.array`).
+pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
+    let n = nat(xs.len() as u128);
+    let nil = app(c("List.Nil", &[]), e.clone());
+    let list = xs.into_iter().rev().fold(nil, |rest, x| {
+        apps(c("List.Cons", &[]), [e.clone(), x, rest])
+    });
+    let length = apps(c("Eq.refl", &[1]), [c("Nat", &[]), n.clone()]);
+    array_mk(e, n, list, length)
+}
+
+/// The snapshot of `[x; n]` (`Kernel.repeated`).
+pub fn array_repeated(e: Tm, n: Tm, x: Tm) -> Tm {
+    let of = |f| apps(c(f, &[]), [e.clone(), n.clone(), x.clone()]);
+    let (list, length) = (of("List.replicate"), of("List.length_replicate"));
+    array_mk(e, n, list, length)
+}
+
+fn array_mk(e: Tm, n: Tm, list: Tm, length: Tm) -> Tm {
+    apps(
+        c("PSigma.mk", &[1, 0]),
+        [list_ty(e.clone()), array_range(e, n), list, length],
     )
 }
 
@@ -594,6 +647,16 @@ impl Tm {
         }
     }
 
+    /// The names of the constants the term uses.
+    pub fn constants(&self) -> BTreeSet<&str> {
+        let mut names = BTreeSet::new();
+        self.any_const(&mut |name| {
+            names.insert(name);
+            false
+        });
+        names
+    }
+
     /// The hole that `self` is, alone or applied to its request: what the
     /// search is asked to find a proof with (`logic.prove.strategy`).
     pub fn hole(&self) -> Option<u32> {
@@ -605,7 +668,8 @@ impl Tm {
     }
 
     /// Whether `found` holds of a constant the term names, at any depth,
-    /// the types its shapes are made of included. Stops at the first.
+    /// the types its shapes are made of included. A snapshot type is named
+    /// by its struct, enum or union. Stops at the first.
     pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
         match self {
             Tm::Const { name, .. } => found(name),
@@ -779,15 +843,13 @@ impl Tm {
 
 impl Shape {
     /// [`Tm::any_const`] of the types and propositions the shape is made
-    /// of. The names of its structs, enums, fields and variants are not
-    /// constants.
+    /// of, and of the structs, enums and unions whose snapshot types it
+    /// names. The names of its fields are not constants.
     pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_const(found)),
+            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_const(found)),
+            Shape::Named { name, args } => found(name) || args.iter().any(|a| a.any_const(found)),
         }
     }
 
@@ -806,12 +868,9 @@ impl Shape {
                     .map(|(name, x)| (name.clone(), x.put(f)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(name, x)| (name.clone(), x.put(f)))
-                    .collect(),
+                args: args.iter().map(|a| a.put(f)).collect(),
             },
         }
     }
@@ -819,10 +878,8 @@ impl Shape {
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.holes_into(out),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+            Shape::Record { fields, .. } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+            Shape::Named { args, .. } => args.iter().for_each(|a| a.holes_into(out)),
         }
     }
 }
@@ -843,12 +900,9 @@ impl Shape {
                     .map(|(f, x)| (f.clone(), x.subst(s)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
-                    .collect(),
+                args: args.iter().map(|a| a.subst(s)).collect(),
             },
         }
     }
@@ -871,12 +925,9 @@ impl Shape {
                     .map(|(j, (f, x))| (f.clone(), x.bind_names(names, d + j as u32)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(v, x)| (v.clone(), x.bind_names(names, d)))
-                    .collect(),
+                args: args.iter().map(|a| a.bind_names(names, d)).collect(),
             },
         }
     }
@@ -884,10 +935,8 @@ impl Shape {
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_var(p),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Named { args, .. } => args.iter().any(|a| a.any_var(p)),
         }
     }
 }
@@ -911,12 +960,37 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 /// ([`super::kernel::lower_under`]), for a tree built outside a program's
 /// store: it is put in a store of its own for the lowering.
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
-    let mut st = super::new_store();
+    let mut st = Store::new();
     let t = intern(&mut st, t)?;
     super::kernel::lower_under(&mut st, names, t)
 }
 
-/// [`lower_under`] with no binder in scope.
-pub fn lower_closed(t: &Tm) -> Result<Term, String> {
-    lower_under(&[], t)
+/// The kernel term of the closed tree `t`, as [`lower_under`] reads it.
+pub fn lower_closed(t: &Tm) -> Result<SharedTerm, String> {
+    let mut st = Store::new();
+    let t = intern(&mut st, t)?;
+    super::kernel::lower_closed(&mut st, t)
+}
+
+/// [`lower_under`] in a program that declares `types`
+/// ([`super::kernel::lower_closed_at`]), whose ids are `st`'s.
+pub fn lower_under_at(
+    st: &mut Store,
+    types: super::lower::TypeDecls<'_>,
+    names: &[String],
+    t: &Tm,
+) -> Result<Term, String> {
+    let t = intern(st, t)?;
+    super::kernel::lower_under_at(st, types, names, t)
+}
+
+/// [`lower_closed`] in a program that declares `types`
+/// ([`super::kernel::lower_closed_at`]), whose ids are `st`'s.
+pub fn lower_closed_at(
+    st: &mut Store,
+    types: super::lower::TypeDecls<'_>,
+    t: &Tm,
+) -> Result<SharedTerm, String> {
+    let t = intern(st, t)?;
+    super::kernel::lower_closed_at(st, types, t)
 }

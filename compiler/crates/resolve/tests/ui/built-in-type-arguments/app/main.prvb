@@ -1,0 +1,25 @@
+// `Ptr`, `Snap` and `ModelOf` take a type. A name that is only a value is not
+// found there, as for a type that a program declares.
+use std::lifetime::Lifetime;
+use std::logical::{ModelOf, Snap};
+use std::mem::Ptr;
+
+struct Cell<T> {
+    value: T,
+}
+
+struct Wrong<k: Lifetime> {
+    cell: Cell<k>,
+    pointer: Ptr<k>,
+    snapshot: Snap<k>,
+    model: ModelOf<k>,
+}
+
+// a type and a value may share a name: the argument is the type
+struct Right<T, U: ?Discard> {
+    pointer: Ptr<T>,
+    snapshot: Snap<T>,
+    model: ModelOf<U>,
+}
+
+fn main() {}

@@ -355,6 +355,8 @@ fn const_lengths_retain_their_own_parameter() {
 #[test]
 fn comparison_uses_the_actual_library_impl_bounds() {
     use proverb_types::check_with_locals;
+    // the equality trait and `Option` are declared in `foundation`
+    // (RFC 0085); an empty `std` stands beside it
     let library = PackageSource {
         layout: proverb_resolve::package::Layout::Fixture(
             [
@@ -364,11 +366,11 @@ fn comparison_uses_the_actual_library_impl_bounds() {
             ]
             .into(),
         ),
-        name: "std".into(),
+        name: "foundation".into(),
         standard: true,
         shown_under: String::new(),
         files: vec![
-            ("marker/mod.prvb".into(), String::new()),
+            ("marker/mod.prvb".into(), Default::default()),
             (
                 "cmp/cmp.prvb".into(),
                 r#"
@@ -381,7 +383,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
             (
                 "option/option.prvb".into(),
                 "
-                use std::cmp::{Same, Allowed};
+                use foundation::cmp::{Same, Allowed};
                 pub enum Option<T> { Some(T), None }
                 impl<T: Allowed> Same for Option<T> {
                     fn eq(&self, other: &Self) -> bool { true }
@@ -392,10 +394,19 @@ fn comparison_uses_the_actual_library_impl_bounds() {
         ],
     };
     for (payload, allowed) in [("Token", true), ("bool", false)] {
-        let mut sources = vec![library.clone()];
+        let mut sources = vec![
+            PackageSource {
+                layout: Default::default(),
+                name: "std".into(),
+                standard: true,
+                shown_under: String::new(),
+                files: vec![("marker/mod.prvb".into(), String::new().into())],
+            },
+            library.clone(),
+        ];
         sources.extend(PackageSource::from_example(&format!(
-            "use std::cmp::Allowed;
-             use std::option::Option;
+            "use foundation::cmp::Allowed;
+             use foundation::option::Option;
              struct Token {{}}
              impl Allowed for Token {{}}
              fn same(a: &Option<{payload}>, b: &Option<{payload}>) -> bool {{ a == b }}"
@@ -451,14 +462,14 @@ fn array_calls_infer_one_length_per_const_binder() {
             tree.unwrap();
         }
     }
-    for call in [
-        "pair(&a, &b)",
-        "pair<u32, 3>(&a, &a)",
-        "pair<u32, -2>(&a, &a)",
-        "pair<u32, true>(&a, &a)",
+    for (call, code) in [
+        ("pair(&a, &b)", "P0200"),
+        ("pair<u32, 3>(&a, &a)", "P0200"),
+        ("pair<u32, -2>(&a, &a)", "P0207"),
+        ("pair<u32, true>(&a, &a)", "P0200"),
     ] {
         let src = format!("{decl} fn bad(a: &[u32; 2], b: &[u32; 3]) {{ let _x = &{call}; }}");
-        assert!(errors(&src).contains("P0200"), "{src}");
+        assert!(errors(&src).contains(code), "{src}");
     }
 }
 
@@ -502,5 +513,70 @@ fn sequence_receivers_use_their_own_element_and_length() {
     for ty in ["[u32; 3]", "[bool; 2]", "[u32]"] {
         let src = format!("{decl} fn bad(a: &[u32; 2]) -> &{ty} {{ a.identity() }}");
         assert!(errors(&src).contains("P0200"), "{src}");
+    }
+}
+
+/// `final!` in a proof that the function returns (`fn.contract.final`): the
+/// proof alone, or a part of the result list. Inside another type its
+/// holder could read it at any time, and a parameter has no exit value.
+#[test]
+fn an_exit_value_stands_only_in_a_proof_the_function_returns() {
+    for result in [
+        "@(final!(x) === 1)",
+        "(old: u32, h: @(final!(x) === 1))",
+        "(old: u32, @(final!(x) === 1))",
+        "(u32, @(final!(x) === 1))",
+    ] {
+        let text = format!("fn f(x: &mut u32) -> {result};\n");
+        let found = errors(&text);
+        assert!(!found.contains("P0202"), "{result}: {found}");
+    }
+    for signature in [
+        "x: &mut u32) -> (old: u32, o: (u32, @(final!(x) === 1)))",
+        "x: &mut u32, h: @(final!(x) === 1)) -> u32",
+        "x: &u32) -> (old: u32, h: @(final!(x) === 1))",
+    ] {
+        let found = errors(&format!("fn f({signature};\n"));
+        assert!(found.contains("P0202"), "{signature}: {found}");
+    }
+}
+
+/// A `let` may name what a block or every branch hands on
+/// (`fn.contract.tail`), but not an entry that stays inside.
+#[test]
+fn a_let_names_only_the_entries_that_leave_a_block() {
+    let header = "use std::perm::Abort;
+        fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }
+        fn stamp(a: Abort) -> u32 gives(Abort) { 1 }
+        fn look(a: &Abort) -> (r: &Abort) gives(@(1 < 2)) { a # (_) }
+        fn g() -> u32 { 3 }
+        fn f(c: bool, n: u32, a: Abort) { ";
+    for (body, wanted) in [
+        ("let _r # _b = stamp(a);", None),
+        ("let _r # _b = { let _k = 3; stamp(a) };", None),
+        ("let _r # _b = if c { stamp(a) } else { return };", None),
+        ("let _r # _h = { let _k = g(); same(n) };", None),
+        (
+            "let _r # _b = if c { stamp(a) } else { 2 };",
+            Some("the branches do not give the same"),
+        ),
+        (
+            "let _r # _h = { let k = g(); same(k) };",
+            Some("mentions `k`, which ends with the block"),
+        ),
+        (
+            "let _r # _h = { look(&a) };",
+            Some("does not leave the block"),
+        ),
+        (
+            "let _r # _h = { same(n); };",
+            Some("gives no proof or permission"),
+        ),
+    ] {
+        let found = errors(&format!("{header}{body} }}"));
+        match wanted {
+            Some(wanted) => assert!(found.contains(wanted), "{body}: {found}"),
+            None => assert!(!found.contains("P0201"), "{body}: {found}"),
+        }
     }
 }

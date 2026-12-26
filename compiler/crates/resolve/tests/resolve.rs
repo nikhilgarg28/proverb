@@ -168,7 +168,7 @@ fn damaged_programs_are_resolved() {
                     name: format!("p{i}"),
                     standard: false,
                     shown_under: String::new(),
-                    files: vec![("f.prvb".to_string(), text.clone())],
+                    files: vec![("f.prvb".to_string(), text.clone().into())],
                 })
                 .collect(),
         );
@@ -402,10 +402,10 @@ fn written(r: &proverb_resolve::Resolved) -> String {
         w.files.len(),
         w.items.len()
     );
-    for (i, it) in w.items.iter().enumerate() {
+    for (id, it) in w.items.iter() {
         out += &format!(
-            "item {i}: {} {:?} {:?} {}\n",
-            it.name, it.module, it.file, it.node
+            "item {}: {} {:?} {:?} {}\n",
+            id.0, it.name, it.module, it.file, it.node
         );
     }
     for (i, f) in r.files.iter().enumerate() {
@@ -493,14 +493,18 @@ fn comparison_derives_do_not_depend_on_file_order() {
             .world
             .files
             .iter()
-            .filter(|file| file.expansion.is_some())
-            .map(|file| (&file.path, &file.text))
+            // std's files have derives of their own
+            .filter(|file| {
+                let own = file.path.ends_with("a.prvb") || file.path.ends_with("b.prvb");
+                own && file.expansion.is_some()
+            })
+            .map(|file| (&file.path, file.text.as_str()))
             .collect::<Vec<_>>();
         generated.sort();
         assert_eq!(generated.len(), 2);
         generated
             .into_iter()
-            .map(|(_, text)| text.clone())
+            .map(|(_, text)| text.to_owned())
             .collect::<Vec<_>>()
     };
     assert_eq!(collect(false), collect(true));
@@ -530,59 +534,75 @@ fn spelling_suggestions_count_characters_on_both_sides() {
 #[test]
 fn comparison_macro_follows_a_renamed_language_item() {
     use proverb_syntax::Kind;
-    let mut sources = PackageSource::from_example(
-        "use std::cmp::Same as Equal;
+    let source = "use foundation::cmp::Same as Equal;
          trait Marker {}
          #[derive(Equal)] struct Pair<T: Marker // keep the bound
-             = u32> { first: T, second: T }",
+             = u32> { first: T, second: T }";
+    // Re-exports need the real module loader. Check both the public
+    // path in the shipped library and a renamed trait in a fixture.
+    let shipped = PackageSource::from_example(
+        &source.replace("foundation::cmp::Same", "std::cmp::PartialEq"),
+    );
+    let mut sources = PackageSource::from_example(source);
+    sources.insert(
+        0,
+        PackageSource {
+            layout: Default::default(),
+            name: "std".into(),
+            standard: true,
+            shown_under: String::new(),
+            files: vec![("lib.prvb".into(), String::new().into())],
+        },
     );
     sources.insert(
         0,
         PackageSource {
             layout: proverb_resolve::package::Layout::Fixture(
-                [("cmp/cmp.prvb".into(), vec!["cmp".into()])].into(),
+                [("cmp/mod.prvb".into(), vec!["cmp".into()])].into(),
             ),
-            name: "std".into(),
+            name: "foundation".into(),
             standard: true,
             shown_under: String::new(),
             files: vec![(
-                "cmp/cmp.prvb".into(),
+                "cmp/mod.prvb".into(),
                 r#"#[attr(Lang { item: "cmp.partial_eq" })]
                pub trait Same { fn eq(&self, other: &Self) -> bool; }"#
                     .into(),
             )],
         },
     );
-    let resolved = resolve(sources);
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let file = resolved
-        .world
-        .files
-        .iter()
-        .find(|f| f.expansion.is_some())
-        .unwrap();
-    let item = file.parsed.tree.root().child(Kind::ImplItem).unwrap();
-    let parameter = item
-        .child(Kind::Generics)
-        .unwrap()
-        .child(Kind::GenericParam)
-        .unwrap();
-    assert!(parameter.child(Kind::Eq).is_none());
-    assert_eq!(
-        parameter
-            .child(Kind::Bounds)
+    for sources in [sources, shipped] {
+        let resolved = resolve(sources);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let file = resolved
+            .world
+            .files
+            .iter()
+            .find(|f| f.expansion.is_some() && f.text.contains("Pair"))
+            .unwrap();
+        let item = file.parsed.tree.root().child(Kind::ImplItem).unwrap();
+        let parameter = item
+            .child(Kind::Generics)
             .unwrap()
-            .children()
-            .filter(|c| c.kind() == Kind::Bound)
-            .count(),
-        2
-    );
-    let method = item
-        .child(Kind::ItemList)
-        .unwrap()
-        .child(Kind::FnItem)
-        .unwrap();
-    assert_eq!(method.child(Kind::Ident).unwrap().text(&file.text), "eq");
+            .child(Kind::GenericParam)
+            .unwrap();
+        assert!(parameter.child(Kind::Eq).is_none());
+        assert_eq!(
+            parameter
+                .child(Kind::Bounds)
+                .unwrap()
+                .children()
+                .filter(|c| c.kind() == Kind::Bound)
+                .count(),
+            2
+        );
+        let method = item
+            .child(Kind::ItemList)
+            .unwrap()
+            .child(Kind::FnItem)
+            .unwrap();
+        assert_eq!(method.child(Kind::Ident).unwrap().text(&file.text), "eq");
+    }
 }
 
 /// A header of comments before the first `// file:` line is no file, so a
@@ -626,8 +646,29 @@ fn only_production_modules_are_embedded() {
     };
     let production = loaded(false);
     let tests = loaded(true);
-    for path in ["array/tests.prvb", "slice/tests.prvb", "test/tests.prvb"] {
-        assert!(tests.contains(path), "missing test module {path}");
+    // every `tests.prvb` in std, and the files of its child modules
+    let mut written = BTreeSet::new();
+    let mut directories = vec![root.clone()];
+    while let Some(directory) = directories.pop() {
+        for path in sorted(&directory) {
+            let name = path.strip_prefix(&root).unwrap().to_str().unwrap();
+            let name = name.replace('\\', "/");
+            if path.is_dir() {
+                directories.push(path);
+            } else if name.ends_with("/tests.prvb") || name.contains("/tests/") {
+                written.insert(name);
+            }
+        }
+    }
+    for path in [
+        "array/tests/views.prvb",
+        "slice/tests.prvb",
+        "test/tests.prvb",
+    ] {
+        assert!(written.contains(path), "missing test file {path}");
+    }
+    for path in &written {
+        assert!(tests.contains(path), "no module declares {path}");
         assert!(!production.contains(path), "embedded test module {path}");
     }
     assert_eq!(
@@ -637,4 +678,71 @@ fn only_production_modules_are_embedded() {
             .map(|(name, _)| name.to_string())
             .collect()
     );
+}
+
+#[test]
+fn organized_imports_beside_the_library_match_clean_resolution() {
+    use proverb_resolve::{
+        StdPrefix, organization::read_embedded_script, organized_foundation, organized_standard,
+        resolve_organized, resolve_organized_beside,
+    };
+    let target = proverb_target::Target::host();
+    let prefix = StdPrefix::organized(target, 1);
+    let (_, library) = prefix.resolved().import_work();
+    assert!(library > 0);
+    for (name, leaves, source) in [
+        ("ok", 1, "use std::option::Option; fn f(x: Option<bool>) {}"),
+        (
+            "ok",
+            2,
+            "use opt::Option; use std::option as opt; fn f(x: Option<bool>) {}",
+        ),
+        ("missing", 1, "use std::option::Absent; fn f(x: Absent) {}"),
+        (
+            "clash",
+            2,
+            "use std::option::Option; use std::option::Option;",
+        ),
+    ] {
+        let client = read_embedded_script("example", source, &Default::default()).unwrap();
+        let crates = [
+            organized_foundation(),
+            organized_standard(target),
+            client.clone(),
+        ];
+        let whole = resolve_organized(
+            crates.iter().map(|c| c.source.clone()).collect(),
+            crates.iter().flat_map(|c| c.parsed.clone()).collect(),
+            crates
+                .into_iter()
+                .flat_map(|c| c.modules)
+                .map(Some)
+                .collect(),
+            vec![],
+            1,
+        );
+        let beside = resolve_organized_beside(
+            &prefix,
+            vec![client.source],
+            client.parsed,
+            client.modules.into_iter().map(Some).collect(),
+            vec![],
+            1,
+        );
+        assert_eq!(
+            whole.files.last().unwrap().diags.is_empty(),
+            name == "ok",
+            "{name}: {}",
+            whole.render()
+        );
+        assert_eq!(whole.import_work(), (0, library + leaves));
+        assert_eq!(beside.import_work(), (library, leaves));
+        for (i, (clean, reused)) in whole.files.iter().zip(&beside.files).enumerate() {
+            assert_eq!(clean.uses.len(), reused.uses.len(), "{name}, file {i}");
+        }
+        assert!(
+            written(&whole) == written(&beside),
+            "{name}: different resolutions"
+        );
+    }
 }

@@ -49,7 +49,7 @@ struct Key { at: Asset<Piece> }
 struct Right<key: Key> { at: Asset<Piece>, tied: @(at === key.at), e: Piece, et: @(e === Piece::empty()), owned: Share<Piece, at, e> }
 
 impl<key: Key> Fungible for Right<key> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 #[attr(Erase)] fn issue() -> (key: Key, at: Asset<Piece>, tied: @(at === key.at), e: Piece, et: @(e === Piece::empty()), owned: Share<Piece, at, e>) {

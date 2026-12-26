@@ -103,10 +103,8 @@ fn t_closed(t: &TTm) -> bool {
 fn shape_closed(s: &TShape) -> bool {
     match s {
         TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_closed(r#type),
-        TShape::Record { fields, .. }
-        | TShape::Enum {
-            variants: fields, ..
-        } => fields.iter().all(|(_, s)| shape_closed(s)),
+        TShape::Record { fields, .. } => fields.iter().all(|(_, s)| shape_closed(s)),
+        TShape::Named { args, .. } => args.iter().all(t_closed),
     }
 }
 
@@ -188,7 +186,13 @@ fn t_atom(t: &TTm) -> String {
 fn t_shape(s: &TShape) -> String {
     match s {
         TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_atom(r#type),
-        TShape::Record { name, .. } | TShape::Enum { name, .. } => name.clone(),
+        TShape::Record { name, .. } => name.clone(),
+        TShape::Named { name, args } => {
+            format!(
+                "{name}{}",
+                generics(args.iter().map(t_term).collect(), vec![])
+            )
+        }
     }
 }
 
@@ -278,6 +282,13 @@ fn int_width(width: u32, size: bool) -> String {
     }
 }
 
+fn const_arg(n: &Len) -> String {
+    match n {
+        Len::Lit { n } => n.to_string(),
+        Len::Param { name } => name.clone(),
+    }
+}
+
 pub fn ty(st: &Store, t: &Ty) -> String {
     match t {
         Ty::Int {
@@ -289,14 +300,8 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Char => "char".into(),
         Ty::Float { width } => format!("f{width}"),
         Ty::Ptr { target } => format!("Ptr<{}>", ty(st, target)),
-        Ty::Array {
-            elem,
-            len: Len::Lit { n },
-        } => format!("[{}; {n}]", ty(st, elem)),
-        Ty::Array {
-            elem,
-            len: Len::Param { name } | Len::Word { name, .. },
-        } => format!("[{}; {name}]", ty(st, elem)),
+        Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(len)),
+        Ty::Const { arg } => const_arg(arg),
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
         Ty::Str => "str".into(),
         Ty::Tuple { elems, .. } if elems.len() == 1 => format!("({},)", ty(st, &elems[0])),
@@ -391,6 +396,18 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
+fn datum(d: &Datum) -> String {
+    let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
+    match d {
+        Datum::Const { c } => constant(c),
+        Datum::Fields { xs } => format!("({})", all(xs)),
+        Datum::Variant { v, xs } => format!("{v}({})", all(xs)),
+        Datum::Array { xs } => format!("[{}]", all(xs)),
+        Datum::Repeated { x } => format!("[{}; _]", datum(x)),
+        Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+    }
+}
+
 pub fn constant(c: &Const) -> String {
     match c {
         Const::Int {
@@ -438,6 +455,7 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Copy { p } => format!("copy {}", place(st, p)),
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
+        Operand::Param { n } => n.clone(),
         Operand::FnAddr {
             g, types, indices, ..
         } => format!(
@@ -454,18 +472,28 @@ fn places(st: &Store, ps: &[Place]) -> String {
     format!("({})", commas(ps.iter().map(|x| place(st, x))))
 }
 
+fn grouped(st: &Store, g: &super::Grouped<'_, &Place>) -> String {
+    let (parts, proofs) = match g {
+        super::Grouped::Leaf(p) => return place(st, p),
+        super::Grouped::Node { parts, proofs } => (parts, proofs),
+    };
+    let parts = commas(parts.iter().map(|g| grouped(st, g)));
+    if proofs.is_empty() {
+        return format!("({parts})");
+    }
+    let proofs = commas(proofs.iter().map(|t| term(st, t)));
+    format!("({parts}; {proofs})")
+}
+
 fn arg(st: &Store, a: &Arg) -> String {
     match a {
         Arg::Val { o } => operand(st, o),
         Arg::Shr { p } => format!("&{}", place(st, p)),
         Arg::Mut { p } => format!("&mut {}", place(st, p)),
-        Arg::Group { ps, shape } => format!(
+        Arg::Group { ps, shape, proofs } => format!(
             "&{}",
-            super::group_places(shape, ps.iter().map(|p| place(st, p)), |xs| format!(
-                "({})",
-                commas(xs.into_iter())
-            ))
-            .unwrap_or_else(|| "?".into())
+            super::group_places(shape, proofs, ps.iter())
+                .map_or_else(|| "?".into(), |g| grouped(st, &g))
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
@@ -595,7 +623,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
-        RVal::Repeated { o, n } => format!("[{}; {n}]", operand(st, o)),
+        RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(n)),
         RVal::Transport { o, ty: t, proofs } => format!(
             "{} by ({}) as {}",
             operand(st, o),
@@ -638,8 +666,8 @@ fn listed(st: &Store, xs: &[super::Listed]) -> String {
         format!(
             "[{}]",
             commas(xs.iter().map(|l| match &l.value {
-                None => format!("{} -> {}", l.place, l.var),
-                Some(t) => format!("{} -> {} := {}", l.place, l.var, term(st, t)),
+                None => format!("{} -> {}", l.shown(), l.var),
+                Some(t) => format!("{} -> {} := {}", l.shown(), l.var, term(st, t)),
             }))
         )
     }
@@ -934,6 +962,9 @@ pub fn bound(st: &Store, b: &Bound) -> String {
 }
 
 fn ty_param(st: &Store, p: &TyParam) -> String {
+    if p.r#const {
+        return format!("const {}: usize", p.name);
+    }
     let mut bounds: Vec<&str> = Vec::new();
     if p.maybe_linear {
         bounds.push("?Discard");
@@ -1032,6 +1063,18 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Copy => "copy",
             MemOp::Move => "move",
             MemOp::WriteBytes => "write_bytes",
+            MemOp::Offset => "offset",
+            MemOp::PtrCast => "ptr_cast",
+            MemOp::FreshEmpty => "fresh_empty",
+            MemOp::ReserveSystem => "reserve_system",
+            MemOp::ReturnSystem => "return_system",
+            MemOp::EnterInline => "enter_inline",
+            MemOp::LeaveInline => "leave_inline",
+            MemOp::InlineBytes => "inline_bytes",
+            MemOp::InlineBlock => "inline_block",
+            MemOp::StaticMark => "static_mark",
+            MemOp::StaticStorage => "static_storage",
+            MemOp::StaticUnmark => "static_unmark",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
@@ -1127,7 +1170,9 @@ fn struct_decl(st: &Store, s: &StructDecl) -> String {
         s.name,
         generics(
             s.type_params.iter().map(|x| ty_param(st, x)).collect(),
-            s.indices.clone()
+            (s.indices.iter())
+                .map(|(x, a)| format!("{x}: {}", logical_ty(st, a)))
+                .collect()
         ),
         commas(s.fields.iter().map(|(f, t)| format!("{f}: {}", ty(st, t))))
     )
@@ -1243,7 +1288,7 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
         if s.mutable { "mut " } else { "" },
         s.name,
         ty(st, &s.ty),
-        constant(&s.init)
+        datum(&s.init)
     )
 }
 

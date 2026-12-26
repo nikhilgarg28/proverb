@@ -1,12 +1,11 @@
 //! Import bindings for explicit modules, resolved before item bodies.
 
-use crate::{Def, FileId, ItemId, ItemKind, ModuleId, Use, Vis, World, codes};
-use proverb_syntax::hash::FastMap;
+use crate::{Def, FileId, ItemId, ItemKind, ModuleId, PackageId, Use, Vis, World, codes};
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Span};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 enum Audience {
     Public,
     Descendants(ModuleId),
@@ -58,7 +57,7 @@ impl Audience {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 struct Binding {
     def: Def,
     audience: Audience,
@@ -94,6 +93,12 @@ impl<'s> Leaf<'s> {
 
     fn module(&self, world: &World) -> ModuleId {
         world.file(self.file).module
+    }
+
+    /// The name that it binds, as it is written.
+    fn bound_name(&self, world: &'s World) -> Option<&'s str> {
+        let name = self.alias.or_else(|| self.path.last().copied())?;
+        Some(self.text(world, name))
     }
 
     fn span(&self) -> Span {
@@ -265,7 +270,7 @@ fn leaves<'s>(
 
 /// What the leaves binding one name in one namespace bind, by leaf, held
 /// inline when there is one, as there nearly always is.
-#[derive(Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
 enum Bucket {
     #[default]
     Empty,
@@ -290,6 +295,17 @@ impl Bucket {
             }
         }
     }
+
+    /// Keep only what these leaves bind.
+    fn retain(&mut self, keep: impl Fn(usize) -> bool) {
+        if !self.iter().all(|(origin, _)| keep(*origin)) {
+            let mut left = std::mem::take(self).to_vec();
+            left.retain(|(origin, _)| keep(*origin));
+            for (origin, binding) in left {
+                self.insert(origin, binding);
+            }
+        }
+    }
 }
 
 impl std::ops::Deref for Bucket {
@@ -309,7 +325,7 @@ type Names = FastMap<String, [Bucket; 2]>;
 /// A glob import, `use a::b::*;`: always an error (`mod.use.glob`). It
 /// binds nothing; what its path names is kept so that the error can offer
 /// the named import of what the module uses from there.
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub(crate) struct Glob {
     pub(crate) file: FileId,
     pub(crate) module: ModuleId,
@@ -323,26 +339,28 @@ pub(crate) struct Glob {
     pub(crate) in_scope: bool,
 }
 
-#[derive(Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub(crate) struct ImportIndex {
+    #[serde(skip)]
+    pub(crate) resolved_leaves: usize,
     /// what each module's imports bind, by module
     scopes: Vec<Names>,
     /// the module-level globs, each an error once the names its module
     /// uses are known
     pub(crate) globs: Vec<Glob>,
-    pub(crate) method_traits: HashMap<ModuleId, HashSet<ItemId>>,
+    pub(crate) method_traits: FastMap<ModuleId, FastSet<ItemId>>,
     /// In a module with a spec, the traits of `method_traits` that only
     /// imports written inside an implementation bind: no candidates for
     /// member lookup in the spec (`mod.spec.closed`, RFC 0051)
-    pub(crate) implementation_traits: HashMap<ModuleId, HashSet<ItemId>>,
-    pub(crate) public_items: HashSet<ItemId>,
-    pub(crate) public_modules: HashSet<ModuleId>,
-    /// each module-level entry that can go unused, by leaf (U1)
-    pub(crate) notes: Vec<Option<ImportNote>>,
-    /// the module-level entries another import's path read, by leaf
-    pub(crate) read: Vec<bool>,
-    /// the file each module-level entry is written in, by leaf
-    pub(crate) leaf_files: Vec<FileId>,
+    pub(crate) implementation_traits: FastMap<ModuleId, FastSet<ItemId>>,
+    /// the module-level entries that are reported if no name and no other
+    /// import uses them, by leaf
+    #[serde(skip)]
+    pub(crate) watched: Vec<bool>,
+    /// where each module-level entry is written, by leaf: its file, and its
+    /// node there. A session gives an entry that is still written there the
+    /// leaf that it had.
+    pub(crate) places: Vec<(FileId, u32)>,
     /// each module-level entry whose own name was not found, by file and
     /// name: the import's error is that name's error, so a later use of
     /// the name in that file reports nothing more
@@ -351,7 +369,7 @@ pub(crate) struct ImportIndex {
 
 /// An import entry that is reported if nothing uses it (U1): the warning,
 /// ready to report.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportNote {
     pub(crate) file: FileId,
     /// the trait it imports, if it imports one: a method call through the
@@ -391,6 +409,11 @@ impl ImportNote {
             anonymous: name == "_",
             removal: leaf.removal,
         })
+    }
+
+    /// Where it is in the text of the program.
+    pub(crate) fn place(&self) -> (FileId, u32) {
+        (self.file, self.at.start)
     }
 
     fn warning(&self, world: &World) -> Diagnostic {
@@ -584,6 +607,9 @@ enum State {
 /// leaf being resolved further up the chain is a cycle of named imports
 /// with nothing behind it, and binds nothing to the leaves in it.
 struct Demand<'s> {
+    // Waiting chains are local to the new declarations. Scope bindings
+    // and the leaf to skip use the complete world's numbering.
+    numbers: &'s [usize],
     /// the first leaf that binds each name, by the module that holds it
     /// (the last entry: a block's own scope)
     binders: Vec<FastMap<&'s str, usize>>,
@@ -597,7 +623,7 @@ struct Demand<'s> {
 }
 
 impl<'s> Demand<'s> {
-    fn new(leaves: &[Leaf<'s>], world: &'s World, block: bool) -> Self {
+    fn new(leaves: &[Leaf<'s>], world: &'s World, block: bool, numbers: &'s [usize]) -> Self {
         let mut binders: Vec<FastMap<&'s str, usize>> = Vec::new();
         binders.resize_with(
             if block { 1 } else { world.modules.len() },
@@ -623,14 +649,15 @@ impl<'s> Demand<'s> {
             if leaf.glob {
                 continue;
             }
-            let Some(name) = leaf.alias.or_else(|| leaf.path.last().copied()) else {
+            let Some(name) = leaf.bound_name(world) else {
                 continue;
             };
-            if let Some(after) = binders[scope_of(leaf)].insert(leaf.text(world, name), origin) {
+            if let Some(after) = binders[scope_of(leaf)].insert(name, origin) {
                 next[origin] = Some(after);
             }
         }
         Self {
+            numbers,
             binders,
             next,
             block,
@@ -657,7 +684,7 @@ impl<'s> Demand<'s> {
         };
         let state = self.state.borrow();
         *blocked = std::iter::successors(Some(first), |&o| self.next[o])
-            .find(|&o| Some(o) != skip && state[o] == State::Waiting);
+            .find(|&o| Some(self.numbers[o]) != skip && state[o] == State::Waiting);
     }
 
     /// Resolve every leaf once, each after the leaves its reads wait for:
@@ -754,6 +781,20 @@ impl<'w> Direct<'w> {
             found(Binding {
                 def: Def::Module(child),
                 audience,
+            });
+        }
+        // a standard crate's re-export, where it is loaded without its
+        // module roots (RFC 0085 `mod.foundation.basics`); with them, the
+        // index binds it
+        if !any
+            && !world.organized_modules.contains_key(&self.module)
+            && let Some(&def) = world.reexports.get(&(self.module, self.name.to_string()))
+            && crate::resolve::in_namespace(world, def, ty)
+        {
+            any = true;
+            found(Binding {
+                def,
+                audience: Audience::Public,
             });
         }
         if !any
@@ -1073,109 +1114,251 @@ fn retain_unique_names(world: &World, bindings: &[Binding], span: Span) -> Resul
     Ok(())
 }
 
+/// The leaves of a file's module-level imports, in the order of the text.
+fn file_leaves<'s>(world: &'s World, id: FileId, out: &mut Vec<Leaf<'s>>) {
+    let file = world.file(id);
+    let imports = (file.parsed.tree.root().children())
+        .filter(|n| n.kind() == Kind::UseItem && !n.has_error());
+    for item in imports {
+        if let Some(tree) = item.child(Kind::UseTree) {
+            let site = UseSite::of(world, id, item);
+            let removal = item_removal(&file.text, item.span());
+            leaves(tree, &Path::new(tree), false, site, removal, out);
+        }
+    }
+}
+
+/// The names that a file's module-level imports bind, in the order of the
+/// text, each with the node of its entry and whether it is public. The names
+/// that derives import are left out, as nothing written can use them.
+pub(crate) fn imported_names(world: &World, id: FileId) -> Vec<(u32, String, bool)> {
+    let mut found = Vec::new();
+    file_leaves(world, id, &mut found);
+    let public = |leaf: &Leaf<'_>| leaf.audience == Audience::Public;
+    (found.iter())
+        .filter_map(|leaf| Some((leaf.at.index(), leaf.bound_name(world)?, public(leaf))))
+        .filter(|(_, name, _)| !name.starts_with(crate::comparison_derives::PREFIX))
+        .map(|(at, name, public)| (at, name.to_owned(), public))
+        .collect()
+}
+
+/// The names that a file's module-level imports bind through a path with
+/// this name in it.
+pub(crate) fn imported_through(world: &World, id: FileId, name: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    file_leaves(world, id, &mut found);
+    (found.iter())
+        .filter(|leaf| leaf.path.iter().any(|&part| leaf.text(world, part) == name))
+        .filter_map(|leaf| Some(leaf.bound_name(world)?.to_owned()))
+        .collect()
+}
+
+/// What the imports of the files that an edit reaches bind now.
+pub(crate) struct Revised {
+    /// The uses in each file's imports, in the order of the files.
+    pub(crate) files: Vec<crate::FileNames>,
+    /// Each leaf, with its note if it is reported when nothing uses it.
+    pub(crate) notes: Vec<(usize, Option<ImportNote>)>,
+}
+
+/// What a scope was before an edit, to put back if the edit is not followed.
+pub(crate) struct OldScope {
+    module: ModuleId,
+    names: Names,
+    traits: Option<FastSet<ItemId>>,
+}
+
 impl ImportIndex {
-    pub(crate) fn build(world: &World) -> (Self, Vec<crate::FileNames>) {
+    /// Add the imports of the files from `done_files` on. The notes are of
+    /// the leaves that were added, in order.
+    pub(crate) fn extend(
+        mut self,
+        world: &World,
+        done_files: usize,
+    ) -> (Self, Vec<crate::FileNames>, Vec<Option<ImportNote>>) {
         let mut declarations = Vec::new();
-        let mut files: Vec<_> = (0..world.files.len())
+        let mut files: Vec<_> = (done_files..world.files.len())
             .map(|_| crate::FileNames::default())
             .collect();
-        for (i, file) in world.files.iter().enumerate() {
-            if !world.organized_modules.contains_key(&file.module) {
-                continue;
-            }
-            let id = FileId(i as u32);
-            for item in file
-                .parsed
-                .tree
-                .root()
-                .children()
-                .filter(|n| n.kind() == Kind::UseItem && !n.has_error())
-            {
-                if let Some(tree) = item.child(Kind::UseTree) {
-                    let site = UseSite::of(world, id, item);
-                    let path = Path::new(tree);
-                    let removal = item_removal(&file.text, item.span());
-                    leaves(tree, &path, false, site, removal, &mut declarations);
-                }
+        for (i, file) in world.files.iter().enumerate().skip(done_files) {
+            if world.organized_modules.contains_key(&file.module) {
+                file_leaves(world, FileId(i as u32), &mut declarations);
             }
         }
 
         // Each named import is resolved once, by following its path, after
         // the imports that bind the names its path reads (no rounds).
-        let mut index = Self::default();
-        index
-            .scopes
-            .resize_with(world.modules.len(), Names::default);
-        index.notes = vec![None; declarations.len()];
-        index.leaf_files = declarations.iter().map(|leaf| leaf.file).collect();
-        index.read = vec![false; declarations.len()];
+        // The sealed library already owns its scopes and trait sets. Its
+        // warnings were consumed when the prefix was made.
+        let first = self.places.len();
+        let done_modules = self.scopes.len();
+        self.scopes.resize_with(world.modules.len(), Names::default);
+        self.places
+            .extend(declarations.iter().map(|leaf| (leaf.file, leaf.at.index())));
         // at most one name per leaf, so that binding never rehashes
         let mut counts = vec![0; world.modules.len()];
         for leaf in &declarations {
             counts[leaf.module(world).0 as usize] += 1;
         }
-        for (names, count) in index.scopes.iter_mut().zip(counts) {
+        for (names, count) in self.scopes.iter_mut().zip(counts).skip(done_modules) {
             names.reserve(count);
         }
-        let demand = Demand::new(&declarations, world, false);
+        let numbers: Vec<_> = (first..self.places.len()).collect();
+        let results = self.settle(world, &declarations, &numbers);
+        let mut notes = Vec::with_capacity(declarations.len());
+        for ((leaf, &origin), result) in declarations.iter().zip(&numbers).zip(results) {
+            let output = &mut files[leaf.file.0 as usize - done_files];
+            match result {
+                Ok(result) => {
+                    self.record(world, leaf, origin, &result, output);
+                    notes.push(ImportNote::of(world, leaf, &result.imports));
+                    if leaf.glob {
+                        self.globs.push(glob(world, leaf, result.target));
+                    }
+                }
+                Err(error) => {
+                    if let Some(name) = error.leaf_name(world, leaf) {
+                        self.failed.push((leaf.file, name.to_owned()));
+                    }
+                    output.diags.push(error.diagnostic(world, leaf));
+                    if leaf.glob {
+                        self.globs.push(glob(world, leaf, None));
+                    }
+                    notes.push(None);
+                }
+            }
+        }
+        for module in done_modules..self.scopes.len() {
+            self.collect_method_traits(world, ModuleId(module as u32));
+        }
+        (self, files, notes)
+    }
+
+    /// Resolve the imports of these files again, where every other import
+    /// still binds what it did. What the scopes of their modules were goes
+    /// to `old`. None if one of the imports has an error.
+    pub(crate) fn revise(
+        &mut self,
+        world: &World,
+        files: &[FileId],
+        old: &mut Vec<OldScope>,
+    ) -> Option<Revised> {
+        let mut known = FastMap::default();
+        let mut modules: Vec<_> = files.iter().map(|&id| world.file(id).module).collect();
+        modules.sort_unstable_by_key(|module| module.0);
+        modules.dedup();
+        for &module in &modules {
+            let scope = &mut self.scopes[module.0 as usize];
+            old.push(OldScope {
+                module,
+                names: scope.clone(),
+                traits: self.method_traits.get(&module).cloned(),
+            });
+            let places = &self.places;
+            for &(origin, _) in scope.values().flatten().flat_map(|bucket| bucket.iter()) {
+                known.insert(places[origin], origin);
+            }
+            scope.retain(|_, buckets| {
+                for bucket in buckets.iter_mut() {
+                    bucket.retain(|origin| !files.contains(&places[origin].0));
+                }
+                buckets.iter().any(|bucket| !bucket.is_empty())
+            });
+        }
+        let mut declarations = Vec::new();
+        for &id in files {
+            file_leaves(world, id, &mut declarations);
+        }
+        let mut numbers = Vec::with_capacity(declarations.len());
+        for leaf in &declarations {
+            let place = (leaf.file, leaf.at.index());
+            numbers.push(known.get(&place).copied().unwrap_or_else(|| {
+                self.places.push(place);
+                self.places.len() - 1
+            }));
+        }
+        let results = self.settle(world, &declarations, &numbers);
+        let mut revised = Revised {
+            files: files.iter().map(|_| crate::FileNames::default()).collect(),
+            notes: Vec::with_capacity(declarations.len()),
+        };
+        for ((leaf, &origin), result) in declarations.iter().zip(&numbers).zip(results) {
+            let result = result.ok().filter(|_| !leaf.glob)?;
+            let file = files.iter().position(|&id| id == leaf.file)?;
+            let output = &mut revised.files[file];
+            self.record(world, leaf, origin, &result, output);
+            if !output.diags.is_empty() {
+                return None;
+            }
+            let note = ImportNote::of(world, leaf, &result.imports);
+            revised.notes.push((origin, note));
+        }
+        for module in modules {
+            self.collect_method_traits(world, module);
+        }
+        Some(revised)
+    }
+
+    /// Put back what `revise` changed, where there were this many leaves.
+    pub(crate) fn restore(&mut self, old: Vec<OldScope>, leaves: usize) {
+        for scope in old.into_iter().rev() {
+            self.scopes[scope.module.0 as usize] = scope.names;
+            match scope.traits {
+                Some(traits) => self.method_traits.insert(scope.module, traits),
+                None => self.method_traits.remove(&scope.module),
+            };
+        }
+        self.places.truncate(leaves);
+    }
+
+    /// Resolve these leaves, and bind what each imports in its module.
+    fn settle<'s>(
+        &mut self,
+        world: &'s World,
+        declarations: &[Leaf<'s>],
+        numbers: &'s [usize],
+    ) -> Vec<Result<ResolvedLeaf<'s>, ImportError>> {
+        self.resolved_leaves = declarations.len();
+        let demand = Demand::new(declarations, world, false, numbers);
         let mut scratch = Scratch::default();
         let results = demand.settle(
-            &mut index,
+            self,
             |index, origin, demand| {
                 index.resolve_leaf(
                     world,
                     &declarations[origin],
-                    Some(origin),
+                    Some(numbers[origin]),
                     None,
                     Some(demand),
                     &mut scratch,
                 )
             },
             |index, origin, imports| {
-                let leaf = &declarations[origin];
-                bind(
-                    &mut index.scopes[leaf.module(world).0 as usize],
-                    origin,
-                    imports,
-                );
+                let module = declarations[origin].module(world);
+                let scope = &mut index.scopes[module.0 as usize];
+                bind(scope, numbers[origin], imports);
             },
         );
+        let resolved = |result: Option<_>| result.expect("every leaf is resolved");
+        results.into_iter().map(resolved).collect()
+    }
 
-        for ((origin, leaf), result) in declarations.iter().enumerate().zip(results) {
-            let output = &mut files[leaf.file.0 as usize];
-            match result.expect("every leaf is resolved") {
-                Ok(result) => {
-                    output.uses.extend(result.uses);
-                    for &read in result.reads.iter().flat_map(|r| &r.module) {
-                        index.read[read] = true;
-                    }
-                    index.notes[origin] = ImportNote::of(world, leaf, &result.imports);
-                    if leaf.glob {
-                        index.globs.push(glob(world, leaf, result.target));
-                    } else {
-                        index.report_collisions(
-                            world,
-                            leaf,
-                            origin,
-                            &result.imports,
-                            &mut output.diags,
-                        );
-                    }
-                }
-                Err(error) => {
-                    if let Some(name) = error.leaf_name(world, leaf) {
-                        index.failed.push((leaf.file, name.to_owned()));
-                    }
-                    output.diags.push(error.diagnostic(world, leaf));
-                    if leaf.glob {
-                        index.globs.push(glob(world, leaf, None));
-                    }
-                }
-            }
+    /// Record what a leaf's path uses in the names of its file.
+    fn record(
+        &self,
+        world: &World,
+        leaf: &Leaf<'_>,
+        origin: usize,
+        result: &ResolvedLeaf<'_>,
+        output: &mut crate::FileNames,
+    ) {
+        output.uses.edit().extend(&result.uses);
+        let reads = result.reads.iter().flat_map(|reads| &reads.module);
+        let at = leaf.at.index();
+        (output.used_imports).extend(reads.map(|&read| (at, read)));
+        if !leaf.glob {
+            self.report_collisions(world, leaf, origin, &result.imports, &mut output.diags);
         }
-        index.public_exports(world, &declarations, &mut files);
-        index.collect_method_traits(world);
-        (index, files)
     }
 
     fn report_collisions(
@@ -1212,71 +1395,68 @@ impl ImportIndex {
         }
     }
 
-    fn collect_method_traits(&mut self, world: &World) {
-        for (module, names) in self.scopes.iter().enumerate() {
-            if names.is_empty() {
-                continue;
+    fn collect_method_traits(&mut self, world: &World, module: ModuleId) {
+        let names = &self.scopes[module.0 as usize];
+        let file = world.module(module).files.first();
+        let Some(&file) = file.filter(|_| !names.is_empty()) else {
+            self.method_traits.remove(&module);
+            return;
+        };
+        // the traits the module's imports bind; a declared trait of the
+        // same name would be a clash
+        let bound: Vec<(usize, ItemId)> = names
+            .values()
+            .flat_map(|buckets| buckets[1].iter())
+            .filter(|(_, binding)| binding.audience.permits(world, file))
+            .filter_map(|(leaf, binding)| Some((*leaf, trait_id(world, binding.def)?)))
+            .collect();
+        if world
+            .module(module)
+            .files
+            .iter()
+            .any(|f| world.spec_blocks.contains_key(f))
+        {
+            let inside =
+                |leaf: usize| crate::specs::inside_implementation(world, self.places[leaf].0);
+            // per trait: how many bindings bind it, and how many of
+            // those are written inside an implementation
+            let mut counts: FastMap<ItemId, (usize, usize)> = FastMap::default();
+            for &(leaf, t) in &bound {
+                let c = counts.entry(t).or_default();
+                c.0 += 1;
+                c.1 += usize::from(inside(leaf));
             }
-            let module = ModuleId(module as u32);
-            let Some(&file) = world.module(module).files.first() else {
-                continue;
-            };
-            // the traits the module's imports bind; a declared trait of the
-            // same name would be a clash
-            let bound: Vec<(usize, ItemId)> = names
-                .values()
-                .flat_map(|buckets| buckets[1].iter())
-                .filter(|(_, binding)| binding.audience.permits(world, file))
-                .filter_map(|(leaf, binding)| Some((*leaf, trait_id(world, binding.def)?)))
+            let hidden: FastSet<ItemId> = counts
+                .into_iter()
+                .filter(|(_, (all, inside))| all == inside)
+                .map(|(t, _)| t)
                 .collect();
-            if world
-                .module(module)
-                .files
-                .iter()
-                .any(|f| world.spec_blocks.contains_key(f))
-            {
-                let inside = |leaf: usize| {
-                    self.leaf_files
-                        .get(leaf)
-                        .is_some_and(|&f| crate::specs::inside_implementation(world, f))
-                };
-                // per trait: how many bindings bind it, and how many of
-                // those are written inside an implementation
-                let mut counts: HashMap<ItemId, (usize, usize)> = HashMap::new();
-                for &(leaf, t) in &bound {
-                    let c = counts.entry(t).or_default();
-                    c.0 += 1;
-                    c.1 += usize::from(inside(leaf));
-                }
-                let hidden: HashSet<ItemId> = counts
-                    .into_iter()
-                    .filter(|(_, (all, inside))| all == inside)
-                    .map(|(t, _)| t)
-                    .collect();
-                if !hidden.is_empty() {
-                    self.implementation_traits.insert(module, hidden);
-                }
+            if !hidden.is_empty() {
+                self.implementation_traits.insert(module, hidden);
             }
-            let traits = bound.into_iter().map(|(_, t)| t).collect();
-            self.method_traits.insert(module, traits);
         }
+        let traits = bound.into_iter().map(|(_, t)| t).collect();
+        self.method_traits.insert(module, traits);
     }
 
-    fn public_exports(
-        &mut self,
+    /// What the packages with manifests make public, by the modules that a
+    /// path from outside can go through. Each import that makes something of
+    /// another package public goes to `reexport`, with the name it exports
+    /// and that package.
+    pub(crate) fn exports(
+        &self,
         world: &World,
-        declarations: &[Leaf<'_>],
-        files: &mut [crate::FileNames],
-    ) {
+        mut reexport: impl FnMut(usize, &str, PackageId, PackageId),
+    ) -> Exports {
+        let mut exports = Exports::default();
         let mut pending = Vec::new();
-        for crate_ in &world.packages {
-            if world.organized_modules.contains_key(&crate_.root) {
-                pending.push(crate_.root);
+        for (id, package) in (0..).map(PackageId).zip(&world.packages) {
+            if world.edges(id).is_some() && world.organized_modules.contains_key(&package.root) {
+                pending.push(package.root);
             }
         }
-        let mut reported = HashSet::new();
         while let Some(module) = pending.pop() {
-            if !self.public_modules.insert(module) {
+            if !exports.modules.insert(module) {
                 continue;
             }
             let m = world.module(module);
@@ -1286,64 +1466,72 @@ impl ImportIndex {
                     .copied()
                     .filter(|child| world.organized_modules.get(child) == Some(&Vis::Public)),
             );
-            let Some(names) = self.scopes.get(module.0 as usize) else {
+            let Some(names) = self.names(module) else {
                 continue;
             };
             // in the order of the names, so that what is reported is too
             let mut sorted: Vec<_> = names.iter().collect();
             sorted.sort_unstable_by(|a, b| a.0.cmp(b.0));
-            for (name, buckets) in sorted {
-                for bucket in buckets {
-                    for (origin, binding) in bucket
-                        .iter()
-                        .filter(|(_, binding)| binding.audience == Audience::Public)
-                    {
-                        // A public anonymous trait import still enables method
-                        // lookup for a downstream importer.
-                        let export = if name == "_" {
-                            let Some(trait_id) = trait_id(world, binding.def) else {
-                                continue;
-                            };
-                            &world.item(trait_id).name
-                        } else {
-                            name
-                        };
-                        let (owned_by, item) = match binding.def {
-                            Def::Item(id) | Def::Variant(id, _) => {
-                                (world.item(id).module, Some(id))
-                            }
-                            Def::Module(imported) => (imported, None),
-                            _ => continue,
-                        };
-                        let from = m.package;
-                        let to = world.module(owned_by).package;
-                        if world.edges(from).is_some_and(|edge| edge.library)
-                            && !world.public_path(from, to)
-                            && reported.insert((*origin, to))
-                        {
-                            let leaf = &declarations[*origin];
-                            files[leaf.file.0 as usize].diags.push(
-                                crate::exposure::exposure_error(
-                                    world,
-                                    from,
-                                    to,
-                                    leaf.span(),
-                                    format!("re-export of `{export}` exposes a private dependency"),
-                                ),
-                            );
-                        }
-                        if from == to {
-                            if let Some(id) = item {
-                                self.public_items.insert(id);
-                            } else {
-                                pending.push(owned_by);
-                            }
-                        }
-                    }
+            let bindings = (sorted.into_iter())
+                .flat_map(|(name, buckets)| buckets.iter().map(move |bucket| (name, bucket)))
+                .flat_map(|(name, bucket)| bucket.iter().map(move |bound| (name, bound)))
+                .filter(|(_, (_, binding))| binding.audience == Audience::Public);
+            for (name, (origin, binding)) in bindings {
+                // A public anonymous trait import still enables method
+                // lookup for a downstream importer.
+                let export = if name == "_" {
+                    let Some(trait_id) = trait_id(world, binding.def) else {
+                        continue;
+                    };
+                    &world.item(trait_id).name
+                } else {
+                    name
+                };
+                let (owned_by, item) = match binding.def {
+                    Def::Item(id) | Def::Variant(id, _) => (world.item(id).module, Some(id)),
+                    Def::Module(imported) => (imported, None),
+                    _ => continue,
+                };
+                let to = world.module(owned_by).package;
+                if m.package != to {
+                    reexport(*origin, export, m.package, to);
+                } else if let Some(id) = item {
+                    exports.items.insert(id);
+                } else {
+                    pending.push(owned_by);
                 }
             }
         }
+        exports
     }
+
+    /// The leaves that bind something.
+    pub(crate) fn bound(&self) -> FastSet<usize> {
+        let buckets = self
+            .scopes
+            .iter()
+            .flat_map(|names| names.values().flatten());
+        let origins = buckets.flat_map(|bucket| bucket.iter().map(|(origin, _)| *origin));
+        origins.collect()
+    }
+
+    /// The file of a module-level leaf, and where it names what it binds.
+    pub(crate) fn leaf_span(&self, world: &World, origin: usize) -> (FileId, Span) {
+        let (file, at) = self.places[origin];
+        let mut leaves = Vec::new();
+        file_leaves(world, file, &mut leaves);
+        let leaf = leaves.iter().find(|leaf| leaf.at.index() == at);
+        (file, leaf.expect("a leaf of the file").span())
+    }
+}
+
+/// What a dependent of a package can name.
+#[derive(Default)]
+pub(crate) struct Exports {
+    /// the modules whose public declarations a path can reach
+    pub(crate) modules: FastSet<ModuleId>,
+    /// what a public import of one of them names
+    pub(crate) items: FastSet<ItemId>,
 }
 
 /// Bind what a leaf imports in its scope, in the order of the leaves.
@@ -1431,7 +1619,7 @@ impl BlockImports {
         &self,
         world: &World,
         nested: &[(&str, crate::Local)],
-    ) -> HashSet<ItemId> {
+    ) -> FastSet<ItemId> {
         self.names
             .keys()
             .filter(|name| {
@@ -1478,7 +1666,8 @@ impl BlockImports {
         }
         scope.notes = vec![None; declarations.len()];
         scope.used = RefCell::new(vec![false; declarations.len()]);
-        let demand = Demand::new(&declarations, world, true);
+        let numbers: Vec<_> = (0..declarations.len()).collect();
+        let demand = Demand::new(&declarations, world, true, &numbers);
         let mut scratch = Scratch::default();
         let results = demand.settle(
             &mut scope.names,
@@ -1512,9 +1701,10 @@ impl BlockImports {
                     continue;
                 }
             };
-            output.uses.extend(result.uses);
+            output.uses.edit().extend(&result.uses);
             if let Some(reads) = &result.reads {
-                output.used_imports.extend(&reads.module);
+                let at = leaf.at.index();
+                (output.used_imports).extend(reads.module.iter().map(|&origin| (at, origin)));
                 for &read in &reads.block {
                     scope.used.get_mut()[read] = true;
                 }

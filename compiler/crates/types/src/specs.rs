@@ -31,16 +31,13 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
     let mut diags = Vec::new();
     // the copy of each open function of a spec, by the spec's node
     let mut copies: HashMap<(FileId, u32), FnId> = HashMap::new();
-    for (i, f) in sigs.fns.iter().enumerate() {
-        if !sigs.done(f.file)
-            && let Some(&spec) = world.completions.get(&(f.file, f.node))
-        {
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
+        if let Some(&spec) = world.completions.get(&(f.file, f.node)) {
             copies.insert(spec, FnId(i as u32));
         }
     }
     let mut pairs: Vec<(FnId, FnId)> = Vec::new();
-    for i in 0..sigs.fns.len() {
-        let f = &sigs.fns[i];
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
         if world.completed_in_spec(f.file, f.node)
             && let Some(&copy) = copies.get(&(f.file, f.node))
         {
@@ -103,7 +100,7 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
                 .position(|&s| sigs.fns[s.0 as usize].name == name);
             let open = listed.filter(|&p| {
                 let s = &sigs.fns[sigs.impls[d.0 as usize].methods[p].0 as usize];
-                open_function(&reader, s)
+                open_function(resolved, &reader, s)
             });
             match open {
                 Some(p) => {
@@ -178,12 +175,17 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
 /// `mod.spec.fields`), once the signatures are complete: the defaults of
 /// generic parameters are lowered by then.
 pub(crate) fn check(reader: &Reader<'_>, sigs: &mut Sigs) {
-    if reader.unrecorded().world.spec_blocks.is_empty() {
+    // the prefix compared its own copies, and no spec has its implementation
+    // in another crate
+    let blocks = &reader.unrecorded().world.spec_blocks;
+    if blocks.keys().all(|&f| sigs.done(f)) {
         return;
     }
     let mut diags = Vec::new();
-    for (i, f) in sigs.fns.iter().enumerate() {
+    // The prefix compared its own copies.
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
         if let Some(spec) = f.restates
+            && !sigs.done(f.file)
             && let Some(d) = Compare::new(reader, sigs, spec, FnId(i as u32)).run()
         {
             diags.push((f.file, d));
@@ -212,8 +214,7 @@ fn incomplete_declarations(
     if !world
         .items
         .iter()
-        .enumerate()
-        .any(|(i, _)| world.incomplete_struct(ItemId(i as u32)).is_some())
+        .any(|(id, _)| world.incomplete_struct(id).is_some())
     {
         return;
     }
@@ -292,12 +293,8 @@ fn incomplete_declarations(
                 continue;
             };
             if !matches!(
-                crate::items::std_name(reader.def(item.file, name.index())),
-                Some((
-                    "size_of" | "align_of",
-                    proverb_resolve::names::Standing::Function,
-                    _
-                ))
+                reader.def(item.file, name.index()),
+                Some(Def::Item(id)) if crate::check::is_layout_fn(world, id)
             ) {
                 continue;
             }
@@ -335,7 +332,8 @@ fn private_impls(reader: &Reader<'_>, sigs: &Sigs, diags: &mut Vec<(FileId, Diag
     let world = &resolved.world;
     let mut blocks = Vec::new();
     for imp in sigs.impls.iter() {
-        if !resolved.inside_implementation(imp.file) {
+        // a done file's errors are there already
+        if sigs.done(imp.file) || !resolved.inside_implementation(imp.file) {
             continue;
         }
         let head_inside = match sigs.interner.global_kind(imp.self_ty) {
@@ -350,11 +348,12 @@ fn private_impls(reader: &Reader<'_>, sigs: &Sigs, diags: &mut Vec<(FileId, Diag
     diags.extend(resolved.private_impls(&blocks));
 }
 
-/// Whether a function is declared without a body: an open function of a
-/// spec.
-fn open_function(reader: &Reader<'_>, f: &FnSig) -> bool {
+/// Whether a function is an open function of a spec (`mod.spec.items`).
+fn open_function(resolved: &Resolved, reader: &Reader<'_>, f: &FnSig) -> bool {
     let decl = reader.tree(f.file).node(f.node);
-    decl.kind() == K::FnItem && decl.child(K::Block).is_none()
+    let world = &resolved.world;
+    decl.kind() == K::FnItem
+        && proverb_resolve::open_declaration(decl, world.in_std(world.file(f.file).module))
 }
 
 /// An `impl` block's head, as written: `impl Area for Square`.

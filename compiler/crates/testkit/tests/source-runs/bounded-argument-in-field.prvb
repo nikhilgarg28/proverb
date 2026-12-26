@@ -1,0 +1,80 @@
+//~ exit 42
+// A field's type names what meets its type parameter's bound. At an
+// argument that meets it by a generic implementation, that names the
+// implementation at the argument's own type arguments, and a list of such
+// values keeps its facts (`core.check.trait`).
+use foundation::logical;
+use foundation::logical::Nat;
+use std::perm::{Abort, Heap};
+
+trait Tagged {
+    logic fn tag() -> Nat;
+}
+
+struct Leaf {
+    x: u32,
+}
+
+impl Tagged for Leaf {
+    logic fn tag() -> Nat {
+        7
+    }
+}
+
+struct Over<B> {
+    inner: B,
+}
+
+impl<B: Tagged> Tagged for Over<B> {
+    logic fn tag() -> Nat {
+        B::tag()
+    }
+}
+
+struct Uses<T: Tagged> {
+    of: T,
+    n: Nat,
+    is: @(n === T::tag()),
+}
+
+fn last<T: Tagged>(first: T, second: T) -> T needs(&Heap, &Abort) {
+    let mut list: Vec<Uses<T>, Malloc> = Vec::new();
+    let mut last = first;
+    list.push(Uses { of: second, n: T::tag(), is: _ }).or_abort();
+    loop {
+        if list.len() == 0 {
+            let empty = logical::len_zero(Vec::elems(snap!(list)), _);
+            list.deinit();
+            return last;
+        }
+        match list.pop() {
+            Some(u) => {
+                last = u.of;
+            }
+            None => {},
+        }
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut list: Vec<Uses<Over<Over<Leaf>>>, Malloc> = Vec::new();
+    let of = Over { inner: Over { inner: Leaf { x: 2 } } };
+    list.push(Uses { of: of, n: <Over<Over<Leaf>> as Tagged>::tag(), is: _ }).or_abort();
+    let mut sum = 0u32;
+    loop {
+        if list.len() == 0 {
+            let empty = logical::len_zero(Vec::elems(snap!(list)), _);
+            list.deinit();
+            break;
+        }
+        match list.pop() {
+            Some(u) => {
+                sum = u.of.inner.inner.x;
+            }
+            None => {},
+        }
+    }
+    let one = Over { inner: Leaf { x: 1 } };
+    let forty = Over { inner: Leaf { x: 40 } };
+    last(one, forty).inner.x.wrapping_add(sum)
+}

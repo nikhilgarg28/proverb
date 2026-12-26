@@ -1,0 +1,12 @@
+//~ question: Does a hole find the derived laws of a user's generic enum?
+//~ spec: logic.hole.laws
+
+use std::logical::{PartialEquiv, Equiv, ExactEquiv};
+
+#[derive(Logical, PartialEquiv, Equiv, ExactEquiv)]
+enum Maybe<T> { Nothing, Just(T) }
+
+logic fn number(a: Maybe<Nat>, b: Maybe<Nat>, h: @(a == b)) -> @(a === b) { _ }
+logic fn nested(a: Maybe<Maybe<bool>>, b: Maybe<Maybe<bool>>, h: @(a == b)) -> @(a === b) { _ }
+logic fn any<T: ExactEquiv>(a: Maybe<T>, b: Maybe<T>, h: @(a == b)) -> @(a === b) { _ }
+logic fn turned<T: PartialEquiv>(a: Maybe<T>, b: Maybe<T>, h: @(a == b)) -> @(b == a) { _ }
