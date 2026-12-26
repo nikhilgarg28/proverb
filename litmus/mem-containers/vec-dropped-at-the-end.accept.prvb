@@ -9,5 +9,3 @@ fn main() needs(Heap, Abort) {
     let mut v: Vec<u32, Malloc> = Vec::new();
     v.push(1).or_abort();
 }
-
-//~ if-run: the `drop` of `v` gives the buffer back at the end of `main`

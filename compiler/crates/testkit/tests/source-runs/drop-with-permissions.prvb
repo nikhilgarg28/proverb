@@ -1,3 +1,4 @@
+//~ exit 42
 // Derived drops, `Merged`, and a type with a logical parameter.
 use std::boxed::Box;
 use std::lifetime::Lifetime;

@@ -1348,11 +1348,11 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             @(Parts::is_from(snap!(p), id)),
         )
     {
-        self.erase(id, named)
+        self.into_raw(id, named)
     }
 
     // `into_parts`, which also says that the cells stay.
-    fn erase(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
+    fn into_raw(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
         gives(
             @(Parts::elems(snap!(p)) === Self::elems(snap!(self))),
             @(Parts::is_from(snap!(p), id)),
@@ -4039,7 +4039,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
         let ready = snap!(self);
         let kept: @(Self::elems(ready) === Self::elems(before)) = _;
         let room: @(end <= ready.c) = _;
-        let parts = self.erase(A::id(), _);
+        let parts = self.into_raw(A::id(), _);
         let bare = snap!(parts);
         let same: @(Parts::elems(bare) === Self::elems(ready)) = _;
         let same = logical::trans(same, kept);

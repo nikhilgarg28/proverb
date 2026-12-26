@@ -1,3 +1,4 @@
+//~ exit 42
 // `values.drop.self`: an enum's own `drop` takes the payload, and a match on
 // the whole value copies what is `Copy` and drops the value at its end.
 pub struct Ticket {

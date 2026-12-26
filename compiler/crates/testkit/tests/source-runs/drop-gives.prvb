@@ -1,3 +1,4 @@
+//~ exit 42
 // What a `drop` gives is in scope from there, at each way out of a function
 // and of a block (`values.drop.call`).
 use std::perm::Fungible;

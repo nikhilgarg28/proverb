@@ -1,3 +1,4 @@
+//~ exit 42
 // What a `using` block declares is dropped while the block still holds its
 // permission, on every way out.
 use std::lifetime::{Alive, Lifetime, Ref};

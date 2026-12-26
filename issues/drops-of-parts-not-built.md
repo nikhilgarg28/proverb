@@ -1,6 +1,6 @@
 # Drops of arrays, tuples in generic code, closures and trait values
 
-- **Kind:** gap
+- **Kind:** task
 - **Status:** open
 - **Blocks:** 12 of the examples of RFC 0049
 - **Rules:** `values.drop.discard`, `values.drop.derive`, `values.drop.call`, `mem.containers.drop`

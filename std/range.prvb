@@ -64,6 +64,7 @@ impl Iterator for Range<u8> {
     type Item = u8;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -157,6 +158,7 @@ impl Iterator for Range<u16> {
     type Item = u16;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -250,6 +252,7 @@ impl Iterator for Range<u32> {
     type Item = u32;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -343,6 +346,7 @@ impl Iterator for Range<u64> {
     type Item = u64;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -436,6 +440,7 @@ impl Iterator for Range<u128> {
     type Item = u128;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -529,6 +534,7 @@ impl Iterator for Range<usize> {
     type Item = usize;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -622,6 +628,7 @@ impl Iterator for Range<i8> {
     type Item = i8;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -715,6 +722,7 @@ impl Iterator for Range<i16> {
     type Item = i16;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -808,6 +816,7 @@ impl Iterator for Range<i32> {
     type Item = i32;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -901,6 +910,7 @@ impl Iterator for Range<i64> {
     type Item = i64;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -994,6 +1004,7 @@ impl Iterator for Range<i128> {
     type Item = i128;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1087,6 +1098,7 @@ impl Iterator for Range<isize> {
     type Item = isize;
 
     type Needs = ();
+
     type NeedsMut = ();
 
     fn size_hint(&self) -> (usize, Option<usize>) {

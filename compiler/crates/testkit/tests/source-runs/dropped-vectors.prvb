@@ -1,3 +1,4 @@
+//~ exit 42
 // A `Vec` and a `Box` give their memory back when they go out of scope, are
 // written over or are ignored (`mem.containers.drop`).
 use std::boxed::Box;
