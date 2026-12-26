@@ -1,0 +1,93 @@
+//~ exit 42
+// The claim to a full cell of the Heap goes through an exchange. The Heap's
+// books account for all live memory, so the new claim has to cover as much
+// as the old one (`corp.trait`).
+use foundation::corp::{Corp, Holding, View, exchanges, exchanges_by};
+use foundation::logical::trans;
+use foundation::mem::{
+    FULL,
+    Loc,
+    align_of,
+    is_pow2,
+    layout_align,
+    layout_align_is_pow2,
+    layout_size,
+    size_of,
+};
+use foundation::perm::Charter;
+use std::alloc::{Allocator, Raw};
+use std::heap::{Bytes, Grant, HeapStake, Slot, cell_of, init, take};
+use std::logical::Snap;
+use std::perm::{Abort, Heap};
+
+logic fn exchanged(x: HeapStake) -> @(exchanges<Heap>(x, x)) {
+    exchanges_by<Heap>(
+        x,
+        x,
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        | h,
+    )
+}
+
+fn renewed<T: ?Discard, a: Loc>(full: Grant<T, a, FULL>) -> (kept: Grant<T, a, FULL>)
+    gives(@(kept.slot() === full.slot()))
+{
+    let s: Snap<Slot<T>> = Grant::slot(snap!(full));
+    let claim = full.into_holding(s);
+    let same = exchanged(cell_of<T>(a, s));
+    let again = Holding::exchange(claim, cell_of<T>(a, s), same);
+    Grant::from_holding(s, again)
+}
+
+logic fn present<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(
+    matches!(s, Slot::Init(_))
+) {
+    rewrite s => Slot::Init(v) by at;
+    _
+}
+
+logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
+    rewrite x => y by e;
+    h
+}
+
+fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u32
+    needs(
+        @(n > 0),
+        @(n === layout_size<u32>()),
+        @(layout_align<u32>() <= block.bytes.align()),
+        @(block.ticket.issuer() === Malloc::id()),
+    )
+{
+    let Raw { ptr: raw, at, bytes, ticket, paired } = block;
+    let (empty, rest) = bytes.into_grant<u32>();
+    let p: Ptr<u32> = raw.cast();
+    let cast: @(p.loc() === raw.loc()) = _;
+    let here: @(p.loc() === a) = trans(cast, at);
+    let value = 42u32;
+    let full = init(p, empty, value);
+    let before = snap!(full);
+    let held: @(before.slot() === Slot::Init(snap!(value))) = _;
+    let kept = renewed(full);
+    let same: @(kept.slot() === before.slot()) = _;
+    let live = present<u32>(Grant::slot(snap!(kept)), snap!(value), trans(same, held));
+    let (answer, empty) = take(p, kept) # (here, live);
+    let bytes = Bytes::from_grant(empty, rest);
+    system.free(Raw { ptr: raw, at, bytes, ticket, paired: _ });
+    answer
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut system = Malloc {};
+    let size = size_of<u32>();
+    let align = align_of<u32>();
+    if size == 0 {
+        return 3;
+    }
+    let ok = power(align, layout_align<u32>(), _, layout_align_is_pow2<u32>());
+    match system.alloc(size, align) {
+        Some((a, n, block, facts)) => exercise(a, n, block, &mut system),
+        None => 1,
+    }
+}

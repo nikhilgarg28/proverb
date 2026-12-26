@@ -109,3 +109,33 @@ impl StdPrefix {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_resolved_library_reads_back() {
+        let made = StdPrefix::organized(Target::host(), 0);
+        let bytes = bytes::Bytes::from(made.write_image().expect("no syntax error"));
+        let read = StdPrefix::read_image(bytes.clone()).expect("the library reads back");
+        assert_eq!(read.target(), made.target());
+        let (read, made) = (&read.resolved, &made.resolved);
+        assert_eq!(read.world.prelude, made.world.prelude);
+        assert_eq!(read.world.lang, made.world.lang);
+        assert_eq!(read.world.items.len(), made.world.items.len());
+        for (read, made) in read.world.files.iter().zip(&made.world.files) {
+            assert_eq!(read.path, made.path);
+            assert_eq!(read.text.as_str(), made.text.as_str());
+            assert_eq!(read.parsed.ordinals, made.parsed.ordinals);
+            assert_eq!(read.expansion, made.expansion);
+            let tree = |file: &File| {
+                let mut parsed = file.parsed.clone();
+                parsed.ordinals = None;
+                parsed.encode_clean()
+            };
+            assert_eq!(tree(read), tree(made));
+        }
+        assert!(StdPrefix::read_image(bytes.slice(..bytes.len() - 1)).is_none());
+    }
+}

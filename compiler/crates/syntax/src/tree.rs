@@ -44,23 +44,26 @@ pub(crate) struct Image {
     flat: OnceLock<Vec<Elem>>,
 }
 
+/// The bytes of a stored element: the kind's tag, then the three numbers.
+pub(crate) const ROW: usize = 14;
+
 impl Elem {
-    pub(crate) fn read(row: &[u8; 13]) -> Option<Self> {
+    pub(crate) fn read(row: &[u8; ROW]) -> Option<Self> {
         Some(Self {
-            kind: Kind::from_tag(row[0])?,
-            start: u32::from_le_bytes(row[1..5].try_into().unwrap()),
-            end: u32::from_le_bytes(row[5..9].try_into().unwrap()),
-            next: u32::from_le_bytes(row[9..13].try_into().unwrap()),
+            kind: Kind::from_tag([row[0], row[1]])?,
+            start: u32::from_le_bytes(row[2..6].try_into().unwrap()),
+            end: u32::from_le_bytes(row[6..10].try_into().unwrap()),
+            next: u32::from_le_bytes(row[10..14].try_into().unwrap()),
         })
     }
 }
 
 impl Image {
     fn len(&self) -> usize {
-        self.rows.len() / 13
+        self.rows.len() / ROW
     }
     fn element(&self, i: u32) -> Elem {
-        Elem::read(&self.rows.as_chunks::<13>().0[i as usize]).expect("validated syntax row")
+        Elem::read(&self.rows.as_chunks::<ROW>().0[i as usize]).expect("validated syntax row")
     }
     fn flat(&self) -> &[Elem] {
         self.flat
@@ -652,7 +655,7 @@ impl Tree {
         Self::over(Elements::live(elems.into()))
     }
 
-    /// Validated rows of 13 bytes, as `Elem::read` takes them.
+    /// Validated rows of [`ROW`] bytes, as `Elem::read` takes them.
     pub(crate) fn image(rows: bytes::Bytes) -> Self {
         Self::over(Elements::stored(Stored::Image(Arc::new(Image {
             rows,
@@ -1259,6 +1262,8 @@ impl Tree {
 }
 
 impl<'t> Node<'t> {
+    /// Where this element is in its tree. With `Tree::node` it is a way to
+    /// keep hold of an element without borrowing the tree.
     #[inline]
     pub fn index(self) -> u32 {
         self.index + self.bias
@@ -1271,6 +1276,7 @@ impl<'t> Node<'t> {
     }
 
     /// Exclusive address bound. Functions have dense ranges even inside an impl.
+    #[inline]
     pub fn end_index(self) -> u32 {
         if self.index == 0
             && let Some(slots) = &self.tree.slots
@@ -1540,6 +1546,7 @@ impl<'t> Node<'t> {
     }
 
     /// The first child of a kind.
+    #[inline]
     pub fn child(self, kind: Kind) -> Option<Node<'t>> {
         let rows = &self.tree.elems.rows;
         if self.tree.slots.is_some() || rows.is_empty() {

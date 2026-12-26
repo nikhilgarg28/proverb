@@ -498,6 +498,7 @@ fn write_static<'a>(
             // A witness in a member table.
             proverb_erase::Operand::SizeOf(t) => u128::from(layout_of(*t)?.size),
             proverb_erase::Operand::AlignOf(t) => u128::from(layout_of(*t)?.align),
+            proverb_erase::Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
             _ => return Err("unsupported native static initializer".into()),
         };
         let word = bits.to_le_bytes();

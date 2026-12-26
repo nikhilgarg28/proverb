@@ -1,0 +1,1018 @@
+use std::logical::{
+    Model,
+    snapshots,
+    List,
+    length,
+    read_at,
+    modify,
+    ModelOf,
+    take_list,
+    drop_list,
+    splice_list,
+    to_nat,
+    TotalOrder,
+    join_at,
+};
+use std::clone::Clone;
+use std::iter::{Produce, Predicate, Compare, Mapper};
+use std::ops::{Index, IndexMut, Assurance};
+use std::range::Range;
+use std::cmp::Ordering;
+use std::result::Result;
+
+impl<T: ?Discard> [T] {
+    pub fn is_empty(&self) -> (empty: bool)
+        gives(@(empty <==> self.len() === 0), @(!empty ==> 0 < self.len()));
+
+    pub fn first(&self) -> (e: &T)
+        needs(h: @(0 < self.len()))
+        gives(@(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)), @(e === self[0]));
+
+    pub fn split_first(&self) -> (e: &T, rest: &[T])
+        needs(h: @(0 < self.len()))
+        gives(
+            @(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)),
+            @(snapshots<T>(snap!(rest)) === drop_list(1, snapshots<T>(snap!(self)))),
+            @(e === self[0]),
+            @(rest === self[1..]),
+            @(rest.len() + 1 === self.len()),
+        );
+
+    pub fn split_at(&self, mid: usize) -> (left: &[T], right: &[T])
+        needs(@(mid <= self.len()))
+        gives(
+            @(snapshots<T>(snap!(left)) === take_list(mid, snapshots<T>(snap!(self)))),
+            @(snapshots<T>(snap!(right)) === drop_list(mid, snapshots<T>(snap!(self)))),
+            @(left === self[..mid]),
+            @(right === self[mid..]),
+            @(left.len() === mid),
+            @(right.len() + mid === self.len()),
+        );
+
+    pub fn last(&self) -> (e: &T)
+        needs(@(0 < self.len()))
+        gives(
+            @(
+                forall |i: Nat|
+                    i + 1 === self.len()
+                        ==> forall |b: @(i < self.len())|
+                            snap!(e) === read_at(snapshots<T>(snap!(self)), i, b)
+            ),
+            @(forall |i: Nat| i + 1 === self.len() ==> i < self.len() ==> e === self[i]),
+        );
+
+    pub fn split_last(&self) -> (e: &T, rest: &[T])
+        needs(@(0 < self.len()))
+        gives(
+            end: @(rest.len() + 1 === self.len()),
+            @(
+                forall |b: @(rest.len() < self.len())|
+                    snap!(e) === read_at(snapshots<T>(snap!(self)), rest.len(), b)
+            ),
+            @(snapshots<T>(snap!(rest)) === take_list(rest.len(), snapshots<T>(snap!(self)))),
+            @(rest.len() < self.len() ==> e === self[rest.len()]),
+            @(rest.len() <= self.len() ==> rest === self[..rest.len()]),
+        );
+
+    pub fn first_mut(&mut self) -> (e: &mut T)
+        needs(h: @(0 < self.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)),
+            @(
+                snapshots<T>(snap!(final!(self)))
+                    === modify(snapshots<T>(snap!(self)), 0, |_old: Snap<T>| snap!(final!(e)))
+            ),
+            @(e === self[0]),
+            @(final!(self) === self.update(0, final!(e))),
+        );
+
+    pub fn last_mut(&mut self) -> (e: &mut T)
+        needs(@(0 < self.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |i: Nat|
+                    i + 1 === self.len()
+                        ==> forall |b: @(i < self.len())|
+                            snap!(e) === read_at(snapshots<T>(snap!(self)), i, b)
+            ),
+            @(
+                forall |i: Nat|
+                    i + 1 === self.len()
+                        ==> snapshots<T>(snap!(final!(self)))
+                            === modify(
+                                snapshots<T>(snap!(self)),
+                                i,
+                                |_old: Snap<T>| snap!(final!(e)),
+                            )
+            ),
+            @(forall |i: Nat| i + 1 === self.len() ==> i < self.len() ==> e === self[i]),
+        );
+
+    pub fn split_at_mut(&mut self, mid: usize) -> (a: &mut [T], b: &mut [T])
+        needs(@(mid <= self.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(snapshots<T>(snap!(a)) === take_list(mid, snapshots<T>(snap!(self)))),
+            @(snapshots<T>(snap!(b)) === drop_list(mid, snapshots<T>(snap!(self)))),
+            @(
+                snapshots<T>(snap!(final!(self)))
+                    === splice_list(
+                        splice_list(
+                            snapshots<T>(snap!(self)),
+                            0,
+                            mid,
+                            snapshots<T>(snap!(final!(a))),
+                        ),
+                        mid,
+                        self.len(),
+                        snapshots<T>(snap!(final!(b))),
+                    )
+            ),
+            @(a === self[..mid]),
+            @(b === self[mid..]),
+            @(final!(self) === self.splice(0, mid, final!(a)).splice(mid, self.len(), final!(b))),
+            @(a.len() === mid),
+            @(b.len() + mid === self.len()),
+        );
+
+    pub fn split_first_mut(&mut self) -> (a: &mut T, b: &mut [T])
+        needs(h: @(0 < self.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(snap!(a) === read_at(snapshots<T>(snap!(self)), 0, h)),
+            @(snapshots<T>(snap!(b)) === drop_list(1, snapshots<T>(snap!(self)))),
+            @(
+                snapshots<T>(snap!(final!(self)))
+                    === splice_list(
+                        modify(snapshots<T>(snap!(self)), 0, |_old: Snap<T>| snap!(final!(a))),
+                        1,
+                        self.len(),
+                        snapshots<T>(snap!(final!(b))),
+                    )
+            ),
+            @(a === self[0]),
+            @(b === self[1..]),
+            @(final!(self) === self.update(0, final!(a)).splice(1, self.len(), final!(b))),
+            @(b.len() + 1 === self.len()),
+        );
+
+    pub fn split_last_mut(&mut self) -> (a: &mut T, b: &mut [T])
+        needs(@(0 < self.len()))
+        gives(
+            @(b.len() + 1 === self.len()),
+            @(final!(self).len() === self.len()),
+            @(
+                forall |h: @(b.len() < self.len())|
+                    snap!(a) === read_at(snapshots<T>(snap!(self)), b.len(), h)
+            ),
+            @(snapshots<T>(snap!(b)) === take_list(b.len(), snapshots<T>(snap!(self)))),
+            @(
+                snapshots<T>(snap!(final!(self)))
+                    === splice_list(
+                        modify(
+                            snapshots<T>(snap!(self)),
+                            b.len(),
+                            |_old: Snap<T>| snap!(final!(a)),
+                        ),
+                        0,
+                        b.len(),
+                        snapshots<T>(snap!(final!(b))),
+                    )
+            ),
+            @(b.len() < self.len() ==> a === self[b.len()]),
+            @(b.len() <= self.len() ==> b === self[..b.len()]),
+        );
+}
+
+impl<T: ?Discard + Model> [T] {
+    pub fn swap(&mut self, i: usize, j: usize)
+        needs(hi: @(i < self.len()), hj: @(j < self.len()))
+        gives(
+            @(final!(self) === self.update(i, self[j]).update(j, self[i])),
+            @(final!(self).len() === self.len()),
+            @(final!(self)[j] === self[i]),
+            @(!(i === j) ==> final!(self)[i] === self[j]),
+            @(
+                forall |k: Nat|
+                    k < self.len() ==> !(k === i) ==> !(k === j) ==> final!(self)[k] === self[k]
+            ),
+            @(
+                snapshots<T>(snap!(final!(self)))
+                    === modify(
+                        modify(
+                            snapshots<T>(snap!(self)),
+                            i,
+                            |_x: Snap<T>| read_at(snapshots<T>(snap!(self)), j, hj),
+                        ),
+                        j,
+                        |_y: Snap<T>| read_at(snapshots<T>(snap!(self)), i, hi),
+                    )
+            ),
+        );
+
+    pub fn reverse(&mut self)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |i: Nat|
+                    forall |j: Nat|
+                        i + j + 1 === self.len()
+                            ==> forall |a: @(i < final!(self).len())|
+                                forall |b: @(j < self.len())|
+                                    read_at(snapshots<T>(snap!(final!(self))), i, a)
+                                        === read_at(snapshots<T>(snap!(self)), j, b)
+            ),
+            @(
+                forall |i: Nat|
+                    i < self.len()
+                        ==> forall |j: Nat|
+                            j < self.len()
+                                ==> i + j + 1 === self.len() ==> final!(self)[i] === self[j]
+            ),
+        );
+
+    pub fn swap_with_slice(&mut self, b: &mut [T])
+        needs(@(self.len() === b.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(final!(b).len() === b.len()),
+            @(
+                forall |k: Nat|
+                    forall |a: @(k < final!(self).len())|
+                        forall |v: @(k < b.len())|
+                            read_at(snapshots<T>(snap!(final!(self))), k, a)
+                                === read_at(snapshots<T>(snap!(b)), k, v)
+            ),
+            @(
+                forall |k: Nat|
+                    forall |a: @(k < final!(b).len())|
+                        forall |v: @(k < self.len())|
+                            read_at(snapshots<T>(snap!(final!(b))), k, a)
+                                === read_at(snapshots<T>(snap!(self)), k, v)
+            ),
+            @(forall |k: Nat| k < b.len() ==> final!(self)[k] === b[k]),
+            @(forall |k: Nat| k < self.len() ==> final!(b)[k] === self[k]),
+        );
+
+    pub fn rotate_left(&mut self, left: usize)
+        needs(@(left <= self.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |i: Nat|
+                    forall |j: Nat|
+                        (i + left === j || i + left === j + self.len())
+                            ==> forall |a: @(i < final!(self).len())|
+                                forall |b: @(j < self.len())|
+                                    read_at(snapshots<T>(snap!(final!(self))), i, a)
+                                        === read_at(snapshots<T>(snap!(self)), j, b)
+            ),
+            @(
+                forall |i: Nat|
+                    i < self.len()
+                        ==> forall |j: Nat|
+                            j < self.len()
+                                ==> (i + left === j || i + left === j + self.len())
+                                    ==> final!(self)[i] === self[j]
+            ),
+        );
+
+    pub fn rotate_right(&mut self, right: usize)
+        needs(@(right <= self.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |i: Nat|
+                    forall |j: Nat|
+                        (j + right === i || j + right === i + self.len())
+                            ==> forall |a: @(i < final!(self).len())|
+                                forall |b: @(j < self.len())|
+                                    read_at(snapshots<T>(snap!(final!(self))), i, a)
+                                        === read_at(snapshots<T>(snap!(self)), j, b)
+            ),
+            @(
+                forall |i: Nat|
+                    i < self.len()
+                        ==> forall |j: Nat|
+                            j < self.len()
+                                ==> (j + right === i || j + right === i + self.len())
+                                    ==> final!(self)[i] === self[j]
+            ),
+        );
+
+    pub fn sort_by<F: SliceOrder<T>>(&mut self, mut compare: F)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
+        );
+
+    pub fn sort_unstable_by<F: SliceOrder<T>>(&mut self, mut compare: F)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
+        );
+
+    pub fn select_nth_unstable_by<F: SliceOrder<T>>(&mut self, i: usize, cmp: F) -> (
+        a: &mut [T],
+        x: &mut T,
+        b: &mut [T],
+    )
+        needs(@(i < self.len()))
+        gives(
+            @(a.len() === i),
+            @(b.len() + (i + 1) === self.len()),
+            @(
+                permutation(
+                    snapshots<T>(snap!(self)),
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                )
+            ),
+            @(final!(self).len() === self.len()),
+            @(
+                snapshots<T>(snap!(final!(self)))
+                    === selection_write(
+                        join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                        i,
+                        to_nat(self.len() - (i + 1)),
+                        snapshots<T>(snap!(final!(a))),
+                        snap!(final!(x)),
+                        snapshots<T>(snap!(final!(b))),
+                    )
+            ),
+        );
+}
+
+impl<T: PartialEq> [T] {
+    pub fn contains(&self, key: &T) -> (found: bool)
+        gives(@(!found <==> forall |j: Nat| j < self.len() ==> !(self[j] == key)));
+
+    pub fn starts_with(&self, p: &[T]) -> (ok: bool)
+        gives(
+            @(ok ==> p.len() <= self.len()),
+            @(
+                ok
+                    <==> (
+                        p.len() <= self.len()
+                            && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                    )
+            ),
+        );
+
+    // The element `j` of `p` lines up with the element `k` of the slice
+    // when both are equally far from their ends.
+    pub fn ends_with(&self, p: &[T]) -> (ok: bool)
+        gives(
+            @(ok ==> p.len() <= self.len()),
+            @(
+                ok
+                    <==> (
+                        p.len() <= self.len()
+                            && forall |j: Nat|
+                                j < p.len()
+                                    ==> forall |k: Nat|
+                                        k < self.len()
+                                            ==> k + p.len() === j + self.len() ==> self[k] == p[j]
+                    )
+            ),
+        );
+
+    pub fn strip_prefix(&self, p: &[T]) -> (rest: &[T])
+        needs(
+            @(p.len() <= self.len()),
+            @(forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]),
+        )
+        gives(
+            @(rest.len() + p.len() === self.len()),
+            @(snapshots<T>(snap!(rest)) === drop_list(p.len(), snapshots<T>(snap!(self)))),
+            @(rest === self[p.len()..]),
+        );
+
+    pub fn strip_suffix(&self, p: &[T]) -> (rest: &[T])
+        needs(
+            @(p.len() <= self.len()),
+            @(
+                forall |j: Nat|
+                    j < p.len()
+                        ==> forall |k: Nat|
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j]
+            ),
+        )
+        gives(
+            @(rest.len() + p.len() === self.len()),
+            @(snapshots<T>(snap!(rest)) === take_list(rest.len(), snapshots<T>(snap!(self)))),
+            @(rest.len() <= self.len() ==> rest === self[..rest.len()]),
+        );
+
+    pub fn trim_prefix(&self, p: &[T]) -> (rest: &[T])
+        gives(
+            @(
+                (
+                    p.len() <= self.len()
+                        && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                )
+                    ==> snapshots<T>(snap!(rest)) === drop_list(p.len(), snapshots<T>(snap!(self)))
+            ),
+            @(
+                p.len() <= self.len()
+                    ==> (
+                        p.len() <= self.len()
+                            && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                    )
+                        ==> rest === self[p.len()..]
+            ),
+            @(
+                !(
+                    p.len() <= self.len()
+                        && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                )
+                    ==> snapshots<T>(snap!(rest)) === snapshots<T>(snap!(self))
+            ),
+            @(
+                !(
+                    p.len() <= self.len()
+                        && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                )
+                    ==> rest === self
+            ),
+        );
+
+    pub fn trim_suffix(&self, p: &[T]) -> (rest: &[T])
+        gives(
+            @(
+                (
+                    p.len() <= self.len()
+                        && forall |j: Nat|
+                            j < p.len()
+                                ==> forall |k: Nat|
+                                    k < self.len()
+                                        ==> k + p.len() === j + self.len() ==> self[k] == p[j]
+                )
+                    ==> rest.len() + p.len() === self.len()
+            ),
+            @(
+                !(
+                    p.len() <= self.len()
+                        && forall |j: Nat|
+                            j < p.len()
+                                ==> forall |k: Nat|
+                                    k < self.len()
+                                        ==> k + p.len() === j + self.len() ==> self[k] == p[j]
+                )
+                    ==> rest.len() === self.len()
+            ),
+            @(snapshots<T>(snap!(rest)) === take_list(rest.len(), snapshots<T>(snap!(self)))),
+            @(rest.len() <= self.len() ==> rest === self[..rest.len()]),
+        );
+}
+
+impl<T: Copy + Model> [T] {
+    pub fn fill(&mut self, value: T)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |j: Nat|
+                    forall |b: @(j < final!(self).len())|
+                        read_at(snapshots<T>(snap!(final!(self))), j, b) === snap!(value)
+            ),
+            @(forall |j: Nat| j < final!(self).len() ==> final!(self)[j] === value),
+        );
+
+    pub fn copy_from_slice(&mut self, src: &[T])
+        needs(@(self.len() === src.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |k: Nat|
+                    forall |a: @(k < final!(self).len())|
+                        forall |b: @(k < src.len())|
+                            read_at(snapshots<T>(snap!(final!(self))), k, a)
+                                === read_at(snapshots<T>(snap!(src)), k, b)
+            ),
+            @(forall |j: Nat| j < src.len() ==> final!(self)[j] === src[j]),
+        );
+
+    pub fn copy_within(&mut self, src: Range<usize>, dst: usize)
+        needs(
+            @(src.start <= src.end),
+            @(src.end <= self.len()),
+            @(dst + src.end <= self.len() + src.start),
+        )
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |k: Nat|
+                    (k < dst || dst + src.end <= k + src.start)
+                        ==> forall |a: @(k < final!(self).len())|
+                            forall |b: @(k < self.len())|
+                                read_at(snapshots<T>(snap!(final!(self))), k, a)
+                                    === read_at(snapshots<T>(snap!(self)), k, b)
+            ),
+            @(
+                forall |k: Nat|
+                    forall |j: Nat|
+                        src.start <= j
+                            ==> j < src.end
+                                ==> k + src.start === j + dst
+                                    ==> forall |a: @(k < final!(self).len())|
+                                        forall |b: @(j < self.len())|
+                                            read_at(snapshots<T>(snap!(final!(self))), k, a)
+                                                === read_at(snapshots<T>(snap!(self)), j, b)
+            ),
+            @(
+                forall |k: Nat|
+                    k < self.len()
+                        ==> (k < dst || dst + src.end <= k + src.start)
+                            ==> final!(self)[k] === self[k]
+            ),
+            @(
+                forall |k: Nat|
+                    k < self.len()
+                        ==> forall |j: Nat|
+                            j < self.len()
+                                ==> src.start <= j
+                                    ==> j < src.end
+                                        ==> k + src.start === j + dst
+                                            ==> final!(self)[k] === self[j]
+            ),
+        );
+
+    pub fn sort_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
+        );
+
+    pub fn sort_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
+        );
+
+    pub fn select_nth_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+        &mut self,
+        i: usize,
+        key: F,
+    ) -> (a: &mut [T], x: &mut T, b: &mut [T])
+        needs(@(i < self.len()))
+        gives(
+            @(a.len() === i),
+            @(b.len() + (i + 1) === self.len()),
+            @(
+                permutation(
+                    snapshots<T>(snap!(self)),
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                )
+            ),
+            @(final!(self).len() === self.len()),
+            @(
+                snapshots<T>(snap!(final!(self)))
+                    === selection_write(
+                        join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                        i,
+                        to_nat(self.len() - (i + 1)),
+                        snapshots<T>(snap!(final!(a))),
+                        snap!(final!(x)),
+                        snapshots<T>(snap!(final!(b))),
+                    )
+            ),
+        );
+}
+
+impl<T: Clone> [T] {
+    pub fn clone_from_slice(&mut self, src: &[T])
+        needs(@(self.len() === src.len()))
+        gives(
+            @(final!(self).len() === self.len()),
+            @(forall |j: Nat| j < src.len() ==> final!(self)[j] === src[j]),
+        );
+}
+
+impl<T> [T] {
+    pub fn fill_with<F: Produce<Output = T>>(&mut self, mut f: F)
+        needs(&F::Needs)
+        gives(@(final!(self).len() === self.len()));
+
+    pub fn partition_point<F: Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (i: usize)
+        gives(@(i <= self.len()));
+}
+
+impl<T: ?Discard> Index<usize> for [T] {
+    type Output = T;
+
+    type Needs = ();
+
+    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+        i < length(v)
+    }
+
+    logic fn index_value(
+        v: ModelOf<Self>,
+        i: ModelOf<usize>,
+        valid: @(Self::in_bounds(v, i)),
+    ) -> ModelOf<Self::Output>;
+
+    fn index<A: Assurance>(&self, i: usize) -> (r: &Self::Output)
+        needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
+        gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)));
+}
+
+// Prove the initial read before the write. Each release proof receives
+// the fresh snapshot that Core uses to restore this element.
+impl<T: ?Discard> IndexMut<usize> for [T] {
+    fn index_mut<A: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
+        needs(
+            &<Self as Index<usize>>::Needs,
+            &A::Token,
+            bound: @(A::bound(<Self as Index<usize>>::in_bounds(self, i))),
+        )
+        gives(
+            valid: @(<Self as Index<usize>>::in_bounds(self, i)),
+            @(r === <Self as Index<usize>>::index_value(self, i, valid)),
+            end: @(<Self as Index<usize>>::in_bounds(final!(self), i)),
+            @(final!(r) === <Self as Index<usize>>::index_value(final!(self), i, end)),
+            @(
+                forall |j: ModelOf<usize>|
+                    <Self as Index<usize>>::in_bounds(self, j)
+                        ==> !(j === i) ==> <Self as Index<usize>>::in_bounds(final!(self), j)
+            ),
+            @(
+                forall |j: ModelOf<usize>|
+                    !(j === i)
+                        ==> forall |before: @(<Self as Index<usize>>::in_bounds(self, j))|
+                            forall |after: @(<Self as Index<usize>>::in_bounds(final!(self), j))|
+                                <Self as Index<usize>>::index_value(final!(self), j, after)
+                                    === <Self as Index<usize>>::index_value(self, j, before)
+            ),
+        );
+}
+
+// The bound that a generic caller of `Index` or `IndexMut` needs for a
+// slice, from the ordinary comparison with its length.
+pub fn index_bound<T: Model>(s: &[T], i: usize)
+    needs(@(i < s.len()))
+    gives(@(<[T] as Index<usize>>::in_bounds(s, i)));
+
+// Array indexing
+impl<T: ?Discard, const N: usize> Index<usize> for [T; N] {
+    type Output = T;
+
+    type Needs = ();
+
+    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+        i < length(v)
+    }
+
+    logic fn index_value(
+        v: ModelOf<Self>,
+        i: ModelOf<usize>,
+        valid: @(Self::in_bounds(v, i)),
+    ) -> ModelOf<Self::Output>;
+
+    fn index<A: Assurance>(&self, i: usize) -> (r: &Self::Output)
+        needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
+        gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)));
+}
+
+// Prove the initial read before the write. Each release proof receives
+// the fresh snapshot that Core uses to restore this element.
+impl<T: ?Discard, const N: usize> IndexMut<usize> for [T; N] {
+    fn index_mut<A: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
+        needs(
+            &<Self as Index<usize>>::Needs,
+            &A::Token,
+            bound: @(A::bound(<Self as Index<usize>>::in_bounds(self, i))),
+        )
+        gives(
+            valid: @(<Self as Index<usize>>::in_bounds(self, i)),
+            @(r === <Self as Index<usize>>::index_value(self, i, valid)),
+            end: @(<Self as Index<usize>>::in_bounds(final!(self), i)),
+            @(final!(r) === <Self as Index<usize>>::index_value(final!(self), i, end)),
+            @(
+                forall |j: ModelOf<usize>|
+                    <Self as Index<usize>>::in_bounds(self, j)
+                        ==> !(j === i) ==> <Self as Index<usize>>::in_bounds(final!(self), j)
+            ),
+            @(
+                forall |j: ModelOf<usize>|
+                    !(j === i)
+                        ==> forall |before: @(<Self as Index<usize>>::in_bounds(self, j))|
+                            forall |after: @(<Self as Index<usize>>::in_bounds(final!(self), j))|
+                                <Self as Index<usize>>::index_value(final!(self), j, after)
+                                    === <Self as Index<usize>>::index_value(self, j, before)
+            ),
+        );
+}
+
+pub trait CheckIndex: Index<usize> {
+    fn check_index(&self, i: usize) -> (ok: bool)
+        gives(@(ok <==> <Self as Index<usize>>::in_bounds(self, i)));
+}
+
+impl<T: ?Discard, const N: usize> CheckIndex for [T; N] {
+    fn check_index(&self, i: usize) -> (ok: bool)
+        gives(@(ok <==> <Self as Index<usize>>::in_bounds(self, i)));
+}
+
+// Mirror the list recursion of splice. Opening this definition lets Core
+// compare the proof to the actual release term by computation.
+logic fn overwrite_from<X: Logical + Copy>(xs: List<X>, s: List<X>, i: Nat) -> List<X> {
+    match xs {
+        List::Nil => s,
+        List::Cons(x, rest) => overwrite_from(rest, modify(s, i, |_y: X| x), i + 1),
+    }
+}
+
+// The width is a logical argument. The caller supplies the bounds and
+// proves their distance, so the projection performs no runtime check.
+
+// Sorting preserves every predicate closed under exchanging two valid
+// positions. The predicates range over snapshots, including duplicates.
+pub logic fn permutation<X: Logical + Copy>(orig: List<X>, xs: List<X>) -> Prop {
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        p(zs)
+                            ==> p(
+                                modify(
+                                    modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                    v,
+                                    |_y: X| read_at(zs, u, hu),
+                                ),
+                            )
+            )
+                ==> p(xs)
+}
+
+// Expose the elimination rule without opening the body at a call site.
+pub logic fn preserve_permutation<X: Logical + Copy>(
+    orig: List<X>,
+    xs: List<X>,
+    prior: @(permutation(orig, xs)),
+) -> @(
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        p(zs)
+                            ==> p(
+                                modify(
+                                    modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                    v,
+                                    |_y: X| read_at(zs, u, hu),
+                                ),
+                            )
+            )
+                ==> p(xs)
+);
+
+impl<T: PartialOrd> [T] {
+    pub fn is_sorted(&self) -> (ok: bool) gives(@(!ok ==> 1 < self.len()));
+}
+
+impl<T: Copy> [T] {
+    pub fn is_sorted_by<F: Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
+        gives(@(!ok ==> 1 < self.len()));
+
+    pub fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(
+        &self,
+        mut key: F,
+    ) -> (ok: bool)
+        gives(@(!ok ==> 1 < self.len()));
+
+    pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
+        r: Result<usize, usize>,
+    )
+        gives(
+            @(
+                match r {
+                    Ok(i) => i < self.len(),
+                    Err(i) => i <= self.len(),
+                }
+            ),
+        );
+
+    pub fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
+        &self,
+        key: &K,
+        mut extract: F,
+    ) -> (r: Result<usize, usize>)
+        gives(
+            @(
+                match r {
+                    Ok(i) => i < self.len(),
+                    Err(i) => i <= self.len(),
+                }
+            ),
+        );
+}
+
+impl<T: ?Discard + Model + Ord> [T] {
+    pub fn check_sorted(&self) -> (ok: bool)
+        gives(
+            @(
+                ok
+                    <==> (
+                        forall |j: Nat|
+                            j < self.len()
+                                ==> forall |k: Nat|
+                                    k < j
+                                        ==> k < self.len()
+                                            ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+                    )
+            ),
+        );
+
+    pub fn binary_search(&self, key: &T) -> (r: Result<usize, usize>)
+        needs(
+            sorted: @(
+                forall |j: Nat|
+                    j < self.len()
+                        ==> forall |k: Nat|
+                            k < j
+                                ==> k < self.len()
+                                    ==> <ModelOf<T> as TotalOrder>::le(self[k], self[j])
+            ),
+        )
+        gives(
+            @(
+                match r {
+                    Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
+                        && (
+                            forall |k: Nat|
+                                k < i
+                                    ==> k < self.len()
+                                        ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
+                        )
+                        && (
+                            forall |k: Nat|
+                                i < k
+                                    ==> k < self.len()
+                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                        ),
+                    Err(i) => i <= self.len()
+                        && (
+                            forall |k: Nat|
+                                k < i
+                                    ==> k < self.len()
+                                        ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
+                        )
+                        && (
+                            forall |k: Nat|
+                                i <= k
+                                    ==> k < self.len()
+                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                        ),
+                }
+            ),
+        );
+
+    pub fn sort(&mut self)
+        gives(
+            @(
+                forall |j: Nat|
+                    j < final!(self).len()
+                        ==> forall |k: Nat|
+                            k < j
+                                ==> k < final!(self).len()
+                                    ==> <ModelOf<T> as TotalOrder>::le(
+                                        final!(self)[k],
+                                        final!(self)[j],
+                                    )
+            ),
+            @(final!(self).len() === self.len()),
+            @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
+            @(
+                stable_reordering(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                        T::model(pair.0),
+                        T::model(pair.1),
+                    ),
+                    snapshots<T>(snap!(self)),
+                    snapshots<T>(snap!(final!(self))),
+                )
+            ),
+        );
+
+    pub fn sort_unstable(&mut self)
+        gives(
+            @(
+                forall |j: Nat|
+                    j < final!(self).len()
+                        ==> forall |k: Nat|
+                            k < j
+                                ==> k < final!(self).len()
+                                    ==> <ModelOf<T> as TotalOrder>::le(
+                                        final!(self)[k],
+                                        final!(self)[j],
+                                    )
+            ),
+            @(final!(self).len() === self.len()),
+            @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
+        );
+
+    pub fn select_nth_unstable(&mut self, i: usize) -> (a: &mut [T], x: &mut T, b: &mut [T])
+        needs(@(i < self.len()))
+        gives(
+            @(a.len() === i),
+            @(b.len() + (i + 1) === self.len()),
+            @(
+                permutation(
+                    snapshots<T>(snap!(self)),
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                )
+            ),
+            @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(a[k], x)),
+            @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as TotalOrder>::le(x, b[k])),
+            @(final!(self).len() === self.len()),
+            @(
+                snapshots<T>(snap!(final!(self)))
+                    === selection_write(
+                        join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                        i,
+                        to_nat(self.len() - (i + 1)),
+                        snapshots<T>(snap!(final!(a))),
+                        snap!(final!(x)),
+                        snapshots<T>(snap!(final!(b))),
+                    )
+            ),
+        );
+}
+
+pub trait SliceOrder<T: ?Discard> {
+    fn compare(&mut self, a: &T, b: &T) -> Ordering;
+}
+
+// The only allowed step exchanges adjacent elements in strictly
+// descending order. Predicates can observe both original snapshots,
+// even when the two models compare equal.
+pub logic fn stable_reordering<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+) -> Prop {
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        v + 1 === u
+                            ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
+                                ==> p(zs)
+                                    ==> p(
+                                        modify(
+                                            modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                            v,
+                                            |_y: X| read_at(zs, u, hu),
+                                        ),
+                                    )
+            )
+                ==> p(xs)
+}
+
+// Expose the elimination rule without opening the body at a call site.
+pub logic fn preserve_stable_reordering<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    prior: @(stable_reordering(le, orig, xs)),
+) -> @(
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        v + 1 === u
+                            ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
+                                ==> p(zs)
+                                    ==> p(
+                                        modify(
+                                            modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                            v,
+                                            |_y: X| read_at(zs, u, hu),
+                                        ),
+                                    )
+            )
+                ==> p(xs)
+);
+
+pub logic fn selection_write<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    count: Nat,
+    a: List<X>,
+    x: X,
+    b: List<X>,
+) -> List<X> {
+    unfold!(
+        overwrite_from(
+            take_list(count, b),
+            modify(unfold!(overwrite_from(take_list(i, a), xs, 0)), i, |_old: X| x),
+            i + 1,
+        )
+    )
+}

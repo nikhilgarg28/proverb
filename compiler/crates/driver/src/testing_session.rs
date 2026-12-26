@@ -125,36 +125,26 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
             timings.measure("cache-join", finish);
         }
         if options.timings {
-            if options.standard.is_none() {
-                if i == 0 {
-                    let prefix = proverb_sysroot::prefix(options.target);
-                    let (rows, copied) = prefix
-                        .resolved
-                        .resolved()
-                        .world
-                        .files
-                        .iter()
-                        .map(|f| f.parsed.tree.image_work())
-                        .fold((0, 0), |(a, b), (n, m)| (a + n, b + m));
-                    timings.stages.push(
-                        serde_json::json!({"stage":"library-syntax","rows":rows,"decoded":copied}),
-                    );
-                    let (rows, decoded) = prefix.types.function_image_work();
-                    timings.stages.push(serde_json::json!({"stage":"library-typed-functions","rows":rows,"decoded":decoded}));
-                    let (rows, decoded) = prefix.resolved.use_image_work();
-                    timings.stages.push(
-                        serde_json::json!({"stage":"library-uses","rows":rows,"decoded":decoded}),
-                    );
-                }
-                let (rows, decoded) = proverb_core::chapter13::prelude().definitions.image_work();
+            if options.standard.is_none() && i == 0 {
+                let prefix = proverb_sysroot::prefix(options.target);
+                let (rows, copied) = prefix
+                    .resolved
+                    .resolved()
+                    .world
+                    .files
+                    .iter()
+                    .map(|f| f.parsed.tree.image_work())
+                    .fold((0, 0), |(a, b), (n, m)| (a + n, b + m));
                 timings.stages.push(
-                    serde_json::json!({"stage":"library-prelude","rows":rows,"decoded":decoded}),
+                    serde_json::json!({"stage":"library-syntax","rows":rows,"decoded":copied}),
+                );
+                let (rows, decoded) = prefix.types.function_image_work();
+                timings.stages.push(serde_json::json!({"stage":"library-typed-functions","rows":rows,"decoded":decoded}));
+                let (rows, decoded) = prefix.resolved.use_image_work();
+                timings.stages.push(
+                    serde_json::json!({"stage":"library-uses","rows":rows,"decoded":decoded}),
                 );
             }
-            let (rows, decoded) = library.program.definitions.image_work();
-            timings.stages.push(
-                serde_json::json!({"stage":"library-definitions","rows":rows,"decoded":decoded}),
-            );
             let (rows, eager, decoded) = library.program.fns.image_work();
             timings.stages.push(serde_json::json!({"stage":"library-signatures","rows":rows,"decoded":decoded,"eager":eager}));
             let (rows, decoded) = library.program.bodies.image_work();
@@ -385,8 +375,6 @@ impl Target<'_> {
             "stage":"admission-work","ms":0.0,"sparse":admitted.sparse,
             "body_jobs":if admitted.sparse {bodies-admitted.retained_checks}else{bodies}
         }));
-        let (kept, checked) = admitted.primitive_reuse;
-        timings.reuse("primitive-bound", kept, checked);
         let reused = usize::from(admitted.admission_reused);
         timings.reuse("admitted-logic", reused, 1 - reused);
         let (kept, checked) = admitted.definition_reuse;

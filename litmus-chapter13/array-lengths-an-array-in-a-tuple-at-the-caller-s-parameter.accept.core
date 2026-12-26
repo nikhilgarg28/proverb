@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -55,12 +55,12 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn relay<; N: Nat>(x: (bool, [bool; N])) -> (result: val (bool, [bool; N])) {
+fn relay<const N: usize>(x: (bool, [bool; N])) -> (result: val (bool, [bool; N])) {
     return (copy x)
 }
 
-fn main<; N: Nat, M: Nat>(o: (bool, [bool; M])) -> (result: val (bool, [bool; M])) {
+fn main<const N: usize, const M: usize>(o: (bool, [bool; M])) -> (result: val (bool, [bool; M])) {
     var r: (bool, [bool; M]);
-    r := relay<; M>(copy o);
+    r := relay<M>(copy o);
     return (copy r)
 }

@@ -155,8 +155,8 @@ pub struct Stop {
 }
 
 /// The chapter 13 program of a resolved, type-checked package (checked with
-/// local types), for a target whose pointers are `pointer_width` bits, with
-/// where each function's statements come from in the source.
+/// local types), for the target it was checked for, with where each
+/// function's statements come from in the source.
 ///
 /// All declarations, including the standard library, must elaborate.
 /// The program's terms are in `st`, a store over the prelude's ([`c::new_store`]).
@@ -164,11 +164,23 @@ pub fn chapter13_program(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-    pointer_width: u32,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let mut decls = own_trees(resolved, checked)?;
-    let source = Env::empty(pointer_width).source(&decls);
-    decls.extend(std_trees(resolved, checked)?);
+    whole_program(
+        st,
+        checked.sigs.target,
+        own_trees(resolved, checked)?,
+        std_trees(resolved, checked)?,
+    )
+}
+
+fn whole_program(
+    st: &mut Store,
+    target: proverb_target::Target,
+    mut decls: Vec<proverb_typed::TypedDecl>,
+    std: Vec<proverb_typed::TypedDecl>,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+    let source = Env::on(target).source(&decls);
+    decls.extend(std);
     let env = source.with(st, &decls);
     elaborate_program_with_origins(st, &env, &decls).map_err(elaboration_stop)
 }
@@ -188,12 +200,10 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
             use crate::from_typed::{SourceError, SourceMessage};
             use typed_out::SourceProblem;
             let (code, message, help) = match why.problem {
-                Some(SourceProblem::UndeterminedNeed) => (
+                Some(SourceProblem::UndeterminedNeed(key)) => (
                     crate::codes::UNDETERMINED_NEED.0,
-                    SourceMessage::Plain(
-                        "the call does not determine the lifetime its `needs` entry names",
-                    ),
-                    "Write the lifetime as a generic argument to the call.",
+                    SourceMessage::Undetermined(key.as_str().into()),
+                    "Write it as a generic argument to the call, or pass the permission with `#`.",
                 ),
                 Some(SourceProblem::RuntimeCallInLogic) => (
                     proverb_types::codes::RUNTIME_CALL_IN_LOGIC.0,
@@ -280,9 +290,46 @@ pub fn std_library(
     checked: &proverb_types::Checked,
     threads: usize,
 ) -> Result<(c::Program, Env, CheckedLogicEnv), String> {
-    let pointer_width = checked.sigs.target.pointer_width.bits();
+    let (program, mut env, logic, _) = checked_library(st, resolved, checked, threads)?;
+    env.freeze();
+    Ok((program, env, logic))
+}
+
+/// The checked prefix exported to clients. Keep the original library
+/// available separately for replay of its own proofs, which can depend
+/// on the bodies behind module specs.
+pub fn stored_std_library(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    threads: usize,
+) -> Result<(c::Program, Env), String> {
+    let (program, mut env, logic, std) = checked_library(st, resolved, checked, threads)?;
+    // Only erasure reads a library body again.
+    let mut program = program.stored_library(st, logic)?;
+    seal_implementations(resolved, &std, &mut program, &mut env);
+    env.freeze();
+    Ok((program, env))
+}
+
+/// The checked library, the view a client extends with its own layer
+/// (`Env::freeze`), the admitted logic and the declarations they came from.
+fn checked_library(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    threads: usize,
+) -> Result<
+    (
+        c::Program,
+        Env,
+        CheckedLogicEnv,
+        Vec<proverb_typed::TypedDecl>,
+    ),
+    String,
+> {
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    let env = Env::of(st, pointer_width, &std);
+    let env = Env::on(checked.sigs.target).with(st, &std);
     let render = |(file, diagnostic): (u32, proverb_syntax::Diagnostic)| {
         let f = &resolved.world.files[file as usize];
         let source = f.source();
@@ -316,7 +363,117 @@ pub fn std_library(
             .unwrap_or_else(|_| e.to_string());
             format!("the standard library does not check: {detail}")
         })?;
-    Ok((program, env, logic))
+    Ok((program, env, logic, std))
+}
+
+/// A replacement library is checked from source. Keep the origins for
+/// failures in its bodies as well as failures in the client.
+pub enum OverrideError {
+    Source(Stop),
+    Check(Box<c::error::CoreError>, Vec<FnOrigins>),
+}
+
+impl From<Stop> for OverrideError {
+    fn from(value: Stop) -> Self {
+        Self::Source(value)
+    }
+}
+
+/// Check a source override with the same visibility boundary as a sysroot.
+/// The returned program contains the full library and the client's filled
+/// proofs, so it can still be replayed from scratch without a trusted image.
+pub fn chapter13_override(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+) -> Result<(c::Program, Vec<FnOrigins>), OverrideError> {
+    let target = checked.sigs.target;
+    let own = own_trees(resolved, checked)?;
+    let std = std_trees(resolved, checked)?;
+    if own.is_empty() || !std.iter().any(|d| hidden_body(resolved, d)) {
+        let (p, origins) = whole_program(st, target, own, std)?;
+        return Ok((p.after(c::prelude()), origins));
+    }
+    let mut env = Env::on(target).with(st, &std);
+    let (p, mut origins) =
+        elaborate_program_with_origins(st, &env, &std).map_err(elaboration_stop)?;
+    let mut full = p.after(c::prelude());
+    if let Err(e) = crate::from_typed::fill_holes(st, &mut full) {
+        return Err(OverrideError::Check(Box::new(e), origins));
+    }
+    full.freeze();
+    let mut exported = full.clone();
+    seal_implementations(resolved, &std, &mut exported, &mut env);
+    exported.freeze();
+    env.freeze();
+    let internal = |why: String| Stop {
+        stage: "elaboration",
+        why,
+        diagnostic: None,
+        internal: true,
+        at: None,
+    };
+    // Only the just-checked declarations, with fewer reductions, are
+    // admitted as the prefix. No override gets persisted as a sysroot.
+    let prefix = c::kernel::LibraryKernel::admit(st, &exported).map_err(|e| internal(e.why))?;
+    let (mut linked, client) = elaborate_client(
+        st,
+        own,
+        Some(&checked.sigs.identities),
+        &env,
+        &exported,
+        1.into(),
+        None,
+    )?;
+    origins.extend(client);
+    if let Err(e) = c::check::check_and_fill(
+        st,
+        &mut linked,
+        &crate::from_typed::FactSearch,
+        Some(&prefix),
+        1,
+    ) {
+        return Err(OverrideError::Check(Box::new(e), origins));
+    }
+    let suffix = linked
+        .declarations_after(&exported)
+        .ok_or_else(|| internal("client changed the checked library prefix".into()))?;
+    Ok((suffix.after(&full), origins))
+}
+
+fn hidden_body(resolved: &Resolved, d: &proverb_typed::TypedDecl) -> bool {
+    matches!(&d.kind, proverb_typed::DeclKind::LogicFn(f)
+        if f.body.is_some() && !f.attrs.constant && !f.attrs.structural_comparison
+        && f.attrs.lang.is_none() && resolved.inside_implementation(proverb_resolve::FileId(d.file)))
+}
+
+// The name at a call can be public even when its definition lives
+// behind an impl mod. Seal both the kernel definition and the copy
+// used by elaboration. Constants, primitive reductions and derived
+// structural comparisons keep their specified computation rules.
+fn seal_implementations(
+    resolved: &Resolved,
+    std: &[proverb_typed::TypedDecl],
+    program: &mut c::Program,
+    env: &mut Env,
+) {
+    let mut hidden = std::collections::BTreeSet::new();
+    for d in std {
+        if hidden_body(resolved, d) {
+            let path = d.path_of(d.path);
+            hidden.insert(path);
+            if let Some(def) = env.logic_fns.get_mut(path) {
+                def.opaque = true;
+            }
+        }
+    }
+    for i in 0..program.definitions.len() {
+        if hidden.contains(program.definitions.name(i)) {
+            let mut def = program.definitions.get(i).expect("a definition").clone();
+            def.opaque_body = true;
+            program.definitions.set(i, def);
+        }
+    }
 }
 
 /// [`chapter13_program`] against the library and view made by
@@ -471,7 +628,128 @@ fn elaborate_client(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_client_cannot_identify_an_allocator_by_its_implementation() {
+        let text = "use std::alloc::{Allocator, Issuer, SYS};
+            logic fn same_ids() -> @(<Malloc as Allocator>::id() === Issuer::Direct(SYS)) { _ }
+            fn main() {}";
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let std = std_trees(&resolved, &checked).unwrap();
+        let st = &mut c::new_store();
+        let mut env = Env::of(st, 64, &std);
+        // Check the real id definitions with what they name and nothing else
+        // of std. The view resolves trait selections, so no implementation
+        // enters Core, nor the trait, whose other members name all of typed
+        // memory.
+        let (selection, std_part): (Vec<_>, Vec<_>) = std
+            .iter()
+            .map(|d| (d.path_of(d.path), d))
+            .partition(|(name, d)| {
+                matches!(d.kind, proverb_typed::DeclKind::Impl(_))
+                    || name.starts_with("std::alloc::Allocator")
+            });
+        let mut wanted: std::collections::BTreeSet<&str> = std_part
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
+            .collect();
+        assert_eq!(wanted.len(), 2);
+        loop {
+            let before = wanted.len();
+            for (name, d) in &std_part {
+                if wanted.contains(name) {
+                    wanted.extend(d.paths.iter().map(String::as_str));
+                }
+            }
+            if wanted.len() == before {
+                break;
+            }
+        }
+        let ids: Vec<_> = std_part
+            .into_iter()
+            .filter(|(name, _)| wanted.contains(name))
+            .map(|(_, d)| d.clone())
+            .collect();
+        let selection = selection
+            .into_iter()
+            .filter(|(name, _)| name.starts_with("std::alloc::"))
+            .map(|(_, d)| d.clone());
+        let part: Vec<_> = ids.iter().cloned().chain(selection).collect();
+        // Built here, not as a finished library (`Env::of`): its models are
+        // this program's own.
+        let part = Env::empty(64).with(st, &part);
+        env.freeze();
+        let (p, _) = elaborate_program_with_origins(st, &part, &ids).unwrap();
+        let mut library = p.after(c::prelude());
+        let logic = c::check::check_and_fill_library(
+            st,
+            &mut library,
+            &crate::from_typed::FactSearch,
+            1,
+            None,
+        )
+        .unwrap();
+        let mut library = library.stored_library(st, logic).unwrap();
+        chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect("the implementation can justify forwarding");
+        seal_implementations(&resolved, &std, &mut library, &mut env);
+        env.freeze();
+        let stop = chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect_err("the client used a hidden equation");
+        assert_eq!(stop.diagnostic.unwrap().0.code, 312);
+
+        let same = text
+            .replace("Issuer::Direct(SYS)", "<Malloc as Allocator>::id()")
+            .replace("Issuer, SYS", "Issuer");
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&same));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect("the public id remains usable without its implementation");
+    }
+
     use super::*;
+
+    /// The checker starts from the logic elaboration admitted only if both
+    /// declare the same, in the same places. Otherwise it admits every
+    /// definition again, which for the standard library is a second or two.
+    #[test]
+    fn logic_left_by_elaboration_declares_what_the_program_does() {
+        let text = "
+            logic fn twice(n: Nat) -> Nat { n + n }
+            prop Even(n: Nat) { Of(k: Nat) => { twice(k) === n } }
+            logic fn four() -> @(Even(twice(2))) { Even::Of(2) @ _ }
+            prop Both(n: Nat, m: Nat) { Of => { Even(n) && Even(m) } }
+            prop Plain(n: Nat) { Of => { n === n } }
+            logic fn both() -> @(Both(twice(2), twice(2))) { Both::Of @ (four(), four()) }
+            fn main() -> u32 { 0 }
+        ";
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).unwrap();
+        let st = &mut c::new_store();
+        let env = Env::empty(64).source(&own).with(st, &own);
+        let (p, _, logic) =
+            elaborate_program_over(st, &env, &own, c::prelude(), 1.into(), None, None).unwrap();
+        let p = p.after(c::prelude());
+        let follows = |name: &str| {
+            let i = p.inductives.iter().find(|i| i.name.ends_with(name));
+            i.unwrap()
+                .after
+                .clone()
+                .map(|d| d.rsplit("::").next().unwrap().to_string())
+        };
+        assert_eq!(follows("::Even").as_deref(), Some("twice"));
+        assert_eq!(follows("::Both").as_deref(), Some("twice"));
+        assert_eq!(follows("::Plain"), None);
+        let logic = logic.unwrap();
+        assert!(logic.declared_after(st, p.inductives.iter(), p.reserved.iter()));
+    }
 
     #[test]
     fn never_result_has_no_core_constructor() {
@@ -503,6 +781,11 @@ mod tests {
             .find_mut(|d| d.name.ends_with("::NoEvent"))
             .unwrap();
         decl.variants.push(("Present".into(), vec![]));
+        // its snapshot type would be another
+        let of = |c: &str| c::snaps::owner(c).is_some_and(|n| n.ends_with("::NoEvent"));
+        (inhabited.snaps.make_mut()).retain(|d| !d.name.ends_with("::NoEvent"));
+        (inhabited.inductives.make_mut()).retain(|i| !of(&i.name));
+        (inhabited.definitions.make_mut()).retain(|d| !of(&d.name));
         assert_eq!(
             c::check::check_program(st, &inhabited).unwrap_err().rule,
             Rule::CheckCase
@@ -1059,6 +1342,66 @@ mod tests {
     mod proof_branch_review;
     mod proof_join_review;
 
+    #[test]
+    fn bound_dictionary_uses_the_associated_items_snapshot() {
+        // The witness for Wrap must take the same Item snapshot as the
+        // bound on its source. A fresh hidden parameter fails Core admission.
+        check_example(
+            r#"
+trait Source {
+    type Item;
+    logic fn seen(x: Snap<Self::Item>) -> Prop;
+    fn forward(&self) -> bool { relay(&self) }
+}
+fn relay<S: ?Discard + Source>(_s: &S) -> bool { true }
+struct Wrap<A,I: Source<Item = A>> { value: A, source: I }
+impl<A,I: Source<Item = A>> Source for Wrap<A,I> {
+    type Item = A;
+    logic fn seen(x: Snap<A>) -> Prop { I::seen(x) }
+}
+// Source does not fix Item on the supertrait edge.
+trait Derived: Source {}
+impl<A,I: Source<Item = A>> Derived for Wrap<A,I> {}
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn moving_indexed_field_determines_call_indices() {
+        let source = r#"
+use foundation::logical::Nat;
+struct Piece<a: Nat, n: Nat> { value: u32 }
+struct Owner { a: Nat, c: Nat, cells: Piece<a, c>, rest: Piece<a, c> }
+fn consume<a: Nat, n: Nat>(p: Piece<a, n>, _r: Piece<a, n>) -> u32 { p.value }
+fn release(owner: Owner) -> u32 { consume(owner.cells, owner.rest) }
+"#;
+        check_example(source).unwrap();
+        let single = source
+            .replace(", _r: Piece<a, n>", "")
+            .replace(", owner.rest", "");
+        check_example(&single).unwrap();
+        // Capturing indices cannot allow a second move from the same place.
+        let repeated = source.replace("owner.rest", "owner.cells");
+        assert!(check_example(&repeated).is_err());
+    }
+
+    #[test]
+    fn structural_models_keep_both_generic_argument_positions() {
+        let source = r#"
+struct Pair<A,B> { first: A, evidence: @(0 === 0), second: B }
+logic fn projected<A,B>(x: Snap<Pair<A,B>>) -> @(model!(x).second === model!(x.second)) { _ }
+"#;
+        check_example(source).unwrap();
+        // Equal argument types do not make the two fields interchangeable.
+        let same = source.replace(
+            "projected<A,B>(x: Snap<Pair<A,B>>",
+            "projected<A>(x: Snap<Pair<A,A>>",
+        );
+        check_example(&same).unwrap();
+        rejected_proof(&same.replace("model!(x.second)", "model!(x.first)"));
+    }
+
     fn check_example(text: &str) -> Result<(), c::error::CoreError> {
         checked_example(text).map(|_| ())
     }
@@ -1357,7 +1700,7 @@ logic fn helper<T: ?Discard + Good>(n: Nat) -> @(n === n) {
 "#;
         check_example(good).unwrap();
         let bad = good.replace("T::base(n)", "T::law(n)");
-        assert!(rejected_default(&bad).contains("helper"));
+        assert!(rejected_proof(&bad).contains("helper"));
         let qualified = r#"
 trait Bad { logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } }
 logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
@@ -1366,13 +1709,13 @@ logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
             "",
             "struct S {} impl Bad for S { logic fn law(n:Nat)->@(n === n) { _ } }",
         ] {
-            assert!(rejected_default(&format!("{qualified} {suffix}")).contains("helper"));
+            assert!(rejected_proof(&format!("{qualified} {suffix}")).contains("helper"));
         }
         let wrong = good.replace("law(n: Nat) -> @(n === n)", "law(n: Nat) -> @(n === 0)");
         assert!(check_example(&wrong).is_err());
     }
 
-    fn rejected_default(text: &str) -> String {
+    fn rejected_proof(text: &str) -> String {
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         let checked = proverb_types::check_with_locals(&resolved, 1);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -1400,7 +1743,7 @@ logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
                 logic fn forward<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ B::law(n) }}",
                 actual(0),actual(1),param(second%2),param(second/2));
                 if first & (1 << (second / 2)) != 0 {
-                    assert!(rejected_default(&source).contains("relay, forward"));
+                    assert!(rejected_proof(&source).contains("relay, forward"));
                 } else {
                     check_example(&source).unwrap();
                 }
@@ -1432,9 +1775,9 @@ trait Family {
     logic fn law(n: Nat) -> @(n === 0) { _ }
 }
 "#;
-        rejected_default(src);
-        rejected_default("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
-        rejected_default(
+        rejected_proof(src);
+        rejected_proof("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
+        rejected_proof(
             r#"
 trait Bad {
     logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
@@ -1455,7 +1798,7 @@ impl Family for u32 {
 }
 "#;
         check_example(&overridden.replace("Self::pred(n)) { _ }", "Self::pred(n));")).unwrap();
-        rejected_default(overridden);
+        rejected_proof(overridden);
     }
 
     #[test]
@@ -1591,6 +1934,120 @@ fn inspect(x: u8) {
     #[test]
     fn snapshot_of_bounded_integer_snapshot_is_identity() {
         check_example("logic fn capture(x: Snap<u8>) -> Snap<u8> { snap!(x) }").unwrap();
+    }
+
+    #[test]
+    fn result_index_names_an_earlier_logical_result_in_expressions() {
+        let source = r#"struct Packet<n: Nat> { value: u8 }
+logic fn next(x: Nat) -> Nat { x }
+fn pair() -> (a: Nat, b: Nat, p: Packet<{next(a)}>) {
+    loop {}
+}
+fn receive() {
+    let (first, second, packet) = pair();
+}"#;
+        for (text, index) in [
+            (source.to_owned(), 0),
+            (source.replace("next(a)", "next(b)"), 1),
+        ] {
+            let (mut st, p) = checked_example(&text).unwrap();
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(name, _)| name.ends_with("::pair"))
+                .unwrap();
+            // the logical results come first among the `gives`, and the
+            // result's type names them (`core.check.logical-results`)
+            assert_eq!(sig.results, 2);
+            let c::FnResult::Owned {
+                ty: c::Ty::Named { indices, .. },
+            } = &sig.ret
+            else {
+                panic!()
+            };
+            let (_, args) = c::terms::mk::spine(&st, indices[0]);
+            let named = c::terms::mk::var(&mut st, &sig.gives[index].0);
+            assert_eq!(args, [named]);
+        }
+    }
+
+    #[test]
+    fn destructure_compound_result_index_with_captured_parameter() {
+        checked_example(
+            r#"struct Packet<n: Nat> { value: u8 }
+logic fn amount(x: Nat, n: Nat) -> Nat { x + n }
+fn pair(n: Nat) -> (a: Nat, b: u8, p: Packet<{amount(a, n)}>) {
+    loop {}
+}
+fn receive(al: Nat) {
+    let (first, second, packet) = pair(al);
+}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn inferred_sibling_index_of_borrowed_field() {
+        let source = r#"struct Packet<T, n: Nat> { value: T }
+struct Bag<T> { n: Nat, other: Nat, packet: Packet<T, n> }
+fn access<T, n: Nat>(p: &Packet<T, n>) -> (v: &T) { &p.value }
+fn inspect<T>(b: &Bag<T>) -> (v: &T) {
+    let me = snap!(b);
+    access<T, {me.n}>(&b.packet)
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("me.n", "me.other")).is_err());
+    }
+
+    #[test]
+    fn supply_a_logical_lambda_inside_a_runtime_function() {
+        let source = r#"struct Packet { bits: u32, history: Nat -> Prop }
+fn make(bits: u32) -> (out: Packet)
+    gives(@(out.bits === bits), @((out.history)(42)))
+{
+    let history: Nat -> Prop = |n: Nat| n === 42;
+    Packet { bits, history }
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("n === 42", "n === 43")).is_err());
+    }
+
+    #[test]
+    fn move_an_erased_function_and_restore_a_proof_field() {
+        let source = include_str!("../tests/restore-ghost-field.prvb");
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("input.bits !== 0", "input.bits === 0")).is_err());
+    }
+
+    #[test]
+    fn borrowed_field_infers_opaque_sibling_from_snapshot() {
+        let source = r#"#[derive(Logical, Copy)]
+struct Key { id: Nat }
+struct Packet<T, n: Key> { value: T }
+struct Bag<T> { n: Key, other: Key, packet: Packet<T, n> }
+fn access<T, n: Key>(p: &Packet<T, n>, k: Key) -> (v: &T)
+    needs(@(n === k)) { &p.value }
+fn inspect<T>(b: &Bag<T>) -> (v: &T) {
+    let me = snap!(b);
+    access(&b.packet, me.n)
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("me.n", "me.other")).is_err());
+    }
+
+    #[test]
+    fn indexed_snapshot_result_and_literal_bind_the_same_length() {
+        let source = r#"struct Packet<n: Nat> { size: Nat, counted: @(size === n) }
+logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
+    let size = x;
+    Packet { size, counted }
+}"#;
+        check_example(source).unwrap();
+        // The argument proof cannot be reused at an unrelated index.
+        let bad = source
+            .replace("pack<n: Nat>", "pack<n: Nat, m: Nat>")
+            .replace("Snap<Packet<n>>", "Snap<Packet<m>>");
+        rejected_proof(&bad);
     }
 
     #[test]
@@ -1743,7 +2200,7 @@ impl Test for S {
         let different = written
             .replace("n === 7", "n === 8")
             .replace("Prop { n === 8 }", "Prop { n === 7 }");
-        assert!(check_example(&different).is_err());
+        rejected_proof(&different);
     }
 
     #[test]
@@ -2044,6 +2501,68 @@ impl Get for S {
                 }
             }
         }
+    }
+
+    #[test]
+    fn semantic_claim_rules_require_the_erased_holding_declaration() {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let mut decls = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &decls);
+        for op in ["split", "join", "exchange"] {
+            assert!(
+                env.semantic_access
+                    .contains(&format!("foundation::corp::Holding::{op}"))
+            );
+        }
+        assert!(
+            !env.semantic_access
+                .contains("foundation::perm::Share::split")
+        );
+        // The memory primitive determines the family even when none
+        // of the trait, associated type or record names are familiar.
+        let mut take = decls
+            .iter()
+            .find(|d| d.path_of(d.path) == "foundation::corp::take_at")
+            .unwrap()
+            .clone();
+        for path in &mut take.paths {
+            *path = path
+                .replace("::Corp", "::Registry")
+                .replace("::Holding", "::Permit");
+        }
+        let proverb_typed::DeclKind::Fn(f) = &mut take.kind else {
+            unreachable!()
+        };
+        for bound in &mut f.type_params[2].bounds {
+            for (name, _) in &mut bound.bindings {
+                *name = "Entry".into();
+            }
+        }
+        let proverb_typed::DeclKind::Fn(f) = &take.kind else {
+            unreachable!()
+        };
+        assert_eq!(
+            Env::memory_dependency(&take, f),
+            Some((
+                "foundation::corp::Registry".into(),
+                "Entry".into(),
+                "foundation::corp::Permit".into()
+            ))
+        );
+        let split = "foundation::corp::Holding::split";
+        let d = decls
+            .iter_mut()
+            .find(|d| d.path_of(d.path) == split)
+            .unwrap();
+        let proverb_typed::DeclKind::Fn(f) = &mut d.kind else {
+            unreachable!()
+        };
+        f.attrs.erase = false;
+        f.attrs.erased = false;
+        assert!(!Env::of(&mut st, 64, &decls).semantic_access.contains(split));
     }
 
     #[test]

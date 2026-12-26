@@ -1,0 +1,19 @@
+{
+  "question": "Is a program not built if the hidden type is inside the type that gives the length?",
+  "spec": [
+    "types.arg.const.hidden"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Cipher { const BLOCK: usize; }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; }\nstruct Wrap<T> { v: T }\nimpl<T: Cipher> Cipher for Wrap<T> { const BLOCK: usize = T::BLOCK; }\ntype AnyCipher = Any<|C: Cipher| -> Box<C, Malloc>>;\nfn zeros<C: Cipher>() -> usize { let a = [0u8; C::BLOCK]; a.len() }\nfn ask(d: &AnyCipher) -> usize { let AnyCipher::<S>(c) = d; zeros<Wrap<S>>() }\nfn main() -> u32 { if ask(&AnyCipher(Box::new(Aes {}))) == 16 { 0 } else { 1 } }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "known only when the program runs"
+  }
+}

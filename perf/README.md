@@ -1303,8 +1303,7 @@ target, stamp and payload independently. Run them from compiler/ with
 
 #### Mapped library rows
 
-The `library-prelude`, `library-definitions` and `library-elaboration` records
-count indexed rows and distinct rows decoded by the end of a request.
+The `library-elaboration` records count indexed rows and distinct rows decoded by the end of a request.
 Counts accumulate within one process and include the first request.
 The first request also reports `library-uses` for the standard library's
 resolved token references. Each file shares its decoded rows between
@@ -1318,13 +1317,11 @@ retained items on live edits. On the fresh two-module method edit
 the two targets must share the library and may have at most four
 production and seven test items in the local layer.
 
-The prelude counts the compiler’s embedded Lean definitions separately from
-the mapped target library. The two-module fresh method edit must read zero
-embedded definitions. A target library built in this process has no mapped
-rows. The `index-definitions` interval covers verifying and indexing the
-closed definitions. `validate-program` verifies a shared digest and splits
+A target library built in this process has no mapped rows.
+`validate-program` verifies a shared digest and splits
 the declarations and ordinary bodies. `decode-program` now measures only
-declarations (including erased functions). Its input includes a borrowed
+declarations (including erased functions) and definitions, whose terms stay
+in the mapped term store. Its input includes a borrowed
 signature directory. `index-signatures` times reading that directory and
 the signatures required by admission. Count the directory bytes once.
 `decode-bodies` reads the
@@ -1460,14 +1457,6 @@ Jitter reads each object when a test needs it.
 For full replay under `--verify-incremental`, no batch is allowed. Beyond
 the existing replay budget, allow Jitter one lookup that tells whether
 this compiler stored any object.
-
-On the fresh two-module method edit the two targets have identical
-logical declarations. `primitive-bound` counts library and client
-conversions for proved operations. Require the production target to
-check a nonempty set and the test target to reuse exactly that set.
-Core's program admission tests also change an inductive declaration,
-add a primitive with a wrong obligation and attach a body to a library
-primitive. An unchanged live environment can bypass this pass entirely.
 
 On the first request with a prepared frontend, `library-syntax` reports
 the total number of mapped syntax rows. Its `decoded` field counts rows

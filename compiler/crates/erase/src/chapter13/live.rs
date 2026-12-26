@@ -95,7 +95,7 @@ fn store_independent(ty: &c::Ty) -> bool {
             indices, evidence, ..
         } => !indices.is_empty() || !evidence.0.iter().all(evidence_independent),
         Ty::Logical { .. } | Ty::Any { .. } | Ty::Param { .. } => true,
-        Ty::Array { len, .. } => matches!(len, c::Len::Param { .. } | c::Len::Word { .. }),
+        Ty::Array { len, .. } | Ty::Const { arg: len } => len.param().is_some(),
         Ty::Int { .. }
         | Ty::Bool
         | Ty::Char
@@ -852,7 +852,6 @@ pub struct PendingRevision<'s, 'p> {
     pub retained_checks: usize,
     pub admission_reused: bool,
     pub definition_reuse: (usize, usize),
-    pub primitive_reuse: (usize, usize),
     edits: Option<&'s c::check::Changes>,
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
@@ -918,7 +917,6 @@ impl LinkSession {
             retained_checks,
             admission_reused: work.admission_reused,
             definition_reuse: work.definition_reuse,
-            primitive_reuse: work.primitive_reuse,
             edits,
             last: self.last.take(),
             publish: &mut self.last,

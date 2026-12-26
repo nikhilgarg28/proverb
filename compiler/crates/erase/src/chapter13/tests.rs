@@ -5,14 +5,14 @@ use super::*;
 use std::path::PathBuf;
 
 /// A program of the corpus with a case or a join in `main`'s chain.
-fn corpus_program(st: &mut proverb_store::terms::Store, name: &str) -> c::Program {
+pub(super) fn corpus_program(st: &mut proverb_store::terms::Store, name: &str) -> c::Program {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13");
     let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
     let prelude: c::Program =
         c::terms::with_store(st, || serde_json::from_str(&read(dir.join("prelude.json")))).unwrap();
     let f: c::Fixture =
         c::terms::with_store(st, || serde_json::from_str(&read(dir.join(name)))).unwrap();
-    f.program.after(&prelude)
+    f.program.complete_after(st, &prelude)
 }
 
 /// `main`'s body with the statement at `path` replaced by one erasure does
@@ -491,7 +491,7 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
         "p": {"loc": {"x": "r"}}, "r": call("keep", &unit, serde_json::json!({"const": {"c": "unit"}})),
         "rest": {"ret": {"gives": [], "o": {"const": {"c": "unit"}}}}}}}}]));
     let f: c::Fixture = c::terms::with_store(st, || serde_json::from_value(f)).unwrap();
-    let program = f.program.after(&prelude);
+    let program = f.program.complete_after(st, &prelude);
     let checked = Checked13::new(st, &program).unwrap();
     for spec in [
         Specialization::AlwaysShare,
@@ -664,7 +664,8 @@ fn assert_same_but_for_uncalled(name: &str, all: &Program, called: &Program, roo
                             pending.push((Named::Function(*a), Named::Function(*b)));
                         }
                         (Operand::SizeOf(a), Operand::SizeOf(b))
-                        | (Operand::AlignOf(a), Operand::AlignOf(b)) => {
+                        | (Operand::AlignOf(a), Operand::AlignOf(b))
+                        | (Operand::IsPointer(a), Operand::IsPointer(b)) => {
                             assert_eq!(type_name(all, *a), type_name(called, *b), "{name}");
                         }
                         (a, b) => assert_eq!(a, b, "{name}"),
@@ -701,6 +702,11 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
             continue;
         }
         let checked = Checked13::new(&mut st, &program).unwrap();
+        let mut target = proverb_target::Target::LITTLE_64;
+        if let Some(bits) = program.pointer_width {
+            target.pointer_width = proverb_target::PointerWidth::from_bits(bits).unwrap();
+        }
+        target.scalar_align = program.scalar_align;
         for specialization in [
             Specialization::AlwaysShare,
             Specialization::AlwaysSpecialize,
@@ -711,11 +717,18 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
                     specialization,
                     entries,
                 };
-                let plan = Erasure::new(&checked, proverb_target::Target::LITTLE_64, policy)?;
+                let plan = Erasure::new(&checked, target, policy)?;
                 let roots = program.fns.names().filter(|n| plan.root(n).is_some());
                 plan.collect(threads).map(|p| (p, roots.count()))
             };
-            let (all, roots) = erase(Entries::All, 1).unwrap();
+            let (all, roots) = match erase(Entries::All, 1) {
+                // a type that has no layout at the arguments of one instance
+                Err(e) if e.kind == ErrorKind::Refused => {
+                    assert_eq!(erase(Entries::All, 8).unwrap_err(), e, "{name}");
+                    continue;
+                }
+                erased => erased.unwrap_or_else(|e| panic!("{name}: {e:?}")),
+            };
             let (called, _) = erase(Entries::Called, 1).unwrap();
             assert_same_but_for_uncalled(&name, &all, &called, roots);
             assert_eq!(called, erase(Entries::Called, 8).unwrap().0, "{name}");
@@ -727,4 +740,88 @@ fn leaving_out_uncalled_members_changes_nothing_else() {
         compared >= 100 && smaller >= 1,
         "{compared} compared, {smaller} smaller"
     );
+}
+
+#[test]
+fn shared_memory_uses_the_pointee_parameter_even_with_another_type_first() {
+    let mut st = c::new_store();
+    let mut p = corpus_program(
+        &mut st,
+        "memory-runs-a-value-swapped-in-by-a-generic-function.accept.json",
+    );
+    // As for a Corp operation the first argument is a pointer, but the
+    // type of its contents need not be the first or only type parameter.
+    let mut take = p.fns.iter().find(|(g, _)| g == "take").unwrap().1.clone();
+    let mut extra = take.type_params[0].clone();
+    extra.name = "Other".into();
+    take.type_params.insert(0, extra);
+    p.fns.push(("take_with".into(), take));
+    let (_, body) = p.bodies.iter_mut().find(|(g, _)| g == "swap_in").unwrap();
+    let c::Stmt::Var { rest, .. } = body else {
+        panic!()
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { f, .. },
+        ..
+    } = rest.as_mut()
+    else {
+        panic!()
+    };
+    f.callee = c::Callee::Fn {
+        g: "take_with".into(),
+    };
+    f.types.insert(0, c::Ty::Bool);
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let target = proverb_target::Target::LITTLE_64;
+    for policy in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        erase_with(&checked, target, policy, 1).unwrap();
+    }
+}
+
+/// Core accepts a struct that holds itself at larger arguments behind a
+/// pointer. Each step of this one doubles its argument, so a limit on how
+/// deep a type nests would be reached only after 2^64 types.
+#[test]
+fn a_struct_that_holds_itself_at_larger_arguments_is_refused() {
+    let mut st = c::new_store();
+    let mut p = corpus_program(
+        &mut st,
+        "trait-members-a-value-of-a-struct-that-holds-itself-through-a-pointer.accept.json",
+    );
+    let tree = |args| c::Ty::Named {
+        name: "Tree".into(),
+        args,
+        indices: vec![],
+        evidence: Default::default(),
+    };
+    let of = |p: &c::Program, name: &str| p.structs.iter().position(|d| d.name == name).unwrap();
+    let parameter = p.structs[of(&p, "Held")].type_params[0].clone();
+    let t = c::Ty::Param {
+        name: parameter.name.clone(),
+    };
+    let at = of(&p, "Tree");
+    let decl = &mut p.structs[at];
+    decl.type_params = vec![parameter];
+    for (_, field) in &mut decl.fields {
+        if let c::Ty::Named { args, .. } = field {
+            *args = vec![tree(vec![c::Ty::tuple(vec![t.clone(), t.clone()])])];
+        }
+    }
+    let (_, main) = p.fns.iter_mut().find(|(name, _)| name == "main").unwrap();
+    main.params[0].1.1 = tree(vec![c::Ty::Bool]);
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    for policy in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        let target = proverb_target::Target::LITTLE_64;
+        let error = erase_with(&checked, target, policy, 1).unwrap_err();
+        assert_eq!(
+            error.message,
+            "Held is used at ever larger types, so it cannot be compiled once per type"
+        );
+    }
 }

@@ -1,8 +1,9 @@
 //! Types of the fixed kernel vocabulary. These are the constructors and
 //! elimination principles of the admitted logical data, plus natural-number
-//! operations, and the one assumption of the logic, `Prop.classical` with
-//! its law (`assumed.classical`). User text cannot add a bodyless
-//! declaration to this table.
+//! operations, and the logic's two assumptions: `Prop.classical` with its
+//! law (`assumed.classical`), and function extensionality
+//! (`logic.funext`). User text cannot add a bodyless declaration to this
+//! table.
 use super::{Result, Term};
 
 pub(super) fn arity(name: &str) -> Option<usize> {
@@ -16,6 +17,7 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro"
         | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
         | "Or.elim" => 0,
+        "funext" | "semanticFunext" => 0,
         "Prop.classical" | "Prop.classical.law" => 0,
         _ => return None,
     })
@@ -304,6 +306,37 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
                 ),
             ),
         ),
+        // The Lean checker derives both instances from Lean's funext.
+        // Map keys are small. A map into a semantic record is itself large.
+        "funext" | "semanticFunext" => {
+            let u = if name == "funext" { 1 } else { 2 };
+            let eq = |t: T, a: T, b: T| apps(cu("Eq", u), [t, a, b]);
+            let fun = || arrow(v("A"), v("B"));
+            pi(
+                "A",
+                T::Sort(1),
+                pi(
+                    "B",
+                    T::Sort(u),
+                    pi(
+                        "f",
+                        fun(),
+                        pi(
+                            "g",
+                            fun(),
+                            arrow(
+                                pi(
+                                    "x",
+                                    v("A"),
+                                    eq(v("B"), app(v("f"), v("x")), app(v("g"), v("x"))),
+                                ),
+                                eq(fun(), v("f"), v("g")),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }
         _ => return Err(format!("unknown primitive {name}")),
     };
     Ok(close(&t, &mut vec![]))
@@ -460,7 +493,7 @@ fn define_quotients() -> Vec<super::Definition> {
     };
     let def = |name: &str, ty: T, value: T| super::Definition {
         name: name.into(),
-        r#type: close(&ty, &mut vec![]),
+        r#type: close(&ty, &mut vec![]).into(),
         value: close(&value, &mut vec![]).into(),
         opaque_body: false,
     };

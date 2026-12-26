@@ -1,8 +1,9 @@
 /* Appended to generated C as the C11 implementation of wide integers.
  * Both types carry unsigned bits. Signed operations interpret the high bit
  * as a two's-complement sign without relying on the host's signed arithmetic. */
+// Aligned as a 128-bit integer is on every target (`mach.value.size`).
 typedef struct {
-    uint64_t hi;
+    _Alignas(16) uint64_t hi;
     uint64_t lo;
 } pv_u128;
 typedef pv_u128 pv_i128;

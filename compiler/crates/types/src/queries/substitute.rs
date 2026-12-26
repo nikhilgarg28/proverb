@@ -1,4 +1,5 @@
 use super::model::*;
+use crate::ty::Kind;
 
 /// What the parameters of one declaration stand for. A declaration has few,
 /// so they are searched in order.
@@ -59,9 +60,16 @@ impl Substitution {
     }
     pub fn term(&self, t: &Term) -> Term {
         match t {
-            Term::Var(p) => self.indices.get(*p).cloned().unwrap_or_else(|| t.clone()),
+            Term::Var(p) => (self.indices.get(*p).cloned())
+                // a const parameter written as a logical argument is its value
+                .or_else(|| match self.types.get(*p)? {
+                    Ty::Param(q) => Some(Term::Var(*q)),
+                    Ty::Atom(Kind::Numeral(n)) => Some(Term::Number(*n)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| t.clone()),
             Term::Part(j, k) => Term::Part(*j, Box::new(self.term(k))),
-            Term::Length(_) | Term::Scope(..) => t.clone(),
+            Term::Scope(..) | Term::Constant(_) | Term::Number(_) => t.clone(),
         }
     }
     pub fn ty(&self, t: &Ty) -> Ty {
@@ -82,7 +90,7 @@ impl Substitution {
             ),
             Ty::Atom(_) => t.clone(),
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u))),
-            Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)), self.term(n)),
+            Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)), Box::new(self.ty(n))),
             Ty::Slice(u) => Ty::Slice(Box::new(self.ty(u))),
             Ty::FnPtr(ps, r) => Ty::FnPtr(
                 ps.iter().map(|(m, t)| (*m, self.ty(t))).collect(),

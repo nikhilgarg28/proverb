@@ -9,7 +9,8 @@ use crate::{Function, Program, Result};
 use std::collections::HashSet;
 
 /// Shared immutable environment for a checked revision. Building this
-/// index computes specialization constraints, but lowers no instances.
+/// index lowers no instances. Which functions must be specialized is found
+/// as they are met.
 pub struct Erasure<'p> {
     pub(super) cx: Cx<'p>,
     policy: Policy,
@@ -37,20 +38,9 @@ pub enum DataRef<'a> {
     Record(&'a c::Ty),
 }
 
-/// A proof-only generic does not prevent object emission. A length
-/// binder used by the ABI does: its declaration has been checked, but
-/// it has no concrete layout until a caller supplies the length.
-pub(super) fn has_open_length(sig: &c::FnSig) -> bool {
-    !super::ty::length_params(sig).is_empty()
-}
-
 impl Instance {
     pub(super) fn root(name: &str, sig: &c::FnSig) -> Option<Self> {
-        if sig.erased
-            || sig.intrinsic.is_some()
-            || !sig.type_params.is_empty()
-            || has_open_length(sig)
-        {
+        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
             return None;
         }
         Some(Self::new(name, vec![], vec![], InstanceKey::root(name)))
@@ -90,6 +80,11 @@ impl<'p> Erasure<'p> {
         {
             return Err(unsupported(
                 "a program checked for a different pointer width",
+            ));
+        }
+        if checked.program.scalar_align != target.scalar_align {
+            return Err(unsupported(
+                "a program checked for a different alignment of scalars",
             ));
         }
         let mut cx = Cx::new(
@@ -253,7 +248,7 @@ impl DataKey {
         // Use the Core tree encoding, including terms inside types. Keep
         // the revision immutable. The batch linker compares bounds in one
         // store directly and computes this encoding once per linked table.
-        let mut local = c::new_store();
+        let mut local = proverb_store::terms::Store::new();
         let mut bound = bound.clone();
         bound.ids(&mut c::ids::Moved::new(st, &mut local));
         let bound = c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
@@ -377,7 +372,7 @@ mod tests {
             [1; 32]
         );
         let tuple = InstanceKey::SharedTupleGlue(3);
-        let named = InstanceKey::SharedNamedGlue("tuple 3".into());
+        let named = InstanceKey::SharedNamedGlue("tuple 3".into(), vec![]);
         assert_eq!(tuple.scheduling_key(plan), tuple.symbol());
         assert_ne!(tuple.scheduling_key(plan), named.scheduling_key(plan));
     }
@@ -392,7 +387,7 @@ mod tests {
             InstanceKey::root("$drop.none")
         );
         assert_ne!(
-            InstanceKey::SharedNamedGlue("tuple 3".into()),
+            InstanceKey::SharedNamedGlue("tuple 3".into(), vec![]),
             InstanceKey::SharedTupleGlue(3)
         );
     }

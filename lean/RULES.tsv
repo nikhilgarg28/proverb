@@ -22,6 +22,7 @@ perm.charter	proved	Ledger.lean Charter
 perm.invariant	proved	Ledger.lean step_inv
 perm.rules	proved	Ledger.lean step_inv, validate
 perm.rules.validate-two	proved	Ledger.lean validate_two
+perm.rules.validate-two.borrowed	proved	Ledger.lean one_or_two, validate_two_borrowed
 ops.split	modelled	Check.lean evalR (division)
 ops.assert	modelled	Check.lean checkStmt
 logic.prove	modelled	Check.lean checkStmt
@@ -34,6 +35,7 @@ life.lend.final	modelled	Check.lean unlend
 life.alive-explicit	modelled	Check.lean deref
 core.check.destruct	modelled	Check.lean checkStmt, Litmus.decisionTests
 core.check.literal	modelled	Check.lean evalOp, Litmus.decisionTests
+core.check.place-tuple.proofs	modelled	Rules.lean GroupOk, Exec.lean grouped
 core.ctx.initialized	modelled	Check.lean pack and operands (represented active fields only)
 mem.cell.identity	modelled	Identity.lean Pointer.slot (ghost fragment; not full memory refinement)
 mem.cell.origin	modelled	Identity.lean Charter.WorldStep, no_reuse (ghost fragment)

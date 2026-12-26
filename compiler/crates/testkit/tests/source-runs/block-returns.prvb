@@ -1,0 +1,65 @@
+//~ exit 42
+// A block that is not the Heap's becomes an arena's first page and comes
+// back as the same `Fresh` (`mem.alloc.arena`, `heap.bytes`): the one who
+// takes it back names its alignment and its source.
+use foundation::corp::{AllocId, Fresh};
+use foundation::logical;
+use foundation::logical::Nat;
+use foundation::mem::{Loc, is_pow2};
+use std::alloc::{Arena, Issuer, Raw};
+use std::heap::{Bytes, Receipt};
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+
+const POOL: AllocId = AllocId::named(1);
+
+#[attr(Erase)]
+fn give_back<a: Loc>() -> Fresh<a, 64, 16, POOL> needs(f: Fresh<a, 64, 16, POOL>) {
+    f
+}
+
+fn through_an_arena<a: Loc>(
+    p: Ptr<u8>,
+    f: Fresh<a, 64, 16, POOL>,
+    at: @(p.loc() === a),
+    power: @(is_pow2(16)),
+) -> Fresh<a, 64, 16, POOL>
+    needs(&Heap, &Abort)
+{
+    let page = Raw<a, 64>::adopt<16, {POOL}>(p);
+    let issuer: Issuer = Receipt::issuer(snap!(page.ticket));
+    let align: Nat = Bytes::block_align(snap!(page.bytes));
+    let from: @(issuer === Issuer::Direct(POOL)) = _;
+    let of: @(align === 16) = _;
+    let (k, arena) = Arena::start_in(page, 64, 16, Malloc {});
+    let source: @(k.source === Issuer::Direct(POOL)) = logical::trans(_, from);
+    let whole: @(k.align === 16) = logical::trans(_, of);
+    if !arena.is_unused() {
+        abort()
+    }
+    let (page, _global) = arena.finish_in<a, 64>();
+    let issued: @(page.ticket.issuer() === Issuer::Direct(POOL)) = logical::trans(_, source);
+    let aligned: @(page.bytes.block_align() === 16) = logical::trans(_, whole);
+    let (_p, _f) = page.release<16, {POOL}>();
+    give_back<a>()
+}
+
+// A block with the alignment it turns out to have.
+#[derive(!Discard)]
+struct Returned<a: Loc, n: Nat> {
+    al: Nat,
+    f: Fresh<a, n, al, POOL>,
+}
+
+// Nothing says which alignment this block has, but its bytes know it.
+fn of_any_alignment<a: Loc, n: Nat>(raw: Raw<a, n>) -> Returned<a, n>
+    needs(@(n > 0 && raw.ticket.issuer() === Issuer::Direct(POOL)))
+{
+    let al: Nat = Bytes::block_align(snap!(raw.bytes));
+    let (_p, f) = raw.release<{al}, {POOL}>();
+    Returned { al, f }
+}
+
+fn main() -> u32 {
+    42
+}
