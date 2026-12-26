@@ -12122,7 +12122,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "box-after-it-was-given.reject.json",
         "box-may-be-null.accept.json",
         "imported-struct-with-an-array.accept.json",
-        "own-of-plain-data-without-a-claim.reject.json",
+        "foreign-of-plain-data-without-a-claim.reject.json",
         "proverb-object.accept.json",
         "right-from-an-export.reject.json",
         "roots-taken.accept.json",
