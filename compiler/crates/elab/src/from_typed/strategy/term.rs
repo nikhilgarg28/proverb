@@ -81,7 +81,7 @@ pub(super) struct Logic<'a, 'p> {
     base: Rc<Context>,
     /// What stands before every context: the variables of the type
     /// parameters of a run-time fn.
-    pub outer: Context,
+    pub outer: Rc<[(String, c::LogicalTy)]>,
     params: FxMap<Tm, Rc<Params>>,
     /// Those of each type `T` asked for, by `T` or by `T.rec`.
     constructors: FxMap<Sym, Option<Rc<Constructors>>>,
@@ -219,7 +219,7 @@ impl<'a, 'p> Logic<'a, 'p> {
 
     /// Whether every variable of `t` is known in `l`.
     pub fn covers(&self, l: &Context, t: Tm) -> bool {
-        let known = |x: &str| l.iter().chain(&self.outer).any(|(y, _)| x == y);
+        let known = |x: &str| l.iter().chain(&*self.outer).any(|(y, _)| x == y);
         !any_var(self.st, t, &|x| !known(x))
     }
 

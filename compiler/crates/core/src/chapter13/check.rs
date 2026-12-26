@@ -5761,7 +5761,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             }
             let me = under.model_image(st, &i.ty);
             let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
-            let mut scope = under.scope_context(st);
+            let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());
             if under
                 .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })
@@ -8917,7 +8917,7 @@ fn check_local(
                         // with them what the kernel kept about them.
                         let mut local = Store::over_sealed(shared.clone());
                         let Some(i) = i.checked_sub(first) else {
-                            kernel.scope.clear();
+                            kernel.set_scope(vec![]);
                             kernel.checking(impl_owner(impls.unchecked[i]));
                             impl_ok(&kernel, &mut local, impls, impls.unchecked[i])?;
                             // Only bodies record what they read.
@@ -8925,7 +8925,7 @@ fn check_local(
                             return Ok(None);
                         };
                         let job = &jobs[i];
-                        kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
+                        kernel.set_scope(super::any::fn_scope(&mut local, job.sig, job.body));
                         let BodyResult { mut fills, reads } =
                             check_job(&kernel, &mut local, job.name, job.sig, job.body, search)?;
                         if fills.is_empty() {
@@ -8989,7 +8989,7 @@ fn check_local(
         if checked {
             continue;
         }
-        k.scope = super::any::fn_scope(st, sig, body);
+        k.set_scope(super::any::fn_scope(st, sig, body));
         match check_job(&k, st, name, sig, body, search) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);

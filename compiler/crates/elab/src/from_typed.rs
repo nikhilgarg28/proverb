@@ -5790,7 +5790,7 @@ fn fill_definitions(
     let fns = &p.fns;
     let find = |k: &mut c::kernel::Kernel<'_>, st: &mut Store, i: usize| {
         let (_, sig) = &fns[sigs[i].slot];
-        k.scope = sig.type_params.clone();
+        k.set_scope(sig.type_params.clone());
         fill_sig(k, st, sig)
     };
     let found = if parallel && sigs.len() > 1 {

@@ -2097,7 +2097,17 @@ pub struct Kernel<'p> {
     found: RefCell<Option<Found>>,
     /// The images of types found so far, under this `scope`.
     images: Images,
-    pub scope: Vec<TyParam>,
+    /// The type and const parameters this kernel is under.
+    scope: Vec<TyParam>,
+    /// [`Self::scope_context`] of `scope`, once asked for.
+    context: RefCell<Option<ScopeContext>>,
+}
+
+/// The logical variables of a kernel's `scope`, and the store that their
+/// types were made in.
+struct ScopeContext {
+    lineage: Vec<proverb_store::terms::Layer>,
+    variables: Rc<[(String, LogicalTy)]>,
 }
 
 /// The definitions that give a relation, an implementation's `==`, its laws:
@@ -2278,6 +2288,7 @@ impl<'p> Shared<'_, 'p> {
             constants: Rc::default(),
             found: RefCell::default(),
             images: Images::default(),
+            context: RefCell::default(),
             scope: vec![],
         }
     }
@@ -4527,6 +4538,7 @@ impl<'p> Kernel<'p> {
             constants: Rc::default(),
             found: RefCell::default(),
             images: Images::default(),
+            context: RefCell::default(),
             scope: vec![],
         }
     }
@@ -4564,7 +4576,7 @@ impl<'p> Kernel<'p> {
             copy: false,
             phantom: false,
         }])
-        .scope_context(st)
+        .find_scope_context(st)
     }
 
     pub(super) fn static_position(&self, name: &str) -> Option<usize> {
@@ -4619,8 +4631,20 @@ impl<'p> Kernel<'p> {
             constants: Rc::clone(&self.constants),
             found: RefCell::default(),
             images: Images::default(),
+            context: RefCell::default(),
             scope,
         }
+    }
+
+    /// The type and const parameters this kernel is under.
+    pub fn scope(&self) -> &[TyParam] {
+        &self.scope
+    }
+
+    /// Put this kernel under the parameters `scope` instead.
+    pub fn set_scope(&mut self, scope: Vec<TyParam>) {
+        self.scope = scope;
+        self.context.take();
     }
 
     /// `search`, which fills one hole, with a table for what it finds. A
@@ -5598,7 +5622,7 @@ impl<'p> Kernel<'p> {
             }
             variants
         };
-        let mut context = k.scope_context(st);
+        let mut context = k.scope_context(st).to_vec();
         context.extend(logical.iter().cloned());
         let mut used = BTreeSet::new();
         for (_, s) in &variants {
@@ -6378,8 +6402,22 @@ impl<'p> Kernel<'p> {
     /// then those of every type parameter and its bounds' associated types;
     /// and then the bounds' dictionaries, whose types may name any of them
     /// (`Kernel.scopeContext`). What is asked in a context is asked with
-    /// these before it.
-    pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
+    /// these before it. They are found once for a store and those over it.
+    pub fn scope_context(&self, st: &mut Store) -> Rc<[(String, LogicalTy)]> {
+        if let Some(kept) = &*self.context.borrow()
+            && proverb_store::terms::keeps_all(&kept.lineage, &st.lineage())
+        {
+            return Rc::clone(&kept.variables);
+        }
+        let variables: Rc<[_]> = self.find_scope_context(st).into();
+        *self.context.borrow_mut() = Some(ScopeContext {
+            lineage: st.lineage(),
+            variables: Rc::clone(&variables),
+        });
+        variables
+    }
+
+    fn find_scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in self.scope.iter().filter(|a| a.r#const) {
             out.extend(const_var_context(st, self.usize(), &a.name));
