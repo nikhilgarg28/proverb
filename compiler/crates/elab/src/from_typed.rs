@@ -5498,7 +5498,11 @@ fn late_inductives(
     defined.extend(declared.iter().map(String::as_str));
     defined.extend(pending.iter().map(|d| d.name.as_str()));
     defined.extend(deciders.iter().map(|d| d.name.as_str()));
-    defined.extend(sizes.iter().flat_map(|d| d.names.iter().map(String::as_str)));
+    defined.extend(
+        sizes
+            .iter()
+            .flat_map(|d| d.names.iter().map(String::as_str)),
+    );
     defined.extend(library.definitions.iter().map(|d| d.name.as_str()));
     let library_late: BTreeSet<&str> = library
         .inductives
@@ -5644,7 +5648,9 @@ fn fill_definitions(
         let uses = d.uses.iter().map(String::as_str).collect();
         items.push(order::Item::new(d.names.iter().map(String::as_str), uses));
     }
-    let size_names = sizes.iter().flat_map(|d| d.names.iter().map(String::as_str));
+    let size_names = sizes
+        .iter()
+        .flat_map(|d| d.names.iter().map(String::as_str));
     let size_names: BTreeSet<&str> = size_names.collect();
     for item in &mut items {
         item.uses = owned(mem::take(&mut item.uses), &owners, &size_names);

@@ -321,6 +321,10 @@ struct Made<'a> {
     sized: Vec<bool>,
 }
 
+/// What a definition by cases gives for one case, whose arguments are bound,
+/// from the recursion's answer for each argument that has one.
+type Minor<'a> = dyn Fn(&mut Store, &Case, &Within, &[Option<Tm>]) -> Tm + 'a;
+
 /// A constructor's case at a place in a definition.
 struct Within {
     /// The types of the fields, and the fields.
@@ -427,7 +431,7 @@ impl<'a> Made<'a> {
         k: usize,
         u: u32,
         motive: &dyn Fn(&mut Store, usize, Tm, u32) -> Tm,
-        minor: &dyn Fn(&mut Store, &Case, &Within, &[Option<Tm>]) -> Tm,
+        minor: &Minor<'_>,
     ) -> Tm {
         let rec = match k {
             0 => format!("{}.rec", self.name),

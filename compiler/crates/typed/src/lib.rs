@@ -1657,6 +1657,7 @@ mod tests {
                     tail: None,
                 }),
             }),
+            sized: vec![],
         };
         let text = serde_json::to_string(&decl).unwrap();
         let back: TypedDecl = serde_json::from_str(&text).unwrap();

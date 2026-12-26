@@ -788,6 +788,11 @@ fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
 }
 
+#[test]
+fn recursion_on_run_time_values_ends_by_their_measure() {
+    assert_source_returns_42(include_str!("source-runs/measure-of-lists-and-trees.prvb"));
+}
+
 /// A logic fn with a measure may match on the value it measures, and its
 /// equation is proved through the `match` (`logic.fn.total`).
 #[test]

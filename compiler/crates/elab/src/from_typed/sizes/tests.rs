@@ -4,14 +4,12 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Term};
 use proverb_core::shared::SharedTerm;
 use proverb_store::terms::Store;
 
+/// The types of a constructor's fields.
+type Fields<'a> = &'a dyn Fn(&mut Store) -> Vec<Tm>;
+
 /// An inductive type with `stored` type parameters, each constructor with
 /// its fields' types, under the parameters and the fields before them.
-fn inductive(
-    st: &mut Store,
-    name: &str,
-    params: u32,
-    ctors: &[(&str, &dyn Fn(&mut Store) -> Vec<Tm>)],
-) -> Inductive {
+fn inductive(st: &mut Store, name: &str, params: u32, ctors: &[(&str, Fields<'_>)]) -> Inductive {
     let ty = mk::sort(st, 1);
     let scope = vec![ty; params as usize];
     let shared = |st: &Store, t: Tm| SharedTerm::alone(st, t.0).unwrap();
@@ -138,7 +136,7 @@ fn types(st: &mut Store) -> Vec<Inductive> {
 
 #[test]
 fn the_reserved_types_are_the_preludes() {
-    let reserved = proverb_core::chapter13::prelude().reserved;
+    let reserved = &proverb_core::chapter13::prelude().reserved;
     assert!(reserved.iter().all(|t| super::super::is_reserved(t)));
     assert_eq!(reserved.len(), 1);
 }
@@ -179,7 +177,7 @@ fn the_kernel_admits_the_size_of_nested_types_and_its_equations() {
         value: n.to_string(),
     };
     let (node, bx) = (c("Node", &[]), c("Bx", &[c("Node", &[])]));
-    let two = c("Node.mk", &[n(2), c("Opt.none", &[bx.clone()])]);
+    let two = c("Node.mk", &[n(2), c("Opt.none", std::slice::from_ref(&bx))]);
     let next = c("Bx.mk", &[node, n(7), two]);
     let one = c("Node.mk", &[n(1), c("Opt.some", &[bx, next])]);
     let size = c("Node.measure_by", &[one]);
