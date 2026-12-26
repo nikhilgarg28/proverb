@@ -700,7 +700,7 @@ const QUOTES_STD: &[&str] = &[
 
 /// Each public declaration that a chapter quotes and that neither `std` nor
 /// `foundation` has in the same words, with its chapter. White space, line
-/// comments and the comma after a last item do not count.
+/// comments, the comma after a last item and `?Send` do not count.
 pub fn quotes_differ(root: &Path) -> Vec<(&'static str, String)> {
     let library: String = ["std", "foundation"]
         .iter()
@@ -725,7 +725,9 @@ pub fn quotes_differ(root: &Path) -> Vec<(&'static str, String)> {
     out
 }
 
-/// The text without line comments, white space and trailing commas.
+/// The text without line comments, white space, trailing commas and the
+/// marks `?Send`, which every type parameter of std has unless its values go
+/// to another thread (`types.class.send`).
 fn plain(text: &str) -> String {
     text.lines()
         .filter(|line| !line.trim_start().starts_with("//"))
@@ -733,6 +735,9 @@ fn plain(text: &str) -> String {
         .collect::<String>()
         .replace(",)", ")")
         .replace(",>", ">")
+        .replace("+?Send", "")
+        .replace(":?Send+", ":")
+        .replace(":?Send", "")
         .replace(",]", "]")
 }
 
