@@ -6,7 +6,8 @@
 //! the definitions are `T.size_by`, over the type's parameters, a function
 //! to `Nat` for each type it stores, and the value, and for each constructor
 //! `C` the equation `C.size_eq`, over the parameters, the functions and the
-//! fields.
+//! fields. A run-time struct has `T.size_eq` too, which takes the value and
+//! reads the fields from it.
 //!
 //! The recursor of a type that is nested in others gives a size to those
 //! too, by hypotheses, and the equation is to speak of their own `size_by`.
@@ -230,10 +231,11 @@ impl Sizes<'_> {
     }
 }
 
-/// The sum of `parts`, 0 for none.
+/// The sum of `parts`, without those that are 0.
 fn sum(st: &mut Store, parts: &[Tm]) -> Tm {
     let add = mk::c(st, "Nat.add", &[]);
-    let all = parts.iter().copied().rev();
+    let zero = mk::nat(st, 0);
+    let all = parts.iter().copied().filter(|p| *p != zero).rev();
     let all = all.reduce(|rest, p| mk::apps(st, add, [p, rest]));
     all.unwrap_or_else(|| mk::nat(st, 0))
 }
@@ -276,10 +278,12 @@ fn along(
 
 /// The definitions of the sizes of the type `name`, from the type of its
 /// recursor at each universe, in the order they are admitted in. Those of
-/// the types it is nested in come first ([`needs`]).
+/// the types it is nested in come first. `fields` are the definitions that
+/// read a run-time struct's fields; none for any other type.
 pub(super) fn definitions(
     st: &mut Store,
     name: &str,
+    fields: Option<&[String]>,
     stored: Stored<'_>,
     mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
 ) -> Result<Vec<Definition>, String> {
@@ -298,6 +302,9 @@ pub(super) fn definitions(
     }
     for case in made.block.cases.iter().filter(|c| c.of == 0) {
         out.push(made.equation(st, case));
+    }
+    if let Some(fields) = fields {
+        out.push(made.by_value(st, fields)?);
     }
     Ok(out)
 }
@@ -393,6 +400,9 @@ impl<'a> Made<'a> {
             return of;
         }
         let (add, one) = (mk::c(st, "Nat.add", &[]), mk::nat(st, 1));
+        if of == mk::nat(st, 0) {
+            return one;
+        }
         mk::apps(st, add, [one, of])
     }
 
@@ -596,18 +606,66 @@ impl<'a> Made<'a> {
         let value = self.over(st, mk::lam, &fields, p);
         definition(st, equation_name(&ctor), r#type, value)
     }
+
+    /// `T.size_eq` for a struct whose fields the definitions `get` read: the
+    /// equation of its constructor, for a value by case analysis.
+    fn by_value(&self, st: &mut Store, get: &[String]) -> Result<Definition, String> {
+        let mut own = self.block.cases.iter().filter(|c| c.of == 0);
+        let (Some(case), None) = (own.next(), own.next()) else {
+            return Err("a struct without one constructor".into());
+        };
+        let claim = |st: &mut Store, x: Tm, depth: u32| {
+            let scope = self.sizes.scope(st, depth);
+            let params = &scope[..self.sizes.params as usize];
+            let read = |st: &mut Store, r: usize, by: u32| {
+                let get = mk::c(st, &get[r], &[]);
+                let all: Vec<Tm> = params.iter().copied().chain([x]).collect();
+                let all: Vec<Tm> = all.into_iter().map(|t| shift(st, t, by)).collect();
+                mk::apps(st, get, all)
+            };
+            let mut parts = vec![];
+            for (r, &t) in case.fields.iter().enumerate() {
+                // the field's type at the value's fields before it
+                let t = self.sizes.under(st, t, depth, r as u32);
+                let t = map_free(st, t, 0, &mut |st, j, d| {
+                    match (r as u32).checked_sub(1 + j) {
+                        Some(before) => read(st, before as usize, d),
+                        None => mk::bound(st, j - r as u32 + d),
+                    }
+                });
+                let field = read(st, r, 0);
+                parts.push(self.sizes.of(st, t, field, depth));
+            }
+            let whole = self.whole(st, case, &parts);
+            let size = self.by_block(st, 0, x, depth);
+            equal(st, size, whole)
+        };
+        let motive = |st: &mut Store, j: usize, x: Tm, depth: u32| match j {
+            0 => claim(st, x, depth),
+            _ => mk::c(st, "True", &[]),
+        };
+        let value = self.recursor(st, 0, 0, &motive, &|st, case, at, _| {
+            if case.of != 0 {
+                return mk::c(st, "True.intro", &[]);
+            }
+            let made = self.sizes.under(st, case.made, 0, at.fields.len() as u32);
+            let (ctor, _) = mk::spine(st, made);
+            let ctor = mk::as_const(st, ctor).expect("a constructor").to_string();
+            let equation = mk::c(st, &equation_name(&ctor), &[]);
+            let scope = self.sizes.scope(st, at.depth);
+            mk::apps(st, equation, scope.into_iter().chain(at.fields.clone()))
+        });
+        let t = self.sizes.under(st, self.block.types[0], 0, 0);
+        let x = mk::bound(st, 0);
+        let to = claim(st, x, 1);
+        let r#type = self.over(st, mk::pi, &[t], to);
+        let value = self.over(st, mk::lam, &[t], value);
+        Ok(definition(st, equation_name(self.name), r#type, value))
+    }
 }
 
-/// The types whose sizes those of `name` are made of, which are defined
-/// before it.
-pub(super) fn needs(st: &Store, rec: Tm, name: &str, stored: Stored<'_>) -> Vec<String> {
-    let mut out: Vec<String> = (proverb_core::chapter13::terms::constants(st, rec.0).into_iter())
-        .filter(|c| *c != name && stored(c).is_some())
-        .map(str::to_string)
-        .collect();
-    out.sort();
-    out
-}
+mod written;
+pub(super) use written::{Of, Sized, applied};
 
 #[cfg(test)]
 mod tests;

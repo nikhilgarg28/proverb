@@ -1,0 +1,397 @@
+//! Sizes as elaboration writes them, in trees, over the declarations of an
+//! [`Env`]: which types are stored, and what each equation says. The
+//! equations' definitions are made from the recursor beside this, and the
+//! kernel checks that they prove what is written here.
+
+use super::super::holes::{map_free, shift, subst_under, unshift};
+use super::super::{Env, SnapShape, trees};
+use super::{by_name, equation_name};
+use c::tree as t_;
+use c::{ShapeTree, TmTree};
+use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The size function of the type parameter `x`.
+fn function_var(x: &str) -> String {
+    format!("$size::{x}")
+}
+
+/// The value an equation is about, or its field `i`.
+fn value_var(i: usize) -> String {
+    format!("$sized::{i}")
+}
+
+/// A field, until it is written how it is read.
+const FIELD: &str = "$sized";
+
+/// A type that has a size, as it was declared.
+enum Declared<'a> {
+    /// The snapshot type of a run-time struct, enum or union.
+    Snapshot(&'a SnapShape),
+    Logical(&'a super::super::LogicalAdt),
+}
+
+impl Declared<'_> {
+    fn params(&self) -> &[String] {
+        match self {
+            Declared::Snapshot(d) => &d.params,
+            Declared::Logical(d) => &d.params,
+        }
+    }
+
+    /// The kernel's name of the constructor `i` of this type, `name`.
+    fn constructor(&self, name: &str, i: usize) -> Option<String> {
+        Some(match self {
+            Declared::Snapshot(d) if d.is_struct && i == 0 => format!("{name}.mk"),
+            Declared::Snapshot(d) if d.is_struct => return None,
+            Declared::Snapshot(d) => format!("{name}.mk#{}", d.variants.get(i)?.0),
+            Declared::Logical(d) => format!("{name}.{}", d.ctors.get(i)?.0),
+        })
+    }
+
+    /// Each constructor's fields. One of a snapshot type names those before
+    /// it by position.
+    fn fields(&self) -> Vec<Vec<ShapeTree>> {
+        let scalar = |t: &TmTree| match t {
+            TmTree::ShapeTy { s } => s.clone(),
+            t => ShapeTree::Scalar {
+                r#type: Box::new(t.clone()),
+            },
+        };
+        match self {
+            Declared::Snapshot(d) => (d.variants.iter())
+                .map(|(_, s)| match s {
+                    ShapeTree::Record { fields, .. } => {
+                        fields.iter().map(|(_, s)| s.clone()).collect()
+                    }
+                    _ => unreachable!("a variant's payload has a record shape"),
+                })
+                .collect(),
+            Declared::Logical(d) => (d.ctors.iter())
+                .map(|(_, fields)| fields.iter().map(|(_, t)| scalar(t)).collect())
+                .collect(),
+        }
+    }
+}
+
+/// A type whose size a program defines.
+pub(in super::super) struct Sized {
+    /// The kernel's name of the type.
+    pub name: String,
+    /// The definitions that read a run-time struct's fields.
+    pub fields: Option<Vec<String>>,
+    /// What others name of its definitions.
+    pub names: Vec<String>,
+    /// What is to be defined before them.
+    pub uses: Vec<String>,
+}
+
+/// The value whose size an equation states.
+pub(in super::super) enum Of<'a> {
+    /// A run-time struct, by its value, with the names of its fields.
+    Struct(TmTree, &'a [String]),
+    /// What the constructor `ctor` makes of these fields.
+    Made {
+        ctor: usize,
+        made: TmTree,
+        fields: Vec<TmTree>,
+    },
+}
+
+impl Env {
+    /// The declaration of the type the kernel names `name`.
+    fn sized(&self, name: &str) -> Option<Declared<'_>> {
+        if let Some(owner) = snaps::owner(name) {
+            return self.snap_shapes.get(owner).map(Declared::Snapshot);
+        }
+        if super::super::is_reserved(name) {
+            return None;
+        }
+        // a language item is declared by a path of its own
+        let path = self.bound.iter().find(|(_, to)| *to == name);
+        let path = path.map_or(name, |(path, _)| path);
+        self.logical_adts.get(path).map(Declared::Logical)
+    }
+
+    /// Which parameters of the type the kernel names `name` have a size
+    /// function: the type parameters of whose values a value of it holds
+    /// some. None for a type without a size.
+    pub(in super::super) fn size_functions(&self, name: &str) -> Option<Vec<bool>> {
+        let d = self.sized(name)?;
+        let n = d.params().len();
+        Some((0..n).map(|i| self.stores(name, i, &mut vec![])).collect())
+    }
+
+    /// The kernel's name of the type at `path`, where that type has a size.
+    fn sized_name(&self, path: &str) -> Option<String> {
+        if self.snap_shapes.contains_key(path) {
+            return Some(snaps::type_name(path));
+        }
+        self.logical_adts.get(path)?;
+        let name = self.bound.get(path).map_or(path, |name| name.as_str());
+        self.sized(name).map(|_| name.to_string())
+    }
+
+    /// The sizes that `p` is to define because its declarations name those
+    /// of the types at `paths`: of these types and of those they hold,
+    /// without the ones `base` defines.
+    pub(in super::super) fn sizes_named<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a str>,
+        p: &c::Program,
+        base: &c::Program,
+    ) -> Vec<Sized> {
+        let mut left: Vec<String> = paths.filter_map(|path| self.sized_name(path)).collect();
+        if left.is_empty() {
+            return vec![];
+        }
+        let known: BTreeSet<&str> = base.definitions.iter().map(|d| d.name.as_str()).collect();
+        let mut out: BTreeMap<String, Sized> = BTreeMap::new();
+        while let Some(name) = left.pop() {
+            if out.contains_key(&name) || known.contains(by_name(&name).as_str()) {
+                continue;
+            }
+            let mut declared = p.inductives.iter().chain(base.inductives.iter());
+            // a type of the prelude is no declaration of either
+            let ctors = declared.find(|i| i.name == name).map(|i| &i.ctors);
+            let mut uses = vec![name.clone()];
+            for c in ctors.into_iter().flatten().flat_map(|c| c.r#type.constants()) {
+                if c != name && self.sized(c).is_some() {
+                    uses.push(by_name(c));
+                    left.push(c.to_string());
+                }
+            }
+            let owner = snaps::owner(&name).and_then(|o| Some((o, self.snap_shapes.get(o)?)));
+            let fields = owner.filter(|(_, d)| d.is_struct).map(|(o, d)| {
+                let ShapeTree::Record { fields, .. } = &d.variants[0].1 else {
+                    unreachable!("a struct's payload has a record shape");
+                };
+                fields.iter().map(|(f, _)| snaps::get_name(o, f)).collect()
+            });
+            let d = self.sized(&name).expect("found by name");
+            let mut names = vec![by_name(&name)];
+            names.extend((0..).map_while(|i| Some(equation_name(&d.constructor(&name, i)?))));
+            if fields.is_some() {
+                names.push(equation_name(&name));
+            }
+            let made = Sized { name: name.clone(), fields, names, uses };
+            out.insert(name, made);
+        }
+        out.into_values().collect()
+    }
+
+    /// Whether a value of the type `name` holds one of its parameter `i`.
+    /// `asked` has the questions this one comes from: a type holds nothing
+    /// only because it holds itself.
+    fn stores(&self, name: &str, i: usize, asked: &mut Vec<(String, usize)>) -> bool {
+        let Some(d) = self.sized(name) else {
+            return false;
+        };
+        let x = &d.params()[i];
+        let is_type = match &d {
+            Declared::Snapshot(_) => (snaps::owner(name))
+                .and_then(|owner| self.core_params(owner))
+                .is_some_and(|(types, _)| types.iter().any(|p| !p.r#const && p.name == *x)),
+            Declared::Logical(d) => !d.numbers.contains(x),
+        };
+        if !is_type || asked.iter().any(|(n, j)| n == name && *j == i) {
+            return false;
+        }
+        asked.push((name.to_string(), i));
+        let found = (d.fields().iter().flatten()).any(|s| self.holds_value(s, x, asked));
+        asked.pop();
+        found
+    }
+
+    fn holds_value(&self, s: &ShapeTree, x: &str, asked: &mut Vec<(String, usize)>) -> bool {
+        match s {
+            ShapeTree::Proof { .. } => false,
+            ShapeTree::Record { fields, .. } => {
+                (fields.iter()).any(|(_, s)| self.holds_value(s, x, asked))
+            }
+            ShapeTree::Scalar { r#type } => match &**r#type {
+                TmTree::Var { x: y } => x == y,
+                TmTree::ShapeTy { s } => self.holds_value(s, x, asked),
+                t => match type_at(t) {
+                    Some((name, args)) => self.argument_held(name, &args, x, asked),
+                    None => false,
+                },
+            },
+            ShapeTree::Named { name, args } => {
+                let args: Vec<&TmTree> = args.iter().collect();
+                self.argument_held(&snaps::type_name(name), &args, x, asked)
+            }
+        }
+    }
+
+    fn argument_held(
+        &self,
+        name: &str,
+        args: &[&TmTree],
+        x: &str,
+        asked: &mut Vec<(String, usize)>,
+    ) -> bool {
+        (args.iter().enumerate()).any(|(i, a)| {
+            let of = ShapeTree::Scalar {
+                r#type: Box::new((*a).clone()),
+            };
+            a.any_var(&|y| x == y)
+                && self.holds_value(&of, x, asked)
+                && self.stores(name, i, asked)
+        })
+    }
+
+    /// The size of `x`, of the shape `s`, over the size functions of the
+    /// type parameters it names; none for 0.
+    fn size_of_shape(&self, s: &ShapeTree, x: TmTree) -> Option<TmTree> {
+        match s {
+            ShapeTree::Proof { .. } => None,
+            ShapeTree::Scalar { r#type } => self.size_of(r#type, x),
+            ShapeTree::Record { fields, .. } => {
+                let names: Vec<String> = fields.iter().map(|(f, _)| f.clone()).collect();
+                sum(self.sizes_of_fields(&fields_of(fields), &|i| field(&x, &names[i])))
+            }
+            ShapeTree::Named { name, args } => {
+                self.size_at(&snaps::type_name(name), &args.iter().collect::<Vec<_>>(), x)
+            }
+        }
+    }
+
+    /// The sizes of fields with the shapes `shapes`, where `at` reads each.
+    fn sizes_of_fields(
+        &self,
+        shapes: &[ShapeTree],
+        at: &dyn Fn(usize) -> TmTree,
+    ) -> Vec<Option<TmTree>> {
+        (shapes.iter().enumerate())
+            .map(|(i, s)| {
+                let size = self.size_of_shape(s, t_::var(FIELD))?;
+                // the fields before it are bound in its type
+                let size = map_free(&size, 0, &|j, d| match i.checked_sub(1 + j as usize) {
+                    Some(before) => shift(&at(before), d),
+                    None => TmTree::Bound {
+                        i: j - i as u32 + d,
+                    },
+                });
+                Some(subst_under(&size, &[(FIELD.into(), at(i))]))
+            })
+            .collect()
+    }
+
+    fn size_of(&self, t: &TmTree, x: TmTree) -> Option<TmTree> {
+        match t {
+            TmTree::Var { x: p } => Some(t_::app(t_::var(&function_var(p)), x)),
+            TmTree::ShapeTy { s } => self.size_of_shape(s, x),
+            t => {
+                let (name, args) = type_at(t)?;
+                self.size_at(name, &args, x)
+            }
+        }
+    }
+
+    fn size_at(&self, name: &str, args: &[&TmTree], x: TmTree) -> Option<TmTree> {
+        let stored = self.size_functions(name)?;
+        let functions = (args.iter().zip(stored)).filter(|(_, stored)| *stored);
+        let functions = functions.map(|(t, _)| self.size_function(t));
+        let args = args.iter().map(|t| (*t).clone());
+        let all: Vec<TmTree> = args.chain(functions).chain([x]).collect();
+        Some(t_::apps(t_::c(&by_name(name), &[]), all))
+    }
+
+    /// The size of the values of the type `t`, as a function.
+    fn size_function(&self, t: &TmTree) -> TmTree {
+        let of = self.size_of(&shift(t, 1), TmTree::Bound { i: 0 });
+        applied(t.clone(), of.unwrap_or_else(|| t_::nat(0)))
+    }
+
+    /// The kernel's name of the constructor `i` of its type `name`.
+    pub(in super::super) fn size_constructor(&self, name: &str, i: usize) -> Option<String> {
+        self.sized(name)?.constructor(name, i)
+    }
+
+    /// What the equation for a value of the type `name` at `args` and the
+    /// size functions `functions` says, and its proof.
+    pub(in super::super) fn size_equation(
+        &self,
+        name: &str,
+        args: &[TmTree],
+        functions: &[TmTree],
+        of: Of<'_>,
+    ) -> Option<(TmTree, TmTree)> {
+        let d = self.sized(name)?;
+        let shapes = d.fields();
+        let head = |c: &str| {
+            let all = args.iter().chain(functions).cloned();
+            t_::apps(t_::c(c, &[]), all)
+        };
+        let (parts, whole, values, proof) = match of {
+            Of::Struct(x, names) => {
+                let at = |i: usize| field(&value(0), &names[i]);
+                let parts = self.sizes_of_fields(&shapes[0], &at);
+                let proof = t_::app(head(&equation_name(name)), x.clone());
+                (parts, x.clone(), vec![x], proof)
+            }
+            Of::Made { ctor, made, fields } => {
+                let parts = self.sizes_of_fields(&shapes[ctor], &value);
+                let ctor = d.constructor(name, ctor)?;
+                let proof = t_::apps(head(&equation_name(&ctor)), fields.clone());
+                (parts, made, fields, proof)
+            }
+        };
+        let one = t_::nat(1);
+        let sum = match sum(parts) {
+            Some(rest) => t_::apps(t_::c("Nat.add", &[]), [one, rest]),
+            None => one,
+        };
+        let stored = self.size_functions(name)?;
+        let stored = (d.params().iter().zip(stored)).filter(|(_, stored)| *stored);
+        let of_params = stored.map(|(x, _)| function_var(x)).zip(functions.to_vec());
+        let sub: Vec<(String, TmTree)> = (d.params().iter().cloned().zip(args.iter().cloned()))
+            .chain(of_params)
+            .chain((values.into_iter().enumerate()).map(|(i, v)| (value_var(i), v)))
+            .collect();
+        let size = t_::app(head(&by_name(name)), whole);
+        let sum = subst_under(&sum, &sub);
+        Some((proof, t_::eq(t_::c("Nat", &[]), size, sum)))
+    }
+}
+
+fn value(i: usize) -> TmTree {
+    t_::var(&value_var(i))
+}
+
+fn field(t: &TmTree, f: &str) -> TmTree {
+    TmTree::Field {
+        t: Box::new(t.clone()),
+        f: f.to_string(),
+    }
+}
+
+fn fields_of(fields: &[(String, ShapeTree)]) -> Vec<ShapeTree> {
+    fields.iter().map(|(_, s)| s.clone()).collect()
+}
+
+/// A type's name and arguments.
+fn type_at(t: &TmTree) -> Option<(&str, Vec<&TmTree>)> {
+    let (name, _, args) = trees::spine(t)?;
+    Some((name, args))
+}
+
+/// The sum of the sizes that are not 0.
+fn sum(parts: Vec<Option<TmTree>>) -> Option<TmTree> {
+    let all = parts.into_iter().flatten().rev();
+    all.reduce(|rest, p| t_::apps(t_::c("Nat.add", &[]), [p, rest]))
+}
+
+/// The function of a value of the type `t` that `body` is, which is `f`
+/// where that is `f x`.
+pub(in super::super) fn applied(t: TmTree, body: TmTree) -> TmTree {
+    if let TmTree::App { f, a } = &body
+        && matches!(**a, TmTree::Bound { i: 0 })
+        && let Some(f) = unshift(f, 1)
+    {
+        return f;
+    }
+    t_::lam(t, body)
+}

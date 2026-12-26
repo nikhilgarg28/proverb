@@ -9454,8 +9454,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => vec![value(self, t)],
         };
         let nat = self.mk(Kind::Nat);
-        for (g, &a) in adt.generics.iter().zip(&args) {
-            if g.kind == GenericKind::Type {
+        for (i, &a) in args.iter().enumerate() {
+            if self.holds_param(id, i as u32, &mut vec![]) {
                 let a = value(self, a);
                 params.push(self.mk(Kind::Arrow(a, nat)));
             }
@@ -9465,6 +9465,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => nat,
         };
         Some((params, ret))
+    }
+
+    /// Whether a value of the struct, enum or union `id` holds a value of its
+    /// type parameter `i`, whose size its own size then counts. `asked` has
+    /// the questions this one comes from: a type holds nothing only because
+    /// it holds itself.
+    fn holds_param(&self, id: ItemId, i: u32, asked: &mut Vec<(ItemId, u32)>) -> bool {
+        let adt = &self.cx.sigs.adts[&id];
+        let generic = adt.generics.get(i as usize);
+        if generic.is_none_or(|g| g.kind != GenericKind::Type) || asked.contains(&(id, i)) {
+            return false;
+        }
+        asked.push((id, i));
+        let fields = adt.fields.iter().map(|f| f.ty);
+        let payloads = adt.variants.iter().flat_map(|v| v.payload.iter().copied());
+        let found = fields
+            .chain(payloads)
+            .any(|t| self.holds_value(t, i, asked));
+        asked.pop();
+        found
+    }
+
+    /// Whether a value of `t` holds one of the type parameter `i`.
+    fn holds_value(&self, t: Ty, i: u32, asked: &mut Vec<(ItemId, u32)>) -> bool {
+        let list = |ts| self.tys.list(ts).to_vec();
+        match self.kind(t) {
+            Kind::Param(j) => i == j,
+            Kind::Tuple(ts) | Kind::Std(Std::Snap, ts) => {
+                list(ts).into_iter().any(|t| self.holds_value(t, i, asked))
+            }
+            Kind::Array(t, _) | Kind::Slice(t) => self.holds_value(t, i, asked),
+            Kind::Adt(id, args) => (list(args).into_iter().enumerate())
+                .any(|(j, a)| self.holds_value(a, i, asked) && self.holds_param(id, j as u32, asked)),
+            _ => false,
+        }
     }
 
     /// A call of a size declaration of the type `t`. Which type and which
@@ -9500,7 +9535,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 format!("{given} given"),
             )
             .note(format!(
-                "the compiler declares `{name}` for `{}`, with a function to `Nat` for each of its type parameters",
+                "the compiler declares `{name}` for `{}`, with a function to `Nat` for each type parameter whose values it holds",
                 adt.name
             ));
             let d = self.point(d, file, span, "the type is declared here".into());

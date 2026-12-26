@@ -137,6 +137,13 @@ fn types(st: &mut Store) -> Vec<Inductive> {
 }
 
 #[test]
+fn the_reserved_types_are_the_preludes() {
+    let reserved = proverb_core::chapter13::prelude().reserved;
+    assert!(reserved.iter().all(|t| super::super::is_reserved(t)));
+    assert_eq!(reserved.len(), 1);
+}
+
+#[test]
 fn the_kernel_admits_the_size_of_nested_types_and_its_equations() {
     let mut st = Store::default();
     let types = types(&mut st);
@@ -147,7 +154,7 @@ fn the_kernel_admits_the_size_of_nested_types_and_its_equations() {
     };
     let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &types, vec![]).unwrap();
     for (name, _) in &params {
-        let made = definitions(&mut st, name, &stored, |st, u| {
+        let made = definitions(&mut st, name, None, &stored, |st, u| {
             recursor_type(st, &mut env, &format!("{name}.rec"), u)
         });
         for d in made.unwrap() {

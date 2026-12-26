@@ -681,6 +681,11 @@ impl<'a> Emit<'a> {
                     _ => None,
                 };
                 let proof = args.is_some() && matches!(member, t::SizeMember::Equation(_));
+                if let t::Ty::Adt { path, .. } = self.tys[of.0 as usize]
+                    && !self.sized.contains(&path)
+                {
+                    self.sized.push(path);
+                }
                 let kind = t::ExprKind::Size { member, of, args };
                 if proof {
                     let ty = self.proof_from_callee(n);

@@ -312,12 +312,12 @@ fn same_runtime_header(
                 && prefix(strategies,&b.strategies,signature.map(|s|s.strategies))
                 && prefix(locals,&g.locals,signature.map(|s|s.locals))
                 && prefix(type_impls,&b.type_impls,signature.map(|s|s.type_impls))
-                && a.opened_bodies.iter().chain(a.langs.iter().map(|(p,_)|p))
+                && a.opened_bodies.iter().chain(&a.sized).chain(a.langs.iter().map(|(p,_)|p))
                     .all(|&p| a.path_of(p) == b.path_of(p))
         }};
     }
     compare!(
-        path, file, module, node, lang, langs, opened_bodies;
+        path, file, module, node, lang, langs, opened_bodies, sized;
         type_params, wheres, generic, params, needs, ret, ret_mode, ret_places,
         result, result_parts, logical_results, gives, decreases, decidable, attrs,
     )

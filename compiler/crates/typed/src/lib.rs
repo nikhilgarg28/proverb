@@ -72,6 +72,10 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// The types whose sizes ([`ExprKind::Size`]) the tree names, in the
+    /// order of their first use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sized: Vec<PathId>,
     /// For each instance in `tys` of a struct or enum whose type parameters
     /// have trait bounds, what meets each bound, in the order of the
     /// parameters and then of the bounds on each, where this declaration
