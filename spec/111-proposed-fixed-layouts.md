@@ -377,7 +377,8 @@ whose size as a struct is over it. No program has a place of such a type.
 `part(b, i, n)` of `foundation::mem` is the `n` entries of `b` from entry `i`.
 The table above is written with it: the bytes of a field at offset `o` are
 `part(b, o, layout_size<T>())`, those of element `i` of an array are
-`part(b, i * layout_size<T>(), layout_size<T>())`.
+`part(b, i * layout_size<T>(), layout_size<T>())`. The unsized last field of a struct has all of
+`b`, since no other field of that struct has bytes.
 
 `unfold!` opens `bytes`, `valid` and `reads` to what the table says, in terms of
 the members of the parts, wherever the fields of the type are visible, and so
@@ -406,13 +407,19 @@ each field that is no proof, also of one that has none, in their order, and for 
 
 ```
 // for `struct Msg { kind: Kind, urgent: bool, len: u16, id: u32 }`
-logic fn Msg::valid_parts(b: List<Snap<u8>>, n: @(len(b) === layout_size<Msg>()),
+logic fn Msg::valid_parts(b: List<Snap<u8>>, n: @(fits<Msg>(len(b))),           // `len(b) === 8`
     kind: @(Kind::valid(part(b, 0, 1))), urgent: @(bool::valid(part(b, 1, 1))),
     len: @(u16::valid(part(b, 2, 2))), id: @(u32::valid(part(b, 4, 4)))) -> @(Msg::valid(b));
 ```
 
 A proof field `h: @(P)` has a parameter that is a function from the values of the fields, the
-proofs that each is read from its bytes and the proof fields before `h` to a proof of `P`.
+proofs that each is read from its bytes and the proof fields before `h` to a proof of `P`. An
+unsized struct has the law too:
+
+```
+// for `#[repr(transparent)] struct Path { text: str }`
+logic fn Path::valid_parts(b: List<Snap<u8>>, n: @(fits<Path>(len(b))), text: @(str::valid(b))) -> @(Path::valid(b));
+```
 
 `layout_fits<T>()` is the proposition that the size of `T`, of every type that
 is a part of it, and of every variant's payload in it, taken as a struct, is

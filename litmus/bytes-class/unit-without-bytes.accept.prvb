@@ -2,13 +2,20 @@
 //~ spec: bytes.value, bytes.class
 //~ rfc: 0111
 
-use foundation::mem::{FromBytes, IntoBytes};
+use foundation::logical::{List, Snap};
+use foundation::mem::{layout_size, part, FromBytes, IntoBytes, TryFromBytes};
+use std::logical::len;
 
 #[repr(C)]
 #[derive(FromBytes)]
 struct Outer {
     b: u8,
     unit: (),
+}
+
+logic fn parts(b: List<Snap<u8>>, n: @(len(b) === layout_size<Outer>()), x: @(u8::valid(part(b, 0, 1))),
+               y: @(<() as TryFromBytes>::valid(part(b, 1, 0)))) -> @(Outer::valid(b)) {
+    Outer::valid_parts(b, n, x, y)
 }
 
 fn make(n: u8) -> Outer {
