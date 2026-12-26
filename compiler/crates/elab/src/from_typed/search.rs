@@ -37,6 +37,7 @@ use proverb_store::terms::{Id, Store, Sym};
 
 use super::arrays::{AtLengths, Measured};
 use super::embedded::SetAside;
+use super::readings::reading;
 use super::term::{
     Along, Tm, abstract_term, any, any_part, app, args_of, beta_head, bind_var, bool_const,
     bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts, field, has_loose, head,
@@ -916,15 +917,6 @@ pub(super) fn known_fact(
         .or_else(|| modus_ponens(k, st, l, t, known))
 }
 
-/// [`facts`], for the `linear` procedure.
-pub(super) fn facts_in_scope(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-) -> Vec<(Tm, Tm)> {
-    facts(k, st, l)
-}
-
 /// A branch records IsBool. A function postcondition such as `gives(@c)`
 /// can instead supply its kernel equation. Both carry the same evidence.
 pub(super) fn decided(st: &Store, t: Tm) -> Option<(Tm, bool)> {
@@ -1233,8 +1225,8 @@ pub(super) fn split_fact(
     out.push((p, t));
 }
 
-/// [`split_fact`] of every fact in scope, newest first, each read through
-/// the definitions it names, and what the laws of `==` add to them.
+/// The facts that every entry in scope states, newest first
+/// ([`facts_of_entry`]), and what the laws of `==` add to them.
 pub(super) fn facts(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -1251,34 +1243,51 @@ fn facts_after(
     l: &[(String, c::LogicalTy)],
     from: usize,
 ) -> Vec<(Tm, Tm)> {
-    let defs = definitions(k, st, l);
+    reading(k, st, l, |read, st| read.facts(st, from))
+}
+
+/// [`split_fact`] of what the entry `h` of a scope states, read through the
+/// definitions `defs` of the scope.
+pub(super) fn facts_of_entry(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    h: &str,
+    b: &c::LogicalTy,
+    defs: &[(String, Tm)],
+) -> Vec<(Tm, Tm)> {
     let mut out = vec![];
-    for (h, b) in l[from..].iter().rev() {
-        let x = mk::var(st, h);
-        if let Some(t) = prop_of(b) {
-            let t = t.subst(st, &defs);
-            split_fact(k, st, x, t, &mut out);
-        } else if let Some(shape) = b.shape()
-            && let ShapeView::Scalar { r#type } = st.shape_view(shape)
-            && r#type == k.char_ty(st)
-            && let Some([nat, range]) = args_of(st, r#type, "PSigma")
-        {
-            // Scalar validity travels with the snapshot even across a call.
-            let proof = tm!(st, ["PSigma.snd" @[1, 0] nat range x]);
-            let model = tm!(st, ["PSigma.fst" @[1, 0] nat range x]);
-            let valid = tm!(st, [range model]);
-            let valid = beta_head(st, valid);
-            split_fact(k, st, proof, valid, &mut out);
-        }
-    }
-    // what the laws of `==` add to each (`logic.hole.laws`)
-    let laws = super::laws::Laws::of(st, l);
-    if !laws.is_empty() {
-        for i in 0..out.len() {
-            laws.facts_of(st, out[i], &mut out);
-        }
+    let x = mk::var(st, h);
+    if let Some(t) = prop_of(b) {
+        let t = t.subst(st, defs);
+        split_fact(k, st, x, t, &mut out);
+    } else if let Some(shape) = b.shape()
+        && let ShapeView::Scalar { r#type } = st.shape_view(shape)
+        && r#type == k.char_ty(st)
+        && let Some([nat, range]) = args_of(st, r#type, "PSigma")
+    {
+        // Scalar validity travels with the snapshot even across a call.
+        let proof = tm!(st, ["PSigma.snd" @[1, 0] nat range x]);
+        let model = tm!(st, ["PSigma.fst" @[1, 0] nat range x]);
+        let valid = tm!(st, [range model]);
+        let valid = beta_head(st, valid);
+        split_fact(k, st, proof, valid, &mut out);
     }
     out
+}
+
+/// `facts` and what the laws of `==` in `l` add to each (`logic.hole.laws`).
+pub(super) fn with_laws(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    mut facts: Vec<(Tm, Tm)>,
+) -> Vec<(Tm, Tm)> {
+    let laws = super::laws::Laws::of(st, l);
+    if !laws.is_empty() {
+        for i in 0..facts.len() {
+            laws.facts_of(st, facts[i], &mut facts);
+        }
+    }
+    facts
 }
 
 /// The defined variables of `l` (`core.ctx`) that search reads through, each
@@ -1295,20 +1304,30 @@ fn definitions(
 ) -> Vec<(String, Tm)> {
     let mut out: Vec<(String, Tm)> = vec![];
     for (x, a) in l {
-        let c::LogicalTy::Defined { r#type, value } = a else {
-            continue;
-        };
-        let read = named_value(st, *value)
-            || r#type.shape().is_some_and(|s| match st.shape_view(s) {
-                ShapeView::Scalar { r#type } => is_const(st, r#type, "Bool"),
-                _ => field_names(k.snaps(), st, s).is_some(),
-            });
-        if read {
-            let value = value.subst(st, &out);
+        if let Some(value) = defined_value(k, st, a, &out) {
             out.push((x.clone(), value));
         }
     }
     out
+}
+
+/// The value of an entry `a` that is one of the [`definitions`], read through
+/// those before it.
+pub(super) fn defined_value(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    a: &c::LogicalTy,
+    before: &[(String, Tm)],
+) -> Option<Tm> {
+    let c::LogicalTy::Defined { r#type, value } = a else {
+        return None;
+    };
+    let read = named_value(st, *value)
+        || r#type.shape().is_some_and(|s| match st.shape_view(s) {
+            ShapeView::Scalar { r#type } => is_const(st, r#type, "Bool"),
+            _ => field_names(k.snaps(), st, s).is_some(),
+        });
+    read.then(|| value.subst(st, before))
 }
 
 /// A logical `if` goal, `Bool.rec M F T d (Eq.refl d)` (the condition
