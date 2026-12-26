@@ -162,24 +162,39 @@ impl Library {
         }
     }
 
+    /// What `write` makes, each term as its id in the library's store.
+    fn with_ids<T>(&self, write: impl FnOnce() -> T) -> T {
+        let mut st = Store::over_sealed(self.terms.clone());
+        c::terms::with_ids(&mut st, write)
+    }
+
     /// The library as it is stored, for its target: a container
     /// (`proverb_store::container`) filed under [`STAMP`] whose sections
     /// are the library's term store (the prelude's terms included, at their
     /// ids), and its program and elaboration's view in postcard, each term
     /// written as its id in that store ([`c::terms::with_ids`]).
     fn write(&self) -> Result<Vec<u8>, postcard::Error> {
-        let terms = self.terms.write();
-        let mut st = Store::over_sealed(self.terms.clone());
         let mut header = self.program.clone();
         let bodies = std::mem::take(&mut header.bodies);
-        let (program, env) = c::terms::with_ids(&mut st, || {
-            let signatures = std::mem::take(&mut header.fns).write_image()?;
-            let program = pair(
-                &postcard::to_allocvec(&(&header, signatures))?,
+        let signatures = std::mem::take(&mut header.fns);
+        let program = || {
+            Ok::<_, postcard::Error>(pair(
+                &postcard::to_allocvec(&(&header, signatures.write_image()?))?,
                 &bodies.write_image()?,
-            );
-            Ok::<_, postcard::Error>((program, self.env.write_image()?))
-        })?;
+            ))
+        };
+        let (terms, program, env) = std::thread::scope(|s| {
+            let terms = s.spawn(|| self.terms.write());
+            // Core bodies nest deeply
+            let program = std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn_scoped(s, || self.with_ids(program))
+                .expect("a thread to write the program");
+            let env = self.with_ids(|| self.env.write_image());
+            let done = "a part of the library is written";
+            (terms.join().expect(done), program.join().expect(done), env)
+        });
+        let (program, env) = (program?, env?);
         Ok(container::write(
             Header {
                 key: STAMP,
@@ -501,7 +516,9 @@ fn load_or_make(
 /// `threads` is a worker count (0 uses every core).
 pub fn make(target: Target, threads: usize) -> Result<Library, String> {
     let (st, program, env) = made(target, threads)?;
-    Library::kept(target, &st, program, env)
+    let library = Library::kept(target, &st, program, env);
+    proverb_work::free_aside(st);
+    library
 }
 
 /// Use exactly the same target for source selection and proof checking.
@@ -515,6 +532,7 @@ fn made(
     let mut st = c::new_store();
     let (program, env) =
         proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked, threads)?;
+    proverb_work::free_aside((resolved, checked));
     if let Some(found) = proverb_core::generics::instances::check(&program) {
         return Err(found.error().to_string());
     }

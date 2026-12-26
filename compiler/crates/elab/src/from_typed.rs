@@ -18,7 +18,7 @@
 //! What this stage does not cover yet is reported, by the source node, as
 //! [`Unsupported`]; nothing is guessed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
 use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
@@ -26,7 +26,7 @@ use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
 use proverb_core::shared::{SharedTerm, SharedTm};
 use std::fmt;
 use std::mem;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
@@ -299,6 +299,8 @@ pub struct Env {
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: LayeredMap<String, Interface>,
+    #[serde(skip)]
+    opened: OpenedHelpers,
     /// The logical members that the contracts of each trait's members call,
     /// by the trait's path and the member's name: what an implementation
     /// may write out (`gen.trait.contract.restate`).
@@ -667,11 +669,21 @@ impl Env {
     /// stored library.
     pub fn freeze(&mut self) {
         // An image does not store these.
-        for def in self.logic_fns.local_mut() {
-            def.proof_sites = None;
-            def.adapter = None;
-            def.derived = None;
-            def.signature = vec![];
+        let left: Vec<_> = (self.logic_fns.local_mut())
+            .map(|def| {
+                (
+                    def.proof_sites.take(),
+                    def.adapter.take(),
+                    def.derived.take(),
+                    std::mem::take(&mut def.signature),
+                )
+            })
+            .filter(|(sites, adapter, derived, signature)| {
+                sites.is_some() || adapter.is_some() || derived.is_some() || !signature.is_empty()
+            })
+            .collect();
+        if !left.is_empty() {
+            proverb_work::free_aside(left);
         }
         self.share();
     }
@@ -890,6 +902,50 @@ pub struct Interface {
     /// them (`gen.assoc`).
     #[serde(default)]
     families: BTreeMap<String, c::TmTree>,
+    #[serde(skip)]
+    projections: Projections,
+}
+
+/// The projection of each member of an [`Interface`] over the interface's
+/// parameters.
+type Projections = Remembered<OnceLock<Vec<OnceLock<c::TmTree>>>>;
+
+/// The generic helpers opened at large types.
+type OpenedHelpers = Remembered<Mutex<HashMap<OpenedHelper, c::TmTree>>>;
+
+/// A logic fn, its generic arguments, and how deep in opened helpers the
+/// call stands.
+#[derive(PartialEq, Eq, Hash)]
+struct OpenedHelper {
+    name: String,
+    args: Vec<c::TmTree>,
+    fuel: usize,
+}
+
+/// What was computed from the value that holds it, kept to be asked for
+/// again. It is no part of that value: a copy, which may be changed, starts
+/// with none of it.
+#[derive(Default)]
+struct Remembered<T>(T);
+
+impl<T: Default> Clone for Remembered<T> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl<T> PartialEq for Remembered<T> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl<T> Eq for Remembered<T> {}
+
+impl<T> fmt::Debug for Remembered<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("..")
+    }
 }
 
 /// A trait's bound `where X: J<..>` on a type that is not one of its
@@ -1383,6 +1439,7 @@ impl Env {
             scope_trait: None,
             scope_trait_mut: None,
             interfaces: LayeredMap::new(),
+            opened: OpenedHelpers::default(),
             contract_calls: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             trait_bounds: LayeredMap::new(),
@@ -4167,6 +4224,7 @@ fn build_interface(
         wheres: vec![],
         supers: vec![],
         families,
+        projections: Projections::default(),
     };
     let built = (|| -> Option<()> {
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {

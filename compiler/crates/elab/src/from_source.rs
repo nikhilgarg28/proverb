@@ -309,6 +309,7 @@ pub fn stored_std_library(
     // Only erasure reads a library body again.
     let mut program = program.stored_library(st, logic)?;
     seal_implementations(resolved, &std, &mut program, &mut env);
+    proverb_work::free_aside(std);
     env.freeze();
     Ok((program, env))
 }

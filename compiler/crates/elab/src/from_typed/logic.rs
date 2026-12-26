@@ -29,7 +29,7 @@ use proverb_core::shared::SharedTm;
 use proverb_typed as t;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3468,22 +3468,7 @@ impl Types<'_> {
             }
             Some(t::ImplRef::Bound(by, ty)) => {
                 let (args, dict) = self.bound_witness(node, by, *ty, interface)?;
-                let laws: Vec<bool> = iface
-                    .members
-                    .iter()
-                    .map(|(n, _)| iface.laws.contains(n))
-                    .collect();
-                let field = |j| {
-                    project_field(
-                        self.env,
-                        (&iface.name, &iface.params),
-                        &iface.members,
-                        &laws,
-                        &args,
-                        j,
-                        dict.clone(),
-                    )
-                };
+                let field = |j| iface.projection(self.env, &args, j, dict.clone());
                 // its type: the interface's at the arguments, the members
                 // it names projected from the same witness
                 let written = &iface.members[at].1;
@@ -3787,16 +3772,8 @@ impl Types<'_> {
             let Some(at) = owner.members.iter().position(|(n, _)| *n == field) else {
                 return unsupported(node, "a `where` bound whose trait has no interface");
             };
-            let laws: Vec<bool> = owner
-                .members
-                .iter()
-                .map(|(n, _)| owner.laws.contains(n))
-                .collect();
-            let dict = project_field(
+            let dict = owner.projection(
                 self.env,
-                (&owner.name, &owner.params),
-                &owner.members,
-                &laws,
                 &vals,
                 at,
                 c::TmTree::Var {
@@ -4948,23 +4925,27 @@ pub(super) fn project_field(
     b: c::TmTree,
 ) -> c::TmTree {
     use super::holes::{shift, subst_under};
-    let inst: Vec<(String, c::TmTree)> = params.iter().cloned().zip(args.iter().cloned()).collect();
+    // The parameters at `args`, moved under `by` binders.
+    let under = |by| -> Vec<(String, c::TmTree)> {
+        let args = args.iter().map(|a| shift(a, by));
+        params.iter().cloned().zip(args).collect()
+    };
     let mut minor = c::TmTree::Bound {
         i: (fields.len() - 1 - at) as u32,
     };
-    for (name, ty) in fields.iter().rev() {
+    for (i, (name, ty)) in fields.iter().enumerate().rev() {
         let body = super::trees::abstract_var(&minor, &field_var(name), 0).unwrap_or(minor);
         minor = c::TmTree::Lam {
-            domain: Arc::new(subst_under(ty, &inst)),
+            // under the fields before it
+            domain: Arc::new(subst_under(ty, &under(i as u32))),
             body: Arc::new(body),
         };
     }
     let whole = t_::apps(t_::c(path, &[]), args.iter().cloned());
     // The field's type at the motive's value: the earlier fields it names
     // projected from that value.
-    let under: Vec<c::TmTree> = args.iter().map(|a| shift(a, 1)).collect();
-    let mut at_d: Vec<(String, c::TmTree)> =
-        params.iter().cloned().zip(under.iter().cloned()).collect();
+    let mut at_d = under(1);
+    let shifted: Vec<c::TmTree> = args.iter().map(|a| shift(a, 1)).collect();
     let ty = &fields[at].1;
     for (i, (name, _)) in fields[..at].iter().enumerate() {
         let x = field_var(name);
@@ -4974,7 +4955,7 @@ pub(super) fn project_field(
                 (path, params),
                 fields,
                 proofs,
-                &under,
+                &shifted,
                 i,
                 c::TmTree::Bound { i: 0 },
             );
@@ -5006,20 +4987,44 @@ pub(super) fn project_interface(
     w: c::TmTree,
 ) -> Option<c::TmTree> {
     let at = interface.members.iter().position(|(n, _)| n == name)?;
-    let laws: Vec<bool> = interface
-        .members
-        .iter()
-        .map(|(n, _)| interface.laws.contains(n))
-        .collect();
-    Some(project_field(
-        env,
-        (&interface.name, &interface.params),
-        &interface.members,
-        &laws,
-        args,
-        at,
-        w,
-    ))
+    Some(interface.projection(env, args, at, w))
+}
+
+impl super::Interface {
+    /// The member `at` of the witness `w` of the interface at `args`: its
+    /// projection over the interface's parameters, made once, at `args`.
+    pub(super) fn projection(
+        &self,
+        env: &super::Env,
+        args: &[c::TmTree],
+        at: usize,
+        w: c::TmTree,
+    ) -> c::TmTree {
+        let of = |args: &[c::TmTree], w| {
+            let laws: Vec<bool> = (self.members.iter())
+                .map(|(n, _)| self.laws.contains(n))
+                .collect();
+            let whole = (self.name.as_str(), &self.params[..]);
+            project_field(env, whole, &self.members, &laws, args, at, w)
+        };
+        if args.len() != self.params.len() {
+            return of(args, w);
+        }
+        const WITNESS: &str = "$witness";
+        let made = (self.projections.0)
+            .get_or_init(|| self.members.iter().map(|_| OnceLock::new()).collect());
+        let projection = made[at].get_or_init(|| {
+            let vars: Vec<_> = (self.params.iter())
+                .map(|x| c::TmTree::Var { x: x.clone() })
+                .collect();
+            of(&vars, c::TmTree::Var { x: WITNESS.into() })
+        });
+        let mut inst: Vec<_> = (self.params.iter().cloned())
+            .zip(args.iter().cloned())
+            .collect();
+        inst.push((WITNESS.into(), w));
+        super::holes::subst_under(projection, &inst)
+    }
 }
 
 impl Types<'_> {
@@ -8599,25 +8604,12 @@ impl Types<'_> {
             .iter()
             .map(|x| T::Var { x: x.clone() })
             .collect();
-        let laws: Vec<_> = iface
-            .members
-            .iter()
-            .map(|(n, _)| iface.laws.contains(n))
-            .collect();
         let fields: Vec<_> = iface
             .members
             .iter()
             .enumerate()
             .map(|(j, (n, _))| {
-                let projection = project_field(
-                    self.env,
-                    (&iface.name, &iface.params),
-                    &iface.members,
-                    &laws,
-                    &args,
-                    j,
-                    T::Var { x: dict.clone() },
-                );
+                let projection = iface.projection(self.env, &args, j, T::Var { x: dict.clone() });
                 (projection, field_var(n))
             })
             .collect();
@@ -8698,17 +8690,22 @@ impl Types<'_> {
             .expect("closed specialization allocates no proof slots");
     }
 
+    /// [`Self::specialize_large`], where the proofs that an opened helper
+    /// leaves to the search are asked for at `site`. Says whether every
+    /// caller gets this result, also a later one or one with another site:
+    /// no helper had proofs to ask for, or was still without its definition.
     fn specialize_scoped(
         &self,
         term: &mut c::TmTree,
         fuel: usize,
         site: &mut Option<(t::NodeId, &mut Scope)>,
-    ) -> R<()> {
+    ) -> R<bool> {
         use super::opening::spine;
         use c::TmTree as T;
         if fuel == 0 {
-            return Ok(());
+            return Ok(true);
         }
+        let mut settled = true;
         if let Some((name, _, args)) = spine(term) {
             if let Some(base) = name.strip_suffix(".interface.rec")
                 && let Some(iface) = self
@@ -8720,7 +8717,7 @@ impl Types<'_> {
             {
                 let n = iface.params.len();
                 let mut receiver = args[n + 2].clone();
-                self.specialize_large(&mut receiver, fuel - 1);
+                settled &= self.specialize_scoped(&mut receiver, fuel - 1, &mut None)?;
                 if let Some((ctor, _, fields)) = spine(&receiver)
                     && ctor
                         .strip_prefix("$semantic.")
@@ -8732,7 +8729,7 @@ impl Types<'_> {
                     let mut arm = args[n + 1];
                     for _ in &iface.members {
                         let T::Lam { body, .. } = arm else {
-                            return Ok(());
+                            return Ok(settled);
                         };
                         arm = body;
                     }
@@ -8743,7 +8740,7 @@ impl Types<'_> {
                             fields[fields.len() - 1 - *i as usize].clone(),
                             args[n + 3..].iter().copied().cloned(),
                         );
-                        return self.specialize_scoped(term, fuel - 1, site);
+                        return Ok(self.specialize_scoped(term, fuel - 1, site)? && settled);
                     }
                 }
             }
@@ -8763,38 +8760,27 @@ impl Types<'_> {
                 let head = t_::c(&format!("$semantic.{name}"), &[level]);
                 *term = t_::apps(head, args.into_iter().cloned());
                 rename_interface(term, &iface.name);
-                return Ok(());
+                return Ok(settled);
             }
             if args.iter().any(|a| self.env.large(a)) && self.env.logic_generics.contains_key(name)
             {
                 let n = self.own_generic_vars(name).len();
-                if n > 0
-                    && args.len() >= n
-                    && args[..n].iter().any(|a| self.env.large(a))
-                    && let Some(def) = self.definition(name)
-                    && !def.elided
-                    && !def.opaque
-                    && !def.recursive
-                    && def.fuel.is_none()
-                    && (def.holes.is_empty() || site.is_some())
-                {
-                    // Opening a wrapper can expose another helper whose
-                    // generic carrier was small at its definition. Rebind
-                    // its proof requests in the same caller as the wrapper.
-                    let f = if !def.holes.is_empty()
-                        && let Some((node, scope)) = site
-                    {
-                        let fresh = Self::fresh_proof_slots(*node, scope, &def.holes)?;
-                        let (ty, value) = (def.ty.renumber(&fresh), def.value.renumber(&fresh));
-                        Self::specialized_lambda(&ty, &value, &args[..n])
-                    } else {
-                        Self::specialized_lambda(&def.ty, &def.value, &args[..n])
-                    };
-                    let Some(f) = f else {
-                        return Ok(());
-                    };
-                    *term = t_::apps(f, args[n..].iter().copied().cloned());
-                    return self.specialize_scoped(term, fuel - 1, site);
+                if n > 0 && args.len() >= n && args[..n].iter().any(|a| self.env.large(a)) {
+                    match self.opened(name, &args[..n], fuel, site)? {
+                        Opened::Kept { settled: always } => settled &= always,
+                        Opened::At {
+                            helper,
+                            settled: always,
+                        } => {
+                            settled &= always;
+                            let mut rest: Vec<_> = args[n..].iter().copied().cloned().collect();
+                            for a in &mut rest {
+                                settled &= self.specialize_scoped(a, fuel - 1, site)?;
+                            }
+                            *term = t_::apps(helper, rest);
+                            return Ok(settled);
+                        }
+                    }
                 }
             }
         }
@@ -8813,17 +8799,75 @@ impl Types<'_> {
         }
         match term {
             T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
-                self.specialize_scoped(Arc::make_mut(f), fuel, site)?;
-                self.specialize_scoped(Arc::make_mut(a), fuel, site)?;
+                settled &= self.specialize_scoped(Arc::make_mut(f), fuel, site)?;
+                settled &= self.specialize_scoped(Arc::make_mut(a), fuel, site)?;
             }
             T::LetE { ty, value, body } => {
-                self.specialize_scoped(Arc::make_mut(ty), fuel, site)?;
-                self.specialize_scoped(Arc::make_mut(value), fuel, site)?;
-                self.specialize_scoped(Arc::make_mut(body), fuel, site)?;
+                settled &= self.specialize_scoped(Arc::make_mut(ty), fuel, site)?;
+                settled &= self.specialize_scoped(Arc::make_mut(value), fuel, site)?;
+                settled &= self.specialize_scoped(Arc::make_mut(body), fuel, site)?;
             }
             _ => {}
         }
-        Ok(())
+        Ok(settled)
+    }
+
+    /// The generic helper `name` opened at `args`, its generic prefix, of
+    /// which one is large, and specialized with one less than `fuel`. The
+    /// definitions of a corporation open the same few helpers at the same
+    /// arguments many times over, so what every caller gets is kept.
+    fn opened(
+        &self,
+        name: &str,
+        args: &[&c::TmTree],
+        fuel: usize,
+        site: &mut Option<(t::NodeId, &mut Scope)>,
+    ) -> R<Opened> {
+        let Some(def) = self.definition(name) else {
+            return Ok(Opened::Kept { settled: false });
+        };
+        if def.elided || def.opaque || def.recursive || def.fuel.is_some() {
+            return Ok(Opened::Kept { settled: true });
+        }
+        if !def.holes.is_empty() {
+            let Some((node, scope)) = site else {
+                return Ok(Opened::Kept { settled: false });
+            };
+            // Opening a wrapper can expose another helper whose generic
+            // carrier was small at its definition. Rebind its proof
+            // requests in the same caller as the wrapper.
+            let fresh = Self::fresh_proof_slots(*node, scope, &def.holes)?;
+            let (ty, value) = (def.ty.renumber(&fresh), def.value.renumber(&fresh));
+            let Some(mut helper) = Self::specialized_lambda(&ty, &value, args) else {
+                return Ok(Opened::Kept { settled: false });
+            };
+            self.specialize_scoped(&mut helper, fuel - 1, site)?;
+            return Ok(Opened::At {
+                helper,
+                settled: false,
+            });
+        }
+        let key = super::OpenedHelper {
+            name: name.to_string(),
+            args: args.iter().copied().cloned().collect(),
+            fuel,
+        };
+        let known = self.env.opened.0.lock().unwrap().get(&key).cloned();
+        if let Some(helper) = known {
+            return Ok(Opened::At {
+                helper,
+                settled: true,
+            });
+        }
+        let Some(mut helper) = Self::specialized_lambda(&def.ty, &def.value, args) else {
+            return Ok(Opened::Kept { settled: true });
+        };
+        let settled = self.specialize_scoped(&mut helper, fuel - 1, site)?;
+        if settled {
+            let mut opened = self.env.opened.0.lock().unwrap();
+            opened.insert(key, helper.clone());
+        }
+        Ok(Opened::At { helper, settled })
     }
 
     fn logical_constant(&self, path: &str) -> c::TmTree {
@@ -11913,6 +11957,15 @@ fn rename_interface(term: &mut c::TmTree, interface: &str) {
         }
         _ => {}
     }
+}
+
+/// What [`Types::opened`] makes of a call of a generic helper. `settled`
+/// is as in [`Types::specialize_scoped`].
+enum Opened {
+    /// The call names the helper as before.
+    Kept { settled: bool },
+    /// The helper's body at its generic arguments, specialized.
+    At { helper: c::TmTree, settled: bool },
 }
 
 // Option's ordinary model ranges over small types. Its proof-only
