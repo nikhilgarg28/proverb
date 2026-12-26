@@ -2960,7 +2960,8 @@ impl CheckedLogicEnv {
     /// are declared, and take the place of those at `last` in this one. The
     /// others stand: the caller has found that they name none of the former,
     /// directly or through others, and that every row that differs is among
-    /// them. Nothing that was worked out before is kept, for it can be about
+    /// them. That each row stands after those that it uses is the caller's too:
+    /// one that only moved was admitted before, and its place is not looked at. Nothing that was worked out before is kept, for it can be about
     /// them. None when one is not admitted: only a check in full order can
     /// say why.
     pub(crate) fn exchange(
