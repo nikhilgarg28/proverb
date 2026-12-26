@@ -1,0 +1,13 @@
+//~ question: May a program use the equation of the measure of `Box`, whose fields are private?
+//~ spec: types.snapshot.size
+//~ rfc: 0154
+
+use std::boxed::Box;
+use std::logical::Snap;
+
+logic fn positive(b: Snap<Box<u32, Malloc>>) -> @(0 < Box::measure_by(b, |_v| 1)) {
+    let whole = Box::measure_eq(b, |_v| 1); //~ error[P0204]: the field `ptr` of `Box` is visible only in its module and descendants
+    _
+}
+
+fn main() {}
