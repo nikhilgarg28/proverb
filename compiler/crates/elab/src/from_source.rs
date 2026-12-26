@@ -23,22 +23,26 @@ pub enum ForeignDecl {
 
 /// Keep publication outside Core. Type checking already establishes the
 /// permitted C value shapes. Diagnose backend limitations at the declaring
-/// source, including unused layouts and transparent aliases.
+/// source, including unused layouts and transparent aliases. `concerned` are
+/// the files with a declaration that has the word `extern`, or more.
 pub fn foreign_declarations(
     resolved: &Resolved,
     sigs: &proverb_types::Sigs,
+    concerned: &[bool],
     mut emit: impl FnMut(ForeignDecl),
 ) -> Result<(), Box<(proverb_resolve::FileId, proverb_syntax::Diagnostic)>> {
     use proverb_core::chapter13::Ty;
-    use proverb_resolve::{ItemId, ItemKind, Vis};
+    use proverb_resolve::{ItemKind, Vis};
     use proverb_syntax::Diagnostic;
     use proverb_types::{IntTy, Kind, typed_out::item_path};
     let kind = |ty| sigs.interner.global_kind(ty);
-    for (n, item) in resolved.world.items.iter().enumerate() {
-        if resolved.world.in_std(item.module) {
+    if !concerned.contains(&true) {
+        return Ok(());
+    }
+    for (id, item) in resolved.world.items.iter() {
+        if resolved.world.in_std(item.module) || !concerned[item.file.0 as usize] {
             continue;
         }
-        let id = ItemId(n as u32);
         let public = item.vis == Vis::Public;
         let unsupported = |at, label| {
             let d = Diagnostic::new(
@@ -418,7 +422,10 @@ pub fn chapter13_override(
         own,
         Some(&checked.sigs.identities),
         &env,
-        &exported,
+        c::kernel::Base {
+            program: &exported,
+            kernel: Some(&prefix),
+        },
         1.into(),
         None,
     )?;
@@ -464,9 +471,11 @@ fn seal_implementations(
             }
         }
     }
-    for def in &mut program.definitions {
-        if hidden.contains(def.name.as_str()) {
+    for i in 0..program.definitions.len() {
+        if hidden.contains(program.definitions.name(i)) {
+            let mut def = program.definitions.get(i).expect("a definition").clone();
             def.opaque_body = true;
+            program.definitions.set(i, def);
         }
     }
 }
@@ -487,34 +496,124 @@ pub fn chapter13_program_after(
         own_trees(resolved, checked)?,
         Some(&checked.sigs.identities),
         std_env,
-        library,
+        library.into(),
         1.into(),
         None,
     )
 }
 
 /// Elaborate independent declarations against the same immutable environment.
-pub fn chapter13_program_parallel(
+pub fn chapter13_program_parallel<'b>(
     st: &mut Store,
     resolved: &Resolved,
     checked: impl Into<crate::from_typed::Exported>,
     std_env: &Env,
-    library: &c::Program,
+    library: impl Into<c::kernel::Base<'b>>,
     schedule: proverb_work::Schedule<'_>,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let (checked, cache) = checked.into().consume(cache);
+    let (program, origins) = chapter13_revision(
+        st,
+        resolved,
+        checked,
+        std_env,
+        library,
+        schedule,
+        cache,
+        &mut |_, _| Ok(None),
+    )?;
+    Ok((program, origins.into_iter().collect()))
+}
+
+/// Elaborate a program and add its host entries (`entry`), which have no
+/// origins. Where the host refuses one, the caller will reject the program,
+/// and the session keeps none of it. The client pages are shared with the
+/// next live revision.
+#[allow(clippy::too_many_arguments)]
+pub fn chapter13_revision<'b>(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: impl Into<crate::from_typed::Exported>,
+    std_env: &Env,
+    library: impl Into<c::kernel::Base<'b>>,
+    schedule: proverb_work::Schedule<'_>,
+    mut cache: Option<&mut crate::from_typed::ElaborationCache>,
+    host: &mut crate::entry::Host<'_>,
+) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
+    let checked = checked.into();
+    let library = library.into();
+    let base = library.program;
+    if let Some(live) = cache.as_deref_mut()
+        && let Some(output) = live.replace(st, std_env, base, &checked, schedule.threads, host)
+    {
+        if cfg!(debug_assertions) {
+            assert_replaced(
+                st, resolved, checked, std_env, base, schedule, live, host, &output,
+            );
+        }
+        return output.map_err(elaboration_stop);
+    }
+    let version = checked.export_version();
+    let (checked, replay) = checked.consume(cache.as_deref_mut());
     let identities = checked.sigs.identities.clone();
     let own = collect_trees(typed_out::into_shared(resolved, checked))?;
-    elaborate_client(
+    let (mut program, mut origins) = elaborate_client(
         st,
         own,
         Some(&identities),
         std_env,
         library,
         schedule,
-        cache,
-    )
+        replay,
+    )?;
+    let entries = crate::entry::add(&mut program, base.fns.len(), host).ok();
+    if let Some(live) = cache.as_deref_mut() {
+        live.place(base, &mut program, &mut origins);
+    }
+    let mut origins = origins.into();
+    if let Some((live, entries)) = cache.zip(entries) {
+        live.retain_assembly(version, base, &mut program, &mut origins, entries);
+    }
+    Ok((program, origins))
+}
+
+type Revised = Result<
+    (c::Program, proverb_core::layered::LayeredVec<FnOrigins>),
+    crate::from_typed::Unsupported,
+>;
+
+/// Compare a program in which functions were replaced with one elaborated
+/// as a whole. A session chose the order of its rows, never what each is.
+#[allow(clippy::too_many_arguments)]
+fn assert_replaced(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: crate::from_typed::Exported,
+    std_env: &Env,
+    library: &c::Program,
+    schedule: proverb_work::Schedule<'_>,
+    live: &mut crate::from_typed::ElaborationCache,
+    host: &mut crate::entry::Host<'_>,
+    output: &Revised,
+) {
+    let (checked, _) = checked.consume(None);
+    let identities = checked.sigs.identities.clone();
+    let Ok(own) = collect_trees(typed_out::into_shared(resolved, checked)) else {
+        unreachable!("every declaration was exported");
+    };
+    let env = std_env
+        .clone()
+        .source(&own)
+        .with_inputs(st, &own, schedule.threads);
+    let whole = after_with_workers(st, &env, &own, library, schedule, Some(&identities), None);
+    match (whole, output) {
+        (Ok((mut program, origins)), Ok(edited)) => {
+            let _ = crate::entry::add(&mut program, library.fns.len(), host);
+            live.assert_revision(&env, library, program, origins, edited);
+        }
+        (Err(_), Err(_)) => {}
+        (whole, _) => panic!("an edit left another verdict: {:?}", whole.err()),
+    }
 }
 
 fn elaborate_client(
@@ -522,7 +621,7 @@ fn elaborate_client(
     own: Vec<impl crate::from_typed::Tree>,
     identities: Option<&proverb_types::identity::Identities>,
     std_env: &Env,
-    library: &c::Program,
+    library: c::kernel::Base<'_>,
     schedule: proverb_work::Schedule<'_>,
     cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
@@ -2085,8 +2184,7 @@ impl Test for S {
         )
         .unwrap();
         let method = origins.iter().find(|o| o.contract.is_some()).unwrap();
-        let keys: proverb_core::intern::FxMap<_, _> =
-            origins.iter().flat_map(|o| o.scheduling_keys()).collect();
+        let origins = proverb_core::layered::LayeredVec::from(origins.clone());
         let requests = Requests::default();
         let _ticket = requests.request(method.identity.unwrap(), Priority::Blocking);
         let plan = c::check::BodySchedule {
@@ -2094,7 +2192,7 @@ impl Test for S {
                 threads: 1,
                 requests: Some(&requests),
             },
-            identity: &|name| keys.get(name).copied(),
+            identity: &|name| FnOrigins::scheduled(&origins, name),
         };
         let mut control = p.clone();
         c::check::check_and_fill(&mut st, &mut control, &FactSearch, None, 1).unwrap();
@@ -2526,7 +2624,7 @@ impl Get for S {
             let st = &mut c::new_store();
             let library = Env::of(st, 64, &std);
             let extended = library.clone().with(st, &own);
-            let (path, definition) = library.logic_fns.iter().next().expect("std logic");
+            let (path, definition) = library.logic_fns.all().pop_first().expect("std logic");
             assert!(
                 std::ptr::eq(definition, &extended.logic_fns[path]),
                 "{name}: extending the environment copied a library definition"

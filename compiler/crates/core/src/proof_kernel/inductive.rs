@@ -27,8 +27,8 @@
 //! `T.proj#i` is field `i` (Lean's `Expr.proj`), what the recursor gives on
 //! a value that is not known to be a constructor's.
 
-use super::memo::Reach;
-use super::{Context, HashMap, Id, Kernel, Node, Result, Values};
+use super::{Context, Definition, HashMap, Id, Kernel, Node, Reach, Result, Values};
+use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
 use proverb_store::terms::Sym;
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,45 @@ impl Inductive {
     /// Its type and its constructors' types.
     pub fn terms(&self) -> impl Iterator<Item = &SharedTerm> {
         std::iter::once(&self.r#type).chain(self.ctors.iter().map(|c| &c.r#type))
+    }
+
+    fn constants(&self) -> impl Iterator<Item = &str> {
+        self.terms().flat_map(SharedTerm::constants)
+    }
+}
+
+/// Where each declaration stands in the order of admission: a definition at
+/// its number, counted from one, and an inductive type at the place of the
+/// definition that it follows, or at 0 before them all. Types that share a
+/// place are in list order.
+pub(super) struct Places<'d> {
+    of: HashMap<&'d str, usize>,
+}
+
+impl<'d> Places<'d> {
+    /// Those of `definitions` and of the `inductives` declared with them.
+    pub(super) fn new(
+        definitions: &'d LayeredVec<Arc<Definition>>,
+        inductives: impl Iterator<Item = &'d Inductive>,
+    ) -> Self {
+        let definitions = definitions.iter().map(|d| d.name.as_str());
+        let mut places = Self {
+            of: definitions.zip(1..).collect(),
+        };
+        for i in inductives {
+            if let Some(at) = places.after(i) {
+                places.of.insert(&i.name, at);
+            }
+        }
+        places
+    }
+
+    /// The place of `i`, unless it follows no definition here.
+    pub(super) fn after(&self, i: &Inductive) -> Option<usize> {
+        match &i.after {
+            None => Some(0),
+            Some(d) => self.of.get(d.as_str()).copied(),
+        }
     }
 }
 
@@ -486,20 +525,7 @@ impl Kernel {
 
     /// Whether an admitted inductive declaration is a proposition.
     pub(super) fn is_prop(&self, t: &str) -> bool {
-        self.inductives.get(t).is_some_and(|a| a.is_prop())
-    }
-
-    /// Admit, in order, those of `inductives` that follow the definition
-    /// `after`, or precede every definition.
-    pub(super) fn admit_inductives_after(
-        &mut self,
-        inductives: &[Inductive],
-        after: Option<&str>,
-    ) -> Result<()> {
-        inductives
-            .iter()
-            .filter(|i| i.after.as_deref() == after)
-            .try_for_each(|i| self.admit_inductive(i))
+        self.inductives.get(t).is_some_and(|i| i.is_prop())
     }
 
     /// Whether `n` is an admitted definition.
@@ -510,21 +536,21 @@ impl Kernel {
     /// Whether `i` rests on an admitted definition: it follows one, or it
     /// names one.
     pub(super) fn rests_on_definition(&self, i: &Inductive) -> bool {
-        let admitted = |n: &str| self.is_definition(n);
-        let names_one = |t: &SharedTerm| t.constants().into_iter().any(admitted);
-        i.after.as_deref().is_some_and(admitted)
-            || names_one(&i.r#type)
-            || i.ctors.iter().any(|c| names_one(&c.r#type))
+        i.after.as_deref().is_some_and(|d| self.is_definition(d))
+            || i.constants().any(|n| self.is_definition(n))
     }
 
-    /// Take out an admitted inductive declaration, from a kernel that has
-    /// checked nothing with it.
-    pub(super) fn forget_inductive(&mut self, i: &Inductive) {
-        self.inductives.remove(&i.name);
-        self.inductive_types.remove(&i.name);
-        for c in &i.ctors {
-            self.ctor_of.remove(&c.name);
-        }
+    /// A constant that `i` names whose declaration comes after `place`.
+    pub(super) fn named_past<'i>(
+        &self,
+        places: &Places<'_>,
+        place: usize,
+        i: &'i Inductive,
+    ) -> Option<&'i str> {
+        i.constants().find(|&n| {
+            let declaration = self.inductive_of(n).unwrap_or(n);
+            (places.of.get(declaration)).is_some_and(|at| *at > place)
+        })
     }
 
     /// Check and add an inductive declaration (RFC 0031, RFC 0070).
@@ -603,6 +629,16 @@ impl Kernel {
             }),
         );
         Ok(())
+    }
+
+    /// Take an admitted type away. Nothing that stays may name it, and no
+    /// table may hold anything worked out while it was there.
+    pub(super) fn withdraw_inductive(&mut self, i: &Inductive) {
+        self.inductive_types.remove(&i.name);
+        self.inductives.remove(&i.name);
+        for c in &i.ctors {
+            self.ctor_of.remove(&c.name);
+        }
     }
 
     /// The type's constructors and the auxiliary types of its nested

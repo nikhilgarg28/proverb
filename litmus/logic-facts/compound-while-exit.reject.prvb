@@ -1,0 +1,11 @@
+//~ question: Is it unknown after `while a && b` which of the two is false?
+//~ rfc: 0155
+//~ spec: logic.facts.loop-exit
+
+fn f(n: u32, b: bool) {
+    let mut i = 0;
+    while i < n && b {
+        i = i + 1;
+    }
+    prove!(!b); //~ error[P0312]: cannot prove `(!b)`
+}

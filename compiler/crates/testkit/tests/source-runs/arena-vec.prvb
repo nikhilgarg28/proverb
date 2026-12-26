@@ -21,9 +21,9 @@ fn sum_below<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, al
     let mut i: u32 = 0;
     while i < count {
         let kept = if i % 2 == 0 {
-            evens.try_push(i).is_ok()
+            evens.push(i).is_ok()
         } else {
-            odds.try_push(i).is_ok()
+            odds.push(i).is_ok()
         };
         assert(kept);
         i = i + 1;
@@ -45,9 +45,9 @@ fn sum_below<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, al
 // A list and a box in an arena that is named, not a parameter.
 fn named<k: ArenaKey>(arena: &mut Arena<k, Malloc>) -> u32 needs(&Heap, &Abort) {
     let mut list: Vec<u32, Arena<k, Malloc>> = Vec::new();
-    let kept = list.try_push(40).is_ok();
+    let kept = list.push(40).is_ok();
     assert(kept);
-    let two = match Box<u32, Arena<k, Malloc>>::try_new_in(2) {
+    let two = match Box<u32, Arena<k, Malloc>>::new(2) {
         Ok(b) => b.into_inner(),
         Err(x) => x,
     };

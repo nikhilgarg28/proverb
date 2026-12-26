@@ -27,7 +27,6 @@ use std::heap::{
     forget_nothing,
 };
 use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};
-use std::ops::abort;
 
 // What the claim to a full cell says: the value in it. A box always holds
 // one, so this has no slot, and a write leaves nothing else to restate.
@@ -113,7 +112,7 @@ logic fn value_of_state<T: ?Discard>(c: Snap<Full<T>>, v: Snap<T>, e: @(c === fu
     c.value === v
 ) {
     let found = full_is<T>(v);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn unseal<T: ?Discard, a: Loc>(c: Claim<Heap, Loc, Full<T>, a>, v: Snap<T>) -> (
@@ -155,7 +154,7 @@ logic fn same_loc(x: Loc, y: Loc, z: Loc, e: @(x === y), h: @(y === z)) -> @(x =
 }
 
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 struct Box<T: ?Discard, A: ?Discard + Allocator> {
@@ -185,7 +184,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
         e
     }
 
-    fn try_new_in(x: T) -> (r: Result<Self, T>)
+    fn new(x: T) -> (r: Result<Self, T>)
         needs(&Heap, alloc: &mut A)
         gives(
             @(
@@ -365,18 +364,6 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     }
 }
 
-impl<T: ?Discard> Box<T, Malloc> {
-    fn new(x: T) -> (b: Self)
-        needs(&Heap, &Abort, alloc: &mut Malloc)
-        gives(@(Self::value(snap!(b)) === snap!(x)))
-    {
-        match Self::try_new_in(x) {
-            Ok(b) => b,
-            Err(_returned) => abort(),
-        }
-    }
-}
-
 struct VacantBox<T: ?Discard, A: ?Discard + Allocator> {
     ptr: Ptr<T>,
     a: Loc,
@@ -471,7 +458,6 @@ fn convert_box<
     let dst = snap!(y);
     let out = storage.fill<U>(y);
     let after: @(Box::value(snap!(out)) === dst) = _;
-    let kept: @(U::encoded(Box::value(snap!(out))) === T::encoded(old)) = prove!(_)
-        by |g: Goal| g.search(names!());
+    let kept: @(U::encoded(Box::value(snap!(out))) === T::encoded(old)) = prove!(_) by search;
     out
 }

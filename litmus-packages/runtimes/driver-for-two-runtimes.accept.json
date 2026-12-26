@@ -1,0 +1,14 @@
+{
+  "question": "Can one driver serve a second runtime after the first?",
+  "spec": [
+    "rt.driver",
+    "rt.own.loop"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{Fifo, Runtime, System};\n\nfn one_after_the_other() needs(&mut Suspend, &Spawn, &Host) {\n    let first = Runtime::new(Fifo::new(), System::new());\n    let driver = first.finish();               // has ended with `first`, and is as new\n    let second = Runtime::new(Fifo::new(), driver);\n    let _ = second.finish();\n}\n"
+  }
+}

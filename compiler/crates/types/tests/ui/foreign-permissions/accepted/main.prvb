@@ -5,7 +5,9 @@ use foundation::mem::Loc;
 use std::heap::Grant;
 use std::mem::Ptr;
 
-const POOL: AllocId = (AllocId::named(1));
+struct Pool {}
+
+const POOL: AllocId = (AllocId::of<Pool>());
 const SAME: AllocId = (POOL);
 
 #[derive(Phantom, !Discard)]
