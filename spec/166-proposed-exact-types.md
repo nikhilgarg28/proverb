@@ -33,16 +33,19 @@ What tells two built-in forms apart is part of the form or an argument:
 | `Any<\|S: I, ..\| T>` | Its shape, the constant of [core.any.kernel](25-core-trait-values.md) | What that rule abstracts |
 | A type of the logic | Its form after the steps of [core.type.logical] | Its parts |
 
-A part of a tuple type names an earlier part if it mentions its value other than inside a
-proof. A value among the arguments inside a part, or a proposition there, counts as a
-function of the parts before it that are named. Everything else counts as it is, so
+A part of a tuple type names an earlier part if it mentions its value other than in a proof
+that is an argument of a declaration. A part that is a proof itself is never named. A value
+among the arguments inside a part, or a proposition there, counts as a function of the
+parts before it that are named. Everything else counts as it is, so
 `(v: Void, u32)` and `(v: Void, u64)` differ although `Void` has no value. What a part
 names goes by the type before anything is put in for a logical parameter:
 `(n: Nat, Right<Nat, {f(n)}>)` still names `n` where `f` is `|x| 3`. It is not one
 argument with `(Nat, Right<Nat, 3>)`, though a value of either can be used as the other.
 
-A closure's type has as arguments the type parameters and logical values that its body,
-its captures and its parameters mention, and no others of the function that it is in.
+A closure's type has as arguments all type parameters, for types of values that run, of
+the function that it is in. Of that function's types and values of the logic it has only
+those that the closure's body, captures or parameters mention, or a bound of a parameter
+that it has.
 
 No two other types have exact types that are provably equal.
 
@@ -83,7 +86,7 @@ None of these types names records:
 - the type of a static, and a type that a trait value hides.
 
 Otherwise the program is rejected with P0336 at that type; at a closure the error names
-the captured variable. Two places take such a type:
+the value that holds records. Two places take such a type:
 
 - a type parameter of a struct, enum, union or declared proposition, so
   `Option<Holding<HeapStake, Heap, x>>` is a type,

@@ -119,7 +119,7 @@ id<Holding<HeapStake, Heap, x>>(claim)
 ```
 
 ```text
-error[P0336]: `Holding<HeapStake, Heap, x>` has an argument that holds typed records, so it can't be used for `T` of `id`
+error[P0336]: `Holding<HeapStake, Heap, x>` has an argument that holds typed records, so it can't be given to `id`
 ```
 
 These work today and won't any more with such a claim:
@@ -153,9 +153,10 @@ with a bound on any trait that isn't `Logical`. That is a rule of RFC 0159 alrea
 No call in std or `foundation`, in proofs too, gives such a type to a type parameter. That
 was checked by listing the type arguments of every call when std is compiled.
 
-A closure's type counts what the closure mentions, and not all parameters of the function
-around it as today. Otherwise no function that is generic over a stake could pass any
-closure on.
+A closure's type counts the stakes and other logical arguments that the closure mentions,
+and not all of the function around it as today. Otherwise no function that is generic over
+a stake could pass any closure on. It still counts every type parameter such as `T`, because
+the check for endless instances ([RFC 0124](0124-growing-generic-calls.md)) goes by them.
 
 ### Whether a value may be copied
 
@@ -224,7 +225,7 @@ it first.
 | `mach.model` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/claim-to-another-type.reject.prvb` |
 | `mach.type` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/record-of-associated.accept.prvb`, `litmus/machine/closure-beside-a-stake.accept.prvb`, `litmus/machine/record-for-swapped-parts.reject.prvb`, `litmus/machine/record-for-another-number.reject.prvb`, `litmus/machine/record-of-none-for-another-pointer.reject.prvb`, `litmus/machine/record-for-another-contract.reject.prvb`, `litmus/machine/copyable-of-a-snapshot.reject.prvb`, `litmus/machine/claim-to-another-type.reject.prvb`, `litmus/machine/claim-to-another-number.reject.prvb` |
 | `mach.type.records` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/pair-in-generic-code.accept.prvb`, `litmus/machine/proof-about-stakes.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb` |
-| `mach.type.arg` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/claim-in-an-option.accept.prvb`, `litmus/machine/right-in-a-box.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb`, `litmus/machine/claim-to-a-generic-function.reject.prvb`, `litmus/machine/claim-with-question-mark.reject.prvb`, `litmus/machine/share-to-a-generic-function.reject.prvb`, `litmus/machine/closure-taking-a-claim.reject.prvb`, `litmus/machine/closure-over-a-claim.reject.prvb` |
+| `mach.type.arg` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/claim-in-an-option.accept.prvb`, `litmus/machine/right-in-a-box.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb`, `litmus/machine/claim-to-a-generic-function.reject.prvb`, `litmus/machine/claim-with-question-mark.reject.prvb`, `litmus/machine/share-to-a-generic-function.reject.prvb`, `litmus/machine/claim-as-a-trait-argument.reject.prvb`, `litmus/machine/closure-over-a-claim.reject.prvb` |
 | `core.type.logical` | `litmus/machine/right-through-two-bounds.accept.prvb`, `litmus/machine/right-to-a-snapshot.accept.prvb`, `litmus/machine/record-for-another-implementation.reject.prvb`, `litmus/machine/record-for-another-model.reject.prvb`, `litmus/machine/record-for-another-pointer-model.reject.prvb`, `litmus/machine/record-for-a-snapshot-of-a-tuple.reject.prvb`, `litmus/machine/record-for-a-model-in-a-tuple.reject.prvb` |
 | `core.type.exact` | `litmus/machine/right-to-a-snapshot.accept.prvb`, `litmus/machine/right-in-a-box.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb` |
 
@@ -288,5 +289,6 @@ each step tested before the next:
 4. Models as arguments (`core.type.logical`), in Lean first. Until then its rejected
    examples stay accepted, recorded as known gaps.
 
-`mach.type.arg` is in the type checker, so that its error is a plain one. Until RFC 0159 is
-built, storing such a type gets P0300, as today.
+`mach.type.arg` is checked before the core sees the program, so that its error is a plain
+one. Until RFC 0159 is built, a call that gives `HeapStake` itself for a type parameter gets
+P0300, as many do today.

@@ -11,7 +11,7 @@ fn apply(f: |u32| -> u32, x: u32) -> u32 { f(x) }
 fn look<x: HeapStake>(_c: &Holding<HeapStake, Heap, x>) -> u32 { 3 }
 
 fn pass<x: HeapStake>(claim: Holding<HeapStake, Heap, x>) -> (h: Holding<HeapStake, Heap, x>, m: u32) {
-    let k = apply([&claim] |v| look(&claim), 5); //~ error[P0336]: the type of `claim` has an argument that holds typed records
+    let k = apply([&claim] |v| look(&claim), 5); //~ error[P0336]: this closure uses `x`, which holds typed records
     (claim, k)
 }
 
