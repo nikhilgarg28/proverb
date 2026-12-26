@@ -24,8 +24,7 @@ def readJson {α : Type} [FromJson α] (path : System.FilePath) : IO α := do
 def main (args : List String) : IO UInt32 := do
   let [dir, n] := args | IO.eprintln "usage: core-erase <corpus directory> <threshold>"; return 2
   let some n := n.toNat? | IO.eprintln "core-erase: the threshold is a number"; return 2
-  Lean.initSearchPath (← Lean.findSysroot)
-  let env ← Lean.importModules #[{module := `Init}] {}
+  let env ← Proverb.ProofKernel.initial
   let prelude : Exported ← readJson (dir ++ "/prelude.json")
   let paths := (← System.FilePath.readDir dir).map (·.path)
     |>.filter (·.toString.endsWith ".accept.json") |>.qsort (·.toString < ·.toString)

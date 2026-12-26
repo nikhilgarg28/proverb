@@ -31,7 +31,7 @@ fn-closure/for-filter-captures-ref.accept.prvb: P0203
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
-fn-contract/let-names-no-operation.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201
+fn-contract/let-names-no-operation.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/let-names-too-many.reject.prvb: P0201 P0201
 fn-contract/logical-context-own-candidates.reject.prvb: P0230
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
