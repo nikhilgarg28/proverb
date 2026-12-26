@@ -2481,11 +2481,11 @@ pub logic fn read_is_get<X: Logical + Copy>(
                             read_at(List::Cons(x, rest), k, h)
                                 === get(List::Cons(x, rest), k) # (b),
                     i,
-                    |h, b| {
+                    |_h, b| {
                         let first = skip_cons_zero(x, rest, 0, _);
                         sym(get_from_suffix(List::Cons(x, rest), 0, x, rest, b, first))
                     },
-                    |n: Nat| |h, b| {
+                    |n: Nat| |_h, b| {
                         let size = len_cons(x, rest);
                         let more: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
                         let hr: @(n < length(rest)) = _;

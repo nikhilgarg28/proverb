@@ -205,7 +205,9 @@ impl Lower<'_> {
     fn element(&mut self, base: &str, t: TypeId, i: Index) -> (String, TypeId) {
         let (base, t) = match self.p.types[t.0] {
             Type::Array(t, _) => (base.into(), t),
-            Type::Slice(t) | Type::Pointer(t) => (self.expr(format!("load ptr, ptr {base}, align 1")), t),
+            Type::Slice(t) | Type::Pointer(t) => {
+                (self.expr(format!("load ptr, ptr {base}, align 1")), t)
+            }
             _ => unreachable!(),
         };
         let stride = self.layouts[t.0].size;
