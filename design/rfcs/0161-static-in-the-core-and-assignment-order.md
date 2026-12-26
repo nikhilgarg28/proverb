@@ -56,8 +56,9 @@ Today this adds to the budget from before the call, so what `spend` wrote is los
 
 **A handle.** `&static p` is the address of `p`, a place in a static. It is the only way a function's code makes a
 handle. The place may be a part, such as a field or an element. A static that is a `static mut` has none, since its
-storage is written. `static_get(h)` is the place that `h` is the address of. Its content is the value that the
-logic has for `h`.
+storage is written, and neither has a shared static of RFC 0134, whose storage threads write. `static_get(h)` is the
+place that `h` is the address of. Its content is the value that the logic has for `h`, so `get` gives that the snapshot
+of its result is the handle's. RFC 0052 said it of the two models, which says less for a type with a model of its own.
 
 **A handle in a proof.** RFC 0052 stands. The snapshot type of `Static<T>` is that of `T`, and the handle's snapshot is
 the value's:
@@ -78,9 +79,11 @@ exact types of `u32` and `Static<u32>` differ (`mach.type`).
 fact comes only with `as_ptr`, where code asks for the address.
 
 **A static that holds handles.** The part of a static's data that is a handle is `&static Y`. `Y` is declared before
-the static, so no static leads back to itself. The compiler puts them in such an order, and reports a circle in the
-source as P0330. A constant's value may hold one too, by RFC 0138. A type may lead to itself through a handle, as a
-list's node does, and proofs about it follow RFC 0108.
+the static, so no static leads back to itself. The compiler puts them in such an order. A circle in
+the source is the error that RFC 0138 has for a constant that needs its own value. A constant's value may hold a handle
+too, by RFC 0138, which also says when a handle may lead to a constant of a type parameter, such as `C::NAME`. A type
+may lead to itself through a handle, as a list's node does. Proofs about it follow RFC 0108, and RFC 0127 where several
+types lead to each other.
 
 **A handle to a part.** The core forms a handle to a field or an element. No program can write one, since
 `types.static.form` takes a whole static or constant.
@@ -114,27 +117,30 @@ argument, and [chapter 166](../../spec/166-proposed-exact-types.md) the exact ty
 
 | Rule | Examples |
 |---|---|
-| `ops.assign.order` | `litmus/ops-assign-order/compound-right-side-first.accept.prvb`, `litmus/ops-assign-order/moved-field-filled.accept.prvb`, `litmus/ops-assign-order/argument-evaluated-whole.accept.prvb`, `litmus/ops-assign-order/whole-written-by-right-side.accept.prvb`, `litmus/ops-assign-order/through-a-mut-parameter.accept.prvb`, `litmus/ops-assign-order/call-on-the-left.accept.prvb`, `litmus/ops-assign-order/operands-left-to-right.accept.prvb`, `litmus/ops-assign-order/compound-right-side-first.reject.prvb`, `litmus/ops-assign-order/left-side-moved.reject.prvb` |
-| `elab.element` | `litmus/ops-assign-order/index-after-right-side.accept.prvb`, `litmus/ops-assign-order/index-after-right-side.reject.prvb` |
-| `core.check.static-addr` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/core-static/handle-to-a-static-mut.reject.prvb` |
-| `core.syntax.places` | `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/core-static/handle-to-a-static-mut.reject.prvb` |
+| `ops.assign.order` | `litmus/ops-assign-order/compound-right-side-first.accept.prvb`, `litmus/ops-assign-order/moved-field-filled.accept.prvb`, `litmus/ops-assign-order/argument-evaluated-whole.accept.prvb`, `litmus/ops-assign-order/indices-left-to-right.accept.prvb`, `litmus/ops-assign-order/whole-written-by-right-side.accept.prvb`, `litmus/ops-assign-order/through-a-mut-parameter.accept.prvb`, `litmus/ops-assign-order/operator-method.accept.prvb`, `litmus/ops-assign-order/call-on-the-left.accept.prvb`, `litmus/ops-assign-order/right-side-returns.accept.prvb`, `litmus/ops-assign-order/operands-left-to-right.accept.prvb`, `litmus/ops-assign-order/compound-right-side-first.reject.prvb`, `litmus/ops-assign-order/left-side-moved.reject.prvb` |
+| `elab.element` | `litmus/ops-assign-order/index-after-right-side.accept.prvb`, `litmus/ops-assign-order/indices-left-to-right.accept.prvb`, `litmus/ops-assign-order/index-after-right-side.reject.prvb` |
+| `elab.accessor-extent` | `litmus/ops-assign-order/call-on-the-left.accept.prvb`, `litmus/ops-assign-order/argument-evaluated-whole.accept.prvb` |
+| `elab.table` | `litmus/ops-assign-order/compound-right-side-first.accept.prvb`, `litmus/types-static/value-in-logic.accept.prvb` |
+| `core.check.static-addr` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/types-static/form-static-mut.reject.prvb` |
+| `core.syntax.places` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/core-static/place-of-a-handle.accept.prvb`, `litmus/types-static/form-static-mut.reject.prvb` |
 | `core.syntax.types` | `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/core-static/number-read-as-a-handle.reject.prvb` |
-| `core.syntax.decls` | `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/core-static/handle-to-itself.reject.prvb` |
-| `core.dyn.static` | `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/core-static/handle-to-itself.reject.prvb` |
+| `core.syntax.decls` | `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/core-static/list-of-handles.accept.prvb`, `litmus/core-static/handle-to-a-static-mut.reject.prvb`, `litmus-packages/core-static/handle-to-itself.reject.json` |
+| `core.dyn.static` | `litmus/core-static/handle-in-a-static.accept.prvb` |
 | `types.static` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/core-static/number-read-as-a-handle.reject.prvb` |
 | `types.static.read` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
 | `core.check.static` | `litmus/core-static/place-of-a-handle.accept.prvb` |
 | `core.check.accessor-def` | `litmus/core-static/place-of-a-handle.accept.prvb` |
 | `core.ctx.own.cell` | `litmus/core-static/place-of-a-handle.accept.prvb` |
 | `core.ctx.unsized` | `litmus/core-static/place-of-a-handle.accept.prvb` |
+| `core.dyn.state` | `litmus/core-static/place-of-a-handle.accept.prvb` |
 | `core.dyn.steps` | `litmus/core-static/place-of-a-handle.accept.prvb` |
-| `mach.value` | `litmus/core-static/size-of-a-handle.accept.prvb`, `litmus/core-static/size-of-a-handle-to-a-parameter.reject.prvb` |
+| `mach.value` | `litmus/core-static/handle-in-memory.accept.prvb`, `litmus/core-static/size-of-a-handle.accept.prvb`, `litmus/core-static/size-of-a-handle-to-a-parameter.reject.prvb` |
 | `mach.value.size` | `litmus/core-static/size-of-a-handle.accept.prvb`, `litmus/core-static/size-of-a-handle-to-a-parameter.reject.prvb` |
-| `mach.type` | `litmus/core-static/list-of-handles.accept.prvb`, `litmus/core-static/number-read-as-a-handle.reject.prvb` |
-| `types.snapshot.recursive.held` | `litmus/core-static/list-of-handles.accept.prvb`, `litmus/core-static/handle-to-itself.reject.prvb` |
+| `mach.type` | `litmus/core-static/handle-in-memory.accept.prvb`, `litmus/core-static/number-read-as-a-handle.reject.prvb` |
+| `types.snapshot.recursive.held` | `litmus/core-static/list-of-handles.accept.prvb`, `litmus/core-static/tree-through-a-slice.reject.prvb` |
 
-Five of the core's rules get one more case that they allow, and what they refuse stays as it is. So they have only an
-accepted example here.
+Seven of the core's rules and two of the elaborator's get one more case that they allow, and what they refuse stays as
+it is. So they have only accepted examples here.
 
 The core's rules also have programs of their own in `litmus-chapter13/`, exported from the Lean model. The names
 begin with `statics-` and `size-a-handle-`.
@@ -149,7 +155,7 @@ begin with `statics-` and `size-a-handle-`.
 | Erasure and runtime behavior | A handle is an address, with a length for a slice or text. The data of a static may hold the address of another, which the C, LLVM and Cranelift backends write as a relocation. |
 | Modules, compilation and caching | For now, a development build that has such data compiles the program as one unit. |
 | C interoperability | None. C sees an address only through `as_ptr`. |
-| Diagnostics | None new. The refused programs get P0310, P0312 and P0330, and P0200 where a `static mut` is given for a handle. |
+| Diagnostics | None new. The refused programs get P0291, P0310 and P0312, P0200 where a `static mut` is given for a handle, and for a circle the error of RFC 0138. |
 | Trust model and Lean model | The Lean model has the type, the operand and the function first. Trusted: that the compiler places each value so that the place `static_get` yields has the value that the handle has in proofs. RFC 0052 trusts the same with the fact `StaticAt`, which only `as_ptr` gives now. That a number in memory is never read as a handle rests on RFC 0166. The row `trusted.static-fact` of `design/TRUST.md` says both. |
 
 ## Alternatives

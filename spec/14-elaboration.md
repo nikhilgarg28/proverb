@@ -42,6 +42,7 @@ r[elab.table]
 | A struct literal containing permissions | An open destination, field initializations and `put`s, then `pack` |
 | Explicit by-value struct destructuring | `destruct`, then each field's binding and cleanup |
 | `p = e;` on an initialized place | `t := replace(&mut p, r)`, then the drop of `t` ([mach.assign](82-proposed-machine-model.md)); for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
+| `p += e;` and the other compound assignments | `r` is the value of `e`. On integers `a := copy p`, the operation on `a` and `r`, and its result put into `p` as for `p = e;`. With an operator trait, `add_assign(&mut p, r)` ([ops.assign.order](06-operations.md)) |
 | `p = e;` on a place with a field moved out | Each field still in `p` moved to a temporary, then `p := r`, then the drops of the temporaries |
 | A place going out of scope | Its drop, then `end x` |
 | A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise the drops of its fields. An error if `T` is linear or is a parameter marked `?Discard` |
@@ -72,7 +73,7 @@ r[elab.table]
 | `assert(c)` | A call of the library function |
 | A function's name where a function pointer type is expected | `fn g<..>`, its address |
 | `f(args)` where `f` is a function pointer | `call f(args)` |
-| A static in an expression | The place `static X` |
+| A static in an expression | The place `static X`, or `&static X` where a handle to it is expected ([types.static.form](52-proposed-static-data.md)) |
 | `X.acquire()`, `X.release(p)` for a `static mut X` | Calls of `X::acquire` and `X::release` |
 | A string or byte literal | A `&` of a range of an anonymous static that holds its bytes |
 | A closure | A core closure; its captures are borrows of the enclosing places it uses, and its body is checked to leave each whole |
@@ -169,7 +170,9 @@ the implementation's function. Neither changes the checked program.
 r[elab.accessor-extent]
 An accessor call is a hold ([core.check.accessor](13-core.md)) that begins
 just before the smallest statement that uses the yielded place and is
-released just after it, or, where the place is bound by an alias, that is
+released just after it. In an assignment to the place, that statement is the
+write alone, so the hold begins after the right side, the indices and the
+arguments are evaluated ([ops.assign.order](06-operations.md)). Or, where the place is bound by an alias, that is
 released at the end of the alias's block and before each earlier exit from
 it. The `final` facts of a `&mut` accessor are bound at the release,
 except at an exit that returns the place as the enclosing accessor's

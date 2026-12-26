@@ -1,5 +1,5 @@
 //~ question: How does a proof name the value that a handle leads to?
-//~ spec: core.check.static-addr, types.static, types.static.read, types.logical.snapshot
+//~ spec: core.check.static-addr, core.syntax.places, elab.table, types.static, types.static.read, types.logical.snapshot
 //~ rfc: 0161
 
 static LARGE: u32 = 40;

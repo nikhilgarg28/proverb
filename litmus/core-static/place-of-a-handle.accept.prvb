@@ -1,5 +1,5 @@
 //~ question: May a function copy a handle to a slice, leave a copy unused, and return a place in the slice?
-//~ spec: core.ctx.own.cell, core.ctx.unsized, core.check.static, core.check.accessor-def, core.dyn.steps
+//~ spec: core.syntax.places, core.dyn.state, core.ctx.own.cell, core.ctx.unsized, core.check.static, core.check.accessor-def, core.dyn.steps
 //~ rfc: 0161
 
 static PRIMES: [u32; 4] = [2, 3, 5, 7];

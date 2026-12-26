@@ -114,22 +114,24 @@ if the target has no such member and implements `Deref`. It applies only
 to the left of a dot: an argument or an operand is written `*r`. The
 permissions that `deref` needs are found as for any call.
 
-## Integers and bits
-
-In this section an unsigned integer is read as its model, a `Nat`, and a
-signed one as an `Int`. `W` is the width in bits of the type concerned.
+## The order of an assignment
 
 r[ops.assign.order]
 An assignment `p = e;` and a compound assignment such as `p += e;` evaluate
-`e` first. Then the indices in `p` and the arguments of calls in it are evaluated from left to
-right, each one completely, with the calls and steps inside it. After them the calls and the steps
-of `p` itself are made ([ops.deref](148-proposed-deref.md)). A
-compound assignment reads `p` last, once, right before it writes it. So `e` may
-write what `p` names, and `p` then has the new value. Every use of a place in `p` comes after `e`,
-so it is an error where `e` has moved that place away and not filled it again. A plain assignment
-to a field that `e` moved out fills it ([values.open.assign](03-values-and-places.md)). Where `e` doesn't
-finish, as with `return` or `break`, nothing in `p` is evaluated and nothing is written. Both operands of a plain
-operator are still evaluated from left to right.
+`e` first. Then the indices in `p` and the arguments of calls in it are
+evaluated from left to right, each one completely, with the calls and steps
+inside it. After them the calls and the steps of `p` itself are made
+([ops.deref](148-proposed-deref.md)). A compound assignment reads `p` last,
+once, right before it writes it. So `e` may write what `p` names, and `p` then
+has the new value. Where the operator of a compound assignment is a trait's
+method, `p` is lent to the method at that point instead.
+
+Every use of a place in `p` comes after `e`, so it is an error where `e` has
+moved that place away and not filled it again. A plain assignment to a local or
+a field that `e` moved out fills it
+([values.open.assign](03-values-and-places.md)). Where `e` doesn't finish, as
+with `return` or `break`, nothing in `p` is evaluated and nothing is written.
+Both operands of a plain operator are still evaluated from left to right.
 
 ```
 let mut x = 40u32;
@@ -139,6 +141,11 @@ let mut a = [1u32, 2];
 a[i] += { i = 1; 5 };               // a is [1, 7]: `i` is read after the right side has written it
 let y = x + { x = 0; 1 };           // y is 103: the left operand is read first
 ```
+
+## Integers and bits
+
+In this section an unsigned integer is read as its model, a `Nat`, and a
+signed one as an `Int`. `W` is the width in bits of the type concerned.
 
 r[ops.statement.result]
 A non-tail block-form expression used as a statement without `;` has

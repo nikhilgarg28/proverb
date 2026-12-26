@@ -62,8 +62,8 @@ layouts are known have provably equal sizes exactly where their sizes are
 equal. Four kinds of type have a layout that is not known: a type
 parameter and an associated type of one, which have one layout each, equal
 to that of a type the bounds fix them to; a hidden type of a trait value;
-a `Static` of any of these, since `Static`'s own members have it for a slice or
-a text too; and a trait value itself, whose layout is one for the same payload
+a `Static` of any of these, since the parameter of `Static`'s own members may
+also be a slice or a text; and a trait value itself, whose layout is one for the same payload
 type under the same bounds. A type made of these has a layout computed from
 theirs. No proof sees the order or the offsets of a type's fields. The
 compiler generates for every type an encoding of its runtime part into
@@ -73,7 +73,9 @@ bytes; decoding takes it as a second argument, and decoding an encoded
 value with its own ghost part gives the value. A load takes the ghost part
 from memory's ghost record, never from the permission it is made through,
 so the permissions inside a stored value are held by the cell exactly
-once. No other fact
+once. The bytes of a `Static<T>` are
+those of a pointer to the value, followed by the length as a `usize` where `T`
+is a slice or a text, and no proof speaks of them. No other fact
 about a type's bytes is available.
 
 r[mach.value.size]

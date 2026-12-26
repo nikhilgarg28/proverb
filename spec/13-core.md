@@ -269,7 +269,7 @@ static mut X: T = t;
 ```
 
 Where `t` has a part of type `static U`, that part is `&static Y`, with `Y` a static declared before
-`X` that is not a `static mut`. The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`. The part's
+`X` that a handle may lead to ([core.check.static-addr](#checking-statements)). The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`. The part's
 snapshot is that of `Y`'s initializer, or for a slice that of the range `Y[0..n]`. A static that a text constant is placed in has the type `str`.
 
 r[core.check.bound]
@@ -1217,7 +1217,8 @@ of a `take` or `put`, or ended. A static holds no permission
 
 r[core.check.static-addr]
 `&static p` is an operand of type `static T`, where `p` is a whole place of type `T` whose root is
-a static that is not a `static mut`, and `T` is not logical. Its snapshot is the content of `p`. The
+a static that is neither a `static mut` nor a shared one ([static.shared](134-proposed-threads.md)), and `T` is
+not logical. Its snapshot is the content of `p`. The
 trusted function `static_get<T>(h: static T) -> &T` yields the place that `h` is the address of,
 with content `h`. It takes no permission, and the place
 borrows neither `h` nor anything else, so an accessor may return it. A handle is also part of a
@@ -1245,7 +1246,8 @@ annotation requires no runtime conversion or metadata.
 r[core.dyn.state]
 A machine state is a heap, a stack of frames, and a statement. The heap maps
 block identifiers to blocks; a block is a sequence of cells; a cell holds a
-primitive value, a pointer (a block identifier and an offset), a list of
+primitive value, a pointer (a block identifier and an offset), an address
+with a length (a handle to a slice or a text), a list of
 types (the type witnesses of a trait value,
 [core.any.dyn](25-core-trait-values.md)), or nothing. A local is a block,
 and so is a static. A frame maps locals and the names bound by holds to

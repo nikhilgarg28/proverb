@@ -1,5 +1,5 @@
 //~ question: May a static hold the addresses of other statics, and is what they lead to known?
-//~ spec: core.check.static-addr, core.syntax.types, core.syntax.places, core.syntax.decls, core.dyn.static, types.static.form, types.static.read
+//~ spec: core.syntax.types, core.syntax.decls, core.dyn.static, types.static.form, types.static.read
 //~ rfc: 0161
 
 static SMALL: u32 = 2;

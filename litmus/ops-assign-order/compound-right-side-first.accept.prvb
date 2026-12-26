@@ -1,5 +1,5 @@
 //~ question: Does `x += e` read `x` after `e` has written it?
-//~ spec: ops.assign.order
+//~ spec: ops.assign.order, elab.table
 //~ rfc: 0161
 
 fn main() -> u32 {

@@ -97,7 +97,7 @@ fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
 r[types.static]
 `Static<T>` is a handle to one value of type `T` that is in the compiled
 program: the value exists for the whole run, is never written and is
-never freed. `T` implements `Literal`. `T` may be `str` or `[U]`: a
+never freed. `T` implements `Literal` and is not itself a proof. `T` may be `str` or `[U]`: a
 type parameter stands for `str` or `[U]` only in the declaration of
 `Static` and in its own implementations and members, where it appears
 as the argument of `Static` or `StaticAt`, in a mode (`&T`), and as the
@@ -147,7 +147,8 @@ expected, there may be written
 - an array constant expression of type `[U; N]`, for `Static<[U]>`;
 - the name of a `static` item of type `T`, or of type `[U; N]` for
   `Static<[U]>`. A `static mut` is not such an item: its storage is
-  written, and it never has a handle.
+  written, and it never has a handle. A shared static has none either
+  ([static.shared](134-proposed-threads.md)).
 
 A constant expression is evaluated when the program is compiled and its
 value is placed in the compiled program. The name of a static yields a
@@ -222,7 +223,7 @@ handles that compare equal may or may not give the same address.
 ```
 impl<T: Literal> Static<T> {
     fn get(self) -> (r: &T)
-        gives(@(r === model!(self)));
+        gives(@(snap!(r) === snap!(self)));
 }
 impl<U: Literal> Static<[U]> {
     fn as_ptr(self) -> (p: Ptr<U>)
@@ -255,6 +256,10 @@ fn name_of(f: Field) -> &str { f.name.get() }       // accept: the place outlive
 | `core.dyn.static` | "a block for each static and each `static mut`" becomes "a block for each static, each `static mut` and each constant placed by `types.static.form`". A value of type `static T` is the address of such a block, with its length where `T` is unsized; an empty text or slice has a non-null address aligned for its element type and no bytes |
 | `core.syntax.types` | Gains `static T`: a handle to a value of type `T` in the compiled program, `T` sized, `str` or `[U]`. It is not a struct: its run-time value is an address, with a length where `T` is unsized, and `Snap (static T)` is `Snap T`, so the address is in no snapshot. It is formed by `&static p` and read by `static_get`, which `get` calls ([core.check.static-addr](13-core.md)). `as_ptr` is a trusted function of `std::mem`, as `static_bytes` is today, and it alone gives the `StaticAt` fact. The surface `Static<T>` of `std::mem` is this type, as `Ptr<T>` is `Ptr T`. The Lean model gains the type first |
 | `types.logical.snapshot` | Adds: "a `Static<T>` snapshots to the snapshot of the value it refers to; its address is no part of it". This is the only type whose snapshot leaves out part of its run-time value; Core keeps it by `core.syntax.types` |
+| `types.decl.finite`, `gen.any.layout` | "A pointer and a function type hold nothing inline" gains "a `Static`". So a type may lead to itself through a handle |
+| `core.any.construct` | Each `Ci` is a sized type. It says so because the core itself does not tell `[T]` and `str` from sized types where a type parameter stands |
+| `core.type.logical`, `types.logical.model.structural` | `Snap` of a `static T` is `Snap T`, and its model is the model of `T` |
+| `types.snapshot.size` | "`Snap<X>` is read as `X`" gains "and so is `Static<X>`" |
 | `types.param.type` | Adds: "a type argument is sized, except for the parameter of `Static` and `StaticAt` in their own declarations, implementations and members" (P0263) |
 | `trust.base`, and the row `trusted.static-fact` of `design/TRUST.md` | "the `Static` fact of literals and constants" becomes "the `StaticAt` fact of literals, placed constants and statics, which only `as_ptr` gives". What is assumed grows: today the fact covers bytes of literals and is used by one trusted function over `[u8]`; after this RFC it covers a value of any `Literal` type at its address, in the layout the compiler gives that type, and the trusted `static_get`, which `Static<T>::get` calls, reads it for every such `T` with no fact, since only `&static p` and the program's data make a handle ([core.check.static-addr](13-core.md)). The compiler must place the value so that the place `get` yields has the value that the handle has in proofs, and the model the fact states, including that a `str` is valid text |
 

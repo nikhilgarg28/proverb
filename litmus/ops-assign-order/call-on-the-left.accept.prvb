@@ -1,5 +1,5 @@
 //~ question: Is an argument of a call on the left read after the right side has written it?
-//~ spec: ops.assign.order
+//~ spec: ops.assign.order, elab.accessor-extent
 //~ rfc: 0161
 
 struct Pair { a: u32, b: u32 }
