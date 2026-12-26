@@ -1263,10 +1263,8 @@ impl Store {
     /// [`Self::fits_table`] says without `items`. Nearly every node made is
     /// one of the kernel's, and those are not worth a walk over the table.
     fn fits(&self, n: &Node) -> bool {
-        let (_, names, lists) = self.base_counts;
-        let names = names + self.names.len() as u32;
-        let lists = lists + self.lists.len() as u32;
-        let (len, [a, b, c]) = (self.len(), n.ops);
+        let (len, names, lists) = self.counts();
+        let [a, b, c] = n.ops;
         match n.tag {
             tag::APP | tag::LAM | tag::PI => a < len && b < len && c == 0,
             tag::LET_E => a < len && b < len && c < len,
@@ -1279,8 +1277,7 @@ impl Store {
     /// Whether `n`'s operands are of the kinds that [`ops`] gives and in this
     /// store; for a list of ids, whether its items are, when `items` is set.
     fn fits_table(&self, n: &Node, items: bool) -> bool {
-        let (_, names, lists) = self.base_counts;
-        let len = self.len();
+        let (len, names, lists) = self.counts();
         let Some(kinds) = ops(n.tag) else {
             return false;
         };
