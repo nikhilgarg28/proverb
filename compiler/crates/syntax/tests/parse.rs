@@ -880,3 +880,36 @@ fn direct_capture_headers() {
         assert!(!parsed.diags.is_empty(), "{expr}");
     }
 }
+
+/// `needs` after a closure's header begins its list only where the body's
+/// `{` follows (`syntax.closure.needs`); anywhere else it is a name.
+#[test]
+fn closure_needs() {
+    for (stmt, listed) in [
+        ("f(|x| needs(&A) { x });", true),
+        (
+            "f(|x: u32| -> u32 needs(a: &A, mut b: &B<k>,) { x });",
+            true,
+        ),
+        ("f(|x| needs() { x });", true),
+        ("f(|x| needs(&A<{ n + 1 }>) { x });", true),
+        ("match (|| needs(&A) { 3 }) { f => f() }", true),
+        ("match g(|| needs(&A) { 3 }) { f => f }", true),
+        ("f(|x| needs(x));", false),
+        ("f(|x| needs);", false),
+        ("f(|x| needs { a: x });", false),
+        ("f(|x| x.needs(x));", false),
+        ("match || needs(3) { f => f() }", false),
+        ("using || needs(3) as f { f() }", false),
+    ] {
+        let text = format!("fn f() {{ {stmt} }}");
+        let parsed = parse(&text);
+        assert!(parsed.diags.is_empty(), "{stmt}: {:?}", parsed.diags);
+        check(&text, &parsed);
+        let closure = parsed.tree.all().find(|n| n.kind() == Kind::ClosureExpr);
+        let needs = closure.unwrap().child(Kind::Needs);
+        assert_eq!(needs.is_some(), listed, "{stmt}");
+    }
+    let bare = parse("fn f() { g(|x| needs(&A) x < 4) }");
+    assert!(!bare.diags.is_empty());
+}

@@ -159,6 +159,9 @@ structure BSt where
   /-- the types of the parameters written without one of each proof closure
   being checked (`logic.prop.forall`) -/
   hypotheses : List Ty := []
+  /-- the types that closures' `needs` list, each where it is written, and
+  the entry's name: they must be `Fungible` (`fn.closure.needs`) -/
+  closureNeeds : Array (Nat × Ty × Option Nat) := #[]
 
 abbrev B := ReaderT BCx (StateM BSt)
 
@@ -979,6 +982,40 @@ def closureArity (f : SFile) (n : Nat) : Nat :=
   match f.child n "Params" with
   | some ps => (f.nodes ps).foldl (fun k p => if f.kind p == "ClosureParam" then k + 1 else k) 0
   | none => 0
+
+/-- The entries that a run-time closure's `needs` lists, each a type by
+value or in a mode, and about no value: not a fact, a parameter or a local of
+the body around the closure (`fn.closure.needs`, `fn.closure.needs.about`).
+The name of an entry is a local of the closure's body. -/
+def closureNeeds (n : Nat) : B Unit := do
+  let f ← file
+  let w := (← read).w
+  let some needs := f.child n "Needs" | return
+  let isKey (decl : Nat) : Bool := (List.range decl).any fun k =>
+    f.kind k == "UsingKey" && decl < f.elems[k]!.next
+  for item in f.nodes needs do
+    if f.kind item != "ContractItem" then continue
+    let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
+    if f.has item "If" || (proofAnnotation f item).isSome then
+      report "P0200" item
+      continue
+    let tokens := (List.range (f.elems[written]!.next - written)).map (· + written)
+    let value ← tokens.findM? fun t => do
+      match ← nameOf t with
+      | .loc decl kind => return ["let", "param", "held"].contains kind && !isKey decl
+      | _ => return false
+    if let some t := value then
+      report "P0200" t
+      continue
+    let path := if f.kind written == "RefType" then (f.nodes written)[0]! else written
+    let (mode, ty) := modeTy w (← scope) written
+    if ty == .error then continue
+    let name := f.child item "Ident"
+    modify fun st => { st with closureNeeds := st.closureNeeds.push (path, ty, name) }
+    record path ty
+    if let some name := name then
+      let l : Local := { ty, mode, mutable := f.has item "Mut" || mode == .mut, origin := .exempt }
+      modify fun st => { st with locals := st.locals.insert name l }
 
 /-- Whether no closure has a type. A closure has none of its own here. -/
 def neverAClosure : Ty → Bool
@@ -2578,7 +2615,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | none => pure false
     if let some e := exp then
       if ← asksForEvidence e then return ← evidenceClosure n e
+    -- no call supplies what a `needs` lists here (`fn.closure.needs`)
     if isProof then
+      if let some needs := f.child n "Needs" then report "P0200" needs
       let outer := (← get).hypotheses
       logical do
         if let some ps := f.child n "Params" then
@@ -2593,7 +2632,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
                 pure ty
             if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
               pattern pat ty .val
-        if let some body := parts.find? (fun c => f.kind c != "Params" && !isType (f.kind c)) then
+        if let some body := parts.find? (fun c =>
+            f.kind c != "Params" && f.kind c != "Needs" && !isType (f.kind c)) then
           let _ ← expr body (some .proof)
       modify fun st => { st with hypotheses := outer }
       return .proof
@@ -2602,6 +2642,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- says how it is called (`fn.capture.call`): a function pointer is what
     -- it becomes, and a type that no closure has is an error.
     if !(← get).logic then
+      let logical ← match exp with
+        | some e => pure ((← shallow e) matches .arrow ..)
+        | none => pure false
+      if !logical then closureNeeds n
       let some e := exp | return .unknown
       match ← shallow e with
       | .arrow .. => pure ()
@@ -2612,6 +2656,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         if !neverAClosure known then return .unknown
         report "P0200" n
         return .error
+    if let some needs := f.child n "Needs" then report "P0200" needs
     logical do
       let mut expected := exp
       let mut params : Array Ty := #[]
@@ -2638,7 +2683,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
             pattern pat ty .val
           params := params.push ty
-      let ret ← match parts.find? (fun c => f.kind c != "Params" && !isType (f.kind c)) with
+      let ret ← match parts.find? (fun c =>
+            f.kind c != "Params" && f.kind c != "Needs" && !isType (f.kind c)) with
         | some body => match expected with
           | some r => let _ ← expr body (some r); pure r
           | none => expr body none
@@ -6424,6 +6470,13 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       | .int => bind i (.int "i32")
       | .float => bind i (.float 64)
       | .any | .evidence => pure ()
+  if let some key := w.lang.get? "fungible" then
+    for (n, t, name) in (← get).closureNeeds do
+      if Founded.contractEvidence w tb sc s key t then continue
+      report "P0266" n
+      modify fun st => { st with
+        exprs := st.exprs.filter (·.1 != n)
+        locals := name.elim st.locals st.locals.erase }
   -- `_` stands for a proof, or for the proposition expected, as in
   -- `assume!(_)` (`logic.hole`); where nothing says that a proof is
   -- expected, it stands for nothing (`types.tuple.dependent`)

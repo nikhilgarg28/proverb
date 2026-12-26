@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::iter::Mapper;\n\nfn through<F: Mapper<u32, Output = u32> + Discard>(end: u32, mut f: F) -> usize needs(&F::Needs, &Abort) {\n    (0u32..end).map([mut f] |x| needs(&F::Needs) { f.apply(x) }).count()\n}\n\nfn run() -> usize needs(&Abort) {\n    through(3, |x| needs(&Abort) {\n        assert!(x < 9);\n        x\n    })\n}\n\n// run() => 3\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
   }
 }

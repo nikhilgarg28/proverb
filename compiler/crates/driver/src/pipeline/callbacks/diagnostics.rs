@@ -7,7 +7,7 @@ use proverb_resolve::{
     captures::{self, Error, Mode},
 };
 use proverb_syntax::Diagnostic;
-use proverb_types::{Body, FnId, FnSig, codes, takes_closure};
+use proverb_types::{Body, FnId, FnSig, Mode as TypeMode, codes, takes_closure};
 
 /// What is wrong with the callbacks of the functions that a round is about.
 pub(crate) fn validate(round: super::Round<'_>) -> Vec<(FileId, Diagnostic)> {
@@ -43,6 +43,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
         && !f.erase
     {
         let tree = &resolved.world.file(f.file).parsed.tree;
+        let source = &resolved.world.file(f.file).text;
         let types = proverb_types::View {
             global: &checked.sigs.interner,
             local: &body.local,
@@ -70,6 +71,13 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                 continue;
             }
             for c in args.children().filter(|n| n.kind() == K::ClosureExpr) {
+                let position = call
+                    .callback_inputs
+                    .iter()
+                    .find(|(_, lit, _)| *lit == c.index());
+                if let Some((position, ..)) = position {
+                    diags.extend(needs(round, target, *position, c, source));
+                }
                 let stored = super::parameters::has_loans(c)
                     && call.callback_inputs.iter().any(|(pos, lit, _)| {
                         *lit == c.index()
@@ -95,6 +103,17 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                             "this capture needs storage",
                         )
                         .help("pass a captureless closure or use a generic callback parameter"),
+                    );
+                }
+                if let Some(needs) = n.child(K::Needs) {
+                    diags.push(
+                        Diagnostic::new(
+                            codes::FN_POINTER,
+                            "a function pointer cannot say what a closure needs",
+                            needs.span(),
+                            "a call through a pointer does not supply this",
+                        )
+                        .help("use a generic parameter with a trait bound for the closure"),
                     );
                 }
                 if !literals.iter().any(|(lit, _)| lit.index() == i) {
@@ -137,6 +156,80 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
         }
     }
     diags
+}
+
+/// The entries of a closure's `needs` that the function it is passed to
+/// cannot have supplied (`fn.closure.needs.type`, `fn.closure.needs.lent`).
+fn needs(
+    round: super::Round<'_>,
+    target: &FnSig,
+    position: usize,
+    closure: Node<'_>,
+    source: &proverb_syntax::SourceText,
+) -> Vec<Diagnostic> {
+    let sigs = &round.checked.sigs;
+    let shown = |mode| match mode {
+        TypeMode::Val => "by value",
+        TypeMode::Shr => "by `&`",
+        TypeMode::Mut => "by `&mut`",
+    };
+    let modes = super::needs::modes(closure);
+    if takes_closure(sigs, target, position) {
+        let owned = modes.filter(|&(mode, _)| mode == TypeMode::Val);
+        let refused = owned.map(|(_, entry)| {
+            Diagnostic::new(
+                codes::WRONG_MODE,
+                format!(
+                    "`{}` can call this closure many times, so it cannot need a value",
+                    target.name
+                ),
+                entry.span(),
+                "taken by value",
+            )
+            .help("Need it by `&` or `&mut`.")
+        });
+        return refused.collect();
+    }
+    let formal = target.params[position].ty;
+    let bound = target.bounds.iter().find(|b| b.receiver == formal);
+    let interface = bound.and_then(|b| Some((b.interface, sigs.traits.get(&b.interface)?)));
+    let Some((interface, declared)) = interface else {
+        return Vec::new();
+    };
+    let [method] = declared.methods.as_slice() else {
+        return Vec::new();
+    };
+    let method = &sigs.fns[method.0 as usize];
+    let view = proverb_types::View {
+        global: &sigs.interner,
+        local: &sigs.interner,
+    };
+    let (members, _) = super::needs::members(&view, interface, method);
+    let refused = modes.filter_map(|(mode, entry)| {
+        let name = &round.resolved.world.item(interface).name;
+        let what = match members.iter().filter(|m| m.mode == mode).count() {
+            0 => "nothing",
+            1 => return None,
+            _ => "more than one type",
+        };
+        let message = format!(
+            "`{name}::{}` takes {what} {} for its closure",
+            method.name,
+            shown(mode)
+        );
+        let d = Diagnostic::new(
+            codes::WRONG_MODE,
+            message,
+            entry.span(),
+            format!("no call supplies `{}`", entry.text(source)),
+        );
+        let other = members.iter().find(|m| m.mode != mode);
+        Some(d.help(match other {
+            Some(other) => format!("It takes what the closure needs {}.", shown(other.mode)),
+            None => "Capture what the closure uses, or pass it as an argument.".to_owned(),
+        }))
+    });
+    refused.collect()
 }
 
 /// `stored` tells of a closure that is kept, and by which function.

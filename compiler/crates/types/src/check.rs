@@ -841,6 +841,7 @@ pub(crate) fn is_expr(k: K) -> bool {
                 | K::ValueArgs
                 | K::Params
                 | K::ClosureParam
+                | K::Needs
                 | K::Gives
                 | K::PermBinds
         )
@@ -2016,36 +2017,147 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             let ty = self.lower(written);
             self.propositions(written);
-            let proof = self.kind(ty) == Kind::Proof;
-            let Some(interface) = self.cx.reader.std().lang_item("fungible") else {
-                continue;
-            };
-            let goal = TraitApplication {
-                interface,
-                receiver: ty,
-                arguments: vec![],
-            };
+            let help = "list a local by its name, or a type whose values are interchangeable";
             // Without a type for the entry the driver leaves the closure as it
             // is written, and this error stands.
-            if !proof
-                && !crate::founded::requirement_in(
-                    &self.cx.reader,
-                    self.cx.sigs,
-                    &mut self.tys,
-                    &self.f,
-                    &goal,
-                )
-            {
-                let shown = self.show(ty);
+            if self.kind(ty) == Kind::Proof || self.fungible(ty, written, help) {
+                self.exprs.push((written.index(), ty));
+            }
+        }
+    }
+
+    /// Whether `ty`, written at `written`, is `Fungible`; reported if not.
+    fn fungible(&mut self, ty: Ty, written: Node<'r>, help: &str) -> bool {
+        let Some(interface) = self.cx.reader.std().lang_item("fungible") else {
+            return false;
+        };
+        // reported where the type is read
+        if self.kind(ty) == Kind::Error {
+            return false;
+        }
+        let goal = TraitApplication {
+            interface,
+            receiver: ty,
+            arguments: vec![],
+        };
+        let known = crate::founded::requirement_in(
+            &self.cx.reader,
+            self.cx.sigs,
+            &mut self.tys,
+            &self.f,
+            &goal,
+        );
+        if !known {
+            let shown = self.show(ty);
+            self.report(crate::not_fungible(&shown, written.span()).help(help));
+        }
+        known
+    }
+
+    /// The entries of a run-time closure's `needs` (`fn.closure.needs`), each
+    /// with a name a local of the body. The driver finds the type of each
+    /// where its node is.
+    fn closure_needs(&mut self, closure: Node<'r>) {
+        for entry in crate::items::contract_entries(closure, K::Needs) {
+            let written = entry.children().find(|c| c.kind().is_type_node());
+            let Some(written) = written else {
+                continue;
+            };
+            if entry.proof_annotation().is_some() || entry.child(K::If).is_some() {
                 self.report(
-                    crate::not_fungible(&shown, written.span()).help(
-                        "list a local by its name, or a type whose values are interchangeable",
-                    ),
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        "a closure's `needs` lists types, not facts",
+                        entry.span(),
+                        "a call cannot supply this",
+                    )
+                    .help(format!(
+                        "List a fact about captured values before the closure's parameters: `[{}] |..| ..`.",
+                        entry.text(self.text)
+                    )),
                 );
                 continue;
             }
-            self.exprs.push((written.index(), ty));
+            if self.about_a_local(closure, written) {
+                continue;
+            }
+            let (mode, Some(path)) = crate::items::mode_of(written) else {
+                continue;
+            };
+            let ty = self.lower(path);
+            self.propositions(path);
+            let help = "pass the value as a parameter of the closure, or capture it";
+            if !self.fungible(ty, path, help) {
+                continue;
+            }
+            self.exprs.push((path.index(), ty));
+            // the driver writes the entry again where a key has another name
+            for token in path.subtree() {
+                if let Some(Def::Local(local)) = self.cx.reader.def(self.file, token.index())
+                    && let Some(&key) = self.named_scope_keys.get(&local.decl)
+                {
+                    self.exprs.push((token.index(), key));
+                }
+            }
+            if let Some(name) = entry.child(K::Ident) {
+                self.locals.insert(
+                    name.index(),
+                    Local {
+                        name: name.text(self.text).to_owned(),
+                        ty,
+                        mutable: mode == Mode::Mut || entry.child(K::Mut).is_some(),
+                        mode,
+                        span: name.span(),
+                        deferred: false,
+                        origin: Origin::ContractPermission,
+                    },
+                );
+            }
         }
+    }
+
+    /// Reports an entry of a closure's `needs` that is about a value of the
+    /// body around it or about a parameter (`fn.closure.needs.about`). The
+    /// keys of `using` blocks are types' parts, not values.
+    fn about_a_local(&mut self, closure: Node<'r>, written: Node<'r>) -> bool {
+        let found = written.subtree().find_map(|n| {
+            let Some(Def::Local(local)) = self.cx.reader.def(self.file, n.index()) else {
+                return None;
+            };
+            let within = |kind| {
+                let decl = self.cx.reader.node(self.file, local.decl);
+                std::iter::successors(decl.parent(), |n| n.parent())
+                    .take_while(|n| !matches!(n.kind(), K::Block | K::ClosureExpr))
+                    .any(|n| n.kind() == kind)
+            };
+            let value = matches!(
+                local.kind,
+                proverb_resolve::LocalKind::Let
+                    | proverb_resolve::LocalKind::Param
+                    | proverb_resolve::LocalKind::Held
+            ) && !within(K::UsingKey);
+            value.then_some((n, within(K::ClosureParam)))
+        });
+        let Some((name, parameter)) = found else {
+            return false;
+        };
+        let text = name.text(self.text);
+        let what = if parameter {
+            "its parameter"
+        } else {
+            "the local"
+        };
+        self.report(
+            Diagnostic::new(
+                codes::MISMATCH,
+                format!("what a closure needs cannot be about {what} `{text}`"),
+                name.span(),
+                "this value differs from call to call or from closure to closure",
+            )
+            .also(closure.span(), "in the `needs` of this closure")
+            .help("name only types, generic parameters and keys of `using` blocks"),
+        );
+        true
     }
 
     /// The error for a closure that does not take the `given` arguments that
@@ -5858,11 +5970,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.unit()
     }
 
+    /// A closure of the logic is a value of type `A -> B` or a proof, and
+    /// neither has calls that could supply what a `needs` lists
+    /// (`fn.closure.needs`).
+    fn no_needs(&mut self, n: Node<'r>) {
+        let Some(needs) = n.child(K::Needs) else {
+            return;
+        };
+        self.report(
+            Diagnostic::new(
+                codes::MISMATCH,
+                "a closure in logic has no `needs`",
+                needs.span(),
+                "no call supplies this",
+            )
+            .help("only a closure that runs may have `needs`; here, list what the proof uses as parameters"),
+        );
+    }
+
     /// `|x, h| ..` where a proof is expected: a proof of a `forall` or an
     /// implication (`logic.prop.forall`). Which proposition it proves is
     /// the logical checker's to find, from where the proof stands; a
     /// parameter not written with its type takes the one its uses give.
     fn proof_closure(&mut self, n: Node<'r>) -> Ty {
+        self.no_needs(n);
         let outer = self.hypotheses.len();
         for p in n
             .child(K::Params)
@@ -5900,6 +6031,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `|x: A, ..| e` in logic: a function of the logic, typed
     /// `A -> .. -> B`. What is expected gives the types not written.
     fn logic_closure(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        self.no_needs(n);
         let mut expected = exp.map(|e| e.ty);
         let mut params = Vec::new();
         for p in n
@@ -7104,6 +7236,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if n.kind() == K::ClosureExpr && !self.logic {
             self.captured_types(n);
+            // a closure of the logic has none (`no_needs`)
+            let logical = exp.is_some_and(|e| {
+                matches!(self.kind(self.shallow(e.ty)), Kind::Proof | Kind::Arrow(..))
+            });
+            if !logical {
+                self.closure_needs(n);
+            }
         }
         match n.kind() {
             K::WithPerms
