@@ -2,7 +2,7 @@
 // The elements of a vector as a slice, for any element and any allocator
 // (`mem.trusted`), and a slice appended to a vector in one step.
 use foundation::logical::len;
-use std::alloc::Allocator;
+use std::alloc::{Allocator, Malloc};
 use std::ops::assert;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
