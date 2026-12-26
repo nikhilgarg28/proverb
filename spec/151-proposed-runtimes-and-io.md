@@ -144,6 +144,11 @@ At every other place, and after the driver has ended, using it gives `IoError::O
 closing it does nothing. std keeps which driver it is beside the number, and no two drivers of a
 program count as one.
 
+Numbers are used again (`std.io.close`), and a driver is told only of what its own fibers close.
+So it knows a result by its `OpId`. What it keeps under a number from one operation to the next,
+such as a registration for events, counts for the next one only if it is sure that the thing was
+not closed in between.
+
 A program in which no fiber is started contains no scheduler and no driver.
 
 ## std's I/O
@@ -201,14 +206,21 @@ above these, such as TLS and HTTP, are not in std.
 
 r[std.io.close]
 The `drop` of a file, a connection, a listener or anything else of std that is open closes it. It
-lists `&mut Suspend`. It is not a wait that a request to stop can end (`cancel.report`): it returns
-when the system has given the thing up, also in a fiber or a thread that was cancelled before, or
-is cancelled meanwhile. It closes the thing once, whatever the system answers, and gives no error.
+lists `&mut Suspend`. It is not a wait that a request to stop can end (`cancel.report`): it
+returns when the closing is done, also in a fiber or a thread that was cancelled before, or is
+cancelled meanwhile. It gives no error.
+
+When it begins, no operation of the program uses the thing any more. Its handle is gone, and a
+wait for I/O ends only with its operation. The system may give the number to something new before
+the closing returns. So the system is asked once, whatever it answers: after an error or an
+interruption the number may already be that of another file.
 
 In a fiber it is an `Op`, which belongs to the driver or to a helper thread until it is finished.
-Only then can the system give the number to something new. No other operation of the program uses
-the thing by then, since a wait for I/O ends only with its operation. If no helper thread can be
-started, the scheduler's own thread closes it.
+It ends the thing that it was made for, and its result is known by its `OpId`, not by the number.
+If no helper thread can be started, the scheduler's own thread closes the thing. All this holds of
+a number of a driver's own too (`rt.io`), which that driver may use again as soon as it has begun
+to close the thing. If it hands the closing back, nobody else can do it: the `drop` returns, and
+the thing is open until the driver ends.
 
 An error that matters, as a file system may report one late, comes from a function that is called
 before: `file.sync()`, or the `finish` of a buffered writer (`drop.waits`). These are waits like

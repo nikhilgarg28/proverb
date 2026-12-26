@@ -68,7 +68,7 @@ pointer. A program without fibers contains no scheduler.
 The kernel may write straight into `buf`, because a fiber that waits can't be thrown away. In Rust a future can, so libraries for
 io_uring have to own the buffer. A driver must show that the number of bytes that it reports fits the buffer.
 
-Closing is the one call that a cancelled fiber still finishes. When a read gives `Err(IoError::Cancelled)` and `?` leaves the function, the `drop` of the file closes it, and returns when it is closed. A driver is never asked to cancel that. An error that a file system reports late comes from `file.sync()?` before.
+Closing is the one call that a cancelled fiber still finishes. When a read gives `Err(IoError::Cancelled)` and `?` leaves the function, the `drop` of the file closes it, and returns when that is done. A driver is never asked to cancel it. The system is asked only once, even if it reports an error: Linux may give the number of the file to a new one before `close` returns, and a second try would close that one. An error that a file system reports late comes from `file.sync()?` before.
 
 There is one trait `Read` and one `Write`. What differs is what reading needs:
 
@@ -267,6 +267,6 @@ The build, after step 4 of RFC 0150 and after RFC 0019:
 4. io_uring, `receive` and `read_many`.
 5. Processes, signals and the rest of the table.
 
-The tests of 2 have a driver and a helper thread that hold each closing back, and cancel the fiber before it and meanwhile. Each descriptor must be closed once, and its number not used for anything new before that.
+The tests of 2 have a driver and a helper thread that hold each closing back, and cancel the fiber before it and meanwhile. Each file must be closed once. In a third case the closing of A frees its number, B is opened and gets it, and only then A's closing reports an error. B must stay usable. The same is tried with a driver's own numbers, and with a file that a thread closes while the driver still has its number registered for events.
 
 Each driver is compared with the others at the same number of operations in flight, for reads, writes and connections. The slowest 1% and the memory that is kept count as much as the average, also when readers are slow, when shared buffers run out, and when all helper threads are busy.

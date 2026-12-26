@@ -76,4 +76,5 @@ crash aren't lost either, because the end of a program waits for the queue, for 
 The owner hasn't seen these before:
 
 21. On macOS and Windows a line of `debug!` may come after one that was printed later in another way.
-22. Closing a file or a connection doesn't report a request to stop, and gives no error.
+22. Closing a file or a connection doesn't report a request to stop, gives no error and is never tried a second time, since its number may be in use again before it returns.
+23. If a driver doesn't close something of its own, that stays open until the driver ends.
