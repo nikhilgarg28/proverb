@@ -555,7 +555,9 @@ def run : IO Unit := do
     (unsupportedBody.1[0]!.uses.size == 1 && unsupportedBody.1[0]!.skipped.any (fun (_, _, _, _, _, root) => !root))
   let branch := node "IfExpr" [node "Lit" [tok "True" "true"], block [stmt (lit "1u32")], block [stmt (lit "2u32")]]
   check "non-tail non-unit block" [fnTree none [stmt branch, letTree "x" (lit "0u32")]] ["P0200"]
-  check "explicit discard" [fnTree none [stmt branch true, letTree "x" (lit "0u32")]] []
+  -- a `;` does not discard a value (`ops.statement.value`, RFC 0146)
+  check "ignored value of a block" [fnTree none [stmt branch true, letTree "x" (lit "0u32")]] ["P0289"]
+  check "bound value of a block" [fnTree none [letTree "y" branch, letTree "x" (lit "0u32")]] []
   -- decision 7: a statement after a diverging one is never reached (P0255),
   -- which is reported instead of a block type error (P0200)
   check "diverging non-tail block" [fnTree none [stmt (node "LoopExpr" [block []]), letTree "x" (lit "0u32")]] ["P0255"]
