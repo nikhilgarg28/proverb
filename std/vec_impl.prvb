@@ -42,11 +42,11 @@ logic fn carry<p: Prop>(h: @(p)) -> @(p) {
 
 // A proof under an equation of its proposition.
 logic fn carried<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn folded<p: Prop, q: Prop>(same: @(p === q), h: @(q)) -> @(p) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn vacuous(n: Nat, p: Prop, none: @(n === 0)) -> @(n > 0 ==> p) {
@@ -84,7 +84,7 @@ logic fn retyped_size(
     sized: @(n === count * old),
     width: @(old === next),
 ) -> @(n === count * next) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn zero_bytes(cap: Nat, size: Nat, zero: @(size === 0)) -> @(cap * size === 0) {
@@ -98,11 +98,11 @@ logic fn capacity_bytes(
     eq: @(c === cap),
     zero: @(cap * size === 0),
 ) -> @(c * size === 0) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn pushed<X: Logical + Copy>(
@@ -113,7 +113,7 @@ logic fn pushed<X: Logical + Copy>(
     kept: @(ready === before),
     step: @(after === append(ready, List::Cons(x, List::Nil))),
 ) -> @(after === append(before, List::Cons(x, List::Nil))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // One element more at the end of `before` is one more in the count.
@@ -124,7 +124,7 @@ logic fn grown_len<X: Logical + Copy>(
     step: @(after === append(before, List::Cons(x, List::Nil))),
 ) -> @(len(after) === len(before) + 1) {
     let found = logical::len_snoc(before, x);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn replaced_len<X: Logical + Copy>(
@@ -135,7 +135,7 @@ logic fn replaced_len<X: Logical + Copy>(
     step: @(after === set(before, i, x)),
 ) -> @(len(after) === len(before)) {
     let found = logical::len_set(before, i, x);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn spare_room(
@@ -147,7 +147,7 @@ logic fn spare_room(
     capped: @(c === cap),
     room: @(l < c),
 ) -> @(i < cap) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn below_capacity(
@@ -261,7 +261,7 @@ logic fn moved_prefix<T: ?Discard>(
     dst: @(after === ys),
     moved: @(logical::take(ys, k) === logical::take(xs, k)),
 ) -> @(logical::take(after, k) === logical::take(before, k)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn move_run<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat, k: Nat>(
@@ -327,7 +327,7 @@ logic fn aligned_for(
     measured: @(align === required),
     allocated: @(got >= align),
 ) -> @(required <= got) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn measured_bytes(
@@ -338,7 +338,7 @@ logic fn measured_bytes(
     measured: @(width === sz),
     product: @(size === cap * width),
 ) -> @(size === cap * sz) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn grown_bytes(
@@ -360,7 +360,7 @@ logic fn same_live<T: ?Discard>(
     same: @(xs === ys),
     live: @(all_init(ys)),
 ) -> @(all_init(xs)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn positive_block(
@@ -390,7 +390,7 @@ logic fn zst_block(c: Nat, sz: Nat, n: Nat, size: @(sz === 0), area: @(n === c *
 }
 
 logic fn same_loc(x: Loc, y: Loc, a: Loc, cast: @(x === y), at: @(y === a)) -> @(x === a) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // An empty model forces the initialized prefix to have length zero.
@@ -418,7 +418,7 @@ logic fn all_empty<X: Logical + Copy>(
     same: @(ys === xs),
     free: @(every_is(ys, v)),
 ) -> @(every_is(xs, v)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn empty_slots<X: Logical + Copy>(
@@ -607,7 +607,7 @@ logic fn issued_to(
     was: @(n > 0 ==> i === a),
     same: @(a === b),
 ) -> @(n > 0 ==> i === b) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The values the cells hold, in order.
@@ -641,7 +641,7 @@ logic fn prepend_step<X: Logical + Copy>(
     b: @(ys === before),
     step: @(after === append(before, List::Cons(v, List::Nil))),
 ) -> @(xs === append(ys, List::Cons(v, List::Nil))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn values_prepend<T: ?Discard>(
@@ -758,7 +758,7 @@ logic fn appended_values<T: ?Discard>(
     full: @(all_init(ys)),
 ) -> @(values(xs) === append(values(ys), List::Cons(x, List::Nil))) {
     let found = values_snoc<T>(ys, filled<T>(x), x, filled_is<T>(x), full);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Keep arithmetic on the run independent of the allocator and receipt.
@@ -805,7 +805,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         measured: @(len(Self::elems(v)) === v.l),
         counted: @(v.l === n),
     ) -> @(n === len(Self::elems(v))) {
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     }
 
     logic fn capacity_fits(
@@ -2548,7 +2548,7 @@ logic fn made_slots<T: ?Discard>(
     e: @(c === live_state<T>(slots)),
 ) -> @(c.slots === slots) {
     let found = state_slots<T>(slots);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn shape_at<T: ?Discard>(
@@ -2576,7 +2576,7 @@ logic fn full_is<T: ?Discard>(
     same: @(xs === ys),
     full: @(all_init(logical::take(ys, l))),
 ) -> @(all_init(logical::take(xs, l))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn empty_is<T: ?Discard>(
@@ -2586,7 +2586,7 @@ logic fn empty_is<T: ?Discard>(
     same: @(xs === ys),
     empty: @(every_is(skip(ys, l), snap!(Slot::Uninit))),
 ) -> @(every_is(skip(xs, l), snap!(Slot::Uninit))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn unpack_run<T: ?Discard, a: Loc, n: Nat, l: Nat>(run: LiveRun<T, a, n, l>) -> (
@@ -2930,7 +2930,7 @@ logic fn live_at_length<T: ?Discard>(
     eq: @(i === j),
     live: @(all_init(logical::take(xs, j))),
 ) -> @(all_init(logical::take(xs, i))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn spare_at_length<T: ?Discard>(
@@ -2940,7 +2940,7 @@ logic fn spare_at_length<T: ?Discard>(
     eq: @(i === j),
     free: @(every_is(skip(xs, j), snap!(Slot::Uninit))),
 ) -> @(every_is(skip(xs, i), snap!(Slot::Uninit))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn one_more<T: ?Discard>(
