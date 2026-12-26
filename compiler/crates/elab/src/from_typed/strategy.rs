@@ -34,7 +34,7 @@ use proverb_store::terms::Store;
 
 use c::TmTree as Tree;
 
-use super::search::{self, ProofSearch, by_compute, has_type, prop, prop_of};
+use super::search::{self, FactSearch, by_compute, has_type, prop, prop_of};
 use super::term::{
     Along, At, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, head_const, is_const, konst,
     occurs, pi, spine, tm,
@@ -314,7 +314,7 @@ struct Host<'a, 'p> {
     logic: Logic<'a, 'p>,
     /// The hole it fills.
     hole: u32,
-    search: &'a ProofSearch,
+    search: &'a FactSearch,
     /// The crate being checked.
     within: String,
     /// `foundation::proof::`, the module of the types.
@@ -341,7 +341,7 @@ struct Host<'a, 'p> {
 /// The proof of `want` that the strategy of `hole` finds, a hole applied to
 /// its [`request`].
 pub(super) fn prove(
-    search: &ProofSearch,
+    search: &FactSearch,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -360,7 +360,7 @@ pub(super) fn prove(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
-        Some(LINEAR) => match linear::prove_id(k, st, l, want, search.plans()) {
+        Some(LINEAR) => match linear::prove(k, st, l, want) {
             Ok(proof) => return Ok(proof),
             Err(why) => Some(("linear", Some(why.reason()))),
         },
@@ -1697,7 +1697,7 @@ impl Host<'_, '_> {
             }
             "linear" => {
                 let (k, st) = (self.logic.k, &mut *self.logic.st);
-                let proof = linear::prove_id(k, st, &l, want, self.search.plans());
+                let proof = linear::prove(k, st, &l, want);
                 ("linear", proof.ok())
             }
             _ => {

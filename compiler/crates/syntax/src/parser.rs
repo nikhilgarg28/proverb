@@ -61,6 +61,10 @@ pub(crate) struct P<'a> {
     /// a rewrite's right side (`logic.rewrite.by`), and after a proof that
     /// `by` gave (`ops.by.where`)
     pub(crate) outer_by: bool,
+    /// whether a type is read that ends the result of a function or of a
+    /// function pointer type, so that a `needs` or `gives` after it is that
+    /// one's (`syntax.type`)
+    pub(crate) in_result: bool,
     pub(crate) explicit_modules: bool,
     /// `pub use` is a re-export: in a manifest crate, and in the standard
     /// crates loaded without one (RFC 0085 `mod.foundation.basics`)
@@ -159,6 +163,7 @@ impl<'a> P<'a> {
             diags,
             last_error: usize::MAX,
             no_struct: false,
+            in_result: false,
             no_cast: false,
             outer_by: false,
             explicit_modules: false,
@@ -172,18 +177,27 @@ impl<'a> P<'a> {
     }
 
     /// Inside brackets of their own, a `{` after a path is a struct literal,
-    /// `as` is a cast and `by` is a proof slot again. What was in force
-    /// before, for `leave_brackets`.
-    pub(crate) fn enter_brackets(&mut self) -> (bool, bool, bool) {
-        let before = (self.no_struct, self.no_cast, self.outer_by);
+    /// `as` is a cast, `by` is a proof slot and a contract after a function
+    /// pointer type is its own again. What was in force before, for
+    /// `leave_brackets`.
+    pub(crate) fn enter_brackets(&mut self) -> (bool, bool, bool, bool) {
+        let before = (self.no_struct, self.no_cast, self.outer_by, self.in_result);
         self.no_struct = false;
         self.no_cast = false;
         self.outer_by = false;
+        self.in_result = false;
         before
     }
 
-    pub(crate) fn leave_brackets(&mut self, before: (bool, bool, bool)) {
-        (self.no_struct, self.no_cast, self.outer_by) = before;
+    pub(crate) fn leave_brackets(&mut self, before: (bool, bool, bool, bool)) {
+        (self.no_struct, self.no_cast, self.outer_by, self.in_result) = before;
+    }
+
+    /// The type that a function's or a function pointer type's result is.
+    pub(crate) fn result_ty(&mut self) {
+        let before = std::mem::replace(&mut self.in_result, true);
+        self.ty();
+        self.in_result = before;
     }
 
     /// Reads with `by` belonging to the construct around what `read` reads

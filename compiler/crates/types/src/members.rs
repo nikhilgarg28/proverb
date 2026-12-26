@@ -474,7 +474,9 @@ fn unclear(store: &impl Store, t: Ty) -> bool {
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             (0..store.len(l)).any(|i| unclear(store, store.at(l, i)))
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => unclear(store, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            unclear(store, e)
+        }
         Kind::Arrow(a, b) => unclear(store, a) || unclear(store, b),
         Kind::FnPtr(l, r, _) => {
             (0..store.len(l)).any(|i| unclear(store, store.at(l, i))) || unclear(store, r)

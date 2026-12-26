@@ -9,39 +9,28 @@
 //! rows `Σ e_j x_j <= r` over atoms `x_j`; `!=` facts and `Nat` `a - b`
 //! atoms split the problem into cases; each case is refuted by omega's
 //! equality step and Fourier–Motzkin elimination with gcd tightening, no
-//! shadows. The proof is a certificate over the prelude's `Lin.*` lemmas
-//! (`logic.hole.linear.certificate`): every row is `Lin.eval env c n + a <=
-//! Lin.eval env d n + b`, restated, scaled, summed and tightened by lemmas
-//! whose side conditions are numeral deciders, and the last row is refuted
-//! by `Lin.farkas`. When no tightening contributes to the contradiction,
-//! a balanced weighted sum can skip intermediate restatements.
-//! When a chain of comparisons suffices, the same successful search can
-//! instead be witnessed by transitivity alone.
+//! shadows ([`eliminate`]). The proof is a certificate that the kernel adds
+//! up (`logic.hole.linear.certificate`, [`certificate`]).
 //!
-//! Terms are read and made in the store, so two terms are equal when their
-//! ids are, and a part that a fact shares many times is one term: every walk
-//! here remembers what it found at each id instead of unfolding the sharing.
+//! Terms are read in the store, so two terms are equal when their ids are,
+//! and a part that a fact shares many times is one term: every walk here
+//! remembers what it found at each id instead of unfolding the sharing.
 //!
-//! The search is untrusted: the proof is checked before
-//! it is proposed, and again where the hole stands.
+//! The search is untrusted: the proof is checked before it is proposed, and
+//! again where the hole stands.
 
-mod plan;
-pub use plan::{PlanStore, Plans};
-
-mod derivation;
-mod direct;
-mod share;
+mod certificate;
+mod eliminate;
 
 use super::binding;
 use super::term::{self, Along, Tm, bind_var, bool_const, is_const, konst, tm};
-use derivation::{Derivation, Step};
+use eliminate::Number;
 use std::collections::BTreeMap;
-use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use c::terms::{Terms, View, mk};
 use num_bigint::BigInt;
-use num_traits::{One, Signed, Zero};
+use num_traits::Zero;
 use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
@@ -52,7 +41,8 @@ use proverb_store::terms::{Store, Sym};
 const FACTS: usize = 64;
 const ATOMS: usize = 64;
 const SPLITS: usize = 3;
-const ROWS: usize = 256;
+/// A sum of more numerals, atoms and operations is itself an atom.
+const TERMS: u32 = 1024;
 /// The largest coefficient or constant, in bits: well above the 129 that
 /// `u128` and `i128` bounds need.
 const BITS: u64 = 512;
@@ -257,24 +247,13 @@ fn eq_facts(st: &mut Store, s: Tm, t: Tm, e: Tm, out: &mut Vec<Fact>) {
     out.push(Fact::Le(t, s, tm!(st, ["Nat.ge_of_eq'" s t e])));
 }
 
-/// `fun j : Nat => if j == i0 then v0 else if .. else default`, by
-/// `Bool.rec` on `Nat.beq`: the atoms (`env`) or coefficients of a row.
-fn table(st: &mut Store, entries: &[(usize, Tm)], default: Tm) -> Tm {
-    let motive = tm!(st, [fun["Bool"]["Nat"]]);
-    let mut body = default;
-    for (i, v) in entries.iter().rev() {
-        let i = num(st, i);
-        body = tm!(st, ["Bool.rec" @[1] motive body (*v) ["Nat.beq" {0} i]]);
-    }
-    tm!(st, [fun ["Nat"] body])
-}
-
 /// A term of `Nat` as a linear form, by its place in [`Atoms::exprs`].
 type ExprId = usize;
 
 struct Expr {
-    term: Tm,
     kind: Kind,
+    /// How many numerals, atoms and operations it is written with.
+    size: u32,
 }
 
 /// Numerals, atoms, sums, `Nat.succ` and products with a numeral side.
@@ -285,8 +264,7 @@ enum Kind {
     Add(ExprId, ExprId),
     /// `k * of`, or `of * k` when `right`.
     Mul {
-        k: Tm,
-        value: Z,
+        k: Z,
         of: ExprId,
         right: bool,
     },
@@ -298,8 +276,8 @@ enum Kind {
 struct Atoms {
     terms: Vec<Tm>,
     nonlinear: Vec<Tm>,
-    /// The numerals written as terms other than literals.
-    numerals: Vec<Tm>,
+    /// Whether a sum of more than [`TERMS`] is among the atoms.
+    too_large: bool,
     exprs: Vec<Expr>,
     seen: FxMap<Tm, ExprId>,
 }
@@ -320,17 +298,24 @@ impl Atoms {
         if let Some(&e) = self.seen.get(&t) {
             return Ok(e);
         }
-        let kind = self.kind(st, t)?;
-        self.exprs.push(Expr { term: t, kind });
+        let mut kind = self.kind(st, t)?;
+        let of = |e: &ExprId| self.exprs[*e].size;
+        let mut size = match &kind {
+            Kind::Lit(_) | Kind::Atom(_) => 1,
+            Kind::Succ(a) | Kind::Mul { of: a, .. } => 1 + of(a),
+            Kind::Add(a, b) => 1 + of(a) + of(b),
+        };
+        if size > TERMS {
+            self.too_large = true;
+            (kind, size) = (Kind::Atom(self.index(t)?), 1);
+        }
+        self.exprs.push(Expr { kind, size });
         self.seen.insert(t, self.exprs.len() - 1);
         Ok(self.exprs.len() - 1)
     }
 
     fn kind(&mut self, st: &Store, t: Tm) -> Result<Kind, GaveUp> {
         if let Some(v) = numeral(st, t) {
-            if !share::trivial(st, t) {
-                self.numerals.push(t);
-            }
             return Ok(Kind::Lit(v));
         }
         let Some((head, args)) = spine(st, t) else {
@@ -340,19 +325,15 @@ impl Atoms {
             ("Nat.succ", [a]) => Ok(Kind::Succ(self.read(st, *a)?)),
             ("Nat.add", [a, b]) => Ok(Kind::Add(self.read(st, *a)?, self.read(st, *b)?)),
             ("Nat.mul", [a, b]) => {
-                let (k, value, of, right) = if let Some(k) = numeral(st, *a) {
-                    (*a, k, *b, false)
+                let (k, of, right) = if let Some(k) = numeral(st, *a) {
+                    (k, *b, false)
                 } else if let Some(k) = numeral(st, *b) {
-                    (*b, k, *a, true)
+                    (k, *a, true)
                 } else {
                     return self.nonlinear(st, t);
                 };
-                Ok(Kind::Mul {
-                    k,
-                    value,
-                    of: self.read(st, of)?,
-                    right,
-                })
+                let of = self.read(st, of)?;
+                Ok(Kind::Mul { k, of, right })
             }
             ("Nat.div" | "Nat.mod", _) => self.nonlinear(st, t),
             _ => Ok(Kind::Atom(self.index(t)?)),
@@ -375,59 +356,58 @@ impl Atoms {
         Ok(Kind::Atom(self.index(t)?))
     }
 
-    /// The form of each expression read, or none where a number in it is
-    /// over the cap.
-    fn forms(&self) -> Vec<Option<Form>> {
+    /// The coefficients of each expression read, by atom, and then its
+    /// constant: none where one does not fit. No number is negative.
+    fn forms<N: Number>(&self) -> Option<Vec<Vec<N>>> {
         let n = self.terms.len();
-        let mut forms: Vec<Option<Form>> = Vec::with_capacity(self.exprs.len());
+        let mut forms: Vec<Vec<N>> = Vec::with_capacity(self.exprs.len());
         for e in &self.exprs {
-            let form = e.kind.form(n, &forms).filter(|(c, k)| fits(c, k));
+            let form = match &e.kind {
+                Kind::Lit(v) => {
+                    let mut form = vec![N::zero(); n + 1];
+                    form[n] = N::of(v)?;
+                    form
+                }
+                Kind::Atom(i) => {
+                    let mut form = vec![N::zero(); n + 1];
+                    form[*i] = N::one();
+                    form
+                }
+                Kind::Succ(a) => {
+                    let mut form = forms[*a].clone();
+                    form[n] = form[n].checked_add(&N::one())?;
+                    form
+                }
+                Kind::Add(a, b) => (forms[*a].iter().zip(&forms[*b]))
+                    .map(|(a, b)| a.checked_add(b))
+                    .collect::<Option<_>>()?,
+                Kind::Mul { k, of, .. } => {
+                    let k = N::of(k)?;
+                    (forms[*of].iter())
+                        .map(|a| a.checked_mul(&k))
+                        .collect::<Option<_>>()?
+                }
+            };
+            if !form.iter().all(N::fits) {
+                return None;
+            }
             forms.push(form);
         }
-        forms
+        Some(forms)
     }
 }
 
-/// Coefficients by atom and a constant.
-type Form = (Vec<Z>, Z);
-
-impl Kind {
-    /// The form over `n` atoms, from the `forms` of the parts.
-    fn form(&self, n: usize, forms: &[Option<Form>]) -> Option<Form> {
-        Some(match self {
-            Kind::Lit(v) => (vec![Z::zero(); n], v.clone()),
-            Kind::Atom(i) => {
-                let mut c = vec![Z::zero(); n];
-                c[*i] = Z::one();
-                (c, Z::zero())
-            }
-            Kind::Succ(a) => {
-                let (c, k) = forms[*a].clone()?;
-                (c, k + 1)
-            }
-            Kind::Add(a, b) => {
-                let ((c, k), (d, m)) = (forms[*a].as_ref()?, forms[*b].as_ref()?);
-                (c.iter().zip(d).map(|(x, y)| x + y).collect(), k + m)
-            }
-            Kind::Mul { value, of, .. } => {
-                let (c, k) = forms[*of].as_ref()?;
-                (c.iter().map(|x| x * value).collect(), k * value)
-            }
-        })
-    }
-}
-
-/// Every coefficient and the constant are under the cap.
-fn fits(e: &[Z], r: &Z) -> bool {
-    e.iter().chain([r]).all(|v| v.bits() <= BITS)
-}
-
-/// An inequality `Σ e_j x_j <= r` and its index in the derivation.
-#[derive(Clone, Debug)]
-struct Row {
-    e: Vec<Z>,
-    r: Z,
-    id: usize,
+/// `l + by <= r` of two forms as a row, its bound last, if the row may hold
+/// its numbers.
+fn less<N: Number>(l: &[N], r: &[N], by: N) -> Option<Vec<N>> {
+    let mut row: Vec<N> = l
+        .iter()
+        .zip(r)
+        .map(|(a, b)| a.clone() - b.clone())
+        .collect();
+    let bound = row.last_mut()?;
+    *bound = -bound.clone() - by;
+    row.iter().all(N::fits).then_some(row)
 }
 
 /// A fact of the problem, as the search reads it.
@@ -437,463 +417,6 @@ enum Fact {
     Le(Tm, Tm, Tm),
     /// `!(s = t)` and its proof: a split.
     Ne(Tm, Tm, Tm),
-}
-
-/// A source inequality together with the two expressions read by the solver.
-struct Input {
-    left: ExprId,
-    right: ExprId,
-    lhs: Tm,
-    rhs: Tm,
-    proof: Tm,
-}
-
-/// Proof of `eval c + a <= eval d + b` and the four terms [c, a, d, b].
-#[derive(Clone, Copy)]
-struct Certificate(Tm, [Tm; 4]);
-
-/// The canonical encoding names each intermediate row. The compact
-/// encoding proves the final inequality directly, leaving rows empty.
-struct Proof<'a> {
-    env: Tm,
-    /// The number of atoms, as a term.
-    n: Tm,
-    exprs: &'a [Expr],
-    /// The normal form of each expression, once a row needs it.
-    normal: Vec<Option<[Tm; 3]>>,
-    rows: Vec<(Tm, Tm)>,
-    prefix: &'a str,
-}
-
-impl<'a> Proof<'a> {
-    fn new(st: &mut Store, env: Tm, atoms: &'a Atoms, prefix: &'a str) -> Self {
-        Proof {
-            env,
-            n: num(st, atoms.terms.len()),
-            exprs: &atoms.exprs,
-            normal: vec![None; atoms.exprs.len()],
-            rows: vec![],
-            prefix,
-        }
-    }
-
-    fn name(&self, id: usize) -> String {
-        format!("{}r{id}", self.prefix)
-    }
-
-    fn side(&self, st: &mut Store, c: Tm, a: Tm) -> Tm {
-        let sum = tm!(st, ["Lin.eval" (self.env) c (self.n)]);
-        add(st, sum, a)
-    }
-
-    /// `t = Lin.eval env c n + a`: the coefficient and constant terms,
-    /// and the proof, by the normal-form lemmas.
-    fn nf(&mut self, st: &mut Store, e: ExprId) -> [Tm; 3] {
-        if let Some(nf) = self.normal[e] {
-            return nf;
-        }
-        let (env, n, exprs) = (self.env, self.n, self.exprs);
-        let t = exprs[e].term;
-        let nf = match exprs[e].kind {
-            Kind::Lit(_) => {
-                let c = konst(st, "Lin.zero");
-                [c, t, tm!(st, ["Lin.nf_lit" env n t])]
-            }
-            Kind::Atom(i) => {
-                let (i, yes, same) = (num(st, i), decided(st, true), refl_nat(st, t));
-                [
-                    tm!(st, ["Lin.unit" i]),
-                    num(st, 0),
-                    tm!(st, ["Lin.nf_atom" env n i t yes same]),
-                ]
-            }
-            Kind::Succ(a) => {
-                let [c, k, h] = self.nf(st, a);
-                [
-                    c,
-                    succ(st, k),
-                    tm!(st, ["Lin.nf_succ" env n (exprs[a].term) c k h]),
-                ]
-            }
-            Kind::Add(a, b) => {
-                let [c1, k1, h1] = self.nf(st, a);
-                let [c2, k2, h2] = self.nf(st, b);
-                let (t1, t2) = (exprs[a].term, exprs[b].term);
-                [
-                    tm!(st, ["Lin.add" c1 c2]),
-                    add(st, k1, k2),
-                    tm!(st, ["Lin.nf_add" env n t1 c1 k1 t2 c2 k2 h1 h2]),
-                ]
-            }
-            Kind::Mul { k, of, right, .. } => {
-                let [c, m, h] = self.nf(st, of);
-                let t = exprs[of].term;
-                let proof = if right {
-                    tm!(st, ["Lin.nf_mul_r" env n t k c m h])
-                } else {
-                    tm!(st, ["Lin.nf_mul" env n k t c m h])
-                };
-                [tm!(st, ["Lin.scale" k c]), tm!(st, ["Nat.mul" k m]), proof]
-            }
-        };
-        self.normal[e] = Some(nf);
-        nf
-    }
-
-    /// The canonical statement terms of a row `e`, `r`:
-    /// `Σ c x + a <= Σ d x + b` with `c`, `d` the positive and negative
-    /// parts of `e` and `b - a = r`.
-    fn terms(st: &mut Store, Row { e, r, .. }: &Row) -> [Tm; 4] {
-        let zero = num(st, 0);
-        let mut part = |keep: fn(&Z) -> bool| {
-            let entries: Vec<(usize, Tm)> = e
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| keep(v))
-                .map(|(j, v)| (j, num(st, v.abs())))
-                .collect();
-            table(st, &entries, zero)
-        };
-        let (c, d) = (part(Z::is_positive), part(Z::is_negative));
-        let r_abs = num(st, r.abs());
-        if r.is_negative() {
-            [c, r_abs, d, zero]
-        } else {
-            [c, zero, d, r_abs]
-        }
-    }
-
-    fn row_ty(&self, st: &mut Store, [c, a, d, b]: [Tm; 4]) -> Tm {
-        let (s, t) = (self.side(st, c, a), self.side(st, d, b));
-        le(st, s, t)
-    }
-
-    /// Give the inequality its canonical coefficients and constant by `Lin.restate`.
-    fn restate(
-        &mut self,
-        st: &mut Store,
-        Certificate(proof, [c, a, d, b]): Certificate,
-        row: &Row,
-    ) {
-        let to @ [c2, a2, d2, b2] = Self::terms(st, row);
-        let yes = decided(st, true);
-        let value = tm!(st, ["Lin.restate" (self.env) (self.n) c a d b c2 a2 d2 b2 yes yes proof]);
-        let ty = self.row_ty(st, to);
-        self.rows.push((ty, value));
-    }
-
-    fn fact(&mut self, st: &mut Store, input: &Input) -> Certificate {
-        let [c, a, hl] = self.nf(st, input.left);
-        let [d, b, hr] = self.nf(st, input.right);
-        let proof = tm!(st, ["Lin.le_nf" (self.env) (self.n) (input.lhs) (input.rhs) c a d b hl hr (input.proof)]);
-        Certificate(proof, [c, a, d, b])
-    }
-
-    fn named(&self, st: &mut Store, row: &Row) -> Certificate {
-        Certificate(mk::var(st, &self.name(row.id)), Self::terms(st, row))
-    }
-
-    fn scaled(&self, st: &mut Store, cert: Certificate, k: &Z) -> Certificate {
-        if k.is_one() {
-            return cert;
-        }
-        let Certificate(h, [c, a, d, b]) = cert;
-        let k = num(st, k);
-        Certificate(
-            tm!(st, ["Lin.scale_le" (self.env) (self.n) k c a d b h]),
-            [
-                tm!(st, ["Lin.scale" k c]),
-                tm!(st, ["Nat.mul" k a]),
-                tm!(st, ["Lin.scale" k d]),
-                tm!(st, ["Nat.mul" k b]),
-            ],
-        )
-    }
-
-    fn sum(&self, st: &mut Store, x: Certificate, y: Certificate) -> Certificate {
-        let Certificate(px, [c, a, d, b]) = x;
-        let Certificate(py, [c2, a2, d2, b2]) = y;
-        Certificate(
-            tm!(st, ["Lin.sum" (self.env) (self.n) c a d b c2 a2 d2 b2 px py]),
-            [
-                tm!(st, ["Lin.add" c c2]),
-                add(st, a, a2),
-                tm!(st, ["Lin.add" d d2]),
-                add(st, b, b2),
-            ],
-        )
-    }
-
-    /// A row with coefficients sharing a factor `g > 1`, divided by it,
-    /// its constant rounded down (`Lin.tighten`).
-    fn tighten(&mut self, st: &mut Store, row: &Row, g: &Z, divided: &Row) {
-        let [c, a, d, b] = Self::terms(st, row);
-        let to @ [c2, p, d2, q] = Self::terms(st, divided);
-        let (yes, no) = (decided(st, true), decided(st, false));
-        let (g, h) = (num(st, g), mk::var(st, &self.name(row.id)));
-        let value = tm!(st, ["Lin.tighten" (self.env) (self.n) g c a d b c2 d2 p q yes yes no h]);
-        let ty = self.row_ty(st, to);
-        self.rows.push((ty, value));
-    }
-
-    /// `False` from a row with no negative coefficient and `r < 0`.
-    fn farkas(&self, st: &mut Store, Certificate(h, [c, a, d, b]): Certificate) -> Tm {
-        let yes = decided(st, true);
-        tm!(st, ["Lin.farkas" (self.env) (self.n) c a d b yes yes h])
-    }
-
-    /// Each sum mentions the coefficient terms of both children. Halving
-    /// the slice keeps their nesting logarithmic even for a long chain.
-    fn balanced(&mut self, st: &mut Store, inputs: &[Input], terms: &[(usize, Z)]) -> Certificate {
-        debug_assert!(!terms.is_empty());
-        if let [(i, weight)] = terms {
-            let fact = self.fact(st, &inputs[*i]);
-            return self.scaled(st, fact, weight);
-        }
-        let (left, right) = terms.split_at(terms.len() / 2);
-        let (left, right) = (
-            self.balanced(st, inputs, left),
-            self.balanced(st, inputs, right),
-        );
-        self.sum(st, left, right)
-    }
-
-    /// Recreate the original let-bound proof when the derivation uses a
-    /// cut or the combined multipliers exceed the compact encoding's budget.
-    fn canonical_proof(
-        mut self,
-        st: &mut Store,
-        inputs: &[Input],
-        plan: &Derivation,
-        last: &Row,
-    ) -> Option<Tm> {
-        for (row, step) in &plan.steps[..=last.id] {
-            debug_assert_eq!(row.id, self.rows.len());
-            match step {
-                Step::Input { .. } => {
-                    let fact = self.fact(st, &inputs[row.id]);
-                    self.restate(st, fact, row);
-                }
-                Step::Sum { left, right } => {
-                    let [x, y] = [left, right].map(|(id, k)| {
-                        let named = self.named(st, &plan.steps[*id].0);
-                        self.scaled(st, named, k)
-                    });
-                    let sum = self.sum(st, x, y);
-                    self.restate(st, sum, row);
-                }
-                Step::Tighten { source, divisor } => {
-                    self.tighten(st, &plan.steps[*source].0, divisor, row)
-                }
-            }
-        }
-        let last = self.named(st, last);
-        let body = self.farkas(st, last);
-        self.close(st, body)
-    }
-
-    /// `body` under the `let`s of the rows it uses. A row can only mention
-    /// earlier rows.
-    fn close(self, st: &mut Store, body: Tm) -> Option<Tm> {
-        let defs: Vec<_> = (self.rows.iter().enumerate())
-            .map(|(i, &(ty, value))| (self.name(i), ty, value))
-            .collect();
-        term::lets(st, body, &defs)
-    }
-}
-
-fn gcd(a: Z, b: Z) -> Z {
-    if b.is_zero() {
-        a
-    } else {
-        let r = &a % &b;
-        gcd(b, r)
-    }
-}
-
-/// `a / g` rounded down, for `g > 0`.
-fn floor_div(a: &Z, g: &Z) -> Z {
-    let q = a / g;
-    if a.is_negative() && !(a % g).is_zero() {
-        q - 1
-    } else {
-        q
-    }
-}
-
-/// Find the first contradiction and record how the solver derived it.
-fn refute(
-    p: &mut Derivation,
-    n: usize,
-    rows: Vec<Row>,
-    store: Option<&Plans>,
-) -> Result<Row, GaveUp> {
-    let Some(plans) = store else {
-        let last = search(p, n, rows, None)?;
-        return Ok(last);
-    };
-    use std::sync::atomic::Ordering::Relaxed;
-    let key = plan::key(&rows);
-    if let Some(bytes) = plans.store.read_plan(&key)
-        && let Some(last) = plan::replay(p, &rows, &bytes)
-    {
-        plans.hits.fetch_add(1, Relaxed);
-        return Ok(last);
-    }
-    plans.misses.fetch_add(1, Relaxed);
-    let mut trace = plan::Trace::default();
-    let last = search(p, n, rows, Some(&mut trace))?;
-    if let Some(bytes) = trace.encode(&last) {
-        plans.store.write_plan(key, bytes);
-    }
-    Ok(last)
-}
-
-fn search(
-    p: &mut Derivation,
-    n: usize,
-    mut rows: Vec<Row>,
-    mut trace: Option<&mut plan::Trace>,
-) -> Result<Row, GaveUp> {
-    let mut inexact = false;
-    loop {
-        // Dedupe: the strongest row per coefficient vector.
-        let mut best: Vec<Row> = Vec::with_capacity(rows.len());
-        let mut place: FxMap<Vec<Z>, usize> = FxMap::default();
-        for row in rows {
-            if plan::contradiction(&row) {
-                return Ok(row);
-            }
-            if row.e.iter().all(Zero::is_zero) {
-                continue;
-            }
-            match place.entry(row.e.clone()) {
-                Entry::Occupied(i) if best[*i.get()].r <= row.r => {}
-                Entry::Occupied(i) => best[*i.get()] = row,
-                Entry::Vacant(i) => {
-                    i.insert(best.len());
-                    best.push(row);
-                }
-            }
-        }
-        // In the order of the coefficients, which the rows that the last
-        // step left as they were still have.
-        rows = best;
-        rows.sort_by(|x, y| x.e.cmp(&y.e));
-        if rows.len() > ROWS {
-            return Err(GaveUp::Cap("rows", ROWS));
-        }
-        // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
-        // with a unit coefficient eliminates its atom exactly. The atom the
-        // fewest rows name goes first: of `x1 = a + b, x2 = x1 + a` that is
-        // `x2`, and the others keep their unit coefficients, where `a` first
-        // would leave `x2 = 2 * x1 - b`.
-        let mut named = vec![0usize; n];
-        for row in &rows {
-            for (count, v) in named.iter_mut().zip(&row.e) {
-                *count += usize::from(!v.is_zero());
-            }
-        }
-        let place: FxMap<&[Z], usize> = (rows.iter().enumerate())
-            .map(|(i, row)| (row.e.as_slice(), i))
-            .collect();
-        let equality = (rows.iter().enumerate())
-            .filter_map(|(i, x)| {
-                let units = (0..n).filter(|&j| x.e[j].magnitude().is_one());
-                let j = units.min_by_key(|&j| named[j])?;
-                let opposite: Vec<Z> = x.e.iter().map(|v| -v).collect();
-                let k = *place.get(opposite.as_slice())?;
-                (rows[k].r == -&x.r).then_some((i, k, j))
-            })
-            .min_by_key(|&(.., j)| named[j]);
-        if let Some((i, k, j)) = equality {
-            let (x, y) = (&rows[i], &rows[k]);
-            let mut next = vec![];
-            for (m, row) in rows.iter().enumerate() {
-                if m == i || m == k {
-                    continue;
-                }
-                let f = &row.e[j];
-                if f.is_zero() {
-                    next.push(row.clone());
-                    continue;
-                }
-                // the side of the equality whose coefficient cancels `f`
-                let (eq, ke) = if x.e[j].is_positive() != f.is_positive() {
-                    (x, &x.e[j])
-                } else {
-                    (y, &y.e[j])
-                };
-                let combined = p
-                    .combine(row, &ke.abs(), eq, &f.abs())
-                    .ok_or(GaveUp::Cap("coefficient bits", BITS as usize))?;
-                if let Some(trace) = &mut trace {
-                    trace.record(&combined, row, eq, j);
-                }
-                next.push(combined);
-            }
-            rows = next;
-            continue;
-        }
-        // Fourier–Motzkin: the atom whose elimination is exact, else the
-        // one with the fewest new rows.
-        let mut choice: Option<(bool, usize, usize)> = None;
-        // Score each column without collecting candidate rows. Only
-        // the chosen column needs a partition, in the original order.
-        for j in 0..n {
-            let (mut ups, mut downs) = (0, 0);
-            let (mut unit_up, mut unit_down) = (true, true);
-            for row in &rows {
-                let a = &row.e[j];
-                if a.is_positive() {
-                    ups += 1;
-                    unit_up &= a.is_one();
-                } else if a.is_negative() {
-                    downs += 1;
-                    unit_down &= a.magnitude().is_one();
-                }
-            }
-            if ups == 0 && downs == 0 {
-                continue;
-            }
-            let exact = unit_up || unit_down;
-            let cost = ups * downs;
-            if choice.is_none_or(|(x, c, _)| (exact && !x) || (exact == x && cost < c)) {
-                choice = Some((exact, cost, j));
-            }
-        }
-        let Some((exact, _, j)) = choice else {
-            return Err(if inexact {
-                GaveUp::Inexact
-            } else {
-                GaveUp::NotImplied
-            });
-        };
-        inexact |= !exact;
-        let (mut next, mut ups, mut downs) = (vec![], vec![], vec![]);
-        for row in rows {
-            match row.e[j].sign() {
-                num_bigint::Sign::Plus => ups.push(row),
-                num_bigint::Sign::Minus => downs.push(row),
-                num_bigint::Sign::NoSign => next.push(row),
-            }
-        }
-        for u in &ups {
-            for d in &downs {
-                if next.len() > ROWS {
-                    return Err(GaveUp::Cap("rows", ROWS));
-                }
-                let row = p
-                    .combine(u, &-&d.e[j], d, &u.e[j])
-                    .ok_or(GaveUp::Cap("coefficient bits", BITS as usize))?;
-                if let Some(trace) = &mut trace {
-                    trace.record(&row, u, d, j);
-                }
-                next.push(row);
-            }
-        }
-        rows = next;
-    }
 }
 
 /// The comparisons a fact states, over `Nat`: `s <= t` facts (with their
@@ -1797,68 +1320,105 @@ fn subtractions(st: &Store, facts: &[Fact]) -> Vec<(Tm, Tm)> {
     out
 }
 
-/// `False` from the facts, splitting on `Nat` subtractions and on the `!=`
-/// facts it takes (at most `SPLITS` deep).
+/// A subtraction `a - b` that the facts name and don't say the value of.
+struct Subtraction {
+    a: Tm,
+    b: Tm,
+    /// `a - b` and `a - b + b`.
+    diff: Tm,
+    sum: Tm,
+}
+
+/// The first subtraction whose two cases are not facts yet.
+fn open_subtraction(st: &mut Store, facts: &[Fact]) -> Option<Subtraction> {
+    let zero = num(st, 0);
+    subtractions(st, facts).into_iter().find_map(|(a, b)| {
+        let diff = tm!(st, ["Nat.sub" a b]);
+        let sum = add(st, diff, b);
+        let known = |f: &Fact| {
+            matches!(f, Fact::Le(s, t, _)
+                if (*s, *t) == (sum, a) || (*s, *t) == (diff, zero))
+        };
+        (!facts.iter().any(known)).then_some(Subtraction { a, b, diff, sum })
+    })
+}
+
+/// `x <= y` for the `goal`, whose denial is the first of the facts, or
+/// `False` without one. Splits on `Nat` subtractions and on the `!=` facts it
+/// takes (at most `SPLITS` deep).
 fn cases(
     st: &mut Store,
     facts: Vec<Fact>,
+    goal: Option<(Tm, Tm)>,
     splits: usize,
     fresh: &mut usize,
-    store: Option<&Plans>,
-    compact: bool,
 ) -> Result<Tm, GaveUp> {
-    let zero = num(st, 0);
-    // A subtraction whose cases are already facts is not split again.
-    let open = subtractions(st, &facts).into_iter().find_map(|(a, b)| {
-        let diff = tm!(st, ["Nat.sub" a b]);
-        let sum = add(st, diff, b);
-        (!facts.iter().any(|f| {
-            matches!(f, Fact::Le(s, t, _)
-                if (*s, *t) == (sum, a) || (*s, *t) == (diff, zero))
-        }))
-        .then_some((a, b, diff, sum))
-    });
-    let Some((a, b, diff, sum)) = open else {
+    let body = if let Some(open) = open_subtraction(st, &facts) {
+        split_subtraction(st, facts, open, splits, fresh)?
+    } else {
         // Most proofs need no `!=` fact, and each split doubles the work.
-        let stopped = match Case::prepare(st, &facts, store) {
-            Ok(case) => return case.proof(st, fresh, compact),
+        let given = &facts[usize::from(goal.is_some())..];
+        let stopped = match certificate::prove(st, given, goal) {
+            Ok(proof) => return Ok(proof),
             Err(stopped) => stopped,
         };
-        let Some((s, t, h)) = next_ne(st, &facts) else {
-            return Err(stopped);
-        };
-        if splits >= SPLITS {
-            return Err(GaveUp::Cap("splits", SPLITS));
-        }
-        // Another `!=` of the same two terms says no more.
-        let mut rest = facts;
-        rest.retain(
-            |f| !matches!(f, Fact::Ne(a, b, _) if (*a, *b) == (s, t) || (*a, *b) == (t, s)),
-        );
-        let mut branch = |st: &mut Store, s: Tm, t: Tm| -> Result<Tm, GaveUp> {
-            let below = succ(st, s);
-            *fresh += 1;
-            let x = format!("$lin.h{fresh}");
-            let mut fs = rest.clone();
-            fs.push(Fact::Le(below, t, mk::var(st, &x)));
-            let body = cases(st, fs, splits + 1, fresh, store, compact)?;
-            let domain = le(st, below, t);
-            lam(st, domain, &x, body)
-        };
-        let k1 = branch(st, s, t)?;
-        let k2 = branch(st, t, s)?;
-        return Ok(tm!(st, ["Lin.split_ne" s t h k1 k2]));
+        let ne = next_ne(st, &facts).ok_or(stopped)?;
+        split_unequal(st, facts, ne, splits, fresh)?
     };
+    match goal {
+        Some((x, y)) => not_above(st, x, y, body),
+        None => Ok(body),
+    }
+}
+
+/// `False` from `s < t` and from `t < s`, for the fact `s != t`.
+fn split_unequal(
+    st: &mut Store,
+    mut facts: Vec<Fact>,
+    (s, t, h): (Tm, Tm, Tm),
+    splits: usize,
+    fresh: &mut usize,
+) -> Result<Tm, GaveUp> {
     if splits >= SPLITS {
         return Err(GaveUp::Cap("splits", SPLITS));
     }
+    // Another `!=` of the same two terms says no more.
+    facts.retain(|f| !matches!(f, Fact::Ne(a, b, _) if (*a, *b) == (s, t) || (*a, *b) == (t, s)));
+    let mut branch = |st: &mut Store, s: Tm, t: Tm| -> Result<Tm, GaveUp> {
+        let below = succ(st, s);
+        *fresh += 1;
+        let x = format!("$lin.h{fresh}");
+        let mut fs = facts.clone();
+        fs.push(Fact::Le(below, t, mk::var(st, &x)));
+        let body = cases(st, fs, None, splits + 1, fresh)?;
+        let domain = le(st, below, t);
+        lam(st, domain, &x, body)
+    };
+    let k1 = branch(st, s, t)?;
+    let k2 = branch(st, t, s)?;
+    Ok(tm!(st, ["Lin.split_ne" s t h k1 k2]))
+}
+
+/// `False` from `b <= a`, where `a - b + b` is `a`, and from `a < b`, where
+/// `a - b` is 0.
+fn split_subtraction(
+    st: &mut Store,
+    facts: Vec<Fact>,
+    Subtraction { a, b, diff, sum }: Subtraction,
+    splits: usize,
+    fresh: &mut usize,
+) -> Result<Tm, GaveUp> {
+    if splits >= SPLITS {
+        return Err(GaveUp::Cap("splits", SPLITS));
+    }
+    let zero = num(st, 0);
     *fresh += 1;
     let (h1, e1) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h1), mk::var(st, &e1));
     let mut fs = facts.clone();
     fs.push(Fact::Le(b, a, h));
     eq_facts(st, sum, a, e, &mut fs);
-    let body = cases(st, fs, splits + 1, fresh, store, compact)?;
+    let body = cases(st, fs, None, splits + 1, fresh)?;
     let (above, equal) = (le(st, b, a), tm!(st, ["Eq" @[1] ["Nat"] sum a]));
     let body = lam(st, equal, &e1, body)?;
     let k1 = lam(st, above, &h1, body)?;
@@ -1870,7 +1430,7 @@ fn cases(
     fs.push(Fact::Le(below, b, h));
     let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
     fs.push(Fact::Le(diff, zero, at_most));
-    let body = cases(st, fs, splits + 1, fresh, store, compact)?;
+    let body = cases(st, fs, None, splits + 1, fresh)?;
     let (below, equal) = (le(st, below, b), tm!(st, ["Eq" @[1] ["Nat"] diff zero]));
     let body = lam(st, equal, &e2, body)?;
     let k2 = lam(st, below, &h2, body)?;
@@ -1909,25 +1469,24 @@ fn one_sided(st: &mut Store, facts: &[Fact], unequal: &[(Tm, Tm, Tm)]) -> Option
         .iter()
         .map(|&ne| Some((ne, read(ne.0, ne.1)?)))
         .collect::<Option<_>>()?;
-    let forms = atoms.forms();
-    let mut rows = Derivation::default();
-    let mut row = |a: ExprId, b: ExprId| {
-        let row = rows.input(forms[a].as_ref()?, forms[b].as_ref()?);
-        Some(rows.tighten(row))
+    let forms = atoms.forms::<i128>()?;
+    let row = |a: ExprId, b: ExprId| {
+        let mut row = less(&forms[a], &forms[b], 0)?;
+        eliminate::round(&mut row);
+        let bound = row.pop()?;
+        Some((row, bound))
     };
     // the strongest bound on each sum of atoms
-    let mut bounds: BTreeMap<Vec<Z>, Z> = BTreeMap::new();
+    let mut bounds: BTreeMap<Vec<i128>, i128> = BTreeMap::new();
     for (a, b) in ordered {
-        let Row { e, r, .. } = row(a, b)?;
-        let bound = bounds.entry(e).or_insert_with(|| r.clone());
-        if r < *bound {
-            *bound = r;
-        }
+        let (e, r) = row(a, b)?;
+        let bound = bounds.entry(e).or_insert(r);
+        *bound = r.min(*bound);
     }
     unequal.into_iter().find_map(|(ne, (a, b))| {
-        let implied = |Row { e, r, .. }: Row| {
+        let implied = |(e, r): (Vec<i128>, i128)| {
             // an atom is at least 0
-            let natural = !r.is_negative() && e.iter().all(|v| !v.is_positive());
+            let natural = r >= 0 && e.iter().all(|v| *v <= 0);
             natural || bounds.get(&e).is_some_and(|bound| *bound <= r)
         };
         (implied(row(a, b)?) || implied(row(b, a)?)).then_some(ne)
@@ -1938,90 +1497,6 @@ fn one_sided(st: &mut Store, facts: &[Fact], unequal: &[(Tm, Tm, Tm)]) -> Option
 fn lam(st: &mut Store, domain: Tm, x: &str, body: Tm) -> Result<Tm, GaveUp> {
     let body = bind_var(st, body, x).ok_or(GaveUp::NotImplied)?;
     Ok(mk::lam(st, domain, body))
-}
-
-/// A successful numeric search. Choose a proof encoding only after
-/// enforcing the same limits, and keep the plan on a path miss.
-struct Case {
-    atoms: Atoms,
-    inputs: Vec<Input>,
-    plan: Derivation,
-    last: Row,
-}
-
-impl Case {
-    fn prepare(st: &mut Store, facts: &[Fact], store: Option<&Plans>) -> Result<Self, GaveUp> {
-        let mut atoms = Atoms::default();
-        let mut inputs = vec![];
-        for fact in facts {
-            if let Fact::Le(lhs, rhs, proof) = *fact {
-                inputs.push(Input {
-                    left: atoms.read(st, lhs)?,
-                    right: atoms.read(st, rhs)?,
-                    lhs,
-                    rhs,
-                    proof,
-                });
-            }
-        }
-        let n = atoms.terms.len();
-        let zero = num(st, 0);
-        let left = atoms.read(st, zero)?;
-        for i in 0..n {
-            let a = atoms.terms[i];
-            inputs.push(Input {
-                left,
-                right: atoms.read(st, a)?,
-                lhs: zero,
-                rhs: a,
-                proof: tm!(st, ["Nat.zero_le'" a]),
-            });
-        }
-        let forms = atoms.forms();
-        let mut plan = Derivation::default();
-        let mut rows = Vec::with_capacity(inputs.len());
-        for input in &inputs {
-            let (Some(l), Some(r)) = (&forms[input.left], &forms[input.right]) else {
-                return Err(GaveUp::Cap("coefficients", 127));
-            };
-            rows.push(plan.input(l, r));
-        }
-        let rows = rows.into_iter().map(|r| plan.tighten(r)).collect();
-        let last = refute(&mut plan, n, rows, store).map_err(|e| match e {
-            GaveUp::NotImplied | GaveUp::Inexact if !atoms.nonlinear.is_empty() => {
-                GaveUp::NonLinear(atoms.nonlinear.clone())
-            }
-            e => e,
-        })?;
-        Ok(Self {
-            atoms,
-            inputs,
-            plan,
-            last,
-        })
-    }
-
-    fn proof(&self, st: &mut Store, fresh: &mut usize, compact: bool) -> Result<Tm, GaveUp> {
-        *fresh += 1;
-        let env_name = format!("$lin.env{fresh}");
-        let prefix = format!("$lin.{fresh}.");
-        let env = mk::var(st, &env_name);
-        let mut p = Proof::new(st, env, &self.atoms, &prefix);
-        let body = if compact && let Some(terms) = self.plan.weights(&self.last) {
-            let sum = p.balanced(st, &self.inputs, &terms);
-            p.farkas(st, sum)
-        } else {
-            p.canonical_proof(st, &self.inputs, &self.plan, &self.last)
-                .ok_or(GaveUp::NotImplied)?
-        };
-        let entries: Vec<(usize, Tm)> = self.atoms.terms.iter().copied().enumerate().collect();
-        let zero = num(st, 0);
-        let value = table(st, &entries, zero);
-        let ty = tm!(st, [pi["Nat"]["Nat"]]);
-        let body = bind_var(st, body, &env_name).ok_or(GaveUp::NotImplied)?;
-        let body = mk::let_e(st, ty, value, body);
-        share::share(st, body, &self.atoms).ok_or(GaveUp::NotImplied)
-    }
 }
 
 /// The value of each power of two `pow2(e)` (the prelude's, which Core
@@ -2072,78 +1547,49 @@ pub(super) fn prove(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Result<Tm, GaveUp> {
-    prove_id(k, st, l, goal, None)
-}
-
-/// [`prove`], reusing the cancellation plans of `plans`.
-pub(super) fn prove_id(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    goal: Tm,
-    plans: Option<&Plans>,
-) -> Result<Tm, GaveUp> {
     let mut scope = Scope::new(k, l);
     let goal = scope.normal(st, goal);
-    match scope.prove(st, goal, plans) {
+    match scope.prove(st, goal) {
         // The facts that name what the goal names come first, and most
         // proofs need no more. Every further fact has a cost, and could
         // pass a limit that they stay under.
-        Err(_) if scope.follow(st) => scope.prove(st, goal, plans),
+        Err(_) if scope.follow(st) => scope.prove(st, goal),
         found => found,
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Encoding {
-    /// A chain of comparisons where one suffices, else as `Compact`.
-    Direct,
-    Compact,
-    Canonical,
-}
-
 impl Scope<'_, '_> {
     /// A proof of `goal`, as [`Self::normal`] reads it.
-    fn prove(&mut self, st: &mut Store, goal: Tm, plans: Option<&Plans>) -> Result<Tm, GaveUp> {
-        let a = c::LogicalTy::Ty { r#type: goal };
-        // A kernel rejection can fall back to the previous encoding. A
-        // numeric search failure, including any cap, always returns at once.
-        let mut refused = None;
-        for encoding in [Encoding::Direct, Encoding::Compact, Encoding::Canonical] {
-            let plans = plans.filter(|_| encoding != Encoding::Canonical);
-            let proof = self.build(st, goal, plans, encoding)?;
-            if refused != Some(proof) && self.k.has_type(st, self.l, &proof, &a) {
-                return Ok(proof);
-            }
-            refused = Some(proof);
-        }
-        Err(GaveUp::NotImplied)
+    fn prove(&mut self, st: &mut Store, goal: Tm) -> Result<Tm, GaveUp> {
+        let proof = self.build(st, goal)?;
+        let goal = c::LogicalTy::Ty { r#type: goal };
+        (self.k.has_type(st, self.l, &proof, &goal).then_some(proof)).ok_or(GaveUp::NotImplied)
     }
 
     /// `False` from the facts reached from `start`.
-    fn refute(
+    fn absurd(
         &mut self,
         st: &mut Store,
         start: Vec<Fact>,
         fresh: &mut usize,
-        plans: Option<&Plans>,
-        encoding: Encoding,
     ) -> Result<Tm, GaveUp> {
         let facts = self.facts_for(st, start)?;
-        cases(st, facts, 0, fresh, plans, encoding != Encoding::Canonical)
+        cases(st, facts, None, 0, fresh)
     }
 
-    fn build(
-        &mut self,
-        st: &mut Store,
-        goal: Tm,
-        plans: Option<&Plans>,
-        encoding: Encoding,
-    ) -> Result<Tm, GaveUp> {
+    /// `x <= y`, from the facts reached from its denial.
+    fn at_most(&mut self, st: &mut Store, x: Tm, y: Tm, fresh: &mut usize) -> Result<Tm, GaveUp> {
+        let [x, y] = [x, y].map(|t| self.normal(st, t));
+        let denied = vec![negated(st, x, y)];
+        let facts = self.facts_for(st, denied)?;
+        cases(st, facts, Some((x, y)), 0, fresh)
+    }
+
+    fn build(&mut self, st: &mut Store, goal: Tm) -> Result<Tm, GaveUp> {
         let fresh = &mut 0;
         // `@false`, `false === true`: as `False`.
         if goal == tm!(st, ["Eq" @[1] ["Bool"] ["Bool.false"] ["Bool.true"]]) {
-            let absurd = self.refute(st, vec![], fresh, plans, encoding)?;
+            let absurd = self.absurd(st, vec![], fresh)?;
             return Ok(tm!(st, ["False.elim" @[0] goal absurd]));
         }
         if let Some(domain) = term::negation(st, goal) {
@@ -2154,59 +1600,37 @@ impl Scope<'_, '_> {
             }
             let h = mk::var(st, NEGATED);
             let start = comparisons(st, h, domain);
-            let body = self.refute(st, start, fresh, plans, encoding)?;
+            let body = self.absurd(st, start, fresh)?;
             return lam(st, domain, NEGATED, body);
         }
         let Some((head, args)) = spine(st, goal) else {
             return Err(GaveUp::NotImplied);
         };
-        // `x <= y`, refuting `y < x`.
-        let mut at_most = |st: &mut Store, x: Tm, y: Tm| {
-            let start = vec![negated(st, x, y)];
-            let body = self.refute(st, start, fresh, plans, encoding)?;
-            not_above(st, x, y, body)
-        };
         match (head, args.as_slice()) {
-            ("False", _) if args.is_empty() => self.refute(st, vec![], fresh, plans, encoding),
-            ("Nat.le", &[x, y]) => {
-                let start = vec![negated(st, x, y)];
-                let facts = self.facts_for(st, start)?;
-                let body = if encoding == Encoding::Direct && direct::unsplit(st, &facts) {
-                    // First comes the negated goal. The zero bounds are
-                    // appended in prepare. Neither may be a path premise.
-                    let end = facts.len();
-                    let case = Case::prepare(st, &facts, plans)?;
-                    if let Some(path) = direct::path(st, &case.inputs[1..end], x, y) {
-                        return Ok(path);
-                    }
-                    case.proof(st, fresh, true)?
-                } else {
-                    cases(st, facts, 0, fresh, plans, encoding != Encoding::Canonical)?
-                };
-                not_above(st, x, y, body)
-            }
+            ("False", []) => self.absurd(st, vec![], fresh),
+            ("Nat.le", &[x, y]) => self.at_most(st, x, y, fresh),
             ("Eq", &[ty, x, y]) if is_nat(st, ty) => {
-                let p = at_most(st, x, y)?;
-                let q = at_most(st, y, x)?;
+                let p = self.at_most(st, x, y, fresh)?;
+                let q = self.at_most(st, y, x, fresh)?;
                 Ok(tm!(st, ["Nat.le_antisymm'" x y p q]))
             }
             // On `Int`, the same goal over the parts (`Lin.pn_le` and the
             // rest).
             ("Int.le", &[x, y]) => {
                 let (l, r) = int_sides(st, x, y);
-                let p = at_most(st, l, r)?;
+                let p = self.at_most(st, l, r, fresh)?;
                 Ok(tm!(st, ["Lin.pn_le" x y p]))
             }
             ("Int.lt", &[x, y]) => {
                 let (l, r) = int_sides(st, x, y);
                 let l = succ(st, l);
-                let p = at_most(st, l, r)?;
+                let p = self.at_most(st, l, r, fresh)?;
                 Ok(tm!(st, ["Lin.pn_lt" x y p]))
             }
             ("Eq", &[ty, x, y]) if is_int(st, ty) => {
                 let (l, r) = int_sides(st, x, y);
-                let p = at_most(st, l, r)?;
-                let q = at_most(st, r, l)?;
+                let p = self.at_most(st, l, r, fresh)?;
+                let q = self.at_most(st, r, l, fresh)?;
                 let e = tm!(st, ["Nat.le_antisymm'" l r p q]);
                 Ok(tm!(st, ["Lin.pn_eq" x y e]))
             }
@@ -2236,7 +1660,7 @@ fn not_above(st: &mut Store, x: Tm, y: Tm, body: Tm) -> Result<Tm, GaveUp> {
 #[cfg(test)]
 mod written {
     use super::*;
-    pub(super) use c::tree::{app, apps, bound, id, lam, nat, var};
+    pub(super) use c::tree::{apps, id, nat, var};
 
     pub(super) fn konst(name: &str) -> c::TmTree {
         c::tree::c(name, &[])
@@ -2266,17 +1690,6 @@ mod written {
         Fact::Le(id(st, s), id(st, t), mk::var(st, h))
     }
 
-    /// The proof of `False` from facts that need no split.
-    pub(super) fn one_case(
-        st: &mut Store,
-        facts: &[Fact],
-        plans: Option<&Plans>,
-        compact: bool,
-    ) -> Tm {
-        let case = Case::prepare(st, facts, plans).unwrap();
-        case.proof(st, &mut 0, compact).unwrap()
-    }
-
     /// Whether the constant or variable `name` occurs in `t`.
     pub(super) fn names(st: &Store, t: Tm, name: &str) -> bool {
         term::any(st, t, &mut |u| {
@@ -2289,43 +1702,7 @@ mod written {
 mod tests {
     use super::super::trees::prop;
     use super::written::*;
-    use super::{Atoms, Fact, Proof, Scope, c, mk, subtractions};
-    use std::sync::Arc;
-
-    #[test]
-    fn only_reachable_rows_take_indices() {
-        let let_e = |ty, value, body| c::TmTree::LetE {
-            ty: Arc::new(ty),
-            value: Arc::new(value),
-            body: Arc::new(body),
-        };
-        let st = &mut c::new_store();
-        let (env, atoms) = (mk::var(st, "env"), Atoms::default());
-        let mut p = Proof::new(st, env, &atoms, "$lin.1.");
-        let row = |i| var(&format!("$lin.1.r{i}"));
-        // The dead row also references a dead predecessor. The last
-        // row needs one predecessor in its type and one in its value.
-        p.rows = [
-            (nat_ty(), nat(1)),
-            (nat_ty(), nat(2)),
-            (nat_ty(), row(1)),
-            (nat_ty(), row(0)),
-            (row(3), lam(nat_ty(), row(0))),
-        ]
-        .map(|(ty, value)| (id(st, &ty), id(st, &value)))
-        .to_vec();
-        let expected = let_e(
-            nat_ty(),
-            nat(1),
-            let_e(
-                nat_ty(),
-                bound(0),
-                let_e(bound(0), lam(nat_ty(), bound(2)), bound(0)),
-            ),
-        );
-        let (last, expected) = (id(st, &row(4)), id(st, &expected));
-        assert_eq!(p.close(st, last), Some(expected));
-    }
+    use super::{Fact, GaveUp, Scope, c, certificate, mk, subtractions};
 
     #[test]
     fn equations_solved_one_after_another_do_not_use_up_the_rows() {
@@ -2351,60 +1728,76 @@ mod tests {
                 &format!("sum{k}"),
             ));
         }
-        for compact in [true, false] {
-            let proof = one_case(st, &facts, None, compact);
-            assert!(names(st, proof, "sum15"));
+        let proof = certificate::prove(st, &facts, None).unwrap();
+        assert!(names(st, proof, "sum15"));
+    }
+
+    /// The proof of `False` from `facts` over `x` and `y`, which the kernel
+    /// takes with them and with no `refused` fact in the place of its own.
+    fn proves(facts: &[[c::TmTree; 2]], refused: &[(usize, [c::TmTree; 2])]) {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let scope = |st: &mut _, facts: &[[c::TmTree; 2]]| {
+            let mut l = vec![
+                ("x".into(), prop(st, &nat_ty())),
+                ("y".into(), prop(st, &nat_ty())),
+            ];
+            for (i, [a, b]) in facts.iter().enumerate() {
+                l.push((format!("h{i}"), prop(st, &le(a.clone(), b.clone()))));
+            }
+            l
+        };
+        let mut read = vec![];
+        for (i, [a, b]) in facts.iter().enumerate() {
+            read.push(fact(st, a, b, &format!("h{i}")));
+        }
+        let proof = certificate::prove(st, &read, None).unwrap();
+        let goal = prop(st, &konst("False"));
+        let l = scope(st, facts);
+        assert!(k.has_type(st, &l, &proof, &goal));
+        for (i, other) in refused {
+            let mut facts = facts.to_vec();
+            facts[*i] = other.clone();
+            let l = scope(st, &facts);
+            assert!(!k.has_type(st, &l, &proof, &goal));
         }
     }
 
     #[test]
-    fn both_encodings_check_and_the_compact_one_needs_its_actual_premises() {
-        let st = &mut c::new_store();
-        let k = c::kernel::Kernel::new(st, c::prelude());
-        // 2*x + y <= 5 and 3 <= x. The second fact must be scaled by two.
+    fn a_certificate_holds_of_its_own_facts_only() {
+        // 2*x + y <= 5 and 3 <= x: the second is scaled by two.
         let left = add(twice(var("x")), var("y"));
-        let mut locals = vec![
-            ("x".into(), prop(st, &nat_ty())),
-            ("y".into(), prop(st, &nat_ty())),
-            ("a".into(), prop(st, &le(left.clone(), nat(5)))),
-            ("b".into(), prop(st, &le(nat(3), var("x")))),
-        ];
-        let facts = [
-            fact(st, &left, &nat(5), "a"),
-            fact(st, &nat(3), &var("x"), "b"),
-        ];
-        let goal = prop(st, &konst("False"));
-        let compact = one_case(st, &facts, None, true);
-        let canonical = one_case(st, &facts, None, false);
-        assert!(names(st, compact, "Lin.scale_le"));
-        assert!(!names(st, compact, "Lin.restate"));
-        assert!(names(st, canonical, "Lin.restate"));
-        for proof in [&compact, &canonical] {
-            assert!(k.has_type(st, &locals, proof, &goal));
-        }
-        locals[3].1 = prop(st, &le(nat(2), var("x")));
-        assert!(!k.has_type(st, &locals, &compact, &goal));
+        let (first, second) = ([left, nat(5)], [nat(3), var("x")]);
+        proves(&[first, second], &[(1, [nat(2), var("x")])]);
     }
 
     #[test]
-    fn parity_contradiction_keeps_the_checked_rounding_steps() {
-        let st = &mut c::new_store();
-        let k = c::kernel::Kernel::new(st, c::prelude());
+    fn a_certificate_rounds_what_its_coefficients_share() {
+        // 2*x <= 5 and 5 <= 2*x: x <= 2 and 3 <= x.
         let twice = twice(var("x"));
-        let locals = vec![
-            ("x".into(), prop(st, &nat_ty())),
-            ("a".into(), prop(st, &le(twice.clone(), nat(5)))),
-            ("b".into(), prop(st, &le(nat(5), twice.clone()))),
-        ];
-        let facts = [
-            fact(st, &twice, &nat(5), "a"),
-            fact(st, &nat(5), &twice, "b"),
-        ];
-        let proof = one_case(st, &facts, None, true);
-        assert_eq!(proof, one_case(st, &facts, None, false));
-        assert!(names(st, proof, "Lin.tighten"));
-        let goal = prop(st, &konst("False"));
-        assert!(k.has_type(st, &locals, &proof, &goal));
+        proves(
+            &[[twice.clone(), nat(5)], [nat(5), twice.clone()]],
+            &[(1, [nat(4), twice])],
+        );
+    }
+
+    #[test]
+    fn large_numbers_have_certificates_up_to_the_limit() {
+        let big = |bits: u32| c::TmTree::Nat {
+            n: (num_bigint::BigInt::from(1) << bits).to_string(),
+        };
+        // 2^n * x <= y and y + 1 <= 2^n * x.
+        let facts = |bits| {
+            let x = apps(konst("Nat.mul"), [big(bits), var("x")]);
+            [[x.clone(), var("y")], [succ(var("y")), x]]
+        };
+        for bits in [1, 126, 127, 128, 500] {
+            proves(&facts(bits), &[(1, [var("y"), nat(0)])]);
+        }
+        let st = &mut c::new_store();
+        let facts = facts(600).map(|[a, b]| fact(st, &a, &b, "h"));
+        let stopped = certificate::prove(st, &facts, None);
+        assert_eq!(stopped, Err(GaveUp::Cap("coefficient bits", 512)));
     }
 
     /// A term that uses each of its 200 levels twice has 400 nodes and
@@ -2443,10 +1836,7 @@ mod tests {
         let mut scope = Scope::new(&k, &l);
         let facts = scope.facts_for(st, vec![assumed]).unwrap();
         assert!(subtractions(st, &facts).is_empty());
-        for compact in [true, false] {
-            let proof = one_case(st, &facts, None, compact);
-            assert!(names(st, proof, "Lin.farkas"));
-            assert!(k.has_type(st, &l, &proof, &absurd));
-        }
+        let proof = certificate::prove(st, &facts, None).unwrap();
+        assert!(k.has_type(st, &l, &proof, &absurd));
     }
 }

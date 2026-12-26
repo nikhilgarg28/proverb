@@ -65,6 +65,7 @@ mod entries;
 mod evidence;
 mod found;
 mod logic;
+mod no_snapshot;
 mod opening;
 mod order;
 mod projection;
@@ -80,13 +81,13 @@ mod term;
 mod trees;
 mod unused;
 mod used_params;
+mod visit;
 mod writes;
 
 use conditions::Knows;
 use found::{Found, Matched};
-pub use linear::PlanStore;
 use ranges::Values;
-pub use search::{ProofSearch, ProofSearch::FactSearch};
+pub use search::FactSearch;
 use snaps::SnapShape;
 pub use unused::{UNUSED_NEED, unused_entries};
 use writes::Writes;
@@ -317,6 +318,11 @@ pub struct Env {
     /// not use all of them: it takes no more of their variables
     /// ([`used_params`]).
     pub used_params: LayeredMap<String, used_params::UsedParams>,
+    /// The program's run-time types that have no snapshot type, by path,
+    /// and, of those that contain themselves in a way proofs cannot follow,
+    /// what keeps them from having one ([`no_snapshot`]).
+    pub unnamed: BTreeSet<String>,
+    pub no_snapshot: BTreeMap<String, no_snapshot::NoSnapshot>,
     /// How each parameter's declared type fixes its indices, by logic fn
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
     /// them against its arguments' types here.
@@ -1385,6 +1391,8 @@ impl Env {
             impl_indices: LayeredMap::new(),
             runtime_params: LayeredMap::new(),
             used_params: LayeredMap::new(),
+            unnamed: BTreeSet::new(),
+            no_snapshot: BTreeMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
@@ -2184,6 +2192,10 @@ impl Env {
         env.fn_proofs.extend(fn_proofs);
         layouts.pending.extend(later);
         layouts.place(st, &mut env, true);
+        let unnamed = layouts.unnamed.iter().map(|(_, d)| *d);
+        let unnamed: Vec<&t::TypedDecl> = unnamed.chain(layouts.pending.iter().copied()).collect();
+        env.unnamed = unnamed.iter().map(|d| d.path_of(d.path).into()).collect();
+        env.no_snapshot = no_snapshot::explain(&env, &unnamed);
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
@@ -3125,6 +3137,7 @@ fn elaborate_with_reads(
         reads,
         ..Types::new(env, d)
     };
+    env.sees_declared(d)?;
     let name = d.path_of(d.path).to_string();
     // logic takes the witness of a bound on a parameter's model as a proof
     // parameter; nothing that runs does yet
@@ -8058,11 +8071,32 @@ impl Types<'_> {
                     evidence: c::Evidence(evidence),
                 }
             }
-            t::Ty::FnPtr { modes, params, ret } => c::Ty::FnPtr {
-                modes: modes.iter().map(|m| mode(*m)).collect(),
-                params: self.tys(st, node, params)?,
-                ret: Box::new(self.ty(st, node, *ret)?),
-            },
+            // the entries are the last parameters and parts of the result,
+            // as in the function's signature (`fn.contract.entries`)
+            t::Ty::FnPtr {
+                modes,
+                params,
+                ret,
+                needs,
+                gives,
+            } => {
+                let mut params = self.tys(st, node, params)?;
+                for (_, ty) in needs {
+                    params.push(self.ty(st, node, *ty)?);
+                }
+                let mut ret = self.ty(st, node, *ret)?;
+                if !gives.is_empty() {
+                    let mut parts = vec![ret];
+                    parts.extend(self.tys(st, node, gives)?);
+                    ret = c::Ty::tuple(parts);
+                }
+                let modes = modes.iter().chain(needs.iter().map(|(m, _)| m));
+                c::Ty::FnPtr {
+                    modes: modes.map(|m| mode(*m)).collect(),
+                    params,
+                    ret: Box::new(ret),
+                }
+            }
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
@@ -9822,6 +9856,8 @@ struct Need {
     /// The name that the term has for the proof.
     name: String,
     prop: c::TmTree,
+    /// The hole that its proof is, and the expression that left it.
+    left: Option<(u32, t::NodeId)>,
     /// The proof, which leaves to the search what is still to be found.
     proof: c::TmTree,
 }
@@ -10107,6 +10143,10 @@ struct Body<'a> {
     /// The permissions calls with logical results gave: the type of each,
     /// which may name those results, is the one its local was declared at.
     given_with_results: BTreeSet<t::LocalId>,
+    /// What the body's blocks and forms with branches hand on, by form, and
+    /// the local each entry on the way goes to (`fn.contract.tail`).
+    passed_on: &'a [t::PassedOn],
+    passed_to: BTreeMap<t::LocalId, t::LocalId>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
     locals: &'a [t::LocalDecl],
@@ -10972,6 +11012,10 @@ impl<'a> Body<'a> {
             fresh_results: Vec::new(),
             fresh_call: None,
             given_with_results: BTreeSet::new(),
+            passed_on: &f.passed_on,
+            passed_to: (f.passed_on.iter())
+                .flat_map(|p| p.from.iter().map(|&x| (x, p.local)))
+                .collect(),
             at,
             locals: &f.locals,
             names,
@@ -14692,10 +14736,25 @@ impl<'a> Body<'a> {
         if let K::Return(_) | K::Break { .. } | K::Continue { .. } = e.kind {
             self.leaving = Some(e.node);
         }
-        let r = self.expr_at(e, dest);
+        let r = self
+            .declare_passed_on(e.node)
+            .and_then(|()| self.expr_at(e, dest));
         self.leaving = leaving;
         self.at = outer;
         r
+    }
+
+    /// Declare, where the form at `form` stands, the locals of what it hands
+    /// on: the last call of each path writes them (`fn.contract.tail`).
+    fn declare_passed_on(&mut self, form: t::NodeId) -> R<()> {
+        let first = self.passed_on.partition_point(|p| p.form < form);
+        let of_form = self.passed_on[first..].iter();
+        for p in of_form.take_while(|p| p.form == form) {
+            let ty = self.locals[p.local.0 as usize].ty;
+            let ty = self.body_ty(form, ty)?;
+            self.declare(self.local(p.local), ty);
+        }
+        Ok(())
     }
 
     fn expr_at(&mut self, e: &t::Expr, dest: Dest) -> R<()> {
@@ -17899,6 +17958,12 @@ impl<'a> Body<'a> {
         {
             return self.fact_value(x, proof, Some(e.ty));
         }
+        if let Some(ty) = written {
+            self.tys.env.sees(self.tys.d, ty)?;
+        }
+        if matches!(e.kind, t::ExprKind::Prove(_)) {
+            self.tys.env.sees(self.tys.d, e.ty)?;
+        }
         if let t::ExprKind::Block(b) = &e.kind {
             return self.block_with(b, false, |this, tail| {
                 if this.ended() {
@@ -18144,11 +18209,14 @@ impl<'a> Body<'a> {
             let unnamed = self.locals[g.local.0 as usize].name == "_";
             let x = match unnamed.then(|| self.emptied_place(&tys[i + 1])).flatten() {
                 Some(place) => place,
-                None => {
-                    let x = self.local(g.local);
-                    self.declare(x.clone(), tys[i + 1].clone());
-                    x
-                }
+                None => match self.passed_to.get(&g.local) {
+                    Some(&to) => self.local(to),
+                    None => {
+                        let x = self.local(g.local);
+                        self.declare(x.clone(), tys[i + 1].clone());
+                        x
+                    }
+                },
             };
             self.write(c::Place::Loc { x }, c::RVal::Use { o });
         }
@@ -18327,6 +18395,7 @@ impl<'a> Body<'a> {
                 let mut ids = BTreeMap::new();
                 read.needs.push(Need {
                     name: fact.name,
+                    left: None,
                     prop: self.renumber_now(&fact.ty, &mut ids),
                     proof: self.renumber_now(&fact.value, &mut ids),
                 });
@@ -18382,8 +18451,9 @@ impl<'a> Body<'a> {
         let mut term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
         let needs = s.prerequisites.take().unwrap_or_default().into_iter();
-        let needs = needs.map(|(id, prop)| Need {
+        let needs = needs.map(|(id, node, prop)| Need {
             name: logic::need(id),
+            left: Some((id, node)),
             prop,
             proof: c::TmTree::Hole { id },
         });
@@ -18415,7 +18485,21 @@ impl<'a> Body<'a> {
     /// those of `known`, which gets them.
     fn quotients(&mut self, t: &c::TmTree, known: &mut Vec<(c::Tm, c::Tm)>) {
         let written = self.id(t);
-        for (a, m) in quotient::quotients(self.st, written) {
+        self.quotients_in(written, known, &|_| false);
+    }
+
+    /// [`Self::quotients`] of `t`, without those of a value that a name which
+    /// stands only for something in `t`, as `free` says, has a part in.
+    fn quotients_in(
+        &mut self,
+        t: c::Tm,
+        known: &mut Vec<(c::Tm, c::Tm)>,
+        free: &dyn Fn(&str) -> bool,
+    ) {
+        for (a, m) in quotient::quotients(self.st, t) {
+            if [a, m].iter().any(|t| c::terms::any_var(self.st, *t, free)) {
+                continue;
+            }
             // the same places have the same values: only their numbers differ
             let at = (term::by_place(self.st, a), term::by_place(self.st, m));
             if known.contains(&at) {
@@ -19096,10 +19180,27 @@ impl<'a> Body<'a> {
                 self.prim_call(prim, std::slice::from_ref(&**value), proof.as_ref())?
             }
             K::Transport { value, proofs } => self.transport(e, value, proofs)?,
-            K::CallPtr { f, args } => c::RVal::CallPtr {
-                o: self.operand_before(f, args.iter().any(t::Expr::may_emit))?,
-                args: self.args(args)?,
-            },
+            K::CallPtr {
+                f,
+                args,
+                needs,
+                outputs,
+            } => {
+                let args: Vec<&t::Expr> = args.iter().chain(passed(needs)).collect();
+                let o = self.operand_before(f, args.iter().any(|a| a.may_emit()))?;
+                let mut args = self.args(&args)?;
+                let entries = self.value_args(e.node, &mut args, needs)?;
+                args.extend(entries);
+                let call = c::RVal::CallPtr { o, args };
+                if outputs.is_empty() {
+                    call
+                } else {
+                    // this call has no logical results
+                    self.fresh_results = vec![];
+                    let values: Vec<_> = outputs.iter().map(|(_, g)| g).collect();
+                    self.split_value_gives(e, call, &values)?
+                }
+            }
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
