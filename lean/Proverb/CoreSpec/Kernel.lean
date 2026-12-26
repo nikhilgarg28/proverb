@@ -5943,19 +5943,19 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
   -- A `Drop` implementation's `drop` (`core.check.drop-def`): a function
   -- written `fn drop(self: &mut T, ..)` for the type at its own parameters,
-  -- with the same bounds, of a type declared with cleanup unless the
+  -- the logical ones among them, with the same bounds, of a type declared with cleanup unless the
   -- implementation is derived. It borrows what it
   -- needs, and may ask `Drop` of a parameter marked `?Discard`
   -- (`values.drop.param`).
-  let drops := P.structs.map (fun d => (d.name, d.typeParams, d.drop, d.plain, d.derivedDrop))
-    ++ P.enums.map (fun d => (d.name, d.typeParams, d.drop, d.plain, d.derivedDrop))
-  for (name, ps, drop, plain, derived) in drops do
+  let drops := P.structs.map (fun d => (d.name, d.typeParams, d.indices, d.drop, d.plain, d.derivedDrop))
+    ++ P.enums.map (fun d => (d.name, d.typeParams, [], d.drop, d.plain, d.derivedDrop))
+  for (name, ps, indices, drop, plain, derived) in drops do
     let some f := drop | continue
     let bad := fun (detail : String) =>
       (throw { decl := name, rule := "core.check.drop-def", detail } : Chk Unit)
     if plain != derived then bad "a type is declared with cleanup of its own where its Drop implementation is not derived"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
-    let self : Ty := .named name (ps.map (·.arg)) [] (boundsEv ps)
+    let self : Ty := .named name (ps.map (·.arg)) (indices.map (.var ·.1)) (boundsEv ps)
     let binder := fun (q : TyParam) => (q.name, q.const, q.maybeLinear, q.copy)
     let bounds := (sig.typeParams.zip ps).all fun (q, p) =>
       q.bounds.take p.bounds.length == p.bounds &&
@@ -5963,6 +5963,8 @@ def Program.check (P : Program) : Chk Unit := do
           q.maybeLinear && P.dropTrait.any (·.name == b.trait)
     unless sig.typeParams.map binder == ps.map binder && bounds do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
+    unless sig.generic == indices do
+      bad "its drop does not take the type's own logical parameters"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased
         && (sig.params.head?.map (·.2)) == some (.mut, self)
         && (sig.params.drop 1).all (·.2.1 != .val)

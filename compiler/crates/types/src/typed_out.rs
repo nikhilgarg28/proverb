@@ -1064,7 +1064,7 @@ impl<'a> Emit<'a> {
         let (found, undropped) = crate::founded::drops_called(
             self.sigs,
             &mut store,
-            self.owner,
+            self.generics,
             self.assumed,
             self.equalities,
             types,

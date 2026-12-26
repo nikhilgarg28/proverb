@@ -7911,28 +7911,44 @@ fn enum_cleanup_ok(d: &super::EnumDecl) -> Chk<()> {
 type Dropped<'p> = (
     &'p String,
     &'p Vec<super::TyParam>,
+    &'p [(String, super::LogicalTy)],
     &'p Option<String>,
     bool,
     bool,
 );
 
 fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
-    (&d.name, &d.type_params, &d.drop, d.plain, d.derived_drop)
+    (
+        &d.name,
+        &d.type_params,
+        &d.indices,
+        &d.drop,
+        d.plain,
+        d.derived_drop,
+    )
 }
 
 fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
-    (&d.name, &d.type_params, &d.drop, d.plain, d.derived_drop)
+    (
+        &d.name,
+        &d.type_params,
+        &[],
+        &d.drop,
+        d.plain,
+        d.derived_drop,
+    )
 }
 
 /// A `Drop` implementation's `drop` (`core.check.drop-def`): a function
 /// written `fn drop(self: &mut T, ..)` for the type at its own parameters,
-/// with the same bounds, of a type declared with cleanup unless the
+/// the logical ones among them, with the same bounds, of a type declared with cleanup unless the
 /// implementation is derived. It borrows what it needs, and may ask `Drop` of a parameter marked `?Discard`
 /// (`values.drop.param`, `Kernel.Program.check`).
 fn drop_ok(
+    st: &mut Store,
     p: &Program,
     functions: &Functions,
-    (name, ps, drop, plain, derived): Dropped<'_>,
+    (name, ps, indices, drop, plain, derived): Dropped<'_>,
 ) -> Chk<()> {
     let Some(f) = drop else { return Ok(()) };
     let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
@@ -7947,7 +7963,7 @@ fn drop_ok(
     let this = Ty::Named {
         name: name.clone(),
         args: ps.iter().map(TyParam::arg).collect(),
-        indices: vec![],
+        indices: indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
         evidence: super::Evidence(ps.iter().flat_map(super::kernel::bound_evs).collect()),
     };
     let drops = super::kernel::drop_trait(p);
@@ -7963,6 +7979,9 @@ fn drop_ok(
         return bad(
             "its drop does not take the type's own type parameters, with the bounds the type declares",
         );
+    }
+    if sig.generic != indices {
+        return bad("its drop does not take the type's own logical parameters");
     }
     if !(sig.drop_def
         && sig.intrinsic.is_none()
@@ -7992,12 +8011,12 @@ fn params_ok(name: &str, params: &[super::TyParam]) -> Chk<()> {
     Ok(())
 }
 
-fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
+fn copy_decls_ok(st: &mut Store, p: &Program, functions: &Functions) -> Chk<()> {
     p.structs.iter().try_for_each(struct_cleanup_ok)?;
     p.enums.iter().try_for_each(enum_cleanup_ok)?;
     (p.structs.iter().map(dropped_struct))
         .chain(p.enums.iter().map(dropped_enum))
-        .try_for_each(|d| drop_ok(p, functions, d))?;
+        .try_for_each(|d| drop_ok(st, p, functions, d))?;
     // A permission record's functions have no type parameters.
     (p.structs.iter().map(|d| (d.name.as_str(), &d.type_params)))
         .chain(p.enums.iter().map(|d| (d.name.as_str(), &d.type_params)))
@@ -8822,7 +8841,7 @@ fn declaration_checks(
     }
     super::founded::finite_ok(p)?;
     bound_ok(p)?;
-    copy_decls_ok(p, k.functions())?;
+    copy_decls_ok(st, p, k.functions())?;
     p.structs
         .iter()
         .try_for_each(|d| struct_phantom_ok(k, st, d))?;
@@ -8905,7 +8924,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
 /// [`declaration_checks`].
 fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     struct_cleanup_ok(d)?;
-    drop_ok(k.program(), k.functions(), dropped_struct(d))?;
+    drop_ok(st, k.program(), k.functions(), dropped_struct(d))?;
     params_ok(&d.name, &d.type_params)?;
     struct_phantom_ok(k, st, d)?;
     own_model_ok(k, st, d)
@@ -8914,7 +8933,7 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
 /// The same for an enum.
 fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
     enum_cleanup_ok(d)?;
-    drop_ok(k.program(), k.functions(), dropped_enum(d))?;
+    drop_ok(st, k.program(), k.functions(), dropped_enum(d))?;
     params_ok(&d.name, &d.type_params)?;
     enum_phantom_ok(k, st, d)
 }

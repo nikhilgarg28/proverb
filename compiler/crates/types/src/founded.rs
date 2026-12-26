@@ -842,6 +842,9 @@ struct Solver<'s> {
     own: Option<crate::items::ImplId>,
     /// what the bounds of the scope fix (`I: Iterator<Item = u32>`)
     fixed: &'s [crate::items::Equality],
+    /// the scope's generic parameters, where a value of an unmarked one is
+    /// to end: any code may let it go (`types.class.discard.param`)
+    generics: &'s [crate::items::Generic],
     assumed: Vec<TraitApplication>,
     /// whether the requirement being met lies at or under a projected bound,
     /// where the search counts what it follows
@@ -873,6 +876,7 @@ impl<'s> Solver<'s> {
             sigs,
             own,
             fixed: &[],
+            generics: &[],
             assumed: Vec::new(),
             counting: false,
             depth: 0,
@@ -952,7 +956,8 @@ impl<'s> Solver<'s> {
     ) -> bool {
         Some(interface) == self.sigs.drop_trait
             && (parts.first()).is_some_and(|&t| match store.kind(t) {
-                Kind::Param(_) | Kind::Associated(..) => false,
+                Kind::Param(i) => (self.generics.get(i as usize)).is_some_and(|g| !g.maybe_linear),
+                Kind::Associated(..) => false,
                 _ => ending(store, self.sigs, &self.assumed, t) == Some(Ending::Free),
             })
     }
@@ -1556,7 +1561,7 @@ pub(crate) struct DropFound {
 pub(crate) fn drops_called(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
-    own: Option<crate::items::ImplId>,
+    generics: &[crate::items::Generic],
     assumed: &[TraitApplication],
     equalities: &[crate::items::Equality],
     mut types: Vec<Ty>,
@@ -1572,15 +1577,36 @@ pub(crate) fn drops_called(
     let [Some(needs), Some(needs_mut), Some(gives)] = members else {
         return none;
     };
-    let mut solver = Solver::new(sigs, own);
+    // the implementation that declares a `drop` holds in its body too: a value
+    // of a type that contains itself may end there
+    let mut solver = Solver::new(sigs, None);
     solver.fixed = equalities;
+    solver.generics = generics;
     solver.assume(store, assumed);
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
     let mut undropped = vec![];
+    // a value whose `drop` is derived may be taken apart, and then what is
+    // left of it ends part by part
+    let apart: Vec<Ty> = (types.iter())
+        .filter(|&&t| {
+            matches!(store.kind(t), Kind::Adt(item, _) if sigs.drop_impl(item).is_some()
+                && sigs.adts.get(&item).is_some_and(|adt| adt.derives_drop))
+        })
+        .copied()
+        .collect();
+    for ty in apart {
+        types.extend(crate::dropping::parts(store, sigs, ty));
+    }
     types.reverse();
     while let Some(ty) = types.pop() {
         if !seen.insert(ty) {
+            continue;
+        }
+        // a value of an unmarked parameter goes freely, whatever its bounds
+        if solver.drops_freely(store, interface, &[ty])
+            && matches!(store.kind(ty), Kind::Param(_))
+        {
             continue;
         }
         let open = matches!(store.kind(ty), Kind::Param(_) | Kind::Associated(..));
