@@ -1,0 +1,40 @@
+//~ question: May an arena be emptied and used again, once nothing is lent?
+//~ spec: mem.alloc.arena
+//~ rfc: 0152
+
+use std::alloc::{Allocator, Arena};
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+    let mut list: Vec<u32, A> = Vec::new();
+    let mut n: u32 = 0;
+    while n < count {
+        if list.try_push(n).is_err() { break; }
+        n = n + 1;
+    }
+    let mut sum: u32 = 0;
+    while let Some(x) = list.pop() { sum = sum.wrapping_add(x); }
+    list.clear();
+    list.deinit();
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let (k, arena) = Arena::new(Malloc {});
+    let mut arena = arena;
+    let mut total: u32 = 0;
+    let mut round: u32 = 0;
+    while round < 3 {
+        total = total.wrapping_add(sum_to<Arena<k, Malloc>>(300));
+        if !arena.is_unused() { abort() }
+        arena.reset();
+        round = round + 1;
+    }
+    if !arena.is_unused() { abort() }
+    let _malloc = arena.finish();
+    total
+}
+
+//~ run: main() => 134550

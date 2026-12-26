@@ -21,6 +21,17 @@ only the current rules; the history lives here.
 - `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
   (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
 
+### Arenas over any allocator (RFC 0152, proposed, on main)
+
+- `Arena<k, B>` takes its pages from any allocator `B`. It can start in a page of its caller's, has a fixed
+  size over `NoPages`, and `reset` empties it for the next use (`mem.alloc.arena`).
+- A receipt's `Issuer` says who takes memory back: a C allocator, or the ledger of one written in Proverb
+  (`heap.bytes`).
+- The trusted rule for two borrowed shares is One-or-two: their stakes are equal or have a valid join.
+  Validate-two follows from it (`perm.rules.validate-two.borrowed`).
+- A logical member of an implementation may name an index that the implementation's type fixes
+  (`core.check.trait`).
+
 ### Constants (RFC 0138, accepted, partly on main)
 
 - A `const` follows the same rules in a module, a function, an `impl` and a trait. A type and a contract may

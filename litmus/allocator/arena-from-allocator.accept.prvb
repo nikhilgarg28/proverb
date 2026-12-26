@@ -1,0 +1,38 @@
+//~ question: May an arena take every page from an allocator that the program wrote, and give it back when it ends?
+//~ spec: mem.alloc.arena
+//~ rfc: 0152
+
+use std::alloc::{Allocator, Arena};
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+    let mut list: Vec<u32, A> = Vec::new();
+    let mut n: u32 = 0;
+    while n < count {
+        if list.try_push(n).is_err() { break; }
+        n = n + 1;
+    }
+    let mut sum: u32 = 0;
+    while let Some(x) = list.pop() { sum = sum.wrapping_add(x); }
+    list.clear();
+    list.deinit();
+    sum
+}
+
+// 0 + 1 + .. + 299, with every page from `pages`
+fn with<B: Allocator>(pages: B) -> (sum: u32, pages: B) needs(&Heap, &Abort) {
+    let (k, arena) = Arena::new(pages);
+    let mut arena = arena;
+    let sum = sum_to<Arena<k, B>>(300);
+    if !arena.is_unused() { abort() }
+    (sum, arena.finish())
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let (sum, _system) = with(Malloc {});
+    sum
+}
+
+//~ run: main() => 44850

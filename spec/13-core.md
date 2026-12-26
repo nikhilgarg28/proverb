@@ -1171,10 +1171,12 @@ implementation's signatures, so the witness checked once serves every
 selection. The trait's indices are not
 among the interface's arguments: a logical member whose type mentions them
 takes them as its first arguments, so a witness serves every index of its
-uses. An implementation's index that only its receiver's or arguments'
-indices fix, not the trait's, is therefore not available to its logical
-members, since a model type carries no indices: a witness that mentions
-one is rejected. The kernel checks logical calls
+uses. A generic implementation's witness may also mention each of its indices
+that an index of its receiver or of the trait's type arguments fixes.
+Selecting the implementation at types instantiates the witness with their
+indices. An index that only the trait's indices fix is not known where the
+implementation is selected, and a witness that mentions one is rejected. The
+kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 The interface and its witnesses exist only in the core: a program never
