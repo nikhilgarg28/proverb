@@ -8347,17 +8347,19 @@ pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t:
             .map(|(f, t)| (*f, t.as_deref().cloned().map_err(Clone::clone)))
             .collect();
     }
-    emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
-        .into_iter()
-        .map(|(file, _, tree)| (file, tree))
-        .collect()
+    emit_where(resolved, checked, 1, |file| {
+        !resolved.world.beside_std(file)
+    })
+    .into_iter()
+    .map(|(file, _, tree)| (file, tree))
+    .collect()
 }
 
 /// The typed trees of the standard library's declarations, in the order
 /// of [`emit_all`]. The standard library is checked once, as a package of
 /// its own, and joined with each program after.
 pub fn emit_std(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
-    emit_std_named(resolved, checked)
+    emit_std_named(resolved, checked, 1)
         .into_iter()
         .map(|(file, _, tree)| (file, tree))
         .collect()
@@ -8366,12 +8368,15 @@ pub fn emit_std(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t:
 /// [`emit_std`], with each declaration's name, which a declaration that
 /// has no tree also has: its kind (`type`, `trait`, `impl` or `fn`) and
 /// its canonical path. The kind tells an inherent `impl` from its type,
-/// which share a path.
+/// which share a path. `threads` is a worker count (0 uses every core).
 pub fn emit_std_named(
     resolved: &Resolved,
     checked: &crate::Checked,
+    threads: usize,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
-    emit_where(resolved, checked, |file| resolved.world.beside_std(file))
+    emit_where(resolved, checked, threads, |file| {
+        resolved.world.beside_std(file)
+    })
 }
 
 /// The type arguments a struct or an enum is applied to, where the types
@@ -8607,29 +8612,34 @@ pub(super) fn function(
     emit_function(resolved, sigs, &Body::default(), id)
 }
 
+/// The declarations of the files `wanted`, in source order. `threads`
+/// workers write the functions (0 uses every core); the result does not
+/// depend on how many.
 fn emit_where(
     resolved: &Resolved,
     checked: &crate::Checked,
+    threads: usize,
     wanted: impl Fn(FileId) -> bool,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
     let sigs = &checked.sigs;
     let mut out = non_functions(resolved, checked, &wanted);
-    for (id, f) in sigs.fns.numbered() {
-        if f.restated_by.is_some() || !wanted(f.file) {
-            continue;
-        }
+    let fns: Vec<_> = (sigs.fns.numbered())
+        .filter(|(_, f)| f.restated_by.is_none() && wanted(f.file))
+        .collect();
+    out.extend(proverb_work::map_items(fns.len(), threads, |k| {
+        let (id, f) = fns[k];
         let i = id.0 as usize;
         let body = checked
             .bodies
             .get(i)
             .and_then(Option::as_ref)
             .or_else(|| checked.logical.get(i).and_then(Option::as_ref));
-        out.push((
+        (
             f.file.0,
             format!("fn {}", fn_path(resolved, sigs, id)),
             function(resolved, sigs, id, body).map(|(tree, _)| tree),
-        ));
-    }
+        )
+    }));
     out
 }
 

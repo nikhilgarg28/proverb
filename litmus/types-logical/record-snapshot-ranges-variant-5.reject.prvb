@@ -24,7 +24,7 @@ impl Image for Choice<u8> {
 logic fn input_is_bounded(s: Snap<Row<Leaf>>) -> Snap<u16> { s.item.code } //~ error[P0200]: expected `Snap<u16>`, found `Snap<u8>`
 
 fn inspect<T>(tag: T, row: &Row<Leaf>) {
-    tag;
+    let _ = tag;
     prove(<Row<Leaf> as Image>::image(snap!(row)) === <Row<Leaf> as Image>::image(snap!(row)))
         by <Row<Leaf> as Image>::repeat(snap!(row));
 }

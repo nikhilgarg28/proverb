@@ -308,18 +308,7 @@ fn symm(st: &mut Store, at: c::Tm, a: c::Tm, b: c::Tm, h: c::Tm) -> c::Tm {
 
 /// `A`, `a` and `b` of `t`, the proposition `a = b` at `A`.
 fn equation(st: &Store, t: c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
-    let mut args = vec![];
-    let mut h = t;
-    while let View::App { f, a } = st.tm_view(h) {
-        args.push(a);
-        h = f;
-    }
-    match st.tm_view(h) {
-        View::Const { name, .. } if st.name(name) == "Eq" && args.len() == 3 => {
-            Some((args[2], args[1], args[0]))
-        }
-        _ => None,
-    }
+    mk::args_of(st, t, "Eq").map(|[at, a, b]| (at, a, b))
 }
 
 /// What every arrival's value of a listed place shows, beyond a value

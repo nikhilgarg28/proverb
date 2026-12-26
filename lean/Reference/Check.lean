@@ -83,6 +83,9 @@ structure BSt where
   /-- the warnings (`unusedLocals`), which reject nothing -/
   warnings : Array (String × Nat) := #[]
   errorNodes : Array Nat := #[]
+  /-- the expression of each statement of running code whose value nothing
+  uses, with its type (`ops.statement.value`) -/
+  ignored : Array (Nat × Ty) := #[]
   /-- the loops around, innermost first: for `loop`, the variable of its
   value -/
   loops : List (Option Nat) := []
@@ -3414,6 +3417,8 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       else
         let t ← expr e none
         if !semi && blockLike.contains (f.kind e) then expect e t (some unit)
+        else if !(← get).logic then
+          modify fun st => { st with ignored := st.ignored.push (e, t) }
         if (← shallow t) == .never then diverges := true
     | k => unsupported k
   let lastIsValue := match stmts.back? with
@@ -3422,7 +3427,14 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   if lastIsValue then return value
   let t := if diverges then Ty.never else unit
   -- a block that ends without a value is reported where it ends
+  let before := (← get).errors.size
   expect (f.elems[n]!.next - 1) t exp
+  -- that error says what to do about the value of a last `e;`
+  if (← get).errors.size > before then
+    if let some s := stmts.back? then
+      if f.kind s == "ExprStmt" then
+        let e := (f.nodes s)[0]?
+        modify fun st => { st with ignored := st.ignored.filter (some ·.1 != e) }
   return t
 
 /-- Whether evaluating this binding prevents the following statement from
@@ -6660,6 +6672,16 @@ partial def openParts : Ty → List Nat
   | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
   | _ => []
 
+/-- Whether a statement may give a value of this type: `()`, `!`, a proof,
+or a tuple of proofs (`ops.statement.value`). A type not known here may be
+one, and a type parameter that may be linear is not discarded either way. -/
+partial def mayBeIgnored (tf : TFile) (s : FnSig) (t : Ty) : B Bool := do
+  match ← shallow t with
+  | .never | .proof | .var _ | .unknown | .error => return true
+  | .param i => return (s.generics[i]?).any (genericMaybeLinear tf)
+  | .tuple ts => ts.allM (mayBeIgnored tf s)
+  | _ => return false
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -6767,6 +6789,9 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       let open_ := openParts t
       if open_.any (!openKnown.contains ·) then report "P0334" d
       openKnown := open_ ++ openKnown
+  if !s.logic then
+    for (n, t) in (← get).ignored do
+      if !(← mayBeIgnored w.files[s.file]! s t) && !(← linearTy t) then report "P0289" n
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
@@ -7203,7 +7228,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

@@ -779,6 +779,9 @@ name-binding/widened-helper.reject.prvb:7 P0101: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
 ops-for/for-lend-holds.reject.prvb:7 P0307: stopped: P0203 on line 6
 ops-index/index-mut-frame.reject.prvb:18 P0312: reported
+ops-int/and-gives-no-more.reject.prvb:8 P0312: reported
+ops-int/and-in-a-contract.reject.prvb:9 P0312: reported
+ops-int/and-signed-gives-nothing.reject.prvb:7 P0312: reported
 ops-int/arithmetic-diagnostics-member-variant-2.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member-variant-3.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member.reject.prvb:4 P0224: reported
@@ -825,6 +828,11 @@ ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
 ops-reachable/after-return.reject.prvb:5 P0255: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
+ops-statement/ignored-if.reject.prvb:6 P0289: reported
+ops-statement/ignored-in-generic-code.reject.prvb:8 P0289: reported
+ops-statement/ignored-result.reject.prvb:10 P0289: reported
+ops-statement/ignored-variable.reject.prvb:7 P0289: reported
+ops-statement/let-underscore-linear.reject.prvb:11 P0245: reported
 ops-try/block-as-result-end.reject.prvb:7 P0312: reported
 ops-try/block-as-result.reject.prvb:5 P0312: reported
 ops-try/block-not-a-carrier.reject.prvb:5 P0225: reported
