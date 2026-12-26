@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant of a generic impl rejected where it is written if it overflows for some parameter?",
+  "spec": [
+    "const.impl"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Ring<const N: usize> { buf: [u8; N] }\nimpl<const N: usize> Ring<N> {\n    pub const BITS: usize = N * 8;\n}\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot prove that `N * 8` does not overflow"
+  }
+}

@@ -209,6 +209,7 @@ gen-equiv-laws/symm-missing.reject.prvb:8 P0225: reported
 gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
 gen-exact-equiv/derive-inexact-field.reject.prvb:22 P0225: reported
 gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: reported
+gen-exact-equiv/generic-enum-hole-inexact.reject.prvb:9 P0312: reported
 gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
 gen-exact-equiv/helper-needs-exact.reject.prvb:8 P0225: reported
 gen-exact-equiv/key-only.reject.prvb:24 P0312: reported
@@ -823,7 +824,7 @@ ops-try/plain-operand.reject.prvb:5 P0225: reported
 ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
-ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: wrong: reported on line 12
+ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-gone-at-break.reject.prvb:37 P0316: reported
 ops-using/deed-gone-at-return.reject.prvb:36 P0316: reported

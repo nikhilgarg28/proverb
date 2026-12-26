@@ -1,0 +1,13 @@
+{
+  "question": "Does the condition of an `if` help to prove an operation in a constant with a parameter?",
+  "spec": [
+    "const.eval",
+    "const.impl"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Ring<const N: usize> { buf: [u8; N] }\nimpl<const N: usize> Ring<N> {\n    pub const BITS: usize = if N <= 1000 { N * 8 } else { 0 };\n}\nfn main() {}\n"
+  }
+}
