@@ -1436,8 +1436,9 @@ fn open_subtraction(st: &mut Store, named: &mut Named, facts: &[Fact]) -> Option
 }
 
 /// `x <= y` for the `goal`, whose denial is the first of the facts, or
-/// `False` without one. Splits on `Nat` subtractions and on the `!=` facts it
-/// takes (at most `SPLITS` deep).
+/// `False` without one. Where the facts do not show it as they are, splits on
+/// a `Nat` subtraction or else on a `!=` fact (at most `SPLITS` deep): most
+/// proofs need no split, and each doubles the work.
 fn cases(
     st: &mut Store,
     named: &mut Named,
@@ -1446,15 +1447,14 @@ fn cases(
     splits: usize,
     fresh: &mut usize,
 ) -> Result<Tm, GaveUp> {
+    let given = &facts[usize::from(goal.is_some())..];
+    let stopped = match certificate::prove(st, given, goal) {
+        Ok(proof) => return Ok(proof),
+        Err(stopped) => stopped,
+    };
     let body = if let Some(open) = open_subtraction(st, named, &facts) {
         split_subtraction(st, named, facts, open, splits, fresh)?
     } else {
-        // Most proofs need no `!=` fact, and each split doubles the work.
-        let given = &facts[usize::from(goal.is_some())..];
-        let stopped = match certificate::prove(st, given, goal) {
-            Ok(proof) => return Ok(proof),
-            Err(stopped) => stopped,
-        };
         let ne = next_ne(st, &facts).ok_or(stopped)?;
         split_unequal(st, named, facts, ne, splits, fresh)?
     };
@@ -1510,8 +1510,13 @@ fn split_subtraction(
     *fresh += 1;
     let (h1, e1) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h1), mk::var(st, &e1));
+    let known = (facts.iter())
+        .find(|f| matches!(f, Fact::Le(s, t, _) if (*s, *t) == (b, a)))
+        .copied();
     let mut fs = facts.clone();
-    fs.push(Fact::Le(b, a, h));
+    if known.is_none() {
+        fs.push(Fact::Le(b, a, h));
+    }
     eq_facts(st, sum, a, e, &mut fs);
     let body = cases(st, named, fs, None, splits + 1, fresh)?;
     let (above, equal) = (le(st, b, a), tm!(st, ["Eq" @[1] ["Nat"] sum a]));
@@ -1521,10 +1526,13 @@ fn split_subtraction(
     let (h2, e2) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h2), mk::var(st, &e2));
     let below = succ(st, a);
-    let mut fs = facts;
+    // a fact `b <= a` alone refutes this case
+    let mut fs = known.map_or(facts, |known| vec![known]);
     fs.push(Fact::Le(below, b, h));
-    let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
-    fs.push(Fact::Le(diff, zero, at_most));
+    if known.is_none() {
+        let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
+        fs.push(Fact::Le(diff, zero, at_most));
+    }
     let body = cases(st, named, fs, None, splits + 1, fresh)?;
     let (below, equal) = (le(st, below, b), tm!(st, ["Eq" @[1] ["Nat"] diff zero]));
     let body = lam(st, equal, &e2, body)?;
@@ -1770,7 +1778,7 @@ mod written {
 mod tests {
     use super::super::trees::prop;
     use super::written::*;
-    use super::{Fact, GaveUp, Named, Scope, c, certificate, mk, reading};
+    use super::{Fact, GaveUp, Named, Scope, Store, c, certificate, mk, reading};
 
     #[test]
     fn equations_solved_one_after_another_do_not_use_up_the_rows() {
@@ -1886,6 +1894,37 @@ mod tests {
         let (equal, absurd) = (id(st, &equal), id(st, &konst("False")));
         let goal = mk::pi(st, equal, absurd);
         assert!(super::prove(&k, st, &l, goal).is_ok());
+    }
+
+    /// A subtraction is split into its cases only where the proof needs one.
+    #[test]
+    fn a_subtraction_is_split_only_where_the_proof_needs_its_cases() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let (a, b, d) = (var("a"), var("b"), var("d"));
+        let diff = apps(konst("Nat.sub"), [a.clone(), b.clone()]);
+        let mut l: Vec<_> = ["a", "b", "d"]
+            .map(|x| (x.to_owned(), prop(st, &nat_ty())))
+            .into();
+        l.push(("small".into(), prop(st, &le(diff.clone(), d.clone()))));
+        l.push(("far".into(), prop(st, &le(d, nat(9)))));
+        let splits = |st: &mut Store, l: &[(String, c::LogicalTy)], goal: c::TmTree| {
+            let goal = id(st, &goal);
+            let proof = super::prove(&k, st, l, goal).unwrap();
+            assert!(k.has_type(st, l, &proof, &c::LogicalTy::Ty { r#type: goal }));
+            names(st, proof, "Lin.split_sub")
+        };
+        // these follow for any `a - b`
+        assert!(!splits(st, &l, le(diff.clone(), nat(9))));
+        let more = add(diff.clone(), b.clone());
+        assert!(!splits(st, &l, le(more.clone(), add(nat(9), b.clone()))));
+        // these need the cases
+        assert!(splits(st, &l, le(diff, a.clone())));
+        assert!(splits(st, &l, le(a.clone(), more.clone())));
+        // and this also a fact, which refutes one of them
+        let within = le(b, a.clone());
+        l.push(("within".into(), prop(st, &within)));
+        assert!(splits(st, &l, le(more, a)));
     }
 
     /// A term that uses each of its 200 levels twice has 400 nodes and
