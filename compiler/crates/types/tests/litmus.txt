@@ -359,7 +359,6 @@ types-class/structural-written-eq.accept.prvb: P0206
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
-types-groups/literals-of-syntax.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 types-groups/logical-function-of-other.reject.prvb: P0239 P0239
 types-groups/logical-group.accept.prvb: P0239 P0239
 types-groups/logical-proof-about-other.reject.prvb: P0239 P0239
@@ -373,6 +372,7 @@ types-logical/enum-snapshot-matches.reject.prvb: P0200 P0200
 types-logical/generic-models-class-evidence-variant-2.reject.prvb: P0225
 types-logical/generic-models-class-evidence.reject.prvb: P0225
 types-logical/lifetime-indexed-record-model-variant-2.reject.prvb: P0200
+types-logical/measure-needs-functions.reject.prvb: P0203
 types-logical/model-family-bool-nat.reject.prvb: P0200 P0200
 types-logical/model-forms-place-identity-variant-2.reject.prvb: P0202
 types-logical/model-forms-place-identity-variant-3.reject.prvb: P0204
@@ -398,7 +398,6 @@ types-logical/record-snapshot-visibility.reject.prvb: P0204
 types-logical/recursive-mutual.reject.prvb: P0239 P0239
 types-logical/recursive-negative.reject.prvb: P0239
 types-logical/recursive-non-uniform.reject.prvb: P0239
-types-logical/size-declared-by-source.reject.prvb: P0219
 types-logical/snapshot-annotations.reject.prvb: P0225
 types-logical/snapshot-numeral-generic.reject.prvb: P0200
 types-logical/snapshot-numeral-inferred.accept.prvb: P0225
@@ -423,7 +422,8 @@ types-logical/snapshots-in-signatures-variant-9.reject.prvb: P0200
 types-param/logical-type-arguments.reject.prvb: P0200
 types-param/runtime-type-not-logical-param.reject.prvb: P0225
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
-types-recursive/values-of-a-list.accept.prvb: P0203 P0203 P0203 P0203 P0203
+types-recursive/measure-equation-of-private-fields.reject.prvb: P0204
+types-recursive/measure-without-its-function.reject.prvb: P0203
 types-static/form-generic-unknown.reject.prvb: P0334
 types-static/reference-field.reject.prvb: P0217
 types-static/unsized-type-argument.reject.prvb: P0334 P0334
