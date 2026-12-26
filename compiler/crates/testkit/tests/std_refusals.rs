@@ -163,3 +163,23 @@ fn equivalent_keys_cannot_trace_an_ignored_field() {
 fn narrowing_needs_the_bound_or_abort_authority() {
     each_is_refused("convert.prvb");
 }
+
+#[test]
+fn borrowing_neither_splits_nor_collapses_keys() {
+    let source = include_str!("source-runs/borrow.prvb");
+    let proof = "g.search(names!(Self::view))";
+    let marked = format!("{proof} //~ error[P0312]");
+    // Returning ignored instead of id splits equal keys. Mapping every
+    // model to zero preserves equality but cannot reflect it.
+    let split = source
+        .replace("x.id", "x.ignored")
+        .replace("&self.id", "&self.ignored")
+        .replacen(proof, &marked, 1);
+    let (before, after) = source.rsplit_once(proof).unwrap();
+    let collapse = format!("{before}{marked}{after}").replace("x.id", "0");
+    for (law, program) in [("preserves", split), ("reflects", collapse)] {
+        if let Some(failure) = wrong(&program) {
+            panic!("{law} {failure}");
+        }
+    }
+}

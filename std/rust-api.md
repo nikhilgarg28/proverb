@@ -92,6 +92,7 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | [Box](boxed.prvb) | Explicit allocation, extraction, reuse and equal-layout mapping | Mapping across incompatible layouts needs a fallible allocation path. Pinning requires a movement guarantee. |
 | mem, alloc, heap and arena | Layout by type or borrowed value, replace, take, swap, representation conversions and typed grants | Raw reconstruction requires provenance, initialization and allocator evidence. |
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
+| [borrow](borrow.prvb) | Borrow, BorrowMut, ToOwned, Cow and checked key compatibility | Blanket implementations, slice and container views |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
 | [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
 | fmt and text | Reserved names | The modules still need implementations. See the priorities below. |
@@ -100,6 +101,36 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 Proverb-specific modules for proofs, logical models, permissions, lifetime
 keys, loans, inline storage, memory blocks and mutable statics support these
 APIs. They have no direct module-for-module Rust equivalent.
+
+## Borrowed representations
+
+`Borrow<Q>` identifies the exact logical view returned by `borrow`.
+`BorrowMut<Q>` also ties the final view to the final returned place.
+Choose the bound according to what the caller does with the view.
+
+| Operation | Required evidence |
+|---|---|
+| Read or update | `Borrow<Q>` or `BorrowMut<Q>` |
+| Compare keys | `BorrowEq<Q>` proves both preservation and reflection of model equivalence. |
+| Hash lookup | `BorrowHash<Q>` adds equality of the entire input trace. |
+| Ordered lookup | `BorrowOrd<Q>` adds preservation and reflection of the non-strict order. |
+
+The [lookup example](../compiler/crates/testkit/tests/source-runs/borrow.prvb)
+compares keys by ID and borrows their ID field. Borrowing an ignored field can
+split equal keys. A constant view can collapse distinct keys. The compiler
+checks the law bodies when admitting each implementation. Directly calling
+the proof members through generic bounds still has compiler limitations.
+
+All twelve integer types and bool have identity views, all three compatibility
+proofs and `ToOwned`. A singleton tuple borrows its element and supports
+`BorrowEq` for an `Eq` element. General blanket implementations are unavailable.
+`ToOwned::to_owned` and `clone_into` both guarantee the original model when
+the owned result is borrowed again.
+
+Within a lending scope, `borrowed(r)` infers `Cow<Ref<k, T>, T::Owned>`.
+`as_ref` reads either arm. `to_mut` converts a borrowed arm once, then
+reuses the owned value. `into_owned` consumes the wrapper. These operations
+require the live handle's `Alive<k>` permission even in the owned arm.
 
 ## Conversions and hashing
 

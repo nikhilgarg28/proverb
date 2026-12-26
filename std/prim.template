@@ -22,6 +22,9 @@ use std::num::{
     outside,
 };
 use std::proof::Goal;
+use std::borrow::{Borrow, BorrowMut, BorrowEq, BorrowOrd, BorrowHash, ToOwned};
+use std::hash::Hash;
+use std::logical::congr;
 use std::logical::{
     TotalOrder,
     pow,
@@ -1207,5 +1210,69 @@ impl ReadAscii for {T} {
         needs(@(2 <= radix && radix <= 36))
     {
         {T}::from_ascii_radix(&text, radix)
+    }
+}
+
+impl Borrow<{T}> for {T} {
+    logic fn view(x: {M}) -> {M} {
+        x
+    }
+
+    fn borrow(&self) -> (r: &{T}) gives(@(r === unfold!(Self::view(self)))) {
+        &self
+    }
+}
+
+impl BorrowMut<{T}> for {T} {
+    fn borrow_mut(&mut self) -> (r: &mut {T})
+        gives(
+            @(r === unfold!(Self::view(self))),
+            @(final!(r) === unfold!(Self::view(final!(self)))),
+        )
+    {
+        &mut self
+    }
+}
+
+impl BorrowEq<{T}> for {T} {
+    logic fn preserves(a: {M}, b: {M}, h: @(a == b)) -> @(Self::view(a) == Self::view(b)) {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects(a: {M}, b: {M}, h: @(Self::view(a) == Self::view(b))) -> @(a == b) {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl BorrowHash<{T}> for {T} {
+    logic fn preserves_trace(x: {M}) -> @(Self::trace(x) === Self::trace(Self::view(x))) {
+        let e: @(x === Self::view(x)) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        congr(e, |a: {M}| Self::trace(a))
+    }
+}
+
+impl BorrowOrd<{T}> for {T} {
+    logic fn preserves_le(a: {M}, b: {M}, h: @(a <= b)) -> @(Self::view(a) <= Self::view(b)) {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+
+    logic fn reflects_le(a: {M}, b: {M}, h: @(Self::view(a) <= Self::view(b))) -> @(a <= b) {
+        prove!(_) by |g: Goal| g.search(names!(Self::view))
+    }
+}
+
+impl ToOwned for {T} {
+    type Owned = {T};
+
+    fn to_owned(&self) -> (r: {T}) gives(@(<Self::Owned as Borrow<Self>>::view(r) === self)) {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        self
+    }
+
+    fn clone_into(&self, target: &mut {T})
+        gives(@(<Self::Owned as Borrow<Self>>::view(final!(target)) === self))
+    {
+        let p: @(Self::view(self) === self) = prove!(_) by |g: Goal| g.search(names!(Self::view));
+        target = self;
     }
 }

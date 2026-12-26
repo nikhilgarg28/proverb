@@ -1,0 +1,42 @@
+use std::test::{expect, TestResult};
+use std::borrow::{Borrow, BorrowMut, ToOwned, borrowed};
+
+#[test]
+fn copy_on_write() -> TestResult {
+    let original = 7u32;
+    let ok = using original.lend() as r {
+        let mut c = borrowed(r);
+        let first = c.is_borrowed() && c.as_ref() == 7;
+        {
+            let x = &mut c.to_mut();
+            x = 42;
+        }
+        let changed = c.is_owned() && c.as_ref() == 42;
+        {
+            let x = &mut c.to_mut();
+            x = 9;
+        }
+        first && changed && c.into_owned() == 9
+    };
+    expect(ok && original == 7)
+}
+
+#[test]
+fn tuple_and_mutable_views() -> TestResult {
+    let mut pair = (9i16,);
+    let saved = pair.borrow().to_owned();
+    {
+        let dst = &mut pair.borrow_mut();
+        42i16.clone_into(&mut dst);
+    }
+    expect(saved == 9 && pair.0 == 42)
+}
+
+#[test]
+fn borrowed_into_owned() -> TestResult {
+    let value = true;
+    let copy = using value.lend() as r {
+        borrowed(r).into_owned()
+    };
+    expect(copy && value)
+}
