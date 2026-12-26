@@ -208,16 +208,26 @@ impl Members {
 
     /// Whether an entry of the table is likely to need these arguments.
     pub fn expects(&self, cx: &Cx<'_>, given: Given) -> bool {
+        // Its default is called directly otherwise.
+        self.some_entry(cx, given, |member| {
+            cx.overridden().contains(&(self.family, member))
+        })
+    }
+
+    /// Whether an entry of the table can ask if these arguments fit.
+    pub fn asks(&self, cx: &Cx<'_>, given: Given) -> bool {
+        self.some_entry(cx, given, |_| true)
+    }
+
+    /// Whether the implementation has type parameters, or takes one of the
+    /// trait's defaults that `counts`.
+    fn some_entry(&self, cx: &Cx<'_>, given: Given, counts: impl Fn(Name) -> bool) -> bool {
         let i = self.implementation().and_then(|name| cx.impl_named(name));
         i.is_some_and(|i| match given {
             Given::Implementation => !i.type_params.is_empty(),
-            // Its default is called directly otherwise.
             Given::Receiver => trait_decl(cx, &self.family).is_ok_and(|decl| {
-                let mut defaults = decl.defaults.iter().map(|(member, _)| member);
-                defaults.any(|member| {
-                    let own = c::kernel::lookup(&i.members, member).is_some();
-                    !own && cx.overridden().contains(&(self.family, *member))
-                })
+                let mut defaults = decl.defaults.iter().map(|(member, _)| *member);
+                defaults.any(|m| c::kernel::lookup(&i.members, &m).is_none() && counts(m))
             }),
         })
     }

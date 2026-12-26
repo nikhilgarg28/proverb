@@ -272,6 +272,8 @@ struct Drawing {
     recipe: data::Recipe,
     /// The blocks that its entries will read, where that is known already.
     blocks: [Option<Block>; 2],
+    /// Whether shared bodies fit the table, where that is known already.
+    fits: [Option<bool>; 2],
 }
 
 /// A block of type arguments before it has a slot.
@@ -306,6 +308,7 @@ impl Drawing {
             symbol: key.symbol(),
             recipe: data::table(cx, table, t, evidence, receiver)?,
             blocks: [None, None],
+            fits: [None, None],
         })
     }
 }
@@ -349,6 +352,9 @@ impl Drawings {
         if let Ok(drawing) = &mut drawing
             && let Some((members, _)) = &drawing.recipe.members
         {
+            for given in Given::ALL.into_iter().filter(|g| members.asks(cx, *g)) {
+                drawing.fits[given as usize] = Some(members.fits(cx, given));
+            }
             for given in Given::ALL.into_iter().filter(|g| members.expects(cx, *g)) {
                 // The linker reports a failure if it needs the block.
                 let Ok(block) = Block::new(cx, members, given) else {
@@ -492,6 +498,8 @@ pub(super) struct Linker<'a, 'p> {
     common: FxMap<(Name, usize, Name), Option<data::Common>>,
     /// Blocks made with their tables that no entry has needed yet.
     blocks: FxMap<(usize, Given), Block>,
+    /// Whether shared bodies can have what they read through a table.
+    fits: FxMap<(usize, Given), bool>,
 }
 
 impl<'a, 'p> Linker<'a, 'p> {
@@ -513,6 +521,7 @@ impl<'a, 'p> Linker<'a, 'p> {
             statics,
             common: FxMap::default(),
             blocks: FxMap::default(),
+            fits: FxMap::default(),
         }
     }
 
@@ -613,6 +622,7 @@ impl<'a, 'p> Linker<'a, 'p> {
             symbol,
             recipe,
             blocks,
+            fits,
         } = drawing;
         let entries = recipe.entries();
         let mut item = recipe.item;
@@ -649,6 +659,11 @@ impl<'a, 'p> Linker<'a, 'p> {
                 self.blocks.insert((slot, given), block);
             }
         }
+        for (given, fits) in Given::ALL.into_iter().zip(fits) {
+            if let Some(fits) = fits {
+                self.fits.insert((slot, given), fits);
+            }
+        }
         let members = Arc::new(members);
         let family = self.family(members.family())?;
         family.tables.push((slot, members.clone()));
@@ -671,7 +686,7 @@ impl<'a, 'p> Linker<'a, 'p> {
         let family = self.family(trait_)?;
         let member = family.members[at];
         let entry = if family.called[at] {
-            match self.common(members, at, member) {
+            match self.common(slot, members, at, member) {
                 Some(common) => {
                     if let Some(field) = common.field {
                         self.lead((slot, field), members, common.given, pending)?;
@@ -702,11 +717,20 @@ impl<'a, 'p> Linker<'a, 'p> {
         }
     }
 
-    fn common(&mut self, members: &data::Members, at: usize, member: Name) -> Option<data::Common> {
+    fn common(
+        &mut self,
+        slot: usize,
+        members: &data::Members,
+        at: usize,
+        member: Name,
+    ) -> Option<data::Common> {
         let implementation = members.implementation()?.into();
         let known = self.common.entry((members.family(), at, implementation));
         let known = *known.or_insert_with(|| members.common(self.cx, &member));
-        known.filter(|common| members.fits(self.cx, common.given))
+        known.filter(|common| {
+            let fits = self.fits.entry((slot, common.given));
+            *fits.or_insert_with(|| members.fits(self.cx, common.given))
+        })
     }
 
     /// Have a table lead to these type arguments.
