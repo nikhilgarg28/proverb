@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** the build of `asm.mem.address` and `asm.mem.right`
-- **Rules:** `mem.addr`, `core.place.ptr`, `core.place.offset`, `core.place.ptr.param`, `core.rval.ptr`, `core.asm.mem.at`, `asm.mem.address`, `asm.mem.right`
+- **Rules:** `mem.addr`, `core.place.ptr`, `core.place.offset`, `core.place.ptr.param`, `core.rval.addr`, `core.asm.mem.together`, `asm.mem.wrap`, `core.asm.mem.at`, `asm.mem.address`, `asm.mem.right`
 
 ## Question
 

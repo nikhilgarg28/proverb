@@ -9,15 +9,19 @@ frame.
 ## The address of a pointer
 
 r[mem.addr]
-`q.addr()`, for a `Ptr` `q`, is its virtual address, a `u64`. It exists in logic, and at run time in the
-inputs of an asm block. `q.block_addr()` is the allocation that `q` points into and the byte within it,
-a `BlockAddr`, and exists in logic only. A `Loc` has the same `block_addr()`. The two are related by
+`q.addr()`, for a `Ptr` `q`, is its virtual address, a `u64` above 0. It exists in logic, and at run time
+in the inputs of an asm block. For an `Option<Ptr<T>>` it is the address in `Some`, and 0 for `None`.
+`q.block_addr()` is the allocation that `q` points into and the byte within it, a `BlockAddr`, and exists
+in logic only. A `Loc` has the same two functions. They are related by
 
     q.addr() === (base(q.block_addr().blk) + q.block_addr().off) mod 2^64
 
 where nothing is known of the logic function `base`. So pointers with equal `block_addr` have equal
 addresses, and equal addresses say nothing about pointers: an address may be used again after a free, and
 the end of one allocation may be the start of another.
+
+No proof gets "above 0" for a `Loc`, which need not be where any pointer points. For a `Ptr` it is a
+trusted fact, as that a `Ptr` is never null is today.
 
 ## The pointer of a place
 
@@ -28,42 +32,66 @@ of a place:
     s ::= .. | let q, h = address p
 
 `q : Ptr<T>` is fresh, with `T` the type of the place `p`, or of its elements for a slice or an array.
+
+The root of `p` is in scope, and the bounds of its indices are proved. Nothing else is asked: `p` may be
+lent, moved out or without a value, and the statement is no use of it. These places have no address, and
+the statement is refused for them:
+
+- a register;
+- the payload of an enum or a union, and what lies in it;
+- a type without bytes that is no slice or array;
+- a tuple, where neither a field of a struct nor an element lies on the way from the root to it, and the
+  root is a parameter by `&` or `&mut` or a name that a hold or an accessor gave. Such a tuple may be a
+  tuple of places that lie apart. Its components have addresses, each for itself.
+
+*Which place.* An index in `p` counts with the value it has at the statement. `q` is *named for* the place
+with those values. A later mention of a place is the same place only if its path is the same and the
+contents of its indices are the same terms. So a write to a variable that is an index makes `xs[i]`
+another place, and a write to `p` or through it changes nothing here. A name that a hold of a place gave
+stands for that place. A name that an accessor's call gave is a root of its own, whose scope ends where
+the hold does.
+
+*How long.* `q` is named for its place until the root's scope ends, and past a join only if it was named
+before the paths parted. `h` stays true after that, since it speaks of numbers.
+
 `h` proves the conjunction of what is known of the address, where `n` is the size of what `p` holds and
 `a` the alignment of its type:
 
-- if a pointer `r` is named for a place that `p` is or is a part of: `q.addr() === r.addr() + k`, where
-  `k` adds up the way to `p`, as `core.place.offset` says. Of several, the statement takes the one that
-  was named last;
+- for every pointer `r` that is named for the same place: `q === r`;
+- for every pointer `r` that is named for a place that `p` is a part of: `q.addr() === r.addr() + k`,
+  where `k` is the way to `p` (`core.place.offset`). The sum has no modulus, since the whole place lies
+  below 2^64;
 - `0 < q.addr()` and `q.addr() + n + 4096 <= 2^64`;
-- `0 < n ==> 4096 <= q.addr() && q.addr() % a === 0`.
+- `0 < n ==> 4096 <= q.addr() && q.addr() % a === 0`. For a `Mem<T>`, `a` is 1.
 
-For a slice or an array `n` is its length times the size of an element. The last two lines are the facts
-that `asm.mem.address` lets `linear` use.
-
-`p` may be read there, or may be given a value there, and the bounds of its indices are proved. An enum's
-payload, a tuple of places, a type without bytes that is no slice or array, and a register have no
-address. The statement is no use of `p`. The pointer is named for `p` until the scope of `p`'s root ends
-or the paths on which it was named join others. What `h` states stays true, since it speaks of numbers.
-A write to `p` or through it changes neither. Erasure drops the statement, or, where `q` is used at run
-time, computes the address.
+For a slice or an array `n` is its length times the size of an element, and `a` the alignment of an
+element. The last two are the facts that `asm.mem.address` lets `linear` use. Erasure drops the
+statement, or, where `q` is used at run time, keeps the place in memory for as long as `q` is named for it.
 
 r[core.place.offset]
 `k` is the sum of
 
-- `Layout.offset` of the field, for a field of a struct or a tuple: the number that the target's layout
-  gives, which computes where the layouts of the fields before it are known;
+- `offset[S.f]`, for the field `f` of a struct or a tuple type `S`;
 - `i * size_of<T>()`, for the element `i` of a slice or an array of `T`, or a range from `i`.
 
-r[core.place.ptr.param]
-A contract may mention `ptr x : Ptr<T>` for a parameter `x` by `&` or `&mut`. Its body starts with
-`ptr x` named for `x`. A call passes `&p` or `&mut p` for such an `x`, where a pointer `q` is named for
-`p`, and `q` stands for `ptr x` in the contract. Then the call passes the address of `p`. If the
-signature does not mention `ptr x`, the callee may get a copy.
+`offset[S.f]` is a logical `Nat` that depends on nothing but the type and the field. It evaluates to a
+number only where the program fixes the layout, as `offset_of!` will say. Until that is built nothing
+evaluates it, and `mach.value` keeps its word that no proof sees the order of fields. Two facts come with
+`h` for each field on the way, with `m` the size and `b` the alignment of the field's type and `n` the
+size of `S`: `offset[S.f] + m <= n` and `offset[S.f] % b === 0`.
 
-r[core.rval.ptr]
-The value `ptr q` at run time, for a `q` that is named for a place `p`, is the address of `p`, a `Ptr<T>`
-that equals the logical `q`. It stands in the inputs of an asm block only. It is no use of `p` and gives
-no permission to it.
+r[core.place.ptr.param]
+A contract may mention `ptr x.w : Ptr<T>`, for a parameter `x` by `&` or `&mut` and a way `w` of fields
+that may be empty, where `core.place.ptr` gives `x.w` an address. Its body starts with such a pointer
+named for each `x.w` that the contract mentions. A call lends a place `p` for `x`. A pointer `q` is named
+for `p.w`, and `q` stands for `ptr x.w` in the contract. The call then passes the place and no copy. If
+the signature mentions no pointer of `x`, the callee may get a copy.
+
+r[core.rval.addr]
+At run time `addr q` is a value of type `u64`, equal to the logical `q.addr()`. `q` is a pointer that is
+named for a place, or a run-time value of type `Ptr<T>` or `Option<Ptr<T>>`. It is no use of the place and
+gives no permission to it. The compiler writes it only for the inputs of an asm block, where source
+allows an address, and the register that takes the input is `Set` to it.
 
 ## The operand
 
@@ -73,10 +101,34 @@ r[core.asm.mem.at]
     t ::= b | b + i * c | b + n | b + i * c + n
 
 These are the arguments of `core.asm.mem` for a place `p` that need not be in the function's own frame:
-its root may be a parameter by `&` or `&mut`, or what an accessor lends, and an index in it may be any
-logical term whose bound is proved. `b` and `i` are what two registers of the block hold, each `Set`, `c`
-is 1, 2, 4 or 8, and `n` is a constant from -2^31 to 2^31 - 1.
+its root may be a parameter by `&` or `&mut`, or a name that a hold or an accessor gave, and an index in
+it may be any logical term whose bound is proved. `b` and `i` are registers of the block, each `Set`, and
+stand for their numbers. `c` is 1, 2, 4 or 8, and `n` is a constant from -2^31 to 2^31 - 1, where a
+negative `n` counts as `2^64 + n`.
 
-A pointer `q` is named for `p`, and `h : @(t mod 2^64 === q.addr())`, where a negative `n` counts as
-`2^64 + n`. What the call needs of `p`, and what it does with it, is as `core.asm.mem` says, and a write
-needs `p` to be writable: behind a `&`, it is not.
+A pointer `q` is named for the place `p`, and `h : @(t mod 2^64 === q.addr())`. What the call needs of
+`p`, and what it does with it, is as `core.asm.mem` says, and a write needs `p` to be writable: behind a
+`&`, it is not. Where the instruction's contract asks for the alignment of the operand, it asks it of
+`t mod 2^64`.
+
+## Revisions
+
+r[core.asm.mem.together]
+This changes `core.asm.mem.exact` and `core.asm.mem.code`.
+
+- An operand with `at` is the memory at `t`. The instruction reads or writes that memory when it runs, and
+  a block lists no such place. It is not copied, before the block or in it.
+- That no two places of a block overlap holds for the operands without `at`. Operands with `at` may
+  overlap each other and those.
+- If a block has an operand with `at` whose root is a variable or stack data of the function, no place of
+  that variable is loaded before the block or stored after it. Each instruction reads and writes it where
+  it is. A backend that can't do that refuses the block.
+
+r[asm.mem.wrap]
+This changes `asm.mem.right`: `l.elem<T>(i).addr()` is `(l.addr() + i * size_of<T>()) mod 2^64`. It is the
+sum itself for a cell of a `Grant` in scope.
+
+*Refused still*, as not built: a `Grant` or what its `get` lends as an operand, since the core has no
+statement that the lent place is where the pointer points; a static, and the name of a frame place, as the
+base of an address; a place read or written as another type than its own, a range of elements included;
+and the forms `.post`, `.pre`, `adrp` and `add_lo12` of aarch64.

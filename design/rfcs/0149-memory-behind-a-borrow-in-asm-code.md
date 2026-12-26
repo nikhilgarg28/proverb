@@ -65,14 +65,24 @@ let q, h1 = address xs[i];   // q.addr() === p.addr() + i * 8, 0 < q.addr(), ...
 mov(&mut rax, mem xs[i] at rdi + rcx * 8 # ..);
 ```
 
-So the core needs one logic function on pointers, `addr`, and nothing about locations or allocations,
-which are declared in `foundation`. The compiler writes the statements, so a source program never does,
-and a function that speaks of no address has nothing added.
+The compiler writes the statements, so a source program never does, and a function that speaks of no
+address has nothing added. The core needs one logic function on pointers, `addr`, and nothing about
+locations or allocations, which are declared in `foundation`.
+
+`q` belongs to the place `xs[i]` with the `i` of that moment. If `i` changes, `xs[i]` is another place,
+and `q` can't be used for it:
+
+```
+let q, h = address xs[i];
+i = i + 1;
+mov(&mut rax, mem xs[i] at rdi # ..);    // reject: rdi === q.addr() says nothing of this place
+```
+
+A parameter whose type is a tuple has no address, since a caller may pass two places that lie apart,
+`f((&a, &b))`. Its components have one each.
 
 A contract that mentions `xs.ptr()` mentions the parameter's pointer, `ptr xs`. A call puts the pointer
 named for the place that it lends there, and then has to lend that place and no copy.
-
-At run time `xs.ptr()` stands in the inputs of a block only. There it is the address of the place.
 
 ### The argument
 
@@ -81,21 +91,36 @@ At run time `xs.ptr()` stands in the inputs of a block only. There it is the add
 make, and `h` proves that `t` equals the address of `p`, modulo 2^64 as the processor adds. What the call
 reads, writes and learns is as in RFC 0142.
 
+RFC 0142 lets a backend load a block's places before the block and store them after it. That would be
+wrong next to an address, since `s[0]` and `rdi.index(rcx, 8).mem(&s[i])` may be the same bytes. So a
+variable that a block also reaches by its address stays in memory for the whole block.
+
 ### Offsets
 
-The offset of a field is a term that the target's layout gives. It computes for `struct P { a: u8, b: u32 }`,
-and stays unknown where a type parameter's size decides it. Nothing about it is assumed.
+`offset[S.f]` is a number that nothing evaluates until a program can fix a layout with `repr(C)`. What is
+known of it is that the field lies inside the struct and is aligned. So a block can load a field from its
+own address, `[rdi = p.word.ptr()]`, and a constant distance between two fields has to wait.
+
+### Left out
+
+- Memory behind a `Grant`, which the heap's pointers use. Slices and references into the heap work, since
+  they are borrows. The operand for a `Grant` needs a way for the core to know that `g.get(p)` lends the
+  place at `p`.
+- A static as the base of an address, and the forms of aarch64 that change the base register.
+- Reading a place as another type, such as 16 bytes of a `[u8]` as one vector (`transmute.value`).
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `mem.addr` | `litmus-packages/asm-code/usize-from-memory.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json` |
-| `core.place.ptr` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/address-of-a-tuple-parameter.reject.json` |
+| `core.place.ptr` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/address-of-a-tuple-parameter.reject.json`, `litmus-packages/asm-code/address-of-an-index-that-changed.reject.json`, `litmus-packages/asm-code/address-of-a-lent-part-stays.accept.json` |
 | `core.place.offset` | `litmus-packages/asm-code/field-of-any-layout-is-aligned.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/alignment-of-a-part.reject.json` |
-| `core.place.ptr.param` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json` |
-| `core.rval.ptr` | `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json` |
-| `core.asm.mem.at` | `litmus-packages/asm-code/stores-into-one-slice.accept.json`, `litmus-packages/asm-code/wrong-address.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json` |
+| `core.place.ptr.param` | `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json` |
+| `core.rval.addr` | `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json` |
+| `core.asm.mem.at` | `litmus-packages/asm-code/stores-into-one-slice.accept.json`, `litmus-packages/asm-code/wrong-address.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json`, `litmus-packages/asm-code/second-place-of-a-tuple-parameter.reject.json` |
+| `core.asm.mem.together` | `litmus-packages/asm-code/stack-data-any-index.accept.json`, `litmus-packages/asm-code/store-by-address-changes-stack-data.reject.json` |
+| `asm.mem.wrap` | `litmus-packages/asm-code/equal-locations-equal-addresses.accept.json`, `litmus-packages/asm-code/element-address-may-wrap.reject.json` |
 
 ## Interactions
 
@@ -108,7 +133,7 @@ and stays unknown where a type parameter's size decides it. Nothing about it is 
 | Modules, compilation and caching | A signature that mentions `x.ptr()` makes its callers pass the address of the place. |
 | C interoperability | None. |
 | Diagnostics | An unproved address is reported at the operand, with both sides of the equation. |
-| Trust model and Lean model | The Lean core model gains the statement, the pointer of a parameter and the argument. Newly trusted: the facts of `core.place.ptr` about real addresses, and that the backend's address of a place is the one named. |
+| Trust model and Lean model | The Lean core model gains the statement, the pointer of a parameter and the argument. Newly trusted: the facts of `core.place.ptr` about real addresses, among them that the first and the last page of memory hold no place, and that the backend's address of a place is the one named. |
 
 ## Alternatives
 
@@ -117,6 +142,9 @@ preferred that `addr` means the virtual address, which is what readers expect.
 
 **Trust the program's address.** The proof `h` would not be needed, and one wrong constant would read or
 write other memory.
+
+**Tell the layout of every struct.** Then a block could load any field at a constant distance. But the
+order of fields would be a promise to every program, which `mach.value` avoids.
 
 **A pointer as part of the value of a borrow.** Then `a === b` for two slices would say that they are the
 same memory, and no two equal slices in different places could be proved equal.

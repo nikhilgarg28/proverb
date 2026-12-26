@@ -4,7 +4,8 @@
     "asm.mem.address",
     "values.modes.meaning",
     "core.place.ptr",
-    "core.place.offset"
+    "core.place.offset",
+    "core.place.ptr.param"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

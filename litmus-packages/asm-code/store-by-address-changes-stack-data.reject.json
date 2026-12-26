@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, does a store through an address change what is known of the stack data there?",
+  "spec": [
+    "core.asm.mem.together",
+    "asm.stack"
+  ],
+  "rfc": "0149",
+  "issue": "issues/asm-memory-behind-a-borrow.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{lea, mov, mov_mem};\nfn f(x: u64, y: u64, i: u64) -> (r: u64)\n    needs(@(i < 2))\n    gives(@(r === x))\n{\n    asm x86_64 [rax = x, rdx = y, rcx = i] {\n        let mut s: [u64; 2];\n        lea(&mut rdi, s);\n        mov_mem(&mut s[0], rax);\n        mov_mem(&mut s[1], rax);\n        mov_mem(rdi.index(rcx, 8).mem(&mut s[i]), rdx);\n        mov(&mut rax, s[0]);\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

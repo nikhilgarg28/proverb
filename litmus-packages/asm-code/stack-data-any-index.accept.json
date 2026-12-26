@@ -1,7 +1,8 @@
 {
   "question": "On x86-64, may stack data be read at any index once every element has been written?",
   "spec": [
-    "asm.stack"
+    "asm.stack",
+    "core.asm.mem.together"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
