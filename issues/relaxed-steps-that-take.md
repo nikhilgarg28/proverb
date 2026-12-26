@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** atomics whose steps are proved (step 3 of RFC 0134's build)
-- **Rules:** `mach.atomic.step`
+- **Rules:** `mach.atomic.step`, `corp.apart`
 
 ## Question
 
@@ -18,3 +18,5 @@ Lean model says that conflicting accesses are ordered. The RFC lists what the th
 
 - 2026-12-26: found while proving RFC 0134's rules in the Lean model. The counterexample and the theorem are in
   the model's pull request.
+- 2026-12-26: proving `corp.apart` for the Heap showed that the rule asked for two things the Heap can't show. RFC
+  0160 repairs that as well.

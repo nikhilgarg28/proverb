@@ -12,6 +12,9 @@ the rule. This RFC replaces the clause. A step may take a claim without an acqui
 whatever deposit lay there. `Arc::clone` still needs only `Relaxed`. The compiler has no atomics yet, so no program
 changes.
 
+The proofs also showed that `corp.apart`, the rule on what a Corp says about threads, asked for the wrong thing in
+two places. This RFC repairs them too.
+
 Both the hole and a theorem for the new clause are proved in Lean, for a model of executions that is being built as
 step 1 of RFC 0134. "What is proved" below says what the theorem assumes.
 
@@ -44,9 +47,9 @@ the same words hold again. Each step counts on the one pass that always lies the
 The clause becomes:
 
 > A part of what is taken needs no order if the same part could be taken whatever lay there. That is so when, for
-> each value `v` and each deposit `d` with `brings(l, v, d)` that is valid together with what is kept and what is
-> sent, the Corp allows an exchange of these three for what is kept, that part, and a deposit that may lie at `l`.
-> A Corp says at which locations a `store` may be used, and at such a location the deposit has to be `d` itself.
+> each value `v` and each deposit `d` with `brings(l, v, d)` that the books accept together with what is kept and
+> what is sent, the Corp allows an exchange of these three for what is kept, that part, and a deposit that may lie at
+> `l`. A Corp says at which locations a `store` may be used, and at such a location the deposit has to be `d` itself.
 
 **`Arc::clone` meets it.** For each count that a deposit may have, one more owner can be made and the count goes up
 by one. What the new owner gets is the same each time, and nobody had it before. That the count does not wrap is
@@ -67,16 +70,50 @@ In std this has to be a `swap`, or `Weak::clone` could not be `Relaxed`.
 
 The old clause also asked that what is taken allows no new access. The proof doesn't need that, so it goes.
 
+### What a Corp says about threads
+
+Four sentences of `corp.apart` and `mach.atomic.step` change.
+
+**A write needs a stake that allows it.** `corp.apart` asked a Corp to prove that `writes` holds only for accesses
+the stake allows. The Heap can't prove that. `writes` asks that the books still hold after the write, and they do
+when the same value is written again:
+
+```
+// both threads have half of `x`, which is 5: enough to read, not to write
+thread 1:  x = 5;
+thread 2:  println(x);
+```
+
+On one thread nobody can tell. With two it is a race, whatever the value. So an access through a claim now needs the
+stake to allow it, at each byte, besides what `corp.trait` asks. For the Heap that means that a plain write needs the
+whole of the cell.
+
+**Two stakes are compared by the books.** `corp.apart` asked that two stakes that are *valid* together never allow
+conflicting accesses. For the Heap, two cells that overlap are valid together, although no Heap has both. The rule
+now asks it of stakes that the books accept together. `mach.atomic.step` says "valid together" in the same sense and
+changes with it.
+
+**One demand goes.** An exchange no longer has to show that it adds no access. The proof doesn't
+use it: with two stakes compared by the books, an access that conflicts with another thread's is ruled out anyway.
+
+**One comes in.** A stake allows accesses only in live blocks of its own Corp. The proof needs it for two Corps side
+by side.
+
 ### What is proved
 
-Two theorems, about executions as C++20 describes them, with stakes that move along their steps:
+Three theorems, about executions as C++20 describes them, with stakes that move along their steps:
 
 1. The six passes meet every condition with the old clause, and race.
 2. If every step is an exchange that the Corps allow, what is sent has a release, what is taken has an acquire, and
    what is taken without one meets the new clause, then two accesses that conflict are always ordered by
    happens-before. Fences, loads that see an old value and places written with `store` are covered.
+3. The Heap meets the new `corp.apart`, and an execution as in 2 on the memory of chapter 82 keeps all books and
+   never faults.
 
-The second theorem assumes two things that C++20 does not give:
+With the new clause a lock, the counts of `Arc` and a queue with one thread at each end are proved step by step, and
+each is refused with a weaker order.
+
+The last two theorems assume two things that C++20 does not give:
 
 - A claim to an atomic step says that the place is there: it was made with a plain write and is not ended. That is
   for each Corp to show, from its books.
@@ -93,8 +130,9 @@ The second point is a gap between the theorem and `mach.thread`, and it was ther
 | Rule | Examples |
 |---|---|
 | `mach.atomic.step` | `litmus-packages/threads/lock-block.accept.json` |
+| `corp.apart` | `litmus-packages/threads/lent-to-a-thread.accept.json`, `litmus-packages/threads/write-from-two-threads.reject.json` |
 
-`mach.atomic.step` is about the proofs of a Corp. As in RFC 0134, a program in Proverb reaches only a part of it, and
+Both rules are about the proofs of a Corp. As in RFC 0134, a program in Proverb reaches only a part of it, and
 the program listed uses the rule but not this clause. The example for the clause is in the Lean model: the six
 passes, which it refuses.
 
@@ -130,7 +168,7 @@ exchange that exists for every deposit, is our own.
 
 ## Unresolved questions
 
-[The issue](../../issues/relaxed-steps-that-take.md) asks whether the owner wants this repair. It blocks step 3 of RFC 0134's build,
+[The issue](../../issues/relaxed-steps-that-take.md) asks whether the owner wants these repairs. It blocks step 3 of RFC 0134's build,
 where the core gets `mach.atomic.step`. The recommendation is to accept it.
 
 RFC 0134 is decided and stays as it is. Where it explains `Arc::clone` with a claim that "tells its thread nothing
