@@ -691,7 +691,7 @@ fn intern_parts(s: &mut Store, parts: &[(String, Shape)]) -> Result<Parts, Strin
 
 /// The term `t` names in `s`, as a tree.
 pub fn unfold(s: &Store, t: TmId) -> Tm {
-    let bx = |t| Box::new(unfold(s, t));
+    let bx = |t| Arc::new(unfold(s, t));
     let all = |l| s.tms_items(l).into_iter().map(|t| unfold(s, t)).collect();
     let name = |x: Sym| s.name(x).to_owned();
     match s.tm_view(t) {
@@ -775,10 +775,10 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
     };
     match s.shape_view(sh) {
         ShapeView::Scalar { r#type } => Shape::Scalar {
-            r#type: Box::new(unfold(s, r#type)),
+            r#type: Arc::new(unfold(s, r#type)),
         },
         ShapeView::Proof { prop } => Shape::Proof {
-            prop: Box::new(unfold(s, prop)),
+            prop: Arc::new(unfold(s, prop)),
         },
         ShapeView::Record { name, fields } => Shape::Record {
             name: s.name(name).to_owned(),
@@ -1726,8 +1726,8 @@ mod tests {
     #[test]
     fn a_renumbered_hole_keeps_its_request() {
         let app = |f: Tm, a: Tm| Tm::App {
-            f: Box::new(f),
-            a: Box::new(a),
+            f: Arc::new(f),
+            a: Arc::new(a),
         };
         let hole = |id| Tm::Hole { id };
         let step = || Tm::Const {

@@ -727,6 +727,7 @@ pub(super) fn value_parts(st: &Store, t: Tm) -> TmIds {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn later_definitions_see_only_their_predecessors() {
@@ -776,8 +777,8 @@ mod tests {
         };
         let t = c::TmTree::Cases {
             s: shape,
-            t: Box::new(var("scrutinee")),
-            r: Box::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
+            t: Arc::new(var("scrutinee")),
+            r: Arc::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
             u: 1,
             arms: vec![var("arm")],
         };
@@ -851,7 +852,7 @@ mod tests {
         use c::{ShapeTree as S, TmTree as T};
         let target = c::tree::var("P");
         let proof = |prop: T| S::Proof {
-            prop: Box::new(prop),
+            prop: Arc::new(prop),
         };
         let shape = |before: T, after: T| {
             let choice = S::Named {

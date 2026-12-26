@@ -169,7 +169,7 @@ pub fn chapter13_program(
         st,
         checked.sigs.target,
         own_trees(resolved, checked)?,
-        std_trees(resolved, checked)?,
+        std_trees(resolved, checked, 1)?,
     )
 }
 
@@ -250,9 +250,10 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
 fn std_trees(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
+    threads: usize,
 ) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
     let mut std = vec![];
-    for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
+    for (_, path, tree) in typed_out::emit_std_named(resolved, checked, threads) {
         std.push(tree.map_err(|why| Stop {
             stage: "typed trees",
             why: format!("the standard library's `{path}`: {}", why.what),
@@ -328,7 +329,7 @@ fn checked_library(
     ),
     String,
 > {
-    let std = std_trees(resolved, checked).map_err(|s| s.why)?;
+    let std = std_trees(resolved, checked, threads).map_err(|s| s.why)?;
     let env = Env::on(checked.sigs.target).with_inputs(st, &std, threads);
     let render = |(file, diagnostic): (u32, proverb_syntax::Diagnostic)| {
         let f = &resolved.world.files[file as usize];
@@ -389,7 +390,7 @@ pub fn chapter13_override(
 ) -> Result<(c::Program, Vec<FnOrigins>), OverrideError> {
     let target = checked.sigs.target;
     let own = own_trees(resolved, checked)?;
-    let std = std_trees(resolved, checked)?;
+    let std = std_trees(resolved, checked, 1)?;
     if own.is_empty() || !std.iter().any(|d| hidden_body(resolved, d)) {
         let (p, origins) = whole_program(st, target, own, std)?;
         return Ok((p.after(c::prelude()), origins));
@@ -647,7 +648,7 @@ mod tests {
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         let checked = proverb_types::check_with_locals(&resolved, 1);
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        let std = std_trees(&resolved, &checked).unwrap();
+        let std = std_trees(&resolved, &checked, 1).unwrap();
         let st = &mut c::new_store();
         let mut env = Env::of(st, 64, &std);
         // Check the real id definitions with what they name and nothing else
@@ -1101,7 +1102,7 @@ mod tests {
             let own = own_trees(&resolved, &checked).expect(text);
             let st = &mut c::new_store();
             // Brackets resolve through the actual std Index and IndexMut bodies.
-            let std = std_trees(&resolved, &checked).expect(text);
+            let std = std_trees(&resolved, &checked, 1).expect(text);
             let env = Env::of(st, 64, &std).source(&own).with(st, &own);
             let result = elaborate_program_with_origins(st, &env, &own);
             match result {
@@ -2519,7 +2520,7 @@ impl Get for S {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
         let checked = proverb_types::check_with_locals(&resolved, 1);
-        let mut decls = std_trees(&resolved, &checked).unwrap();
+        let mut decls = std_trees(&resolved, &checked, 1).unwrap();
         let mut st = c::new_store();
         let env = Env::of(&mut st, 64, &decls);
         for op in ["split", "join", "exchange"] {
@@ -2582,7 +2583,7 @@ impl Get for S {
             "fn value() -> u32 { 1u32 }",
         ));
         let checked = proverb_types::check_with_locals(&resolved, 1);
-        let mut decls = std_trees(&resolved, &checked).unwrap();
+        let mut decls = std_trees(&resolved, &checked, 1).unwrap();
         let mut st = c::new_store();
         let baseline = Env::of(&mut st, 64, &decls);
         let (path, model) = baseline.own_models.iter().next().expect("std Ref model");
@@ -2618,7 +2619,7 @@ impl Get for S {
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
             let checked = proverb_types::check_with_locals(&resolved, 1);
             let own = own_trees(&resolved, &checked).expect("typed trees");
-            let std = std_trees(&resolved, &checked).expect("typed trees");
+            let std = std_trees(&resolved, &checked, 1).expect("typed trees");
             let all: Vec<_> = std.iter().chain(&own).cloned().collect();
             let st = &mut c::new_store();
             let library = Env::of(st, 64, &std);
