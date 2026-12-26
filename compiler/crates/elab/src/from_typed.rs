@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
 use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
-use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
+use proverb_core::proof_kernel::{Certified, CheckedLogicEnv, Definition};
 use proverb_core::shared::{SharedTerm, SharedTm};
 use std::fmt;
 use std::mem;
@@ -1180,6 +1180,38 @@ pub struct IndexPlace {
     pub way: Vec<usize>,
     /// Its position among that type's indices.
     pub at: usize,
+}
+
+/// The type a bound of `scope` fixes `t` to, where `t` is an associated type
+/// of one of its parameters (`T: Tr<N = U>`).
+fn at_binding<'a>(scope: &'a [c::TyParam], t: &'a c::Ty) -> &'a c::Ty {
+    let mut t = t;
+    // a binding may lead back to itself
+    for _ in 0..64 {
+        let c::Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            ..
+        } = t
+        else {
+            break;
+        };
+        let Some((c::Ty::Param { name: of }, rest)) = args.split_first() else {
+            break;
+        };
+        let bounds = scope.iter().filter(|q| q.name == *of);
+        let mut fixed = bounds
+            .flat_map(|q| &q.bounds)
+            .filter(|b| b.r#trait == *r#trait && b.args == rest)
+            .flat_map(|b| &b.bindings)
+            .filter(|(n, _)| n == name);
+        match fixed.next() {
+            Some((_, u)) => t = u,
+            None => break,
+        }
+    }
+    t
 }
 
 /// The index parameters of the implementation `i` of a trait.
@@ -2478,17 +2510,23 @@ impl Env {
     }
 
     /// Core's classes over the declarations as Core has them, under the
-    /// type parameters `scope`; an associated type is not looked through,
-    /// but is `Copy` where its trait declares it so.
-    fn classes<'a>(&'a self, scope: &'a [c::TyParam]) -> c::kernel::Classes<'a> {
-        c::kernel::Classes {
+    /// type parameters `scope`. An associated type is the type a bound
+    /// there fixes it to, and else is `Copy` where its trait declares it so.
+    /// What an implementation gives is not looked up
+    /// (`issues/classes-of-projected-types.md`).
+    fn classes<R>(&self, scope: &[c::TyParam], ask: impl FnOnce(&c::kernel::Classes) -> R) -> R {
+        ask(&c::kernel::Classes {
             structs: &self.adts.0,
             enums: &self.adts.1,
             traits: &self.copy_assocs,
             scope,
-            norm: &|t: &c::Ty| t.clone(),
+            norm: &|t: &c::Ty| at_binding(scope, t).clone(),
             part: &|_, types, _, t| t.subst_types(types),
-        }
+        })
+    }
+
+    fn copy(&self, scope: &[c::TyParam], t: &c::Ty) -> bool {
+        self.classes(scope, |c| c.copy(t))
     }
 
     /// The layout of the run-time type `t` (`mach.value`), that of each type
@@ -2515,7 +2553,7 @@ impl Env {
                 t
             }
             fn phantom(&mut self, t: &c::Ty) -> bool {
-                self.env.classes(&[]).phantom(t)
+                self.env.classes(&[], |c| c.phantom(t))
             }
             // no associated type is read here, so no evidence is either
             fn part(
@@ -2704,8 +2742,8 @@ fn side_by_side<'a, T: Send>(
     threads: usize,
     work: impl Fn(&'a t::TypedDecl, &'a t::FnDecl) -> Option<T> + Sync,
 ) -> Vec<Option<T>> {
-    // Lowering one takes some 0.3 ms, starting a worker about 0.05 ms.
-    let threads = if round.len() < 8 { 1 } else { threads };
+    // Starting a worker takes about 0.05 ms, and lowering one of the few in
+    // a small round, which build on many others, often a millisecond or more.
     proverb_work::map_items(round.len(), threads, |i| work(round[i].0, round[i].1))
 }
 
@@ -3237,9 +3275,13 @@ struct Selected {
 }
 
 /// What is left of a program's logic once each declaration is elaborated.
-struct Open {
+struct Open<'a> {
+    /// The program's own logic definitions that leave none.
+    ready: &'a [Definition],
     /// Logic definitions that leave proofs to the search.
-    pending: Vec<Pending>,
+    pending: &'a [Pending],
+    /// What each of these uses ([`definition_uses`]).
+    uses: Vec<BTreeSet<&'a str>>,
     /// The deciders of logic fns.
     deciders: Vec<PendingDecider>,
     /// Declared propositions, whose conditions may.
@@ -3396,8 +3438,7 @@ fn elaborate_with_reads(
                     } =>
                 {
                     let scope = sig.type_params.clone();
-                    let classes = tys.env.classes(&scope);
-                    let copy = |t: &c::Ty| classes.copy(t);
+                    let copy = |t: &c::Ty| tys.env.copy(&scope, t);
                     let (body, prims) = intrinsic_body(st, d.node, f, &mut sig, &copy)?;
                     (Some(body), Origins::default(), prims)
                 }
@@ -5315,16 +5356,27 @@ pub(crate) fn elaborate_program_over<'b>(
         p.inductives.push(i);
     }
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
-    logical_cycles(st, env, &p, &pending, &deciders, &propositions, &sites)?;
+    // what each definition uses, for the search for cycles and for the order
+    let ready: Vec<Definition> = p.definitions.iter().cloned().collect();
+    let uses = definition_uses(&ready, &pending, schedule.threads);
+    let open = Open {
+        ready: &ready,
+        pending: &pending,
+        uses,
+        deciders,
+        propositions,
+        sigs,
+    };
+    logical_cycles(st, env, &p, &open, &sites)?;
     // A cycle is told through the definitions that the program writes.
     sites.extend(restated_sites);
-    let late = late_inductives(&p, &pending, &deciders, &propositions, base);
+    let late = late_inductives(&p, &open, base);
     let mut logic = None;
     if !p.snaps.is_empty()
-        || !pending.is_empty()
-        || !deciders.is_empty()
-        || !sigs.is_empty()
-        || !propositions.is_empty()
+        || !open.pending.is_empty()
+        || !open.deciders.is_empty()
+        || !open.sigs.is_empty()
+        || !open.propositions.is_empty()
     {
         let sources = Sources {
             sites: &sites,
@@ -5333,12 +5385,7 @@ pub(crate) fn elaborate_program_over<'b>(
         logic = Some(fill_definitions(
             st,
             &mut p,
-            Open {
-                pending,
-                deciders,
-                propositions,
-                sigs,
-            },
+            open,
             library,
             env,
             &sources,
@@ -5591,13 +5638,13 @@ fn owned<'a, S: std::borrow::Borrow<str> + Ord>(
 /// The batch's inductive types that name a definition, its own or the
 /// library's, or such a type: each is admitted after the definitions
 /// before it (`core.syntax.decls`). The others come first, as before.
-fn late_inductives(
-    p: &c::Program,
-    pending: &[Pending],
-    deciders: &[PendingDecider],
-    propositions: &[props::PendingProp],
-    library: &c::Program,
-) -> BTreeSet<String> {
+fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTreeSet<String> {
+    let Open {
+        pending,
+        deciders,
+        propositions,
+        ..
+    } = open;
     let mut defined: BTreeSet<&str> = p.definitions.iter().map(|d| d.name.as_str()).collect();
     let declared: Vec<String> = propositions.iter().flat_map(|d| d.names()).collect();
     defined.extend(declared.iter().map(String::as_str));
@@ -5673,7 +5720,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
 fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
-    open: Open,
+    open: Open<'_>,
     base: c::kernel::Base<'_>,
     env: &Env,
     sources: &Sources,
@@ -5681,7 +5728,9 @@ fn fill_definitions(
     threads: usize,
 ) -> R<CheckedLogicEnv> {
     let Open {
+        ready,
         pending,
+        uses,
         deciders,
         propositions,
         sigs,
@@ -5707,25 +5756,20 @@ fn fill_definitions(
     }
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
-    let ready = mem::take(&mut p.definitions).into_vec();
+    p.definitions = Default::default();
     let owners: BTreeSet<&str> = p.inductives.iter().map(|i| i.name.as_str()).collect();
     // A proposition admits all its names at once, with its constructors and
     // what is derived from it.
     let names_of: Vec<Vec<String>> = propositions.iter().map(|d| d.names()).collect();
     let mut computes = computes::Computes::new(env);
     let mut items: Vec<order::Item<'_>> = vec![];
-    for d in &ready {
-        let mut uses = d.r#type.constants();
-        uses.extend(d.value.constants());
-        items.push(order::Item::new([d.name.as_str()], uses));
-    }
-    for d in &pending {
-        let mut uses = d.def.ty.constants();
-        uses.extend(d.def.value.constants());
-        items.push(order::Item::new([d.name.as_str()], uses));
+    let names = ready.iter().map(|d| d.name.as_str());
+    let names = names.chain(pending.iter().map(|d| d.name.as_str()));
+    for (name, uses) in names.zip(uses) {
+        items.push(order::Item::new([name], uses));
     }
     // the search program has the library's definitions, not these
-    let relations = k.view().relations(|p| laws::relations(st, p, &ready));
+    let relations = k.view().relations(|p| laws::relations(st, p, ready));
     laws::order_after_laws(&mut items, &relations);
     // a decider brings its proof and its lemmas, all admitted at its turn
     let read: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
@@ -5765,8 +5809,6 @@ fn fill_definitions(
     let mut ahead: Vec<Option<(Vec<Certified>, Option<c::TmTree>)>> =
         pending.iter().map(|_| None).collect();
     let mut tried = vec![false; pending.len()];
-    let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
-    let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
     // the filled body of each fn whose decider is written from it
     let mut bodies: BTreeMap<String, c::TmTree> = BTreeMap::new();
     let first_decider = ready.len() + pending.len();
@@ -5788,10 +5830,10 @@ fn fill_definitions(
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
         if i < ready.len() {
-            let d = ready[i].take().unwrap();
+            let d = &ready[i];
             k.admit_definition_located(st, d.clone())
                 .map_err(|error| sources.not_admitted(&d.name, error, None))?;
-            p.definitions.push(d);
+            p.definitions.push(d.clone());
             continue;
         }
         if i >= first_declared {
@@ -5884,7 +5926,7 @@ fn fill_definitions(
                         move || (k(), Store::over_sealed(st))
                     },
                     |(k, st), i| {
-                        let job = pending[batch[i].1].as_ref().expect("not admitted yet");
+                        let job = &pending[batch[i].1];
                         let Filled { value, marked } = fill_value(k, st, env, sources, job).ok()?;
                         let made: Option<Vec<_>> = k.trial(|k| {
                             let made = admit_filled(k, st, env, sources, job, value);
@@ -5901,7 +5943,7 @@ fn fill_definitions(
         }
         // They still become visible one definition at a time, in order. One
         // no worker finished is done again here, for its error.
-        let job = pending[slot].take().unwrap();
+        let job = &pending[slot];
         let marked = match ahead[slot].take() {
             Some((made, marked)) => {
                 for d in made {
@@ -5913,14 +5955,14 @@ fn fill_definitions(
                 marked
             }
             None => {
-                let Filled { value, marked } = fill_value(&k, st, env, sources, &job)?;
-                let made = admit_filled(&mut k, st, env, sources, &job, value)?;
+                let Filled { value, marked } = fill_value(&k, st, env, sources, job)?;
+                let made = admit_filled(&mut k, st, env, sources, job, value)?;
                 p.definitions.extend(made);
                 marked
             }
         };
         if let Some(marked) = marked {
-            bodies.insert(job.name, marked);
+            bodies.insert(job.name.clone(), marked);
         }
     }
     // Then the contracts, with every definition admitted.
@@ -6629,9 +6671,28 @@ fn fill_sig(
     Ok(out)
 }
 
-/// A definition can use only definitions already admitted by the kernel.
-/// A definition's name, where it is written, and the names it uses.
-type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>, BTreeSet<&'a str>);
+/// The names that each of `ready`, then of `pending`, uses in its type and
+/// its value. A library has thousands of them, each read on its own.
+fn definition_uses<'a>(
+    ready: &'a [Definition],
+    pending: &'a [Pending],
+    threads: usize,
+) -> Vec<BTreeSet<&'a str>> {
+    proverb_work::map_items(ready.len() + pending.len(), threads, |i| {
+        let (mut uses, value) = match ready.get(i) {
+            Some(d) => (d.r#type.constants(), d.value.constants()),
+            None => {
+                let def = &pending[i - ready.len()].def;
+                (def.ty.constants(), def.value.constants())
+            }
+        };
+        uses.extend(value);
+        uses
+    })
+}
+
+/// A definition's name and where it is written.
+type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>);
 
 /// A logical definition that depends on itself through other definitions
 /// (`core.check.generic-logic`, `logic.fn.total`; owner decision 3, P0326):
@@ -6646,31 +6707,35 @@ fn logical_cycles(
     st: &Store,
     env: &Env,
     p: &c::Program,
-    pending: &[Pending],
-    deciders: &[PendingDecider],
-    propositions: &[props::PendingProp],
+    open: &Open<'_>,
     sites: &BTreeMap<String, (u32, t::NodeId)>,
 ) -> R<()> {
-    // each definition of this batch, where it is written and what it uses
+    let Open {
+        pending,
+        uses,
+        deciders,
+        propositions,
+        ..
+    } = open;
+    // each definition of this batch and where it is written
     let mut defs: Vec<Dependent<'_>> = vec![];
     for d in p.definitions.iter() {
-        let mut used = d.r#type.constants();
-        used.extend(d.value.constants());
-        defs.push((d.name.as_str(), sites.get(&d.name).copied(), used));
+        defs.push((d.name.as_str(), sites.get(&d.name).copied()));
     }
-    for d in pending {
-        let mut used = d.def.ty.constants();
-        used.extend(d.def.value.constants());
-        defs.push((d.name.as_str(), Some((d.file, d.node)), used));
+    for d in pending.iter() {
+        defs.push((d.name.as_str(), Some((d.file, d.node))));
     }
-    let uses: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
-    for (d, uses) in deciders.iter().zip(&uses) {
-        let used = uses.iter().map(String::as_str).collect();
-        defs.push((d.name.as_str(), Some((d.file, d.node)), used));
+    // what those that `uses` does not cover use
+    let decided: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
+    let mut others: Vec<BTreeSet<&str>> = vec![];
+    for (d, uses) in deciders.iter().zip(&decided) {
+        defs.push((d.name.as_str(), Some((d.file, d.node))));
+        others.push(uses.iter().map(String::as_str).collect());
     }
     let first_proposition = defs.len();
     for d in propositions {
-        defs.push((d.name.as_str(), Some((d.file, d.node)), d.uses()));
+        defs.push((d.name.as_str(), Some((d.file, d.node))));
+        others.push(d.uses());
     }
     // what a declaration brings beside itself is it
     let brought: Vec<(String, usize)> = propositions
@@ -6684,9 +6749,10 @@ fn logical_cycles(
         .collect();
     let mut index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
     index.extend(brought.iter().map(|(x, i)| (x.as_str(), *i)));
-    let mut edges: Vec<Vec<usize>> = defs
+    let mut edges: Vec<Vec<usize>> = uses
         .iter()
-        .map(|(_, _, used)| used.iter().filter_map(|u| index.get(u).copied()).collect())
+        .chain(&others)
+        .map(|used| used.iter().filter_map(|u| index.get(u).copied()).collect())
         .collect();
     // the definitions of this batch that the strategies in one name or run
     let asked = |i: usize| -> Vec<usize> {
@@ -6700,6 +6766,9 @@ fn logical_cycles(
     for (i, uses) in edges.iter_mut().enumerate() {
         uses.extend(asked(i).into_iter().filter(|&used| used == i));
     }
+    // Most batches have no cycle, and a search from each definition would
+    // walk all that it uses.
+    let cyclic = proverb_work::graph::on_cycle(&edges);
     // the shortest way back to `from`, by breadth-first search
     let back_to = |from: usize| -> Option<Vec<usize>> {
         let mut prev = vec![None; defs.len()];
@@ -6726,8 +6795,9 @@ fn logical_cycles(
     };
     // the first one written that is on a cycle
     let mut on_cycle: Vec<(u32, t::NodeId, Vec<usize>)> = vec![];
-    for (i, (_, site, _)) in defs.iter().enumerate() {
-        if let Some((file, node)) = site
+    for (i, (_, site)) in defs.iter().enumerate() {
+        if cyclic[i]
+            && let Some((file, node)) = site
             && let Some(path) = back_to(i)
         {
             on_cycle.push((*file, *node, path));
@@ -11276,7 +11346,7 @@ impl<'a> Body<'a> {
 
     /// Core's plain (`core.ctx`) in this function.
     fn plain(&self, t: &c::Ty) -> bool {
-        self.tys.env.classes(&self.scope).plain(t)
+        self.tys.env.classes(&self.scope, |c| c.plain(t))
     }
 
     /// A struct declared `!Discard`, which only `destruct` takes apart.
@@ -11304,7 +11374,7 @@ impl<'a> Body<'a> {
 
     /// Core's Copy (`core.check.copy`) in this function.
     fn copy(&self, t: &c::Ty) -> bool {
-        self.tys.env.classes(&self.scope).copy(t)
+        self.tys.env.copy(&self.scope, t)
     }
 
     /// Lower a block up to its tail. A borrowed refutable pattern needs
@@ -21855,7 +21925,7 @@ impl<'a> Body<'a> {
                     return unsupported(col.pat.node, "a slice pattern on a slice");
                 };
                 let elem = self.body_ty(col.pat.node, *elem)?;
-                if !self.tys.env.classes(&self.scope).copy(&elem) {
+                if !self.copy(&elem) {
                     return unsupported(
                         col.pat.node,
                         "a slice pattern on an array whose elements are not `Copy`",

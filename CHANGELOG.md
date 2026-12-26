@@ -13,11 +13,21 @@ only the current rules; the history lives here.
   to a type parameter of a function (`mach.type.arg`, P0336).
 - The core compares a model that is an argument by the type it is the model of (`core.type.logical`).
 
+### `Copy` for generic types (RFC 0162, accepted)
+
+- A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
+  can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
+
 ### Generic code works at `Heap` (RFC 0159, accepted, not built)
 
 - A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
   (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
 - Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+
+### Forms of operands in asm code (RFC 0169, accepted, not built)
+
+- The contract of an instruction can refuse an operand that the CPU can't encode, such as a constant for `mul`. The core
+  gets a form for `operand!(s)`, and contracts open such a condition with `unfold!` ([chapter 169](spec/169-proposed-asm-operand-forms.md)).
 
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 

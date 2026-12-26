@@ -63,6 +63,8 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .nat => require (.atom "Nat"); return .named (atomName "Nat")
   | .logicInt => require (.atom "Int"); return .named (atomName "Int")
   | .prop => require (.atom "Prop"); return .named (atomName "Prop")
+  -- a proof, whose proposition says nothing of its type's classes
+  | .proof => require (.atom "proof"); return .named (atomName "proof")
   | .arrow a b =>
     require .arrow
     return .apply "source arrow" [← encode traitScope a, ← encode traitScope b] []
@@ -189,7 +191,8 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
     result := result ++ (← bounds w sc (readTy w sc r) nodes false)
   return result
 
-private def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
+/-- Whether an associated type is declared `Copy`, and whether it is `Discard`. -/
+def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
   let mut copy := false
@@ -486,8 +489,6 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   -- logical value never supplies a type parameter, including in the
   -- caller. A type use of its number must therefore fail well-formedness.
   if omitDeclared then discard <| (genericBounds w scope traitScope).run (start w)
-  else if scope.generics.any (·.kind == .logical) then
-    throw "logical or constant parameters are not represented in this source query"
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
     let args ← types.mapM (encodeArgument w scope.generics traitScope)
     let requirements ← if omitDeclared then pure [] else declared.toList.mapM (application traitScope)
@@ -524,6 +525,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     | "Nat" => return .nat
     | "Int" => return .logicInt
     | "Prop" => return .prop
+    | "proof" => return .proof
     | "str" => return .str
     | _ => throw "unknown source atom"
   | .bool => return .bool
