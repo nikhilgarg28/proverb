@@ -4,24 +4,12 @@ on:
     branches: [claude/stderr-trial]
 permissions: {}
 jobs:
-  mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
-    steps:
-      - run: |
-          curl -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/exit.c
-          sw_vers; uname -m; ulimit -c 0
-          cc -O1 -w exit.c -o exit && ./exit
   windows:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
       - shell: bash
         run: |
-          curl -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/exitwin.c
+          curl --retry 8 --retry-all-errors --retry-delay 5 -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/exitwin.c
           cmd //c ver
           gcc -O1 -w exitwin.c -o exitwin.exe && ./exitwin.exe
