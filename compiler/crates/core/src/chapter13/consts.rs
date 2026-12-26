@@ -4,6 +4,7 @@
 
 use super::check::Chk;
 use super::error::{CoreError, Rule};
+use super::functions::Body;
 use super::kernel::{lead, usize_max};
 use super::lookup::declared;
 use super::naming::Table;
@@ -341,6 +342,24 @@ fn misplaced() -> CoreError {
     bad(
         "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type",
     )
+}
+
+/// The error of a program whose check ended with `error`: the written
+/// constants of `bodies` are checked before anything else about them, so a
+/// misplaced one is reported first. A check that succeeds has looked at them
+/// where it read each body.
+pub(super) fn first_error<'p>(
+    p: &'p Program,
+    bodies: impl IntoIterator<Item = Body<'p>>,
+    error: CoreError,
+) -> CoreError {
+    let consts = Consts::of(p);
+    let misplaced = |job: Body<'p>| {
+        let checked = consts.body(&job.sig.type_params, &job.body.read());
+        checked.err().map(|e| e.in_decl(job.name))
+    };
+    let mut bodies = bodies.into_iter().filter(|job| !job.checked);
+    bodies.find_map(misplaced).unwrap_or(error)
 }
 
 /// `core.check.const` for every type that the declarations of the program
