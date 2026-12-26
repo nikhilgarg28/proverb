@@ -112,7 +112,7 @@ pub(super) struct Scope<'s> {
     pub(super) openings: Vec<super::opening::Opening>,
     /// In a statement only, implicit needs of logical calls outside
     /// binders. These must be checked even if unfolding removes the call.
-    pub(super) prerequisites: Option<Vec<(u32, c::TmTree)>>,
+    pub(super) prerequisites: Option<Vec<(u32, t::NodeId, c::TmTree)>>,
     /// The proofs a `rewrite` has bound again (`logic.rewrite.compare`):
     /// the local, the depth of `binders` it is bound at, and its rewritten
     /// proposition over the binders before it; the newest of a local is
@@ -5550,14 +5550,20 @@ impl Types<'_> {
                     K::Model(inner) => &**inner,
                     _ => &**base,
                 };
-                let ty = match place.kind {
-                    K::Final(x) => self.final_snapshot(place, x, s)?.0,
+                // of an element, as `xs[i].len()`, the type is its snapshot's
+                let element = self.element_snapshot(place, s)?;
+                let ty = match (&element, &place.kind) {
+                    (Some((ty, _)), _) => *ty,
+                    (_, K::Final(x)) => self.final_snapshot(place, *x, s)?.0,
                     _ => place.ty,
                 };
                 match self.d.ty(ty) {
                     t::Ty::Array { len, .. } => Ok(len_tm(len)),
                     ty @ (t::Ty::Slice(_) | t::Ty::Str) => {
-                        let at = self.snapshot(place, s)?;
+                        let at = match element {
+                            Some((_, at)) => at,
+                            None => self.snapshot(place, s)?,
+                        };
                         let e_ty = if let t::Ty::Slice(elem) = ty {
                             self.snapshot_type(e.node, *elem)?
                         } else {
@@ -6077,11 +6083,13 @@ impl Types<'_> {
             && let Some(needs) = &s.prerequisites
         {
             let mut asked = needs.iter();
-            let slot = match asked.find(|(_, prior)| super::opening::same_site(prior, &goal)) {
-                Some((slot, _)) => *slot,
+            let slot = match asked.find(|(.., prior)| super::opening::same_site(prior, &goal)) {
+                Some((slot, ..)) => *slot,
                 None => {
                     let id = self.fresh_hole(node, callee, s)?;
-                    s.prerequisites.get_or_insert_default().push((id, goal));
+                    s.prerequisites
+                        .get_or_insert_default()
+                        .push((id, node, goal));
                     id
                 }
             };
@@ -6282,13 +6290,15 @@ impl Types<'_> {
         while let t::ExprKind::Use { place: p, .. } = &place.kind {
             place = p;
         }
-        // a constant's number or truth value is the literal it stands for
-        // (`const.use`)
-        if let t::ExprKind::Lit(l) = &place.kind {
-            return self.lit(place, l);
-        }
         if let t::ExprKind::ConstParam(_) = &place.kind {
             return self.term(place, s);
+        }
+        // a constant's number or truth value is the literal it stands for
+        // (`const.use`)
+        if let t::ExprKind::Lit(l @ (t::Lit::Int(_) | t::Lit::Bool(_) | t::Lit::Char(_))) =
+            &place.kind
+        {
+            return self.lit(place, l);
         }
         if let t::ExprKind::Local(x) = &place.kind
             && !s.is_component(*x)
@@ -7928,19 +7938,6 @@ impl Types<'_> {
         Ok(t_::int_const(value, width, signed))
     }
 
-    /// The snapshot of a run-time literal: a bounded integer with the proof
-    /// that it is in range, a truth value, a character.
-    fn lit_snapshot(&self, e: &t::Expr, l: &t::Lit) -> R<c::TmTree> {
-        Ok(match (l, self.d.ty(e.ty)) {
-            (t::Lit::Int(digits), t::Ty::Int(i)) => self.int_snapshot(e.node, *i, digits)?,
-            (t::Lit::Bool(b), t::Ty::Bool) => {
-                t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[])
-            }
-            (t::Lit::Char(scalar), t::Ty::Char) => t_::char_const(u128::from(*scalar)),
-            _ => return unsupported(e.node, "this literal in logic"),
-        })
-    }
-
     /// What the declaration of the static `x` says of it.
     pub(super) fn static_at(&self, x: t::PathId) -> Option<&super::Static> {
         self.static_decl(self.d.path_of(x))
@@ -7950,56 +7947,55 @@ impl Types<'_> {
     /// logic reads a static as that starts with it, since a static never
     /// changes.
     pub(super) fn static_value(&self, e: &t::Expr) -> R<c::TmTree> {
+        self.value(e, &mut |part| self.static_value(part))
+    }
+
+    /// The snapshot of a value written out: a literal, or a tuple, struct,
+    /// variant or array of the snapshots `part` gives for what it holds.
+    fn value(&self, e: &t::Expr, part: &mut dyn FnMut(&t::Expr) -> R<c::TmTree>) -> R<c::TmTree> {
         use t::ExprKind as K;
-        let all = |es: &[t::Expr]| {
-            es.iter()
-                .map(|e| self.static_value(e))
-                .collect::<R<Vec<_>>>()
-        };
+        let shape = || self.snapshot_shape(e.node, e.ty);
         Ok(match &e.kind {
             K::Lit(t::Lit::Int(digits)) if let t::Ty::Int(i) = self.d.ty(e.ty) => {
-                let (width, signed) = self.int(*i);
-                let Ok(value) = digits.parse() else {
-                    return unsupported(e.node, "an integer literal beyond 128 bits");
-                };
-                t_::int_const(value, width, signed)
+                self.int_snapshot(e.node, *i, digits)?
             }
             K::Lit(t::Lit::Bool(b)) => t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[]),
             K::Lit(t::Lit::Char(scalar)) => t_::char_const(u128::from(*scalar)),
             K::Lit(t::Lit::Unit) => t_::c("PUnit.unit", &[1]),
             K::Tuple(es) if es.is_empty() => t_::c("PUnit.unit", &[1]),
             K::Tuple(es) => c::TmTree::Record {
-                s: self.snapshot_shape(e.node, e.ty)?,
-                values: all(es)?,
+                s: shape()?,
+                values: es.iter().map(part).collect::<R<_>>()?,
             },
             K::Struct { fields, base: None } => {
-                let s = self.snapshot_shape(e.node, e.ty)?;
+                let s = shape()?;
                 let Some(parts) = self.env.fields_of(&s) else {
                     return unsupported(e.node, "a struct of this type");
                 };
                 let values = parts
                     .iter()
                     .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
-                        Some((_, x)) => self.static_value(x),
+                        Some((_, x)) => part(x),
                         None => unsupported(e.node, "a struct with a field left out"),
                     })
                     .collect::<R<_>>()?;
                 c::TmTree::Record { s, values }
             }
             K::Variant { variant, fields } => c::TmTree::Variant {
-                s: self.snapshot_shape(e.node, e.ty)?,
+                s: shape()?,
                 v: variant.clone(),
-                values: all(fields)?,
+                values: fields.iter().map(part).collect::<R<_>>()?,
             },
-            K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => {
-                t_::array_of(self.snapshot_type(e.node, *elem)?, all(es)?)
-            }
+            K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => t_::array_of(
+                self.snapshot_type(e.node, *elem)?,
+                es.iter().map(part).collect::<R<_>>()?,
+            ),
             K::Repeat { value, len } => t_::array_repeated(
                 self.snapshot_type(e.node, value.ty)?,
                 len_tm(len),
-                self.static_value(value)?,
+                part(value)?,
             ),
-            _ => return unsupported(e.node, "this static initializer"),
+            _ => return unsupported(e.node, "this value in logic"),
         })
     }
 
@@ -8080,27 +8076,40 @@ impl Types<'_> {
             }),
             // a borrowed place's content is its referent's
             K::Deref { base, via: None } => self.snapshot(base, s),
-            // a variant built where its snapshot is taken (`snap!(Slot::Uninit)`):
-            // that variant of the shape, its payload's snapshots
-            // (`types.logical.snapshot`)
-            K::Variant { variant, fields } => {
-                let shape = self.snapshot_shape(e.node, e.ty)?;
-                let values = fields
-                    .iter()
-                    .map(|f| self.snapshot(f, s))
-                    .collect::<R<Vec<_>>>()?;
-                Ok(c::TmTree::Variant {
-                    s: shape,
-                    v: variant.clone(),
-                    values,
-                })
+            // an element of a run-time array or slice, as a condition reads
+            // it: its index is run-time code there, or what logic makes of it
+            K::Index {
+                base,
+                index,
+                proof: None,
+                ..
+            } => {
+                let i = match self.number(index, s) {
+                    Some((Sort::Nat, i)) => i,
+                    Some(_) => return unsupported(e.node, "an index of this type"),
+                    None => self.term(index, s)?,
+                };
+                let (elem, len) = match self.d.ty(base.ty) {
+                    t::Ty::Array { elem, len } => (*elem, Some(len_tm(len))),
+                    t::Ty::Slice(elem) => (*elem, None),
+                    _ => return unsupported(e.node, "an element of this type"),
+                };
+                let base = self.snapshot(base, s)?;
+                self.element(e.node, elem, len, base, i, s)
             }
+            // a value built where its snapshot is taken: a constant's
+            // (`const.use`), or a variant as in `snap!(Slot::Uninit)`
+            // (`types.logical.snapshot`)
+            K::Lit(_)
+            | K::Tuple(_)
+            | K::Struct { .. }
+            | K::Variant { .. }
+            | K::Array(_)
+            | K::Repeat { .. } => self.value(e, &mut |part| self.snapshot(part, s)),
             K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
                 Some(value) => Ok(value),
                 None => unsupported(e.node, "a static of this type in logic"),
             },
-            // a constant is the literal it stands for (`const.use`)
-            K::Lit(l) => self.lit_snapshot(e, l),
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
@@ -8851,32 +8860,69 @@ impl Types<'_> {
         // binders) and calls with written evidence on the normal path.
         if self.env.list_get.as_deref() == Some(path)
             && let [list, index] = args
-            && let Some((place, ty)) = match &list.kind {
-                t::ExprKind::Model(place) if !self.rooted_in_binder(place, s) => {
-                    Some((&**place, place.ty))
-                }
-                t::ExprKind::Final(x) => Some((list, self.final_snapshot(list, *x, s)?.0)),
-                _ => None,
-            }
             && matches!(needs, [t::Entry::Hole])
+            && let Some((ty, base)) = match &list.kind {
+                t::ExprKind::Model(place) if !self.rooted_in_binder(place, s) => {
+                    match self.d.ty(place.ty) {
+                        t::Ty::Array { .. } | t::Ty::Slice(_) => {
+                            Some((place.ty, self.snapshot(place, s)?))
+                        }
+                        _ => None,
+                    }
+                }
+                t::ExprKind::Final(x) => Some(self.final_snapshot(list, *x, s)?),
+                // an element of an element, as in `xs[i][j]`
+                _ => self.element_snapshot(list, s)?,
+            }
             && let Some((elem, len)) = match self.d.ty(ty) {
                 t::Ty::Array { elem, len } => Some((*elem, Some(len_tm(len)))),
                 t::Ty::Slice(elem) => Some((*elem, None)),
                 _ => None,
             }
         {
-            let base = self.snapshot(place, s)?;
-            let read = super::Element {
-                snapshot: self.snapshot_type(e.node, elem)?,
-                len,
-                i: self.term(index, s)?,
-            };
-            let value = read.read(self.env.pointer_width, base, |bound| {
-                self.hole(e.node, bound, path, s)
-            })?;
+            let i = self.term(index, s)?;
+            let value = self.element(e.node, elem, len, base, i, s)?;
             return Ok(Some((elem, value)));
         }
         Ok(None)
+    }
+
+    /// The type and snapshot of `e` where it is an element of a run-time
+    /// array or slice, as logic writes one ([`Self::index_snapshot`]).
+    fn element_snapshot(&self, e: &t::Expr, s: &mut Scope) -> R<Option<(t::TyId, c::TmTree)>> {
+        match &e.kind {
+            t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            } => self.index_snapshot(e, self.d.path_of(callee.item), args, needs, s),
+            t::ExprKind::Model(place) | t::ExprKind::Use { place, .. } => {
+                self.element_snapshot(place, s)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The snapshot of the element at `i`, of type `elem`, of an array or
+    /// slice whose snapshot is `base`: `len` is an array's length.
+    fn element(
+        &self,
+        node: t::NodeId,
+        elem: t::TyId,
+        len: Option<c::TmTree>,
+        base: c::TmTree,
+        i: c::TmTree,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let read = super::Element {
+            snapshot: self.snapshot_type(node, elem)?,
+            len,
+            i,
+        };
+        let callee = self.env.list_get.as_deref().unwrap_or("");
+        read.read(self.env.pointer_width, base, |bound| {
+            self.hole(node, bound, callee, s)
+        })
     }
 
     /// A call of a logic fn: the application of its definition, named by

@@ -61,6 +61,9 @@ structure PS where
   being read: after a rewrite's right side (`logic.rewrite.by`), and after a
   proof that `by` gave (`ops.by.where`) -/
   outerBy : Bool := false
+  /-- whether a type is read that ends the result of a function or of a
+  function pointer type, whose contract a `needs` or `gives` after it is -/
+  inResult : Bool := false
   /-- elements read in the innermost list that counts them -/
   count : Nat := 0
   /-- whether the innermost list of positional patterns has had its `..` -/
@@ -172,14 +175,16 @@ def atClosureNeeds : P Bool := do
   | none => return false
 
 /-- Inside brackets of their own, `{` after a path is a struct literal, `as`
-a cast and `by` a proof slot again. What was in force before. -/
-def enterBrackets : P (Bool × Bool × Bool) := do
+a cast, `by` a proof slot, and a contract after a function pointer type its
+own again. What was in force before. -/
+def enterBrackets : P (Bool × Bool × Bool × Bool) := do
   let s ← get
-  set { s with noStruct := false, noCast := false, outerBy := false }
-  return (s.noStruct, s.noCast, s.outerBy)
+  set { s with noStruct := false, noCast := false, outerBy := false, inResult := false }
+  return (s.noStruct, s.noCast, s.outerBy, s.inResult)
 
-def leaveBrackets (b : Bool × Bool × Bool) : P Unit :=
-  modify fun s => { s with noStruct := b.1, noCast := b.2.1, outerBy := b.2.2 }
+def leaveBrackets (b : Bool × Bool × Bool × Bool) : P Unit :=
+  modify fun s =>
+    { s with noStruct := b.1, noCast := b.2.1, outerBy := b.2.2.1, inResult := b.2.2.2 }
 
 def outerBy : P Bool := return (← get).outerBy
 
@@ -785,8 +790,15 @@ partial def ret : P Unit := do
         bump
       ty
       discard <| close m "Param"
-  else ty
+  else resultTy
   discard <| close m "Ret"
+
+/-- The type that a function's or a function pointer type's result is. -/
+partial def resultTy : P Unit := do
+  let before := (← get).inResult
+  modify fun s => { s with inResult := true }
+  ty
+  modify fun s => { s with inResult := before }
 
 /-- `needs(..)` or `gives(..)`. -/
 partial def contract : P Unit := do
@@ -805,7 +817,7 @@ partial def contract : P Unit := do
     if (← at_ "Mut") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then bump
     if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
     ty
-    if ← eat "If" then expr
+    if ← at_ "If" then fail OLD_SPELLING (← tok 0).start
     discard <| close m "ContractItem"
   discard <| close m kind
 
@@ -1177,7 +1189,9 @@ partial def tyNoArrow : P Nat := do
     | "LBracket" =>
       let o ← tok 0
       bump
+      let outer ← enterBrackets
       ty
+      leaveBrackets outer
       let kind ← if ← eat "Semi" then exprInBrackets; pure "ArrayType" else pure "SliceType"
       if !(← eat "RBracket") then unclosed o
       pure kind
@@ -1185,10 +1199,20 @@ partial def tyNoArrow : P Nat := do
       listHere "RParen" atTupleComponent tupleComponent
       pure "TupleType"
     | "Fn" | "Extern" =>
-      discard <| eat "Extern"
+      let foreign ← eat "Extern"
       expect "Fn"
       if ← at_ "LParen" then listHere "RParen" atTypeElement typeElement else expected
-      if ← eat "Arrow" then ty
+      if ← eat "Arrow" then resultTy
+      -- after a result the contract is the outer signature's
+      if !foreign && !(← get).inResult then
+        let mut left := ["needs", "gives"]
+        repeat
+          let mut here := none
+          for word in left do
+            if (← nth 1) == "LParen" && (← atWord 0 word) then here := some word
+          let some word := here | break
+          left := left.erase word
+          contract
       pure "FnType"
     | "Pipe" =>
       -- an entry takes no attribute (`syntax.any.type`)

@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### What is known after a loop (RFC 0155, accepted, not on main yet)
+
+- After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).
+- So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
+  loses it (`logic.facts.loop-exit`). Chapters 5 and 40 no longer disagree.
+
 ### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
 
 - The core gets a form for `rcx.u32()` as an input of an instruction, and for the address that `lea` takes
@@ -18,6 +24,13 @@ only the current rules; the history lives here.
   the address is that of the place ([chapter 149](spec/149-proposed-asm-borrowed-memory.md)).
 
 ## 2026-12-25
+
+### C allocators named by types (RFC 0143, accepted, not built)
+
+- `AllocId::of<T>()` replaces `AllocId::named(k)`, so two packages can't name
+  one allocator by accident.
+- `Vec::push` and `Box::new` return a `Result`, over every allocator, and
+  `or_abort()` ends the program instead. `try_push` and `try_new_in` go away.
 
 ### Following a type to its value (RFC 0148, accepted, not on main yet)
 

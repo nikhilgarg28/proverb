@@ -1,0 +1,14 @@
+//~ question: Is a sum that is long when written out read as one unknown?
+//~ spec: logic.hole.linear.facts
+//~ rfc: 0147
+
+// `l` is 4,096 times `y`, or 8,191 variables and additions written out.
+logic fn long(x: Nat, y: Nat) -> @({
+    let a = y + y; let b = a + a; let c = b + b;
+    let d = c + c; let e = d + d; let f = e + e;
+    let g = f + f; let h = g + g; let i = h + h;
+    let j = i + i; let k = j + j; let l = k + k;
+    x <= x + l
+}) { _ }
+
+fn main() {}

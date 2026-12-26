@@ -59,7 +59,7 @@ fn main() -> u32 needs(Heap, Abort) {
         e: E::Two(1, P { a: 2, x: 2, is: _ }),
         g: G { t: P { a: 3, x: 3, is: _ }, n: 1 },
     };
-    list.push(D { s: s, k: 2 });
+    list.push(D { s: s, k: 2 }).or_abort();
     let mut last = 0u32;
     loop {
         if list.len() == 0 {

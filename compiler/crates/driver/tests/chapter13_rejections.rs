@@ -109,12 +109,6 @@ fn chapter13_rejects_negative_inputs() {
             let new = check(path, &["--json"]);
             return (!new.status.success()).then(|| format!("{name} should consume every arm"));
         }
-        // RFC 0108 gives a type that holds itself through `Box` a snapshot,
-        // so the fact is provable now. See issues/linked-list-value-example.md.
-        if name == "mem-containers/linked-list-value.reject.prvb" {
-            let new = check(path, &["--json"]);
-            return (!new.status.success()).then(|| format!("{name} should be accepted"));
-        }
         if marked(&name) {
             let new = check(path, &["--json"]);
             if new.status.code() == Some(1) {

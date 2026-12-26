@@ -6,6 +6,7 @@
 //! are checked in parallel. What this stage does and leaves to later
 //! stages is written out in `TYPES.md`.
 
+mod arithmetic;
 mod associated;
 mod births;
 mod check;
@@ -2537,15 +2538,16 @@ pub(crate) fn show_in(
         Kind::FnPtr(l, r, ext) => {
             let ret = match i.kind(r) {
                 Kind::Tuple(u) if i.len(u) == 0 => String::new(),
-                _ => format!(" -> {}", show_in(reader, i, generics, r)),
+                _ => show_in(reader, i, generics, r),
             };
             let ext = if ext { "extern " } else { "" };
-            format!("{ext}fn({}){ret}", list(l).join(", "))
+            ty::pointer_text(ext, i, l, &list(l), r, &ret)
         }
         Kind::Lent(t, m) => {
             let amp = if m { "&mut " } else { "&" };
             format!("{amp}{}", show_in(reader, i, generics, t))
         }
+        Kind::Entry(t, _) => show_in(reader, i, generics, t),
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),

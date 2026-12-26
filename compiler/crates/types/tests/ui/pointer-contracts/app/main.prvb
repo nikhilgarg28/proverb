@@ -1,0 +1,43 @@
+// The entries of a function pointer type (`fn.pointer`): it lists those of
+// the function whose address it is, and nothing converts between two types
+// that differ in them.
+use std::perm::{Abort, Heap};
+
+fn plain(n: u32) -> u32 { n }
+fn tick(n: u32) -> u32 needs(&Abort) { n }
+fn owned(n: u32) -> u32 needs(a: Abort) gives(Abort) { n # (a) }
+fn below(n: u32) -> u32 needs(@(n < 10)) { n }
+fn linked(n: u32) -> u32 needs(p: @(1 < 2), @(p === p)) { n }
+
+fn accepted(a: &Abort) {
+    let t: fn(u32) -> u32 needs(&Abort) = tick;
+    let _x = t(1);
+    let _y = t(1) # (&a);
+}
+
+// rejected: a missing entry, another, an unwritten one, another mode
+fn dropped() { let _t: fn(u32) -> u32 = tick; }
+fn added() { let _t: fn(u32) -> u32 needs(&Abort) = plain; }
+fn parameter() { let _t: fn(u32, &Abort) -> u32 = tick; }
+fn result() { let _t: fn(u32) -> u32 needs(Abort) = owned; }
+fn mode() { let _t: fn(u32) -> u32 needs(Abort) = tick; }
+fn other() { let _t: fn(u32) -> u32 needs(&Heap) = tick; }
+// rejected: entries that a pointer type cannot say
+fn mentions() { let _t: fn(u32) -> u32 needs(@(1 < 10)) = below; }
+fn labels() { let _t: fn(u32) -> u32 needs(@(1 < 2), @(1 < 2)) = linked; }
+// rejected: a closure where the type has entries
+fn closure() { let _t: fn(u32) -> u32 needs(&Abort) = |n: u32| n; }
+// rejected: too many entries, one by name, and one as an argument
+fn count(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1) # (&a, &a); }
+fn none(t: fn(u32) -> u32, a: &Abort) { let _x = t(1) # (&a); }
+fn named(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1) # {a: &a}; }
+fn argument(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1, &a); }
+fn moded(t: fn(u32) -> u32 needs(&mut Abort), a: &Abort) { let _x = t(1) # (&a); }
+// rejected: more names than it gives, and a label
+fn outputs(t: fn() -> u32 gives(Abort)) { let _x # (_a, _b) = t(); }
+fn label(t: fn() -> u32 gives(Abort)) { let _x # {a: _a} = t(); }
+// rejected: an entry of a type that is not `Fungible`
+fn unfit(t: fn() -> u32 needs(u32)) -> u32 { t() }
+// accepted: the same names, given by a function and by a branch's calls
+fn direct(a: Abort) -> u32 { let x # _b = owned(1) # (a); x }
+fn branch(t: fn() -> u32 gives(Abort), c: bool) -> u32 { let x # _b = if c { t() } else { t() }; x }
