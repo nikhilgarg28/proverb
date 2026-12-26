@@ -1,7 +1,8 @@
 # Correct what RFC 0163 asks of a backend
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0168, accepted 2026-12-26
 - **Blocks:** atomics whose steps are proved (step 3 of RFC 0134's build)
 - **Rules:** `mach.thread`, `asm.instr.atomic`, `mod.prelude`
 
@@ -24,3 +25,4 @@ RFC 0168 correct it?
   start and join in the order; steps with `Release` that read; a branch in the source is not enough; how the compiler
   is held back; chapter 121's "one machine instruction"; RFC 0134's table; that the figures come from one board.
 - Not checked: the manuals of ARM, RISC-V and POWER, and no CPU has run it.
+- 2026-12-26: the owner accepted RFC 0168.

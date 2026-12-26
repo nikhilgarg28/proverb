@@ -1,6 +1,6 @@
 # RFC 0168: What keeps a `Relaxed` read before later stores
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/relaxed-reads-in-order.md
 - **Supersedes:** none
 
