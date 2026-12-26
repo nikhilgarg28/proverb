@@ -3610,17 +3610,7 @@ impl<'p> Impls<'p, '_> {
     /// A kernel for the shapes of types, which take the program and the scope
     /// only: resolving a trait must not admit the program.
     fn shapes(&self) -> Kernel<'p> {
-        let unadmitted = Unadmitted {
-            decl: String::new(),
-            why: "shape calculation only".into(),
-            binding: None,
-        };
-        Kernel::from_admission(
-            self.program,
-            Err(unadmitted),
-            Functions::retained(self.program, Default::default()),
-        )
-        .scoped(self.scope.to_vec())
+        Kernel::of_types(self.program).scoped(self.scope.to_vec())
     }
 
     /// The bound `bound recv k via` stands for: the `k`-th bound of the
@@ -4625,15 +4615,17 @@ impl<'p> Kernel<'p> {
         Self::from_admission(program, admit(st, program), Functions::new(program))
     }
 
-    /// The program's kernel with nothing admitted: enough for what a type is
-    /// in the logic, which no judgement decides.
+    /// The program's kernel with nothing admitted and no function: enough for
+    /// what a type is in the logic, which no judgement and no function
+    /// decides.
     pub(super) fn of_types(program: &'p Program) -> Kernel<'p> {
         let none = Unadmitted {
             decl: String::new(),
             why: "the logic is not admitted here".into(),
             binding: None,
         };
-        Self::from_admission(program, Err(none), Functions::new(program))
+        let functions = Functions::retained(program, Default::default());
+        Self::from_admission(program, Err(none), functions)
     }
 
     /// The caller verified the library prefix before deriving any types.
