@@ -266,6 +266,7 @@ pub fn tuple_scope_impl(
             .map(|m| (m.to_string(), tuple_scope_name(n, m)))
             .to_vec(),
         supers: vec![],
+        argument_evidence: vec![],
         assoc_evidence: vec![],
         member_evidence: vec![],
     })
@@ -325,7 +326,11 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         copy: false,
         phantom: false,
     })
-    .chain(t.params.iter().map(|p| TyParam {
+    .chain(t.params.iter().enumerate().map(|(j,p)| {
+        if let Some(q) = t.param_decls.get(j) {
+            return TyParam { name: p.clone(), any_level: t.marked_params.contains(p), ..q.clone() };
+        }
+        TyParam {
         any_level: t.marked_params.contains(p),
         name: p.clone(),
         r#const: false,
@@ -333,7 +338,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         maybe_linear: false,
         copy: false,
         phantom: false,
-    }))
+    }}))
     .collect()
 }
 
@@ -5135,7 +5140,7 @@ impl<'p> Kernel<'p> {
         ts: &[Ty],
         m: &str,
         idx: &[Tm],
-        this: Option<&super::Ev>,
+        evidence: &[super::Ev],
     ) -> Option<super::FnSig> {
         let t = declared(&self.program.traits, i)?;
         let ts: Vec<Ty> = ts.iter().map(|t| self.norm_ty(st, t)).collect();
@@ -5151,7 +5156,7 @@ impl<'p> Kernel<'p> {
         let mut types = vec![("Self".to_string(), recv.clone())];
         types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
         let lead = lead(st, t);
-        let evs = vec![("Self".to_string(), this.into_iter().cloned().collect())];
+        let evs = evidence_for(&lead, evidence);
         Some(self.subst_sig(st, &types, &lead, sig, &given, &evs))
     }
 
@@ -5190,7 +5195,15 @@ impl<'p> Kernel<'p> {
         if ts.len() != n {
             return false;
         }
-        let refined = default.filter(|fs| fs.type_params.get(..n) != Some(&trait_lead[..]));
+        let refined = if t.param_decls.iter().any(|q|!q.bounds.is_empty()) {
+            Some(default.unwrap_or_else(||{
+                let mut sig=msig.clone();
+                sig.type_params.splice(..0,trait_lead);
+                sig
+            }))
+        } else {
+            default.filter(|fs| fs.type_params.get(..n) != Some(&trait_lead[..]))
+        };
         let Some(fs) = refined else {
             // nothing but the receiver's `Self: I`
             let b = Bound {
@@ -8299,7 +8312,7 @@ impl<'p> Kernel<'p> {
                 args,
                 m,
                 indices,
-            } => return self.member_sig(st, r#trait, args, m, indices, evidence.first()),
+            } => return self.member_sig(st, r#trait, args, m, indices, evidence),
         };
         let row = self.functions().get(g);
         if let Some(reads) = &self.reads {

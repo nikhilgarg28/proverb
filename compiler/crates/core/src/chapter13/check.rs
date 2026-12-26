@@ -5467,6 +5467,8 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
 /// then the member's own, with the member's signature.
 fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<()> {
     {
+        need!(t.param_decls.is_empty() || t.param_decls.iter().map(|p| &p.name).eq(&t.params),
+            Rule::CheckTrait, "inconsistent parameter declarations in {}", t.name);
         need!(
             t.marked_params
                 .iter()
@@ -5776,6 +5778,17 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             )
         }
         let under = k.scoped(i.type_params.clone());
+        let mut types = vec![("Self".to_owned(), i.ty.clone())];
+        types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+        let mut proofs = i.argument_evidence.iter();
+        for (param, arg) in t.param_decls.iter().zip(&i.args) {
+            for bound in &param.bounds {
+                let goal = bound.subst(&types);
+                need!(proofs.next().is_some_and(|e| under.impls().check_evidence(st,e,arg,&goal)),
+                    Rule::CheckEvidence, "the argument {} of {} does not meet {}", param.name,i.r#trait,goal.r#trait);
+            }
+        }
+        need!(proofs.next().is_none(), Rule::CheckEvidence, "extra trait argument evidence");
         for n in &t.assocs {
             let Some(value) = lookup(&i.assoc_tys, n.as_str()) else {
                 fail!(
@@ -5909,6 +5922,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // parameters; the member's own parameters by their bounds
             // (`core.check.evidence`)
             let mut evs = vec![("Self".to_string(), vec![super::kernel::self_ev(st, i)])];
+            evs.extend(super::kernel::evidence_for(&t.param_decls, &i.argument_evidence));
             evs.extend(msig.type_params.iter().zip(&fs.type_params).map(|(u, v)| {
                 (u.name.clone(), super::kernel::bound_evs(v))
             }));

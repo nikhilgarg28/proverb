@@ -534,6 +534,9 @@ pub struct ImplDecl {
     /// arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
+    /// Evidence for bounds on each type argument after Self.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub argument_impls: Vec<Vec<TraitMet>>,
     /// What meets each supertrait with logical members of the implemented
     /// trait, and with associated types where that trait has logical
     /// members, at this implementation's type and arguments, by the

@@ -4856,12 +4856,18 @@ impl Types<'_> {
                             super::trees::abstract_var(&body, &field_var(n), 0).unwrap_or(body),
                         ),
                     });
-                let ty = t_::lower_under_at(st, known, params, &ty).or_else(|_| {
+                // Lower under the actual domains. Names alone lose the sort
+                // needed by snapshots and products inside a field.
+                let closed = typed.iter().rev().fold(ty, |body,(x,domain)| {
+                    let body = super::trees::abstract_var(&body,x,0).unwrap_or(body);
+                    t_::pi(domain.clone(),body)
+                });
+                let ty = t_::lower_under_at(st, known, &[], &closed).or_else(|_| {
                     unsupported(node, "a logical type the proof checker does not represent")
                 })?;
                 Ok(Ctor {
                     name: format!("{name}.{c}"),
-                    r#type: over_params(ty).into(),
+                    r#type: ty.into(),
                 })
             })
             .collect::<R<Vec<_>>>()?;
@@ -7976,9 +7982,11 @@ impl Types<'_> {
                 let Some(result) = self.call_result(path, &lhs) else {
                     return unsupported(call.node, "the type of this recursive opening");
                 };
-                let level = self.env.level_of(&result);
+                let level = self.scoped_level(&result);
+                let ty = Self::signature_at(&def.ty, levels);
+                let whole = if levels.is_empty() { def.level.into() } else { self.env.level_of(&ty) };
                 let Some(opened) = super::opening::recursive_equation(
-                    def,
+                    (&ty, value, whole),
                     equation,
                     head,
                     spine,
@@ -7993,7 +8001,7 @@ impl Types<'_> {
             };
             let ty = self.call_result(path, &lhs);
             s.openings.push(super::opening::Opening {
-                level: ty.as_ref().map_or(1.into(), |t| self.env.level_of(t)),
+                level: ty.as_ref().map_or(1.into(), |t| self.scoped_level(t)),
                 ty,
                 call: lhs,
                 body: body.clone(),
@@ -8282,7 +8290,7 @@ impl Types<'_> {
             s.goal = Some(goal);
             return self.term(body, s);
         };
-        let c::TmTree::Pi { domain, body: cod } = super::trees::beta_head(goal) else {
+        let c::TmTree::Pi { mut domain, body: cod } = super::trees::beta_head(goal) else {
             return unsupported(
                 node,
                 "a closure with more parameters than its proposition binds",
@@ -8305,6 +8313,7 @@ impl Types<'_> {
         }
         let at = self.d_fn_local(node, *x)?.node;
         let mut actual = self.logical_type(at, *ty)?;
+        self.env.field_levels(Arc::make_mut(&mut domain), &self.level_binders());
         self.env.field_levels(&mut actual, &self.level_binders());
         if actual != *domain {
             let help = match (&*domain, &actual) {
@@ -11889,7 +11898,7 @@ impl super::LogicalAdt {
             for (i, (x, _)) in sig
                 .params
                 .iter()
-                .filter(|(x, m)| *m && !sig.fixed_model_params.contains(x))
+                .filter(|(_, m)| *m)
                 .enumerate()
             {
                 for (j, n) in [x.clone(), k::model_name(x)].iter().enumerate() {
@@ -11987,7 +11996,7 @@ impl super::Env {
                     sig.params
                         .iter()
                         .any(|(x, m)| {
-                            *m && !sig.fixed_model_params.contains(x)
+                            *m
                                 && (n == x || n == &k::model_name(x))
                         })
                         .then_some(j)
@@ -12078,12 +12087,21 @@ impl super::Env {
                             })
                         })
                         .unwrap_or(name);
+                    if matches!(name.as_str(),"PSigma"|"PSigma.mk"|"PSigma.fst"|"PSigma.snd")
+                        && let [a,b] = levels.as_mut_slice()
+                        && let [..,family,carrier] = args.as_slice() {
+                        if *a != 0.into() { *a = self.level_under(carrier,vars); }
+                        if *b != 0.into() && let T::Lam{body,..}=family.as_ref() {
+                            *b = self.level_under(body,vars);
+                        }
+                        return;
+                    }
                     if name == "Eq.rec"
                         && let (Some(carrier), Some(level)) = (args.last(), levels.last_mut())
                     {
                         *level = self.level_under(carrier, vars);
                     }
-                    let slots = if name == "Eq" || name == "Eq.refl" {
+                    let slots = if name == "funext" { vec![0, 1] } else if name == "Eq" || name == "Eq.refl" {
                         vec![0]
                     } else {
                         if !self.function_slots(name).is_empty() {
@@ -12169,6 +12187,22 @@ impl super::Env {
         self.level_under(ty, &[])
     }
 
+    fn shape_level(&self, shape:&c::ShapeTree, vars:&[(String,proverb_core::proof_kernel::Level)]) -> proverb_core::proof_kernel::Level {
+        use proverb_core::proof_kernel::Level;
+        match shape {
+            c::ShapeTree::Proof{..} => Level::Num(0),
+            c::ShapeTree::Scalar{r#type} => self.level_under(r#type,vars),
+            c::ShapeTree::Record{fields,..} => fields.iter().fold(Level::Num(1), |u,(_,s)| u.join(self.shape_level(s,vars))),
+            c::ShapeTree::Named{name,args} => {
+                let base=if self.type_levels.get(name).is_some_and(|sig|sig.record){2}else{1};
+                let Some(shape)=self.snap_shapes.get(name) else {return Level::Num(base)};
+                let Some((ps,_))=self.core_params(name) else {return Level::Num(base)};
+                let names=self.runtime_level_names(ps);
+                shape.params.iter().zip(args).filter(|(n,_)| names.contains(n)).fold(Level::Num(base), |u,(_,t)|u.join(self.level_under(t,vars)))
+            }
+        }
+    }
+
     pub(super) fn level_under(
         &self,
         ty: &c::TmTree,
@@ -12176,6 +12210,7 @@ impl super::Env {
     ) -> proverb_core::proof_kernel::Level {
         use proverb_core::proof_kernel::Level;
         match ty {
+            c::TmTree::ShapeTy {s} => self.shape_level(s,vars),
             c::TmTree::Var { x } => vars
                 .iter()
                 .find(|(v, _)| v == x)
@@ -12195,6 +12230,9 @@ impl super::Env {
                 }
             }
             c::TmTree::Const { name, levels } => {
+                if name == "PSigma" {
+                    return levels.iter().cloned().fold(Level::Num(1),Level::join);
+                }
                 if name.ends_with(".interface") && !levels.is_empty() {
                     return levels.iter().cloned().reduce(Level::join).unwrap();
                 }
@@ -12221,6 +12259,16 @@ impl super::Env {
                 else {
                     return base;
                 };
+                if let Some(owner) = name.strip_suffix(".model")
+                    && let Some(model) = self.models.get(owner)
+                {
+                    // A model can store both a snapshot and a model of a
+                    // single parameter. The slots follow the actual binders.
+                    return self.adt_slots(name).into_iter().zip(levels).filter(|(pos,_)|{
+                        let n = &model.params[*pos];
+                        sig.params.iter().enumerate().any(|(i,(x,_))|sig.fields.contains(&i) && (n == x || n == &k::model_name(x)))
+                    }).fold(base,|u,(_,v)|u.join(v.clone()));
+                }
                 // Only marked arguments have a slot. Only stored
                 // arguments can raise the level of the result.
                 sig.params

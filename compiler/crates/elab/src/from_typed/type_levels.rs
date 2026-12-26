@@ -9,8 +9,6 @@ use t::{DeclKind as D, Ty};
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Signature {
     pub params: Vec<(String, bool)>,
-    #[serde(default)]
-    pub fixed_model_params: BTreeSet<String>,
     /// Type arguments of a directly polymorphic logical function, in
     /// declaration order. Separate from the source marks: functions with
     /// dictionaries or contracts still use the older calling convention.
@@ -64,19 +62,11 @@ fn initial(d: &t::TypedDecl) -> Signature {
                 .map(|a| a.name.clone()),
         );
     }
-    if let D::Struct(s) = &d.kind {
-        sig.fixed_model_params.extend(
-            s.type_params
-                .iter()
-                .filter(|p| !p.logical)
-                .map(|p| p.name.clone()),
-        );
-    }
     let all = matches!(d.kind, D::Struct(_) | D::Enum(_) | D::Prop(_));
     sig.params.extend(
         params(d)
             .iter()
-            .map(|p| (p.name.clone(), !p.r#const && (all || p.logical))),
+            .map(|p| (p.name.clone(), !p.r#const && d.lang.as_deref() != Some("asset") && (all || p.logical))),
     );
     sig
 }
@@ -181,6 +171,38 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
             }
         }
     }
+    // Core requires a custom drop to have exactly the parameters
+    // declared by its type, including the levels of their bounds.
+    for &d in &ds {
+        let drop = match &d.kind {
+            D::Struct(s) => s.drop,
+            D::Enum(e) => e.drop,
+            _ => None,
+        };
+        if let Some(f) = drop
+            && let Some(drop) = table.get(d.path_of(f))
+        {
+            let allowed = drop.params.clone();
+            for ((_,marked),(_,other)) in table.get_mut(d.path_of(d.path)).unwrap().params.iter_mut().zip(allowed) {
+                *marked &= other;
+            }
+        }
+    }
+    // A replacement model is a function of the structure's snapshot.
+    // Its own type parameters constrain the structure at the same slots.
+    for &d in &ds {
+        if let D::Impl(i) = &d.kind
+            && i.r#trait.as_ref().is_some_and(|tr| d.path_of(tr.r#trait)==super::MODEL)
+            && let Ty::Adt{path,args,..} = d.ty(i.self_ty)
+            && let Some(sig) = table.get_mut(d.path_of(*path))
+        {
+            for ((_,marked),arg) in sig.params.iter_mut().zip(args) {
+                if let Ty::Param(n) = d.ty(*arg) {
+                    *marked &= i.type_params.iter().any(|p| p.name == *n && p.logical);
+                }
+            }
+        }
+    }
     // Seed every inherited parameter before inspecting any caller.
     for (&member, &parent) in &owner {
         let inherited = table.get(parent).unwrap().params.clone();
@@ -271,7 +293,8 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     // on the signature alone, even for a mutually recursive group.
     fn parametric(d: &t::TypedDecl, ty: t::TyId) -> bool {
         match d.ty(ty) {
-            Ty::Param(_) | Ty::Prop => true,
+            Ty::Param(_) | Ty::Prop | Ty::Bool => true,
+            Ty::Adt{args,..} => args.iter().all(|t| parametric(d,*t)),
             Ty::Proof(p) if matches!(d.term(*p).kind, t::ExprKind::Apply { .. }) => true,
             Ty::Proof(p) => matches!(&d.term(*p).kind, t::ExprKind::LogicOp {
                 op: t::LogicOp::StrictEq, args
@@ -297,9 +320,10 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
                 .type_params
                 .iter()
                 .all(|q| q.logical && q.bounds.is_empty() && !q.r#const)
+            || (f.params.iter().any(|p|matches!(d.ty(p.ty),Ty::Adt{..})) && !matches!(d.ty(f.ret),Ty::Param(_)|Ty::Nat))
             || !f.params.iter().all(|p| parametric(d, p.ty))
             || (!parametric(d, f.ret)
-                && !matches!(d.ty(f.ret), Ty::Adt { .. })
+                && !matches!(d.ty(f.ret), Ty::Adt { .. } | Ty::Nat)
                 && f.attrs.lang.as_deref() != Some("funext"))
         {
             continue;
@@ -685,9 +709,13 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 self.terms(indices);
             }
             Ty::Tuple(ts) | Ty::Dependent { parts: ts, .. } => self.tys(ts),
-            Ty::Array { elem, .. } | Ty::Slice(elem) | Ty::Ptr(elem) | Ty::Snap(elem) => {
+            Ty::Array { elem, .. } | Ty::Slice(elem) => {
+                // The sequence representation uses the prelude length
+                // witness, whose element binder is ordinary.
+                if !self.checking { self.require_ordinary(*elem); }
                 self.ty(*elem)
             }
+            Ty::Ptr(elem) | Ty::Snap(elem) => self.ty(*elem),
             Ty::Arrow { param, ret } => self.tys(&[*param, *ret]),
             Ty::FnPtr {
                 params,

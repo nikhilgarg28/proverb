@@ -306,10 +306,23 @@ instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
 deriving instance ToJson, FromJson for Datum, KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
 
+instance (priority := high) : ToJson Impl where
+  toJson i := match instToJsonImpl.toJson i with
+    | .obj kvs => .obj (if i.argumentEvidence.isEmpty then kvs.erase "argumentEvidence" else kvs)
+    | j => j
+
+instance (priority := high) : FromJson Impl where
+  fromJson? j := match j with
+    | .obj kvs =>
+      instFromJsonImpl.fromJson? (.obj (if kvs.contains "argumentEvidence" then kvs else
+        kvs.insert "argumentEvidence" (.arr #[])))
+    | _ => instFromJsonImpl.fromJson? j
+
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
     | .obj kvs =>
       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
+      let kvs := if t.paramDecls.isEmpty then kvs.erase "paramDecls" else kvs
       let kvs := if t.markedParams.isEmpty then kvs.erase "markedParams" else kvs
       let kvs := if t.markedAssocs.isEmpty then kvs.erase "markedAssocs" else kvs
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
@@ -321,6 +334,7 @@ instance (priority := high) : FromJson TraitDecl where
   fromJson? j := match j with
     | .obj kvs =>
       let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
+      let kvs := if kvs.contains "paramDecls" then kvs else kvs.insert "paramDecls" (.arr #[])
       let kvs := if kvs.contains "markedParams" then kvs else kvs.insert "markedParams" (.arr #[])
       let kvs := if kvs.contains "markedAssocs" then kvs else kvs.insert "markedAssocs" (.arr #[])
       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])

@@ -1908,6 +1908,20 @@ impl Env {
             }
         }
         type_levels::bound_functions(&mut env, decls);
+        // A runtime proof uses Core's binder order, including snapshot
+        // and model slots introduced by unfixed associated types.
+        for d in decls {
+            let d = d.borrow();
+            if let t::DeclKind::Fn(f) = &d.kind
+                && !f.type_params.is_empty()
+                && let Ok(ps) = Types::new(&env,d).ty_params(st,d.node,&f.type_params)
+            {
+                let names=env.runtime_level_names(&ps);
+                if let Some(sig)=env.type_levels.get_mut(d.path_of(d.path)) {
+                    sig.level_binders=names;
+                }
+            }
+        }
         for (d, tr) in &traits {
             let mut calls = BTreeMap::new();
             for (m, p) in &tr.members {
@@ -3428,7 +3442,13 @@ fn elaborate_with_reads(
                         ));
                     }
                     if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
-                        return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
+                        let mut field = tys.ty(st, d.node, f.ty)?;
+                        if !vars.is_empty() && let c::Ty::Logical { ty: c::LogicalTy::Ty{r#type} } = &mut field {
+                            let mut term = c::tree::tree(st, *r#type);
+                            env.field_levels(&mut term, &vars);
+                            *r#type = c::tree::id(st, &term);
+                        }
+                        return Ok((f.name.clone(), field));
                     }
                     let mut scope = logic::Scope::new(&logical, &modeled, &names);
                     let mut entry = tys.entry_type(d.node, f.ty, &mut scope)?;
@@ -3456,7 +3476,8 @@ fn elaborate_with_reads(
                 type_params,
                 indices: (s.indices.iter())
                     .map(|x| {
-                        let ty = tys.logical_type(d.node, x.ty)?;
+                        let mut ty = tys.logical_type(d.node, x.ty)?;
+                        env.field_levels(&mut ty, &vars);
                         let r#type = c::tree::id(st, &ty);
                         Ok((x.name.clone(), c::LogicalTy::Ty { r#type }))
                     })
@@ -3574,6 +3595,7 @@ fn elaborate_with_reads(
                 .unwrap_or_default();
             let slots = iface.map(|i| env.adt_slots(&i.name)).unwrap_or_default();
             let trait_decl = c::TraitDecl {
+                param_decls: tys.ty_params(st, d.node, &tr.type_params)?,
                 marked_params: std::iter::once("Self")
                     .chain(tr.type_params.iter().map(|p| p.name.as_str()))
                     .enumerate()
@@ -3843,13 +3865,30 @@ fn elaborate_with_reads(
                 }
                 member_evidence.push((m.clone(), evs));
             }
+            let type_params = tys.ty_params(st, d.node, &i.type_params)?;
+            let vars = env.runtime_level_names(&type_params).into_iter().enumerate()
+                .map(|(i,x)| (x,proverb_core::proof_kernel::Level::param(i as u32))).collect::<Vec<_>>();
+            let mut witness = witness;
+            if !vars.is_empty(){ env.field_levels(&mut witness,&vars); }
+            let mut argument_evidence = vec![];
+            for (arg, refs) in tr.args.iter().zip(&i.argument_impls) {
+                let ty = tys.ty(st, d.node, *arg)?;
+                for (path, r) in refs {
+                    if tys.path(*path) == MODEL { continue; }
+                    let Some(r) = r else {
+                        return unsupported(d.node, "a trait argument not known to meet its bounds");
+                    };
+                    argument_evidence.push(tys.evidence(st, d.node, r, std::slice::from_ref(&ty), &[])?);
+                }
+            }
             Ok(Elaborated::Impl(c::Impl {
+                argument_evidence,
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
                 supers,
                 assoc_evidence,
                 member_evidence,
-                type_params: tys.ty_params(st, d.node, &i.type_params)?,
+                type_params,
                 indices: i
                     .indices
                     .iter()
@@ -8046,23 +8085,6 @@ impl Types<'_> {
     }
 
     fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
-        let levels = match &self.d.kind {
-            t::DeclKind::Enum(_) => true,
-            t::DeclKind::Fn(f) => {
-                f.type_params.iter().all(|q| q.bounds.is_empty())
-                    || f.attrs
-                        .lang
-                        .as_deref()
-                        .is_some_and(|lang| lang.starts_with("mem."))
-                    || (f.attrs.trusted
-                        && (f.attrs.erase || f.attrs.erased)
-                        && f.body.is_none()
-                        && f.type_params
-                            .iter()
-                            .any(|p| p.bounds.iter().any(|b| !b.bindings.is_empty())))
-            }
-            _ => false,
-        };
         ps.iter()
             .map(|p| {
                 let bounds = p
@@ -8072,11 +8094,10 @@ impl Types<'_> {
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
-                    any_level: (levels
-                        || (p.logical && matches!(self.d.kind, t::DeclKind::Struct(_))))
-                        && self
-                            .env
-                            .type_levels
+                    any_level: p.bounds.iter().all(|b|{
+                        let path = self.d.path_of(b.r#trait);
+                        path == MODEL || self.env.interfaces.get(path).is_some_and(|iface|self.env.adt_slots(&iface.name).contains(&0))
+                    }) && self.env.type_levels
                             .get(self.d.path_of(self.d.path))
                             .is_some_and(|sig| {
                                 sig.params.iter().any(|(n, marked)| n == &p.name && *marked)
@@ -20924,7 +20945,10 @@ impl<'a> Body<'a> {
             let proof = match &t {
                 c::TmTree::Var { x } => {
                     let (_, a) = bound.iter().find(|(b, _)| b == x).expect("a bound name");
-                    c::tree::apps(c::tree::c("Eq.refl", &[1]), [a.clone(), t.clone()])
+                    let vars: Vec<_> = self.tys.env.runtime_level_names(&self.scope).into_iter().enumerate()
+                        .map(|(i,n)| (n,proverb_core::proof_kernel::Level::param(i as u32))).collect();
+                    let level = self.tys.env.level_under(a, &vars);
+                    c::tree::apps(c::tree::at_levels("Eq.refl", [level]), [a.clone(), t.clone()])
                 }
                 _ => {
                     let id = self.next_id;

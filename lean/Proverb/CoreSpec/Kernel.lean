@@ -1341,6 +1341,7 @@ structure StaticDecl where
 /-- A trait, as far as the logic sees it: the family `Type → Type` of the
 types of its logical members and laws, a closed term. -/
 structure TraitDecl where
+  paramDecls : List TyParam := []
   markedParams : List String := []
   markedAssocs : List String := []
   name : String
@@ -1392,11 +1393,14 @@ def TraitDecl.lead (t : TraitDecl) : List TyParam :=
   { name := "Self", anyLevel := t.markedParams.contains "Self",
     bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
     maybeLinear := true } ::
-    t.params.map fun n => { name := n, anyLevel := t.markedParams.contains n }
+    t.params.map fun n =>
+      let q := (t.paramDecls.find? (·.name == n)).getD { name := n }
+      { q with anyLevel := t.markedParams.contains n }
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's model type. -/
 structure Impl where
+  argumentEvidence : List Ev := []
   /-- Its name, by which evidence names it (`core.check.evidence`): unique
   in the program. -/
   name : String := ""
@@ -2497,7 +2501,7 @@ partial def Program.substEv (P : Program) (σ : List (String × Ty)) (ι : List 
   -- a bound on an associated type `<a as J>::N` of a replaced parameter:
   -- where an implementation meets `J` at `a`'s type, the evidence it gives
   -- for that bound of `N`, followed along the bound's path
-  | .bound recv@(.assoc J N ((.param a) :: js) _ _) k via =>
+  | .bound recv@(.assoc J N ((.param a) :: _js) _ _) k via =>
     let recv' := P.substTyEv σ ι evs params recv
     let kept := Ev.bound recv' k via
     match σ.lookup a, recv' with
@@ -3447,21 +3451,37 @@ private def TypeDecls.fieldLevel (D : TypeDecls) : KTerm → ProofKernel.Univ
   | .constant "PSigma" [u, v] => .max 1 (.max u v)
   | .constant n us =>
     if let some i := D.inductives.find? (·.name == n) then putLevel us (resultSort i.type)
+    else if D.snaps.any (·.type == n) then us.foldl ProofKernel.Univ.max 1
     else 1
   | _ => 1
 
-private def TypeDecls.levelIn (D : TypeDecls) (L : List (String × KTy)) (depth : Nat)
+/-- Keep a type binder's sort as well as the shapes of value binders.
+A tuple or a named snapshot under the binder can mention this type. -/
+private def binderInfo : KTm → Option Shape
+  | .sort u => some (.scalar (.sort u))
+  | t => t.shape?
+
+private partial def TypeDecls.levelIn (D : TypeDecls) (L : List (String × KTy)) (bound : List (Option Shape))
     (t : KTerm) : ProofKernel.Univ := Id.run do
+  if let .sort u := t then return .succ u
+  if let .pi a b := t then
+    let extra := match a with | .sort u => some (Shape.scalar (.sort u)) | _ => none
+    let v := D.levelIn L (bound ++ [extra]) b
+    if v == .num 0 then return 0
+    return .max (D.levelIn L bound a) v
   if let .bound i := t then
-    if i >= depth then
+    let depth := bound.length
+    if i < depth then
+      if let some (some (.scalar (.sort u))) := bound.reverse[i]? then return u
+    else
       if let some (_, .ty (.sort u)) := L.reverse[i - depth]? then return u
   return D.fieldLevel t
 
-private def TypeDecls.snapLevels (D : TypeDecls) (L : List (String × KTy)) (depth : Nat)
+private def TypeDecls.snapLevels (D : TypeDecls) (L : List (String × KTy)) (bound : List (Option Shape))
     (d : SnapDecl) (args : List KTerm) : List ProofKernel.Univ :=
   d.levelSlots.foldl (fun us (i,j) =>
     match args[i]? with
-    | some a => us.set j (D.levelIn L depth a)
+    | some a => us.set j (D.levelIn L bound a)
     | none => us) (List.replicate d.levels.length 1)
 
 mutual
@@ -3472,10 +3492,10 @@ partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List Strin
   | .sort u => pure (.sort u)
   | .const n us => pure (.constant n us)
   | .app f a => return .app (← lower D L names bound f) (← lower D L names bound a)
-  | .lam d b => return .lam (← lower D L names bound d) (← lower D L names (bound ++ [d.shape?]) b)
-  | .pi d b => return .pi (← lower D L names bound d) (← lower D L names (bound ++ [d.shape?]) b)
+  | .lam d b => return .lam (← lower D L names bound d) (← lower D L names (bound ++ [binderInfo d]) b)
+  | .pi d b => return .pi (← lower D L names bound d) (← lower D L names (bound ++ [binderInfo d]) b)
   | .letE A v b =>
-    return .letE (← lower D L names bound A) (← lower D L names bound v) (← lower D L names (bound ++ [A.shape?]) b)
+    return .letE (← lower D L names bound A) (← lower D L names bound v) (← lower D L names (bound ++ [binderInfo A]) b)
   | .nat n => pure (.nat (toString n))
   | .field t f => do
     let what := s!"a field {f} of a value that is not a struct"
@@ -3500,7 +3520,7 @@ partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List Strin
       unless (← D.fieldsOf s what).length == values.length do throw s!"a value of {n} with another number of fields"
       let (d, _) ← D.snapAt n args
       let ps ← args.toList.mapM (lower D L names bound)
-      return kapps (kc (d.ctor "mk") (D.snapLevels L bound.length d ps)) (ps ++ values)
+      return kapps (kc (d.ctor "mk") (D.snapLevels L bound d ps)) (ps ++ values)
     | _ => throw "a struct value of a type that is not a struct"
   | .variant s v vs => do
     let (d, variants) ← D.variantsOf s "an enum value of a type that is not an enum"
@@ -3508,7 +3528,7 @@ partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List Strin
     unless fs.toList.length == vs.toList.length do throw s!"the variant {v} with another number of components"
     let .named _ args := s | throw "an enum value of a type that is not an enum"
     let ps ← args.toList.mapM (lower D L names bound)
-    return kapps (kc (d.ctor v) (D.snapLevels L bound.length d ps)) (ps ++ (← vs.toList.mapM (lower D L names bound)))
+    return kapps (kc (d.ctor v) (D.snapLevels L bound d ps)) (ps ++ (← vs.toList.mapM (lower D L names bound)))
   | .isBool t b =>
     return kapps (kc "Eq" [1])
       [kc "Bool", ← lower D L names bound t, kc (if b then "Bool.true" else "Bool.false")]
@@ -3518,7 +3538,7 @@ partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List Strin
     unless variants.length == arms.toList.length do throw "the arms and the variants differ in number"
     let .named _ args := s | throw "a case analysis of a value that is not an enum"
     let ps ← args.toList.mapM (lower D L names bound)
-    return kapps (d.casesFn u (D.snapLevels L bound.length d ps)) (ps ++ [← lower D L names bound R]
+    return kapps (d.casesFn u (D.snapLevels L bound d ps)) (ps ++ [← lower D L names bound R]
       ++ (← arms.toList.mapM (lower D L names bound)) ++ [← lower D L names bound t])
   | .model t R => do
     let s ← shapeOf D L bound t
@@ -3537,7 +3557,7 @@ partial def readField (D : TypeDecls) (L : List (String × KTy)) (names : List S
     let (d, vs) ← D.snapAt n args
     let some (f, _) := (vs.flatMap (·.2.toList))[i]? | throw s!"no field {i}"
     let ps ← args.toList.mapM (lower D L names bound)
-    return kapps (kc (d.get f) (D.snapLevels L bound.length d ps)) (ps ++ [value])
+    return kapps (kc (d.get f) (D.snapLevels L bound d ps)) (ps ++ [value])
   | _ => throw "a field of a value that is not a struct"
 /-- The model of `value`, a snapshot of shape `s`, at the kernel type `r`
 (`types.logical.model.structural`): `value` itself where `r` is its own type,
@@ -3597,7 +3617,7 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
       let fs := (variants.flatMap (·.2.toList))
       return ← struct n fs fun i => do
         let some (f, _) := fs[i]? | throw s!"no field {i}"
-        return kapps (kc (d.get f) (D.snapLevels L bound.length d args)) (args ++ [value])
+        return kapps (kc (d.get f) (D.snapLevels L bound d args)) (args ++ [value])
     let (.constant _ us, _) := EnumModel.spine r | throw "invalid enum model"
     let (ctors, params) ← EnumModel.ctorsAt D.inductives r
     unless ctors.length == variants.length do throw "the model of an enum at a type with other constructors"
@@ -3614,9 +3634,9 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
           (out + n) f.2 (.bound (n - 1 - j)) (RuntimeModel.shift n r)
       let arm := kapps (kc ctor us) (params.map (RuntimeModel.shift n) ++ models)
       return types.foldr .lam arm
-    let cases := match D.levelIn L bound.length r with
-      | .num u => d.casesFn u (D.snapLevels L bound.length d args)
-      | u => ProofKernel.Term.constant (d.type ++ ".rec") (D.snapLevels L bound.length d args ++ [u])
+    let cases := match D.levelIn L bound r with
+      | .num u => d.casesFn u (D.snapLevels L bound d args)
+      | u => ProofKernel.Term.constant (d.type ++ ".rec") (D.snapLevels L bound d args ++ [u])
     return kapps cases (args ++ [.lam type (RuntimeModel.shift 1 r)] ++ arms ++ [value])
   where
   struct (n : String) (fs : List (String × Shape)) (read : Nat → Except String KTerm) : Except String KTerm := do
@@ -3642,7 +3662,7 @@ partial def lowerShape (D : TypeDecls) (L : List (String × KTy)) (names : List 
   | .named n args => do
     let (d, _) ← D.snapAt n args
     let ps ← args.toList.mapM (lower D L names bound)
-    return kapps (kc d.type (D.snapLevels L bound.length d ps)) ps
+    return kapps (kc d.type (D.snapLevels L bound d ps)) ps
 /-- The types of a record's fields: each under the binders of the fields
 before it, which it mentions as bound variables, and in `Sort 0` for a
 proof, else in `Type` (`types.logical.snapshot`). -/
@@ -3653,7 +3673,7 @@ partial def fieldTypes (D : TypeDecls) (L : List (String × KTy)) (names : List 
   for (f, s) in fs do
     -- the nearest field before is the innermost binder
     let T ← lowerShape D L names (bound ++ before.map (some ·.2)) s
-    out := out ++ [(T, match s with | .proof _ => 0 | _ => D.levelIn L (bound.length + before.length) T)]
+    out := out ++ [(T, match s with | .proof _ => 0 | _ => D.levelIn L (bound ++ before.map (some ·.2)) T)]
     before := before ++ [(f, s)]
   return out
 end
@@ -4772,7 +4792,7 @@ def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) (idx : List
   -- evidence (`core.check.evidence`); every implementation names a function
   -- for `m` or the trait a default (`core.check.trait`)
   some (substSig P (("Self", recv) :: t.params.zip args) (t.lead) sig
-    ((t.indices.map (·.1)).zip idx) [("Self", self)])
+    ((t.indices.map (·.1)).zip idx) (evidenceFor t.lead self))
 
 /-- What a type holds inline (`types.decl.finite`): declarations by name,
 associated types as `I|N`, and type parameters; a declaration holds the
@@ -4969,7 +4989,7 @@ def staticValue (P : Program) (d : StaticDecl) : KTm :=
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f, _ => P.sigs.lookup f
-    | .member I ts m idx, es => memberSig P I ts m idx (es.take 1)
+    | .member I ts m idx, es => memberSig P I ts m idx es
   levelsOk L ps ts := levelsOk P L ps ts = true
   memberBounds f := memberBounds P f = true
   implements T b := meets P T b = true
@@ -5414,6 +5434,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
   -- A default body is a function over `Self: I` and the trait's
   -- parameters, then the member's own, with the member's signature.
   for t in P.traits do
+    unless t.paramDecls.isEmpty || t.paramDecls.map (·.name) == t.params do
+      throw (err "core.check.trait" s!"inconsistent parameter declarations in {t.name}")
     unless t.markedAssocs.all (t.assocs.contains ·) &&
         t.markedParams.all (("Self" :: t.params).contains ·) do
       throw (err "core.level" s!"unknown type marked in {t.name}")
@@ -5519,6 +5541,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
           throw (err "core.check.evidence" s!"the evidence of the implementation of {i.trait} does not prove its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
+      let head := ("Self", i.ty) :: t.params.zip i.args
+      let obligations := (t.paramDecls.zip i.args).flatMap fun (q, a) =>
+        q.bounds.map fun b => (a, b.subst head)
+      unless obligations.length == i.argumentEvidence.length do
+        throw (err "core.check.evidence" s!"wrong number of argument witnesses for {i.trait}")
+      for ((a, b), e) in obligations.zip i.argumentEvidence do
+        unless checkEvidence { P with scope := i.typeParams } e a b do
+          throw (err "core.check.evidence" s!"unproved argument bound of {i.trait}")
       for N in t.assocs do
         let some value := i.assocTys.lookup N
           | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
@@ -5587,7 +5617,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
           -- associated type of an earlier one is that associated type.
           let ownEv : List (String × List Ev) := (msig.typeParams.zip fs.typeParams).map fun (u, v) =>
             (u.name, v.bounds.zipIdx.map fun (_, k) => .bound (.param v.name) k [])
-          let evs := ("Self", [i.selfEv]) :: ownEv
+          let evs := ("Self", [i.selfEv]) :: (evidenceFor t.paramDecls i.argumentEvidence ++ ownEv)
           let mut types := ("Self", i.ty) :: t.params.zip i.args
           let ps := ((t.defaults.lookup m).bind (fun g => P.sigs.lookup g)).map (·.typeParams) |>.getD []
           let given := (i.memberEvidence.lookup m).getD []

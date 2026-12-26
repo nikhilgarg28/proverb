@@ -254,7 +254,7 @@ pub(super) fn recursion() -> c::TmTree {
 ///
 /// `arm` calls [`recursion`] for g. The result is arm[f] and the proof.
 pub(super) fn recursive_equation(
-    def: &super::LogicDef,
+    (ty, value, whole): (&c::TmTree, &c::TmTree, Level),
     equation: c::TmTree,
     f: &c::TmTree,
     args: Vec<c::TmTree>,
@@ -263,7 +263,7 @@ pub(super) fn recursive_equation(
 ) -> Option<(c::TmTree, c::TmTree)> {
     use super::holes::shift;
     use c::TmTree::Bound;
-    use c::tree::{app, c, lam, pi};
+    use c::tree::{app, lam, pi};
     let equal = apps(
         at_levels("Eq", [level.clone()]),
         [result.clone(), apps(recursion(), args.clone()), arm.clone()],
@@ -273,29 +273,29 @@ pub(super) fn recursive_equation(
     let goal = equal.subst(&at_f);
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
-        (*def.ty).clone(),
+        ty.clone(),
         lam(
             apps(
-                c("Eq", &[def.level]),
-                [(*def.ty).clone(), f.clone(), Bound { i: 0 }],
+                at_levels("Eq", [whole.clone()]),
+                [ty.clone(), f.clone(), Bound { i: 0 }],
             ),
             pi(at_g, shift(&goal, 3)),
         ),
     );
     let back = apps(
-        c("Eq.rec", &[0, def.level]),
+        at_levels("Eq.rec", [0.into(), whole]),
         [
-            (*def.ty).clone(),
+            ty.clone(),
             f.clone(),
             motive,
             identity,
-            (*def.value).clone(),
+            value.clone(),
             equation,
         ],
     );
     let refl = apps(
         at_levels("Eq.refl", [level]),
-        [result, apps((*def.value).clone(), args)],
+        [result, apps(value.clone(), args)],
     );
     Some((arm.subst(&at_f), app(back, refl)))
 }

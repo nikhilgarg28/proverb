@@ -1973,6 +1973,7 @@ fn a_trait_and_its_implementation_reach_core() {
             where_impls: vec![],
             super_impls: vec![],
             super_types: vec![],
+            argument_impls: vec![],
             assoc_impls: vec![],
             member_impls: vec![],
             r#trait: Some(t::TraitRef {
@@ -2502,6 +2503,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             where_impls: vec![],
             super_impls: vec![],
             super_types: vec![],
+            argument_impls: vec![],
             assoc_impls: vec![],
             member_impls: vec![],
             r#trait: Some(t::TraitRef {

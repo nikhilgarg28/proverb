@@ -1854,6 +1854,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
     let st = &mut super::new_store();
     let mut program = super::prelude().clone();
     let tr = TraitDecl {
+        param_decls: vec![],
         marked_params: vec![],
         marked_assocs: vec![],
         name: "Family".into(),
@@ -1927,6 +1928,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
     let st = &mut super::new_store();
     let mut program = super::prelude().clone();
     let decl = |interface, assoc: &str, supers| TraitDecl {
+        param_decls: vec![],
         marked_params: vec![],
         marked_assocs: vec![],
         name: String::new(),

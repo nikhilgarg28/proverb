@@ -238,6 +238,7 @@ fn cached_library_requires_its_declarations_and_store() {
         trait_indices: vec![],
         assoc_tys: vec![],
         supers: vec![],
+        argument_evidence: vec![],
         assoc_evidence: vec![],
         member_evidence: vec![],
         assoc_binders: vec![],

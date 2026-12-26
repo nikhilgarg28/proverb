@@ -1710,6 +1710,10 @@ pub struct OwnModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraitDecl {
+    /// Flags and bounds of the parameters after Self. Older inputs with
+    /// names only describe ordinary, discardable, unbounded parameters.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub param_decls: Vec<TyParam>,
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub marked_params: Vec<String>,
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
@@ -1768,6 +1772,9 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// Evidence of the bounds of the trait's arguments, in parameter order.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub argument_evidence: Vec<Ev>,
     /// Its name, by which evidence names it (`core.check.evidence`):
     /// unique in the program.
     #[serde(default)]

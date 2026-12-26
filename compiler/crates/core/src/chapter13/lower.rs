@@ -270,6 +270,9 @@ impl Ctx {
 /// The innermost binder of a [`Ctx`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Binder {
+    /// The sort of a type bound by a lambda or a dependent function.
+    /// Include it in the memo key even when no snapshot shape is known.
+    sort: Option<u32>,
     outer: Ctx,
     shape: Option<Shape>,
 }
@@ -373,7 +376,11 @@ impl<'a> Lo<'a> {
 
     /// `ctx` under one more binder.
     fn under(&mut self, outer: Ctx, shape: Option<Shape>) -> Ctx {
-        let b = Binder { outer, shape };
+        self.under_at(outer, shape, None)
+    }
+
+    fn under_at(&mut self, outer: Ctx, shape: Option<Shape>, sort: Option<u32>) -> Ctx {
+        let b = Binder { outer, shape, sort };
         if let Some(&c) = self.memo.contexts.get(&b) {
             return c;
         }
@@ -393,6 +400,7 @@ impl<'a> Lo<'a> {
     fn under_domain(&mut self, ctx: Ctx, domain: Tm) -> Ctx {
         let shape = match self.st.tm_view(domain) {
             View::ShapeTy { s } => Some(s),
+            View::Sort { u } => return self.under_at(ctx, None, Some(u)),
             _ => None,
         };
         self.under(ctx, shape)
@@ -439,7 +447,7 @@ impl<'a> Lo<'a> {
         while (shapes.len() as u32) < reach {
             let Some(b) = self.binder(at) else { break };
             at = b.outer;
-            shapes.push(b.shape);
+            shapes.push((b.shape,b.sort));
             if let Some(s) = b.shape {
                 // the shape was written outside its binder
                 let info = self.st.info(s.0);
@@ -449,8 +457,8 @@ impl<'a> Lo<'a> {
         }
         let outer = if var { self.depth(at) } else { 0 };
         let mut c = self.under_fields(Ctx::OUTSIDE, outer);
-        for shape in shapes.into_iter().rev() {
-            c = self.under(c, shape);
+        for (shape,sort) in shapes.into_iter().rev() {
+            c = self.under_at(c, shape,sort);
         }
         self.memo.seen.insert(key, c);
         c
@@ -676,13 +684,31 @@ impl<'a> Lo<'a> {
 
     /// The result sort of a field headed by a declared inductive, at
     /// this occurrence's levels. Products carry both levels on their head.
-    fn field_level(&mut self, t: Tm, depth: u32) -> Result<u32, String> {
+    fn field_level(&mut self, t: Tm, ctx: Ctx) -> Result<u32, String> {
+        match self.st.tm_view(t) {
+            View::Sort{u} => return self.st.level_succ(u),
+            View::Pi{domain,body} => {
+                let inner=self.under_domain(ctx,domain);
+                let u=self.field_level(body,inner)?;
+                if u==0 {return Ok(0)}
+                let v=self.field_level(domain,ctx)?;
+                return self.st.level_max(v,u);
+            }
+            _=>{}
+        }
         use crate::proof_kernel::Term;
         let head = match self.st.tm_view(t) {
             View::App { f, .. } => f,
             _ => t,
         };
         let View::Const { name, levels } = self.st.tm_view(head) else {
+            let depth = self.depth(ctx);
+            if let View::Bound { i } = self.st.tm_view(head)
+                && i < depth
+                && let Some(u) = self.binder(self.outer(ctx, i)?).and_then(|b| b.sort)
+            {
+                return Ok(u);
+            }
             let pos = if let Some(vars) = self.scope.vars {
                 vars.iter().position(|i| *i == head.0)
             } else if let View::Bound { i } = self.st.tm_view(head) {
@@ -709,6 +735,12 @@ impl<'a> Lo<'a> {
             return self.st.level_max(1, u);
         }
         let Some(i) = declared(self.scope.types.inductives, name) else {
+            // Snapshot declarations are available while their inductives
+            // are still being constructed. Their result includes every
+            // level argument, including the model slots.
+            if snaps::declared_as(self.scope.types.snaps,name).is_some() {
+                return self.st.items(levels).to_vec().into_iter().try_fold(1, |u,v| self.st.level_max(u,v));
+            }
             return Ok(1);
         };
         let mut ty = &*i.r#type;
@@ -735,7 +767,7 @@ impl<'a> Lo<'a> {
             let u = if self.is_proof(s) {
                 0
             } else {
-                self.field_level(t, self.depth(inner))?
+                self.field_level(t, inner)?
             };
             out.push((t, u));
             inner = self.under(inner, Some(s));
@@ -765,7 +797,7 @@ impl<'a> Lo<'a> {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut ordinary = true;
             for &ty in &types {
-                if self.field_level(ty, self.depth(ctx))? != 1 {
+                if self.field_level(ty, ctx)? != 1 {
                     ordinary = false;
                     break;
                 }
@@ -778,7 +810,7 @@ impl<'a> Lo<'a> {
                 for (i, t) in types.into_iter().enumerate() {
                     telescope.push((
                         shift(self.st, t, i as u32),
-                        self.field_level(t, self.depth(ctx))?,
+                        self.field_level(t, ctx)?,
                     ));
                 }
                 ProductKind::Telescope(telescope)
@@ -833,7 +865,7 @@ impl<'a> Lo<'a> {
         let mut us = Vec::new();
         for (i, j) in d.level_slots(self.st) {
             let t = *args.get(i).ok_or("missing snapshot type argument")?;
-            let u = self.field_level(t, self.depth(ctx))?;
+            let u = self.field_level(t, ctx)?;
             if j as usize >= us.len() {
                 us.resize(j as usize + 1, 1);
             }
@@ -1434,7 +1466,7 @@ impl Lo<'_> {
         }
         args.push(value);
         let us = self.snap_levels(ctx, self.decl(of), &args)?;
-        let level = self.field_level(r, self.depth(ctx))?;
+        let level = self.field_level(r, ctx)?;
         let cases = self.decl(of).cases(self.st, level, us);
         Ok(mk::apps(self.st, cases, args))
     }

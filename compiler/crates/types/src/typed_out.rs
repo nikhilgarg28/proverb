@@ -435,6 +435,7 @@ pub fn emit_impl(
     let mut store = crate::ty::Types::with_local(&sigs.interner, std::mem::take(&mut header.local));
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
     let supers = crate::founded::super_evidence(sigs, &mut store, id);
+    let arguments = crate::founded::argument_evidence(sigs, &mut store, id);
     let mut assoc_met = crate::founded::assoc_evidence(sigs, &mut store, id);
     let mut member_met = Vec::new();
     if let Some((Def::Item(interface), _)) = &imp.interface
@@ -608,6 +609,7 @@ pub fn emit_impl(
             super_types.push((at, n.clone(), e.ty(decl, *t)?));
         }
     }
+    let argument_impls = arguments.iter().map(|met| e.trait_mets(decl, met)).collect::<R<Vec<_>>>()?;
     let mut assoc_impls = Vec::new();
     for (name, met) in &assoc_met {
         assoc_impls.push((name.clone(), e.trait_mets(decl, met)?));
@@ -630,6 +632,7 @@ pub fn emit_impl(
         where_impls,
         super_impls,
         super_types,
+        argument_impls,
         assoc_impls,
         member_impls,
         r#trait,
@@ -8188,7 +8191,8 @@ pub fn emit_adt(
             let mut out = Vec::new();
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
-                let value = sigs.logical_value(e.view.kind(f.ty));
+                let value = sigs.logical_value(e.view.kind(f.ty))
+                    || matches!(e.view.kind(f.ty), Kind::Param(j) if adt.generics.get(j as usize).is_some_and(|g|g.logical));
                 let permission = f.logical && !f.proof && !value;
                 if permission && (!dependent || written.is_none()) {
                     return unsupported(
