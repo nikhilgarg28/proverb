@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::alloc::{Arena, Malloc};\nuse std::ops::abort;\n\npub fn client() needs(&Heap, &Abort) {\n    let (k, arena) = Arena::new(Malloc {});\n    let mut arena = arena;\n    {\n        let mut v: Vec<u8, Arena<k, Malloc>> = Vec::new();\n        if v.try_push(7).is_err() { abort() }\n    }\n    if !arena.is_unused() { abort() }\n    let _pages = arena.finish();\n}\n"
+    "app/main.prvb": "use std::alloc::{Arena, Malloc};\nuse std::ops::abort;\n\npub fn client() needs(&Heap, &Abort) {\n    let (k, arena) = Arena::new(Malloc {});\n    let mut arena = arena;\n    {\n        let mut v: Vec<u8, Arena<k, Malloc>> = Vec::new();\n        if v.push(7).is_err() { abort() }\n    }\n    if !arena.is_unused() { abort() }\n    let _pages = arena.finish();\n}\n"
   }
 }
