@@ -5584,17 +5584,25 @@ fn handles<'a>(d: &'a t::TypedDecl, e: &'a t::Expr, into: &mut Vec<&'a str>) {
 /// Put each item after those it `uses`, by their names, and otherwise keep
 /// their order. No item leads back to itself: type checking has reported
 /// the statics that would (`types.static`).
-fn in_order<T>(
-    items: &mut Vec<T>,
-    name: impl Fn(&T) -> &str,
-    uses: impl Fn(&T) -> Vec<&str>,
-) {
-    let position: BTreeMap<&str, usize> =
-        items.iter().enumerate().map(|(i, x)| (name(x), i)).collect();
-    let before: Vec<Vec<usize>> = (items.iter())
-        .map(|x| uses(x).iter().filter_map(|u| position.get(u).copied()).collect())
+fn in_order<T>(items: &mut Vec<T>, name: impl Fn(&T) -> &str, uses: impl Fn(&T) -> Vec<&str>) {
+    let position: BTreeMap<&str, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (name(x), i))
         .collect();
-    if before.iter().enumerate().all(|(i, js)| js.iter().all(|&j| j < i)) {
+    let before: Vec<Vec<usize>> = (items.iter())
+        .map(|x| {
+            uses(x)
+                .iter()
+                .filter_map(|u| position.get(u).copied())
+                .collect()
+        })
+        .collect();
+    if before
+        .iter()
+        .enumerate()
+        .all(|(i, js)| js.iter().all(|&j| j < i))
+    {
         return;
     }
     let mut order = Vec::with_capacity(items.len());
@@ -7581,12 +7589,7 @@ impl<'a> Types<'a> {
 impl Types<'_> {
     /// What a static starts with: the constant expression `e`, evaluated
     /// (`const.expr`).
-    fn datum(
-        &self,
-        st: &mut Store,
-        e: &t::Expr,
-        placed: &mut Vec<c::StaticDecl>,
-    ) -> R<c::Datum> {
+    fn datum(&self, st: &mut Store, e: &t::Expr, placed: &mut Vec<c::StaticDecl>) -> R<c::Datum> {
         use t::ExprKind as K;
         let mut all = |st: &mut Store, es: &[t::Expr]| {
             es.iter()
@@ -7646,12 +7649,7 @@ impl Types<'_> {
     /// one `to` names, or one of its own for the constant that `to` writes
     /// out. That is named by its type and its value, so equal constants are
     /// placed once, and is added to `placed`.
-    fn placed(
-        &self,
-        st: &mut Store,
-        to: &t::Expr,
-        placed: &mut Vec<c::StaticDecl>,
-    ) -> R<String> {
+    fn placed(&self, st: &mut Store, to: &t::Expr, placed: &mut Vec<c::StaticDecl>) -> R<String> {
         if let t::ExprKind::Static(p) = &to.kind {
             return Ok(self.path(*p));
         }
@@ -9846,12 +9844,7 @@ impl Types<'_> {
         }
     }
 
-    fn missing_entry(
-        &self,
-        node: t::NodeId,
-        ty: t::TyId,
-        locals: &[t::LocalDecl],
-    ) -> Unsupported {
+    fn missing_entry(&self, node: t::NodeId, ty: t::TyId, locals: &[t::LocalDecl]) -> Unsupported {
         Unsupported {
             node,
             construct: "a missing entry".into(),
@@ -9862,11 +9855,12 @@ impl Types<'_> {
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
                 message: SourceMessage::MissingEntry(self.written(ty).into()),
                 help: match self.written_in_full(ty, locals) {
-                    Some(ty) => format!(
-                        "Pass `{ty}` with `# (..)`, or add it to this function's `needs`."
-                    ),
-                    None => "Pass the value with `# (..)`, or add it to this function's `needs`."
-                        .into(),
+                    Some(ty) => {
+                        format!("Pass `{ty}` with `# (..)`, or add it to this function's `needs`.")
+                    }
+                    None => {
+                        "Pass the value with `# (..)`, or add it to this function's `needs`.".into()
+                    }
                 },
             }),
         }

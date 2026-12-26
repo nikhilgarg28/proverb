@@ -11,10 +11,10 @@ use crate::items::{
 };
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
+pub(crate) use model::{Asked, Class};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::hash::{FastHasher, FastMap};
 use proverb_syntax::{Kind as K, Node};
-pub(crate) use model::{Asked, Class};
 use std::sync::Arc;
 
 type FastSet<T> = std::collections::HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;
@@ -1182,14 +1182,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         match d {
             Dependency::Trait(id) => self.trait_decl(id)?,
             Dependency::Data(id) => self.data_decl(id)?,
-            Dependency::Atom(n) => {
-                self.program
-                    .atoms
-                    .push(model::StructDecl {
-                        literal: true,
-                        ..structure(atom_name(&n), vec![], n != "str", false)
-                    })
-            }
+            Dependency::Atom(n) => self.program.atoms.push(model::StructDecl {
+                literal: true,
+                ..structure(atom_name(&n), vec![], n != "str", false)
+            }),
             Dependency::Arrow => self.program.structs.push(model::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| model::TypeParameter {
@@ -1623,10 +1619,8 @@ pub(crate) fn normalize_by_others(
         let mut b = Builder::new(reader, sigs, &*store);
         b.application(bound, trait_scope).is_ok() && b.finish().is_ok()
     };
-    let bounds: Vec<TraitApplication> = (scope.bounds.iter())
-        .filter(represented)
-        .cloned()
-        .collect();
+    let bounds: Vec<TraitApplication> =
+        (scope.bounds.iter()).filter(represented).cloned().collect();
     if bounds.len() == scope.bounds.len() {
         return Err("every bound is represented".into());
     }

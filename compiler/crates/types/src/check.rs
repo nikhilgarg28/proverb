@@ -405,9 +405,8 @@ pub(crate) fn block_tail(block: Node<'_>) -> Option<Node<'_>> {
 /// passed at an exit, not a call's own.
 pub(crate) fn is_entries_after_value(e: Node<'_>) -> bool {
     e.kind() == K::WithPerms
-        && first_expr(e).is_some_and(|v| {
-            !matches!(v.kind(), K::CallExpr | K::MethodCall | K::DerefExpr)
-        })
+        && first_expr(e)
+            .is_some_and(|v| !matches!(v.kind(), K::CallExpr | K::MethodCall | K::DerefExpr))
 }
 
 /// What a body's check found.
@@ -2251,8 +2250,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // as for `direct_evidence`, still has that implementation's value
             Err(_) => {
                 let (reader, sigs) = (&self.cx.reader, self.cx.sigs);
-                let t = crate::queries::normalize_by_others(reader, sigs, &mut self.tys, &self.f, t)
-                    .unwrap_or(t);
+                let t =
+                    crate::queries::normalize_by_others(reader, sigs, &mut self.tys, &self.f, t)
+                        .unwrap_or(t);
                 let result = crate::projection::direct(sigs, &mut self.tys, self.f.owner, t);
                 self.normalizations.insert(written, result);
                 result
@@ -2866,6 +2866,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
             d = self.int_help(d, n, from, to);
+        }
+        // `types.static.form`
+        if matches!(kw, Kind::Std(Std::Static, _)) && !matches!(kg, Kind::Std(Std::Static, _)) {
+            d = d.note(format!(
+                "a `{want}` stands for a value in the compiled program: write a constant expression or the name of a `static` here"
+            ));
         }
         if let Some(help) = self.suggest_steps(n, found, exp.ty) {
             d = d.help(help);
@@ -7416,9 +7422,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // individually, including each component of a tuple.
         let giving = result && n.kind() == K::WithPerms && self.return_tails.contains(&n.index());
         let outer_place = self.mutable_place;
-        if result
-            && self.f.ret_mode == Mode::Mut
-            && matches!(n.kind(), K::IndexExpr | K::DerefExpr)
+        if result && self.f.ret_mode == Mode::Mut && matches!(n.kind(), K::IndexExpr | K::DerefExpr)
         {
             self.mutable_place = Some(n.index());
         }
@@ -7657,6 +7661,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Kind::Array(elem, _) = self.kind(self.shallow(e.ty)) =>
             {
                 let t = self.array_literal(n, Some((elem, e)));
+                self.expect(n, t, Some(e));
+                t
+            }
+            // `[a; n]` in the same way
+            K::RepeatExpr
+                if let Some(e) = exp
+                    && let Kind::Array(ty, _) = self.kind(self.shallow(e.ty)) =>
+            {
+                let why = e.why.clone();
+                let t = self.repeated(n, Some(&Exp { ty, why }));
                 self.expect(n, t, Some(e));
                 t
             }
@@ -8074,18 +8088,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.mk(Kind::Tuple(l))
             }
             K::ArrayExpr => self.array_literal(n, None),
-            K::RepeatExpr => {
-                let parts = exprs(n);
-                let elem = match parts.first() {
-                    Some(e) => self.check(*e, None),
-                    None => self.unknown(),
-                };
-                let len = match parts.get(1) {
-                    Some(l) => self.repeat_count(*l),
-                    None => self.unknown(),
-                };
-                self.mk(Kind::Array(elem, len))
-            }
+            K::RepeatExpr => self.repeated(n, None),
             K::CallExpr => self.call(n),
             K::MethodCall => self.method_call(n),
             K::FieldExpr => self.field(n),
@@ -10771,8 +10774,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let Some((Mode::Mut, _)) = f.receiver
                 && n.kind() != K::IndexExpr
             {
-                let own = (n.kind() == K::MethodCall && self.steps.contains_key(&n.index()))
-                    .then_some(n);
+                let own =
+                    (n.kind() == K::MethodCall && self.steps.contains_key(&n.index())).then_some(n);
                 self.require_mutable_through(own, rnode, "borrowed by `&mut`");
             }
         }
@@ -13497,14 +13500,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// `operand` has the type `t`, where the operator is one of runtime code.
-    fn no_operator(
-        &mut self,
-        op: &str,
-        span: Span,
-        t: Ty,
-        operand: Option<Node<'r>>,
-        what: &str,
-    ) {
+    fn no_operator(&mut self, op: &str, span: Span, t: Ty, operand: Option<Node<'r>>, what: &str) {
         let shown = self.show(t);
         let mut d = Diagnostic::new(
             codes::NO_OPERATOR,
@@ -13884,8 +13880,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 while matches!(
                     root.kind(),
                     K::FieldExpr | K::ParenExpr | K::IndexExpr | K::DerefExpr
-                )
-                    && let Some(base) = first_expr(root)
+                ) && let Some(base) = first_expr(root)
                 {
                     root = base;
                 }
@@ -14592,7 +14587,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             F::Class(i, class) => {
                 let (ty, class) = (self.show(witnesses[i]), class.name());
-                (format!("`{ty}` is not `{class}`, and the hidden type is"), i)
+                (
+                    format!("`{ty}` is not `{class}`, and the hidden type is"),
+                    i,
+                )
             }
             F::TypeArgument(i) => {
                 let ty = self.show(witnesses[i]);
@@ -15604,6 +15602,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             first.get_or_insert(e.span());
         }
         let len = self.mk(Kind::Numeral(elems.len() as u64));
+        self.mk(Kind::Array(elem, len))
+    }
+
+    /// `[a; n]`, with `a` where `elem` is expected.
+    fn repeated(&mut self, n: Node<'r>, elem: Option<&Exp<'r>>) -> Ty {
+        let parts = exprs(n);
+        let elem = match parts.first() {
+            Some(e) => self.check(*e, elem),
+            None => self.unknown(),
+        };
+        let len = match parts.get(1) {
+            Some(l) => self.repeat_count(*l),
+            None => self.unknown(),
+        };
         self.mk(Kind::Array(elem, len))
     }
 

@@ -763,8 +763,7 @@ impl Sigs {
                 | Kind::Never => {}
                 Kind::Unknown | Kind::Error | Kind::Numeral(_) => {}
                 Kind::Param(_) | Kind::Associated(..) => out.push(t),
-                Kind::Tuple(l)
-                | Kind::Std(crate::ty::Std::Ptr | crate::ty::Std::Static, l) => {
+                Kind::Tuple(l) | Kind::Std(crate::ty::Std::Ptr | crate::ty::Std::Static, l) => {
                     todo.extend((0..store.len(l)).map(|i| store.at(l, i)))
                 }
                 // the key says the length, which a const parameter's

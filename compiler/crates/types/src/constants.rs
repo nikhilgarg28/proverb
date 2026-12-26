@@ -648,7 +648,12 @@ impl<'e, 'r> Eval<'e, 'r> {
             }
             if let Some(id) = of {
                 let item = self.reader.item(id);
-                if self.reader.node(item.file, item.node).child(K::Mut).is_some() {
+                if self
+                    .reader
+                    .node(item.file, item.node)
+                    .child(K::Mut)
+                    .is_some()
+                {
                     return Err(NoValue::NoHandle(file, e.span()));
                 }
                 return Ok(Some(ConstValue::Static(id, len)));
@@ -672,9 +677,7 @@ impl<'e, 'r> Eval<'e, 'r> {
     ) -> R<ConstValue> {
         let value = match e.kind() {
             K::Lit => self.text(file, e).ok_or(NoValue::Unsupported)?,
-            K::ArrayExpr => {
-                ConstValue::Array(self.all(file, e.children(), |_| Some(elem))?)
-            }
+            K::ArrayExpr => ConstValue::Array(self.all(file, e.children(), |_| Some(elem))?),
             K::RepeatExpr => {
                 let mut parts = e.children().filter(|c| !c.is_token());
                 let (Some(value), Some(count)) = (parts.next(), parts.next()) else {

@@ -227,7 +227,7 @@ fn circle(item: &proverb_resolve::Item) -> Diagnostic {
         crate::codes::NOT_CONSTANT,
         format!("the initializer of `{name}` leads back to `{name}`"),
         item.name_span,
-        "the statics that its `Static` handles lead to lead back to this one",
+        "a `Static` in this initializer leads back to this static",
     )
     .note("a static's initializer may lead only to statics that do not lead back to it")
 }

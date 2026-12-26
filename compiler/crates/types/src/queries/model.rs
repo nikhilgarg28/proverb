@@ -61,7 +61,6 @@ pub struct TraitApplication {
     pub indices: Vec<Term>,
 }
 
-
 /// A class a type is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
