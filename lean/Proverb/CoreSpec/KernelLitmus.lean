@@ -981,6 +981,63 @@ def paramVarCases : List TraitCase :=
         name := "a parameter's layout, in the bound of another of an implementation, where it is another layout"
         expect := "core.check.evidence" } ]
 
+/-- `trait Weigh { logic fn weight() -> Nat; }`, whose dictionary is that
+number, 3 for `u8`. -/
+def weighTrait : TraitDecl :=
+  { name := "Weigh", interface := .lam (.sort 1) (c "Nat") }
+
+/-- An associated type that names the dictionary of an implementation's
+parameter: `impl<T: Weigh> Flag for (bool, T) { type Out = Sized<T>; }`,
+where `Sized<T>` is a type over `T::weight()`. Where the implementation is
+used, the dictionary is the one that the evidence for its bound gives
+(`core.check.evidence`): an implementation's witness, or the variable of a
+bound in scope. A struct's snapshot type names its parameters' dictionaries
+like this. -/
+def dictBindingCases : List TraitCase :=
+  let sized (w : KTm) : KTy := .ty (.pi (eq (c "Nat") w w) (c "Nat"))
+  let weighU8 : Impl := { name := "weigh_u8", ty := u8, trait := "Weigh", witness := .nat 3 }
+  -- `(bool, T)` weighs one more than `T`
+  let weighPair : Impl :=
+    { name := "weigh_pair", typeParams := [{ name := "T", bounds := ["Weigh"] }], ty := .tuple [.bool, .param "T"]
+      trait := "Weigh", witness := .app (c "Nat.succ") (.var "T::Weigh") }
+  let flagPair : Impl :=
+    { name := "flag_pair", typeParams := [{ name := "T", bounds := ["Weigh"] }], ty := .tuple [.bool, .param "T"]
+      trait := "Flag", witness := star, assocTys := [("Out", .logical (sized (.var "T::Weigh")))]
+      members := [("get", "pair_flag_get")] }
+  let getSig : Sig :=
+    { typeParams := [{ name := "T", bounds := ["Weigh"] }], params := [("x", .shr, .tuple [.bool, .param "T"])]
+      ret := .owned .bool }
+  let own (w : KTm) (scope : List TyParam := []) : Sig :=
+    { typeParams := scope ++ [{ name := "U", bounds := [{ trait := "Flag", bindings := [("Out", .logical (sized w))] }] }]
+      params := [], ret := .owned .bool }
+  let at_ (T : Ty) (ev : Ev) : S := ownCall (.tuple [.bool, T]) (.impl "flag_pair" [T] [] [ev])
+  let base (T : Ty) (ev : Ev) (w : KTm) : TraitCase :=
+    { name := "", traits := [weighTrait], impls := [weighU8, weighPair, flagPair]
+      fns := [("pair_flag_get", getSig), ("own", own w)]
+      bodies := [("pair_flag_get", retBool true), ("own", retBool true)]
+      sig := callerSig, body := at_ T ev, expect := "ok" }
+  let byU8 : Ev := .impl "weigh_u8" [] [] []
+  let ofV : Ev := .bound (.param "V") 0 []
+  let V : List TyParam := [{ name := "V", bounds := ["Weigh"] }]
+  [ { base u8 byU8 (.nat 3) with name := "a parameter's dictionary, in an implementation's associated type" },
+    { base u8 byU8 (.nat 2) with
+        name := "a parameter's dictionary, in an implementation's associated type, where it is another dictionary"
+        expect := "core.check.evidence" },
+    { base (.tuple [.bool, u8]) (.impl "weigh_pair" [u8] [] [byU8]) (.app (c "Nat.succ") (.nat 3)) with
+        name := "a parameter's dictionary, in an implementation's associated type, through two implementations" },
+    { base (.param "V") ofV (.nat 3) with
+        name := "a parameter's dictionary, in an implementation's associated type, at a type parameter"
+        fns := [("pair_flag_get", getSig), ("own", own (.var "V::Weigh") V)]
+        sig := { typeParams := V, params := [], ret := .owned .bool }
+        body := .var "r" .bool
+          (.assign (loc "r") (.call { callee := .fn "own", types := [.param "V", .tuple [.bool, .param "V"]]
+                                      evidence := [ofV, .impl "flag_pair" [.param "V"] [] [ofV]] } [] [] [] [])
+            (.ret (.copy (loc "r")) [])) },
+    { base (.param "V") ofV (.nat 3) with
+        name := "a parameter's dictionary, in an implementation's associated type, at a type parameter whose dictionary is not known"
+        sig := { typeParams := V, params := [], ret := .owned .bool }
+        expect := "core.check.evidence" } ]
+
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
 default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may
 implement the trait, so the body's `Self` may be linear. -/
@@ -1768,7 +1825,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
