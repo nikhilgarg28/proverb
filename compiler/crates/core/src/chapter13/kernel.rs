@@ -2045,6 +2045,8 @@ use super::functions::Functions;
 struct Declarations<'p> {
     functions: Functions<'p>,
     statics: crate::intern::FxMap<&'p str, usize>,
+    /// The implementations of a scope trait. Each call asks about them.
+    scopes: Vec<&'p super::Impl>,
 }
 
 /// What a checking worker read of the environment since it was last asked.
@@ -2052,6 +2054,12 @@ struct Declarations<'p> {
 struct ReadLog {
     signatures: RefCell<Vec<usize>>,
     bodies: RefCell<std::collections::BTreeSet<String>>,
+}
+
+/// The trait `i` is a scope trait: the language item `scope` or `scope_mut`
+/// (`Kernel.isScopeTrait`).
+fn is_scope_trait(p: &Program, i: &str) -> bool {
+    p.scope_trait.as_deref() == Some(i) || p.scope_trait_mut.as_deref() == Some(i)
 }
 
 /// A program with its admitted kernel environment and the type parameters
@@ -4495,9 +4503,13 @@ impl<'p> Kernel<'p> {
         env: Result<CheckedLogicEnv, Unadmitted>,
         functions: Functions<'p>,
     ) -> Kernel<'p> {
+        let scopes = program.impls.iter();
         let mut declarations = Declarations {
             functions,
             statics: Default::default(),
+            scopes: scopes
+                .filter(|d| is_scope_trait(program, &d.r#trait))
+                .collect(),
         };
         for (i, item) in program.statics.iter().enumerate() {
             declarations.statics.entry(&item.name).or_insert(i);
@@ -8093,25 +8105,19 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// The trait `i` is a scope trait: the language item `scope` or
-    /// `scope_mut` (`Kernel.isScopeTrait`).
-    fn is_scope_trait(&self, i: &str) -> bool {
-        let p = &self.program;
-        p.scope_trait.as_deref() == Some(i) || p.scope_trait_mut.as_deref() == Some(i)
-    }
-
     /// The callee is the member `m` of a scope trait: a call of the
     /// trait's member, or of the function an implementation of it names for
     /// `m` (`Kernel.scopeMember`, `core.check.enter`,
     /// `core.check.enter.pinned`).
     fn scope_member(&self, m: &str, f: &Callee) -> bool {
         match f {
-            Callee::Member { r#trait, m: m2, .. } => m2 == m && self.is_scope_trait(r#trait),
-            Callee::Fn { g } => self
-                .program
-                .impls
-                .iter()
-                .any(|d| lookup(&d.members, m) == Some(g) && self.is_scope_trait(&d.r#trait)),
+            Callee::Member { r#trait, m: m2, .. } => {
+                m2 == m && is_scope_trait(self.program, r#trait)
+            }
+            Callee::Fn { g } => {
+                let mut scopes = self.declarations.scopes.iter();
+                scopes.any(|d| lookup(&d.members, m) == Some(g))
+            }
         }
     }
 
@@ -8137,16 +8143,15 @@ impl<'p> Kernel<'p> {
                 args,
                 m,
                 indices,
-            } if m == "enter" && self.is_scope_trait(r#trait) => Callee::Member {
+            } if m == "enter" && is_scope_trait(self.program, r#trait) => Callee::Member {
                 r#trait: r#trait.clone(),
                 args: args.clone(),
                 m: "exit".to_string(),
                 indices: indices.clone(),
             },
             Callee::Fn { g } => {
-                let d = self.program.impls.iter().find(|d| {
-                    lookup(&d.members, "enter") == Some(g) && self.is_scope_trait(&d.r#trait)
-                })?;
+                let mut scopes = self.declarations.scopes.iter();
+                let d = scopes.find(|d| lookup(&d.members, "enter") == Some(g))?;
                 Callee::Fn {
                     g: lookup(&d.members, "exit")?.clone(),
                 }

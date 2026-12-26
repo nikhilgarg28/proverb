@@ -154,7 +154,23 @@ only the current rules; the history lives here.
   No rule changes: `trust.abi.foreign` leaves their convention to the
   implementation, and `extern fn` keeps the C convention.
 
+### Any trait on the model of a struct or enum (RFC 0072, accepted, being built)
+
+- `impl<T: Ordered> Before for ModelOf<Maybe<T>>` is allowed for every trait, with
+  any type arguments, and such a model may also be a trait argument of the
+  implementation (`core.check.impl.founded`, `gen.impl.coherence`,
+  `mod.coherence.orphan`). Before, the compiler allowed it for five traits it
+  knew by name.
+
 ## 2026-12-24
+
+### A loop keeps what is known of the fields it does not write (RFC 0125, accepted, being built)
+
+- A join point and a loop list the fields written, such as `p.x`, instead of
+  the whole struct (`core.check.join`, `core.check.loop`, `elab.join`). What is
+  known of `p.y` stays known after a loop that writes only `p.x`
+  (`logic.version`). Before, the loop forgot it, and an `if` carried one fact
+  for each field it had not written.
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
 

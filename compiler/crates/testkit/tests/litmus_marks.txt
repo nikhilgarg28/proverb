@@ -241,6 +241,16 @@ gen-impl/member-contracts-boundaries.reject.prvb:4 P0200: reported
 gen-impl/member-guarantees-structure-variant-2.reject.prvb:11 P0200: reported
 gen-impl/member-guarantees-structure-variant-3.reject.prvb:11 P0200: reported
 gen-impl/member-guarantees-structure.reject.prvb:11 P0200: reported
+gen-impl/model-head-foreign.reject.prvb:8 P0109: reported
+gen-impl/model-head-index-overlap.reject.prvb:11 P0235: reported
+gen-impl/model-head-logical.reject.prvb:11 P0236: reported
+gen-impl/model-head-missing.reject.prvb:16 P0225: reported
+gen-impl/model-head-overlap.reject.prvb:11 P0235: reported
+gen-impl/model-head-overlap.reject.prvb:15 P0235: reported
+gen-impl/model-head-parameter.reject.prvb:10 P0236: reported
+gen-impl/model-head-parameter.reject.prvb:11 P0236: reported
+gen-impl/model-head-union.reject.prvb:10 P0236: reported
+gen-impl/model-head-written-model.reject.prvb:12 P0236: reported
 gen-impl/nat-models-impl-identity-variant-2.reject.prvb:16 P0312: reported
 gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-impl/overrides-agree-variant-2.reject.prvb:4 P0200: reported
@@ -492,6 +502,7 @@ logic-facts/shared-proofs-join-condition.reject.prvb:4 P0312: reported
 logic-facts/shared-return-arm-proofs-variant-2.reject.prvb:9 P0312: reported
 logic-facts/surviving-guard-original-capture-variant-2.reject.prvb:4 P0312: reported
 logic-facts/terminal-branch-proofs-variant-2.reject.prvb:11 P0312: reported
+logic-facts/unwritten-field.reject.prvb:16 P0312: reported
 logic-fn/bodyless-logical-definitions.reject.prvb:4 P0115: reported
 logic-fn/create-is-not-a-term.reject.prvb:8 P0230: reported
 logic-fn/final-semicolon-no-result-variant-2.reject.prvb:4 P0200: reported
