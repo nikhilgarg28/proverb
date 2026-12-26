@@ -189,7 +189,8 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
     result := result ++ (← bounds w sc (readTy w sc r) nodes false)
   return result
 
-private def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
+/-- Whether an associated type is declared `Copy`, and whether it is `Discard`. -/
+def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
   let mut copy := false

@@ -123,6 +123,7 @@ when it is out of date.
 | [Derived model relations opaque, like handwritten ones (drop `structural_comparison`)](derived-relations-opaque.md) (superseded by [D83](derived-relations-see-through.md)) | 2026-12-15 19:05Z | derive, search | D82 |
 | [**Derived relations stay see-through**; `structural_comparison` kept, keyed by `expansion.written`](derived-relations-see-through.md) | 2026-12-15 20:47Z | derive, search | D83 |
 | [**Derives go through macros only**; `derive impl` retired once the macro spike shows per-field proofs check once; RFC 0044 rule 4 then goes](derives-through-macros-only.md) | 2026-12-10 07:44Z | derive | D46 |
+| [A dev build checks each function once, while its proofs are found; a release build and std check it again with all of them written in](dev-builds-check-a-function-once.md) | 2026-12-26 15:31Z | `elab.hole`, `trusted.core-checker`; the profiles of the compiler | — |
 | [Where the branches of an `if` or `match` give different permissions, the permissions stay in their branches and are dropped there; it is not an error](differing-branches-drop-permissions.md) | 2026-12-25 07:46Z | `fn.contract.tail.branches` | — |
 | [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) (superseded by [An implementation of `Drop` may bound a parameter by `Drop`](drop-impls-may-bound-a-parameter-by-drop.md)) | 2026-12-09 | Core | D21 |
