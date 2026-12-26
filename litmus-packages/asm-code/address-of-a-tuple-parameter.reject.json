@@ -1,7 +1,8 @@
 {
   "question": "Does a parameter of a tuple type, which may be a tuple of places that lie apart, have an address?",
   "spec": [
-    "asm.mem.address"
+    "asm.mem.address",
+    "core.place.ptr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

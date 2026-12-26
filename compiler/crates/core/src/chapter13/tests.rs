@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1366;
+const CORPUS_SIZE: usize = 1417;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -227,7 +227,7 @@ fn check_corpus(parallel: bool) {
         // The instances of an accepted program are followed after this check;
         // `generics::instances` compares those verdicts.
         let model = fixture.error.as_ref();
-        let model = model.filter(|e| e.rule != super::error::Rule::GenRecursion);
+        let model = model.filter(|e| !crate::generics::instances::RULES.contains(&e.rule));
         if !same_error(model, verdict.as_ref().err()) {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
@@ -1390,7 +1390,8 @@ fn abort_takes_one_lent_authority_and_returns_never() {
         from_json::<super::FnSig>(&mut st, json)
     };
     let never = serde_json::json!("never");
-    let ok = |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s, &mut |_| false);
+    let ok =
+        |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s, &mut |_| false, None);
     assert!(ok(&sig("shr", never.clone())));
     assert!(!ok(&sig("val", never)));
     assert!(!ok(&sig(

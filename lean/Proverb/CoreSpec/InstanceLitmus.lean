@@ -2,10 +2,10 @@ import Proverb.CoreSpec.Instances
 import Proverb.CoreSpec.TraitValueLitmus
 
 /-!
-# The instances a program needs (`gen.recursion`)
+# The instances a program needs (`gen.recursion`, `mem.block.uninit`)
 
 Programs that the checker of chapter 13 accepts, each with whether the whole
-program is accepted or needs a function at a type that nests too deep
+program is accepted or what an instance needs is refused
 (`CoreSpec.Instances`). Most functions here take type parameters alone, since
 only their types matter.
 
@@ -143,15 +143,43 @@ structure Case where
   /-- The functions beside `main`. -/
   fns : List (String × Sg × S)
   main : S := zero
-  /-- Whether the program is accepted, or the function whose need is too
-  deep. -/
-  tooDeep : Option String := none
+  /-- Whether the program is accepted, or the function with the need that is
+  refused. -/
+  refused : Option String := none
   /-- Whether erasure can lower the program, if it is accepted. It cannot yet
   lower every use of a trait value. -/
   lowered : Bool := true
   structs : List StructDecl := []
   traits : List TraitDecl := []
   impls : List Impl := []
+  /-- Functions with no body, which the core knows. -/
+  prims : List (String × Sg) := []
+
+/-! ## Mem blocks (`mem.block.uninit`) -/
+
+/-- `struct Block<const N: usize, const A: usize> { b: u8 }`, and
+`fn bytes<const N: usize, const A: usize>(p: Ptr<Block<N, A>>) -> (Ptr<u8>,)`,
+the step that hands out a block's bytes. The claim it takes and gives in the
+library has no run-time part. -/
+def block (n a : Ty) : Ty := .named "Block" [n, a] [] []
+def constParam (name : String) : TyParam := { name, const := true }
+def N : Ty := .const (.param "N")
+def lit (n : Nat) : Ty := .const (.lit n)
+def blockDecl : StructDecl :=
+  { name := "Block", typeParams := [constParam "N", constParam "A"], fields := [("b", u8)], copy := true, plain := true }
+def blockStep : String × Sg :=
+  ("bytes", { typeParams := [constParam "N", constParam "A"], params := [("p", .val, .ptr (block N (.const (.param "A"))))]
+              ret := .owned (.tuple [.ptr u8]), intrinsic := some (.mem .inlineBytes) })
+
+/-- `fn <name><ps>(p: Ptr<Block<n, a>>) -> u32 { let r = <g>::<types>(p); 0 }` -/
+def onBlock (name : String) (ps : List TyParam) (n a : Ty) (g : String) (types : List Ty)
+    (ret : Ty := u32) : String × Sg × S :=
+  (name, { typeParams := ps, params := [("p", .val, .ptr (block n a))], ret := .owned u32 },
+    .var "r" ret (.assign (loc "r") (.call { callee := .fn g, types } [.val (.copy (loc "p"))] [] [] []) zero))
+/-- The same where the body hands out the block's bytes. -/
+def lends (name : String) (ps : List TyParam) (n a : Ty) : String × Sg × S :=
+  onBlock name ps n a "bytes" [n, a] (.tuple [.ptr u8])
+def lendAny : String × Sg × S := lends "lend" [constParam "N"] N (lit 16)
 
 /-- `Any<|S: Walk| u32>` and `Any<|S| u32>`. -/
 def walking : Ty := any1 ["Walk"] u32
@@ -281,46 +309,46 @@ def cases : List Case := [
     fns := [fn "f" [tyParam "T", tyParam "K"] (go "f" [K, T])] },
   { name := "a function that calls itself at a larger type"
     fns := [fn "f" [tyParam "T"] (go "f" [wrap T])]
-    tooDeep := some "f" },
+    refused := some "f" },
   { name := "two functions whose calls make a type larger in turn"
     fns := [fn "f" [tyParam "T"] (go "g" [T]), fn "g" [tyParam "T"] (go "f" [wrap T])]
-    tooDeep := some "g" },
+    refused := some "g" },
   { name := "a type 128 deep", fns := [need], deep := some (127, 0, go "need" [T]) },
-  { name := "a type 129 deep", fns := [need], deep := some (127, 0, go "need" [wrap T]), tooDeep := some "deep_0" },
+  { name := "a type 129 deep", fns := [need], deep := some (127, 0, go "need" [wrap T]), refused := some "deep_0" },
   { name := "a pointer to a type 128 deep", fns := [need], deep := some (127, 0, go "need" [.ptr T])
-    tooDeep := some "deep_0" },
+    refused := some "deep_0" },
   { name := "an array of a type 128 deep", fns := [need], deep := some (127, 0, go "need" [.array T (.lit 2)])
-    tooDeep := some "deep_0" },
+    refused := some "deep_0" },
   { name := "a tuple with a type 128 deep", fns := [need], deep := some (127, 0, go "need" [.tuple [u8, T]])
-    tooDeep := some "deep_0" },
+    refused := some "deep_0" },
   { name := "a function pointer that takes a type 128 deep", fns := [need]
-    deep := some (127, 0, go "need" [.fnPtr [.val] [T] u8]), tooDeep := some "deep_0" },
+    deep := some (127, 0, go "need" [.fnPtr [.val] [T] u8]), refused := some "deep_0" },
   { name := "a function pointer that returns a type 128 deep", fns := [need]
-    deep := some (127, 0, go "need" [.fnPtr [.val] [u8] T]), tooDeep := some "deep_0" },
+    deep := some (127, 0, go "need" [.fnPtr [.val] [u8] T]), refused := some "deep_0" },
   { name := "a trait value type with a body 128 deep", fns := [need]
-    deep := some (127, 0, go "need" [any1 [] T]), tooDeep := some "deep_0" },
+    deep := some (127, 0, go "need" [any1 [] T]), refused := some "deep_0" },
   { name := "a trait value type whose bound names a type 128 deep", fns := [need]
-    deep := some (127, 0, go "need" [.any [([("Mix", [T])], false)] [] u8]), tooDeep := some "deep_0" },
+    deep := some (127, 0, go "need" [.any [([("Mix", [T])], false)] [] u8]), refused := some "deep_0" },
   { name := "the address of a function at a larger type"
     fns := [fn "f" [tyParam "T"] (.var "p" (.fnPtr [] [] u32)
       (.assign (loc "p") (.use (.fnAddr "f" [wrap T] [])) zero))]
-    tooDeep := some "f" },
+    refused := some "f" },
   { name := "an accessor called at a larger type"
     fns := [("f", { typeParams := [tyParam "T"], params := [("x", .shr, u32)], ret := .places [(false, u32)] },
       .holdCall "h" { callee := .fn "f", types := [wrap T] } [.shr (loc "x")] [] [] [] <|
       .release "h" [] <| .retPlaces [loc "x"] [])]
-    tooDeep := some "f" },
+    refused := some "f" },
   -- trait members
   { name := "a member that wraps its argument and steps into its receiver"
     fns := [wrapWalk (walk T (wrap K))], deep := some (60, 67, walk T K) },
   { name := "a member whose argument ends up too deep"
-    fns := [wrapWalk (walk T (wrap K))], deep := some (60, 68, walk T K), tooDeep := some "wrap_walk" },
+    fns := [wrapWalk (walk T (wrap K))], deep := some (60, 68, walk T K), refused := some "wrap_walk" },
   { name := "a member that calls itself on a larger receiver"
-    fns := [wrapWalk (walk (wrap (wrap T)) K)], tooDeep := some "wrap_walk" },
+    fns := [wrapWalk (walk (wrap (wrap T)) K)], refused := some "wrap_walk" },
   { name := "a member whose growing call goes through its bound"
     fns := [wrapWalk (walk T (wrap (wrap K)))] },
   { name := "a default member that grows, inherited"
-    traits := [stepTrait], impls := [stepImpl], fns := [stepDefault], tooDeep := some "step_default" },
+    traits := [stepTrait], impls := [stepImpl], fns := [stepDefault], refused := some "step_default" },
   { name := "a default member that grows, with no implementation"
     traits := [stepTrait], fns := [stepDefault] },
   { name := "a default member that grows, replaced by the implementation"
@@ -331,7 +359,7 @@ def cases : List Case := [
     fns := [fn "f" [nexter] (go "f" [nextOut T (.bound T 0 [])] [.bound (nextOut T (.bound T 0 [])) 0 []])] },
   { name := "the next type where it grows"
     fns := [fn "f" [nexter] (go "f" [nextOut T (.bound T 0 [])] [.bound (nextOut T (.bound T 0 [])) 0 []])]
-    main := go "f" [wrap u8] [nextWrap u8], tooDeep := some "f" },
+    main := go "f" [wrap u8] [nextWrap u8], refused := some "f" },
   { name := "the next type where it stays the same"
     fns := [fn "f" [nexter] (go "f" [nextOut T (.bound T 0 [])] [.bound (nextOut T (.bound T 0 [])) 0 []])]
     main := go "f" [u8] [.impl "next_u8" [] [] []] },
@@ -342,12 +370,12 @@ def cases : List Case := [
     fns := [keepDrop "make" [keep T], endKeep (keep T),
       fn "make" [tyParam "T"] (.var "p" (.fnPtr [.val] [keep T] u32)
         (.assign (loc "p") (.use (.fnAddr "end_keep" [T] [])) zero))]
-    tooDeep := some "keep_drop" },
+    refused := some "keep_drop" },
   { name := "a drop that grows, of a part of a value"
     fns := [keepDrop "make" [keep T], endKeep (.tuple [u8, .array (wrap (keep T)) (.lit 3)]),
       fn "make" [tyParam "T"] (.var "p" (.fnPtr [.val] [.tuple [u8, .array (wrap (keep T)) (.lit 3)]] u32)
         (.assign (loc "p") (.use (.fnAddr "end_keep" [T] [])) zero))]
-    tooDeep := some "keep_drop" },
+    refused := some "keep_drop" },
   { name := "a drop that grows, of a type that is only pointed to"
     fns := [keepDrop "make" [keep T], endKeep (.tuple [.ptr (keep T), keep u8]),
       fn "make" [tyParam "T"] (.var "p" (.fnPtr [.val] [.tuple [.ptr (keep T), keep u8]] u32)
@@ -357,39 +385,39 @@ def cases : List Case := [
     fns := [arrayWalk (walk T K)], impls := [walkArray], main := walkTwo (wrap u8) u8 },
   { name := "a member for arrays of every length that calls itself at a larger element"
     fns := [arrayWalk (walkTwo (wrap T) K)], impls := [walkArray], main := walkTwo u8 u8
-    tooDeep := some "array_walk" },
+    refused := some "array_walk" },
   -- trait values
   { name := "a trait value whose members make it at the same type", lowered := false
     fns := [closedFn "f" [walker] (picks T), closedWalk (go "f" [wrap T] [walkEv (wrap T)])]
     main := go "f" [wrap u8] [walkEv (wrap u8)] },
   { name := "a trait value whose members make it at a larger type"
     fns := [closedFn "f" [walker] (picks T), closedWalk (go "f" [wrap (wrap T)] [walkEv (wrap (wrap T))])]
-    tooDeep := some "wrap_walk" },
+    refused := some "wrap_walk" },
   { name := "a member table for a type 128 deep"
     fns := [wrapWalk zero], deep := some (127, 0, picks T) },
   { name := "a member table for a type 129 deep"
-    fns := [wrapWalk zero], deep := some (127, 0, picks (wrap T)), tooDeep := some "deep_0" },
+    fns := [wrapWalk zero], deep := some (127, 0, picks (wrap T)), refused := some "deep_0" },
   { name := "a member of a trait value whose own type grows"
-    fns := [wrapWalk (walk (wrap T) (wrap K))], main := picks (wrap u8), tooDeep := some "wrap_walk" },
+    fns := [wrapWalk (walk (wrap T) (wrap K))], main := picks (wrap u8), refused := some "wrap_walk" },
   { name := "a type record whose drop makes a larger one"
     fns := [closedFn "f" [tyParam "T"] (hide "v" anything T [] zero), closedDrop "f" [keep (keep T)]]
-    main := go "f" [keep u8], tooDeep := some "keep_drop" },
+    main := go "f" [keep u8], refused := some "keep_drop" },
   { name := "a trait value opened at a new type each time", lowered := false
     fns := [fn "f" [tyParam "T"] (hide "v" anything u8 [] <| opened anything (callGo "f" [wrap hiddenS]))]
     main := go "f" [u8] },
   { name := "a trait value opened around a growing type"
     fns := [fn "f" [tyParam "T"] (hide "v" anything u8 [] <| opened anything (callGo "f" [.tuple [hiddenS, T]]))]
-    tooDeep := some "f" },
+    refused := some "f" },
   { name := "a member with its own type called through a trait value", lowered := false
     fns := [wrapWalk zero, fn "f" [tyParam "K"] (hide "v" walking u8 [walkEv u8] <| opened walking (callWalk hiddenS (wrap K)))]
     deep := some (0, 126, go "f" [K]) },
   { name := "a member called through a trait value at a type 129 deep"
     fns := [wrapWalk zero, fn "f" [tyParam "K"] (hide "v" walking u8 [walkEv u8] <| opened walking (callWalk hiddenS (wrap K)))]
-    deep := some (0, 127, go "f" [K]), tooDeep := some "f" },
+    deep := some (0, 127, go "f" [K]), refused := some "f" },
   { name := "a member called through a trait value with a record that grows"
     fns := [wrapWalk zero, keepDrop "f" [keep T],
       fn "f" [tyParam "K"] (hide "v" walking u8 [walkEv u8] <| opened walking (callWalk hiddenS (keep (keep K))))]
-    tooDeep := some "f" },
+    refused := some "f" },
   { name := "a member called through a bound with a record that would grow"
     fns := [wrapWalk zero, keepDrop "need" [T], need,
       fn "f" [walker, tyParam "K"] (walk T (keep (keep K)))]
@@ -398,29 +426,55 @@ def cases : List Case := [
     fns := [wrapWalk zero, keepDrop "f" [keep T],
       fn "g" [walker, tyParam "K"] (walk T (keep (keep K))),
       fn "f" [tyParam "K"] (hide "v" walking u8 [walkEv u8] <| opened walking (callGo "g" [hiddenS, K] [walkEv hiddenS]))]
-    tooDeep := some "g" },
+    refused := some "g" },
   { name := "a member called where a value that a trait value hides ends"
     structs := [heldDecl]
     fns := [wrapWalk zero, keepDrop "make" [T], makeHeld, heldDrop (callWalk T (keep (keep K))), endHeld]
-    tooDeep := some "held_drop" },
+    refused := some "held_drop" },
   { name := "a member's own type whose bound says what its associated type is"
     traits := [ofTrait, holdsTrait], impls := [holdsImpl], fns := [need, holdsFn, ofFn]
     deep := some (0, 127, hide "v" (holding u8) u8 [holdsEv u8] <| hide "w" (holding K) u8 [holdsEv K] zero)
-    tooDeep := some "of" },
+    refused := some "of" },
   { name := "a member's own type whose bound gives a type 127 deep", lowered := false
     traits := [ofTrait, holdsTrait], impls := [holdsImpl], fns := [need, holdsFn, ofFn]
     deep := some (0, 126, hide "v" (holding u8) u8 [holdsEv u8] <| hide "w" (holding K) u8 [holdsEv K] zero) },
   { name := "a member's own type whose associated type is another one of its types"
     traits := [linksTrait], impls := [linksImpl], fns := [need, linksFn, nextFn]
     deep := some (0, 127, hide "v" (.any [([("Links", [K])], false)] [] u32) u8 [.impl "links_u8" [K] [] []] zero)
-    tooDeep := some "next" },
+    refused := some "next" },
   { name := "a trait value whose hidden type has an associated type with a drop that grows"
     traits := [ofTrait], impls := [ofWrap]
     fns := [closedFn "f" [tyParam "T"] (hide "v" (any1 ["Of"] u32) (wrap T) [.impl "of_wrap" [T] [] []] zero),
       closedDrop "f" [keep T]]
-    main := go "f" [u8], tooDeep := some "f" },
+    main := go "f" [u8], refused := some "f" },
   { name := "a trait value inside another, whose hidden types differ"
-    fns := [keepDrop "need" [T], need, endKeep nested] }]
+    fns := [keepDrop "need" [T], need, endKeep nested] },
+  { name := "a mem block of any size lent, at a size that has bytes"
+    structs := [blockDecl], prims := [blockStep]
+    fns := [lendAny, onBlock "f" [] (lit 64) (lit 16) "lend" [lit 64]] },
+  { name := "a mem block of any size lent, at a size of no bytes"
+    structs := [blockDecl], prims := [blockStep]
+    fns := [lendAny, onBlock "f" [] (lit 0) (lit 16) "lend" [lit 0]]
+    refused := some "lend" },
+  { name := "a mem block of no bytes lent where nothing runs"
+    structs := [blockDecl], prims := [blockStep]
+    fns := [lends "f" [] (lit 0) (lit 16)]
+    refused := some "f" },
+  { name := "a mem block of no bytes lent at any alignment"
+    structs := [blockDecl], prims := [blockStep]
+    fns := [lends "f" [constParam "A"] (lit 0) (.const (.param "A"))]
+    refused := some "f" },
+  { name := "a mem block lent whose alignment is no power of two"
+    structs := [blockDecl], prims := [blockStep]
+    fns := [lends "f" [constParam "N"] N (lit 100)]
+    refused := some "f" },
+  { name := "a mem block lent at the largest alignment"
+    structs := [blockDecl], prims := [blockStep]
+    fns := [lends "f" [] (lit 64) (lit (2 ^ 28))] },
+  { name := "a mem block lent at more than the largest alignment"
+    structs := [blockDecl], prims := [blockStep]
+    fns := [lends "f" [] (lit 64) (lit (2 ^ 29))]
+    refused := some "f" }]
 
 /-- Each case as a program whose `main` returns `u32`. -/
 def program (P : Program) (t : Case) : Program :=
@@ -438,7 +492,7 @@ def program (P : Program) (t : Case) : Program :=
     structs := P.structs ++ [wrapDecl, keepDecl] ++ t.structs
     traits := P.traits ++ [walkTrait, nextTrait] ++ t.traits
     impls := P.impls ++ walkImpls ++ nextImpls ++ t.impls
-    fns := P.fns ++ own.map (fun f => (f.1, f.2.1))
+    fns := P.fns ++ t.prims ++ own.map (fun f => (f.1, f.2.1))
     bodies := P.bodies ++ own.map (fun f => (f.1, f.2.2)) }
 
 def Case.title (t : Case) : String := s!"instances, {t.name}"

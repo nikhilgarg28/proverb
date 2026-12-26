@@ -1,5 +1,5 @@
 use crate::Result;
-use proverb_erase::{Program, Type, TypeId};
+use proverb_erase::{Operand, Program, Static, Type, TypeId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
@@ -253,6 +253,86 @@ pub(crate) trait LayoutCache {
     fn record(&mut self, ty: TypeId, layout: Layout);
 }
 
+/// A part of a static's first bytes.
+pub enum StaticPart<'s> {
+    Scalar(TypeId, &'s Operand),
+    /// The variant of an enum that stores one.
+    Tag(u32),
+}
+
+/// Give `visit` each part of the first bytes of `s` and its offset, in
+/// order. The bytes between them, and those of a union's variant without a
+/// value, are unwritten: a backend may store zeros there.
+pub fn static_parts<'l, 's>(
+    p: &Program,
+    s: &'s Static,
+    layout: impl Fn(TypeId) -> Option<&'l Layout>,
+    visit: impl FnMut(u32, StaticPart<'s>) -> Result<()>,
+) -> Result<()> {
+    StaticWalk {
+        p,
+        layout,
+        visit,
+        scalars: s.init.iter(),
+        variants: s.variants.iter(),
+    }
+    .value(0, s.ty)
+}
+
+struct StaticWalk<'p, 's, L, V> {
+    p: &'p Program,
+    layout: L,
+    visit: V,
+    scalars: std::slice::Iter<'s, Operand>,
+    variants: std::slice::Iter<'s, usize>,
+}
+
+impl<'l, 's, L, V> StaticWalk<'_, 's, L, V>
+where
+    L: Fn(TypeId) -> Option<&'l Layout>,
+    V: FnMut(u32, StaticPart<'s>) -> Result<()>,
+{
+    fn value(&mut self, at: u32, t: TypeId) -> Result<()> {
+        const MISSING: &str = "missing native static layout";
+        const SHORT: &str = "a static initializer is shorter than its type";
+        let p = self.p;
+        match p.types[t.0] {
+            Type::Array(element, n) => {
+                let size = (self.layout)(element).ok_or(MISSING)?.size;
+                // The array's layout has shown that its size fits.
+                for i in 0..n as u32 {
+                    self.value(at + i * size, element)?;
+                }
+            }
+            Type::Struct(id) => {
+                let offsets = &(self.layout)(t).ok_or(MISSING)?.fields;
+                for (field, offset) in p.structs[id].fields.iter().zip(offsets) {
+                    self.value(at + offset, field.ty)?;
+                }
+            }
+            Type::Enum(id) => {
+                let v = *self.variants.next().ok_or(SHORT)?;
+                let layout = (self.layout)(t).ok_or(MISSING)?;
+                if !p.enums[id].untagged && layout.null.is_none() {
+                    (self.visit)(at, StaticPart::Tag(v as u32))?;
+                }
+                for (field, offset) in p.enums[id].variants[v]
+                    .fields
+                    .iter()
+                    .zip(&layout.variants[v])
+                {
+                    self.value(at + offset, *field)?;
+                }
+            }
+            _ => {
+                let scalar = self.scalars.next().ok_or(SHORT)?;
+                (self.visit)(at, StaticPart::Scalar(t, scalar))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl LayoutCache for Vec<Option<Layout>> {
     fn lookup(&self, ty: TypeId) -> Option<&Layout> {
         self[ty.0].as_ref()
@@ -399,6 +479,7 @@ mod tests {
                 has_erased_fields: false,
                 foreign: false,
                 align: None,
+                shared_writes: false,
                 fields: vec![
                     Field {
                         name: "flag".into(),
@@ -458,6 +539,7 @@ mod tests {
                 has_erased_fields: false,
                 foreign: false,
                 align: None,
+                shared_writes: false,
                 fields: [0, 2, 1, 3]
                     .into_iter()
                     .enumerate()
@@ -489,6 +571,7 @@ mod tests {
             has_erased_fields: false,
             align: None,
             foreign: false,
+            shared_writes: false,
             fields: fields
                 .iter()
                 .map(|&t| Field {
@@ -640,6 +723,7 @@ mod tests {
             has_erased_fields: false,
             align: None,
             foreign: false,
+            shared_writes: false,
             fields: fields
                 .iter()
                 .map(|&ty| Field {
