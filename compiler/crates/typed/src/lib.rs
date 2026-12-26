@@ -78,6 +78,10 @@ pub struct TypedDecl {
     /// writes it (`core.check.instance`, `core.check.evidence`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub type_impls: Vec<(TyId, Vec<ImplRef>)>,
+    /// How values end of each type here, or of a part of one, whose `drop`
+    /// borrows or gives something (`values.drop.call`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drops: Vec<DropOf>,
     /// What finds the proof at a node, in node order: at a [`ExprKind::Hole`]
     /// or [`ExprKind::Prove`] of `prove!(..) by s`, or a [`PrimProof::By`].
     /// `check` finds every proof whose node has no entry.
@@ -720,13 +724,28 @@ pub enum ImplRef {
     /// caller's terms (`T: Ord` met by `T: Ord`, or by a bound whose
     /// trait has `Ord` as a supertrait).
     Bound(TraitRef, TyId),
-    /// The one the compiler provides for a tuple of scopes
-    /// (`gen.scope.tuple`), with what meets the trait at each component.
+    /// The one the compiler provides: for a tuple (`gen.scope.tuple`), with
+    /// what meets the trait at each component, or `Drop` of the one type in
+    /// `elems`, which is `Discard` and has no `drop` of its own
+    /// (`values.drop.discard`).
     Builtin {
         r#trait: PathId,
         elems: Vec<TyId>,
         impls: Vec<ImplRef>,
     },
+}
+
+/// The `drop` that ends a value of type `ty`, and what its contract asks
+/// and gives there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DropOf {
+    pub ty: TyId,
+    pub by: ImplRef,
+    /// Borrowed by `&`.
+    pub needs: TyId,
+    /// Borrowed by `&mut`.
+    pub needs_mut: TyId,
+    pub gives: TyId,
 }
 
 /// A called function or trait member, with every argument the source left
@@ -1663,6 +1682,7 @@ mod tests {
             tys: vec![Ty::Bool, Ty::Tuple(vec![])],
             terms: vec![],
             type_impls: vec![],
+            drops: vec![],
             kind: DeclKind::Fn(FnDecl {
                 passed_on: vec![],
                 wheres: vec![],

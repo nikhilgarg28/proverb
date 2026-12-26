@@ -16,6 +16,7 @@ mod coherence;
 mod constants;
 mod count;
 mod defaults;
+mod dropping;
 mod exposure;
 mod finite;
 mod foreign;
@@ -2592,54 +2593,11 @@ fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
     out
 }
 
-/// Whether values of a type must be used exactly once
-/// (`types.class.discard`). `None`: not known here.
-fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
-    let i = &sigs.interner;
-    match i.global_kind(t) {
-        Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str => Some(false),
-        Kind::Std(Std::Ptr, _) => Some(false),
-        // a tuple or an array is linear when a part is
-        Kind::Tuple(l) => {
-            let mut any = Some(false);
-            for t in i.global_list(l) {
-                match linear(sigs, *t) {
-                    Some(true) => return Some(true),
-                    None => any = None,
-                    Some(false) => {}
-                }
-            }
-            any
-        }
-        Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
-        // logical values are copied and dropped freely
-        Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => Some(false),
-        // a function's address is `Copy` (`fn.pointer`)
-        Kind::FnPtr(..) => Some(false),
-        // linear when declared so, or when a `?Discard` parameter is given a
-        // linear type (`types.class.discard.param`)
-        Kind::Adt(id, l) => {
-            let a = sigs.adts.get(&id)?;
-            if a.not_discard {
-                return Some(true);
-            }
-            let mut any = Some(false);
-            for (g, t) in a.generics.iter().zip(i.global_list(l)) {
-                if !g.maybe_linear {
-                    continue;
-                }
-                match linear(sigs, *t) {
-                    Some(true) => return Some(true),
-                    None => any = None,
-                    Some(false) => {}
-                }
-            }
-            any
-        }
-        // a `?Discard` parameter does not count (`types.class.discard.param`)
-        Kind::Param(_) => Some(false),
-        _ => None,
-    }
+/// Whether only some code, or none, may let a value of a type go
+/// (`values.drop.discard`). `None`: not known here.
+fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
+    let mut store = ty::Types::new(&sigs.interner);
+    dropping::ending(&mut store, sigs, t).map(|e| e != dropping::Ending::Free)
 }
 
 /// What the class a struct or enum declares requires of its fields
@@ -2774,7 +2732,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
         let linear_parts: Vec<&(&str, Span, Ty, bool)> = parts
             .iter()
-            .filter(|(_, _, ty, logical)| !logical && linear(sigs, *ty) == Some(true))
+            .filter(|(_, _, ty, logical)| !logical && not_discard(sigs, *ty) == Some(true))
             .collect();
         let drops = sigs.drop_impl(adt.item);
         // a `Copy` value is duplicated and dropped freely, so it has no
@@ -3124,9 +3082,32 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 .map(|e| (e.projection, e.value))
                 .collect::<Vec<_>>()
         };
+        // `T: ?Discard + Drop<Gives = ()>` says which instances it is for
+        // (`values.drop.param`)
+        let on_drop = |b: &items::TraitApplication| {
+            Some(b.interface) == sigs.drop_trait
+                && matches!(sigs.interner.global_kind(b.receiver),
+                    Kind::Param(i) if imp.generics.get(i as usize).is_some_and(|g| g.maybe_linear))
+        };
+        let other: Vec<_> = imp.bounds.iter().filter(|b| !on_drop(b)).cloned().collect();
+        let gives_nothing = |e: &items::Equality| {
+            let Kind::Associated(tr, token, ..) = sigs.interner.global_kind(e.projection) else {
+                return false;
+            };
+            Some(tr) == sigs.drop_trait
+                && sigs.traits.get(&tr).is_some_and(|tr| {
+                    (tr.associated.iter()).any(|a| a.token == token && a.name == "Gives")
+                })
+                && matches!(sigs.interner.global_kind(e.value), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty())
+        };
+        let written: Vec<_> = (imp.equalities.iter())
+            .filter(|e| !gives_nothing(e))
+            .cloned()
+            .collect();
+        let equalities = bindings(&written);
         let same = own
-            && same_set(&imp.bounds, &adt.bounds)
-            && same_set(&bindings(&imp.equalities), &bindings(&adt.equalities))
+            && same_set(&other, &adt.bounds)
+            && same_set(&equalities, &bindings(&adt.equalities))
             && same_set(
                 &class_bounds(reader, sigs, imp.file, &imp.generics),
                 &class_bounds(reader, sigs, adt.file, &adt.generics),

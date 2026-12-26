@@ -58,6 +58,9 @@ pub enum Evidence<'p> {
     /// that each component of a tuple meets the trait, which the compiler
     /// then implements for it ([`TraitDecl::componentwise`])
     Components,
+    /// that a type is `Discard`, for `Drop`: the compiler supplies a `drop`
+    /// that needs and gives nothing (`values.drop.discard`)
+    Supplied,
     Implementation(&'p ImplDecl, Match),
 }
 
@@ -447,6 +450,13 @@ impl<'p> Environment<'p> {
         if self.interface(a.interface)?.typed {
             return self.typed_evidence(&a);
         }
+        if self.supplies_drop(&a)? {
+            return if self.classes(&a.receiver)?.discard {
+                Ok(Evidence::Supplied)
+            } else {
+                Err("nothing drops a value of the receiver".into())
+            };
+        }
         let (d, m) = self.head(&a)?;
         if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
             return Err("logical indices do not agree".into());
@@ -471,7 +481,7 @@ impl<'p> Environment<'p> {
         self.proven
             .iter()
             .filter_map(|(_, evidence, _)| match evidence {
-                Evidence::Bound | Evidence::Components => None,
+                Evidence::Bound | Evidence::Components | Evidence::Supplied => None,
                 Evidence::Implementation(declaration, _) => Some(*declaration),
             })
     }
@@ -502,6 +512,8 @@ impl<'p> Environment<'p> {
                 Evidence::Bound
             } else if self.components(&app).is_some() {
                 Evidence::Components
+            } else if self.supplies_drop(&app)? {
+                Evidence::Supplied
             } else {
                 let (d, m) = self.head(&app)?;
                 Evidence::Implementation(d, m)
@@ -533,6 +545,7 @@ impl<'p> Environment<'p> {
                 });
                 self.normalize(&Ty::Apply(Data::Tuple, values.collect(), vec![]))
             }
+            Evidence::Supplied => Ok(Ty::Apply(Data::Tuple, vec![], vec![])),
             Evidence::Implementation(d, m) => {
                 let definition = d
                     .associated
@@ -628,12 +641,15 @@ impl<'p> Environment<'p> {
                     let mut c = Classes {
                         copy: d.copy,
                         discard: d.discard,
-                        plain: d.discard && !d.drops,
+                        plain: d.discard && d.drops.is_none(),
                     };
+                    if let Some(own) = &d.drops {
+                        c.discard = d.discard && this.drops_freely(own, &subst);
+                    }
                     for f in &d.fields {
                         let f = this.classes(&subst.ty(f))?;
                         c.copy &= f.copy;
-                        c.discard &= d.drops || f.discard;
+                        c.discard &= d.drops.is_some() || f.discard;
                         c.plain &= f.plain;
                     }
                     if d.union {
@@ -643,6 +659,38 @@ impl<'p> Environment<'p> {
                 }
             })
         })
+    }
+    /// Whether `Drop` of the receiver is the compiler's to supply: the type
+    /// has no `drop` of its own.
+    fn supplies_drop(&self, a: &TraitApplication) -> Result<bool> {
+        let own = match &a.receiver {
+            Ty::Apply(Data::Item(id), ..) => {
+                self.catalog.data(*id).is_some_and(|d| d.drops.is_some())
+            }
+            _ => false,
+        };
+        Ok(self.interface(a.interface)?.drop && !own)
+    }
+    /// Whether a type's own `drop` applies, borrows nothing and gives
+    /// nothing, at these arguments (`values.drop.discard`).
+    fn drops_freely(&mut self, own: &OwnDrop, at: &Substitution) -> bool {
+        let applies = (own.bounds.iter()).all(|b| self.evidence(&at.application(b)).is_ok());
+        applies
+            && own.contract.iter().all(|t| {
+                let found = self.normalize(&at.ty(t));
+                found.is_ok_and(|t| self.partless(&t))
+            })
+    }
+    /// Whether a list of permissions has no parts (`perm.tuple.parts`).
+    fn partless(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Apply(Data::Tuple, parts, _) => parts.iter().all(|t| self.partless(t)),
+            Ty::Apply(Data::Item(id), sides, _) => {
+                self.catalog.data(*id).is_some_and(|d| d.merged)
+                    && sides.iter().all(|t| self.partless(t))
+            }
+            _ => false,
+        }
     }
     fn parameter(&self, p: Param) -> Result<&'p TypeParameter> {
         self.scope
@@ -793,6 +841,7 @@ mod tests {
                 fungible: false,
                 scope: false,
                 typed: false,
+                drop: false,
                 parameters: vec![],
                 indices: vec![Param::At(0)],
                 bounds: vec![],

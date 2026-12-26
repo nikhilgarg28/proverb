@@ -2170,6 +2170,16 @@ def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) :
       bs.mapIdx fun i (bounds, maybeLinear) =>
         { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }, maybeLinear } }
 
+/-- The evidence for the bounds of a type's own `drop`, `sig`: what the type
+holds at `args`, and for a bound `Drop` that only its `drop` has, the built-in
+one. -/
+def dropEvidence (params : List TyParam) (args : List Ty) (es : List Ev) (sig : FnSig KTm KTy) : List Ev :=
+  let own := evidenceFor params es
+  sig.typeParams.flatMap fun q =>
+    let held := (own.lookup q.name).getD []
+    let arg := ((sig.typeParams.map (·.name)).zip args).lookup q.name
+    held ++ (q.bounds.drop held.length).map fun _ => .impl discardImplName arg.toList [] []
+
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
@@ -2385,23 +2395,13 @@ each type that it is written to let go is `Discard` too. -/
 partial def isDiscardByDrop (P : Program) (n : Nat) (params : List TyParam) (args : List Ty)
     (es : List Ev) (f : String) : Bool :=
   (P.fns.lookup f).any fun sig =>
-    -- the evidence the type holds, and for a bound that only `drop` has, the
-    -- built-in one, which `bounded` says holds
-    let own := evidenceFor params es
-    let evs := sig.typeParams.map fun q =>
-      let held := (own.lookup q.name).getD []
-      let arg := ((sig.typeParams.map (·.name)).zip args).lookup q.name
-      (q.name, held ++ (q.bounds.drop held.length).map fun _ =>
-        .impl discardImplName arg.toList [] [])
     let bounded := (sig.typeParams.zip args).all fun (q, T) =>
       let declared := ((params.find? (·.name == q.name)).map (·.bounds.length)).getD 0
       q.bounds.length == declared || isDiscardF P n T
-    let at' (T : Ty) : Ty := P.partTyAt sig.typeParams args (evs.flatMap (·.2)) T
+    let at' (T : Ty) : Ty := P.partTyAt sig.typeParams args (dropEvidence params args es sig) T
     bounded && (sig.params.drop 1).all (fun q => isPartless P n (at' q.2.2)) &&
       match sig.ret with
-      | .owned R => match normTy P (at' R) with
-        | .tuple [] .. => true
-        | _ => false
+      | .owned R => isPartless P n (at' R)
       | .places _ => false
 
 /-- A value of the type may be discarded (`types.class.discard`,
@@ -4692,14 +4692,21 @@ def Program.discardDropFn (P : Program) (g : String) : Option (FnSig KTm KTy × 
   let (_, msig) ← t.members.find? (·.2.dropDef)
   let (drop, _) ← P.fns.find? (·.2.intrinsic == some .drop)
   let (self, _) ← msig.params.head?
+  -- a result with parts is a tuple of units, which gives nothing either
+  let units := match msig.ret with
+    | .owned (.tuple ts ..) => ts.length
+    | _ => 0
+  let R : Ty := .tuple (List.replicate units (.tuple []))
   let sig := { msig with
     typeParams := [{ name := "T" }]
     params := msig.params.zipIdx.map fun ((x, m, _), i) => (x, m, if i == 0 then .param "T" else .tuple [])
-    ret := .owned (.tuple []) }
+    ret := .owned R }
+  let last : Stmt KTm KTy := if units == 0 then .ret (.const .unit) [] else
+    .var "given" R (.assign (.loc "given") (.tuple (List.replicate units (.const .unit)))
+      (.ret (.copy (.loc "given")) []))
   pure (sig,
     .var "done" (.tuple []) (.assign (.loc "done")
-      (.call { callee := .fn drop, types := [.param "T"] } [.val (.move (.loc self))] [] [] [])
-      (.ret (.const .unit) [])))
+      (.call { callee := .fn drop, types := [.param "T"] } [.val (.move (.loc self))] [] [] []) last))
 
 /-- A built-in implementation's function: a tuple scope's, or the `drop` of a
 type that is `Discard`. -/

@@ -284,6 +284,9 @@ fn emit_function(
     let (mut kind, end) = e.fn_decl(decl, f)?;
     // the types evidence names may be indexed by the declaration's locals
     e.locals = std::mem::take(&mut kind.locals);
+    if !f.logic {
+        e.drops(decl, f)?;
+    }
     e.type_impls(decl)?;
     kind.locals = std::mem::take(&mut e.locals);
     let kind = if f.logic {
@@ -755,6 +758,10 @@ struct Emit<'a> {
     /// finds what meets the trait, by which Core normalizes them.
     projected: Vec<(t::TyId, ItemId, Vec<Ty>)>,
     type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
+    /// The types emitted whose values may end by a `drop` that borrows or
+    /// gives something ([`Self::drops`]).
+    droppable: Vec<Ty>,
+    drops: Vec<t::DropOf>,
     projected_copy: &'a [Ty],
     /// The projections a function's hidden type parameters `$whereN` stand
     /// for, each with its parameter's name: [`Self::finish`] writes the
@@ -891,6 +898,8 @@ impl<'a> Emit<'a> {
             assumed: &[],
             projected: Vec::new(),
             type_impls: Vec::new(),
+            droppable: Vec::new(),
+            drops: Vec::new(),
             projected_copy: &[],
             hidden: Vec::new(),
         }
@@ -927,6 +936,7 @@ impl<'a> Emit<'a> {
             terms: self.terms,
             kind,
             type_impls: self.type_impls,
+            drops: self.drops,
         }
     }
 
@@ -1024,6 +1034,48 @@ impl<'a> Emit<'a> {
         }
         self.bounded.clear();
         self.projected.clear();
+        Ok(())
+    }
+
+    /// The `drop` of each type whose values may end in the function by one
+    /// that borrows or gives something (`TypedDecl.drops`). `f` is the
+    /// function: a `drop` ends the parts of its own `self`.
+    fn drops(&mut self, at: Node<'_>, f: &FnSig) -> R<()> {
+        let mut types = std::mem::take(&mut self.droppable);
+        let own = f.owner.map(|id| &self.sigs.impls[id.0 as usize]);
+        let dropped = own.and_then(|imp| imp.application()).filter(|app| {
+            Some(app.interface) == self.sigs.drop_trait
+        });
+        if types.is_empty() && dropped.is_none() {
+            return Ok(());
+        }
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        if let Some(app) = dropped {
+            types.extend(crate::dropping::parts(&mut store, self.sigs, app.receiver));
+        }
+        let found = crate::founded::drops_called(
+            self.sigs,
+            &mut store,
+            self.owner,
+            self.assumed,
+            self.equalities,
+            types,
+        );
+        if found.is_empty() {
+            return Ok(());
+        }
+        self.read_more(at, store.into_local())?;
+        for crate::founded::DropFound { ty, by, lists } in found {
+            let [needs, needs_mut, gives] = lists;
+            let drop = t::DropOf {
+                ty: self.ty(at, ty)?,
+                by: self.impl_ref(at, &by)?,
+                needs: self.ty(at, needs)?,
+                needs_mut: self.ty(at, needs_mut)?,
+                gives: self.ty(at, gives)?,
+            };
+            self.drops.push(drop);
+        }
         Ok(())
     }
 
@@ -1602,6 +1654,9 @@ impl<'a> Emit<'a> {
     /// (`core.check.evidence`). The same checked type with other index
     /// terms is another emitted type.
     fn note_bounds(&mut self, id: t::TyId, ty: Ty) {
+        if self.may_need_drop(ty) && !self.droppable.contains(&ty) {
+            self.droppable.push(ty);
+        }
         let (item, l, projected) = match (self.view.kind(ty), &self.tys[id.0 as usize]) {
             (Kind::Adt(item, l), t::Ty::Adt { .. })
                 if (self.sigs.adts.get(&item)).is_some_and(|a| !a.bounds.is_empty()) =>
@@ -1625,6 +1680,21 @@ impl<'a> Emit<'a> {
         };
         if !noted.iter().any(|(t, ..)| *t == id) && !self.type_impls.iter().any(|(t, _)| *t == id) {
             noted.push((id, item, parts));
+        }
+    }
+
+    /// Whether a value of `ty`, leaving out what its parts say, may end by a
+    /// `drop` that borrows or gives something.
+    fn may_need_drop(&self, ty: Ty) -> bool {
+        match self.view.kind(ty) {
+            Kind::Adt(item, _) => (self.sigs.adts.get(&item)).is_some_and(|adt| {
+                !adt.not_discard
+                    && (adt.generics.iter().any(|g| g.maybe_linear)
+                        || self.sigs.drop_impl(item).is_some())
+            }),
+            Kind::Param(_) | Kind::Associated(..) => (self.assumed.iter())
+                .any(|b| Some(b.interface) == self.sigs.drop_trait && b.receiver == ty),
+            _ => false,
         }
     }
 
@@ -2778,12 +2848,15 @@ impl<'a> Emit<'a> {
                 t::ImplRef::Bound(r, receiver)
             }
             CallImpl::Builtin { goal, nested } => {
-                let Kind::Tuple(elems) = self.view.kind(goal.receiver) else {
-                    return unsupported(at, "a built-in implementation for no tuple");
+                let elems = match self.view.kind(goal.receiver) {
+                    // the `drop` of a type that is `Discard`
+                    _ if Some(goal.interface) == self.sigs.drop_trait => vec![goal.receiver],
+                    Kind::Tuple(elems) => self.view.list(elems).to_vec(),
+                    _ => return unsupported(at, "a built-in implementation for no tuple"),
                 };
                 t::ImplRef::Builtin {
                     r#trait: self.path(item_path(self.resolved, self.sigs, goal.interface)),
-                    elems: (self.view.list(elems).to_vec().into_iter())
+                    elems: (elems.into_iter())
                         .map(|t| self.ty(at, t))
                         .collect::<R<_>>()?,
                     impls: (nested.iter())

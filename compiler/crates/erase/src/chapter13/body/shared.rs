@@ -2218,6 +2218,12 @@ impl Fx<'_, '_> {
             let sig = self
                 .read_sig(f)
                 .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+            let closed = close_sig(self.cx, &sig, &bind(&sig.type_params, args)?, &vec![]);
+            // Nothing calls the glue of a type whose `drop` asks or gives
+            // (`values.drop.discard`).
+            let Some(given) = super::drops_freely(&closed) else {
+                return Ok(self.emit(Stmt::Block(vec![])));
+            };
             let mut out = vec![];
             for u in args {
                 let r = self.record(u)?;
@@ -2241,9 +2247,17 @@ impl Fx<'_, '_> {
                 }
             }
             out.push(Arg::Value(Operand::Read(Place::local(x))));
+            let start = self.stmts.len();
+            for (_, (mode, t)) in closed.params.iter().skip(1) {
+                self.lend_nothing(*mode, t, &mut out)?;
+            }
             let g = self.shared_callee(f);
-            let u = self.temp(RTy::unit());
-            return Ok(self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out))));
+            let ret = self.rty(given)?;
+            let u = self.temp(ret);
+            self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out)));
+            let mut block = vec![];
+            self.flush(start, &mut block);
+            return Ok(self.emit(Stmt::Block(block)));
         }
         let layout = self.layout(t)?;
         let parts = |fx: &mut Self, ts: &[Ty], offs: &[Option<Operand>]| -> Result<Vec<StmtId>> {
@@ -3245,6 +3259,14 @@ fn drop_targets(cx: &Cx<'_>, t: &Ty, out: &mut Vec<c::Target>) {
     match &t {
         Ty::Named { args, evidence, .. } => {
             if let Some(f) = cx.drop_fn(&t) {
+                // a `drop` that asks or gives runs only where it is called
+                let free = cx.signature(f).is_some_and(|sig| {
+                    let s = bind(&sig.type_params, args);
+                    s.is_ok_and(|s| super::drops_freely(&close_sig(cx, &sig, &s, &vec![])).is_some())
+                });
+                if !free {
+                    return;
+                }
                 out.push(c::Target {
                     callee: Callee::Fn { g: f.into() },
                     types: args.clone(),
@@ -3291,6 +3313,15 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     let sig = cx.signature(name)?;
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
+    }
+    // What a type's `drop` asks and gives is known only at the type, so a
+    // function that ends values of any type is specialized.
+    let ends = |p: &c::TyParam| {
+        let drop = c::kernel::drop_trait(cx.p);
+        drop.is_some_and(|d| p.bounds.iter().any(|b| b.r#trait == d.name))
+    };
+    if sig.type_params.iter().any(ends) {
+        return Some(Requirement::concrete());
     }
     // The shared table ABI only has entries for owned results. Even
     // forwarding a table needs a representable entry for every accessor.

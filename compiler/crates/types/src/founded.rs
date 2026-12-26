@@ -6,6 +6,7 @@
 //! search for implementations needs to end; no other analysis runs.
 
 use crate::codes;
+use crate::dropping::{Ending, ending};
 use crate::items::{Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
 use crate::revise::Row;
 use crate::ty::{Kind, Store, Ty};
@@ -916,6 +917,10 @@ impl<'s> Solver<'s> {
                 let parts: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
                 match self.output(store, owner, token, &parts, depth) {
                     Some(value) => return self.resolve(store, value, depth + 1),
+                    // what a type needs that any code may let go
+                    None if self.drops_freely(store, owner, &parts) => {
+                        Kind::Tuple(store.mk_list(&[]))
+                    }
                     None => Kind::Associated(owner, token, l, own),
                 }
             }
@@ -934,6 +939,22 @@ impl<'s> Solver<'s> {
         let t = store.mk(kind);
         let fixed = self.fixed.iter().find(|e| e.projection == t);
         fixed.map_or(t, |e| e.value)
+    }
+
+    /// Whether `parts` applies `Drop` to a type that is `Discard`: with no
+    /// `drop` of its own, the compiler supplies one that asks nothing
+    /// (`values.drop.discard`).
+    fn drops_freely(
+        &self,
+        store: &mut crate::ty::Types<'_>,
+        interface: ItemId,
+        parts: &[Ty],
+    ) -> bool {
+        Some(interface) == self.sigs.drop_trait
+            && (parts.first()).is_some_and(|&t| match store.kind(t) {
+                Kind::Param(_) | Kind::Associated(..) => false,
+                _ => ending(store, self.sigs, t) == Some(Ending::Free),
+            })
     }
 
     /// The value the implementation whose head matches gives an associated
@@ -1158,6 +1179,12 @@ impl<'s> Solver<'s> {
                     })
                 });
             return (met.then_some(crate::check::CallImpl::Bound(goal)), 0, 0);
+        }
+        if self.drops_freely(store, goal.interface, &[goal.receiver])
+            && !matches!(store.kind(goal.receiver), Kind::Adt(id, _) if self.sigs.drop_impl(id).is_some())
+        {
+            let nested = vec![];
+            return (Some(crate::check::CallImpl::Builtin { goal, nested }), 0, 0);
         }
         if !self.counting {
             return self.by_implementation(store, &goal);
@@ -1511,6 +1538,73 @@ pub(crate) fn own_projection(
     t: Ty,
 ) -> Ty {
     Solver::new(sigs, own).resolve(store, t, 0)
+}
+
+/// The `drop` that ends a value: the type, what meets `Drop` for it, and
+/// what it gives `Needs`, `NeedsMut` and `Gives`.
+pub(crate) struct DropFound {
+    pub ty: Ty,
+    pub by: crate::check::CallImpl,
+    pub lists: [Ty; 3],
+}
+
+/// The `drop` of each of `types`, or of the parts of one that has none of its
+/// own, where it borrows or gives something (`values.drop.call`), under the
+/// bounds `assumed` and the associated types that `equalities` fix.
+pub(crate) fn drops_called(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    own: Option<crate::items::ImplId>,
+    assumed: &[TraitApplication],
+    equalities: &[crate::items::Equality],
+    mut types: Vec<Ty>,
+) -> Vec<DropFound> {
+    let Some(interface) = sigs.drop_trait else {
+        return Vec::new();
+    };
+    let members = ["Needs", "NeedsMut", "Gives"].map(|name| {
+        let declared = &sigs.traits.get(&interface)?.associated;
+        declared.iter().find(|a| a.name == name).map(|a| a.token)
+    });
+    let [Some(needs), Some(needs_mut), Some(gives)] = members else {
+        return Vec::new();
+    };
+    let mut solver = Solver::new(sigs, own);
+    solver.fixed = equalities;
+    solver.assume(store, assumed);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    types.reverse();
+    while let Some(ty) = types.pop() {
+        if !seen.insert(ty) {
+            continue;
+        }
+        let open = matches!(store.kind(ty), Kind::Param(_) | Kind::Associated(..));
+        if !open {
+            if ending(store, sigs, ty) != Some(Ending::Called) {
+                continue;
+            }
+            if !matches!(store.kind(ty), Kind::Adt(item, _) if sigs.drop_impl(item).is_some()) {
+                types.extend(crate::dropping::parts(store, sigs, ty).into_iter().rev());
+                continue;
+            }
+        }
+        let goal = TraitApplication {
+            interface,
+            receiver: ty,
+            arguments: vec![],
+        };
+        let Some(by) = solver.evidence(store, &goal) else {
+            continue;
+        };
+        let lists = [needs, needs_mut, gives].map(|member| {
+            let (of, none) = (store.mk_list(&[ty]), store.mk_list(&[]));
+            let t = store.mk(Kind::Associated(interface, member, of, none));
+            solver.resolve(store, t, 0)
+        });
+        out.push(DropFound { ty, by, lists });
+    }
+    out
 }
 
 /// What meets the trait of the projection `<parts[0] as item<parts[1..]>>`

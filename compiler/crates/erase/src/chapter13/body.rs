@@ -705,6 +705,16 @@ impl Fx<'_, '_> {
                     out.push(Arg::Value(o));
                 }
             }
+            // the value that a `drop` ends, which it takes by its place
+            (
+                CMode::Mut,
+                CArg::Val {
+                    o: c::Operand::Move { p },
+                },
+            ) => {
+                let place = self.place(p)?;
+                self.lend_places(mode, place, out)?;
+            }
             (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps })
             | (CMode::Mut, CArg::Muts { ps, .. }) => {
                 for p in ps {
@@ -760,7 +770,7 @@ impl Fx<'_, '_> {
             return Ok(None);
         };
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
-            return self.drop_call(&types, args).map(Some);
+            return self.drop_call(&types, args, &sig.ret).map(Some);
         }
         // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
         // layout; a type with no runtime part has size 0 and alignment 1.
@@ -796,14 +806,33 @@ impl Fx<'_, '_> {
     }
 
     /// `drop<T>(move p)` at a concrete `T` (`core.ctx.drop`): a call of
-    /// `T`'s drop glue on `p`, or nothing for a type with no cleanup.
-    fn drop_call(&mut self, types: &[Ty], args: &[CArg]) -> Result<Value> {
+    /// `T`'s drop glue on `p`, or nothing for a type with no cleanup. The
+    /// `drop` of a type that is `Discard` is the same call, with arguments
+    /// after `p` that lend nothing and a result `ret` that gives nothing.
+    fn drop_call(&mut self, types: &[Ty], args: &[CArg], ret: &c::FnResult) -> Result<Value> {
+        let value = self.drop_value(types, args)?;
+        let c::FnResult::Owned { ty } = ret else {
+            return Err(unsupported("a drop that yields a place"));
+        };
+        let rt = self.rty(ty)?;
+        let units = match ty {
+            Ty::Tuple { elems, .. } if !elems.is_empty() => elems.len(),
+            _ => return Ok(value),
+        };
+        let done = self.temp(RTy::unit());
+        self.emit(Stmt::Assign(Place::local(done), value));
+        let sid = self.type_id(rt).0;
+        Ok(Value::Struct(sid, vec![Operand::Unit; units]))
+    }
+
+    fn drop_value(&mut self, types: &[Ty], args: &[CArg]) -> Result<Value> {
         let (
             [t],
             [
                 CArg::Val {
                     o: c::Operand::Move { p },
                 },
+                ..,
             ],
         ) = (types, args)
         else {
@@ -858,11 +887,9 @@ impl Fx<'_, '_> {
             }
             Ok::<_, crate::Error>(out)
         };
-        // the type's own evidence for its bounds, which its drop function's
-        // match (`core.check.drop-def`)
-        if let (Some(f), Ty::Named { args, evidence, .. }) = (self.cx.drop_fn(t), t) {
-            let id = self.callee(f, args.clone(), evidence.0.clone())?;
-            return Ok(call(self, id, p));
+        if let (Some(f), Ty::Named { name, args, evidence, .. }) = (self.cx.drop_fn(t), t) {
+            let declared = self.cx.type_params_of(name);
+            return self.own_drop(p, f, declared, args, &evidence.0);
         }
         if let Ty::Array { elem, len } = t {
             // Each element's glue, first to last, in a loop over the index.
@@ -933,6 +960,68 @@ impl Fx<'_, '_> {
         };
         let stmts = calls.into_iter().map(|(g, q)| call(self, g, q)).collect();
         Ok(self.emit(Stmt::Block(stmts)))
+    }
+
+    /// The call that ends the value at `p` by `f`, the `drop` of its type, at
+    /// the type's own parameters `own`, its arguments and its evidence. Nothing calls the glue of a type
+    /// whose `drop` borrows or gives something (`values.drop.discard`), so
+    /// that has no work.
+    fn own_drop(
+        &mut self,
+        p: Place,
+        f: &str,
+        own: &[c::TyParam],
+        args: &[Ty],
+        held: &[c::Ev],
+    ) -> Result<StmtId> {
+        let sig = self
+            .read_sig(f)
+            .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+        // the evidence the type holds, and the built-in one for a bound `Drop`
+        // that only its `drop` has (`core.check.drop-def`)
+        let mut held = held.iter().cloned();
+        let mut evs = vec![];
+        for (at, (q, t)) in sig.type_params.iter().zip(args).enumerate() {
+            let declared = own.get(at).map_or(0, |p| p.bounds.len());
+            evs.extend(held.by_ref().take(declared));
+            evs.extend((declared..q.bounds.len()).map(|_| c::kernel::discard_ev(t.clone())));
+        }
+        let s = bind(&sig.type_params, args)?;
+        let es = c::kernel::evidence_for(&sig.type_params, &evs);
+        let closed = close_sig_ev(self.cx, &sig, &s, &es, &self.scope);
+        let Some(given) = drops_freely(&closed) else {
+            return Ok(self.emit(Stmt::Block(vec![])));
+        };
+        let start = self.stmts.len();
+        let mut with = vec![Arg::Mutable(p)];
+        for (_, (mode, t)) in closed.params.iter().skip(1) {
+            self.lend_nothing(*mode, t, &mut with)?;
+        }
+        let ret = self.rty(given)?;
+        let id = self.callee(f, args.to_vec(), evs)?;
+        let u = self.new_local(&format!("$u{}", self.locals.len()), ret);
+        self.emit(Stmt::Assign(Place::local(u), Value::Call(id, with)));
+        let mut out = vec![];
+        self.flush(start, &mut out);
+        Ok(self.emit(Stmt::Block(out)))
+    }
+
+    /// The arguments that lend a value of the type `t`, which has no parts.
+    fn lend_nothing(&mut self, mode: CMode, t: &Ty, out: &mut Vec<Arg>) -> Result<()> {
+        let Ty::Tuple { elems, .. } = t else {
+            return Err(unsupported("a permission where there is none"));
+        };
+        for t in elems {
+            match t {
+                Ty::Tuple { elems, .. } if elems.is_empty() => {
+                    let place = Place::local(self.temp(RTy::unit()));
+                    self.emit(Stmt::Assign(place.clone(), Value::Use(Operand::Unit)));
+                    out.push(lend(mode, place));
+                }
+                t => self.lend_nothing(mode, t, out)?,
+            }
+        }
+        Ok(())
     }
 
     /// A total operation on an integer's bits or bytes (`ops.int.bit-methods`,
@@ -2365,6 +2454,22 @@ pub(crate) fn member_fn(
     Ok((g.clone(), all, evs))
 }
 
+/// A normalized type of permissions with none in it (`Kernel.isPartless`).
+fn partless(t: &Ty) -> bool {
+    matches!(t, Ty::Tuple { elems, .. } if elems.iter().all(partless))
+}
+
+/// The result of a `drop` that borrows no permission and gives none, so that
+/// a value goes without a call in the source (`values.drop.discard`); `None`
+/// for any other `drop`. The signature is closed.
+fn drops_freely(sig: &c::FnSig) -> Option<&Ty> {
+    let c::FnResult::Owned { ty } = &sig.ret else {
+        return None;
+    };
+    let nothing = partless(ty) && sig.params.iter().skip(1).all(|q| partless(&q.1.1));
+    nothing.then_some(ty)
+}
+
 /// What a call runs: the function, its type arguments, the evidence for
 /// its bounds there, and its signature at them.
 pub(crate) type Resolved = (String, Vec<Ty>, Vec<c::Ev>, c::FnSig);
@@ -2457,10 +2562,9 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
         match i {
             Some(i) => self.cx.runtime_signature(i).map(std::borrow::Cow::Borrowed),
-            None => self
-                .cx
-                .tuple_scope_fn(name)
-                .map(|(s, _)| std::borrow::Cow::Owned(s)),
+            None => (self.cx)
+                .built_in_signature(name)
+                .map(std::borrow::Cow::Owned),
         }
     }
 
