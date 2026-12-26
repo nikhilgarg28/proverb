@@ -6772,6 +6772,7 @@ mod comparison_tests {
     use c::tree::apps;
     use c::tree::{and_prop, eq, id, lam, not_prop, var};
     use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+    use std::sync::Arc;
 
     fn konst(name: &str) -> T {
         c::tree::c(name, &[])
@@ -6793,7 +6794,7 @@ mod comparison_tests {
         let k = c::kernel::Kernel::new(st, c::prelude());
         let nat = c::tree::c("Nat", &[]);
         let scalar = c::ShapeTree::Scalar {
-            r#type: Box::new(nat.clone()),
+            r#type: Arc::new(nat.clone()),
         };
         let pair = T::ShapeTy {
             s: c::tree::positional("Pair", vec![scalar.clone(), scalar]),
@@ -6808,15 +6809,15 @@ mod comparison_tests {
             ),
         ];
         let updated = T::SetField {
-            t: Box::new(var("old")),
+            t: Arc::new(var("old")),
             f: "0".into(),
-            v: Box::new(var("fresh")),
+            v: Arc::new(var("fresh")),
         };
         let goal = |field: &str| {
             eq(
                 nat.clone(),
                 T::Field {
-                    t: Box::new(updated.clone()),
+                    t: Arc::new(updated.clone()),
                     f: field.into(),
                 },
                 var("next"),
@@ -6833,13 +6834,13 @@ mod comparison_tests {
     fn a_field_assigned_the_value_it_had_is_no_change() {
         let st = &mut c::new_store();
         let field = |t: &T, f: &str| T::Field {
-            t: Box::new(t.clone()),
+            t: Arc::new(t.clone()),
             f: f.into(),
         };
         let set = |t: T, f: &str, v: T| T::SetField {
-            t: Box::new(t),
+            t: Arc::new(t),
             f: f.into(),
-            v: Box::new(v),
+            v: Arc::new(v),
         };
         let old = var("old");
         let kept = set(old.clone(), "0", field(&old, "0"));
@@ -6933,8 +6934,8 @@ mod comparison_tests {
             let nat = prop(st, &konst("Nat"));
             let n = c::TmTree::Bound { i: 0 };
             let under = c::TmTree::Pi {
-                domain: Box::new(konst("Nat")),
-                body: Box::new(apps(
+                domain: Arc::new(konst("Nat")),
+                body: Arc::new(apps(
                     konst("test::relation"),
                     [eq(konst("Nat"), n.clone(), n)],
                 )),
@@ -7114,8 +7115,8 @@ mod comparison_tests {
         let le = |a, b| apps(konst("Nat.le"), [var(a), var(b)]);
         let (p, q, r) = (le("x", "y"), le("y", "z"), le("z", "x"));
         let implies = |a: &T, b: &T| T::Pi {
-            domain: Box::new(a.clone()),
-            body: Box::new(b.clone()),
+            domain: Arc::new(a.clone()),
+            body: Arc::new(b.clone()),
         };
         let either = apps(konst("Or"), [p.clone(), q.clone()]);
         let goal = prop(st, &r);
@@ -7220,8 +7221,8 @@ mod comparison_tests {
         let (p, q, r) = (le("x", "y"), le("y", "z"), le("z", "x"));
         let goal = not_prop(and_prop(p.clone(), q));
         let rule = T::Pi {
-            domain: Box::new(r.clone()),
-            body: Box::new(goal.clone()),
+            domain: Arc::new(r.clone()),
+            body: Arc::new(goal.clone()),
         };
         let mut l = vec![
             ("x".into(), nat.clone()),
@@ -7300,8 +7301,8 @@ mod comparison_tests {
             )
         };
         let first = T::Model {
-            t: Box::new(var("x")),
-            r: Box::new(order.clone()),
+            t: Arc::new(var("x")),
+            r: Arc::new(order.clone()),
         };
         let locals = vec![
             ("P".into(), prop(st, &T::Sort { u: 0 })),
@@ -7315,7 +7316,7 @@ mod comparison_tests {
                     &eq(
                         T::ShapeTy {
                             s: c::ShapeTree::Scalar {
-                                r#type: Box::new(order.clone()),
+                                r#type: Arc::new(order.clone()),
                             },
                         },
                         var("x"),
