@@ -7,6 +7,7 @@
 // A step takes the deposit and leaves another one, all at once.
 
 use foundation::bytes::Block;
+use foundation::corp::atomic::known::Known;
 use foundation::corp::{Corp, Holding, View, exchanges, view, view_recs_at};
 use foundation::logical::{Exists, Model, Nat, Snap, congr, funext, pow, subst, to_nat, trans};
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, id_eq, id_eq_of, typeid};
@@ -47,8 +48,32 @@ pub struct AcqRel {}
 #[derive(Copy)]
 pub struct SeqCst {}
 
+// The traits below are for the types of this module alone, since a backend
+// has to know what they stand for: nobody else can name `Known`.
+mod known {
+    pub trait Known {}
+}
+
+impl Known for Relaxed {}
+
+impl Known for Acquire {}
+
+impl Known for Release {}
+
+impl Known for AcqRel {}
+
+impl Known for SeqCst {}
+
+impl Known for usize {}
+
+impl Known for u64 {}
+
+impl Known for u32 {}
+
+impl Known for bool {}
+
 // An order for a step that reads and writes in one.
-pub trait StepOrder {
+pub trait StepOrder: Known {
     logic fn acquires() -> bool;
 
     logic fn releases() -> bool;
@@ -125,10 +150,50 @@ pub logic fn steps_at<K: ?Send + Corp, T: Typed>(x: <K as Corp>::Stake, a: Loc) 
                 )
 }
 
-// A deposit that owns nothing (`corp.owns`), so that no stored value is
-// lost, or its own owner, by lying at a place that nobody can reach.
+// A deposit that owns nothing (`corp.owns`).
 pub logic fn bare<K: ?Send + Corp>(d: <K as Corp>::Stake) -> Prop {
     forall |l: Loc| !K::owns(d, l)
+}
+
+// A Corp whose deposits may own something: whenever such a deposit lies at
+// `l`, another claim owns `l`, and that one is no deposit, wherever it might
+// lie. A claim that owns something can't be dropped, so what lies at a place
+// always has somebody who can still get at it.
+pub logic fn anchored<K: ?Send + Corp>() -> Prop {
+    forall |l: Loc|
+        forall |w: Word|
+            forall |d: <K as Corp>::Stake|
+                K::brings(l, w, d)
+                    ==> (
+                        bare<K>(d)
+                            || (
+                                (
+                                    forall |v: View|
+                                        forall |rest: <K as Corp>::Stake|
+                                            K::books(v, <<K as Corp>::Stake as Charter>::join(d, rest)) ==> K::owns(rest, l)
+                                )
+                                    && (
+                                        forall |b: Loc|
+                                            forall |u: Word| forall |o: <K as Corp>::Stake| K::brings(b, u, o) ==> !K::owns(o, l)
+                                    )
+                            )
+                    )
+}
+
+// What may be left at a place: nothing of value, or something that stays in
+// reach.
+pub logic fn may_lie<K: ?Send + Corp>(d: <K as Corp>::Stake) -> Prop {
+    bare<K>(d) || anchored<K>()
+}
+
+pub logic fn bare_may<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(bare<K>(d))) -> @(may_lie<K>(d)) {
+    let opened: @(unfold!(may_lie<K>(d))) = _;
+    opened
+}
+
+pub logic fn anchored_may<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(anchored<K>())) -> @(may_lie<K>(d)) {
+    let opened: @(unfold!(may_lie<K>(d))) = _;
+    opened
 }
 
 // The step gives `s`, finds `d` and leaves `left` with `w`. It gets `late`,
@@ -147,7 +212,7 @@ pub logic fn step<K: ?Send + Corp>(
     e: <K as Corp>::Stake,
 ) -> Prop {
     K::brings(a, w, left)
-        && bare<K>(left)
+        && may_lie<K>(left)
         && exchanges<K>(
             <<K as Corp>::Stake as Charter>::join(s, d),
             <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(free, late), left),
@@ -224,7 +289,7 @@ pub logic fn step_late<K: ?Send + Corp>(
     w: Word,
     e: <K as Corp>::Stake,
     there: @(K::brings(a, w, left)),
-    owns: @(bare<K>(left)),
+    owns: @(may_lie<K>(left)),
     all: @(exchanges<K>(<<K as Corp>::Stake as Charter>::join(s, d), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::empty(), late), left))),
 ) -> @(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e)) {
     let opened: @(unfold!(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e))) = _;
@@ -244,7 +309,7 @@ pub logic fn step_free<K: ?Send + Corp>(
     e: <K as Corp>::Stake,
     u: Word,
     there: @(K::brings(a, w, left)),
-    owns: @(bare<K>(left)),
+    owns: @(may_lie<K>(left)),
     all: @(exchanges<K>(<<K as Corp>::Stake as Charter>::join(s, d), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(free, late), left))),
     after: @(K::brings(a, u, e)),
     same: @(K::overwritten(a) ==> e === d),
@@ -357,7 +422,7 @@ fn fence_acquiring<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder,
     needs(@(F::acquires() === true));
 
 // The unsigned integers that steps count with. They wrap at `modulus`.
-pub trait Counter {
+pub trait Counter: Known {
     logic fn number(v: Snap<Self>) -> Nat;
 
     logic fn modulus() -> Nat;
@@ -369,7 +434,7 @@ impl Counter for usize {
     }
 
     logic fn modulus() -> Nat {
-        pow(2, 64)
+        pow(2, 8 * layout_size<usize>())
     }
 }
 
@@ -457,7 +522,7 @@ fn fetch_sub<
 // Orders of a load and of a store
 // ---------------------------------------------------------------------
 
-pub trait LoadOrder {
+pub trait LoadOrder: Known {
     logic fn acquires() -> bool;
 }
 
@@ -479,7 +544,7 @@ impl LoadOrder for SeqCst {
     }
 }
 
-pub trait StoreOrder {
+pub trait StoreOrder: Known {
     logic fn releases() -> bool;
 }
 
@@ -506,7 +571,7 @@ impl StoreOrder for SeqCst {
 // ---------------------------------------------------------------------
 
 // The types that atomic steps read and write.
-pub trait Atom {
+pub trait Atom: Known {
     logic fn word(v: Snap<Self>) -> Word;
 }
 
@@ -548,7 +613,7 @@ pub logic fn begins<K: ?Send + Corp, T: Typed>(
     y: <K as Corp>::Stake,
 ) -> Prop {
     K::brings(a, w, d)
-        && bare<K>(d)
+        && may_lie<K>(d)
         && (
             forall |m: Mem|
                 forall |rest: <K as Corp>::Stake|
@@ -572,7 +637,7 @@ pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
     d: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
     lies: @(K::brings(a, w, d)),
-    owns: @(bare<K>(d)),
+    owns: @(may_lie<K>(d)),
     h: @(
             forall |m: Mem|
                 forall |rest: <K as Corp>::Stake|
@@ -771,7 +836,7 @@ pub logic fn overwrites<K: ?Send + Corp>(
 ) -> Prop {
     K::overwritten(a)
         && K::brings(a, w, left)
-        && bare<K>(left)
+        && may_lie<K>(left)
         && exchanges<K>(s, <<K as Corp>::Stake as Charter>::join(free, left))
 }
 

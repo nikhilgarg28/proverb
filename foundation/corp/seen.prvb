@@ -2,7 +2,7 @@
 // it, proved with what a Corp sees of memory: its own blocks and records.
 
 use foundation::bytes::Block;
-use foundation::corp::atomic::{Atom, bare, begins, begins_of, ends, ends_of};
+use foundation::corp::atomic::{Atom, begins, begins_of, ends, ends_of, may_lie};
 use foundation::corp::{
     Corp, View, view, view_blocks_at, view_blocks_other, view_blocks_own, view_rec_blocks, view_rec_other,
     view_rec_same, view_recs_at, view_recs_own,
@@ -190,7 +190,7 @@ pub logic fn begins_by<K: ?Send + Corp, T: Typed>(
     d: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
     lies: @(K::brings(a, w, d)),
-    owns: @(bare<K>(d)),
+    owns: @(may_lie<K>(d)),
     h: @(
         forall |v: View|
             forall |rest: <K as Corp>::Stake|
