@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant that needs its own value through a field of another constant an error?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Literal)]\nstruct S { b: [u8; C] }\nconst W: S = S { b: [0; C] };\nconst C: usize = W.b.len() + 1;\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

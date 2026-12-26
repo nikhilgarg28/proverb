@@ -16,6 +16,7 @@ allocator/mem-block-early-return.reject.prvb:25 P0316: reported
 allocator/mem-block-in-use.reject.prvb:14 P0316: reported
 allocator/move-hole.reject.prvb:21 P0312: reported
 allocator/move-occupied.reject.prvb:21 P0312: reported
+allocator/no-global-allocator.reject.prvb:5 P0103: wrong: reports P0100
 allocator/origin-alias-in-parens.reject.prvb:12 P0290: reported
 allocator/origin-alias-of-inline.reject.prvb:12 P0290: reported
 allocator/origin-associated-const.reject.prvb:16 P0290: reported
@@ -139,7 +140,7 @@ fn-contract/mutable-contracts-entry-final-variant-4.reject.prvb:11 P0312: report
 fn-contract/mutable-contracts-entry-final-variant-5.reject.prvb:16 P0312: reported
 fn-contract/mutable-contracts-entry-final-variant-6.reject.prvb:11 P0312: reported
 fn-contract/mutable-primitive-requirements-variant-2.reject.prvb:57 P0224: not yet: a generic logical argument this call does not determine
-fn-contract/mutable-primitive-requirements-variant-3.reject.prvb:53 P0224: not yet: a call whose implementations the compiler could not find
+fn-contract/mutable-primitive-requirements-variant-3.reject.prvb:53 P0224: wrong: reports P0334
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb:63 P0210: reported
 fn-contract/mutable-primitive-requirements-variant-5.reject.prvb:63 P0224: not yet: a generic logical argument this call does not determine
 fn-contract/mutual-contracts-across-files-variant-2.reject.prvb:19 P0312: reported
@@ -208,6 +209,7 @@ gen-equiv-laws/symm-missing.reject.prvb:8 P0225: reported
 gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
 gen-exact-equiv/derive-inexact-field.reject.prvb:22 P0225: reported
 gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: reported
+gen-exact-equiv/generic-enum-hole-inexact.reject.prvb:9 P0312: reported
 gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
 gen-exact-equiv/helper-needs-exact.reject.prvb:8 P0225: reported
 gen-exact-equiv/key-only.reject.prvb:24 P0312: reported
@@ -248,6 +250,9 @@ gen-impl/std-member-contracts-variant-2.reject.prvb:4 P0103: reported
 gen-impl/std-member-contracts.reject.prvb:4 P0103: reported
 gen-impl/trait-signatures-structural.reject.prvb:4 P0200: reported
 gen-impl/unused-false-implementation.reject.prvb:4 P0312: reported
+gen-infer/allocator-nothing-says.reject.prvb:8 P0334: reported
+gen-infer/none-alone.reject.prvb:6 P0334: reported
+gen-infer/unused-parameter-of-call.reject.prvb:12 P0334: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
 gen-member/qualified-unknown-trait-step.reject.prvb:6 P0100: reported
@@ -683,7 +688,7 @@ machine/store-over-linear.reject.prvb:11 P0312: reported
 machine/store-without-owner.reject.prvb:34 P0312: wrong: reports P0201
 machine/write-without-owner.reject.prvb:45 P0312: wrong: reports P0201
 mem-alloc/free-interior.reject.prvb:9 P0224: wrong: reports P0203
-mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a call the compiler could not resolve to a function
+mem-alloc/free-with-empty-block.reject.prvb:12 P0312: wrong: reports P0334
 mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: this type
 mem-alloc/raw-to-other-allocator.reject.prvb:12 P0312: reported
 mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: wrong: reported on line 13
@@ -693,6 +698,7 @@ mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: this type
 mem-containers/linked-list-value.reject.prvb:11 P0312: reported
 mem-containers/vec-index-past-end.reject.prvb:11 P0312: reported
 mem-containers/vec-not-released.reject.prvb:8 P0311: reported
+mem-containers/vec-without-allocator.reject.prvb:5 P0201: reported
 mem-frac/write-with-half.reject.prvb:9 P0224: not yet: a permission the compiler could not type
 mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
 mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
@@ -811,7 +817,7 @@ ops-try/plain-operand.reject.prvb:5 P0225: reported
 ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
-ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: wrong: reported on line 12
+ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-gone-at-break.reject.prvb:37 P0316: reported
 ops-using/deed-gone-at-return.reject.prvb:36 P0316: reported
@@ -900,8 +906,8 @@ perm-deed/deed-calls-dependent-results-variant-2.reject.prvb:48 P0200: reported
 perm-deed/deed-calls-logical-results-variant-2.reject.prvb:48 P0300: reported
 perm-deed/deed-calls-logical-results-variant-3.reject.prvb:52 P0200: reported
 perm-deed/deed-calls-logical-results-variant-4.reject.prvb:45 P0200: not yet: returning a standalone logical value from a runtime function is not supported yet
-perm-deed/deed-contract-implicit-inputs-variant-2.reject.prvb:71 P0224: not yet: a call whose implementations the compiler could not find
-perm-deed/deed-contract-implicit-inputs-variant-3.reject.prvb:80 P0224: not yet: a call whose implementations the compiler could not find
+perm-deed/deed-contract-implicit-inputs-variant-2.reject.prvb:71 P0224: wrong: reports P0334
+perm-deed/deed-contract-implicit-inputs-variant-3.reject.prvb:80 P0224: wrong: reports P0334
 perm-deed/deed-contract-returns-owned-variant-2.reject.prvb:50 P0310: stopped: P0201 on line 58
 perm-deed/deed-contract-returns-owned-variant-3.reject.prvb:50 P0224: stopped: P0201 on line 58
 perm-deed/deed-contract-returns-owned-variant-4.reject.prvb:60 P0224: wrong: reports P0201
@@ -936,7 +942,7 @@ perm-deed/deed-primitives-stake-variant-9.reject.prvb:34 P0200: reported
 perm-deed/deed-snapshot-indices-variant-2.reject.prvb:45 P0200: reported
 perm-deed/deed-snapshot-indices-variant-3.reject.prvb:47 P0200: reported
 perm-deed/deed-validation-proof-variant-2.reject.prvb:51 P0200: reported
-perm-deed/erased-deed-helpers-variant-2.reject.prvb:44 P0224: not yet: a call whose implementations the compiler could not find
+perm-deed/erased-deed-helpers-variant-2.reject.prvb:44 P0224: stopped: P0334 on line 55
 perm-deed/erased-helper-deed-snapshots-variant-2.reject.prvb:48 P0312: stopped: P0200 on line 47
 perm-deed/erased-helper-deed-snapshots-variant-3.reject.prvb:59 P0200: wrong: reported on line 47
 perm-deed/exclusive-deed-reborrow-variant-2.reject.prvb:56 P0200: core rejects
@@ -1126,7 +1132,7 @@ types-groups/other-parameters.reject.prvb:6 P0239: reported
 types-groups/other-parameters.reject.prvb:9 P0239: reported
 types-groups/proof-about-other-member.reject.prvb:11 P0291: not yet: the snapshot type of this type
 types-groups/proof-names-other-member.reject.prvb:14 P0291: not yet: a quantifier outside a function
-types-groups/runtime-and-logical.reject.prvb:8 P0239: core rejects
+types-groups/runtime-and-logical.reject.prvb:8 P0239: stopped: P0907 in the standard library
 types-groups/signature-names-member.reject.prvb:18 P0326: wrong: reported on line 7
 types-groups/signature-reaches-member.reject.prvb:20 P0326: wrong: reported on line 7
 types-logical/aggregate-model-stale-fields-variant-2.reject.prvb:45 P0312: reported
@@ -1238,14 +1244,14 @@ types-recursive/proof-about-length.reject.prvb:14 P0291: core rejects
 types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: the snapshot type of a recursive type
 types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
 types-slice/range-length.reject.prvb:8 P0312: reported
-types-static/form-generic-unknown.reject.prvb:10 P0200: stopped: P0100 on line 7
+types-static/form-generic-unknown.reject.prvb:10 P0200: wrong: reports P0334
 types-static/form-local-array.reject.prvb:7 P0200: wrong: reports P0100
 types-static/form-runtime-value.reject.prvb:6 P0200: stopped: P0100 on line 5
 types-static/form-static-mut.reject.prvb:8 P0200: wrong: reports P0100
 types-static/read-not-written.reject.prvb:7 P0228: stopped: P0100 on line 6
 types-static/reference-field.reject.prvb:6 P0217: reported
 types-static/static-of-pointer.reject.prvb:6 P0225: wrong: reports P0100
-types-static/unsized-type-argument.reject.prvb:11 P0263: stopped: P0100 on line 5
+types-static/unsized-type-argument.reject.prvb:11 P0263: wrong: reports P0334
 unfold-term/clients-use-laws-without-opening.reject.prvb:45 P0224: reported
 unfold-term/computation-opened-definitions-variant-2.reject.prvb:15 P0312: reported
 unfold-term/computation-opened-definitions-variant-3.reject.prvb:12 P0312: reported

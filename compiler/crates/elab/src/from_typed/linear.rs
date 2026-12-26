@@ -36,6 +36,7 @@ use super::binding;
 use super::term::{self, Along, Tm, bind_var, bool_const, is_const, konst, tm};
 use derivation::{Derivation, Step};
 use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use c::terms::{Terms, View, mk};
@@ -757,7 +758,8 @@ fn search(
     let mut inexact = false;
     loop {
         // Dedupe: the strongest row per coefficient vector.
-        let mut best: BTreeMap<Vec<Z>, Row> = BTreeMap::new();
+        let mut best: Vec<Row> = Vec::with_capacity(rows.len());
+        let mut place: FxMap<Vec<Z>, usize> = FxMap::default();
         for row in rows {
             if plan::contradiction(&row) {
                 return Ok(row);
@@ -765,14 +767,19 @@ fn search(
             if row.e.iter().all(Zero::is_zero) {
                 continue;
             }
-            match best.get(&row.e) {
-                Some(b) if b.r <= row.r => {}
-                _ => {
-                    best.insert(row.e.clone(), row);
+            match place.entry(row.e.clone()) {
+                Entry::Occupied(i) if best[*i.get()].r <= row.r => {}
+                Entry::Occupied(i) => best[*i.get()] = row,
+                Entry::Vacant(i) => {
+                    i.insert(best.len());
+                    best.push(row);
                 }
             }
         }
-        rows = best.into_values().collect();
+        // In the order of the coefficients, which the rows that the last
+        // step left as they were still have.
+        rows = best;
+        rows.sort_by(|x, y| x.e.cmp(&y.e));
         if rows.len() > ROWS {
             return Err(GaveUp::Cap("rows", ROWS));
         }
@@ -787,15 +794,16 @@ fn search(
                 *count += usize::from(!v.is_zero());
             }
         }
+        let place: FxMap<&[Z], usize> = (rows.iter().enumerate())
+            .map(|(i, row)| (row.e.as_slice(), i))
+            .collect();
         let equality = (rows.iter().enumerate())
             .filter_map(|(i, x)| {
                 let units = (0..n).filter(|&j| x.e[j].magnitude().is_one());
                 let j = units.min_by_key(|&j| named[j])?;
-                let opposite = -&x.r;
-                let k = rows
-                    .iter()
-                    .position(|y| y.r == opposite && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
-                Some((i, k, j))
+                let opposite: Vec<Z> = x.e.iter().map(|v| -v).collect();
+                let k = *place.get(opposite.as_slice())?;
+                (rows[k].r == -&x.r).then_some((i, k, j))
             })
             .min_by_key(|&(.., j)| named[j]);
         if let Some((i, k, j)) = equality {
@@ -1461,7 +1469,9 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
 /// `t` one projection step on: `fst (mk x y)` is `x` and `snd (mk x y)` is
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
-/// conversion confirms).
+/// conversion confirms). So is a field read from a struct's snapshot written
+/// out, and case analysis on a snapshot type that mentions itself, each by its
+/// definition.
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
@@ -1471,13 +1481,25 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
     if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == head) {
         return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2 + part]);
     }
-    let name = head.strip_suffix(".rec")?;
+    let decl = c::snaps::owner(head).and_then(|name| k.types().snap(name));
+    if let Some(d) = decl
+        && let Some(i) = d.read_by(st, head)
+    {
+        let params = d.params.len();
+        let whole = args.len() == params + 1 && inner == d.ctor("mk");
+        return whole.then(|| inner_args.get(params + i).copied()).flatten();
+    }
+    let cases = decl.filter(|d| d.cases_by(head)).map(|d| d.type_name());
+    let name = match &cases {
+        Some(name) => name,
+        None => head.strip_suffix(".rec")?,
+    };
     let ind = k.inductives().find(|i| i.name == name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
     if args.len() != params + 1 + ind.ctors.len() + 1
         || inner_args.len() < params
-        || recursive(ind, j)
+        || cases.is_none() && recursive(ind, j)
     {
         return None;
     }
