@@ -1903,14 +1903,6 @@ impl<'a> Emit<'a> {
                 return unsupported(decl, "a method with no type for `self`");
             };
             let token = tree.node(token);
-            // An explicit receiver other than Self needs a witness for
-            // its Deref target (fn.method.receiver). No such evidence is
-            // passed to typed emission yet. A logic fn's receiver is a
-            // typed logical parameter, `self: Snap<Self>`, with no Deref
-            // (`logic.fn.signature`).
-            if !f.logic && f.written_receiver.is_some() && Some(self_ty) != f.self_ty {
-                return unsupported(token, "a receiver whose Deref target must be checked");
-            }
             let ty = self.ty(token, self_ty)?;
             let local = self.declare(token, "self", ty, false);
             params.push(t::Param {
@@ -4368,7 +4360,9 @@ impl<'a> Emit<'a> {
         let Some(base) = base else {
             return unsupported(n, "a step from nothing");
         };
-        self.operator_member_call(n, &[base])
+        let call = self.operator_member_call(n, &[base])?;
+        let ty = self.expr_ty(n)?;
+        Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))))
     }
 
     /// Whether the expression names a place.
@@ -6353,7 +6347,6 @@ impl<'a> Emit<'a> {
             t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
                 return self.stated_binding(place);
             }
-            t::ExprKind::Deref { base, via: None } => return self.stated_binding(base),
             t::ExprKind::Local(x) => {
                 let mut bindings = self.stated_bindings.iter();
                 let Some(&(_, logical)) = bindings.rfind(|(runtime, _)| runtime == x) else {

@@ -12,7 +12,7 @@ use crate::defaults::mentions;
 use crate::items::{FnId, Generic, GenericKind, ImplId, Mode, TraitApplication};
 use crate::ty::{FastMap, Kind, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemKind};
-use proverb_syntax::{Diagnostic, Kind as K, Node};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 /// The traits of `std::ops`, each with its method.
 const DEREF: (&str, &str) = ("Deref", "deref");
@@ -196,6 +196,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `fn.method.receiver`: the type `written` for `self` is that of the
+    /// methods, `of`, or leads to it.
+    pub(super) fn receiver_leads(&mut self, at: Span, written: Ty, of: Ty) {
+        let of = self.resolved_type(of);
+        if self.resolved_type(written) == of {
+            return;
+        }
+        let target = match self.lead(written, DEREF) {
+            Lead::To(member, application) => Some(self.target(member, &application)),
+            Lead::Unknown => return,
+            Lead::None | Lead::Undetermined => None,
+        };
+        if target.is_some_and(|t| self.resolved_type(t) == of) {
+            return;
+        }
+        let (shown, wanted) = (self.show(written), self.show(of));
+        let label = match target {
+            Some(target) => format!("`{shown}` leads to a `{}`", self.show(target)),
+            None => format!("`{shown}` does not implement `Deref`"),
+        };
+        self.report(
+            Diagnostic::new(
+                codes::MISMATCH,
+                format!("`self` must be a `{wanted}`, or of a type that leads to one"),
+                at,
+                label,
+            )
+            .help("write `self`, `&self` or `&mut self`, or take the value as an ordinary parameter"),
+        );
+    }
+
     /// `ops.deref.logic`: a step is runtime code. The type may have a logic
     /// fn for the value it leads to.
     fn step_in_logic(&mut self, n: Node<'r>, base: Node<'r>, from: Ty) {
@@ -229,10 +260,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             for &fid in &imp.methods {
                 let f = &sigs.fns[fid.0 as usize];
-                let [p] = f.params.as_slice() else {
-                    continue;
+                // `x: Snap<Self>`, or the same type written for `self`
+                let taken = match (f.receiver, f.params.as_slice()) {
+                    (None, [p]) => p.ty,
+                    (Some(_), []) => match f.written_receiver.or(f.self_ty) {
+                        Some(ty) => ty,
+                        None => continue,
+                    },
+                    _ => continue,
                 };
-                if !f.logic || f.receiver.is_some() || !self.visible(f.vis, f.visibility_file) {
+                if !f.logic || !self.visible(f.vis, f.visibility_file) {
                     continue;
                 }
                 let mut found = vec![None; f.generics.len()];
@@ -242,7 +279,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let arguments: Vec<Ty> = (found.into_iter())
                     .map(|t| t.unwrap_or(self.common.unknown))
                     .collect();
-                let given = self.tys.subst(p.ty, &arguments);
+                let given = self.tys.subst(taken, &arguments);
                 let given = self.resolved_type(given);
                 let result = self.tys.subst(f.ret, &arguments);
                 if given == from && self.resolved_type(result) == to {
@@ -748,6 +785,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         None
+    }
+
+    /// The help for an operator that the type `ty` of its operand `n` does not
+    /// have, where that type leads to another.
+    pub(super) fn operand_step(&mut self, n: Node<'r>, ty: Ty) -> Option<String> {
+        if self.logic {
+            return None;
+        }
+        let to = self.led(ty)?;
+        let shown = self.show(to);
+        Some(format!("write `{}.*`, which is a `{shown}`", self.stepped(n)))
     }
 
     /// Whether one of two types is a number the other one leaves open.

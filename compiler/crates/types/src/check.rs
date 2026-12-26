@@ -2756,6 +2756,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .or(f.self_ty)
                 .unwrap_or_else(|| self.unknown());
             let span = self.cx.reader.node(self.file, tok).span();
+            if !f.logic
+                && let (Some(_), Some(of)) = (f.written_receiver, f.self_ty)
+            {
+                self.receiver_leads(span, self_ty, of);
+            }
             self.locals.insert(
                 tok,
                 Local {
@@ -3764,6 +3769,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         op,
                         span,
                         bad,
+                        None,
                         "in logical code, the arithmetic operators are defined on numbers",
                     );
                     return self.error_ty();
@@ -3894,6 +3900,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     op,
                     span,
                     ty,
+                    None,
                     "logical equality requires `std::logical::PartialEquiv`",
                 );
             }
@@ -4199,7 +4206,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
                 // a chain whose operands do not compare is one error
                 if failed_chains.insert(group) {
-                    self.no_operator(op, span, ty, what);
+                    let operand = self.compared(node);
+                    self.no_operator(op, span, ty, operand, what);
                 }
             }
         }
@@ -12748,7 +12756,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
         ))
     }
 
-    fn no_operator(&mut self, op: &str, span: Span, t: Ty, what: &str) {
+    /// The left operand of a comparison: `key` is the comparison, or the
+    /// operator's token in a chain.
+    fn compared(&self, key: u32) -> Option<Node<'r>> {
+        let key = self.cx.reader.node(self.file, key);
+        if !key.is_token() {
+            return first_expr(key);
+        }
+        let before = key.parent()?.children();
+        before
+            .take_while(|c| c.index() != key.index())
+            .filter(|c| !c.is_token())
+            .last()
+    }
+
+    /// `operand` has the type `t`, where the operator is one of runtime code.
+    fn no_operator(
+        &mut self,
+        op: &str,
+        span: Span,
+        t: Ty,
+        operand: Option<Node<'r>>,
+        what: &str,
+    ) {
         let shown = self.show(t);
         let mut d = Diagnostic::new(
             codes::NO_OPERATOR,
@@ -12757,7 +12787,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!("`{op}` on `{shown}`"),
         )
         .note(what.to_string());
-        if let Kind::Adt(id, _) = self.kind(t)
+        if let Some(help) = operand.and_then(|e| self.operand_step(e, t)) {
+            d = d.help(help);
+        } else if let Kind::Adt(id, _) = self.kind(t)
             && matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=")
         {
             let (relation, fallback) = if self.logic && matches!(op, "==" | "!=") {
@@ -12814,7 +12846,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if self.operands(
                     &op,
                     span,
-                    (l.span(), "this side determines the expected type"),
+                    (l, "this side determines the expected type"),
                     lt,
                     r,
                 ) {
@@ -12909,6 +12941,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 "!",
                                 span,
                                 t,
+                                None,
                                 "in logical code, `!` negates a proposition and complements an `Int`; a `Nat` has no complement",
                             );
                             return self.error_ty();
@@ -12964,6 +12997,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             "-",
                             span,
                             t,
+                            None,
                             "in logical code, negation is defined on numbers",
                         );
                         return self.error_ty();
@@ -12994,6 +13028,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "-",
                         span,
                         t,
+                        Some(e),
                         "negation is defined on signed integers and floats",
                     );
                     return self.error_ty();
@@ -13019,6 +13054,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             "!",
                             span,
                             t,
+                            Some(e),
                             "`!` is defined on `bool`, and on integers bit by bit",
                         );
                         self.error_ty()
@@ -13140,7 +13176,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .is_none()
         {
             // `a op= b` is defined where `a op b` is
-            self.operands(&op, span, (l.span(), "the place assigned"), lt, r);
+            self.operands(&op, span, (l, "the place assigned"), lt, r);
         }
         self.unit()
     }
@@ -13153,7 +13189,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         &mut self,
         op: &str,
         span: Span,
-        left: (Span, &'static str),
+        left: (Node<'r>, &'static str),
         lt: Ty,
         r: Node<'r>,
     ) -> bool {
@@ -13174,7 +13210,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             let exp = Exp {
                 ty: lt,
-                why: self.why(left.0, Reason::Said(left.1)),
+                why: self.why(left.0.span(), Reason::Said(left.1)),
             };
             self.check(r, Some(&exp));
         }
@@ -13198,7 +13234,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ),
         };
         if !defined {
-            self.no_operator(op, span, lt, what);
+            self.no_operator(op, span, lt, Some(left.0), what);
         }
         defined
     }
