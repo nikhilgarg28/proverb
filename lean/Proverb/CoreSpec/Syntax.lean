@@ -428,6 +428,9 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+  /-- May stand for a foreign object (`foreign.object.foreign`), so a value of
+  it is only ever behind a borrow or a pointer. -/
+  maybeForeign : Bool := false
 
 /-- The parameter as an argument: what its declaration is applied to at its
 own parameters. -/

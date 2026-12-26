@@ -29,6 +29,7 @@ pub(super) fn declared_type(p: &Program, t: TypeId, declares: &CType) -> String 
         (Type::Integer { signed: true, .. }, CType::Size) => "ptrdiff_t".into(),
         (_, CType::Size) => "size_t".into(),
         (Type::Pointer(to), CType::Pointer(of)) => format!("{} *", declared_type(p, *to, of)),
+        (_, CType::Object(name)) => format!("struct {name}"),
         _ => abi_type(p, t),
     }
 }
@@ -321,8 +322,8 @@ fn built_in(p: &Program, t: TypeId) -> bool {
         _ => true,
     }
 }
-/// The objects that exported functions borrow, which C declares and never
-/// defines, and the structs that hold a borrowed slice as a result.
+/// The objects that exported functions borrow or give away, which C declares and
+/// never defines, and the structs that hold a borrowed slice as a result.
 fn borrowed_types(p: &Program, out: &mut String) {
     let mut objects = BTreeSet::new();
     let mut views = BTreeSet::new();
@@ -334,7 +335,7 @@ fn borrowed_types(p: &Program, out: &mut String) {
             continue;
         };
         for of in s.params.iter().map(|a| &a.of).chain([&s.result.of]) {
-            if let CType::Object(name) = of
+            if let Some(name) = of.object()
                 && objects.insert(name)
             {
                 writeln!(out, "struct {name};").unwrap();

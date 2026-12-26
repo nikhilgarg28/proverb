@@ -178,6 +178,10 @@ pub struct TyParam {
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// The parameter of std's `Foreign`, which may stand for a foreign object
+    /// (`foreign.object.foreign`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_foreign: bool,
     /// `const N: usize`: its arguments are [`Ty::Const`]
     /// (`types.param.const`). It has no bounds and no class of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

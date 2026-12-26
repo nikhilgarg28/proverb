@@ -380,6 +380,8 @@ structure Adt where
   /-- declared in an `import` with no fields or with a field for contracts:
   an object that only foreign code makes (`foreign.object.foreign`) -/
   foreignObject : Bool := false
+  /-- declared in an `import` -/
+  imported : Bool := false
   deriving Inhabited
 
 structure Param where
@@ -1780,7 +1782,7 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) (imported : Bool := false) : Adt
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
            indices, fields, variants, copy := declaresCopy w fi n,
-           tuple := (f.child n "TupleFieldList").isSome,
+           tuple := (f.child n "TupleFieldList").isSome, imported,
            foreignObject := imported && f.kind n == "StructItem" &&
              (fields.isEmpty || fields.any (·.describes)) }
 

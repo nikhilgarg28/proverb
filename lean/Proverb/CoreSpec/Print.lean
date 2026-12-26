@@ -329,7 +329,7 @@ def bound (b : Kernel.Bound) : String :=
 def tyParam (p : Kernel.TyParam) : String :=
   if p.const then "const " ++ p.name ++ ": usize" else
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
-    ++ p.bounds.map bound
+    ++ (if p.maybeForeign then ["?Foreign"] else []) ++ p.bounds.map bound
   match bounds with
   | [] => p.name
   | _ => p.name ++ ": " ++ " + ".intercalate bounds

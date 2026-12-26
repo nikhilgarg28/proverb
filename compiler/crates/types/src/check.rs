@@ -4334,7 +4334,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
-            if !callee.logic && !arguments.iter().all(|t| self.require_size(*t, span)) {
+            if !callee.logic
+                && !(0u32..)
+                    .zip(&*arguments)
+                    .all(|(i, t)| self.require_size_at(callee, i, *t, span))
+            {
                 continue;
             }
             for &projection in &callee.projected_copy {
@@ -6789,6 +6793,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let name = &self.cx.sigs.adts[&id].name;
         self.report(crate::objects::unsized_value(name, at));
         false
+    }
+
+    /// [`Self::require_size`] of `t`, the type argument for the parameter
+    /// `param` of `callee`: that of a `Foreign` may be a foreign object.
+    fn require_size_at(&mut self, callee: &FnSig, param: u32, t: Ty, at: Span) -> bool {
+        let own = callee
+            .self_ty
+            .is_some_and(|s| crate::objects::may_stand_for(self.cx.sigs, s, param));
+        own || self.require_size(t, at)
     }
 
     /// `values.local`: a place that is assigned or borrowed by `&mut` is

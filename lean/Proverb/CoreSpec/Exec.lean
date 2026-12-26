@@ -85,6 +85,8 @@ structure Oracle (Tm LT : Type) where
   lendable : CTy Tm LT → Bool := fun _ => false
   /-- `Decls.object`. -/
   object : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.owner`. -/
+  owner : CTy Tm LT → Bool := fun _ => false
   erasable : CTy Tm LT → Bool
   /-- `Decls.sealedFrom`. -/
   sealedFrom : CTy Tm LT → Option String → Bool := fun _ _ => false

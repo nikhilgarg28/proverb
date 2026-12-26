@@ -40,6 +40,8 @@ pub const UNSIZED: Code = Code(263);
 /// Proverb code, or declared with fields it cannot have
 /// (`foreign.object.foreign`, `foreign.object.fields`)
 pub const FOREIGN_OBJECT: Code = Code(333);
+/// A `Foreign` of a type that no import declares (`foreign.own`)
+pub const FOREIGN_ARGUMENT: Code = Code(335);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 pub const USING_KEY_ESCAPE: Code = Code(234);
@@ -187,6 +189,7 @@ pub const ALL: &[Code] = &[
     FOREIGN_LOAN,
     UNSIZED,
     FOREIGN_OBJECT,
+    FOREIGN_ARGUMENT,
     CLASS_IMPLEMENTED,
     USING_KEY_ESCAPE,
     SCOPE_CALLED,

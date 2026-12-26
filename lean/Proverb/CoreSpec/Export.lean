@@ -143,21 +143,20 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
 /-- A type parameter not bounded `Phantom` is written without the field, as
-is one that is not a const parameter, so programs that use neither keep
-their form. -/
+is one that is not a const parameter or stands for no foreign object, so
+programs that use none of these keep their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
     | .obj kvs =>
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
-      .obj (if q.const then kvs else kvs.erase "const")
+      let kvs := if q.const then kvs else kvs.erase "const"
+      .obj (if q.maybeForeign then kvs else kvs.erase "maybeForeign")
     | j => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
   fromJson? j := match j with
-    | .obj kvs =>
-      let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
-        if kvs.contains k then kvs else kvs.insert k (.bool false)
-      instFromJsonTyParam.fromJson? (.obj (default (default kvs "phantom") "const"))
+    | .obj kvs => instFromJsonTyParam.fromJson? (.obj (["phantom", "const", "maybeForeign"].foldl (init := kvs)
+        fun kvs f => if kvs.contains f then kvs else kvs.insert f (.bool false)))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's

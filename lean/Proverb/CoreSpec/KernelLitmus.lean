@@ -3752,6 +3752,18 @@ def foreignCases : List TraitCase :=
   -- a Proverb object, and one with a type parameter
   let table : Ty := named "Table"
   let field (x : String) : List (Place KTm KTy) := [.field (loc x) "first"]
+  -- the right to end an object of foreign code
+  let anyT : TyParam := { name := "T", maybeForeign := true }
+  let own : StructDecl :=
+    { name := "Foreign", typeParams := [anyT], linear := true, sealed := some "std",
+      fields := [("pointer", .ptr (.param "T")), ("now", .logical (.ty (c "Nat")))] }
+  let list : StructDecl :=
+    { name := "list", foreign := true, fields := [(foreignRest, .logical (.ty (c "Nat")))] }
+  let ownOf (t : Ty) : Ty := .named "Foreign" [t] [] []
+  let held (name : String) (mode : Mode) (t : Ty) (owner := own) (expect := "core.check.foreign") :
+      TraitCase :=
+    { case_ name { params := [("a", mode, ownOf t)], ret := .owned (ownOf t), cAbi := true } pair expect
+        (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
   let returning (name : String) (ps : List (Mode × Ty)) (places : List (Bool × Ty))
       (what : List (Place KTm KTy)) (expect := "core.check.foreign") : TraitCase :=
     case_ name { taking ps with ret := .places places } pair expect (.retPlaces what [])
@@ -3791,6 +3803,15 @@ def foreignCases : List TraitCase :=
     case_ "a slice of objects" (taking [(.shr, .slice table)]),
     case_ "an object with a type argument" (taking [(.shr, .named "Table" [.bool] [] [])]),
     case_ "a borrowed `Phantom` value" (taking [(.shr, named "Claim")]),
+    held "an owned foreign object, taken and given back" .val (named "list") own "ok",
+    held "an owned plain value of C, taken and given back" .val wire own "ok",
+    held "an owned Proverb object" .val table,
+    held "an owned integer" .val u8,
+    held "the owner of a foreign object, borrowed" .mut (named "list"),
+    held "an owner that may be forgotten" .val (named "list") { own with linear := false },
+    held "an owner that anyone can build" .val (named "list") { own with sealed := none },
+    held "an owner with more at run time" .val (named "list")
+      { own with fields := own.fields ++ [("more", .bool)] },
     case_ "a borrowed tuple" (taking [(.shr, .tuple [table])]),
     returning "a borrowed field" [(.shr, table)] [(false, .bool)] (field "a0") "ok",
     returning "a field that may be changed" [(.mut, table)] [(true, .bool)] (field "a0") "ok",
@@ -3838,7 +3859,37 @@ def foreignObjectCases : List TraitCase :=
                      gives := [("same", gives)] },
       body := .ret (.const (.bool true)) [.term p], structs := [list], expect }
   let len (x : String) : KTm := .field (v x) "len"
-  [ declared "a foreign object" list "ok",
+  -- a type parameter that may stand for a foreign object, and a struct that
+  -- holds a pointer to one
+  let T : Ty := .param "T"
+  let any : TyParam := { name := "T", maybeForeign := true }
+  let ownOf (t : Ty) : Ty := .named "Foreign" [t] [] []
+  let own : StructDecl := { name := "Foreign", typeParams := [any], fields := [("p", .ptr T)] }
+  let unit : Ty := .tuple []
+  let done : S := .ret (.const .unit) []
+  let generic (name expect : String) (sig : Sig) (s : S) (holds := own) : TraitCase :=
+    { name, sig := { sig with ret := .owned unit }, body := s, structs := [list, holds],
+      fns := [("pair_get", pairGetSig), ("on_any", { unitSig [("x", .shr, T)] with typeParams := [any] }),
+        ("on_sized", { unitSig [("x", .shr, T)] with typeParams := [{ name := "T" }] })],
+      bodies := [("pair_get", pairGetBody), ("on_any", done), ("on_sized", done)], expect }
+  let calls (f : String) (t : Ty) : S :=
+    .var "u" unit (.assign (loc "u") (.call { callee := .fn f, types := [t] } [.shr (loc "a")] [] [] []) done)
+  let over (ps : List (String × Mode × Ty)) : Sig := { unitSig ps with typeParams := [any] }
+  [ generic "held by what points to it" "ok" (unitSig [("a", .shr, ownOf obj)]) done,
+    generic "held in a tuple there" "foreign.object.foreign" (unitSig [("a", .val, ownOf (.tuple [obj]))]) done,
+    generic "held by what stores it" "foreign.object.foreign" (unitSig [("a", .shr, ownOf obj)]) done
+      { own with fields := [("p", T)] },
+    generic "an argument of a parameter for any type" "ok" (unitSig [("a", .shr, obj)]) (calls "on_any" obj),
+    generic "an argument of another parameter" "foreign.object.foreign" (unitSig [("a", .shr, obj)])
+      (calls "on_sized" obj),
+    generic "a parameter for any type, borrowed" "ok" (over [("a", .shr, T), ("b", .mut, T)]) (calls "on_any" T),
+    generic "a parameter for any type, by value" "foreign.object.foreign" (over [("a", .val, T)]) done,
+    generic "a parameter for any type, of another" "foreign.object.foreign" (over [("a", .shr, T)])
+      (calls "on_sized" T),
+    generic "a local of a parameter for any type" "foreign.object.foreign" (over []) (.var "l" T done),
+    generic "a parameter for any type, moved out of a borrow" "core.ctx.unsized" (over [("a", .mut, T)])
+      (.var "u" unit (.assign (loc "u") (.use (.move (loc "a"))) done)),
+    declared "a foreign object" list "ok",
     declared "one that states nothing" { list with fields := [field foreignRest (c "Nat")] } "ok",
     declared "one that hides nothing" { list with fields := [field "len" (c "Nat")] },
     declared "one with a run-time field" { list with fields := ("n", u8) :: list.fields },

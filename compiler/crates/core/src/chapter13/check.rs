@@ -5370,6 +5370,7 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
                             && q.copy == r.copy
                             && q.maybe_linear == r.maybe_linear
                             && q.phantom == r.phantom
+                            && q.maybe_foreign == r.maybe_foreign
                             // the trait's own bounds first: a call's
                             // evidence gives them first
                             && q.bounds.len() >= r.bounds.len()
@@ -8338,6 +8339,28 @@ fn foreign_object(p: &Program, t: &Ty) -> bool {
         }
 }
 
+/// The right to one object that foreign code made (`foreign.own.cross`), which
+/// crosses as the pointer it holds: an owner's declaration at a foreign object
+/// or at a plain value of C.
+fn foreign_owner(p: &Program, t: &Ty, known: &mut std::collections::HashMap<String, bool>) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    let [object @ Ty::Named { name: target, .. }] = &args[..] else {
+        return false;
+    };
+    let declared = |name: &str| p.structs.iter().find(|s| s.name == name);
+    indices.is_empty()
+        && declared(name).is_some_and(|s| s.owns_foreign())
+        && (declared(target).is_some_and(|s| s.foreign) || foreign_value(p, object, known))
+}
+
 /// What a borrow that crosses may cover, in either direction
 /// (`foreign.borrow`, `foreign.borrow.result`).
 fn foreign_loan(
@@ -8381,7 +8404,10 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         }
         need!(
             match m {
-                Mode::Val => foreign_value(k.program, t, &mut known),
+                Mode::Val => {
+                    foreign_value(k.program, t, &mut known)
+                        || foreign_owner(k.program, t, &mut known)
+                }
                 Mode::Shr => foreign_loan(k.program, false, t, &mut known),
                 Mode::Mut => foreign_loan(k.program, true, t, &mut known),
             },
@@ -8393,7 +8419,8 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         FnResult::Owned { ty } => {
             need!(
                 matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
-                    || foreign_value(k.program, ty, &mut known),
+                    || foreign_value(k.program, ty, &mut known)
+                    || foreign_owner(k.program, ty, &mut known),
                 Rule::CheckForeign,
                 "an extern result is not a plain value"
             );

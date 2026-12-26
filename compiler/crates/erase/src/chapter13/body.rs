@@ -2681,7 +2681,10 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(&b)?),
-        None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
+        None => match fx.foreign_binding(&inst.name, &closed, &params)? {
+            Some(body) => Some(body),
+            None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
+        },
     };
     let linkage = if sig.c_abi {
         crate::Linkage::C
@@ -2885,6 +2888,55 @@ impl Fx<'_, '_> {
         Ok(Some(self.emit(Stmt::Block(
             (start..self.stmts.len()).map(StmtId).collect(),
         ))))
+    }
+}
+
+// The trusted, bodyless accessors of std's `Foreign` (`foreign.own`): the place
+// its pointer leads to.
+impl Fx<'_, '_> {
+    fn foreign_binding(
+        &mut self,
+        name: &str,
+        sig: &c::FnSig,
+        params: &[Param],
+    ) -> Result<Option<StmtId>> {
+        let mode = match name {
+            "$foreign.get" => CMode::Shr,
+            "$foreign.get_mut" => CMode::Mut,
+            _ => return Ok(None),
+        };
+        let invalid = || unsupported("invalid accessor of an owned foreign object");
+        let ([param], [(_, (held, own))], FnResult::Places { components }) =
+            (params, sig.params.as_slice(), &sig.ret)
+        else {
+            return Err(invalid());
+        };
+        let [(mutable, target)] = components.as_slice() else {
+            return Err(invalid());
+        };
+        if *held != mode
+            || *mutable != (mode == CMode::Mut)
+            || !matches!(own, Ty::Named { name, args, .. }
+                if name == "std::ffi::Foreign" && args.as_slice() == std::slice::from_ref(target))
+            || self.cx.descriptor(target)?
+        {
+            return Err(invalid());
+        }
+        let pointer = RTy::Ptr(Box::new(self.rty(target)?));
+        let mut fields = vec![];
+        for (_, ty) in self.cx.struct_fields(own)? {
+            let field = self.rty(&ty)?;
+            if field.is_runtime() {
+                fields.push(field);
+            }
+        }
+        if fields.as_slice() != std::slice::from_ref(&pointer) {
+            return Err(invalid());
+        }
+        // The struct is the held address at run time (`StructDecl::owns_foreign`),
+        // and the object itself is not read.
+        let held = Place::local(param.local);
+        Ok(Some(self.emit(Stmt::Return(Operand::Read(held)))))
     }
 }
 

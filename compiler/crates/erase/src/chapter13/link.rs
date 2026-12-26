@@ -619,6 +619,15 @@ impl<'a, 'p> Types<'a, 'p> {
                 self.program.structs[s].fields = fields;
                 return Ok(Some(id));
             }
+            // the pointer is all of the struct that runs, and foreign code
+            // sees no more (`foreign.own.cross`)
+            RTy::Named { name, args }
+                if let [object] = &args[..]
+                    && let Some(decl) = self.cx.structs.get(name.as_str())
+                    && decl.owns_foreign() =>
+            {
+                Type::Pointer(self.runtime(object)?)
+            }
             RTy::Named { name, .. } => {
                 let ty = to_ty(t);
                 if let Ty::Named { args, .. } = &ty

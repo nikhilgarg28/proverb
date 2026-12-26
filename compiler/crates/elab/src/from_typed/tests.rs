@@ -1176,6 +1176,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         maybe_linear: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[d]);
     let text = serde_json::to_string(body_of(&p, "app::ignore")).unwrap();
@@ -1210,6 +1211,7 @@ fn generic_opt() -> t::TypedDecl {
                 maybe_linear: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             variants: vec![
                 ("None".into(), vec![]),
@@ -1262,6 +1264,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         maybe_linear: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[e, d]);
     let text = show(body_of(&p, "app::ignore"));
@@ -1294,6 +1297,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         maybe_linear: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     };
     let st = t::TypedDecl {
         type_impls: Vec::new(),
@@ -1382,6 +1386,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         maybe_linear: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[d]);
     let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
@@ -1400,6 +1405,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         maybe_linear: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     d
 }
@@ -1512,6 +1518,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         maybe_linear: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     };
     let st = t::TypedDecl {
         type_impls: Vec::new(),
@@ -1609,6 +1616,7 @@ fn generic_choice() -> t::TypedDecl {
                 maybe_linear: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             variants,
             logical: false,
@@ -1923,6 +1931,7 @@ fn a_trait_and_its_implementation_reach_core() {
                 maybe_linear: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             generic: vec![],
             params: vec![t::Param {
@@ -3111,6 +3120,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                     maybe_linear: false,
                     copy: false,
                     logical: false,
+                    maybe_foreign: false,
                 }],
                 variants: vec![
                     ("None".into(), vec![]),
@@ -3998,6 +4008,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         copy: false,
         phantom: false,
         maybe_linear: false,
+        maybe_foreign: false,
     };
     let source = c::StructDecl {
         name: "lib::Holding".into(),

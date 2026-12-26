@@ -13,15 +13,32 @@ use proverb_store::terms::Store;
 /// What a body writes where a type or a const argument stands.
 pub(super) enum Written<'t> {
     Ty(&'t Ty),
+    /// The `usize`th type argument to the function named.
+    Argument(&'t str, usize, &'t Ty),
     /// The length of `[o; n]`.
     Const(&'t Len),
 }
 
+impl<'t> Written<'t> {
+    pub(super) fn ty(&self) -> Option<&'t Ty> {
+        match self {
+            Self::Ty(t) | Self::Argument(_, _, t) => Some(t),
+            Self::Const(_) => None,
+        }
+    }
+}
+
 type Visit<'f, 't> = &'f mut dyn FnMut(Written<'t>);
 
+fn type_arguments<'t>(callee: &'t str, types: &'t [Ty], f: Visit<'_, 't>) {
+    for (i, t) in types.iter().enumerate() {
+        f(Written::Argument(callee, i, t));
+    }
+}
+
 fn operand<'t>(o: &'t Operand, f: Visit<'_, 't>) {
-    if let Operand::FnAddr { types, .. } = o {
-        types.iter().for_each(|t| f(Written::Ty(t)));
+    if let Operand::FnAddr { g, types, .. } = o {
+        type_arguments(g, types, f);
     }
 }
 
@@ -34,9 +51,12 @@ fn arguments<'t>(args: &'t [Arg], f: Visit<'_, 't>) {
 }
 
 fn target<'t>(t: &'t Target, f: Visit<'_, 't>) {
-    t.types.iter().for_each(|t| f(Written::Ty(t)));
-    if let Callee::Member { args, .. } = &t.callee {
-        args.iter().for_each(|t| f(Written::Ty(t)));
+    match &t.callee {
+        Callee::Fn { g } => type_arguments(g, &t.types, f),
+        Callee::Member { args, .. } => {
+            let types = t.types.iter().chain(args);
+            types.for_each(|t| f(Written::Ty(t)));
+        }
     }
 }
 
@@ -157,7 +177,7 @@ impl Stmt {
     /// The types this body writes, in order.
     pub fn written_types<'t>(&'t self, f: &mut dyn FnMut(&'t Ty)) {
         written(self, &mut |w| {
-            if let Written::Ty(t) = w {
+            if let Some(t) = w.ty() {
                 f(t);
             }
         });
@@ -313,8 +333,10 @@ pub(super) fn consts_ok(
         written(job.body, &mut |w| {
             ok = ok
                 && match w {
-                    Written::Ty(Ty::Const { arg }) | Written::Const(arg) => consts.arg(scope, arg),
-                    Written::Ty(t) => consts.ty(scope, t),
+                    Written::Ty(Ty::Const { arg })
+                    | Written::Argument(_, _, Ty::Const { arg })
+                    | Written::Const(arg) => consts.arg(scope, arg),
+                    Written::Ty(t) | Written::Argument(_, _, t) => consts.ty(scope, t),
                 }
         });
         if !ok {

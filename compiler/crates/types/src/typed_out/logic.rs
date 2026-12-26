@@ -1868,8 +1868,9 @@ impl<'a> Emit<'a> {
                 continue;
             }
             // a struct written in logic is built there, as a logical
-            // value: its fields are terms (a closure among them)
-            let built = m == Mode::Val && a.kind() == K::StructExpr;
+            // value: its fields are terms (a closure among them). What a
+            // borrow holds at its end is no place of this call either
+            let built = m == Mode::Val && matches!(a.kind(), K::StructExpr | K::FinalExpr);
             args.push(if logical || built {
                 // a logical value has no place: `&v` passed to a borrowed
                 // parameter is `v` itself, as a borrowed parameter of a

@@ -8,7 +8,7 @@
 //! [`any_logical`]`(d, j)`. The bounds of a binder, the types of the
 //! logical binders and the body all stand inside the binders.
 
-use super::consts::{Written, written};
+use super::consts::written;
 use super::kernel::{Kernel, apps, c, unit_ty};
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
@@ -334,6 +334,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
                 maybe_linear: *maybe_linear,
                 copy: false,
                 phantom: false,
+                maybe_foreign: false,
             }
         }))
         .collect()
@@ -704,7 +705,7 @@ pub(super) fn prepare_types<'p>(
     collect(p.statics.iter().map(|d| &d.ty), &mut nodes);
     for body in functions.bodies() {
         written(body, &mut |w| {
-            if let Written::Ty(t) = w {
+            if let Some(t) = w.ty() {
                 admission_nodes(t, &mut nodes);
             }
         });
@@ -827,6 +828,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         maybe_linear: b.1,
                         copy: false,
                         phantom: false,
+                        maybe_foreign: false,
                     }));
                 }
                 body

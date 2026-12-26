@@ -112,7 +112,7 @@ impl<'p> Functions<'p> {
             .map(|r| (r.name, r.sig, r.body.is_some()))
     }
 
-    pub(super) fn signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
+    pub(super) fn signatures(&self) -> impl Iterator<Item = (&'p str, &'p FnSig)> + '_ {
         self.rows.iter().map(|r| (r.name, r.sig))
     }
 

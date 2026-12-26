@@ -47,10 +47,15 @@ private def object (w : World) (key : String) : Option Adt := do
       !hasClass w a.file a.node "Phantom" && !hasClass w a.file a.node "Logical"
     then some a else none
 
-/-- What may cross in a mode, in either direction: by value a plain value;
-with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
+/-- std's `Foreign`, the right to one object that foreign code made and the duty to
+end it (`foreign.own`). -/
+def ownsForeign (w : World) (key : String) : Bool := isLang w (.item key) "foreign"
+
+/-- What may cross in a mode, in either direction: by value a plain value
+or a `Foreign`, which is one pointer (`foreign.own.cross`); with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
 object. -/
 private def crosses (w : World) : Mode → Ty → Bool
+  | .val, .adt key args => ownsForeign w key || value w (.adt key args)
   | .val, t => value w t
   | .shr, .str => true
   | _, .slice t => value w t
@@ -126,6 +131,8 @@ partial def heldObject (w : World) (borrowed : Bool) : Ty → Option String
     | some a =>
       if a.foreignObject then if borrowed then none else some key
       else if hasClass w a.file a.node "Logical" then none
+      -- it holds where the object is
+      else if ownsForeign w key then args.findSome? (heldObject w true)
       else args.findSome? (heldObject w false)
     | none => args.findSome? (heldObject w false)
   | .ptr t | .lent t _ => heldObject w true t
@@ -133,6 +140,13 @@ partial def heldObject (w : World) (borrowed : Bool) : Ty → Option String
   | .array t _ | .slice t | .any _ t => heldObject w false t
   | .fnPtr ps r _ => (ps.findSome? (heldObject w false)).orElse fun _ => heldObject w false r
   | _ => none
+
+/-- Whether the function's type parameter `i` may stand for an object of foreign
+code: that of `Foreign`, in the implementations for it (`foreign.object.foreign`). -/
+def mayStandForObject (w : World) (s : FnSig) (i : Nat) : Bool :=
+  match s.owner with
+  | some (.adt key args) => ownsForeign w key && args.contains (.param i)
+  | _ => false
 
 /-- A value whose snapshot is data (`foreign.object.fields`). -/
 partial def isPlain (w : World) : Ty → Bool
@@ -196,6 +210,28 @@ def objectErrors (w : World) : Array (Nat × String × Nat) := Id.run do
     let written := (f.nodes i.node).filter (fun c => isType (f.kind c))
     if holds false i.application.receiver || i.application.arguments.any (holds false) then
       out := out.push (i.file, "P0263", written.back?.getD i.node)
+  return out
+
+/-- A `Foreign` of a type that no import declares, wherever it is written outside
+std (`foreign.own`, P0335). -/
+def ownErrors (w : World) : Array (Nat × Nat) := Id.run do
+  let mut out := #[]
+  for (tf, fi) in w.files.zipIdx do
+    if tf.standard then continue
+    let f := tf.src
+    for n in [0:f.elems.size] do
+      if f.kind n != "PathType" then continue
+      let (names, arguments) := segments f n
+      let owner := match names.back?.bind (tf.names[·]?) with
+        | some (.item key) => ownsForeign w key
+        | _ => false
+      if !owner then continue
+      let #[t] := argNodes f arguments | continue
+      let declared := match readTy w { file := fi, generics := #[], selfTy := none } t with
+        | .adt key _ => (w.adts[key]?).any (·.imported)
+        | .error => true
+        | _ => false
+      if !declared then out := out.push (fi, t)
   return out
 
 /-- Annotated types are checked even when no function refers to them. -/
@@ -321,7 +357,7 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
     (w.lang.get? "start").any (w.fnOf[·]?.any fun i => w.fns[i]!.node == s.node && w.fns[i]!.file == s.file)
   then return #[]
   let roots := ["root.abort", "root.heap", "root.globals"]
-  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: roots) []
+  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: roots) []
   let changed := holdsSealed w s.file ("share" :: roots) []
   let name := (f.child s.node "Ident").getD s.node
   let written := (f.child s.node "Ret").bind fun n =>

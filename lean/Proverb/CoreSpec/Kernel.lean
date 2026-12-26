@@ -4402,8 +4402,13 @@ def isForeignObject (P : Program) : Ty → Bool
   | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.foreign)
   | _ => false
 
+/-- A foreign object, or a type parameter in scope that may stand for one. -/
+def maybeForeign (P : Program) : Ty → Bool
+  | .param n => (P.scope.find? (·.name == n)).any (·.maybeForeign)
+  | T => isForeignObject P T
+
 /-- `Decls.unsized`. -/
-def isUnsized (P : Program) (T : Ty) : Bool := T.unsized || isForeignObject P (normTy P T)
+def isUnsized (P : Program) (T : Ty) : Bool := T.unsized || maybeForeign P (normTy P T)
 
 /-- A struct type with a `Drop` implementation. -/
 def hasDropImpl (P : Program) : Ty → Bool
@@ -4692,6 +4697,26 @@ private def foreignObject (P : Program) : Ty → Bool
       | none => false
   | _ => false
 
+/-- `foreign.own.cross`: a sealed linear struct over a type that may stand for
+a foreign object, whose first field is a pointer to it and whose other fields
+are logical. Its module alone can say what holding one means, and the pointer
+is all of it that runs, so it crosses as that pointer. -/
+def ownsForeign (s : StructDecl) : Bool :=
+  match s.typeParams, s.fields with
+  | [p], (_, first) :: rest => p.maybeForeign && s.sealed.isSome && s.linear &&
+      s.drop.isNone && s.indices.isEmpty && first == .ptr (.param p.name) &&
+      rest.all (·.2.isLogical)
+  | _, _ => false
+
+/-- An owner of a foreign object, or of a plain value of C. -/
+private def foreignOwner (P : Program) : Ty → Bool
+  | .named name [T] [] _ => P.structs.any (fun s => s.name == name && ownsForeign s) &&
+    match T with
+    | .named object .. => P.structs.any (fun s => s.name == object && s.foreign) ||
+        foreignValue P P.structs.length T
+    | _ => false
+  | _ => false
+
 /-- Destruction needs an aggregate whose fields are visible from the
 lexical module of the body, including when the body is generic. -/
 def canDestruct (P : Program) (T : Ty) (m : Option String) : Bool :=
@@ -4839,6 +4864,7 @@ def decls (P : Program) : Decls KTm KTy where
   complete T := foreignValue P P.structs.length T = true
   lendable T := foreignRight P T = true
   object T := foreignObject P T = true
+  owner T := foreignOwner P T = true
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
@@ -4867,6 +4893,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   complete := foreignValue P P.structs.length
   lendable := foreignRight P
   object := foreignObject P
+  owner := foreignOwner P
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
@@ -5212,7 +5239,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
-        let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy, q.phantom)
+        let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy, q.phantom, q.maybeForeign)
         let base (q : TyParam) (r : TyParam) :=
           key { q with bounds := r.bounds } == key r &&
           -- the trait's own bounds first: a call's evidence gives them first
@@ -5347,7 +5374,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
             | throw (err "core.check.trait" s!"no function {f}")
           -- The function takes the implementation's parameters first, as it
           -- declares them.
-          let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy)
+          let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.copy, q.maybeForeign)
           unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
               && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
@@ -5437,46 +5464,50 @@ def proofPositionsOk (ts : List Ty) (ps : List Nat) : Bool := Id.run do
     next := i + 1
   return true
 
-def targetTys (f : Target KTm KTy) : List Ty :=
-  f.types ++ match f.callee with
-    | .member _ args _ _ => args
-    | .fn _ => []
+def targetTys (argsOf : String → List Ty → List Ty) (f : Target KTm KTy) : List Ty :=
+  match f.callee with
+  | .member _ args _ _ => f.types ++ args
+  | .fn name => argsOf name f.types
 
 /-- The types an operand writes: a function's type arguments. -/
-def operandTys : Operand KTm KTy → List Ty
-  | .fnAddr _ ts _ => ts
+def operandTys (argsOf : String → List Ty → List Ty) : Operand KTm KTy → List Ty
+  | .fnAddr name ts _ => argsOf name ts
   | _ => []
 
-def argsTys (args : List (Arg KTm KTy)) : List Ty :=
-  args.flatMap fun | .val o => operandTys o | _ => []
+def argsTys (argsOf : String → List Ty → List Ty) (args : List (Arg KTm KTy)) : List Ty :=
+  args.flatMap fun | .val o => operandTys argsOf o | _ => []
 
-def rvalTys : RVal KTm KTy → List Ty
-  | .use o | .replace _ o => operandTys o
-  | .call f args .. => targetTys f ++ argsTys args
-  | .callPtr o args => operandTys o ++ argsTys args
-  | .struct T fs _ => T :: fs.flatMap (operandTys ·.2)
-  | .variant T _ os _ | .array T os => T :: os.flatMap operandTys
-  | .tuple os T _ => T.toList ++ os.flatMap operandTys
-  | .repeated o n => .const n :: operandTys o
-  | .anyMk T Cs _ _ o => T :: Cs ++ operandTys o
-  | .transport o T _ => T :: operandTys o
+def rvalTys (argsOf : String → List Ty → List Ty) : RVal KTm KTy → List Ty
+  | .use o | .replace _ o => operandTys argsOf o
+  | .call f args .. => targetTys argsOf f ++ argsTys argsOf args
+  | .callPtr o args => operandTys argsOf o ++ argsTys argsOf args
+  | .struct T fs _ => T :: fs.flatMap (operandTys argsOf ·.2)
+  | .variant T _ os _ | .array T os => T :: os.flatMap (operandTys argsOf)
+  | .tuple os T _ => T.toList ++ os.flatMap (operandTys argsOf)
+  | .repeated o n => .const n :: operandTys argsOf o
+  | .anyMk T Cs _ _ o => T :: Cs ++ operandTys argsOf o
+  | .transport o T _ => T :: operandTys argsOf o
   | .term _ | .len _ => []
 
-/-- The types a body writes. -/
-partial def stmtTys : Stmt KTm KTy → List Ty
-  | .var _ T s => T :: stmtTys s
-  | .assign _ r s => rvalTys r ++ stmtTys s
+/-- The types a body writes, with `argsOf` of the type arguments it gives to
+each function. -/
+partial def stmtTysWith (argsOf : String → List Ty → List Ty) : Stmt KTm KTy → List Ty
+  | .var _ T s => T :: stmtTysWith argsOf s
+  | .assign _ r s => rvalTys argsOf r ++ stmtTysWith argsOf s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
-  | .release _ _ s => stmtTys s
-  | .holdCall _ f args _ _ _ s => targetTys f ++ argsTys args ++ stmtTys s
-  | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
-  | .ret o _ => operandTys o
-  | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
-  | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
-  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTys b ++ stmtTys s
-  | .openAny _ T _ _ b => T :: stmtTys b
+  | .release _ _ s => stmtTysWith argsOf s
+  | .holdCall _ f args _ _ _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
+  | .enter _ f _ _ _ s => targetTys argsOf f ++ stmtTysWith argsOf s
+  | .ret o _ => operandTys argsOf o
+  | .case _ _ arms => arms.flatMap fun a => stmtTysWith argsOf a.2.2
+  | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTysWith argsOf a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTysWith argsOf b ++ stmtTysWith argsOf s
+  | .openAny _ T _ _ b => T :: stmtTysWith argsOf b
   | _ => []
+
+/-- The types a body writes. -/
+def stmtTys : Stmt KTm KTy → List Ty := stmtTysWith fun _ Ts => Ts
 
 /-- Every name a statement binds. -/
 partial def stmtNames : Stmt KTm KTy → List String
@@ -5515,6 +5546,12 @@ def sigTys (sig : FnSig KTm KTy) : List Ty :=
     | .owned R => [R]
     | .places cs => cs.map (·.2)
 
+/-- The type parameters of the struct or enum `nm`. -/
+def typeParamsOf (P : Program) (nm : String) : List TyParam :=
+  match P.structs.find? (·.name == nm) with
+  | some d => d.typeParams
+  | none => ((P.enums.find? (·.name == nm)).map (·.typeParams)).getD []
+
 mutual
 /-- Every part of a type that is a value there has a known size: a foreign
 object stands only behind `&`, `&mut` and `Ptr` (`foreign.object.foreign`).
@@ -5522,18 +5559,25 @@ object stands only behind `&`, `&mut` and `Ptr` (`foreign.object.foreign`).
 def partsSized (P : Program) : Ty → Bool
   | .ptr T => partsSized P T
   | .array T _ | .slice T => sized P T
-  | .tuple Ts _ | .named _ Ts _ _ | .assoc _ _ Ts _ _ => allSized P Ts
+  | .named nm Ts _ _ => argsSized P (typeParamsOf P nm) Ts
+  | .tuple Ts _ | .assoc _ _ Ts _ _ => allSized P Ts
   | .fnPtr ms Ts R => modesSized P ms Ts && sized P R
   | .externFn Ts R => allSized P Ts && sized P R
   | .any bs _ body => bindersSized P bs && sized P body
   | _ => true
 
 /-- The type of a value: of known size, as are its parts. -/
-def sized (P : Program) (T : Ty) : Bool := !isForeignObject P T && partsSized P T
+def sized (P : Program) (T : Ty) : Bool := !maybeForeign P T && partsSized P T
 
 def allSized (P : Program) : List Ty → Bool
   | [] => true
   | T :: Ts => sized P T && allSized P Ts
+
+/-- Type arguments at the parameters `ps`: one that may stand for a foreign
+object is given any type. -/
+def argsSized (P : Program) : List TyParam → List Ty → Bool
+  | p :: ps, T :: Ts => (if p.maybeForeign then partsSized P T else sized P T) && argsSized P ps Ts
+  | _, Ts => allSized P Ts
 
 def modesSized (P : Program) : List Mode → List Ty → Bool
   | m :: ms, T :: Ts => (if m == .val then sized P T else partsSized P T) && modesSized P ms Ts
@@ -5555,6 +5599,13 @@ def sigSized (P : Program) (sig : FnSig KTm KTy) : Bool :=
       | .owned R => sized P R
       | .places cs => cs.all fun c => partsSized P c.2
 
+/-- The type arguments a body gives to the functions it names: one for a
+parameter that may stand for a foreign object as a pointer to it, which asks
+of its parts alone what it asks. -/
+def Program.foreignArgs (P : Program) (name : String) (Ts : List Ty) : List Ty :=
+  let ps := ((P.sigs.lookup name).map (·.typeParams)).getD []
+  Ts.mapIdx fun i T => if (ps[i]?).any (·.maybeForeign) then .ptr T else T
+
 /-- `foreign.object.foreign`: a foreign object is declared with logical
 fields alone and no classes, and no declaration or body writes its type
 where a value stands. -/
@@ -5568,22 +5619,25 @@ def Program.foreignOk (P : Program) : Chk Unit := do
         throw { decl := d.name, rule := "foreign.object.foreign", detail := "the declaration is not that of a foreign object" }
   let bad (decl : String) : Chk Unit :=
     throw { decl, rule := "foreign.object.foreign", detail := "a foreign object stands where a value does" }
+  let within (ps : List TyParam) : Program := { P with scope := ps }
   for (name, sig) in P.sigs do
-    unless sigSized P sig do bad name
+    unless sigSized (within sig.typeParams) sig do bad name
   for d in P.structs do
-    unless allSized P (d.fields.map (·.2)) do bad d.name
+    unless allSized (within d.typeParams) (d.fields.map (·.2)) do bad d.name
   for d in P.enums do
-    unless allSized P (d.variants.flatMap (·.2)) do bad d.name
+    unless allSized (within d.typeParams) (d.variants.flatMap (·.2)) do bad d.name
   for t in P.traits do
-    unless t.members.all fun m => sigSized P m.2 do bad t.name
+    unless t.members.all fun m => sigSized (within m.2.typeParams) m.2 do bad t.name
   for i in P.impls do
-    unless allSized P (i.ty :: i.args ++ i.assocTys.map (·.2)) do bad i.trait
+    unless allSized (within i.typeParams) (i.ty :: i.args ++ i.assocTys.map (·.2)) do bad i.trait
   for s in P.statics do
     unless sized P s.ty do bad s.name
+  let bodySized (name : String) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit := do
+    unless allSized (within sig.typeParams) (stmtTysWith P.foreignArgs body) do bad name
   for (name, body) in P.bodies do
-    unless allSized P (stmtTys body) do bad name
-  for (name, _, body) in P.erasedFns do
-    unless allSized P ((body.map stmtTys).getD []) do bad name
+    if let some sig := P.sigs.lookup name then bodySized name sig body
+  for (name, sig, body) in P.erasedFns do
+    if let some body := body then bodySized name sig body
 
 /-- The program with the kernel's constant for each trait value type it
 writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
@@ -5738,7 +5792,7 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
     | .str => !exclusive
     | t => ok t || (oracle P).object t
   let param : Mode × Ty → Bool
-    | (.val, t) => ok t
+    | (.val, t) => ok t || (oracle P).owner t
     | (.mut, t) => loan true t
     | (.shr, t) => loan false t || lent t
   unless sig.params.all (fun (_, q) => param q) do
@@ -5749,7 +5803,7 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
   let K := logic P
   let results ← match sig.ret with
     | .owned t => do
-      unless t == .tuple [] || ok t do
+      unless t == .tuple [] || ok t || (oracle P).owner t do
         failAt "an extern result is not a plain value"
       pure [(sig.result, K.snap t)]
     | .places [(exclusive, t)] => do
@@ -5865,7 +5919,7 @@ def Program.check (P : Program) : Chk Unit := do
     if plain then bad "a type with a Drop implementation is declared with no cleanup"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (·.arg)) [] (boundsEv ps)
-    let binder := fun (q : TyParam) => (q.name, q.const, q.bounds, q.maybeLinear, q.copy)
+    let binder := fun (q : TyParam) => (q.name, q.const, q.bounds, q.maybeLinear, q.copy, q.maybeForeign)
     unless sig.typeParams.map binder == ps.map binder do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased

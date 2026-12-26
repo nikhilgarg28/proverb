@@ -521,6 +521,19 @@ impl Writer<'_> {
             written: written.clone(),
             role,
         };
+        if let Kind::Adt(id, args) = kind
+            && mode == Mode::Val
+            && Some(id) == self.sigs.foreign_adt
+            && let [object] = interner.global_list(args)
+        {
+            // the pointer that it holds (`foreign.own.cross`)
+            let Some(c) = self.spelled(generics, at.and_then(type_argument), *object) else {
+                return false;
+            };
+            let matching = vec![format!("{c} *"), "void *".into()];
+            out.push(slot(matching[0].clone(), Role::Borrow(matching)));
+            return true;
+        }
         if mode == Mode::Val {
             let Some(c) = self.spelled(generics, at, ty) else {
                 return false;
