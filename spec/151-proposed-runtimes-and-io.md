@@ -60,6 +60,7 @@ trait Driver: ?Send {
     fn cancel(&mut self, id: OpId) needs(&Needs, &mut NeedsMut);
     fn wait(&mut self, until: Option<Instant>) needs(&Needs, &mut NeedsMut, &mut Suspend);
     fn waker(&self) -> Waker;
+    fn end(&mut self) needs(&Needs, &mut NeedsMut, &mut Suspend);     // its scheduler has ended
 }
 
 trait Wake { fn wake(&self); }                 // from any thread
@@ -96,7 +97,13 @@ that no fiber can run.
 A `wake()` is not lost: if no `wait` returns for it at the time, because none has begun or one is
 just returning, the next one returns at once. What a thread did before its `wake()` happens before
 what follows that return. One return may be for several wakes. A `Waker` that is used after its
-driver has ended does nothing. The clock of the scheduler is `now`, which never goes back.
+driver is gone does nothing. The clock of the scheduler is `now`, which never goes back.
+
+std calls `end` once for each scheduler that had the driver, when the last fiber of it has ended
+and what was returned is closed (`rt.io`). No `Op` is with the driver then. The driver now clears
+away all that it opened with a number of its own and that is not closed, since nobody can use it
+any more. Nothing checks that it does. After that it may be given to another scheduler, and use
+its numbers again.
 
 A driver is an open thing, like a file: who has one can use it with no root. So making one that
 reaches the operating system needs `&Host`, as `System::new()` and `Uring::new()` do. `fiber::run`
@@ -114,7 +121,8 @@ r[rt.own.loop]
 `fiber::Runtime::new(policy, driver)` gives a runtime to a program that has a loop of its own. It
 is linear, lacks `Send` and needs `&Spawn`. `rt.start(job)` starts a fiber, as `fiber::spawn`
 does, and `rt.start_on<t>(job)` one as `fiber::spawn_on<t>` does. `rt.finish()` runs the rest to
-its end, closes what was returned (`rt.io`), ends the policy, and gives back the driver.
+its end, closes what was returned (`rt.io`), ends the policy, calls the `end` of the driver, and
+gives the driver back.
 
 A *turn* runs one fiber until it is set aside, lets the others run (`fiber.yield`, chapter 150) or
 ends. `rt.run_turn() -> bool` collects the I/O that has come, takes one turn, and says whether a
@@ -149,13 +157,15 @@ scheduler it is. No two of a program count as one, also if one gets the driver t
 Where such a thing can't be used it can still be dropped. The `drop` then *returns* it to its
 scheduler and waits for nothing. So the code that has to run this scheduler may drop it between
 two turns, and so may another thread. The return wakes the driver. The scheduler closes the thing
-in its next turn, by an `Op` that no fiber waits for, and it ends only after it has done so with
-all that was returned to it. What a return needs is set aside when the thing is opened, so it
-never fails for want of memory.
+in its next turn, by an `Op` that no fiber waits for. What a return needs is set aside when the
+thing is opened, so it never fails for want of memory.
 
-After its scheduler has ended, dropping such a thing does nothing. What is still open then can't
-be used by anyone, and is the driver's to clear away. So each thing is closed at most once, and by
-no other driver than the one that opened it.
+When its last fiber has ended, a scheduler closes what was returned until nothing is left, and in
+the same step in which it finds that, it stops taking returns. Then the `end` of its driver clears
+away what is still open (`rt.driver`), be it that a handle is left somewhere or that the driver
+had handed the closing back. From this step on a `drop` of such a thing does nothing, in whatever
+thread. So each thing is released once, by its closing or by that `end`, and never by another
+driver or under another scheduler, also if the next one gets the same driver.
 
 Numbers are used again (`std.io.close`), and a driver is told only of what its own fibers close.
 So it knows a result by its `OpId`. What it keeps under a number from one operation to the next,
@@ -224,9 +234,14 @@ returns when the closing is done, also in a fiber or a thread that was cancelled
 cancelled meanwhile. It gives no error.
 
 When it begins, no operation of the program uses the thing any more. Its handle is gone, and a
-wait for I/O ends only with its operation. The system may give the number to something new before
-the closing returns. So the system is asked once, whatever it answers: after an error or an
-interruption the number may already be that of another file.
+wait for I/O ends only with its operation. The handle is used up once, whatever the system
+answers, and the program never gets it back.
+
+The system may give the number to something new before the closing returns. After an error or an
+interruption the number may thus already be that of another file, as on Linux, and then std does
+not ask again. It does so only on a system that promises that after such an answer the number
+still belongs to this thing and to nothing else. So a closing never hits anything but its own
+thing.
 
 In a fiber it is an `Op`, which belongs to the driver or to a helper thread until it is finished.
 It ends the thing that it was made for, and its result is known by its `OpId`, not by the number.
@@ -234,14 +249,13 @@ If no helper thread can be started, the scheduler's own thread closes the thing.
 
 All this holds of a number of a driver's own too, which that driver may use again as soon as it
 has begun to close the thing. If it hands the closing back, nobody else can do it. Then the `drop`
-returns, the driver is not asked again, and the thing is open until its scheduler ends. Outside
-that scheduler a `drop` only returns the thing to it (`rt.io`).
+returns, the driver is not asked again, and the thing is open until the `end` of the driver
+(`rt.driver`). Outside that scheduler a `drop` only returns the thing to it (`rt.io`).
 
 Each of these types has `close(self) -> Result<(), IoError>` as well. It does what the `drop`
 does, and gives what the system answered. It reports no request to stop, and whatever it gives,
-the handle is gone and nothing is tried again. For something of a driver's it gives
-`IoError::Unsupported` if the driver hands the closing back, and `IoError::OtherDriver` where it
-only returns the thing.
+the handle is gone. For something of a driver's it gives `IoError::Unsupported` if the driver
+hands the closing back, and `IoError::OtherDriver` where it only returns the thing.
 
 So a `drop` says nothing of whether what was written before has arrived. `file.sync()` waits until
 it is on the disk, and the `finish` of a buffered writer gives the rest of it to the system

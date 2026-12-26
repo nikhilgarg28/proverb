@@ -80,3 +80,11 @@ The owner hasn't seen these before:
 23. If a driver doesn't close something of its own, that stays open until its runtime ends.
 24. Something that a driver opened can be dropped outside its runtime. The `drop` doesn't wait, and the runtime closes the thing in its next turn, or before it ends.
 25. Files and connections have `close(self) -> Result<(), IoError>` beside their `drop`, for errors that a system reports only at the closing.
+
+### 2026-12-26, from the second reader's fourth look
+
+The owner hasn't seen these before:
+
+26. A `Driver` has an `end` too. It is called when its runtime ends, and clears away what the driver opened itself and what is still open. Before, a driver that serves a second runtime
+    wasn't told that the first had ended, and could collect things that nobody can close.
+27. After an interruption std closes a second time only on a system that promises that the number still belongs to the same file. This replaces "never tried a second time" in 22. The handle is gone in any case.

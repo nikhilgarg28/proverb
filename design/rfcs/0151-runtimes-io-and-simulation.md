@@ -45,6 +45,7 @@ trait Driver {                                 // everything outside the program
     fn cancel(&mut self, id: OpId);
     fn wait(&mut self, until: Option<Instant>) needs(&mut Suspend);
     fn waker(&self) -> Waker;
+    fn end(&mut self) needs(&mut Suspend);     // every fiber has ended
 }                                              // and `Needs`, `NeedsMut`: what the driver itself has to be lent
 ```
 
@@ -54,6 +55,7 @@ std keeps the rest: memory, switching, handles, groups, cancelling, timers. So t
 - An `F` is a fiber that can run and an `Op` an operation that a fiber waits for. Both must be used up. So a policy that drops a fiber or queues it twice doesn't compile, and neither
   does a driver that drops an operation. One can still keep them in a queue forever. `std::fiber::Queue` is such a queue, which needs no memory of its own.
 - A driver may hand an `Op` back, and std does it on a helper thread. So a driver can be tiny, and std can add operations later. What the driver itself opened, such as a connection of a made-up network, can be used only with it. It can be dropped anywhere: outside, the `drop` doesn't wait, and leaves the closing to the runtime's next turn. Otherwise the code that runs the turns could wait for itself.
+- `rt.finish()` gives the driver back, for another runtime. Before that it calls the driver's `end`, which clears away what is still open. By then no fiber is left that could use it.
 - `wait` also collects results that are there already. The scheduler calls it at the latest after 64 turns while fibers run, so a busy program still gets its I/O. A `wake()` from another thread is never lost, also if it comes just before the driver sleeps.
 - A program with its own loop calls `rt.run_for(Duration::millis(2))` in each frame, or `rt.run_turn()` if its clock stands still during a frame. Both need `&mut Suspend`, so they can't happen inside a lock block. A fiber that computes for longer isn't interrupted.
 - A driver for the real system is made with `&Host`. Otherwise `System::new().now()` would read the clock without `&Clock`.
@@ -68,7 +70,7 @@ pointer. A program without fibers contains no scheduler.
 The kernel may write straight into `buf`, because a fiber that waits can't be thrown away. In Rust a future can, so libraries for
 io_uring have to own the buffer. A driver must show that the number of bytes that it reports fits the buffer.
 
-Closing is the one call that a cancelled fiber still finishes. When a read gives `Err(IoError::Cancelled)` and `?` leaves the function, the `drop` of the file closes it, and returns when that is done. A driver is never asked to cancel it. The system is asked only once, even if it reports an error: Linux may give the number of the file to a new one before `close` returns, and a second try would close that one.
+Closing is the one call that a cancelled fiber still finishes. When a read gives `Err(IoError::Cancelled)` and `?` leaves the function, the `drop` of the file closes it, and returns when that is done. A driver is never asked to cancel it. The handle is gone even if the system reports an error. Linux may give the number of the file to a new one before `close` returns, and a second try would close that one. So std tries again only on a system that promises that the number is still that of the old file.
 
 A `drop` can't tell whether the closing went well. For that there is `file.close()?`, which closes the file in any case and gives the system's answer. Linux may report a failed write only then, for a disk quota or a file on a network. Whether the data is on the disk is what `file.sync()?` says.
 
@@ -169,9 +171,9 @@ A seed belongs to one build of the program, and a failure names both. It also gi
 |---|---|
 | `rt.parts` | `litmus-packages/runtimes/driver-that-only-has-a-clock.accept.json`, `litmus-packages/runtimes/ring-with-settings.accept.json`, `litmus-packages/runtimes/urgent-first.accept.json` |
 | `rt.policy` | `litmus-packages/runtimes/policy-loses-a-fiber.reject.json`, `litmus-packages/runtimes/policy-runs-one-twice.reject.json`, `litmus-packages/runtimes/urgent-first.accept.json` |
-| `rt.driver` | `litmus-packages/runtimes/driver-forgets-an-operation.reject.json`, `litmus-packages/runtimes/driver-of-the-system-without-host.reject.json`, `litmus-packages/runtimes/driver-that-only-has-a-clock.accept.json` |
+| `rt.driver` | `litmus-packages/runtimes/driver-for-two-runtimes.accept.json`, `litmus-packages/runtimes/driver-forgets-an-operation.reject.json`, `litmus-packages/runtimes/driver-of-the-system-without-host.reject.json`, `litmus-packages/runtimes/driver-that-only-has-a-clock.accept.json`, `litmus-packages/runtimes/driver-without-an-end.reject.json` |
 | `rt.nested` | `litmus-packages/runtimes/run-in-a-fiber.accept.json` |
-| `rt.own.loop` | `litmus-packages/runtimes/a-loop-in-a-lock-block.reject.json`, `litmus-packages/runtimes/a-loop-of-its-own.accept.json`, `litmus-packages/runtimes/a-loop-that-counts-turns.accept.json`, `litmus-packages/runtimes/runtime-in-its-own-fiber.reject.json`, `litmus-packages/runtimes/runtime-not-finished.reject.json` |
+| `rt.own.loop` | `litmus-packages/runtimes/a-loop-in-a-lock-block.reject.json`, `litmus-packages/runtimes/a-loop-of-its-own.accept.json`, `litmus-packages/runtimes/a-loop-that-counts-turns.accept.json`, `litmus-packages/runtimes/driver-for-two-runtimes.accept.json`, `litmus-packages/runtimes/runtime-in-its-own-fiber.reject.json`, `litmus-packages/runtimes/runtime-not-finished.reject.json` |
 | `rt.io` | `litmus-packages/runtimes/file-dropped-between-two-turns.accept.json`, `litmus-packages/runtimes/one-read-for-both.accept.json`, `litmus-packages/runtimes/read-that-does-not-say-it-waits.reject.json` |
 | `std.io.read` | `litmus-packages/runtimes/one-parser-on-a-connection-unmarked.reject.json`, `litmus-packages/runtimes/one-parser.accept.json`, `litmus-packages/runtimes/reader-that-stays-on-its-thread.accept.json`, `litmus-packages/runtimes/write-that-makes-no-progress.reject.json` |
 | `std.io.modules` | `litmus-packages/runtimes/server.accept.json`, `litmus-packages/runtimes/sleep-without-a-clock.reject.json` |
@@ -269,8 +271,8 @@ The build, after step 4 of RFC 0150 and after RFC 0019:
 4. io_uring, `receive` and `read_many`.
 5. Processes, signals and the rest of the table.
 
-The tests of 2 have a driver and a helper thread that hold each closing back, and cancel the fiber before it and meanwhile. Each file must be closed once. In a third case the closing of A frees its number, B is opened and gets it, and only then A's closing reports an error. B must stay usable. The same is tried with a driver's own numbers, and with a file that a thread closes while the driver still has its number registered for events.
+The tests of 2 have a driver and a helper thread that hold each closing back, and cancel the fiber before it and meanwhile. Each file must be closed once. In a third case the closing of A frees its number, B is opened and gets it, and only then A's closing reports an error. B must stay usable. In a fourth, an interrupted closing leaves the file open, on a made-up system that promises so, and std has to ask again. The program gets the handle back in neither. The third is tried with a driver's own numbers too, and with a file that a thread closes while the driver still has its number registered for events.
 
-Something that a driver opened is also dropped between two turns by the code that runs them, in another thread, after `finish`, and with a driver that hands the closing back. The `drop` must return each time, the thing must be closed once in the first two cases and not at all by the `drop` in the others, and no other driver may be asked. A made-up file whose `sync` goes well and whose closing fails gives the error from `close`, and none from `drop`. Both close it once.
+Something that a driver opened is also dropped between two turns by the code that runs them, in another thread, after `finish`, and with a driver that hands the closing back. The `drop` must return each time, the thing must be closed once in the first two cases and not at all by the `drop` in the others, and no other driver may be asked. In the others it is the driver's `end` that clears the thing away, once. Then the driver gets a second runtime and opens something with the same number, and only now the old handle is dropped. The new thing must stay usable. A made-up file whose `sync` goes well and whose closing fails gives the error from `close`, and none from `drop`. Both close it once.
 
 Each driver is compared with the others at the same number of operations in flight, for reads, writes and connections. The slowest 1% and the memory that is kept count as much as the average, also when readers are slow, when shared buffers run out, and when all helper threads are busy.

@@ -84,3 +84,10 @@ Settled while writing it down, and not asked:
 6. In a simulation the seed decides before each wait whether the others run first.
 7. A waiting function that is written outside std counts only where it calls one of std's. One that mostly finds what it waits for before that calls `yield_now` now and then.
    A function that only counts, as Tokio has, can come later.
+
+### 2026-12-26, from the second reader's fourth look
+
+Settled without asking the owner:
+
+8. 128 is the most free waits that a fiber can have in a row, and std may let others run earlier. The number isn't part of what a program means. The same goes for the 64 turns.
+9. `try_take` and `watch` don't count themselves. A lock that one of them takes inside is a wait like any other.

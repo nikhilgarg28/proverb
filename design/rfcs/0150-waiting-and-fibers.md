@@ -102,7 +102,7 @@ Cancelling before the locals are dropped would help the second kind of value and
 
 ### No fiber keeps its thread to itself by waiting
 
-A fiber gives its thread up where it waits. But a fiber that finds the next message there each time never has to. So std counts: after 128 waits in a row that found what they wait for, the next one
+A fiber gives its thread up where it waits. But a fiber that finds the next message there each time never has to. So std counts: after at most 128 waits in a row that found what they wait for, the next one
 first lets the others run. Nothing shows in signatures, since each of these calls lists `&mut Suspend` anyway, and a program can't rely on it that one of them doesn't let others run.
 
 A long computation doesn't wait at all. It calls `yield_now()` now and then, and lists `&mut Suspend` for it:
@@ -118,7 +118,7 @@ fn checksum(bytes: &[u8]) -> u32 needs(&mut Suspend) {
 }
 ```
 
-The count is of waits and not of time, so a simulated run (0151) can be repeated. In a simulation the seed decides before each wait whether others run first. So a run finds code that relied on the opposite, which 128 waits in a row would hide.
+128 is a limit, which std may lower without changing what a program means. The count is of waits and not of time, so a simulated run (0151) can be repeated. In a simulation the seed decides before each wait whether others run first. So a run finds code that relied on the opposite, which 128 waits in a row would hide.
 
 `yield_now` is in `std::task`, with the other functions that threads and fibers share.
 
@@ -351,6 +351,6 @@ The build, after steps 1 to 5 of RFC 0134:
 5. Cancelling, `select` and pools.
 6. `drop` that waits, after RFC 0049.
 
-Step 5 is tested with a source that is always ready beside others that are so now and then, with a fiber that finds a message at every `recv` beside one that sleeps, in one scheduler and in a scheduler that itself runs in a fiber, and with a request to stop that comes while a fiber lets the others run. Each wait must end after no more turns of the others than the rules allow.
+Step 5 is tested with a source that is always ready beside others that are so now and then, with a fiber that finds a message at every `recv` beside one that sleeps, in one scheduler and in a scheduler that itself runs in a fiber, and with a request to stop that comes while a fiber lets the others run. Each wait must end after no more turns of the others than the rules allow. std is built for this with a limit of 1, 2 and 128 free waits, and with a timer of the outer scheduler. A `try_take` without a lock must not let others run at the limit, and one whose lock is taken by another thread must.
 
 Each step is measured by its slowest 1% and by the memory that it keeps, not only by its average: many fibers that wait and are cancelled, a slow reader behind a fast writer, and more C calls that wait than there are helper threads.

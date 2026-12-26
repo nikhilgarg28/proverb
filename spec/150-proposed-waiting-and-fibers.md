@@ -123,20 +123,24 @@ A `Fiber<R>` is linear and not `Send`. `join(self) -> R needs(&mut Suspend)` wai
 
 r[fiber.yield]
 A *free* wait is one that returns without its fiber having been set aside, because what it waits
-for is there, or because it reports a request to stop. After 128 free waits in a row, the next
-wait of a fiber begins by letting the others run. Its fiber then counts as woken, and goes on when
-the policy has chosen it again (`rt.policy`, chapter 151). The count begins anew each time that a
-fiber was set aside. So a fiber that finds a message at every `recv` does not keep its thread to
-itself.
+for is there, or because it reports a request to stop. After at most 128 free waits in a row, the
+next wait of a fiber begins by letting the others run. Its fiber then counts as woken, and goes on
+when the policy has chosen it again (`rt.policy`, chapter 151). The count begins anew each time
+that a fiber was set aside. So a fiber that finds a message at every `recv` does not keep its
+thread to itself.
 
 - A function that waits for several things, one after the other, counts once for each. One that
-  never waits does not count and lets nobody run, whatever it lists: `try_take`, `try_lock`, and
-  the functions of a `LocalMutex`.
+  never waits does not count and lets nobody run, whatever it lists: `try_lock`, and the functions
+  of a `LocalMutex`.
+- `try_take` and `watch` (`select.source`) do not count themselves. If one of them takes a lock on
+  the state of its source, that is a wait like any other. It counts if the lock was free. If it
+  was not, the fiber is set aside, and the count begins anew.
 - The others run before the wait has done anything. So nothing was taken by then, and a request to
   stop that comes meanwhile is reported as any other.
 - Where a wait stops the thread (`suspend.where`), it does not count and lets no other fiber run.
-- A program can rely on this for no order. Any call that may wait may let others run. In a
-  simulation the seed decides before each wait whether they do (`sim.check`, chapter 151).
+- A program can rely on this for no order. Any call that may wait may let others run, since std
+  may do so after fewer free waits than 128. How many it takes is fixed when std is built. In a
+  simulation the seed decides before each wait instead (`sim.check`, chapter 151).
 
 `std::task::yield_now()` lets the others run once, whatever the count is. It needs `&mut Suspend`,
 is for a loop that computes for long, and reports no request to stop, since it always returns. On
@@ -146,7 +150,8 @@ a simulation another one has its turn. A fiber that computes, and neither waits 
 
 A scheduler that itself runs in a fiber lets the other fibers of the outer one run at the latest
 after 64 of its own turns (`rt.own.loop`, chapter 151). `run_turn` and `run_for` do not, so a
-program with a loop of its own calls `yield_now` in it.
+program with a loop of its own calls `yield_now` in it. This limit, that for free waits and the
+one for collecting I/O (`rt.driver`, chapter 151) are three separate ones.
 
 r[fiber.group]
 `using fiber::group() as mut g { .. }` is a block for fibers that do not outlive it.
