@@ -197,7 +197,8 @@ From loosest to tightest. Operators on one line hold equally.
 ```
 prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
             | `..` expr? | `..=` expr
-            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)? expr     -- a closure
+            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
+              (needs block | expr)               -- a closure; needs only outside a condition or subject
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
             | postfix
@@ -344,6 +345,11 @@ pub(crate) mod store {
 
 fn capture(n: u32) {
     apply([n] |x| x.wrapping_add(n));
+    apply(
+        [n] |x| needs(&Abort) {
+            x + n
+        },
+    );
 }
 
 spec mod api {

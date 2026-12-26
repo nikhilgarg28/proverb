@@ -10739,6 +10739,7 @@ impl Types<'_> {
         }
         let mut adapter = (with_body && self.env.restated.contains(path)).then(|| {
             Box::new(super::restate::logical(
+                self.env,
                 path,
                 &binders,
                 &domains,
