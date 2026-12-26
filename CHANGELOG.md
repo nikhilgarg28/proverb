@@ -5,6 +5,20 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Following a type to its value (RFC 0148, accepted, not on main yet)
+
+- `x.*` is the value that a `Box`, `Ref`, `RefMut`, `Vec` or `Static` leads to, and any type can
+  implement `Deref` to do the same (`ops.deref`, `ops.deref.trait`). The prefix `*x` goes.
+- `&x` lends `x` itself. A dot and an index follow one type by themselves, as in Zig
+  (`ops.deref.explicit`, `ops.deref.dot`, `ops.deref.index`).
+
+### Constants (RFC 0138, accepted, partly on main)
+
+- A `const` follows the same rules in a module, a function, an `impl` and a trait. A type and a contract may
+  name one, and its value may use operators, `if`, `size_of`, fields and `len()`
+  (`const.item`, `const.expr`, `const.trait`, `types.arg.const`).
+- A text constant is `const NAME: Static<str> = "north";`, passed as `&NAME.*`.
+
 ### Named allocators (RFC 0139, accepted, not built)
 
 - `Malloc`, the C library's allocator, replaces `System` and `Global`, and
@@ -28,6 +42,12 @@ only the current rules; the history lives here.
 - Chapter 4 says that they are sugar for a longer parameter and result list, and
   that `Fungible` is the only extra requirement on an entry. No rule changes. The
   rules that differ are in `issues/contracts-differ-from-parameters.md`.
+- RFC 0135 (accepted, being built) makes five of the rules that differ behave as they do
+  for parameters and results: what a call gives leaves a block, an `if` and a `match`;
+  `final!` is allowed in a result's type; a result list may hold places and values; a
+  function with entries has a function pointer, whose type has the same `needs` and
+  `gives`; and an entry has no condition. `main`
+  keeps taking the root permissions only through `needs`.
 
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
@@ -43,6 +63,20 @@ only the current rules; the history lives here.
 - An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
+
+### `static mut` for every type (RFC 0128, accepted, being built)
+
+- `COUNT.acquire()` returns an `Option<StaticCell<T>>`, one linear value that
+  reads and writes the storage in place, and `COUNT.release(cell)` takes it back
+  ([chapter 128](spec/128-proposed-static-mut.md)). Before, `acquire` put a
+  permission in scope that no program could name.
+- The name of a static is a `StaticMut<T>`, so a function can take any by `&`.
+- A page is a `static mut` of type `MemBlock` that starts as `MemBlock::UNINIT`,
+  and `into_raw` and `from_raw` exchange its cell for a `Fresh` and back.
+- An initializer is a constant expression and calls no function (P0330).
+- A union may declare `Literal` if every payload has it; RFC 0052 allowed none.
+- A program with a static aligned to more than 4096, or one that hands out the
+  bytes of an empty `MemBlock`, is not built.
 
 ### Asm code in the core (RFC 0140, accepted, not built)
 

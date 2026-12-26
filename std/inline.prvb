@@ -1,0 +1,11 @@
+// The origin of blocks that lie in a value (`mem.block`): the spec. The body
+// is in inline_impl.prvb.
+use foundation::corp::AllocId;
+
+// The origin of every mem block, which goes back to no allocator. What it
+// is stays in the module's body, so nothing shows that an allocator's origin
+// is this one.
+#[attr(Lang { item: "mem.inline_origin" })]
+pub const INLINE: AllocId = origin();
+
+pub logic fn origin() -> AllocId;

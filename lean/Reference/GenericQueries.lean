@@ -392,14 +392,16 @@ private def readData (w : World) (key : String) : Build Unit := do
       | _ => false
   let sc : TyScope := {file := a.file,generics := a.generics,selfTy := some (.adt key ((List.range a.generics.size).map Ty.param))}
   if (f.child a.node "Params").isSome then throw "unrepresented data requirements"
-  -- `Phantom` (`types.class.phantom`) and `Ambient` are structural classes
+  -- `Literal` (`types.class.literal`), `Phantom` (`types.class.phantom`)
+  -- and `Ambient` are structural classes
   -- checked on the declaration itself: they ask nothing of the data's other
   -- classes
   let written := (((f.child a.node "Bounds").map f.nodes).getD #[]).filter fun b =>
     !representedDerive w a.file b && (f.has b "Bang" ||
       !(((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun t =>
         match tf.names[t]? with
-        | some (.builtin _ "Phantom") | some (.planned _ "Phantom") |
+        | some (.builtin _ "Literal") | some (.planned _ "Literal") |
+          some (.builtin _ "Phantom") | some (.planned _ "Phantom") |
           some (.builtin _ "Ambient") | some (.planned _ "Ambient") => true
         | some (.builtin _ "Logical") => hasClass w a.file a.node "Logical"
         | _ => false))

@@ -152,7 +152,7 @@ impl Model {
 /// checked, and a line for each disagreement.
 pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
     use proverb_core::chapter13::{Fixture, Program, check, terms};
-    use proverb_core::generics::instances::{self, TooDeep};
+    use proverb_core::generics::instances::{self, Rejected};
     use proverb_store::terms::Store;
     use std::sync::Arc;
 
@@ -183,7 +183,7 @@ pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
         let program = f.whole(&mut st, &prelude);
         let got = check::check_program(&mut st, &program)
             .err()
-            .or_else(|| instances::check(&program).map(TooDeep::error));
+            .or_else(|| instances::check(&program).map(Rejected::error));
         if want.is_none() || got != want {
             disagreements.push(format!("{name}: model {want:?}, compiler {got:?}"));
         }

@@ -1,0 +1,23 @@
+//~ question: Can code for every size be used to lend a page of 0 bytes?
+//~ spec: mem.block.uninit
+//~ rfc: 0128
+
+use std::mem::MemBlock;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut NONE: MemBlock<0, 16> = MemBlock::UNINIT;
+
+fn lend<const N: usize>(page: &mut MemBlock<N, 16>) {
+    using<_a> &mut page as _p {
+        let _some: @(N > 0) = _;
+    }
+}
+
+fn main() -> u32 needs(Globals, Abort) {
+    let Some(mut cell) = NONE.acquire() else { abort() };
+    lend(&mut cell.get_mut()); //~ error[P0901]: the block has no bytes
+    NONE.release(cell);
+    42
+}
+//~ if-run: `_some` proves that 0 is positive

@@ -5291,8 +5291,8 @@ fn chapter13_checks_unused_initializers() {
             "P0227",
         ),
         ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
-        ("static mut CELL: u32 = 3u32;", "P0300"),
-        ("static X: u32 = 3u32; const Y: u32 = X;", "P0300"),
+        ("static mut CELL: u32 = true;", "P0200"),
+        ("static X: u32 = 3u32; const Y: u32 = X;", "P0330"),
     ] {
         w.write("main.prvb", format!("{src}\nfn main() {{}}"));
         let out = w.run(&args);
@@ -5304,7 +5304,8 @@ fn chapter13_checks_unused_initializers() {
     }
     w.write(
         "main.prvb",
-        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; fn main() {}",
+        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; \
+         static mut CELL: u32 = 3u32; fn main() {}",
     );
     success(w.run(&args));
 }
@@ -11624,6 +11625,45 @@ fn main() {}
     assert!(!bad.status.success());
     assert!(
         text(&bad).contains("expected `Grant<T, a, FULL>`, found `Grant<T, a, f>`"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[test]
+fn a_write_to_a_part_of_an_accessors_place_keeps_the_rest() {
+    let w = Workspace::new();
+    let source = r#"
+struct Inner { a: [u32; 3], b: (u32, u8) }
+struct Outer { inner: Inner }
+impl Outer {
+    fn get(&mut self) -> &mut Inner { self.inner }
+    fn cells(&mut self) -> &mut [u32; 3] { self.inner.a }
+}
+
+fn main() -> u32 {
+    let mut o = Outer { inner: Inner { a: [1, 2, 3], b: (4, 5) } };
+    o.cells()[1] = 20;
+    o.get().a[2] = 30;
+    o.get().b.0 = 40;
+    if o.inner.a[0] == 1 && o.inner.a[1] == 20 && o.inner.a[2] == 30
+        && o.inner.b.0 == 40 && o.inner.b.1 == 5
+    {
+        42
+    } else {
+        1
+    }
+}
+"#;
+    w.write("main.prvb", source);
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    // The element still needs its bounds proof.
+    w.write("main.prvb", source.replace("o.cells()[1]", "o.cells()[3]"));
+    let bad = w.run(&["check", "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("error[P0312]: cannot prove that `o.cells()[3]` is in bounds"),
         "{}",
         text(&bad)
     );
