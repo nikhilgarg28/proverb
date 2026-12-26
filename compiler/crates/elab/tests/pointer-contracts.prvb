@@ -1,7 +1,6 @@
 // A function pointer type keeps the `needs` and `gives` of the function, and
 // a call through it finds, passes and binds them as a direct call does
 // (`fn.pointer.call`).
-use std::logical::Snap;
 use std::perm::{Abort, Fungible, Heap};
 
 #[derive(!Discard, Phantom)]
@@ -34,6 +33,15 @@ fn branches(c: bool, p: fn(u32) -> u32 needs(Ticket) gives(Ticket), t: Ticket) -
     r ^ close(s)
 }
 
+// after `#` stands whatever may be an argument: a field, a call
+struct Held { a: Abort }
+fn held(p: fn(u32) -> u32 needs(&Abort), h: &Held) -> u32 { p(6) # (&h.a) }
+fn renew(t: Ticket) -> Ticket { t }
+fn renewed(p: fn(u32) -> u32 needs(Ticket) gives(Ticket), t: Ticket) -> u32 {
+    let r # s = p(7) # (renew(t));
+    r ^ close(s)
+}
+
 // a pointer that a pointer's function returns
 fn choose(c: bool) -> (fn(u32) -> u32 needs(&Abort)) { if c { tick } else { tock } }
 
@@ -57,5 +65,8 @@ fn main() -> u32 needs(mut a: Abort, h: Heap) {
     let back: fn(bool) -> (fn(u32) -> u32 needs(&Abort)) = choose;
     let last = back(false);
     if last(0) != 2 { return 10; }
+    if renewed(stamp, Ticket { }) != 6 { return 11; }
+    let h = Held { a };
+    if held(tick, &h) != 7 { return 12; }
     42
 }

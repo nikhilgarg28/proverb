@@ -105,10 +105,13 @@ impl<'a> Emit<'a> {
             let (m, declared) = self.lent(entry);
             let ty = self.ty(n, declared)?;
             let written = slots.get(i).copied().flatten();
-            let explicit = written
-                .filter(|a| a.kind() != K::Hole)
-                .map(|a| self.permission_local(a))
-                .transpose()?;
+            let written = written.filter(|a| a.kind() != K::Hole);
+            let explicit = written.and_then(|a| self.permission_local(a));
+            if let (Some(arg), None) = (written, explicit) {
+                let parts = (m == Mode::Shr).then_some(declared);
+                self.pass_written(arg, m, ty, parts, &mut needs)?;
+                continue;
+            }
             let mut emit = |ty, path: &[(t::TyId, u32)]| {
                 needs.push(t::Entry::Perm {
                     ty,
