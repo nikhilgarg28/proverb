@@ -59,6 +59,7 @@ pub const NOT_BUILT: Code = Code(901);
 
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
+    TYPE_LEVEL,
     NOT_BUILT,
     PERMISSION_NOT_IN_SCOPE,
     NO_PERMISSION_AT_EXIT,
