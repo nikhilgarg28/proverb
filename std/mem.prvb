@@ -6,7 +6,9 @@
 
 pub use foundation::corp::{range_slice, range_slice_mut};
 pub use foundation::mem::{size_of, align_of, layout_size, layout_align};
-pub use std::mem_block::{INLINE, MemBlock};
+pub use std::inline::INLINE;
+pub use std::mem_block::MemBlock;
+pub use std::static_mut::{StaticCell, StaticMut};
 
 //
 // Still to be written here: the primitives of `mem.trusted`, `PointsTo`,

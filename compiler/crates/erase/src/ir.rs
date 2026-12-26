@@ -117,6 +117,9 @@ pub struct Struct {
     /// two (`layout.repr.align`). It counts where a value has bytes and its
     /// fields would align it to less.
     pub align: Option<u64>,
+    /// Its bytes change behind a `&`: the place of a `static mut`
+    /// (`static.mut.handle`), which is written through its address.
+    pub shared_writes: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Variant {
@@ -305,6 +308,16 @@ impl Program {
             .get(&id)
             .copied()
             .unwrap_or_else(|| source_data_symbol(&self.statics[id].name))
+    }
+
+    /// Whether the program writes the static `s` while it runs.
+    pub fn writes_static(&self, s: &Static) -> bool {
+        self.shared_writes(s.ty)
+    }
+
+    /// Whether the bytes of a `t` change behind a `&`.
+    pub fn shared_writes(&self, t: TypeId) -> bool {
+        matches!(self.types[t.0], Type::Struct(i) if self.structs[i].shared_writes)
     }
 
     /// The width in bits of the target's pointers and of `usize`.
@@ -990,7 +1003,12 @@ pub enum Index {
 pub struct Static {
     pub name: String,
     pub ty: TypeId,
+    /// The scalars it starts with, in order: a struct's are its fields', an
+    /// array's its elements' and an enum's or a union's its payload's. Bytes
+    /// that none of them names are unwritten.
     pub init: Vec<Operand>,
+    /// The variant of each enum and union in it, in the same order.
+    pub variants: Vec<usize>,
 }
 
 // The core JSON form is untagged. A compact binary reader needs to know

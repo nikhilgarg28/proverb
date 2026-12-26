@@ -1,0 +1,276 @@
+// Iterators over groups of neighbouring elements, shared and exclusive. A
+// plan numbers the elements by the group that must yield them.
+use std::array::{Adjacent, Scoped};
+use std::iter::{Generate, Iter, Predicate};
+use std::lifetime::{Alive, Lifetime, Ref, RefMut};
+use std::test::{TestResult, expect};
+
+struct Zero {}
+
+impl Predicate<u32> for Zero {
+    type Needs = ();
+
+    fn test(&mut self, x: &u32) -> bool needs(&()) {
+        x == 0
+    }
+}
+
+struct Rising {}
+
+impl Adjacent<u32> for Rising {
+    fn test_pair(&mut self, left: &u32, right: &u32) -> bool {
+        left < right
+    }
+}
+
+fn data() -> [u32; 5] {
+    [1, 0, 0, 2, 3]
+}
+
+struct Plan {
+    // The group of each element. 9 is for one that no group has.
+    group: [usize; 5],
+    count: usize,
+}
+
+// Chunks of `width` from one end. Exact ones leave out a short last chunk.
+fn chunks(lo: usize, hi: usize, width: usize, from_end: bool, exact: bool) -> Plan
+    needs(@(lo <= hi), @(hi <= 5), @(0 < width), @(width <= 6))
+{
+    let full = (hi - lo) / width;
+    let count = if exact {
+        full
+    } else {
+        (hi - lo + width - 1) / width
+    };
+    let mut plan = Plan { group: [9usize; 5], count: count };
+    for i in lo..hi {
+        let g = if from_end {
+            (hi - 1 - i) / width
+        } else {
+            (i - lo) / width
+        };
+        if g < count {
+            plan.group[i] = g;
+        }
+    }
+    plan
+}
+
+// Groups that end at a zero, at most `limit` of them. A zero that ends a
+// group is in no group, or in the one it ends if `inclusive`.
+fn splits(lo: usize, hi: usize, limit: usize, from_end: bool, inclusive: bool) -> Plan
+    needs(@(lo <= hi), @(hi <= 5))
+{
+    let a = data();
+    let mut plan = Plan { group: [9usize; 5], count: 0 };
+    let mut g = 0usize;
+    let mut open = !inclusive && limit > 0;
+    for step in 0usize..hi - lo {
+        let i = if from_end {
+            hi - 1 - step
+        } else {
+            lo + step
+        };
+        if i >= 5 {
+            return plan;
+        }
+        let ends = a[i] == 0 && g.wrapping_add(1) < limit;
+        if limit > 0 && (!ends || inclusive) {
+            plan.group[i] = g;
+        }
+        open = !ends || !inclusive;
+        if ends {
+            g = g.wrapping_add(1);
+        }
+    }
+    plan.count = if open && limit > 0 {
+        g.wrapping_add(1)
+    } else {
+        g
+    };
+    plan
+}
+
+// Groups in which every element is larger than the one before it.
+fn runs(lo: usize, hi: usize) -> Plan needs(@(lo <= hi), @(hi <= 5)) {
+    let a = data();
+    let mut plan = Plan { group: [9usize; 5], count: 0 };
+    for i in lo..hi {
+        if i == lo || a[i - 1] >= a[i] {
+            plan.count = plan.count.wrapping_add(1);
+        }
+        plan.group[i] = plan.count.wrapping_sub(1);
+    }
+    plan
+}
+
+fn reads<k: Lifetime, F: Generate<Output = Ref<k, [u32]>, Needs = Alive<k>>>(
+    groups: Iter<Scoped<k, Ref<k, [u32]>, F>, Ref<k, [u32]>>,
+    plan: Plan,
+) -> bool
+    needs(&Alive<k>)
+{
+    let a = data();
+    let mut g = 0usize;
+    for group in groups {
+        let view = &group.deref();
+        let mut at = 0usize;
+        for i in 0usize..5 {
+            if plan.group[i] == g {
+                if at >= view.len() || view[at] != a[i] {
+                    return false;
+                }
+                at += 1;
+            }
+        }
+        if at != view.len() {
+            return false;
+        }
+        g = g.wrapping_add(1);
+    }
+    g == plan.count
+}
+
+// Adds to each element the number of its group, counted from 1.
+fn marks<k: Lifetime, F: Generate<Output = RefMut<k, [u32]>, Needs = Alive<k>>>(
+    groups: Iter<Scoped<k, RefMut<k, [u32]>, F>, RefMut<k, [u32]>>,
+)
+    needs(&Alive<k>)
+{
+    let mut mark = 0u32;
+    for mut group in groups {
+        mark = mark.wrapping_add(1);
+        let view = &mut group.deref_mut();
+        for i in 0usize..view.len() {
+            if i < view.len() {
+                let marked = view[i].wrapping_add(mark);
+                view[i] = marked;
+            }
+        }
+    }
+}
+
+fn marked(a: &[u32; 5], plan: Plan) -> bool {
+    let start = data();
+    for i in 0usize..5 {
+        let g = plan.group[i];
+        let mark = if g == 9 {
+            0usize
+        } else {
+            g.wrapping_add(1)
+        };
+        if a[i] as usize != (start[i] as usize).wrapping_add(mark) {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn chunks_cover_the_view_from_either_end() -> TestResult {
+    let mut ok = true;
+    for lo in 0usize..6 {
+        for hi in lo..6 {
+            for w in 1usize..7 {
+                let a = data();
+                let s = &a[lo..hi];
+                using s.lend() as r {
+                    ok = ok && reads(r.chunks(w), chunks(lo, hi, w, false, false));
+                    ok = ok && reads(r.rchunks(w), chunks(lo, hi, w, true, false));
+                    ok = ok && reads(r.chunks_exact(w), chunks(lo, hi, w, false, true));
+                    ok = ok && reads(r.rchunks_exact(w), chunks(lo, hi, w, true, true));
+                }
+                let mut b = data();
+                using b[lo..hi].lend_mut() as r {
+                    marks(r.chunks_mut(w));
+                }
+                ok = ok && marked(&b, chunks(lo, hi, w, false, false));
+                let mut b = data();
+                using b[lo..hi].lend_mut() as r {
+                    marks(r.rchunks_mut(w));
+                }
+                ok = ok && marked(&b, chunks(lo, hi, w, true, false));
+                let mut b = data();
+                using b[lo..hi].lend_mut() as r {
+                    marks(r.chunks_exact_mut(w));
+                }
+                ok = ok && marked(&b, chunks(lo, hi, w, false, true));
+                let mut b = data();
+                using b[lo..hi].lend_mut() as r {
+                    marks(r.rchunks_exact_mut(w));
+                }
+                ok = ok && marked(&b, chunks(lo, hi, w, true, true));
+            }
+        }
+    }
+    expect(ok)
+}
+
+#[test]
+fn splits_end_groups_at_the_elements_that_match() -> TestResult {
+    let mut ok = true;
+    for lo in 0usize..6 {
+        for hi in lo..6 {
+            let a = data();
+            let s = &a[lo..hi];
+            using s.lend() as r {
+                ok = ok && reads(r.split(Zero {}), splits(lo, hi, 9, false, false));
+                ok = ok && reads(r.rsplit(Zero {}), splits(lo, hi, 9, true, false));
+                ok = ok && reads(r.split_inclusive(Zero {}), splits(lo, hi, 9, false, true));
+                for n in 0usize..6 {
+                    ok = ok && reads(r.splitn(n, Zero {}), splits(lo, hi, n, false, false));
+                    ok = ok && reads(r.rsplitn(n, Zero {}), splits(lo, hi, n, true, false));
+                }
+            }
+            let mut b = data();
+            using b[lo..hi].lend_mut() as r {
+                marks(r.split_mut(Zero {}));
+            }
+            ok = ok && marked(&b, splits(lo, hi, 9, false, false));
+            let mut b = data();
+            using b[lo..hi].lend_mut() as r {
+                marks(r.rsplit_mut(Zero {}));
+            }
+            ok = ok && marked(&b, splits(lo, hi, 9, true, false));
+            let mut b = data();
+            using b[lo..hi].lend_mut() as r {
+                marks(r.split_inclusive_mut(Zero {}));
+            }
+            ok = ok && marked(&b, splits(lo, hi, 9, false, true));
+            for n in 0usize..6 {
+                let mut b = data();
+                using b[lo..hi].lend_mut() as r {
+                    marks(r.splitn_mut(n, Zero {}));
+                }
+                ok = ok && marked(&b, splits(lo, hi, n, false, false));
+                let mut b = data();
+                using b[lo..hi].lend_mut() as r {
+                    marks(r.rsplitn_mut(n, Zero {}));
+                }
+                ok = ok && marked(&b, splits(lo, hi, n, true, false));
+            }
+        }
+    }
+    expect(ok)
+}
+
+#[test]
+fn chunk_by_starts_a_group_where_a_pair_fails() -> TestResult {
+    let mut ok = true;
+    for lo in 0usize..6 {
+        for hi in lo..6 {
+            let a = data();
+            let s = &a[lo..hi];
+            using s.lend() as r {
+                ok = ok && reads(r.chunk_by(Rising {}), runs(lo, hi));
+            }
+            let mut b = data();
+            using b[lo..hi].lend_mut() as r {
+                marks(r.chunk_by_mut(Rising {}));
+            }
+            ok = ok && marked(&b, runs(lo, hi));
+        }
+    }
+    expect(ok)
+}

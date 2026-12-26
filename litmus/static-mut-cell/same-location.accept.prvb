@@ -1,0 +1,22 @@
+//~ question: Is the location of a cell its static's, at each acquisition?
+//~ spec: static.mut.handle
+//~ rfc: 0128
+
+use std::mem::StaticCell;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut COUNT: u32 = 42;
+
+fn main() -> u32 needs(Globals, Abort) {
+    let Some(cell) = COUNT.acquire() else { abort() };
+    let _first: @(StaticCell::loc(snap!(cell)) === COUNT.loc()) = _;
+    COUNT.release(cell);
+    let Some(cell) = COUNT.acquire() else { abort() };
+    let _second: @(StaticCell::loc(snap!(cell)) === COUNT.loc()) = _;
+    let n = cell.get();
+    COUNT.release(cell);
+    n
+}
+
+//~ run: main() => 42

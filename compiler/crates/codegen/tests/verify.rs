@@ -20,6 +20,7 @@ fn program() -> Program {
             has_erased_fields: false,
             foreign: false,
             align: None,
+            shared_writes: false,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),
@@ -92,6 +93,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 name: "method".into(),
                 ty,
                 init: vec![Operand::Function(0)],
+                variants: vec![],
             });
         },
         "parameter has unknown local",
@@ -425,6 +427,7 @@ fn revised_program() -> Program {
         name: "values".into(),
         ty: TypeId(6),
         init: vec![Operand::U32(1), Operand::U32(2)],
+        variants: vec![],
     });
     p
 }
@@ -865,6 +868,7 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
         name: "input".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(11)],
+        variants: vec![],
     });
     p.functions[0].statements[0] = Stmt::Assign(
         Place::local(LocalId(0)),
@@ -919,6 +923,7 @@ fn relink_retains_only_bodies_with_stable_imports() {
         name: "data".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(1)],
+        variants: vec![],
     });
     let old = VerifiedProgram::new(p.clone(), 1).unwrap();
     let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 2);

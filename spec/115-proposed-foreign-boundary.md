@@ -62,9 +62,10 @@ an array of plain values, since the layout is compared with the header's. One th
 does not meet them crosses only as what a `Ptr` points to.
 
 r[foreign.value.enum]
-An `extern enum` names the integer type of its tag with `repr` and is `Copy`. The
-payloads of its variants are plain values. Its layout is the one `repr` fixes
-(`layout.repr`, RFC 0111). An `extern enum` without `repr` is an error, and so is
+An `extern enum` names the integer type of its tag with `repr` and is `Copy`. It
+writes `#[repr(u8)]` if no variant has a payload, and otherwise `#[repr(C, u8)]`, with
+any integer type that `layout.repr.tag` allows in the place of `u8`. That fixes its
+layout (`layout.repr`, RFC 0111). The payloads of its variants are plain values. An `extern enum` without `repr` is an error, and so is
 an `extern union`. A tag that names no variant is not a value of the type. So a C
 enum that holds flags, or that a later version of its library may extend, is declared
 as its integer type.
@@ -528,6 +529,7 @@ The generated C header gives a name to what has none of its own in C:
 | the result `Option<T>`, `Result<T, E>` | `Option_T`, `Result_T_E` |
 | the result `&[T]`, `&mut [T]`, `&str` | `Slice_T`, `SliceMut_T`, `Str`, with the members `ptr` and `len` |
 | the variant `V` of an `extern enum E` | the constant `E_V` |
+| the payload of the variant `FarAway` of an `extern enum` | the member `far_away`, beside the member `tag`; if there are several values, a struct with the members `_0`, `_1`, .. |
 | the length of a slice `x` | the parameter `x_len` |
 
 In such a name, a scalar, a struct and an enum stand by their own name, `()` by
