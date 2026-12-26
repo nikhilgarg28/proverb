@@ -479,7 +479,13 @@ whose divisor `m` is a positive numeral, or such a power, has the facts
 `r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
 computed. A sum written with more than 1,024 numerals, atoms and operations
 is itself an atom. At most 64 facts and
-64 atoms are considered; a problem past either limit is not proved.
+64 atoms are considered; a problem past either limit is not proved. A fact
+that can't help isn't counted, nor is an atom that only such facts name. A
+fact can't help where it bounds from below an atom that no other counted fact
+bounds from above, or where it holds once each atom it bounds from above is 0
+and no counted fact bounds any of these from below. `0 <= x` is no such bound.
+The goal's denial always counts, and an atom of a `!==` fact or of a
+subtraction is bounded on both sides.
 
 r[logic.hole.linear.split]
 Two forms split a problem into cases, each of which must be refuted: a fact
