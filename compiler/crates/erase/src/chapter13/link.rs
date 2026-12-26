@@ -104,7 +104,13 @@ pub(super) struct Index {
     /// Each table by its receiver and data slot.
     tabled: Mentions<(ClosedType, usize)>,
     families: FxMap<Name, Family>,
+    /// The table entries that each function stands behind, once an edit has
+    /// asked for them. Those of a table that is gone can be among them.
+    behind: Option<FxMap<Name, FxSet<EntryAt>>>,
 }
+
+/// An entry of a table: the trait, the table's slot and the member's place.
+type EntryAt = (Name, usize, usize);
 
 impl Index {
     pub fn function(&self, key: &Key) -> Option<usize> {
@@ -236,6 +242,23 @@ impl Index {
 pub(super) struct Forgotten {
     pub tables: Vec<usize>,
     pub types: HashSet<TypeId>,
+}
+
+/// Note which functions the entries of a table lead to.
+fn note(
+    cx: &Cx<'_>,
+    behind: &mut FxMap<Name, FxSet<EntryAt>>,
+    families: &FxMap<Name, Family>,
+    slot: usize,
+    members: &data::Members,
+) {
+    let family = members.family();
+    for (at, member) in families[&family].members.iter().enumerate() {
+        if let Some(function) = members.runs(cx, member) {
+            let entries = behind.entry(function).or_default();
+            entries.insert((family, slot, at));
+        }
+    }
 }
 
 /// The member tables of one trait. A table's entry for a member is lowered
@@ -667,6 +690,9 @@ impl<'a, 'p> Linker<'a, 'p> {
         let members = Arc::new(members);
         let family = self.family(members.family())?;
         family.tables.push((slot, members.clone()));
+        if let Some(behind) = &mut self.index.behind {
+            note(self.cx, behind, &self.index.families, slot, &members);
+        }
         for at in 0..entries {
             self.fill(slot, &members, at, pending)?;
         }
@@ -773,18 +799,49 @@ impl<'a, 'p> Linker<'a, 'p> {
     /// Choose the entries of these functions again: whether each is shared
     /// is not as it was, or it takes other type arguments.
     pub fn rechoose(&mut self, functions: &FxSet<Name>, pending: &mut Pending<Job>) -> Result<()> {
-        let families = self.index.families.values();
-        let tables: Vec<_> = families.flat_map(|f| f.tables.clone()).collect();
-        for (slot, members) in tables {
-            for at in 0..self.family(members.family())?.members.len() {
-                let family = self.family(members.family())?;
-                let member = family.members[at];
-                if family.called[at] && members.runs(self.cx, &member, functions) {
-                    self.fill(slot, &members, at, pending)?;
+        let (cx, families) = (self.cx, &self.index.families);
+        let behind = self.index.behind.get_or_insert_with(|| {
+            let mut behind = FxMap::default();
+            for (slot, members) in families.values().flat_map(|family| &family.tables) {
+                note(cx, &mut behind, families, *slot, members);
+            }
+            behind
+        });
+        let entries = functions.iter().filter_map(|f| behind.get(f));
+        let mut entries: Vec<_> = entries.flatten().copied().collect();
+        entries.sort_unstable_by_key(|&(_, slot, at)| (slot, at));
+        entries.dedup();
+        let chosen: Vec<_> = entries
+            .into_iter()
+            .filter_map(|(family, slot, at)| {
+                let family = families.get(&family)?;
+                let (_, members) = family.tables.iter().find(|(other, _)| *other == slot)?;
+                let runs = |f: Name| functions.contains(&f);
+                let stands =
+                    family.called[at] && members.runs(cx, &family.members[at]).is_some_and(runs);
+                stands.then(|| (slot, members.clone(), at))
+            })
+            .collect();
+        #[cfg(debug_assertions)]
+        self.has_no_other(functions, &chosen);
+        for (slot, members, at) in chosen {
+            self.fill(slot, &members, at, pending)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(debug_assertions)]
+    fn has_no_other(&self, functions: &FxSet<Name>, chosen: &[(usize, Arc<data::Members>, usize)]) {
+        for family in self.index.families.values() {
+            for (slot, members) in &family.tables {
+                for (at, member) in family.members.iter().enumerate() {
+                    let runs = members.runs(self.cx, member);
+                    let stands = family.called[at] && runs.is_some_and(|f| functions.contains(&f));
+                    let found = chosen.iter().any(|(s, _, a)| (s, *a) == (slot, at));
+                    assert_eq!(stands, found, "the entry of {member} in table {slot}");
                 }
             }
         }
-        Ok(())
     }
 
     /// The slot of a static, which it gets when something needs it.

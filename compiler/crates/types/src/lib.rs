@@ -1111,7 +1111,7 @@ fn run(
             // remapping, under the complete numbered namespace.
             let mut lists: Vec<Vec<keys::Key>> = Vec::new();
             let hit = prior
-                .and_then(|p| p.lookup(i, archive, slot, content, current))
+                .and_then(|p| p.lookup(i, parent.is_some(), archive, slot, content, current))
                 .and_then(|entry| {
                     let body = decode(entry.wire.read()?)?;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))

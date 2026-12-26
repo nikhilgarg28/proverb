@@ -9,7 +9,7 @@ use super::{
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::List;
 use proverb_core::chapter13::{self as c, Ty};
-use proverb_core::intern::{FxSet, Name};
+use proverb_core::intern::Name;
 use std::sync::Arc;
 
 /// Whose type arguments an entry of a member table reads through it. Two of
@@ -232,15 +232,15 @@ impl Members {
         })
     }
 
-    /// Whether one of these functions implements the member here.
-    pub fn runs(&self, cx: &Cx<'_>, member: &str, functions: &FxSet<Name>) -> bool {
+    /// The function that implements the member here.
+    pub fn runs(&self, cx: &Cx<'_>, member: &str) -> Option<Name> {
         let i = self.implementation().and_then(|name| cx.impl_named(name));
         let own = i.and_then(|i| c::kernel::lookup(&i.members, member).cloned());
         let g = own.or_else(|| {
             let decl = trait_decl(cx, &self.family).ok()?;
             c::kernel::lookup(&decl.defaults, member).cloned()
         });
-        g.is_some_and(|g| functions.contains(&Name::new(&g)))
+        g.map(|g| Name::new(&g))
     }
 
     pub fn receiver(&self) -> &ClosedType {
