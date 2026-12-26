@@ -208,10 +208,17 @@ A type of vectors that a later rule adds, such as four `f32` in one register, ha
 three.
 
 `Self` of the three classes may be `[T]`, `str` or an unsized struct (`layout.repr.transparent`). So may a
-type argument for a parameter that has one of the three as a bound, for the parameter of
+type argument, in a function, method or law that this chapter declares, for a parameter that has one of the three as a bound, for the parameter of
 `fits`, `value_size`, `layout_align` and `layout_fits`, and for both types of the four functions of
 `coerce.match`, of `coerce_ref` and of `coerce_mut`, whose trait `Coerce` unsized types have too. This is one more exception to `types.static`, beside `Merged` (`perm.merged`). A
 function that takes or gives such a parameter by value is called with sized types only (P0263).
+Any other declaration's type parameter stands for a sized type, also with one of the three as a bound. So
+in its body `fits` and `value_size` are those of a sized type:
+
+```
+fn raw<T: IntoBytes>(x: &T) -> (b: &[u8]) gives(@(b.len() === layout_size<T>())) { x.view() }     // accept
+let b = &raw<str>(name);                                                      // reject: P0263
+```
 
 r[bytes.class.derive]
 The three are derived by the compiler, as `Copy` is (`types.class.derive.compiler`),
@@ -240,7 +247,9 @@ error (P0297) unless
 In `#[check(c)]` before a proof field `h: @(P)`, `c` is an expression of type `bool` over
 the fields with bytes, in which each is a shared place. It needs no permission. The
 derive proves `c <==> P` for all values of the fields, as a hole does with what `c`
-gives, and is an error (P0297) where it can't. `#[check(..)]` anywhere else is an error
+gives, and is an error (P0297) where it can't. The proof fields are taken in their order: `c`, `P` and
+the proof of `c <==> P` may use the ones before as facts, and a test runs only where all tests
+before it hold. In `valid` too, each proposition is asked for where those before it hold. `#[check(..)]` anywhere else is an error
 (P0297). A proof does not count as a field that must have the class. So a type that keeps
 a fact about its fields can come out of bytes, and the fact is proved or tested each time:
 
@@ -295,7 +304,7 @@ trait TryFromBytes {
     logic fn valid(b: List<Snap<u8>>) -> Prop;                      // `b` is a value
     logic fn reads(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;       // `b` is the value `x`
     fn check(b: &[u8]) -> (ok: bool)                                // tests `valid` at run time
-        gives(@(ok <==> Self::valid(<[u8] as IntoBytes>::bytes(snap!(b)))));
+        gives(@(layout_fits<Self>() ==> (ok <==> Self::valid(<[u8] as IntoBytes>::bytes(snap!(b))))));
 }
 trait FromBytes: TryFromBytes {
     logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
@@ -318,7 +327,7 @@ as soon as it is known which row holds, as `layout_size` is evaluated for a know
 For a slice whose elements have no bytes, no bytes say how many there are, so none are a value of
 it: `fits` is false. A list in a proof may be longer than any slice, hence the bound on the length.
 `fits<[U]>(value_size<[U]>(x))` is evaluated to `0 < layout_size<U>()`, since the length of an `x` is a
-`usize`.
+`usize`, and `fits<str>(value_size<str>(x))` to true. For an unsized struct both are as for its field.
 
 `valid(b)` and `reads(b, x)` hold only if `fits<T>(len(b))` does, and then:
 
@@ -402,8 +411,8 @@ logic fn Msg::valid_parts(b: List<Snap<u8>>, n: @(len(b) === layout_size<Msg>())
     len: @(u16::valid(part(b, 2, 2))), id: @(u32::valid(part(b, 4, 4)))) -> @(Msg::valid(b));
 ```
 
-A proof field `h: @(P)` has a parameter that is a function from the values of the fields and
-the proofs that each is read from its bytes to a proof of `P`.
+A proof field `h: @(P)` has a parameter that is a function from the values of the fields, the
+proofs that each is read from its bytes and the proof fields before `h` to a proof of `P`.
 
 `layout_fits<T>()` is the proposition that the size of `T`, of every type that
 is a part of it, and of every variant's payload in it, taken as a struct, is
@@ -482,7 +491,7 @@ argument back when they are not:
 
 ```
 fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
-    needs(@(layout_size<Self>() === layout_size<B>()))
+    needs(@(layout_size<Self>() === layout_size<B>()), @(layout_fits<B>()))
     gives(@(match snap!(r) {
         Ok(b) => B::reads(Self::bytes(snap!(self)), b),
         Err(e) => e === snap!(self) && !B::valid(Self::bytes(snap!(self))),
@@ -961,7 +970,10 @@ of std's owners are built on it, as those of any other container can be:
 | Function | Asks for |
 |---|---|
 | `Box<A, L>::recast<B>(self) -> Box<B, L>` | one size above 0, one alignment, valid bytes |
-| `Vec<A, L>::recast<B>(self) -> Result<Vec<B, L>, Self>` | elements with bytes on both sides, one alignment, `fits<[B]>` of the bytes of the elements, valid bytes. `Err` gives the argument back, where the size of `B` does not divide that of the whole buffer |
+| `Vec<A, L>::recast<B>(self) -> Result<Vec<B, L>, Self>` | elements with bytes on both sides, one alignment, a number of bytes `n` in the elements that the size of `B` divides, and `fits<[B]>(n) ==> <[B]>::valid(..)` of these bytes. `Err` gives the argument back, where the size of `B` does not divide that of the whole buffer |
+
+The bound on the length in `fits` is no condition for the caller: std proves it from the size of the
+buffer, which is one block of memory.
 
 The alignments are equal there, and not only enough, because the allocator is told on release
 what it was told before.

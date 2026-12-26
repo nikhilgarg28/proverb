@@ -1,0 +1,18 @@
+//~ question: May the test of a proof field use the proof field before it?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::TryFromBytes;
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Entry {
+    n: u8,
+    a: [u8; 4],
+    #[check(n < 4)]
+    h: @(n < 4),
+    #[check(a[n as usize] == 0)]
+    z: @(a[n as usize] === 0),
+}
+
+fn main() {}
