@@ -127,7 +127,6 @@ fn-contract/let-names-no-operation.reject.prvb:12 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:13 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:14 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:15 P0201: wrong: reported on line 11
-fn-contract/let-names-no-operation.reject.prvb:16 P0201: wrong: reported on line 11
 fn-contract/let-names-too-many.reject.prvb:13 P0201: reported
 fn-contract/let-names-too-many.reject.prvb:14 P0201: reported
 fn-contract/logical-context-own-candidates.reject.prvb:4 P0230: reported
