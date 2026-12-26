@@ -1,6 +1,5 @@
 //~ question: Can a fact read a field of a struct that holds itself through `Box`?
-//~ spec: mem.containers
-//~ rfc: 0090
+//~ spec: mem.containers, types.snapshot.recursive
 
 use std::boxed::Box;
 
@@ -8,7 +7,7 @@ use std::boxed::Box;
 struct Node { value: u32, next: Option<Box<Node, Malloc>> }
 
 fn one(x: u32) -> (n: Node) gives(@(n.value === x)) {
-    Node { value: x, next: None } //~ error[P0312]: cannot prove
+    Node { value: x, next: None }
 }
 
 fn main() {}

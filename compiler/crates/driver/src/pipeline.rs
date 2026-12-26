@@ -88,12 +88,9 @@ pub struct Chapter13Source {
     /// Trusted declarations in the checked prefix have no body origins
     /// in this program. Keep their locations only for an inventory.
     pub trust_origins: std::collections::HashMap<String, (u32, u32)>,
-    pub unbound_import: Option<(usize, Span)>,
     /// Each C header with the import blocks' declarations to check
     /// against it (`trust.import.check`).
     pub headers: Vec<proverb_c_headers::Probe>,
-    /// Each imported function's program path and C name.
-    pub imports: Vec<(String, String)>,
     pub foreign: proverb_erase::chapter13::Foreign,
     pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
@@ -121,6 +118,10 @@ pub struct Metadata {
     pub locations: Vec<Location>,
     pub tests: Vec<crate::testing::Test>,
     pub inputs: Vec<PathBuf>,
+    /// Each imported function's program path and C name.
+    pub imports: Vec<(String, String)>,
+    /// Linker arguments for the native libraries that the packages name.
+    pub link_arguments: Vec<String>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
 }
@@ -180,33 +181,6 @@ pub(crate) fn report_source(
     } else {
         eprintln!("{}", proverb_syntax::render_text(&source, d));
     }
-}
-/// Checking an imported signature and its callers does not require a
-/// runtime binding. Keep the declaration site for consumers of executable
-/// code. Unused imports still count towards dependency trust.
-fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Span)> {
-    if resolved
-        .files
-        .iter()
-        .all(|f| f.trusted_c_imports.is_empty())
-    {
-        return None;
-    }
-    resolved
-        .files
-        .iter()
-        .flat_map(|file| &file.uses)
-        .find_map(|use_| {
-            let proverb_resolve::Def::Item(id) = use_.def else {
-                return None;
-            };
-            let item = resolved.world.item(id);
-            let file = item.file.0 as usize;
-            resolved.files[file]
-                .trusted_c_imports
-                .contains(&item.node)
-                .then_some((file, item.name_span))
-        })
 }
 
 fn foreign_interface(
@@ -678,6 +652,8 @@ pub fn load_in(
                 locations: vec![],
                 tests: vec![],
                 inputs: vec![path.clone()],
+                imports: vec![],
+                link_arguments: vec![],
                 cache: None,
                 frontend_key: None,
             },
@@ -690,8 +666,10 @@ pub fn load_in(
     // that a program loaded beside it starts from; not for a library that
     // `--std` names
     let mut prefix = None;
+    let mut link_arguments = vec![];
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
+        link_arguments = crate::native::link_arguments(&graph.units)?;
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.
         if options.standard.is_none() {
@@ -942,7 +920,6 @@ pub fn load_in(
     } else {
         vec![]
     };
-    let unbound_import = referenced_import(&resolved);
     let (headers, errors) = proverb_c_headers::probes(&resolved, &checked.sigs, options.target.c);
     if !errors.is_empty() {
         for (file, d) in errors {
@@ -1172,9 +1149,7 @@ pub fn load_in(
             program,
             source: Chapter13Source {
                 trust_origins,
-                unbound_import,
                 headers,
-                imports,
                 foreign,
                 requests,
                 library_kernel: library.and_then(|l| l.kernel.clone()),
@@ -1190,6 +1165,8 @@ pub fn load_in(
             locations,
             tests,
             inputs,
+            imports,
+            link_arguments,
             cache,
             frontend_key,
         },
