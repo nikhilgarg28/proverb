@@ -228,9 +228,9 @@ pub fn rejection<'a>(
             at.span(),
             "read here",
         )
-        .help(format!(
-            "Set it before this read: name it in the block's inputs, as in `[{register} = 0]`, or write it with an instruction."
-        ));
+        .help(
+            "Set it before this read: name the register in the block's inputs, as in `[rax = 0]`, or write it with an instruction.",
+        );
         return Ok((f.file, d));
     }
     if let Some(Cause::Hole(id)) = &e.cause

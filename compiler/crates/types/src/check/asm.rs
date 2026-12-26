@@ -451,8 +451,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!(
                 "`{name}` would be a register without a name: name `{value}` with `&`, or copy it with `mov`"
             )
-        } else if init.kind() == K::RefExpr {
-            return;
+        } else if let Some(place) = first_expr(init).filter(|_| init.kind() == K::RefExpr) {
+            if self.names_register(place) || matches!(self.kind(ty), Kind::Error) {
+                return;
+            }
+            format!(
+                "`{name}` would name memory, and asm code names only registers: name the place before the block"
+            )
         } else {
             let ty = self.show(ty);
             format!(

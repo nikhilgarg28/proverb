@@ -6,7 +6,9 @@ use crate::asm_flow::{Flow, Step};
 use crate::check::asm::register_variant;
 use crate::check::asm_jump::{label_needs, label_parameter};
 use crate::check::asm_memory::Operand;
+use crate::check::asm_names::named_place;
 use crate::check::{exprs, first_expr};
+use crate::items::last_segment;
 use crate::items::{FnSig, Sigs};
 use crate::ty::{IntTy, Kind, Ty};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, Resolved};
@@ -286,9 +288,7 @@ impl<'a> Emit<'a> {
             && let Some(tail) = body.children().filter(|c| !c.is_token()).last()
         {
             self.leaves_no_register(tail)?;
-            for token in self.registers_in(tail) {
-                kept.push(self.local_index[&token]);
-            }
+            kept = self.registers_kept(tail);
         }
         Ok(t::ExprKind::Asm(Box::new(t::Asm {
             arch: arch.text(self.text).to_owned(),
@@ -448,6 +448,27 @@ impl<'a> Emit<'a> {
         Ok(())
     }
 
+    /// `let acc = &mut rax;` in asm code: from here on `acc` is `rax`
+    /// (`core.asm.code`). The type checker has seen that nothing uses the
+    /// register by another name.
+    pub(super) fn names_a_register(&mut self, s: Node<'a>) -> R<bool> {
+        let Some((name, place, _)) = named_place(s) else {
+            return Ok(false);
+        };
+        if self.logic || place.kind() != K::PathExpr || self.held_ty(place).is_none() {
+            return Ok(false);
+        }
+        let register = last_segment(place).and_then(|t| match self.def_at(t)? {
+            Def::Local(l) => self.local_index.get(&l.decl).copied(),
+            _ => None,
+        });
+        let Some(register) = register else {
+            return unsupported(place, "a name for this register");
+        };
+        self.local_index.insert(name.index(), register);
+        Ok(true)
+    }
+
     /// The registers named under `n`, each by the token that declares it, in
     /// the order of their first mention.
     fn registers_in(&self, n: Node<'a>) -> Vec<u32> {
@@ -458,6 +479,23 @@ impl<'a> Emit<'a> {
                 && !out.contains(&l.decl)
             {
                 out.push(l.decl);
+            }
+        }
+        out
+    }
+
+    /// The registers that the value `n` of a block reads, by any name.
+    fn registers_kept(&self, n: Node<'a>) -> Vec<t::LocalId> {
+        let mut out = Vec::new();
+        for i in n.index()..n.end_index() {
+            let e = self.node(i);
+            if e.kind() == K::PathExpr
+                && self.held_ty(e).is_some()
+                && let Some(Def::Local(l)) = last_segment(e).and_then(|t| self.def_at(t))
+                && let Some(&register) = self.local_index.get(&l.decl)
+                && !out.contains(&register)
+            {
+                out.push(register);
             }
         }
         out

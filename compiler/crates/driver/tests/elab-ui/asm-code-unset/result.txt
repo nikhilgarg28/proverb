@@ -4,5 +4,5 @@ error[P0312]: cannot prove that `rcx` holds a value here
   |
 3 |     asm x86_64 { mov(&mut rax, rcx); rax.get() }
   |                                ^^^ read here
-help: Set it before this read: name it in the block's inputs, as in `[rcx = 0]`, or write it with an instruction.
+help: Set it before this read: name the register in the block's inputs, as in `[rax = 0]`, or write it with an instruction.
 

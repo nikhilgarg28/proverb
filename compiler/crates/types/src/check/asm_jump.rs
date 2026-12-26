@@ -198,6 +198,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if flow.has_labels() {
             self.names_at_labels(items, &flow);
         }
+        self.register_names(items, &flow);
         flow.reaches(items.len())
     }
 

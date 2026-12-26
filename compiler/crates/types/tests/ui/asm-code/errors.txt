@@ -13,6 +13,16 @@ help: borrow it exclusively
     |
   9 |         mov(&mut low, 7);
 
+error[P0299]: `rcx` has the name `low` here, and is used by that name only
+  --> app/main.prvb:12:10
+   |
+ 8 |         let low = &mut rcx;
+   |             --- named by `&mut`
+...
+12 |         (rcx.get(), r8.u64())
+   |          ^^^ used by another name
+help: write `low`
+
 error[P0299]: asm code has no `if`: compare with an instruction and jump to a label
   --> app/main.prvb:21:28
    |

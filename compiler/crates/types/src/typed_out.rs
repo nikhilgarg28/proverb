@@ -3373,6 +3373,7 @@ impl<'a> Emit<'a> {
             }
             let last = i + 1 == parts.len();
             match s.kind() {
+                K::LetStmt if self.names_a_register(*s)? => {}
                 K::LetStmt => {
                     stmts.push(self.let_stmt(*s)?);
                     stmts.append(&mut self.continued);

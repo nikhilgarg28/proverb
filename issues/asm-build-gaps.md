@@ -8,9 +8,8 @@
 ## Goal
 
 Blocks with general registers, labels and jumps run from source, with proofs, through every
-backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 48 are. Most
-others need what is not built: vectors, aliases of registers,
-`flags` in source, `if cfg!`, label tables and more instructions. This issue is about what is built
+backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 51 are. Most
+others need what is not built: vectors, `flags` in source, `if cfg!`, label tables and more instructions. This issue is about what is built
 and falls short of a rule or an example.
 
 ## Required behavior
@@ -102,3 +101,7 @@ A block gives the low part of a register. `zero` and `neg` are declared. What is
 ### 2026-12-26, parts and addresses as inputs
 `mov32(&mut rax, rcx.u32())` and `lea(&mut rax, rdi.index(rcx, 8).at(16))` run in every backend. What is
 missing is in 9.
+
+### 2026-12-26, names of registers
+`let acc = &mut rax;` names a register, also after a jump and for an instruction that takes it by its
+`needs`.

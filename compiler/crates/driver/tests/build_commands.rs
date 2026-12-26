@@ -12128,6 +12128,85 @@ fn main() -> u32 {
     }
 }
 
+/// A name of a register emits nothing: an instruction gets the register,
+/// which an instruction that needs it finds by its name too (`asm.reg`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_names_registers() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{cmp, je, jmp, mov, mul};
+fn after_a_jump(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let acc = &mut rax;
+        cmp(acc, 0);
+        je('end);
+        mov(&mut acc, 1);
+    'end: needs(@(matches!(acc, Set(_))))
+        acc.get()
+    }
+}
+fn shared(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let a = &rax;
+        let b = &rax;
+        mov(&mut rcx, a);
+        mov(&mut rdx, b);
+        mov(&mut rsi, rax);
+        rsi.get()
+    }
+}
+fn nested(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let a = &mut rax;
+        let b = &mut a;
+        mov(&mut b, 5);
+        b.get()
+    }
+}
+fn renamed(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        cmp(rax, 0);
+        je('zero);
+        let acc = &mut rax;
+        mov(&mut acc, 1);
+        jmp('end);
+    'zero:
+        let low = &mut rax;
+        mov(&mut low, 2);
+    'end: needs(@(matches!(rax, Set(_))))
+        rax.get()
+    }
+}
+fn implied(x: u64) -> u64 {
+    asm x86_64 [rax = x, rcx = 3] {
+        let lo = &mut rax;
+        let hi = &mut rdx;
+        mul(rcx);
+        mov(&mut lo, hi);
+        lo.get()
+    }
+}
+fn main() -> u32 {
+    if after_a_jump(0) != 0 { return 1; }
+    if after_a_jump(7) != 1 { return 2; }
+    if shared(9) != 9 { return 3; }
+    if nested(9) != 5 { return 4; }
+    if implied(9) != 0 { return 5; }
+    if renamed(9) != 1 { return 6; }
+    if renamed(0) != 2 { return 7; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let backend = format!("--backend={backend}");
+        let out = w.run(&["run", "main.prvb", &backend]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
 /// A block may stand in a branch and in a loop, whose other path or next turn
 /// has none of its registers. A variable that only one way into a label writes
 /// has no value there. A part of a variable of a generic type is at another

@@ -3479,8 +3479,10 @@ partial def letStmt (n : Nat) : B Bool := do
     else if let some b := f.child n "PermBinds" then outputNames b e
   if (← get).asmCode && !(← get).logic then
     if let some e := init then
-      if !(← asmLogical t) && (f.child n "PermBinds").isNone
-          && ((← namesRegister e) || f.kind e != "RefExpr") then report "P0299" e
+      let named ← match f.kind e, (f.nodes e)[0]? with
+        | "RefExpr", some place => namesRegister place
+        | _, _ => pure false
+      if !(← asmLogical t) && (f.child n "PermBinds").isNone && !named then report "P0299" e
   -- `h: let p = e else { .. };` (`ops.match.named.let`)
   if let some h := f.child n "Ident" then
     modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
@@ -4147,7 +4149,76 @@ partial def asmFlow (items : Array (Nat × Bool)) : B Bool := do
             && (reached (some (2 * declares + 2)))[here]! then
           reported := reported.push d
           report "P0299" tok
+  let sees := fun (j i : Nat) =>
+    let here := if all[2 * i + 1]! then 2 * i + 1 else 2 * i
+    !(reached (some (2 * j + 2)))[here]!
+  registerNames items sees
   return runs n
+
+/-- `let acc = &mut rax;` in asm code: while `acc` is in scope, the register
+is used by that name only, and by `&` it is not changed (`asm.reg`,
+`values.alias.exclusive`). `sees j i`: what statement `j` declares is in
+scope at statement `i`. One error for each statement. -/
+partial def registerNames (items : Array (Nat × Bool)) (sees : Nat → Nat → Bool) : B Unit := do
+  let f ← file
+  let w := (← read).w
+  -- each name: its statement, its token, its register and whether by `&mut`
+  let mut names : Array (Nat × Nat × Nat × Bool) := #[]
+  let named := fun (names : Array (Nat × Nat × Nat × Bool)) (path : Nat) => do
+    let some last := (pathToks f path).back? | return (none : Option (Nat × Option Nat))
+    let .loc d kind ← nameOf last | return none
+    if kind == "register" then return some (d, none)
+    return (names.findIdx? (·.2.1 == d)).map fun k => (names[k]!.2.2.1, some k)
+  for i in [0:items.size] do
+    let s := items[i]!.1
+    if f.kind s != "LetStmt" then continue
+    let some pat := f.child s "IdentPat" | continue
+    let some tok := f.child pat "Ident" | continue
+    let some init := f.child s "RefExpr" | continue
+    let some place := (f.nodes init)[0]? | continue
+    if !(← namesRegister place) then continue
+    let some (register, _) ← named names place | continue
+    names := names.push (i, tok, register, f.has init "Mut")
+  for i in [0:items.size] do
+    let s := items[i]!.1
+    -- each use: where, the register, by which name, and whether it writes
+    let mut uses : Array (Nat × Nat × Option Nat × Bool) := #[]
+    for e in [s : f.elems[s]!.next] do
+      if f.kind e != "PathExpr" then continue
+      let some (register, by_) ← named names e | continue
+      let writes := (List.range e).any fun p =>
+        f.kind p == "RefExpr" && (f.nodes p)[0]? == some e && f.has p "Mut"
+      uses := uses.push (e, register, by_, writes)
+    -- what an instruction takes by its `needs` goes by its last name
+    -- (`asm.instr.needs`)
+    if let some callee := (statementCall f s).bind fun c => (f.nodes c)[0]? then
+      if let some last := (pathToks f callee).back? then
+        if let .item key ← nameOf last then
+          if let some at_ := w.fnOf[key]? then
+            let sig := w.fns[at_]!
+            let df := w.files[sig.file]!.src
+            let sc : TyScope := { file := sig.file, generics := sig.generics, selfTy := sig.owner }
+            let entries : Array Nat := match df.child sig.node "Needs" with
+              | some needs => (df.nodes needs).filter (df.kind · == "ContractItem")
+              | none => #[]
+            for entry in entries do
+              let some written := df.child entry "RefType" | continue
+              let (mode, t) := modeTy w sc written
+              if (← registerKey t).isNone then continue
+              let mut last : Option Nat := none
+              for k in [0:names.size] do
+                let (j, _, register, _) := names[k]!
+                if j < i && sees j i then
+                  if let some l := (← get).locals[register]? then
+                    if (← zonk l.ty) == t then last := some k
+              let some k := last | continue
+              let own := names[k]!.2.2.2 || mode != .mut
+              uses := uses.push (callee, names[k]!.2.2.1, if own then some k else none, mode == .mut)
+    let held := uses.find? fun (_, register, by_, writes) =>
+      (List.range names.size).any fun k =>
+        let (j, _, r, mutable) := names[k]!
+        by_.all (k > ·) && r == register && j < i && sees j i && (mutable || writes)
+    if let some (at_, _) := held then report "P0299" at_
 
 /-- Whether a statement of asm code, or the value at its end, may stand
 there (`asm.code`). -/

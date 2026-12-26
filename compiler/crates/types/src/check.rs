@@ -14,6 +14,7 @@ use crate::queries::ScopeEntry;
 pub(crate) mod asm;
 pub(crate) mod asm_jump;
 pub(crate) mod asm_memory;
+pub(crate) mod asm_names;
 mod by;
 pub(crate) mod chain;
 mod decided;

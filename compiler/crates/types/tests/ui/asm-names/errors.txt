@@ -1,0 +1,91 @@
+error[P0299]: `rax` has the name `acc` here, and is used by that name only
+  --> app/main.prvb:19:23
+   |
+18 |         let acc = &mut rax;
+   |             --- named by `&mut`
+19 |         mov(&mut acc, rax);
+   |                       ^^^ used by another name
+help: write `acc`
+
+warning[W0003]: `last` is never used
+  --> app/main.prvb:20:13
+   |
+20 |         let last = &mut acc;
+   |             ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+20 |         let _last = &mut acc;
+
+error[P0299]: `acc` has the name `last` here, and is used by that name only
+  --> app/main.prvb:21:18
+   |
+20 |         let last = &mut acc;
+   |             ---- named by `&mut`
+21 |         add(&mut acc, 1);
+   |                  ^^^ used by another name
+help: write `last`
+
+error[P0299]: `rax` has the name `last` here, and is used by that name only
+  --> app/main.prvb:22:9
+   |
+20 |         let last = &mut acc;
+   |             ---- named by `&mut`
+...
+22 |         rax.get()
+   |         ^^^ used by another name
+help: write `last`
+
+warning[W0003]: `high` is never used
+  --> app/main.prvb:30:13
+   |
+30 |         let high = &rdx;
+   |             ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+30 |         let _high = &rdx;
+
+error[P0299]: this changes `rax`, which `keep` holds by `&`
+  --> app/main.prvb:31:18
+   |
+29 |         let keep = &rax;
+   |             ---- named by `&`
+...
+31 |         mov(&mut rax, keep);
+   |                  ^^^ changed here
+help: copy the value to another register before this, or name it with `let keep = &mut rax;`
+
+error[P0299]: `mul` changes `rax`, which `keep` holds by `&`
+  --> app/main.prvb:32:9
+   |
+29 |         let keep = &rax;
+   |             ---- named by `&`
+...
+32 |         mul(rcx);
+   |         ^^^ changed here
+help: copy the value to another register before this, or name it with `let keep = &mut rax;`
+
+error[P0299]: `rax` has the name `acc` here, and is used by that name only
+  --> app/main.prvb:47:9
+   |
+40 |         let acc = &mut rax;
+   |             --- named by `&mut`
+...
+47 |         rax.get()
+   |         ^^^ used by another name
+help: write `acc`
+
+warning[W0003]: `a` is never used
+  --> app/main.prvb:54:13
+   |
+54 |         let a = &x;
+   |             ^ unused name
+help: begin the name with `_`, or remove it
+   |
+54 |         let _a = &x;
+
+error[P0299]: `a` would name memory, and asm code names only registers: name the place before the block
+  --> app/main.prvb:54:17
+   |
+54 |         let a = &x;
+   |                 ^^ not an instruction
+
