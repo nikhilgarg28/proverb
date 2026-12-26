@@ -12872,7 +12872,7 @@ impl<'a> Body<'a> {
     /// (`values.drop.order`): latest first, but for the permissions, which
     /// a `drop` may borrow until the others are gone.
     fn ends_from(&self, depth: usize) -> Vec<String> {
-        let mut classes = self.tys.env.classes(&self.scope);
+        let classes = self.tys.env.classes(&self.scope);
         let (last, mut order): (Vec<String>, Vec<String>) = (self.seg.flow.scope[depth..].iter())
             .rev()
             .cloned()
@@ -14656,15 +14656,11 @@ impl<'a> Body<'a> {
         let scope = &self.seg.flow.scope;
         let inside = scope.iter().position(|y| *y == exit.place);
         let locals: Vec<String> = inside.map_or(vec![], |i| scope[i + 1..].to_vec());
-        for y in locals.into_iter().rev() {
-            if self.seg.flow.whole.contains(&y)
-                && !self.exits.values().any(|e| e.place == y)
-                && self.holds_type(&y, &exit.held)
-            {
-                return Some(y);
-            }
-        }
-        None
+        locals.into_iter().rev().find(|y| {
+            self.seg.flow.whole.contains(y)
+                && !self.exits.values().any(|e| e.place == *y)
+                && self.holds_type(y, &exit.held)
+        })
     }
 
     /// Whether the owned local `x` is of the type `ty`.
