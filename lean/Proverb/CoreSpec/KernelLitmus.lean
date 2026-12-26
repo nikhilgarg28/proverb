@@ -1594,6 +1594,7 @@ def selfFactCases : List TraitCase :=
   let link (v next : KTm) : KTm := .record chain (.ofList [v, next])
   let last : KTm := .variant maybeChain "None" .nil
   let x := v "x"
+  let vine := shapeOf "Vine"
   let bush := shapeOf "Bush"
   let leaf (n : Nat) : KTm := .variant bush "Leaf" (.ofList [byte n])
   let H := KTm.shapeTy (heldOf (.shapeTy bush))
@@ -1628,6 +1629,10 @@ def selfFactCases : List TraitCase :=
    case (one "Bush") [(U8, read (leaf 7) 0, byte 0)] "core.check.join" "a match on a leaf of a tree is not the fork's",
    case (one "Bush") [(U8, read (.field (v "h") "value") 9, read (.field (v "h") "value") 9)] "ok"
      "a match on a part of a tree" (more := [("h", .shr, held (one "Bush"))]),
+   -- a tuple holds its components, so a type may contain itself through one
+   case (one "Vine") [(U8, .field x "v", .field x "v"), (.shapeTy vine, .setField x "v" (byte 3), .setField x "v" (byte 3))]
+     "ok" "a fact about a struct that contains itself inside a tuple"
+     [{ name := "Vine", fields := [("v", u8), ("next", maybe (.tuple [.bool, held (one "Vine")]))] }],
    -- only the snapshot of a type that contains itself is its model
    { case (one "Modeled") [(c "ModeledM", .model x (c "ModeledM"), .model x (c "ModeledM"))] "core.check.join"
        "a list with a structural model"
