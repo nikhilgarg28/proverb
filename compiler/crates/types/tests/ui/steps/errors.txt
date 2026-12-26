@@ -199,12 +199,14 @@ error[P0230]: logical code cannot follow a value with `.*`
    |
 67 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
    |                                                       ^^^ this step runs `Deref::deref`
+help: write `Box::value(b)`
 
 error[P0230]: logical code cannot follow a value with `.*`
   --> app/main.prvb:67:63
    |
 67 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
    |                                                               ^^^ this step runs `Deref::deref`
+help: write `Box::value(b)`
 
 error[P0230]: logical code cannot follow a value with `.*`
   --> app/main.prvb:68:46
@@ -212,4 +214,12 @@ error[P0230]: logical code cannot follow a value with `.*`
 68 | fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
    |                                              ^^^ this step runs `Deref::deref`
 help: write `Box::value(snap!(b))`
+
+error[P0203]: `Point` has no method `nope`
+  --> app/main.prvb:71:13
+   |
+71 |     match p.nope() { None => {}, Some(b) => { let _c = b.x; let _d = b.get(); } }
+   |             ^^^^ not found
+   |
+   = the functions of `Point` are `len`, `kept`, `other`, `none`
 
