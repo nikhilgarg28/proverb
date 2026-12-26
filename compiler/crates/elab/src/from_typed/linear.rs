@@ -2290,13 +2290,14 @@ mod tests {
     use super::super::trees::prop;
     use super::written::*;
     use super::{Atoms, Fact, Proof, Scope, c, mk, subtractions};
+    use std::sync::Arc;
 
     #[test]
     fn only_reachable_rows_take_indices() {
         let let_e = |ty, value, body| c::TmTree::LetE {
-            ty: Box::new(ty),
-            value: Box::new(value),
-            body: Box::new(body),
+            ty: Arc::new(ty),
+            value: Arc::new(value),
+            body: Arc::new(body),
         };
         let st = &mut c::new_store();
         let (env, atoms) = (mk::var(st, "env"), Atoms::default());

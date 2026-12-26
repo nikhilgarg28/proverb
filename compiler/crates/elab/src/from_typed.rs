@@ -19,6 +19,7 @@
 //! [`Unsupported`]; nothing is guessed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
 use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
@@ -3629,8 +3630,8 @@ fn elaborate_with_reads(
                 fn redirect(t: &mut c::TmTree, owner: &str) {
                     match t {
                         c::TmTree::App { f, a } => {
-                            redirect(f, owner);
-                            redirect(a, owner);
+                            redirect(Arc::make_mut(f), owner);
+                            redirect(Arc::make_mut(a), owner);
                         }
                         c::TmTree::Const { name, .. }
                             if name == "Charter.interface.mk"
@@ -4528,8 +4529,8 @@ fn over_domains(domains: Vec<(String, c::TmTree)>, body: c::TmTree) -> c::TmTree
         .into_iter()
         .rev()
         .fold(body, |body, (x, domain)| c::TmTree::Lam {
-            domain: Box::new(domain),
-            body: Box::new(trees::abstract_var(&body, &x, 0).unwrap_or(body)),
+            domain: Arc::new(domain),
+            body: Arc::new(trees::abstract_var(&body, &x, 0).unwrap_or(body)),
         })
 }
 
@@ -4821,23 +4822,23 @@ fn semantic_interface(
     fn lift(t: &mut T, carrier: &str) {
         match t {
             T::App { f, a } => {
-                if let T::Const { name, levels } = f.as_mut()
+                if let T::Const { name, levels } = Arc::make_mut(f)
                     && name == "Eq"
                     && matches!(a.as_ref(), T::Var { x } if x == carrier)
                 {
                     *levels = vec![2];
                 }
-                lift(f, carrier);
-                lift(a, carrier);
+                lift(Arc::make_mut(f), carrier);
+                lift(Arc::make_mut(a), carrier);
             }
             T::Lam { domain, body } | T::Pi { domain, body } => {
-                lift(domain, carrier);
-                lift(body, carrier);
+                lift(Arc::make_mut(domain), carrier);
+                lift(Arc::make_mut(body), carrier);
             }
             T::LetE { ty, value, body } => {
-                lift(ty, carrier);
-                lift(value, carrier);
-                lift(body, carrier);
+                lift(Arc::make_mut(ty), carrier);
+                lift(Arc::make_mut(value), carrier);
+                lift(Arc::make_mut(body), carrier);
             }
             T::Const { name, levels } if name.starts_with("Charter.interface") => {
                 *name = format!("$semantic.{name}");
@@ -6197,12 +6198,12 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
     let n = || k("Nat", &[]);
     let b = |i: u32| c::TmTree::Bound { i };
     let pi = |body: c::TmTree| c::TmTree::Pi {
-        domain: Box::new(n()),
-        body: Box::new(body),
+        domain: Arc::new(n()),
+        body: Arc::new(body),
     };
     let lam = |body: c::TmTree| c::TmTree::Lam {
-        domain: Box::new(n()),
-        body: Box::new(body),
+        domain: Arc::new(n()),
+        body: Arc::new(body),
     };
     let pow = |x: c::TmTree, e: c::TmTree| apps(k(f, &[]), [x, e]);
     let unfold = |x: c::TmTree, e: c::TmTree| apps(k(&fuel::unfold_name(f), &[]), [x, e]);
@@ -6226,8 +6227,8 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
     );
     // `b * f b x` at `x`, under one more binder.
     let at = c::TmTree::Lam {
-        domain: Box::new(n()),
-        body: Box::new(times(b(2), b(0))),
+        domain: Arc::new(n()),
+        body: Arc::new(times(b(2), b(0))),
     };
     let step = apps(
         k("Eq.congrArg'", &[]),
@@ -6268,8 +6269,8 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
         ],
     );
     let step = lam(c::TmTree::Lam {
-        domain: Box::new(claim(b(0))),
-        body: Box::new(step_body),
+        domain: Arc::new(claim(b(0))),
+        body: Arc::new(step_body),
     });
     let by_recursion = lam(apps(
         k("Nat.rec", &[0]),
@@ -8364,7 +8365,7 @@ impl Types<'_> {
     fn result_part_terms(&self, f: &t::FnDecl, result: &c::TmTree) -> Vec<(t::LocalId, c::TmTree)> {
         let split = self.split_result(f);
         let field = |i: usize| c::TmTree::Field {
-            t: Box::new(result.clone()),
+            t: Arc::new(result.clone()),
             f: i.to_string(),
         };
         let parts = f.result_parts.iter().enumerate().filter_map(|(i, p)| {
@@ -12110,7 +12111,7 @@ impl<'a> Body<'a> {
                 Some(c::TmTree::Now { id, x: x.clone() })
             }
             c::Place::Field { p, f } => Some(c::TmTree::Field {
-                t: Box::new(self.place_snapshot(p)?),
+                t: Arc::new(self.place_snapshot(p)?),
                 f: f.clone(),
             }),
             c::Place::Elem { p, index, .. } => {
@@ -12125,9 +12126,9 @@ impl<'a> Body<'a> {
                 let id = self.next_id;
                 self.next_id += 1;
                 let hole = |goal: c::TmTree| c::TmTree::LetE {
-                    ty: Box::new(goal),
-                    value: Box::new(c::TmTree::Hole { id }),
-                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                    ty: Arc::new(goal),
+                    value: Arc::new(c::TmTree::Hole { id }),
+                    body: Arc::new(c::TmTree::Bound { i: 0 }),
                 };
                 Element { snapshot, len, i }
                     .read(self.tys.env.pointer_width, base, |g| Ok(hole(g)))
@@ -13854,7 +13855,7 @@ impl<'a> Body<'a> {
                         // `v` names what entering yielded, though its
                         // permission is pinned from here on
                         let at = c::TmTree::Field {
-                            t: Box::new(c::TmTree::Var { x: v.to_owned() }),
+                            t: Arc::new(c::TmTree::Var { x: v.to_owned() }),
                             f: "0".into(),
                         };
                         self.tys.model_by_fields(node, head.inside, at)?
@@ -17053,9 +17054,9 @@ impl<'a> Body<'a> {
         let width = self.tys.env.pointer_width;
         let nat = tr::c("Nat", &[]);
         Ok(self.id(&c::TmTree::LetE {
-            ty: Box::new(tr::pi(nat.clone(), tr::pi(supplied.clone(), required))),
-            value: Box::new(tr::lam(nat, tr::lam(supplied, tr::bound(0)))),
-            body: Box::new(tr::apps(
+            ty: Arc::new(tr::pi(nat.clone(), tr::pi(supplied.clone(), required))),
+            value: Arc::new(tr::lam(nat, tr::lam(supplied, tr::bound(0)))),
+            body: Arc::new(tr::apps(
                 tr::bound(0),
                 [tr::nat(u128::from(width - 1)), proof],
             )),
@@ -22034,97 +22035,8 @@ fn replace_now(t: &c::TmTree, bound: &[(u32, String)]) -> c::TmTree {
 /// `t` with each current value `Now { id, x }` replaced by `f(id, x)`
 /// where that gives one, in every subterm and shape.
 fn map_now(t: &c::TmTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> c::TmTree {
-    fn shape(s: &c::ShapeTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> c::ShapeTree {
-        match s {
-            c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
-                r#type: Box::new(map_now(r#type, f)),
-            },
-            c::ShapeTree::Proof { prop } => c::ShapeTree::Proof {
-                prop: Box::new(map_now(prop, f)),
-            },
-            c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
-                name: name.clone(),
-                fields: fields
-                    .iter()
-                    .map(|(n, s)| (n.clone(), shape(s, f)))
-                    .collect(),
-            },
-            c::ShapeTree::Named { name, args } => c::ShapeTree::Named {
-                name: name.clone(),
-                args: args.iter().map(|t| map_now(t, f)).collect(),
-            },
-        }
-    }
-    let mut go = |t: &c::TmTree| Box::new(map_now(t, f));
-    match t {
-        c::TmTree::Now { id, x } => f(*id, x).unwrap_or_else(|| t.clone()),
-        c::TmTree::ShapeTy { s } => c::TmTree::ShapeTy { s: shape(s, f) },
-        c::TmTree::App { f: g, a } => {
-            let g = go(g);
-            c::TmTree::App { f: g, a: go(a) }
-        }
-        c::TmTree::Lam { domain, body } => {
-            let domain = go(domain);
-            c::TmTree::Lam {
-                domain,
-                body: go(body),
-            }
-        }
-        c::TmTree::Pi { domain, body } => {
-            let domain = go(domain);
-            c::TmTree::Pi {
-                domain,
-                body: go(body),
-            }
-        }
-        c::TmTree::LetE { ty, value, body } => {
-            let (ty, value) = (go(ty), go(value));
-            c::TmTree::LetE {
-                ty,
-                value,
-                body: go(body),
-            }
-        }
-        c::TmTree::Field { t, f: n } => c::TmTree::Field {
-            t: go(t),
-            f: n.clone(),
-        },
-        c::TmTree::SetField { t, f: n, v } => {
-            let t = go(t);
-            c::TmTree::SetField {
-                t,
-                f: n.clone(),
-                v: go(v),
-            }
-        }
-        c::TmTree::Record { s, values } => c::TmTree::Record {
-            s: shape(s, f),
-            values: values.iter().map(|v| map_now(v, f)).collect(),
-        },
-        c::TmTree::Variant { s, v, values } => c::TmTree::Variant {
-            s: shape(s, f),
-            v: v.clone(),
-            values: values.iter().map(|v| map_now(v, f)).collect(),
-        },
-        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
-            t: go(t),
-            value: *value,
-        },
-        c::TmTree::Cases { s, t, r, u, arms } => {
-            let s = shape(s, f);
-            let (t, r) = (Box::new(map_now(t, f)), Box::new(map_now(r, f)));
-            c::TmTree::Cases {
-                u: *u,
-                s,
-                t,
-                r,
-                arms: arms.iter().map(|a| map_now(a, f)).collect(),
-            }
-        }
-        c::TmTree::Model { t, r } => {
-            let t = go(t);
-            c::TmTree::Model { t, r: go(r) }
-        }
-        _ => t.clone(),
-    }
+    t.map(0, &mut |t, _| match t {
+        c::TmTree::Now { id, x } => c::tree::Part::Is(f(*id, x)),
+        _ => c::tree::Part::Within,
+    })
 }

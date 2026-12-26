@@ -249,14 +249,15 @@ mod tests {
     use super::*;
     use proverb_core::chapter13::tree::{app, bound, c, id, lam, var};
     use proverb_core::chapter13::{TmTree, new_store};
+    use std::sync::Arc;
 
     #[test]
     fn nested_shared_terms_are_bound_in_their_definitions() {
         let nat = || c("Nat", &[]);
         let let_e = |value, body| TmTree::LetE {
-            ty: Box::new(nat()),
-            value: Box::new(value),
-            body: Box::new(body),
+            ty: Arc::new(nat()),
+            value: Arc::new(value),
+            body: Arc::new(body),
         };
         let inner = app(var("f"), var("x"));
         let outer = app(var("g"), inner.clone());
@@ -281,9 +282,9 @@ mod tests {
     fn a_numeral_keeps_its_place_inside_an_atom() {
         let nat = || c("Nat", &[]);
         let let_e = |value, body| TmTree::LetE {
-            ty: Box::new(nat()),
-            value: Box::new(value),
-            body: Box::new(body),
+            ty: Arc::new(nat()),
+            value: Arc::new(value),
+            body: Arc::new(body),
         };
         let one = app(c("Nat.succ", &[]), c("Nat.zero", &[]));
         let atom = app(var("f"), one.clone());

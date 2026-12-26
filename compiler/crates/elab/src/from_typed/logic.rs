@@ -28,6 +28,7 @@ use proverb_core::shared::SharedTm;
 use proverb_typed as t;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,12 +216,12 @@ fn fold_numerals(t: &c::TmTree) -> c::TmTree {
             c::tree::app(f, a)
         }
         c::TmTree::Lam { domain, body } => c::TmTree::Lam {
-            domain: Box::new(fold_numerals(domain)),
-            body: Box::new(fold_numerals(body)),
+            domain: Arc::new(fold_numerals(domain)),
+            body: Arc::new(fold_numerals(body)),
         },
         c::TmTree::Pi { domain, body } => c::TmTree::Pi {
-            domain: Box::new(fold_numerals(domain)),
-            body: Box::new(fold_numerals(body)),
+            domain: Arc::new(fold_numerals(domain)),
+            body: Arc::new(fold_numerals(body)),
         },
         t => t.clone(),
     }
@@ -473,8 +474,8 @@ impl Carried {
             body = pi(ty.clone(), body);
         }
         c::TmTree::Lam {
-            domain: Box::new(whole.clone()),
-            body: Box::new(body),
+            domain: Arc::new(whole.clone()),
+            body: Arc::new(body),
         }
     }
 }
@@ -490,7 +491,7 @@ fn without_binder(t: &c::TmTree, outer: usize) -> Option<c::TmTree> {
     if outer == 0 {
         return super::holes::unshift(body, 1);
     }
-    let (domain, body) = (domain.clone(), Box::new(without_binder(body, outer - 1)?));
+    let (domain, body) = (domain.clone(), Arc::new(without_binder(body, outer - 1)?));
     Some(match lambda {
         true => c::TmTree::Lam { domain, body },
         false => c::TmTree::Pi { domain, body },
@@ -512,14 +513,14 @@ fn without_carried(
     let (domain, body) = match (fields, hypotheses) {
         (0, 0) => return without_binder(minor, j),
         (0, h) => (
-            Box::new(without_binder(domain, j)?),
+            Arc::new(without_binder(domain, j)?),
             without_carried(body, 0, h - 1, j)?,
         ),
         (f, h) => (domain.clone(), without_carried(body, f - 1, h, j)?),
     };
     Some(c::TmTree::Lam {
         domain,
-        body: Box::new(body),
+        body: Arc::new(body),
     })
 }
 
@@ -822,8 +823,8 @@ impl<'s> Scope<'s> {
 fn branch(ty: &c::TmTree, c: c::TmTree, level: u32, then: c::TmTree, els: c::TmTree) -> c::TmTree {
     let bool_ = || t_::c("Bool", &[]);
     let motive = c::TmTree::Lam {
-        domain: Box::new(bool_()),
-        body: Box::new(pi(
+        domain: Arc::new(bool_()),
+        body: Arc::new(pi(
             t_::eq(
                 bool_(),
                 super::holes::shift(&c, 1),
@@ -833,11 +834,11 @@ fn branch(ty: &c::TmTree, c: c::TmTree, level: u32, then: c::TmTree, els: c::TmT
         )),
     };
     let arm = |value: bool, body: c::TmTree| c::TmTree::Lam {
-        domain: Box::new(c::TmTree::IsBool {
-            t: Box::new(c.clone()),
+        domain: Arc::new(c::TmTree::IsBool {
+            t: Arc::new(c.clone()),
             value,
         }),
-        body: Box::new(body),
+        body: Arc::new(body),
     };
     let refl = t_::apps(t_::c("Eq.refl", &[1]), [bool_(), c.clone()]);
     let (els, then) = (arm(false, els), arm(true, then));
@@ -848,7 +849,9 @@ fn branch(ty: &c::TmTree, c: c::TmTree, level: u32, then: c::TmTree, els: c::TmT
 /// or the shape's own type.
 fn shape_type(s: c::ShapeTree) -> c::TmTree {
     match s {
-        c::ShapeTree::Scalar { r#type } | c::ShapeTree::Proof { prop: r#type } => *r#type,
+        c::ShapeTree::Scalar { r#type } | c::ShapeTree::Proof { prop: r#type } => {
+            Arc::unwrap_or_clone(r#type)
+        }
         s => c::TmTree::ShapeTy { s },
     }
 }
@@ -858,7 +861,7 @@ fn shape_of(t: c::TmTree) -> c::ShapeTree {
     match t {
         c::TmTree::ShapeTy { s } => s,
         t => c::ShapeTree::Scalar {
-            r#type: Box::new(t),
+            r#type: Arc::new(t),
         },
     }
 }
@@ -870,7 +873,7 @@ pub(super) fn fields_under(s: &c::ShapeTree, sub: &[(String, c::TmTree)]) -> c::
     match s {
         c::ShapeTree::Scalar { r#type } => shape_of(at(r#type)),
         c::ShapeTree::Proof { prop } => c::ShapeTree::Proof {
-            prop: Box::new(at(prop)),
+            prop: Arc::new(at(prop)),
         },
         c::ShapeTree::Record { name, fields } => {
             let mut out = Vec::with_capacity(fields.len());
@@ -974,8 +977,8 @@ pub(super) fn named_local(a: &t::Expr) -> Option<t::LocalId> {
 /// `a === b` on `Bool`, decided: `b` when `a`, else `!b`.
 pub(super) fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     let motive = c::TmTree::Lam {
-        domain: Box::new(t_::c("Bool", &[])),
-        body: Box::new(t_::c("Bool", &[])),
+        domain: Arc::new(t_::c("Bool", &[])),
+        body: Arc::new(t_::c("Bool", &[])),
     };
     let not_b = t_::app(t_::c("Bool.not", &[]), b.clone());
     t_::apps(t_::c("Bool.rec", &[1]), [motive, not_b, b, a])
@@ -1023,8 +1026,8 @@ fn open_binders(t: &c::TmTree, n: u32, extra: u32) -> Option<c::TmTree> {
 
 fn pi(domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Pi {
-        domain: Box::new(domain),
-        body: Box::new(body),
+        domain: Arc::new(domain),
+        body: Arc::new(body),
     }
 }
 
@@ -1241,7 +1244,7 @@ impl Types<'_> {
                     .iter()
                     .map(|u| {
                         Ok(c::ShapeTree::Scalar {
-                            r#type: Box::new(self.model_type(node, *u)?),
+                            r#type: Arc::new(self.model_type(node, *u)?),
                         })
                     })
                     .collect::<R<Vec<_>>>()?;
@@ -1491,7 +1494,7 @@ impl Types<'_> {
             return unsupported(scrutinee.node, "a logical value of this type");
         };
         let component = |i: usize| c::TmTree::Field {
-            t: Box::new(value.clone()),
+            t: Arc::new(value.clone()),
             f: i.to_string(),
         };
         // what the arm names, with the type and the value of each
@@ -1544,9 +1547,9 @@ impl Types<'_> {
         let lets = named.into_iter().enumerate().rev();
         Ok(
             lets.fold(body?, |body, (k, (_, ty, value))| c::TmTree::LetE {
-                ty: Box::new(super::holes::shift(&ty, k as u32)),
-                value: Box::new(super::holes::shift(&value, k as u32)),
-                body: Box::new(body),
+                ty: Arc::new(super::holes::shift(&ty, k as u32)),
+                value: Arc::new(super::holes::shift(&value, k as u32)),
+                body: Arc::new(body),
             }),
         )
     }
@@ -1745,13 +1748,13 @@ impl Types<'_> {
                     return unsupported(e.node, "a proof by `match` of a proposition of this form");
                 };
                 c::TmTree::Lam {
-                    domain: Box::new(whole.clone()),
-                    body: Box::new(body),
+                    domain: Arc::new(whole.clone()),
+                    body: Arc::new(body),
                 }
             }
             None => c::TmTree::Lam {
-                domain: Box::new(whole.clone()),
-                body: Box::new(result.clone()),
+                domain: Arc::new(whole.clone()),
+                body: Arc::new(result.clone()),
             },
         };
         // The binders of the fn that the motive takes.
@@ -1835,14 +1838,14 @@ impl Types<'_> {
                 let mut minor = body?;
                 for _ in 0..recursive {
                     minor = c::TmTree::Lam {
-                        domain: Box::new(result.clone()),
-                        body: Box::new(minor),
+                        domain: Arc::new(result.clone()),
+                        body: Arc::new(minor),
                     };
                 }
                 for (_, ty) in fields.iter().rev() {
                     minor = c::TmTree::Lam {
-                        domain: Box::new(ty.subst(&inst)),
-                        body: Box::new(minor),
+                        domain: Arc::new(ty.subst(&inst)),
+                        body: Arc::new(minor),
                     };
                 }
                 minors.push(minor);
@@ -1919,8 +1922,8 @@ impl Types<'_> {
                     if x.is_none() {
                         bound = Some(self.bound_in_arm(&domain, s, nf + recursive + taken.len()));
                     }
-                    taken.push((x, *domain));
-                    ty = *body;
+                    taken.push((x, Arc::unwrap_or_clone(domain)));
+                    ty = Arc::unwrap_or_clone(body);
                 }
                 general_goal = Some(ty);
             } else if proves {
@@ -1994,9 +1997,9 @@ impl Types<'_> {
                         body_at(s, arm_goal.as_ref().map(|g| super::holes::shift(g, 1)))
                     })
                     .map(|body| c::TmTree::LetE {
-                        ty: Box::new(ty),
-                        value: Box::new(value),
-                        body: Box::new(body),
+                        ty: Arc::new(ty),
+                        value: Arc::new(value),
+                        body: Arc::new(body),
                     })
                 }
                 _ => match arm.name {
@@ -2011,9 +2014,9 @@ impl Types<'_> {
                             body_at(s, arm_goal.as_ref().map(|g| super::holes::shift(g, 1)))
                         })
                         .map(|body| c::TmTree::LetE {
-                            ty: Box::new(ty),
-                            value: Box::new(refl),
-                            body: Box::new(body),
+                            ty: Arc::new(ty),
+                            value: Arc::new(refl),
+                            body: Arc::new(body),
                         })
                     }
                     Some(_) => unsupported(
@@ -2044,20 +2047,20 @@ impl Types<'_> {
             let mut minor = body?;
             for (_, domain) in taken.into_iter().rev() {
                 minor = c::TmTree::Lam {
-                    domain: Box::new(domain),
-                    body: Box::new(minor),
+                    domain: Arc::new(domain),
+                    body: Arc::new(minor),
                 };
             }
             for ty in ih_tys.into_iter().rev() {
                 minor = c::TmTree::Lam {
-                    domain: Box::new(ty),
-                    body: Box::new(minor),
+                    domain: Arc::new(ty),
+                    body: Arc::new(minor),
                 };
             }
             for (_, ty) in fields.iter().rev() {
                 minor = c::TmTree::Lam {
-                    domain: Box::new(ty.subst(&inst)),
-                    body: Box::new(minor),
+                    domain: Arc::new(ty.subst(&inst)),
+                    body: Arc::new(minor),
                 };
             }
             minors.push(minor);
@@ -2230,9 +2233,9 @@ impl Types<'_> {
         let level = s.binders.len();
         let body = s.under(None, |s| self.shape_prop(level, pat, &prop, s, guard))?;
         Ok(c::TmTree::LetE {
-            ty: Box::new(ty),
-            value: Box::new(value),
-            body: Box::new(body),
+            ty: Arc::new(ty),
+            value: Arc::new(value),
+            body: Arc::new(body),
         })
     }
 
@@ -2346,8 +2349,8 @@ impl Types<'_> {
             body = pi(rebase(&this.domains[j], j, &vals(m)?), body);
         }
         Ok(c::TmTree::Lam {
-            domain: Box::new(whole.clone()),
-            body: Box::new(body),
+            domain: Arc::new(whole.clone()),
+            body: Arc::new(body),
         })
     }
 
@@ -2376,9 +2379,9 @@ impl Types<'_> {
                     Some(sub) => self.shape_prop(level, sub, prop, s, rest),
                 })?;
                 Ok(c::TmTree::LetE {
-                    ty: Box::new(ty),
-                    value: Box::new(value),
-                    body: Box::new(body),
+                    ty: Arc::new(ty),
+                    value: Arc::new(value),
+                    body: Arc::new(body),
                 })
             }
             t::PatKind::Lit(l) => {
@@ -2471,21 +2474,21 @@ impl Types<'_> {
                     let mut minor = body?;
                     for _ in 0..recursive {
                         minor = c::TmTree::Lam {
-                            domain: Box::new(prop.clone()),
-                            body: Box::new(minor),
+                            domain: Arc::new(prop.clone()),
+                            body: Arc::new(minor),
                         };
                     }
                     for (_, ty) in fields.iter().rev() {
                         minor = c::TmTree::Lam {
-                            domain: Box::new(ty.subst(&inst)),
-                            body: Box::new(minor),
+                            domain: Arc::new(ty.subst(&inst)),
+                            body: Arc::new(minor),
                         };
                     }
                     minors.push(minor);
                 }
                 let motive = c::TmTree::Lam {
-                    domain: Box::new(whole),
-                    body: Box::new(prop.clone()),
+                    domain: Arc::new(whole),
+                    body: Arc::new(prop.clone()),
                 };
                 let x = at(s, level);
                 Ok(t_::apps(
@@ -2575,8 +2578,8 @@ impl Types<'_> {
         );
         let whole = t_::apps(t_::c(path, &[]), args.clone());
         let motive = c::TmTree::Lam {
-            domain: Box::new(whole),
-            body: Box::new(shifted(depth + 1)),
+            domain: Arc::new(whole),
+            body: Arc::new(shifted(depth + 1)),
         };
         let mut minors = vec![];
         for (ctor, fields) in &adt.ctors {
@@ -2620,14 +2623,14 @@ impl Types<'_> {
             let mut minor = body?;
             for r in (0..recursive).rev() {
                 minor = c::TmTree::Lam {
-                    domain: Box::new(shifted(depth + nf + r)),
-                    body: Box::new(minor),
+                    domain: Arc::new(shifted(depth + nf + r)),
+                    body: Arc::new(minor),
                 };
             }
             for (_, ty) in fields.iter().rev() {
                 minor = c::TmTree::Lam {
-                    domain: Box::new(ty.subst(&inst)),
-                    body: Box::new(minor),
+                    domain: Arc::new(ty.subst(&inst)),
+                    body: Arc::new(minor),
                 };
             }
             minors.push(minor);
@@ -2694,8 +2697,8 @@ impl Types<'_> {
         let mut minor = body?;
         for part in parts.into_iter().rev() {
             minor = c::TmTree::Lam {
-                domain: Box::new(part),
-                body: Box::new(minor),
+                domain: Arc::new(part),
+                body: Arc::new(minor),
             };
         }
         let col = c::TmTree::Bound {
@@ -2704,7 +2707,7 @@ impl Types<'_> {
         Ok(t_::apps(
             minor,
             (0..n).map(|j| c::TmTree::Field {
-                t: Box::new(col.clone()),
+                t: Arc::new(col.clone()),
                 f: j.to_string(),
             }),
         ))
@@ -2722,7 +2725,7 @@ impl Types<'_> {
                 .into_iter()
                 .map(|(_, f)| match f {
                     // a proof component: a proof of its proposition
-                    c::ShapeTree::Proof { prop } => *prop,
+                    c::ShapeTree::Proof { prop } => Arc::unwrap_or_clone(prop),
                     f => shape_type(f),
                 })
                 .collect()),
@@ -2820,17 +2823,17 @@ impl Types<'_> {
                 values: (0..nf).rev().map(|i| c::TmTree::Bound { i }).collect(),
             };
             let mut minor = c::TmTree::Lam {
-                domain: Box::new(c::tree::eq(
+                domain: Arc::new(c::tree::eq(
                     super::holes::shift(&whole, nf),
                     super::holes::shift(&scrut, nf),
                     at,
                 )),
-                body: Box::new(body?),
+                body: Arc::new(body?),
             };
             for (_, field) in fields.iter().rev() {
                 minor = c::TmTree::Lam {
-                    domain: Box::new(shape_type(field.clone())),
-                    body: Box::new(minor),
+                    domain: Arc::new(shape_type(field.clone())),
+                    body: Arc::new(minor),
                 };
             }
             minors.push(minor);
@@ -2838,18 +2841,18 @@ impl Types<'_> {
         let motive = c::tree::lam(
             whole.clone(),
             c::TmTree::Pi {
-                domain: Box::new(c::tree::eq(
+                domain: Arc::new(c::tree::eq(
                     super::holes::shift(&whole, 1),
                     super::holes::shift(&scrut, 1),
                     c::TmTree::Bound { i: 0 },
                 )),
-                body: Box::new(super::holes::shift(&result, 2)),
+                body: Arc::new(super::holes::shift(&result, 2)),
             },
         );
         Ok(c::tree::app(
             c::TmTree::Cases {
-                t: Box::new(scrut.clone()),
-                r: Box::new(motive),
+                t: Arc::new(scrut.clone()),
+                r: Arc::new(motive),
                 u: if proves {
                     0
                 } else {
@@ -2906,7 +2909,7 @@ impl Types<'_> {
         let mut lets = vec![];
         for (j, (f, field)) in fields.iter().enumerate() {
             let value = c::TmTree::Field {
-                t: Box::new(scrut.clone()),
+                t: Arc::new(scrut.clone()),
                 f: f.clone(),
             };
             let bound = match pats.iter().find(|(g, _)| g == f) {
@@ -2944,7 +2947,7 @@ impl Types<'_> {
             // the variable itself is the struct
             let n = s.binders.len() as u32;
             let fields = fields.iter().zip(&values).map(|((f, _), v)| {
-                let t = Box::new(scrut.clone());
+                let t = Arc::new(scrut.clone());
                 (c::TmTree::Field { t, f: f.clone() }, v)
             });
             let (reads, values): (Vec<_>, Vec<_>) = fields
@@ -2973,9 +2976,9 @@ impl Types<'_> {
             .into_iter()
             .rev()
             .fold(body?, |body, (ty, value)| c::TmTree::LetE {
-                ty: Box::new(ty),
-                value: Box::new(value),
-                body: Box::new(body),
+                ty: Arc::new(ty),
+                value: Arc::new(value),
+                body: Arc::new(body),
             }))
     }
 
@@ -3033,16 +3036,16 @@ impl Types<'_> {
             };
             for (_, field) in fields.iter().rev() {
                 minor = c::TmTree::Lam {
-                    domain: Box::new(shape_type(field.clone())),
-                    body: Box::new(minor),
+                    domain: Arc::new(shape_type(field.clone())),
+                    body: Arc::new(minor),
                 };
             }
             minors.push(minor);
         }
         let prop = self.logical_type(e.node, e.ty)?;
         Ok(c::TmTree::Cases {
-            t: Box::new(self.term(scrutinee, s)?),
-            r: Box::new(c::tree::lam(shape_type(shape.clone()), prop)),
+            t: Arc::new(self.term(scrutinee, s)?),
+            r: Arc::new(c::tree::lam(shape_type(shape.clone()), prop)),
             u: 1,
             s: shape,
             arms: minors,
@@ -3087,7 +3090,7 @@ impl Types<'_> {
     /// whose binder says it.
     fn shape_field(&self, base: &t::Expr, field: &str, s: &mut Scope) -> R<c::TmTree> {
         use c::TmTree as T;
-        let value = Box::new(self.term(base, s)?);
+        let value = Arc::new(self.term(base, s)?);
         let read = |value| T::Field {
             t: value,
             f: field.to_string(),
@@ -3103,9 +3106,9 @@ impl Types<'_> {
             // what the place holds is written here later
             | T::Now { .. } => read(value),
             _ => T::LetE {
-                ty: Box::new(self.logical_type(base.node, base.ty)?),
+                ty: Arc::new(self.logical_type(base.node, base.ty)?),
                 value,
-                body: Box::new(read(Box::new(T::Bound { i: 0 }))),
+                body: Arc::new(read(Arc::new(T::Bound { i: 0 }))),
             },
         })
     }
@@ -3159,8 +3162,8 @@ impl Types<'_> {
         let model = self.model_type(node, ty)?;
         if !self.needs_conversion(ty) {
             return Ok(c::TmTree::Model {
-                t: Box::new(at),
-                r: Box::new(model),
+                t: Arc::new(at),
+                r: Arc::new(model),
             });
         }
         let shape = self.snapshot_shape(node, ty)?;
@@ -3284,8 +3287,8 @@ impl Types<'_> {
             }
         }
         let structural = || T::Model {
-            t: Box::new(at.clone()),
-            r: Box::new(model.clone()),
+            t: Arc::new(at.clone()),
+            r: Arc::new(model.clone()),
         };
         let name = match shape {
             S::Record { name, .. } | S::Named { name, .. } => name,
@@ -3332,7 +3335,7 @@ impl Types<'_> {
                     }
                 } else {
                     T::Field {
-                        t: Box::new(at.clone()),
+                        t: Arc::new(at.clone()),
                         f: field.clone(),
                     }
                 };
@@ -3382,8 +3385,8 @@ impl Types<'_> {
         }
         Ok(T::Cases {
             s: shape.clone(),
-            t: Box::new(at),
-            r: Box::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
+            t: Arc::new(at),
+            r: Arc::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
             u: 1,
             arms,
         })
@@ -4384,8 +4387,8 @@ impl Types<'_> {
             let domain = domain.subst(&named);
             ty = pi(domain.clone(), t);
             value = c::TmTree::Lam {
-                domain: Box::new(domain),
-                body: Box::new(v),
+                domain: Arc::new(domain),
+                body: Arc::new(v),
             };
         }
         Ok((ty, value))
@@ -4786,8 +4789,8 @@ impl Types<'_> {
                     .iter()
                     .rev()
                     .fold(whole.clone(), |body, (n, f)| c::TmTree::Pi {
-                        domain: Box::new(f.clone()),
-                        body: Box::new(
+                        domain: Arc::new(f.clone()),
+                        body: Arc::new(
                             super::trees::abstract_var(&body, &field_var(n), 0).unwrap_or(body),
                         ),
                     });
@@ -4856,9 +4859,9 @@ impl PartialWitness<'_, '_> {
         self.abstract_fields(&mut value)?;
         self.active.pop();
         Ok(T::LetE {
-            ty: Box::new(ty),
-            value: Box::new(value),
-            body: Box::new(T::Bound { i: 0 }),
+            ty: Arc::new(ty),
+            value: Arc::new(value),
+            body: Arc::new(T::Bound { i: 0 }),
         })
     }
 
@@ -4911,13 +4914,13 @@ impl PartialWitness<'_, '_> {
         }
         match term {
             T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
-                self.abstract_fields(f)?;
-                self.abstract_fields(a)?;
+                self.abstract_fields(Arc::make_mut(f))?;
+                self.abstract_fields(Arc::make_mut(a))?;
             }
             T::LetE { ty, value, body } => {
-                self.abstract_fields(ty)?;
-                self.abstract_fields(value)?;
-                self.abstract_fields(body)?;
+                self.abstract_fields(Arc::make_mut(ty))?;
+                self.abstract_fields(Arc::make_mut(value))?;
+                self.abstract_fields(Arc::make_mut(body))?;
             }
             _ if term.any_var(&|x| x == self.dict) => {
                 return unsupported(self.node, "a helper requiring the complete trait witness");
@@ -4950,8 +4953,8 @@ pub(super) fn project_field(
     for (name, ty) in fields.iter().rev() {
         let body = super::trees::abstract_var(&minor, &field_var(name), 0).unwrap_or(minor);
         minor = c::TmTree::Lam {
-            domain: Box::new(subst_under(ty, &inst)),
-            body: Box::new(body),
+            domain: Arc::new(subst_under(ty, &inst)),
+            body: Arc::new(body),
         };
     }
     let whole = t_::apps(t_::c(path, &[]), args.iter().cloned());
@@ -4977,8 +4980,8 @@ pub(super) fn project_field(
         }
     }
     let motive = c::TmTree::Lam {
-        domain: Box::new(whole),
-        body: Box::new(subst_under(ty, &at_d)),
+        domain: Arc::new(whole),
+        body: Arc::new(subst_under(ty, &at_d)),
     };
     let level = if proofs.get(at).copied().unwrap_or(false) {
         0
@@ -5483,9 +5486,9 @@ impl Types<'_> {
                 let value = self.term(proof, s)?;
                 s.stated_proof(proof, super::Written::Prove, &expected, &value);
                 Ok(c::TmTree::LetE {
-                    ty: Box::new(expected),
-                    value: Box::new(value),
-                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                    ty: Arc::new(expected),
+                    value: Arc::new(value),
+                    body: Arc::new(c::TmTree::Bound { i: 0 }),
                 })
             }
             // A proof left to the search: `prove!(p)`, or `_` where a proof
@@ -5602,7 +5605,7 @@ impl Types<'_> {
                 // value's field; its model is no snapshot to take
                 None if logical_place(e, s) => match &e.kind {
                     K::Field { base, field } => Ok(c::TmTree::Field {
-                        t: Box::new(self.term(base, s)?),
+                        t: Arc::new(self.term(base, s)?),
                         f: field.clone(),
                     }),
                     _ => unreachable!("the arm matched a field"),
@@ -5756,7 +5759,7 @@ impl Types<'_> {
             return Ok(super::holes::map_free(prop, 0, &|k, d| {
                 if k < j {
                     c::TmTree::Field {
-                        t: Box::new(super::holes::shift(at, d)),
+                        t: Arc::new(super::holes::shift(at, d)),
                         f: before[(j - 1 - k) as usize].clone(),
                     }
                 } else {
@@ -6313,7 +6316,7 @@ impl Types<'_> {
             // models (`Kernel::model_of_ty`)
             if matches!(self.d.ty(base.ty), t::Ty::Tuple(ts) if !ts.is_empty()) {
                 return Ok(c::TmTree::Field {
-                    t: Box::new(self.model(base, s)?),
+                    t: Arc::new(self.model(base, s)?),
                     f: field.clone(),
                 });
             }
@@ -6433,7 +6436,7 @@ impl Types<'_> {
             // a logical type is its own snapshot (`types.logical.snapshot`),
             // as a run-time type's argument too (`Holding<HeapStake, ..>`)
             t::Ty::Adt { .. } if self.env.logical(self.d, ty) => Ok(c::ShapeTree::Scalar {
-                r#type: Box::new(self.snapshot_type(node, ty)?),
+                r#type: Arc::new(self.snapshot_type(node, ty)?),
             }),
             t::Ty::Adt {
                 path,
@@ -6453,7 +6456,7 @@ impl Types<'_> {
                 )
             }
             _ => Ok(c::ShapeTree::Scalar {
-                r#type: Box::new(self.snapshot_type(node, ty)?),
+                r#type: Arc::new(self.snapshot_type(node, ty)?),
             }),
         }
     }
@@ -6861,7 +6864,7 @@ impl Types<'_> {
                 let mut out = BTreeSet::new();
                 free_vars(
                     &c::ShapeTree::Scalar {
-                        r#type: Box::new(ty),
+                        r#type: Arc::new(ty),
                     },
                     &mut out,
                 );
@@ -6916,7 +6919,7 @@ impl Types<'_> {
                         u => {
                             if let Ok(ty) = self.core_seen_as(self.d.node, owner, u, &[], &[]) {
                                 let ty = c::ShapeTree::Scalar {
-                                    r#type: Box::new(ty),
+                                    r#type: Arc::new(ty),
                                 };
                                 free_vars(&ty, &mut uses);
                             }
@@ -6949,7 +6952,7 @@ impl Types<'_> {
     ) -> R<c::ShapeTree> {
         let scalar = |t: c::TmTree| {
             Ok(c::ShapeTree::Scalar {
-                r#type: Box::new(t),
+                r#type: Arc::new(t),
             })
         };
         let number = |n: &c::Len| match n {
@@ -7081,7 +7084,7 @@ impl Types<'_> {
                             None => shape_type(self.core_shape(node, owner, e, sub, terms)?),
                         };
                         Ok(c::ShapeTree::Scalar {
-                            r#type: Box::new(super::holes::shift(&seen, i as u32)),
+                            r#type: Arc::new(super::holes::shift(&seen, i as u32)),
                         })
                     })
                     .collect::<R<Vec<_>>>()?;
@@ -7178,8 +7181,8 @@ impl Types<'_> {
                 }
                 let snapshot = shape_type(shape.clone());
                 let read = |domain, body| c::TmTree::Lam {
-                    domain: Box::new(domain),
-                    body: Box::new(body),
+                    domain: Arc::new(domain),
+                    body: Arc::new(body),
                 };
                 let (model, reader) = match self.core_model(node, owner, a, sub, terms) {
                     Err(_) => (None, None),
@@ -7280,8 +7283,8 @@ impl Types<'_> {
     ) -> Option<c::TmTree> {
         if !self.core_needs_conversion(u) {
             return Some(c::TmTree::Model {
-                t: Box::new(at),
-                r: Box::new(model.clone()),
+                t: Arc::new(at),
+                r: Arc::new(model.clone()),
             });
         }
         match u {
@@ -7477,8 +7480,8 @@ impl Types<'_> {
                 c::TmTree::Record { s, values }
             }
             t::Ty::Tuple(_) => c::TmTree::Model {
-                t: Box::new(at),
-                r: Box::new(self.model_type(node, ty)?),
+                t: Arc::new(at),
+                r: Arc::new(self.model_type(node, ty)?),
             },
             // a struct's own model: its definition at the type arguments'
             // snapshot types, model types and model functions, then the
@@ -7542,8 +7545,8 @@ impl Types<'_> {
                 let e = t_::int_ty(8, false);
                 let xs = t_::slice_list(self.env.pointer_width, e.clone(), at);
                 let model = c::TmTree::Lam {
-                    domain: Box::new(e.clone()),
-                    body: Box::new(t_::int_model_of(8, false, c::TmTree::Bound { i: 0 })),
+                    domain: Arc::new(e.clone()),
+                    body: Arc::new(t_::int_model_of(8, false, c::TmTree::Bound { i: 0 })),
                 };
                 t_::list_map(e, t_::c("Nat", &[]), model, xs)
             }
@@ -7825,9 +7828,9 @@ impl Types<'_> {
                     return unsupported(call.node, "the type of an opened call with needs");
                 };
                 body = c::TmTree::LetE {
-                    ty: Box::new(ty),
-                    value: Box::new(lhs.clone()),
-                    body: Box::new(super::holes::shift(&body, 1)),
+                    ty: Arc::new(ty),
+                    value: Arc::new(lhs.clone()),
+                    body: Arc::new(super::holes::shift(&body, 1)),
                 };
             }
             let (body, proof) = if def.recursive {
@@ -7882,7 +7885,7 @@ impl Types<'_> {
             return Ok((
                 parts[i],
                 c::TmTree::Field {
-                    t: Box::new(c::TmTree::Var {
+                    t: Arc::new(c::TmTree::Var {
                         x: k::final_name(result),
                     }),
                     f: f.clone(),
@@ -8074,7 +8077,7 @@ impl Types<'_> {
                 None => unsupported(e.node, "a run-time value in this position"),
             },
             K::Field { base, field } => Ok(c::TmTree::Field {
-                t: Box::new(self.snapshot(base, s)?),
+                t: Arc::new(self.snapshot(base, s)?),
                 f: field.clone(),
             }),
             // a borrowed place's content is its referent's
@@ -8119,8 +8122,8 @@ impl Types<'_> {
         let domain = self.logical_type(at, *ty)?;
         let body = s.under(Some(*x), |s| self.lambda(rest, body, s))?;
         Ok(c::TmTree::Lam {
-            domain: Box::new(domain),
-            body: Box::new(body),
+            domain: Arc::new(domain),
+            body: Arc::new(body),
         })
     }
 
@@ -8150,11 +8153,13 @@ impl Types<'_> {
         // A parameter nothing types has the binder's type.
         if matches!(self.d.ty(*ty), t::Ty::Infer | t::Ty::Proof(_)) {
             s.inferred.push((*x, s.binders.len(), (*domain).clone()));
-            let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s));
+            let inner = s.under(Some(*x), |s| {
+                self.proof_lambda(node, rest, body, Arc::unwrap_or_clone(cod), s)
+            });
             s.inferred.pop();
             return Ok(c::TmTree::Lam {
                 domain,
-                body: Box::new(inner?),
+                body: Arc::new(inner?),
             });
         }
         let at = self.d_fn_local(node, *x)?.node;
@@ -8191,10 +8196,12 @@ impl Types<'_> {
                 internal: false,
             });
         }
-        let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s))?;
+        let inner = s.under(Some(*x), |s| {
+            self.proof_lambda(node, rest, body, Arc::unwrap_or_clone(cod), s)
+        })?;
         Ok(c::TmTree::Lam {
             domain,
-            body: Box::new(inner),
+            body: Arc::new(inner),
         })
     }
 
@@ -8545,9 +8552,9 @@ impl Types<'_> {
         let call = t_::apps(f, args);
         match result {
             Some(ty) => c::TmTree::LetE {
-                ty: Box::new(ty),
-                value: Box::new(call),
-                body: Box::new(c::TmTree::Bound { i: 0 }),
+                ty: Arc::new(ty),
+                value: Arc::new(call),
+                body: Arc::new(c::TmTree::Bound { i: 0 }),
             },
             None => call,
         }
@@ -8664,9 +8671,9 @@ impl Types<'_> {
         use c::TmTree as T;
         let (ty, value) = super::holes::instantiate_prefix(ty, value, args)?;
         Some(T::LetE {
-            ty: Box::new(ty),
-            value: Box::new(value),
-            body: Box::new(T::Bound { i: 0 }),
+            ty: Arc::new(ty),
+            value: Arc::new(value),
+            body: Arc::new(T::Bound { i: 0 }),
         })
     }
 
@@ -8784,7 +8791,7 @@ impl Types<'_> {
         // becomes a semantic record, equality and its eliminator must
         // use the carrier's new universe. Leave the motive level alone.
         if let T::App { f, a } = term
-            && let T::Const { name, levels } = &mut **f
+            && let T::Const { name, levels } = Arc::make_mut(f)
             && matches!(
                 (name.as_str(), levels.as_slice()),
                 ("Eq" | "Eq.refl", [1]) | ("Eq.rec", [_, 1])
@@ -8795,13 +8802,13 @@ impl Types<'_> {
         }
         match term {
             T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
-                self.specialize_scoped(f, fuel, site)?;
-                self.specialize_scoped(a, fuel, site)?;
+                self.specialize_scoped(Arc::make_mut(f), fuel, site)?;
+                self.specialize_scoped(Arc::make_mut(a), fuel, site)?;
             }
             T::LetE { ty, value, body } => {
-                self.specialize_scoped(ty, fuel, site)?;
-                self.specialize_scoped(value, fuel, site)?;
-                self.specialize_scoped(body, fuel, site)?;
+                self.specialize_scoped(Arc::make_mut(ty), fuel, site)?;
+                self.specialize_scoped(Arc::make_mut(value), fuel, site)?;
+                self.specialize_scoped(Arc::make_mut(body), fuel, site)?;
             }
             _ => {}
         }
@@ -9169,10 +9176,10 @@ impl Types<'_> {
                 return unsupported(e.node, "a call of a logic fn with this many proofs");
             };
             let proof = match n {
-                t::Entry::Given(p) => self.given_proof(p, *domain, s)?,
+                t::Entry::Given(p) => self.given_proof(p, Arc::unwrap_or_clone(domain), s)?,
                 t::Entry::Hole => {
                     let callee = path.rsplit("::").next().unwrap_or(path);
-                    self.hole(e.node, *domain, callee, s)?
+                    self.hole(e.node, Arc::unwrap_or_clone(domain), callee, s)?
                 }
                 t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
@@ -9978,9 +9985,9 @@ impl Types<'_> {
         let body = s.under(Some(h), |s| branch(s, due.as_ref()));
         s.rewritten.pop();
         Ok(c::TmTree::LetE {
-            ty: Box::new(said),
-            value: Box::new(proof),
-            body: Box::new(body?),
+            ty: Arc::new(said),
+            value: Arc::new(proof),
+            body: Arc::new(body?),
         })
     }
 
@@ -10055,9 +10062,9 @@ impl Types<'_> {
             s.unnamed.pop();
             let body = body?;
             return Ok(c::TmTree::LetE {
-                ty: Box::new(ty),
-                value: Box::new(value),
-                body: Box::new(body),
+                ty: Arc::new(ty),
+                value: Arc::new(value),
+                body: Arc::new(body),
             });
         }
         // `let P::Arm(w) @ h = e;`: the rest under that arm
@@ -10161,9 +10168,9 @@ impl Types<'_> {
         }
         let body = body?;
         Ok(c::TmTree::LetE {
-            ty: Box::new(ty),
-            value: Box::new(value),
-            body: Box::new(body),
+            ty: Arc::new(ty),
+            value: Arc::new(value),
+            body: Arc::new(body),
         })
     }
 
@@ -10193,9 +10200,9 @@ impl Types<'_> {
         let mut body = body?;
         for (_, ty, value) in lets.into_iter().rev() {
             body = c::TmTree::LetE {
-                ty: Box::new(ty),
-                value: Box::new(value),
-                body: Box::new(body),
+                ty: Arc::new(ty),
+                value: Arc::new(value),
+                body: Arc::new(body),
             };
         }
         Ok(body)
@@ -10359,9 +10366,9 @@ impl Types<'_> {
             // Even when substitution is a no-op, Core must still check
             // the supplied proof against this particular equation.
             return Ok(c::TmTree::LetE {
-                ty: Box::new(self.env.eq(ty, t, u)),
-                value: Box::new(h),
-                body: Box::new(super::holes::shift(&body, 1)),
+                ty: Arc::new(self.env.eq(ty, t, u)),
+                value: Arc::new(h),
+                body: Arc::new(super::holes::shift(&body, 1)),
             });
         }
         let n = s.binders.len() as u32;
@@ -10519,9 +10526,9 @@ impl Types<'_> {
         }
         let body = body?;
         Ok(c::TmTree::LetE {
-            ty: Box::new(shifted(ty)),
-            value: Box::new(shifted(value)),
-            body: Box::new(body),
+            ty: Arc::new(shifted(ty)),
+            value: Arc::new(shifted(value)),
+            body: Arc::new(body),
         })
     }
 
@@ -10826,8 +10833,8 @@ impl Types<'_> {
                 // over the parameters, as a body is: the value is closed
                 match self.inhabitant(&ret, 8) {
                     Some(v) => domains.iter().rev().fold(v, |b, d| c::TmTree::Lam {
-                        domain: Box::new(d.clone()),
-                        body: Box::new(b),
+                        domain: Arc::new(d.clone()),
+                        body: Arc::new(b),
                     }),
                     None => {
                         return unsupported(
@@ -10943,8 +10950,8 @@ impl Types<'_> {
                         level: if expect.is_some() { 0 } else { 1 },
                     };
                     body = c::TmTree::Lam {
-                        domain: Box::new(super::fuel::rec_domain(&shape)),
-                        body: Box::new(body),
+                        domain: Arc::new(super::fuel::rec_domain(&shape)),
+                        body: Arc::new(body),
                     };
                     fuel = Some(shape);
                 }
@@ -11000,8 +11007,8 @@ impl Types<'_> {
             names.pop();
             let domain = close(domain.clone(), &names, BODY)?;
             let lam = |body| c::TmTree::Lam {
-                domain: Box::new(domain.clone()),
-                body: Box::new(body),
+                domain: Arc::new(domain.clone()),
+                body: Arc::new(body),
             };
             if let Some(pair) = &mut adapter {
                 let (t, v) =
@@ -11118,7 +11125,7 @@ impl Types<'_> {
             T::Sort { u: 0 } => Some(t_::c("True", &[])),
             T::Pi { domain, body } => Some(T::Lam {
                 domain: domain.clone(),
-                body: Box::new(self.inhabitant(body, depth)?),
+                body: Arc::new(self.inhabitant(body, depth)?),
             }),
             T::Const { name, .. } => match name.as_str() {
                 "Nat" => Some(T::Nat { n: "0".into() }),
@@ -11330,8 +11337,10 @@ impl Types<'_> {
         // `Nat` (`logic.int`).
         let nat_parts = |t: c::TmTree| -> (c::TmTree, c::TmTree) {
             match t {
-                c::TmTree::App { f, a: n } => match *f {
-                    c::TmTree::App { a: p, .. } => (*p, *n),
+                c::TmTree::App { f, a: n } => match Arc::unwrap_or_clone(f) {
+                    c::TmTree::App { a: p, .. } => {
+                        (Arc::unwrap_or_clone(p), Arc::unwrap_or_clone(n))
+                    }
                     _ => unreachable!("a normal form is `Int.subNatNat p n`"),
                 },
                 _ => unreachable!("a normal form is `Int.subNatNat p n`"),
@@ -11847,8 +11856,8 @@ fn rename_interface(term: &mut c::TmTree, interface: &str) {
     match term {
         T::Const { name, .. } if name == interface => *name = format!("$semantic.{name}"),
         T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
-            rename_interface(f, interface);
-            rename_interface(a, interface);
+            rename_interface(Arc::make_mut(f), interface);
+            rename_interface(Arc::make_mut(a), interface);
         }
         _ => {}
     }
@@ -12180,8 +12189,8 @@ impl Types<'_> {
             return Ok(type_vars(a).map(var));
         }
         let id = c::TmTree::Lam {
-            domain: Box::new(u.clone()),
-            body: Box::new(c::TmTree::Bound { i: 0 }),
+            domain: Arc::new(u.clone()),
+            body: Arc::new(c::TmTree::Bound { i: 0 }),
         };
         Ok([u.clone(), u, id, layout::logical(self.env.pointer_width)])
     }
@@ -12223,8 +12232,8 @@ impl Types<'_> {
         if let t::Ty::Param(n) = self.d.ty(a) {
             if self.logic_generic(n) {
                 let id = c::TmTree::Lam {
-                    domain: Box::new(var(n.clone())),
-                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                    domain: Arc::new(var(n.clone())),
+                    body: Arc::new(c::TmTree::Bound { i: 0 }),
                 };
                 return Ok([
                     var(n.clone()),
@@ -12262,13 +12271,13 @@ impl Types<'_> {
         };
         if scalar {
             let shape = c::ShapeTree::Scalar {
-                r#type: Box::new(snapshot.clone()),
+                r#type: Arc::new(snapshot.clone()),
             };
             let f = c::TmTree::Lam {
-                domain: Box::new(c::TmTree::ShapeTy { s: shape }),
-                body: Box::new(c::TmTree::Model {
-                    t: Box::new(c::TmTree::Bound { i: 0 }),
-                    r: Box::new(model.clone()),
+                domain: Arc::new(c::TmTree::ShapeTy { s: shape }),
+                body: Arc::new(c::TmTree::Model {
+                    t: Arc::new(c::TmTree::Bound { i: 0 }),
+                    r: Arc::new(model.clone()),
                 }),
             };
             return Ok([snapshot, model, f, layout]);
@@ -12280,8 +12289,8 @@ impl Types<'_> {
             Err(e) => return Err(e),
         };
         let f = c::TmTree::Lam {
-            domain: Box::new(snapshot.clone()),
-            body: Box::new(body),
+            domain: Arc::new(snapshot.clone()),
+            body: Arc::new(body),
         };
         Ok([snapshot, model, f, layout])
     }
@@ -12476,7 +12485,7 @@ fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
             x: s.names[x.0 as usize].clone(),
         }),
         t::ExprKind::Field { base, field } => Some(c::TmTree::Field {
-            t: Box::new(entry_field(base, s)?),
+            t: Arc::new(entry_field(base, s)?),
             f: field.clone(),
         }),
         t::ExprKind::Use { place, .. } => entry_field(place, s),
@@ -12586,7 +12595,7 @@ fn same_index(a: &t::Expr, b: &t::Expr) -> Option<bool> {
 /// Component `i` of the tuple `at`.
 fn component(at: &c::TmTree, i: usize) -> c::TmTree {
     c::TmTree::Field {
-        t: Box::new(at.clone()),
+        t: Arc::new(at.clone()),
         f: i.to_string(),
     }
 }
@@ -12789,9 +12798,9 @@ mod specialization_tests {
         assert_eq!(
             Types::specialized_lambda(&ty, &value, &[&arg]),
             Some(c::TmTree::LetE {
-                ty: Box::new(pi(arg.clone(), arg.clone())),
-                value: Box::new(lam(arg.clone(), hole)),
-                body: Box::new(bound(0)),
+                ty: Arc::new(pi(arg.clone(), arg.clone())),
+                value: Arc::new(lam(arg.clone(), hole)),
+                body: Arc::new(bound(0)),
             })
         );
         assert!(Types::specialized_lambda(&ty, &value, &[&arg, &arg, &arg]).is_none());
@@ -12865,6 +12874,6 @@ impl ArgTerms {
 /// its parameter stands for, as a type parameter stands for a snapshot type.
 fn number_shape(n: c::TmTree) -> c::ShapeTree {
     c::ShapeTree::Scalar {
-        r#type: Box::new(n),
+        r#type: Arc::new(n),
     }
 }
