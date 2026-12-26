@@ -1,7 +1,8 @@
 # Which declaration should bind the charter in the relay example?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner in the PR 864 implementation thread, 2026-12-26
 - **Blocks:** the decided charter relay example under RFC 0159
 - **Rules:** `logic.level.param`, `logic.level.arg`, `perm.charter`
 
@@ -22,4 +23,8 @@ the rule to allow a method to introduce a level parameter of its own.
 
 ### 2026-12-26, PR 864
 
-The review identified this conflict. The decided example is unchanged.
+The review identified this conflict in the original decided example.
+
+The owner chose to keep RFC 0159 and move `R` to the trait. An empty
+`By<R>` marker mentions the parameter in the implementing type so one
+implementation works for all charters. The example still returns 42.
