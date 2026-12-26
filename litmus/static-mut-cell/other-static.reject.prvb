@@ -1,0 +1,15 @@
+//~ question: Is a permission given back to a static mut that did not give it?
+//~ spec: static.mut.handle
+//~ rfc: 0128
+
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut COUNT: u32 = 0;
+static mut OTHER: u32 = 0;
+
+fn bad() needs(&Globals, &Abort) {
+    let Some(cell) = COUNT.acquire() else { abort() };
+    OTHER.release(cell); //~ error[P0312]: nothing shows that the location is OTHER's
+}
+//~ if-run: COUNT is never free again, and OTHER is marked free while it may be held
