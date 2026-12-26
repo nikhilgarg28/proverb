@@ -1,0 +1,16 @@
+{
+  "question": "Is a `Current` rejected for an associated type that is not marked `?Send`?",
+  "spec": [
+    "types.class.send"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::thread::{Current, ThreadId};\n\npub trait Job { type Needs: ?Discard; }\n\npub struct Draw<t: ThreadId> { rows: u32 }\nimpl<t: ThreadId> Job for Draw<t> { type Needs = Current<t>; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Current<t>` is not `Send`, and `Needs` is not marked `?Send`"
+  }
+}

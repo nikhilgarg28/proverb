@@ -1,0 +1,16 @@
+{
+  "question": "May a library lend a permission that it was lent to callbacks on other threads?",
+  "spec": [
+    "foreign.thread.other"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/scope.h": "#include <stdint.h>\nvoid pool_scope(uint32_t n, const void *ctx, void (*work)(const void *, uint32_t));\n",
+    "app/src/lib.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\nimport c \"scope.h\" {\n    trusted \"calls work with ctx and each number below n, on several threads at once, and returns when all are done\"\n    fn pool_scope<k: Lifetime, C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32) needs(&Alive<k>))\n        needs(&Alive<k>);\n}\n\npub struct Table { rows: u32 }\nextern fn check_row<k: Lifetime>(of: &Ref<k, Table>, row: u32) needs(&Alive<k>) { let more = row < of.deref().rows; }\n\npub fn check(of: &Table) {\n    using<k> of.lend() as held { pool_scope<k, Ref<k, Table>>(4, &held, check_row) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

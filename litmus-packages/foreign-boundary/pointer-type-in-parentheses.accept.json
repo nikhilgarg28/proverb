@@ -1,0 +1,15 @@
+{
+  "question": "May a function return a callback whose type lists a root?",
+  "spec": [
+    "foreign.callback.pointer"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\n\nextern fn small(x: &u32) needs(&Abort) { assert(x < 10); }\n\npub fn checker() -> (extern fn(&u32) needs(&Abort)) { small }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`needs` in a function pointer type awaits the parser"
+  }
+}

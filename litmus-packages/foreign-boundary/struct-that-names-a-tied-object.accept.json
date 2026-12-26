@@ -1,0 +1,16 @@
+{
+  "question": "May an imported struct have a field that points to an object tied to its thread?",
+  "spec": [
+    "foreign.thread.object"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/event.h": "#include <stdint.h>\nstruct window;\nstruct event { struct window *target; uint32_t key; };\nstruct event window_event(struct window *w);\n",
+    "app/src/lib.prvb": "use std::mem::Ptr;\nuse std::thread::{Current, ThreadId};\n\nimport c \"event.h\" {\n    pub struct window;\n    #[derive(Copy)]\n    pub struct event { target: Ptr<window>, key: u32 }\n    trusted \"waits for the next event of the window\"\n    fn window_event(w: &mut window) -> event;\n}\n\npub fn key<t: ThreadId>(w: &mut window<t>) -> u32 needs(&Current<t>) { window_event(&mut w).key }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

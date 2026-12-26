@@ -1,0 +1,20 @@
+{
+  "question": "Is an imported struct with both logical and other fields rejected?",
+  "spec": [
+    "foreign.object.fields"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/node.h": "#include <stdint.h>\nstruct node { int32_t key; };\n",
+    "app/src/lib.prvb": "import c \"node.h\" {\n    pub struct node { key: i32, depth: Nat }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a struct with logical fields has no others in an `import`"
+  }
+}

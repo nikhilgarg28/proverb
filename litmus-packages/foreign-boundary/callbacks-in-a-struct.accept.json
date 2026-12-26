@@ -1,0 +1,16 @@
+{
+  "question": "May a struct of callbacks name the thread that they run on?",
+  "spec": [
+    "foreign.thread.object"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/view.h": "struct view;\nstruct view_calls { void (*draw)(const void *); };\nvoid view_show(const struct view *v, struct view_calls with);\n",
+    "app/src/lib.prvb": "use std::thread::{Current, ThreadId};\n\nimport c \"view.h\" {\n    pub struct view;\n    #[derive(Copy)]\n    pub struct view_calls<t: ThreadId> { draw: extern fn(&view<t>) needs(&Current<t>) }\n    trusted \"calls draw once, before it returns\"\n    fn view_show<t: ThreadId>(v: &view<t>, with: view_calls<t>) needs(&Current<t>);\n}\n\nextern fn draw<t: ThreadId>(v: &view<t>) needs(&Current<t>) { }\n\npub fn show<t: ThreadId>(v: &view<t>) needs(&Current<t>) { view_show(&v, view_calls { draw: draw }) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

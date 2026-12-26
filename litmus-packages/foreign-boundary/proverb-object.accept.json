@@ -1,0 +1,13 @@
+{
+  "question": "May C hold a Proverb value behind a pointer and hand it back?",
+  "spec": [
+    "foreign.object",
+    "foreign.own.cross"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\npub struct Parser { depth: u32, seen: usize }\n\npub extern fn parser_new() -> Box<Parser, Malloc> needs(&Heap, &Abort) { Box::new(Parser { depth: 0, seen: 0 }) }\npub extern fn parser_seen(p: &Parser) -> usize { p.seen }\npub extern fn parser_feed(p: &mut Parser, text: &[u8]) { p.seen = text.len(); }\npub extern fn parser_free(p: Box<Parser, Malloc>) { p.into_inner(); }\n"
+  }
+}

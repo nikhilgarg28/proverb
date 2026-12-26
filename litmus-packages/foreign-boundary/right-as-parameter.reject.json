@@ -1,0 +1,16 @@
+{
+  "question": "Is a borrowed right rejected as an ordinary parameter of a defined extern function?",
+  "spec": [
+    "foreign.value.phantom"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\n\npub extern fn stop_if(a: &Abort, x: bool) { }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Abort` has no counterpart in C; list it in `needs`"
+  }
+}

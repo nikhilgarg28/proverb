@@ -1,0 +1,14 @@
+{
+  "question": "May two packages name the same library of the system?",
+  "spec": [
+    "pkg.native.link"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nzip = { path = \"../zip\" }\n\n[native.z]\nlink = \"z\"\n",
+    "app/src/lib.prvb": "pub fn one() -> u32 { 1 }\n",
+    "zip/Proverb.toml": "manifest-version = 1\n[package]\nname = \"zip\"\nversion = \"0.1.0\"\n\n[native.z]\nlink = \"z\"\n",
+    "zip/src/lib.prvb": "pub fn two() -> u32 { 2 }\n"
+  }
+}

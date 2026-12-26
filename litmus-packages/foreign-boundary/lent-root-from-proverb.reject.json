@@ -1,0 +1,16 @@
+{
+  "question": "Is a call from Proverb to such a function rejected without the root?",
+  "spec": [
+    "foreign.roots"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\n\npub extern fn table_check(t: &[u8]) needs(&Abort) { assert(t.len() >= 48); }\n\npub fn quiet(t: &[u8]) { table_check(&t) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no local of type `Abort` is in scope"
+  }
+}

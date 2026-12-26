@@ -1,0 +1,20 @@
+{
+  "question": "Is an expression that builds a foreign object rejected?",
+  "spec": [
+    "foreign.object.foreign"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/loop.h": "struct event_loop;\n",
+    "app/src/lib.prvb": "import c \"loop.h\" { pub struct event_loop; }\n\npub fn make() { let l = event_loop { }; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "only foreign code makes an `event_loop`"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "Is a slice rejected for a C function that takes the length as an `int`?",
+  "spec": [
+    "foreign.borrow.header"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/sum.h": "#include <stdint.h>\nint64_t sum(const int32_t *xs, int n);\n",
+    "app/src/lib.prvb": "import c \"sum.h\" {\n    trusted \"adds the items\"\n    fn sum(xs: &[i32]) -> i64;\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the length of a slice is a `size_t`"
+  }
+}

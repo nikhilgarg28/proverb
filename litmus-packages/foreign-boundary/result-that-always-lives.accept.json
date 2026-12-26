@@ -1,0 +1,16 @@
+{
+  "question": "May an import return a borrow of something that lives as long as the program?",
+  "spec": [
+    "foreign.borrow.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/node.h": "struct node;\nstruct node *node_child(struct node *n);\nconst struct node *node_empty(void);\n",
+    "app/src/lib.prvb": "import c \"node.h\" {\n    pub trusted \"a node keeps nothing outside its tree\"\n    struct node { pub depth: Nat }\n    trusted \"the first child\"\n    fn node_child(n: &mut node) -> &mut node;\n    trusted \"the one empty node, which nothing changes or ends\"\n    fn node_empty() -> (n: &node) gives(@(n.depth === 0));\n}\n\npub fn grandchild(n: &mut node) -> &mut node { node_child(&mut node_child(&mut n)) }\npub fn none() -> &node { node_empty() }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

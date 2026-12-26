@@ -1,0 +1,20 @@
+{
+  "question": "Is a context rejected when the callback expects another type?",
+  "spec": [
+    "foreign.callback"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/sort.h": "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\nvoid sort_by(uint32_t *items, size_t n, void *ctx,\n             bool (*less)(void *, const uint32_t *, const uint32_t *));\n",
+    "app/src/lib.prvb": "import c \"sort.h\" {\n    trusted \"calls less with ctx and two items of the array, and only during the call\"\n    fn sort_by<C>(items: &mut [u32], ctx: &mut C,\n                  less: extern fn(&mut C, &u32, &u32) -> bool);\n}\n\npub struct Ranks { asked: u32, down: bool }\npub struct Names { count: u32 }\n\nextern fn by_rank(r: &mut Ranks, a: &u32, b: &u32) -> bool { a < b }\n\npub fn order(items: &mut [u32], names: &mut Names) { sort_by(&mut items, &mut names, by_rank) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `extern fn(&mut Names, &u32, &u32) -> bool`"
+  }
+}

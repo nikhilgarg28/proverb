@@ -1,0 +1,12 @@
+{
+  "question": "May a defined extern function return a `Result` or an `Option`?",
+  "spec": [
+    "foreign.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[repr(u8)]\n#[derive(Copy)]\npub extern enum BlockError { TooShort, BadChecksum }\n\npub extern fn trailer_at(file: &[u8]) -> Result<usize, BlockError> {\n    if file.len() < 5 { return Err(BlockError::TooShort); }\n    Ok(file.len() - 5)\n}\npub extern fn first(file: &[u8]) -> Option<u8> { if file.len() == 0 { None } else { Some(file[0]) } }\npub extern fn check(file: &[u8]) -> Result<(), BlockError> { Ok(()) }\n"
+  }
+}
