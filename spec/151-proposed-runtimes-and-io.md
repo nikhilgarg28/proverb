@@ -198,6 +198,32 @@ What waits lists `&mut Suspend`, and using what is open needs no root. What `std
 `read()` and `write()`. `Semaphore::acquire` needs `&Deadlock` (`suspend.primitive`). Protocols
 above these, such as TLS and HTTP, are not in std.
 
+r[std.io.print]
+Printing is I/O like any other. Whoever reads the output may have stopped reading, and then a print
+waits. So each function of std that writes to standard output or standard error lists
+`&mut Suspend`, and none can be called in the block of a lock (`std.lock.block`).
+`std::io::print(f"..")` and `std::io::println(f"..")` write to standard output, and list `&Stdio` as
+well.
+
+r[text.debug.late]
+`debug!` is for looking at a program while it is being written. It needs no permission, so it also
+works in the block of a lock, and it never waits for long:
+
+- A call returns when its line has been handed to the operating system, or after one second. When a
+  call has waited that long, output is *late*, and until all lines that are left have been written
+  no other call waits.
+- While output is late, lines are kept up to a fixed amount, and those beyond it are dropped. When
+  output goes on, a line says how many are missing.
+- A program that ends, also by `abort`, waits at most one second for the lines that are kept.
+
+So if a program crashes right after a `debug!`, its line is lost only if output was late. The lines
+of one thread stay in order, and no line is written into the middle of another. The same limits
+hold for the messages of assertions, of `abort` and of failed tests. A fiber that waits here stops
+its thread. In a simulation the lines go to the real standard error, and take no simulated time.
+
+A wait that is this short can't be part of a deadlock, so what `std.lock.order` says of a program
+without `Deadlock` holds with `debug!` in it.
+
 r[std.io.ready]
 `readable()` and `writable()` on a raw descriptor wait until the system says that a read or a
 write would not wait. They need `&Host`, as every use of a raw descriptor does. With them a
@@ -319,5 +345,6 @@ never returns if it waits for another thread of the program.
 | Rule | Revision |
 |---|---|
 | `perm.root.host` (RFC 0019) | `Threads` is `Spawn` (`perm.root.spawn`); `Host` is also listed as `trust.import.roots.direct` says |
+| `text.debug` | The diagnostic sink waits and drops lines as `text.debug.late` says. The informative paragraph on ordinary printing is replaced: printing is done by functions of `std::io` (`std.io.print`), and none takes the runtime as an argument |
 | `fn.entry.roots` | `std::sim` also makes a `Net`, `Fs`, `Clock`, `Random` and `Env`, for the jobs of a simulation |
 | `trust.import.roots.host` (RFC 0019) | "It borrows `Host` only for an operation that no other root authorizes" gains the exception of `trust.import.roots.direct` |

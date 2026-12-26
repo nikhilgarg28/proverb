@@ -55,8 +55,15 @@ The owner hasn't seen these before:
 19. `write_many` takes offsets in rising order and without overlap.
 20. `receive` never waits for a shared buffer to become free.
 
-### 2026-12-26, open
+### 2026-12-26, printing
 
-Does printing list `&mut Suspend`? The proposal is yes. The first one was no, because otherwise no function can print in a lock block, or without the entry
-in its signature. But a pipe can stop the thread for good. If its reader then waits for a lock that the printing thread holds, both wait forever, which a lock
-block promises not to happen.
+The owner answered two more questions:
+
+7. Printing lists `&mut Suspend`, like all other I/O. The first proposal was no, because otherwise no function can print in a lock block, or without the
+   entry in its signature. But a pipe can stop the thread for good. If its reader then waits for a lock that the printing thread holds, both wait forever,
+   which a lock block promises not to happen.
+8. For quick debugging there is `debug!`, which works everywhere and never waits longer than a second. A helper thread and a queue of a fixed size are fine
+   for that, and lines that don't fit may be dropped and counted.
+
+Settled while writing it down, and not asked: a call waits for its own line, for at most that second, and doesn't only leave it in the queue. Otherwise the last
+lines before a crash are lost (199 of 200 runs in a trial). The limit also holds for the messages of assertions and of `abort`.

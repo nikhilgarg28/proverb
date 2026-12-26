@@ -96,6 +96,7 @@ when it is out of date.
 | [A range written as the whole of an array has the array's own contents in Core, though a contract about `a[0..hi]` called with the full length then needs a proof step](covering-range-has-array-contents.md) | 2026-12-23 15:17Z | `core.check.element`, `core.check.call.part`, `core.check.alias` | — |
 | [`Current<t>` is the right to do what has to happen on thread `t`](current-is-the-right-to-a-thread.md) | 2026-12-25 08:06Z | `thread.current` (proposed) | — |
 | [Whatever may wait while it holds a lock needs the permission `Deadlock`; it may be reconsidered if a proof of lock order turns out to be awkward](deadlock-is-a-permission.md) | 2026-12-25 10:06Z | `perm.root.deadlock` (proposed) | — |
+| [`debug!` works everywhere without a permission and never waits longer than a second, and lines may be dropped if they are counted](debug-output-never-waits-longer-than-a-second.md) | 2026-12-26 06:17Z | `text.debug.late` (proposed) | — |
 | [Decision 1: `decide!(n === 0)` in a logical `if`](decide-in-logical-if.md) | 2026-12-15 19:05Z | ch05 | D86 |
 | [A logic fn that returns `Prop` declares its decider with an attribute, `#[decidable]` or `#[decidable(proof)]`, not with an `impl`](decider-is-an-attribute-on-the-fn.md) | 2026-12-23 11:09Z | `logic.decide.fn`, `logic.decide.fn.proof` (RFC 0113, D1) | — |
 | [`decide!` follows what Lean does: a proposition needs a decider, and types and fns declare theirs](deciding-follows-lean.md) | 2026-12-23 10:23Z | `logic.decide`, `logic.decide.decider`, `gen.std.decidable-eq` (RFC 0113) | — |
@@ -275,6 +276,7 @@ when it is out of date.
 | [The fibers of a pool may move between its threads, and those of `fiber::run` stay on theirs](pool-fibers-may-move.md) | 2026-12-26 00:30Z | `fiber.pool` (proposed) | — |
 | [**Prefer adding knowledge to search over elaboration or Core**; Core's `Lang.pow` removed, search fact `pow(2,n) = pow2(n)`](prefer-knowledge-in-search.md) | 2026-12-12 06:34Z | search | D60 |
 | [Primitive operations take an explicit proof `(a+b) by h`, else search; `+` on non-primitives → `std::ops::Add`](primitive-ops-take-explicit-proof.md) | 2026-12-09 | ch06, 37 | D13 |
+| [Printing lists `&mut Suspend`, like all other I/O, so it is refused in the block of a lock](printing-may-wait.md) | 2026-12-26 06:17Z | `std.io.print` (proposed) | — |
 | [An implementation may be bounded on an associated type, with a limit on the search instead of a rule on its form](projected-bounds-in-implementations.md) | 2026-12-23 02:12Z | `core.check.impl.founded` (RFC 0099) | — |
 | [Where two places fix one parameter of a logic call differently, that they agree is an obligation discharged as a hole, as for permission indices](proof-argument-inference-agreement-obligation.md) | 2026-12-19 16:44Z | `logic.call.infer.agree` (RFC 0088, Q4) | — |
 | [The type checker finds a logic call's left-out generic arguments by matching proof arguments' written propositions; elaboration no longer matches logic calls](proof-argument-inference-in-type-checker.md) | 2026-12-19 16:37Z | `logic.call.infer`, `logic.call.infer.proposition`, `logic.call.infer.agree` (RFC 0088, Q2) | — |

@@ -81,6 +81,34 @@ parse(&mut bytes)           // needs only what the bytes are lent for, `&Alive<k
 
 A `write` that succeeds has taken at least one byte, which its author has to prove. So `write_all` always ends. An error of `write_all` doesn't say how much was written. Who needs to know calls `write`.
 
+### Printing
+
+A print can wait. Its output may go to a pipe, and the program that reads it may have stopped. If that program is waiting for a lock that the printing thread holds, both wait forever. So
+printing lists `&mut Suspend`, as all other I/O does, and it is refused in the block of a lock:
+
+```proverb-loose
+using users.lock() as u {
+    let n = u.len();
+    debug!(f"{n} users");               // fine
+    let _ = println(f"{n} users");      // error: it may wait
+}
+```
+
+The functions are in `std::io` and take no `io` argument, unlike those in [the older design for printing](../printing.md). That document changes when they are built.
+
+`debug!` works everywhere and needs nothing, as today. It waits for its line to be written, but for at most a second. When a reader is that late, the lines go into a queue of a fixed size, and what doesn't fit is
+dropped and counted. No further call waits until the queue is empty again.
+
+It could also leave each line in the queue and go on at once. That is quicker for the caller, but a program that crashes takes its queue with it. In a trial, 199 of 200 runs lost the line that was printed right before the crash.
+With the wait none was lost.
+
+| System | How it writes |
+|---|---|
+| Linux | directly, without blocking: `RWF_NOWAIT` for pipes, `MSG_DONTWAIT` for sockets, a second opening of a terminal. The queue is used only when the reader is late |
+| macOS, Windows | always through the queue. A helper thread writes, and only it gets stuck |
+
+The helper thread belongs to the diagnostic path, so starting it needs no `&Spawn`.
+
 ### io_uring
 
 It is what the driver uses on Linux, with epoll where it is refused, as in Docker by default. It pays off with many operations at once: a read from disk took 29 to 38 µs with
@@ -141,6 +169,8 @@ A seed belongs to one build of the program, and a failure names both. It also gi
 | `rt.io` | `litmus-packages/runtimes/one-read-for-both.accept.json`, `litmus-packages/runtimes/read-that-does-not-say-it-waits.reject.json` |
 | `std.io.read` | `litmus-packages/runtimes/one-parser-on-a-connection-unmarked.reject.json`, `litmus-packages/runtimes/one-parser.accept.json`, `litmus-packages/runtimes/reader-that-stays-on-its-thread.accept.json`, `litmus-packages/runtimes/write-that-makes-no-progress.reject.json` |
 | `std.io.modules` | `litmus-packages/runtimes/server.accept.json`, `litmus-packages/runtimes/sleep-without-a-clock.reject.json` |
+| `std.io.print` | `litmus-packages/runtimes/print-after-the-lock-block.accept.json`, `litmus-packages/runtimes/print-in-a-lock-block.reject.json`, `litmus-packages/runtimes/print-without-suspend.reject.json` |
+| `text.debug.late` | `litmus-packages/runtimes/debug-in-a-lock-block.accept.json` |
 | `std.io.ready` | `litmus-packages/runtimes/wait-for-a-descriptor-without-host.reject.json`, `litmus-packages/runtimes/wait-for-a-descriptor.accept.json` |
 | `std.io.receive` | `litmus-packages/runtimes/receive-into-a-block.accept.json`, `litmus-packages/runtimes/received-bytes-leave.reject.json` |
 | `std.io.many` | `litmus-packages/runtimes/many-reads-without-as-many-places.reject.json`, `litmus-packages/runtimes/many-reads.accept.json` |
@@ -150,7 +180,7 @@ A seed belongs to one build of the program, and a failure names both. It also gi
 | `sim.repeat` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/machine-that-forgets-its-statics.accept.json`, `litmus-packages/runtimes/simulated-code-reads-the-real-clock.reject.json` |
 | `trust.import.roots.direct` | `litmus-packages/runtimes/import-that-reads-the-clock.accept.json`, `litmus-packages/runtimes/import-that-waits-for-the-network.reject.json`, `litmus-packages/runtimes/simulated-code-reads-the-real-clock.reject.json` |
 
-`rt.parts`, `rt.nested` and `std.io.linux` say what std's parts do, and refuse nothing.
+`rt.parts`, `rt.nested`, `std.io.linux` and `text.debug.late` say what std's parts do, and refuse nothing.
 
 ## Evidence
 
@@ -165,6 +195,10 @@ Nothing here is built. On 2026-12-26 I ran programs on today's compiler with sta
 
 A model of the simulator in Rust, with a bank whose server crashes between two writes, found the planted bug in 363 of 1,000 runs. They
 covered about 15 simulated hours and took 0.11 s.
+
+For `debug!`, C programs on Linux wrote to a pipe that nobody read, a socket and a stopped terminal. The caller went on after one second each time, the next calls took no time, and the
+program could end while its helper thread was stuck. A line took 0.4 µs directly, 0.5 µs through the queue without waiting, and 22 µs through the queue with the wait. The same trial for macOS and
+Windows is written and hasn't run yet.
 
 The I/O numbers are from C programs on a Linux 6.18 virtual machine. A server for 64-byte messages had 16 and 1,000 connections on the same machine.
 What crates take from Tokio was counted by names in their source.
@@ -191,6 +225,7 @@ asserts, as all of its effects are. One that lists `&Net` or the like without `&
 - **An official package in place of std.** It could change faster. Two libraries with different versions of it wouldn't fit together, which is the problem to solve.
 - **No runtime interface at first.** Then the simulator would be a special case in std, and nobody could write one for a device or a game.
 - **Two traits for reading, one that waits.** Rust has that, and libraries write their parsers twice.
+- **Printing that doesn't count as waiting.** Then a program can print anywhere, and the deadlock described above is possible in one without `&Deadlock`. It is rare and hard to find.
 - **The simulator as a package.** It needs nothing private. But if it isn't there from the start, std's own parts won't be tested with it.
 
 ## Prior art
@@ -205,9 +240,7 @@ asserts, as all of its effects are. One that lists `&Net` or the like without `&
 The owner has answered the design choices in this text, one at a time, on 2026-12-26. The
 [issue](../../issues/runtimes-io-and-simulation.md) lists them, and also what came up only while the rules were written and reviewed.
 
-One question is open: whether printing lists `&mut Suspend`. I propose that it does, like all other I/O. Output may go to a pipe whose reader has stopped, and then a print waits for as long as that takes. If the reader waits for a lock that the printing thread holds, both wait forever, in a program without `&Deadlock`. The cost is that `println` doesn't work in a lock block, or in a function that doesn't list `&mut Suspend`. Code in a lock block formats into memory and prints afterwards. The text says nothing of it yet.
-
-Left for later: a `Policy` for pools, `sendfile` and other operations without a buffer, and one driver for a program and a C library with its own loop. The exact functions of
+Left for later: what `println` gives when writing fails, a `Policy` for pools, `sendfile` and other operations without a buffer, and one driver for a program and a C library with its own loop. The exact functions of
 each std module are reviewed with their build PRs.
 
 The build, after step 4 of RFC 0150 and after RFC 0019:
