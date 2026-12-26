@@ -178,6 +178,10 @@ pub fn declaration_errors(
         }
     }
     errors.sort_by_key(|(file, d)| (file.0, d.primary.span.start));
+    // what is wrong in one constant is found again by each that names it
+    errors.dedup_by(|(file, d), (other, first)| {
+        file == other && d.code == first.code && d.primary.span == first.primary.span
+    });
     errors
 }
 
@@ -192,15 +196,16 @@ fn no_value(file: FileId, name: Span, why: NoValue) -> (FileId, Diagnostic) {
                 at,
                 "this has a value only while the program runs",
             )
-            .note("a constant or a static starts from literals, other constants, and tuples, arrays, structs and enums of them"),
+            .note("a constant or a static starts from literals, other constants, operators on them, and tuples, arrays, structs and enums of them"),
         ),
+        NoValue::Stops(file, d) => (file, *d),
         NoValue::Unsupported => (
             file,
             Diagnostic::new(
                 Code(300),
                 "the compiler cannot yet emit this initializer",
                 name,
-                "only literals, other constants, and tuples, arrays, structs and enums of them are supported",
+                "only literals, other constants, operators on them, and tuples, arrays, structs and enums of them are supported",
             ),
         ),
     }
