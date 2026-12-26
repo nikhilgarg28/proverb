@@ -73,6 +73,7 @@ mod quotient;
 mod ranges;
 mod results;
 mod search;
+mod sizes;
 mod snaps;
 mod strategy;
 mod telescope;
