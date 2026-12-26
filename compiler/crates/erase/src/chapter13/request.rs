@@ -296,7 +296,7 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
     pub fn lower(&self) -> Result<LocalData<'e, 'p>> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
-            DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
+            DataRef::Static(name) => super::data::source(cx, &cx.statics[cx.static_ids[name]])?,
             DataRef::Record(t) => super::data::table(cx, &Table::Record, t, &[], cx.rty(t)?)?,
             DataRef::Members(bound, t, e) => {
                 let table = Table::Members(bound.clone().into());

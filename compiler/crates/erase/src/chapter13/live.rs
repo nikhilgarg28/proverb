@@ -401,10 +401,7 @@ impl Snapshot {
     ) -> Vec<usize> {
         // A function that refers to a static has its type and the length
         // of a text in it.
-        let shape = |d: &c::StaticDecl| match &d.init {
-            c::Const::Str { value } => (d.ty.clone(), Some(value.len())),
-            _ => (d.ty.clone(), None),
-        };
+        let shape = |d: &c::StaticDecl| (d.ty.clone(), d.init.text().map(str::len));
         let statics: HashSet<_> = (edits.previous_statics.iter())
             .filter_map(|(_, old)| old.as_ref())
             .filter(|old| {

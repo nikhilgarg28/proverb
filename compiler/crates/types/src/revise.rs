@@ -344,7 +344,15 @@ impl Sigs {
                 K::TraitItem => &self.traits.unrecorded().get(&d.item?)?.methods,
                 _ => &[],
             };
-            for &id in members {
+            let constants = match d.kind {
+                K::ImplItem => {
+                    let id = rows.impls[&at];
+                    &self.impls.unrecorded()[id.0 as usize].consts[..]
+                }
+                _ => &[],
+            };
+            let constants = constants.iter().filter_map(|c| c.function.as_ref());
+            for &id in members.iter().chain(constants) {
                 let f = self.fns.original(id.0 as usize)?;
                 rows.fns.insert((f.file, f.node), id);
             }
@@ -644,7 +652,8 @@ impl Sigs {
         }
         let number = |m: &mut FnId| m.0 = now[m.0 as usize] as u32;
         for (mut imp, &id) in impls.into_iter().zip(&impl_numbers) {
-            imp.methods.iter_mut().for_each(number);
+            let constants = imp.consts.iter_mut().filter_map(|c| c.function.as_mut());
+            imp.methods.iter_mut().chain(constants).for_each(number);
             let at = (imp.file, imp.node);
             if id.0 as usize >= first {
                 revised.added_impls.push((at, id));

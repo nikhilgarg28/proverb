@@ -105,12 +105,9 @@ impl Named for Impl {
 }
 
 impl Program {
-    /// Where the constant static of this name stands.
-    pub(super) fn constant(&self, name: &str) -> Option<usize> {
-        (self.statics.positions_with_key(key(name))).find(|&i| {
-            let decl = &self.statics[i];
-            !decl.mutable && decl.name == name
-        })
+    /// Where the static of this name stands.
+    pub(super) fn static_position(&self, name: &str) -> Option<usize> {
+        (self.statics.positions_with_key(key(name))).find(|&i| self.statics[i].name == name)
     }
 
     /// The implementations of the trait `i` whose receiver could match

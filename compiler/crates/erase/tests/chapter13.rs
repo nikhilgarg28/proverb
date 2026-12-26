@@ -1208,9 +1208,7 @@ fn static_redirects_relocate_even_when_local_operands_match() {
         .unwrap()
         .clone();
     other.name = "%str1".into();
-    other.init = c::Const::Str {
-        value: "world".into(),
-    };
+    other.init = c::Datum::str("world");
     p.statics.push(other);
     let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
     let target = Target::LITTLE_64;
@@ -1262,7 +1260,10 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     let extra = p.statics.len();
     p.statics.push(other);
     let set = |p: &mut Program, index: usize, n: &str| {
-        let c::Const::Int { value, .. } = &mut p.statics.make_mut()[index].init else {
+        let c::Datum::Const {
+            c: c::Const::Int { value, .. },
+        } = &mut p.statics.make_mut()[index].init
+        else {
             unreachable!()
         };
         *value = n.parse().unwrap();
@@ -1994,9 +1995,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
         run(&sealed, client.clone(), target, AlwaysSpecialize),
         (roots, 1)
     );
-    client.statics[0].init = c::Const::Str {
-        value: "longer string".into(),
-    };
+    client.statics[0].init = c::Datum::str("longer string");
     assert_eq!(collect(&batch, &client, AlwaysSpecialize), 0);
     // Even an explicit projection request must fall back when the
     // library static read by the root now has a different length.
@@ -2080,7 +2079,7 @@ fn a_client_supplied_string_length_never_enters_shared_library_ir() {
     for (i, text) in ["short", "a much longer string"].into_iter().enumerate() {
         let mut st = Store::over_sealed(sealed.clone());
         let mut p = program.clone();
-        p.statics[0].init = c::Const::Str { value: text.into() };
+        p.statics[0].init = c::Datum::str(text);
         let mut session = LiveSession::with_search(NoFacts, None);
         let rev = session
             .check_and_fill(&mut st, &mut p, 2)

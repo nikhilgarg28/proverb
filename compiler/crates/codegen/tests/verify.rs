@@ -19,6 +19,7 @@ fn program() -> Program {
             discard: true,
             has_erased_fields: false,
             align: None,
+            shared_writes: false,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),
@@ -92,6 +93,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 name: "method".into(),
                 ty,
                 init: vec![Operand::Function(0)],
+                variants: vec![],
             });
         },
         "parameter has unknown local",
@@ -425,6 +427,7 @@ fn revised_program() -> Program {
         name: "values".into(),
         ty: TypeId(6),
         init: vec![Operand::U32(1), Operand::U32(2)],
+        variants: vec![],
     });
     p
 }
@@ -854,6 +857,7 @@ fn a_program_the_linker_did_not_patch_is_checked_whole() {
         name: "input".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(11)],
+        variants: vec![],
     });
     p.functions[0].statements[0] = Stmt::Assign(
         Place::local(LocalId(0)),

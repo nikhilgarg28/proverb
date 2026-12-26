@@ -487,6 +487,7 @@ impl<'a, 'p> Linker<'a, 'p> {
             name: String::new(),
             ty: TypeId(0),
             init: vec![],
+            variants: vec![],
         });
         self.data.push((slot, data));
         slot
@@ -501,6 +502,7 @@ impl<'a, 'p> Linker<'a, 'p> {
             name: String::new(),
             ty: unit,
             init: vec![Operand::Unit],
+            variants: vec![],
         };
         program.generated_data.remove(&slot);
         self.changed.insert(slot);
@@ -687,7 +689,7 @@ impl<'a, 'p> Linker<'a, 'p> {
             let types = match data {
                 Data::Table(types) => types,
                 Data::Source(i) => {
-                    let recipe = data::source(&self.cx.statics[i])?;
+                    let recipe = data::source(self.cx, &self.cx.statics[i])?;
                     self.image().statics[slot] = recipe.item;
                     recipe.types
                 }
@@ -875,6 +877,7 @@ impl Linker<'_, '_> {
             has_erased_fields: false,
             fields: vec![],
             align: None,
+            shared_writes: false,
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -983,6 +986,7 @@ impl Linker<'_, '_> {
                     has_erased_fields: false,
                     fields: vec![],
                     align: None,
+                    shared_writes: false,
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -1028,6 +1032,7 @@ impl Linker<'_, '_> {
                     has_erased_fields: false,
                     fields: vec![],
                     align: None,
+                    shared_writes: false,
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -1071,6 +1076,7 @@ impl Linker<'_, '_> {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
                     let align = self.cx.declared_align(&ty);
+                    let shared_writes = self.cx.static_mut_of(&ty).is_some();
                     self.image().structs.push(Struct {
                         name: t.to_string(),
                         // A checked C layout survives direct Core erasure.
@@ -1085,6 +1091,7 @@ impl Linker<'_, '_> {
                         has_erased_fields: false,
                         fields: vec![],
                         align,
+                        shared_writes,
                     });
                     let decl_fields = self.cx.struct_fields(&ty)?;
                     let mut fields = vec![];
