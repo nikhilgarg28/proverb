@@ -2213,3 +2213,40 @@ fn an_interface_takes_the_marked_models_in_order() {
         .unwrap();
     assert_eq!(at, mk::c(&mut st, "Family", &[1, 2]));
 }
+
+#[test]
+fn snapshot_projections_use_the_level_of_each_field_under_prior_binders() {
+    use super::snaps::SnapDecl;
+    use super::terms::mk;
+    use crate::proof_kernel::CheckedLogicEnv;
+    let mut st = super::new_store();
+    let p = Program::default();
+    let mut params = vec![];
+    let mut fields = vec![];
+    // The unused model of the first parameter leaves a gap at index 1.
+    for (x, index) in [("A", 0), ("B", 2)] {
+        let u = st.level_param(index).unwrap();
+        let r#type = mk::sort(&mut st, u);
+        params.push((x.to_string(), super::LogicalTy::Ty { r#type }));
+        let var = mk::var(&mut st, x);
+        fields.push((x.to_string(), mk::scalar(&mut st, var)));
+    }
+    let d = SnapDecl {
+        name: "Pair".into(),
+        params,
+        variants: vec![("mk".into(), mk::record_shape(&mut st, "mk", &fields))],
+        is_struct: true,
+        recursive: false,
+    };
+    let made = d.inductive(&mut st, p.types(), None).unwrap();
+    assert_eq!(made.inductive.level_params, 3);
+    let defs = d.get_defs(&mut st, &made);
+    assert_eq!(defs.len(), 2);
+    let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[made.inductive], vec![]).unwrap();
+    env.with_store(&mut st, |e| {
+        for def in defs {
+            assert_eq!(def.level_params, 3);
+            e.admit(def).unwrap();
+        }
+    });
+}

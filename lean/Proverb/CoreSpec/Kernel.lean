@@ -1554,11 +1554,24 @@ def SnapDecl.ctor (d : SnapDecl) (v : String) : String :=
 /-- The kernel's name of the definition that reads a struct's field. -/
 def SnapDecl.get (d : SnapDecl) (f : String) : String := d.type ++ ".get#" ++ f
 
+/-- A snapshot only keeps the used part of the declaration's telescope.
+Keep the level indices of its remaining type parameters. -/
+def SnapDecl.levelSlots (d : SnapDecl) : List (Nat × Nat) :=
+  d.params.zipIdx.filterMap fun
+    | ((_, .ty (.sort (.param j))), i) => some (i,j)
+    | _ => none
+
+def SnapDecl.levels (d : SnapDecl) : List ProofKernel.Univ :=
+  (List.range (d.levelSlots.foldl (fun n p => max n (p.2 + 1)) 0)).map .param
+
+def SnapDecl.arity (d : SnapDecl) : Option Nat :=
+  if d.levels.isEmpty then none else some d.levels.length
+
 /-- The kernel's name of case analysis into `Sort u`: the recursor, and for
 a type that mentions itself, whose recursor also takes what is known of its
 parts, a definition by it. -/
-def SnapDecl.casesFn (d : SnapDecl) (u : Nat) : KTerm :=
-  if d.recursive then .constant s!"{d.type}.cases{u}" [] else .constant (d.type ++ ".rec") [u]
+def SnapDecl.casesFn (d : SnapDecl) (u : Nat) (us : List ProofKernel.Univ) : KTerm :=
+  if d.recursive then .constant s!"{d.type}.cases{u}" us else .constant (d.type ++ ".rec") (us ++ [.num u])
 
 /-- The fields of each variant at arguments for the parameters. -/
 def SnapDecl.variantsAt (d : SnapDecl) (args : List KTm) : List (String × Fields) :=
@@ -3437,6 +3450,20 @@ private def TypeDecls.fieldLevel (D : TypeDecls) : KTerm → ProofKernel.Univ
     else 1
   | _ => 1
 
+private def TypeDecls.levelIn (D : TypeDecls) (L : List (String × KTy)) (depth : Nat)
+    (t : KTerm) : ProofKernel.Univ := Id.run do
+  if let .bound i := t then
+    if i >= depth then
+      if let some (_, .ty (.sort u)) := L.reverse[i - depth]? then return u
+  return D.fieldLevel t
+
+private def TypeDecls.snapLevels (D : TypeDecls) (L : List (String × KTy)) (depth : Nat)
+    (d : SnapDecl) (args : List KTerm) : List ProofKernel.Univ :=
+  d.levelSlots.foldl (fun us (i,j) =>
+    match args[i]? with
+    | some a => us.set j (D.levelIn L depth a)
+    | none => us) (List.replicate d.levels.length 1)
+
 mutual
 partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     KTm → Except String KTerm
@@ -3472,14 +3499,16 @@ partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List Strin
       let what := "a struct value of a type that is not a struct"
       unless (← D.fieldsOf s what).length == values.length do throw s!"a value of {n} with another number of fields"
       let (d, _) ← D.snapAt n args
-      return kapps (kc (d.ctor "mk")) ((← args.toList.mapM (lower D L names bound)) ++ values)
+      let ps ← args.toList.mapM (lower D L names bound)
+      return kapps (kc (d.ctor "mk") (D.snapLevels L bound.length d ps)) (ps ++ values)
     | _ => throw "a struct value of a type that is not a struct"
   | .variant s v vs => do
     let (d, variants) ← D.variantsOf s "an enum value of a type that is not an enum"
     let some fs := variants.lookup v | throw s!"no variant {v}"
     unless fs.toList.length == vs.toList.length do throw s!"the variant {v} with another number of components"
     let .named _ args := s | throw "an enum value of a type that is not an enum"
-    return kapps (kc (d.ctor v)) ((← args.toList.mapM (lower D L names bound)) ++ (← vs.toList.mapM (lower D L names bound)))
+    let ps ← args.toList.mapM (lower D L names bound)
+    return kapps (kc (d.ctor v) (D.snapLevels L bound.length d ps)) (ps ++ (← vs.toList.mapM (lower D L names bound)))
   | .isBool t b =>
     return kapps (kc "Eq" [1])
       [kc "Bool", ← lower D L names bound t, kc (if b then "Bool.true" else "Bool.false")]
@@ -3488,7 +3517,8 @@ partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List Strin
     let (d, variants) ← D.variantsOf s "a case analysis of a value that is not an enum"
     unless variants.length == arms.toList.length do throw "the arms and the variants differ in number"
     let .named _ args := s | throw "a case analysis of a value that is not an enum"
-    return kapps (d.casesFn u) ((← args.toList.mapM (lower D L names bound)) ++ [← lower D L names bound R]
+    let ps ← args.toList.mapM (lower D L names bound)
+    return kapps (d.casesFn u (D.snapLevels L bound.length d ps)) (ps ++ [← lower D L names bound R]
       ++ (← arms.toList.mapM (lower D L names bound)) ++ [← lower D L names bound t])
   | .model t R => do
     let s ← shapeOf D L bound t
@@ -3506,7 +3536,8 @@ partial def readField (D : TypeDecls) (L : List (String × KTy)) (names : List S
   | .named n args =>
     let (d, vs) ← D.snapAt n args
     let some (f, _) := (vs.flatMap (·.2.toList))[i]? | throw s!"no field {i}"
-    return kapps (kc (d.get f)) ((← args.toList.mapM (lower D L names bound)) ++ [value])
+    let ps ← args.toList.mapM (lower D L names bound)
+    return kapps (kc (d.get f) (D.snapLevels L bound.length d ps)) (ps ++ [value])
   | _ => throw "a field of a value that is not a struct"
 /-- The model of `value`, a snapshot of shape `s`, at the kernel type `r`
 (`types.logical.model.structural`): `value` itself where `r` is its own type,
@@ -3566,7 +3597,7 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
       let fs := (variants.flatMap (·.2.toList))
       return ← struct n fs fun i => do
         let some (f, _) := fs[i]? | throw s!"no field {i}"
-        return kapps (kc (d.get f)) (args ++ [value])
+        return kapps (kc (d.get f) (D.snapLevels L bound.length d args)) (args ++ [value])
     let (ctors, params) ← EnumModel.ctorsAt D.inductives r
     unless ctors.length == variants.length do throw "the model of an enum at a type with other constructors"
     let arms ← (ctors.zip variants).mapM fun ((ctor, rs), (_, payload)) => do
@@ -3582,7 +3613,7 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
           (out + n) f.2 (.bound (n - 1 - j)) (RuntimeModel.shift n r)
       let arm := kapps (kc ctor) (params.map (RuntimeModel.shift n) ++ models)
       return types.foldr .lam arm
-    return kapps (d.casesFn 1) (args ++ [.lam type (RuntimeModel.shift 1 r)] ++ arms ++ [value])
+    return kapps (d.casesFn 1 (D.snapLevels L bound.length d args)) (args ++ [.lam type (RuntimeModel.shift 1 r)] ++ arms ++ [value])
   where
   struct (n : String) (fs : List (String × Shape)) (read : Nat → Except String KTerm) : Except String KTerm := do
     let values ← (List.range fs.length).mapM read
@@ -3605,7 +3636,8 @@ partial def lowerShape (D : TypeDecls) (L : List (String × KTy)) (names : List 
     pure (RuntimeModel.telescopeType types (RuntimeModel.marker { name := n }).1)
   | .named n args => do
     let (d, _) ← D.snapAt n args
-    return kapps (kc d.type) (← args.toList.mapM (lower D L names bound))
+    let ps ← args.toList.mapM (lower D L names bound)
+    return kapps (kc d.type (D.snapLevels L bound.length d ps)) ps
 /-- The types of a record's fields: each under the binders of the fields
 before it, which it mentions as bound variables, and in `Sort 0` for a
 proof, else in `Type` (`types.logical.snapshot`). -/
@@ -3616,7 +3648,7 @@ partial def fieldTypes (D : TypeDecls) (L : List (String × KTy)) (names : List 
   for (f, s) in fs do
     -- the nearest field before is the innermost binder
     let T ← lowerShape D L names (bound ++ before.map (some ·.2)) s
-    out := out ++ [(T, match s with | .proof _ => 0 | _ => D.fieldLevel T)]
+    out := out ++ [(T, match s with | .proof _ => 0 | _ => D.levelIn L (bound.length + before.length) T)]
     before := before ++ [(f, s)]
   return out
 end
@@ -3750,10 +3782,10 @@ def SnapDecl.inductiveOf (D : TypeDecls) (d : SnapDecl) :
     throw s!"a parameter of the snapshot type of {d.name} has no type in the logic"
   let n := names.length
   let variants ← d.variants.mapM fun (v, fs) => return (v, ← fieldTypes D d.params names [] fs.toList)
-  let self (k : Nat) : KTerm := kapps (kc d.type) ((List.range n).reverse.map (.bound <| · + k))
+  let self (k : Nat) : KTerm := kapps (kc d.type d.levels) ((List.range n).reverse.map (.bound <| · + k))
   let ctors := variants.map fun (v, ts) =>
     { name := d.ctor v, type := closePi es (ts.foldr (fun (t, _) b => .pi t b) (self ts.length)) : ProofKernel.Ctor }
-  return ({ name := d.type, params := n, type := closePi es (.sort (RuntimeModel.productLevel (variants.flatMap Prod.snd))), ctors }, es, variants.map (·.2))
+  return ({ levelParams? := d.arity, name := d.type, params := n, type := closePi es (.sort (d.levels.foldl ProofKernel.Univ.max (RuntimeModel.productLevel (variants.flatMap Prod.snd)))), ctors }, es, variants.map (·.2))
 
 /-- Case analysis of a type that mentions itself, into `Sort u`, from the
 type `rec` of its recursor at that universe. The recursor has a motive for
@@ -3766,7 +3798,7 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
   let n := es.length
   let arms := fields.length
   let ps (k : Nat) : List KTerm := (List.range n).reverse.map (.bound <| · + k)
-  let self (k : Nat) : KTerm := kapps (kc d.type) (ps k)
+  let self (k : Nat) : KTerm := kapps (kc d.type d.levels) (ps k)
   let name := s!"{d.type}.cases{u}"
   -- the parameters, the motive, the arms, the value
   let motive : KTerm := .pi (self 0) (.sort u)
@@ -3775,7 +3807,7 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
     -- under the parameters, the motive and the arms before this one
     let ts := ts.mapIdx fun j (t, _) => raise (i + 1) j t
     ts.foldr .pi (.app (.bound (i + m))
-      (kapps (kc (d.ctor v)) (ps (i + 1 + m) ++ (List.range m).reverse.map .bound)))
+      (kapps (kc (d.ctor v) d.levels) (ps (i + 1 + m) ++ (List.range m).reverse.map .bound)))
   let close (mk : KTerm → KTerm → KTerm) (b : KTerm) : KTerm :=
     mk motive (armTys.foldr mk (mk (self (arms + 1)) b))
   let depth := arms + 2
@@ -3812,10 +3844,10 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
         else pure (Ts.foldr .lam star)
     args := args ++ [(arg, sortOf A)]
     ty := EnumModel.instantiate arg b
-  return { name
+  return { name, levelParams? := d.arity
            type := closePi es (close .pi (.app (.bound (arms + 1)) (.bound 0)))
            value := closeLam es (close .lam
-             (kapps (.constant (d.type ++ ".rec") [u]) (ps depth ++ args.map (·.1) ++ [.bound 0]))) }
+             (kapps (.constant (d.type ++ ".rec") (d.levels ++ [.num u])) (ps depth ++ args.map (·.1) ++ [.bound 0]))) }
 
 /-- The definitions that read a struct's fields. The type of a field that
 names those before it is read at those fields of the value. -/
@@ -3824,7 +3856,7 @@ def SnapDecl.getDefs (d : SnapDecl) (es : List Entry) (fields : List (List (KTer
   if !d.isStruct then [] else
   let n := es.length
   let ps (k : Nat) : List KTerm := (List.range n).reverse.map (.bound <| · + k)
-  let self (k : Nat) : KTerm := kapps (kc d.type) (ps k)
+  let self (k : Nat) : KTerm := kapps (kc d.type d.levels) (ps k)
   let fs := d.variants.flatMap (·.2.toList)
   let ts := fields.flatten
   let m := ts.length
@@ -3833,14 +3865,14 @@ def SnapDecl.getDefs (d : SnapDecl) (es : List Entry) (fields : List (List (KTer
     -- parameters `k + 1` out
     let at_ (k : Nat) : KTerm := RuntimeModel.mapBound 0 (fun j depth =>
       if j < i then
-        kapps (kc (d.get ((fs.map (·.1)).getD (i - 1 - j) ""))) (ps (k + 1 + depth) ++ [.bound (k + depth)])
+        kapps (kc (d.get ((fs.map (·.1)).getD (i - 1 - j) "")) d.levels) (ps (k + 1 + depth) ++ [.bound (k + depth)])
       else .bound (j - i + k + 1 + depth)) t
     let arm := (ts.mapIdx fun j (t, _) => raise 1 j t).foldr .lam (.bound (m - 1 - i))
-    { name := d.get ((fs.map (·.1)).getD i "")
+    { levelParams? := d.arity, name := d.get ((fs.map (·.1)).getD i "")
       type := closePi es (.pi (self 0) (at_ 0))
       value := closeLam es (.lam (self 0) (kapps (match u with
-        | .num l => d.casesFn l
-        | _ => .constant (d.type ++ ".rec") [u])
+        | .num l => d.casesFn l d.levels
+        | _ => .constant (d.type ++ ".rec") (d.levels ++ [u]))
         (ps 1 ++ [.lam (self 1) (RuntimeModel.mapBound 0 (fun j depth =>
             -- the parameters are one further out than in `at_ 0`
             .bound (if j == 0 then depth else j + 1 + depth)) (at_ 0)), arm, .bound 0]))) }
@@ -3903,7 +3935,7 @@ private partial def snap (P : Program) (path : List String) (d : SnapDecl) (s : 
     let refused := { s with banned := s.banned ++ [d.name] }
     let cases : Except String (List ProofKernel.Definition) := if !recursive then pure [] else
       [0, 1].mapM fun (u : Nat) => do
-        let ty ← ProofKernel.infer P.env before (.constant (d.type ++ ".rec") [u]) s.inductives P.reserved
+        let ty ← ProofKernel.infer P.env before (.constant (d.type ++ ".rec") (d.levels ++ [.num u])) s.inductives P.reserved
         d.casesDef es fields u ty
     match cases with
     | .error _ => refused

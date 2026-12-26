@@ -347,7 +347,11 @@ enum Struct {
     /// A tuple or a payload is the pairs of its components.
     Product(Rc<Product>),
     /// A struct has its own inductive type, at these arguments.
-    Named { of: Named, args: Vec<Tm> },
+    Named {
+        of: Named,
+        args: Vec<Tm>,
+        levels: Vec<u32>,
+    },
 }
 
 /// One lowering's working state.
@@ -672,13 +676,28 @@ impl<'a> Lo<'a> {
 
     /// The result sort of a field headed by a declared inductive, at
     /// this occurrence's levels. Products carry both levels on their head.
-    fn field_level(&mut self, t: Tm) -> Result<u32, String> {
+    fn field_level(&mut self, t: Tm, depth: u32) -> Result<u32, String> {
         use crate::proof_kernel::Term;
         let head = match self.st.tm_view(t) {
             View::App { f, .. } => f,
             _ => t,
         };
         let View::Const { name, levels } = self.st.tm_view(head) else {
+            let pos = if let Some(vars) = self.scope.vars {
+                vars.iter().position(|i| *i == head.0)
+            } else if let View::Bound { i } = self.st.tm_view(head) {
+                self.scope
+                    .l
+                    .len()
+                    .checked_sub(i.checked_sub(depth).unwrap_or(u32::MAX) as usize + 1)
+            } else {
+                None
+            };
+            if let Some((_, LogicalTy::Ty { r#type })) = pos.and_then(|i| self.scope.l.get(i))
+                && let View::Sort { u } = self.st.tm_view(*r#type)
+            {
+                return Ok(u);
+            }
             return Ok(1);
         };
         let name = self.st.name(name);
@@ -716,7 +735,7 @@ impl<'a> Lo<'a> {
             let u = if self.is_proof(s) {
                 0
             } else {
-                self.field_level(t)?
+                self.field_level(t, self.depth(inner))?
             };
             out.push((t, u));
             inner = self.under(inner, Some(s));
@@ -746,7 +765,7 @@ impl<'a> Lo<'a> {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut ordinary = true;
             for &ty in &types {
-                if self.field_level(ty)? != 1 {
+                if self.field_level(ty, self.depth(ctx))? != 1 {
                     ordinary = false;
                     break;
                 }
@@ -757,7 +776,10 @@ impl<'a> Lo<'a> {
             } else {
                 let mut telescope = Vec::with_capacity(types.len());
                 for (i, t) in types.into_iter().enumerate() {
-                    telescope.push((shift(self.st, t, i as u32), self.field_level(t)?));
+                    telescope.push((
+                        shift(self.st, t, i as u32),
+                        self.field_level(t, self.depth(ctx))?,
+                    ));
                 }
                 ProductKind::Telescope(telescope)
             }
@@ -793,7 +815,8 @@ impl<'a> Lo<'a> {
         }
         let of = self.named(s).ok_or("a value that is not a struct")?;
         let args = self.args_at(ctx, k, s)?;
-        Ok(Struct::Named { of, args })
+        let levels = self.snap_levels(ctx, self.decl(&of), &args)?;
+        Ok(Struct::Named { of, args, levels })
     }
 
     /// The arguments of the named shape `s`, written at `k`, here.
@@ -806,14 +829,27 @@ impl<'a> Lo<'a> {
             .collect()
     }
 
+    fn snap_levels(&mut self, ctx: Ctx, d: &SnapDecl, args: &[Tm]) -> Result<Vec<u32>, String> {
+        let mut us = Vec::new();
+        for (i, j) in d.level_slots(self.st) {
+            let t = *args.get(i).ok_or("missing snapshot type argument")?;
+            let u = self.field_level(t, self.depth(ctx))?;
+            if j as usize >= us.len() {
+                us.resize(j as usize + 1, 1);
+            }
+            us[j as usize] = u;
+        }
+        Ok(us)
+    }
+
     /// Field `i` of `value`, made as `p` says.
     fn project(&mut self, p: &Struct, value: Tm, i: usize) -> Result<Tm, String> {
         let p = match p {
             Struct::Product(p) => p,
-            Struct::Named { of, args } => {
+            Struct::Named { of, args, levels } => {
                 let fields = self.record(of.variants[0].1).expect("a struct's fields").1;
                 let get = snaps::get_name(&self.decl(of).name, self.st.name(fields[i].0));
-                let get = mk::c(self.st, &get, &[]);
+                let get = mk::c(self.st, &get, levels);
                 let args = args.iter().copied().chain([value]);
                 return Ok(mk::apps(self.st, get, args));
             }
@@ -832,9 +868,9 @@ impl<'a> Lo<'a> {
     fn construct(&mut self, p: &Struct, values: &[Tm]) -> Result<Tm, String> {
         let p = match p {
             Struct::Product(p) => p,
-            Struct::Named { of, args } => {
+            Struct::Named { of, args, levels } => {
                 let ctor = self.decl(of).ctor("mk");
-                let ctor = mk::c(self.st, &ctor, &[]);
+                let ctor = mk::c(self.st, &ctor, levels);
                 let args = args.iter().chain(values).copied();
                 return Ok(mk::apps(self.st, ctor, args));
             }
@@ -863,9 +899,13 @@ impl<'a> Lo<'a> {
         let t = match self.st.shape_view(s) {
             ShapeView::Named { name, args } => {
                 let head = snaps::type_name(self.st.name(name));
-                let head = mk::c(self.st, &head, &[]);
                 let args = self.st.tms_items(args);
                 let args = self.tms(ctx, &args)?;
+                let us = match self.scope.types.snap(self.st.name(name)) {
+                    Some(d) => self.snap_levels(ctx, d, &args)?,
+                    None => vec![],
+                };
+                let head = mk::c(self.st, &head, &us);
                 mk::apps(self.st, head, args)
             }
             _ => {
@@ -1014,8 +1054,9 @@ impl<'a> Lo<'a> {
                     ));
                 }
                 let ctor = self.decl(&of).ctor(self.st.name(v));
-                let ctor = mk::c(self.st, &ctor, &[]);
                 let mut args = self.args_at(ctx, At::HERE, s)?;
+                let us = self.snap_levels(ctx, self.decl(&of), &args)?;
+                let ctor = mk::c(self.st, &ctor, &us);
                 args.extend(self.tms(ctx, &values)?);
                 return Ok(mk::apps(self.st, ctor, args));
             }
@@ -1039,7 +1080,8 @@ impl<'a> Lo<'a> {
                 args.push(self.tm(ctx, r)?);
                 args.extend(self.tms(ctx, &arms)?);
                 args.push(self.tm(ctx, t)?);
-                let cases = self.decl(&of).cases(self.st, u);
+                let us = self.snap_levels(ctx, self.decl(&of), &args)?;
+                let cases = self.decl(&of).cases(self.st, u, us);
                 return Ok(mk::apps(self.st, cases, args));
             }
             View::Model { t: inner, r } => {
@@ -1386,7 +1428,8 @@ impl Lo<'_> {
             args.push(arm);
         }
         args.push(value);
-        let cases = self.decl(of).cases(self.st, 1);
+        let us = self.snap_levels(ctx, self.decl(of), &args)?;
+        let cases = self.decl(of).cases(self.st, 1, us);
         Ok(mk::apps(self.st, cases, args))
     }
 
