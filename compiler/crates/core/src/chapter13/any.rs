@@ -194,8 +194,7 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
             logicals,
             body,
         } => {
-            let bound =
-                |(i, args): &(Name, List<Ty>)| format!(" ({}{})", key_name(i), types(args));
+            let bound = |(i, args): &(Name, List<Ty>)| format!(" ({}{})", key_name(i), types(args));
             let binders: String = (binders.iter())
                 .map(|b| format!(" ({}{})", b.1, b.0.iter().map(bound).collect::<String>()))
                 .collect();
