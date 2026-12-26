@@ -15632,9 +15632,9 @@ impl<'a> Body<'a> {
                 params.push((self.local(x), c::LogicalTy::Ty { r#type }));
             }
             // what they prove of the form's value is told by its name
-            for (x, v) in &mut listed {
-                if Some(&*x) == value.as_ref() {
-                    *v = self.fresh(common::FORM_VALUE);
+            for l in &mut listed {
+                if l.fields.is_empty() && Some(&l.place) == value.as_ref() {
+                    l.var = self.fresh(common::FORM_VALUE);
                 }
             }
         }
