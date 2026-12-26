@@ -2598,175 +2598,185 @@ foundation/typed/typed.prvb:
   1637:17 g: Goal
   1638:13 found: @(..)
 foundation/option/option.prvb:
-  16:21 self: Option<T>, held by `&`
-  16:31 r: bool
-  22:21 self: Option<T>, held by `&`
-  22:31 r: bool
-  29:19 self: Option<T>
-  29:29 x: T
-  30:27 x: T
-  34:17 self: Option<T>, held by `&`
-  34:27 r: T
-  35:28 x: T, held by `&`
-  40:20 self: Option<T>
-  40:26 f: $Closure0
-  40:26 $Shared0: <$Closure0 as InvokeS<T, ()>>::Shared, held by `&`
-  40:26 $Excl0: <$Closure0 as InvokeS<T, ()>>::Excl, held by `&mut`
-  40:39 r: Option<T>
-  41:28 x: T, held by `&`
-  45:22 self: Option<T>, held by `&mut`
-  45:32 old: Option<T>
-  46:13 old: Option<T>
-  51:25 self: Option<T>, held by `&mut`
-  51:31 value: T
-  51:45 old: Option<T>
-  54:13 old: Option<T>
-  61:20 self: Option<Option<T>>
-  61:30 r: Option<T>
-  62:41 inner: Option<T>
-  64:27 inner: Option<T>
-  69:18 self: Option<(T, U)>
-  71:18 pair: (T, U)
-  72:22 x: T
-  72:25 y: U
-  81:24 self: Option<T>, held by `&mut`
-  81:30 value: T
-  81:44 r: T
-  85:32 x: T, held by `&mut`
-  88:31 self: Option<T>, held by `&mut`
-  88:37 value: T
-  88:51 r: T
-  90:39 x: T, held by `&mut`
-  94:32 x: T, held by `&mut`
-  97:36 self: Option<T>, held by `&mut`
-  97:42 f: $Closure0
-  97:42 $Shared0: <$Closure0 as Invoke<T>>::Shared, held by `&`
-  97:42 $Excl0: <$Closure0 as Invoke<T>>::Excl, held by `&mut`
-  97:58 r: T
-  100:32 x: T, held by `&mut`
-  103:25 self: Option<T>, held by `&mut`
-  103:31 f: $Closure0
-  103:31 $Shared0: <$Closure0 as InvokeM<T, bool>>::Shared, held by `&`
-  103:31 $Excl0: <$Closure0 as InvokeM<T, bool>>::Excl, held by `&mut`
-  104:13 remove: bool
-  104:45 x: T, held by `&mut`
-  112:22 self: Option<T>
-  112:28 fallback: T
-  112:45 r: T
-  113:41 x: T
-  115:27 x: T
-  118:15 self: Option<T>
-  118:21 other: Option<T>
-  118:38 r: Option<T>
-  119:41 x: T
-  121:27 x: T
-  124:19 self: Option<T>
-  124:25 other: Option<U>
-  124:47 r: Option<U>
-  130:23 self: Option<T>
-  130:29 f: $Closure0
-  130:29 $Shared0: <$Closure0 as InvokeV<T, U>>::Shared, held by `&`
-  130:29 $Excl0: <$Closure0 as InvokeV<T, U>>::Excl, held by `&mut`
-  131:27 x: T
-  134:31 self: Option<T>
-  134:37 fallback: $Closure0
-  134:37 $Shared0: <$Closure0 as Invoke<U>>::Shared, held by `&`
-  134:37 $Excl0: <$Closure0 as Invoke<U>>::Excl, held by `&mut`
-  134:56 f: $Closure3
-  134:56 $Shared3: <$Closure3 as InvokeV<T, U>>::Shared, held by `&`
-  134:56 $Excl3: <$Closure3 as InvokeV<T, U>>::Excl, held by `&mut`
-  135:27 x: T
-  138:22 self: Option<T>
-  138:28 fallback: U
-  138:41 f: $Closure1
-  138:41 $Shared1: <$Closure1 as InvokeV<T, U>>::Shared, held by `&`
-  138:41 $Excl1: <$Closure1 as InvokeV<T, U>>::Excl, held by `&mut`
-  139:27 x: T
-  142:24 self: Option<T>
-  142:30 f: $Closure0
-  142:30 $Shared0: <$Closure0 as InvokeV<T, Option<U>>>::Shared, held by `&`
-  142:30 $Excl0: <$Closure0 as InvokeV<T, Option<U>>>::Excl, held by `&mut`
-  143:27 x: T
-  146:24 self: Option<T>
-  146:30 f: $Closure0
-  146:30 $Shared0: <$Closure0 as InvokeV<T, bool>>::Shared, held by `&`
-  146:30 $Excl0: <$Closure0 as InvokeV<T, bool>>::Excl, held by `&mut`
-  147:27 x: T
-  150:23 self: Option<T>
-  150:29 f: $Closure0
-  150:29 $Shared0: <$Closure0 as InvokeV<T, bool>>::Shared, held by `&`
-  150:29 $Excl0: <$Closure0 as InvokeV<T, bool>>::Excl, held by `&mut`
-  151:27 x: T
-  154:19 self: Option<T>
-  154:25 f: $Closure0
-  154:25 $Shared0: <$Closure0 as InvokeS<T, bool>>::Shared, held by `&`
-  154:25 $Excl0: <$Closure0 as InvokeS<T, bool>>::Excl, held by `&mut`
-  156:18 x: T
-  165:27 self: Option<T>
-  165:33 fallback: $Closure0
-  165:33 $Shared0: <$Closure0 as Invoke<T>>::Shared, held by `&`
-  165:33 $Excl0: <$Closure0 as Invoke<T>>::Excl, held by `&mut`
-  166:27 x: T
-  169:20 self: Option<T>
-  169:26 fallback: $Closure0
-  169:26 $Shared0: <$Closure0 as Invoke<Option<T>>>::Shared, held by `&`
-  169:26 $Excl0: <$Closure0 as Invoke<Option<T>>>::Excl, held by `&mut`
-  170:27 x: T
-  173:16 self: Option<T>
-  173:22 other: Option<T>
-  174:27 x: T
-  177:19 self: Option<T>
-  177:25 other: Option<U>
-  179:18 x: T
-  179:43 y: U
-  186:20 a: <Option<T> as Model>::M
-  186:29 b: <Option<T> as Model>::M
-  189:18 x: <T as Model>::M
-  189:54 y: <T as Model>::M
-  193:19 a: <Option<T> as Model>::M
-  193:28 b: <Option<T> as Model>::M
-  193:37 h: @(..)
-  200:25 g: @(..)
-  204:18 x: <T as Model>::M
-  206:25 g: @(..)
-  209:22 y: <T as Model>::M
-  210:25 f: @(..)
-  217:20 a: <Option<T> as Model>::M
-  217:29 b: <Option<T> as Model>::M
-  217:38 c: <Option<T> as Model>::M
-  217:47 h1: @(..)
-  217:62 h2: @(..)
-  225:29 g: @(..)
-  230:25 g: @(..)
-  234:18 x: <T as Model>::M
-  236:25 g: @(..)
-  239:22 y: <T as Model>::M
-  241:29 g: @(..)
-  244:26 z: <T as Model>::M
-  245:29 f1: @(..)
-  246:29 f2: @(..)
-  256:19 a: <Option<T> as Model>::M
-  261:18 x: <T as Model>::M
-  270:20 a: <Option<T> as Model>::M
-  270:29 b: <Option<T> as Model>::M
-  270:38 h: @(..)
-  277:25 g: @(..)
-  281:18 x: <T as Model>::M
-  283:25 g: @(..)
-  286:22 y: <T as Model>::M
-  287:25 k: @(..)
-  288:25 e: @(..)
-  297:12 self: Option<T>, held by `&`
-  297:18 other: Option<T>, held by `&`
-  297:36 r: bool
-  300:18 a: T, held by `&`
-  300:59 b: T, held by `&`
-  9:19 a: <Option<T> as Model>::M
-  9:19 b: <Option<T> as Model>::M
-  9:19 a0: <T as Model>::M
-  9:19 b0: <T as Model>::M
-  9:19 a: <Option<T> as Model>::M
-  9:19 b: <Option<T> as Model>::M
+  17:21 self: Option<T>, held by `&`
+  17:31 r: bool
+  23:21 self: Option<T>, held by `&`
+  23:31 r: bool
+  30:19 self: Option<T>
+  30:29 x: T
+  31:27 x: T
+  35:17 self: Option<T>, held by `&`
+  35:27 r: T
+  36:28 x: T, held by `&`
+  41:22 self: Option<T>, held by `&mut`
+  41:32 old: Option<T>
+  42:13 old: Option<T>
+  47:25 self: Option<T>, held by `&mut`
+  47:31 value: T
+  47:45 old: Option<T>
+  50:13 old: Option<T>
+  57:20 self: Option<Option<T>>
+  57:30 r: Option<T>
+  58:41 inner: Option<T>
+  60:27 inner: Option<T>
+  65:18 self: Option<(T, U)>
+  67:18 pair: (T, U)
+  68:22 x: T
+  68:25 y: U
+  77:20 self: Option<T>
+  77:26 f: $Closure0
+  77:26 $Shared0: <$Closure0 as InvokeS<T, ()>>::Shared, held by `&`
+  77:26 $Excl0: <$Closure0 as InvokeS<T, ()>>::Excl, held by `&mut`
+  77:39 r: Option<T>
+  78:28 x: T, held by `&`
+  82:24 self: Option<T>, held by `&mut`
+  82:30 value: T
+  82:44 r: T
+  86:32 x: T, held by `&mut`
+  89:31 self: Option<T>, held by `&mut`
+  89:37 value: T
+  89:51 r: T
+  91:39 x: T, held by `&mut`
+  95:32 x: T, held by `&mut`
+  98:36 self: Option<T>, held by `&mut`
+  98:42 f: $Closure0
+  98:42 $Shared0: <$Closure0 as Invoke<T>>::Shared, held by `&`
+  98:42 $Excl0: <$Closure0 as Invoke<T>>::Excl, held by `&mut`
+  98:58 r: T
+  101:32 x: T, held by `&mut`
+  104:25 self: Option<T>, held by `&mut`
+  104:31 f: $Closure0
+  104:31 $Shared0: <$Closure0 as InvokeM<T, bool>>::Shared, held by `&`
+  104:31 $Excl0: <$Closure0 as InvokeM<T, bool>>::Excl, held by `&mut`
+  105:13 remove: bool
+  105:45 x: T, held by `&mut`
+  113:22 self: Option<T>
+  113:28 fallback: T
+  113:45 r: T
+  114:41 x: T
+  116:27 x: T
+  119:15 self: Option<T>
+  119:21 other: Option<T>
+  119:38 r: Option<T>
+  120:41 x: T
+  122:27 x: T
+  125:19 self: Option<T>
+  125:25 other: Option<U>
+  125:47 r: Option<U>
+  131:23 self: Option<T>
+  131:29 f: $Closure0
+  131:29 $Shared0: <$Closure0 as InvokeV<T, U>>::Shared, held by `&`
+  131:29 $Excl0: <$Closure0 as InvokeV<T, U>>::Excl, held by `&mut`
+  132:27 x: T
+  135:31 self: Option<T>
+  135:37 fallback: $Closure0
+  135:37 $Shared0: <$Closure0 as Invoke<U>>::Shared, held by `&`
+  135:37 $Excl0: <$Closure0 as Invoke<U>>::Excl, held by `&mut`
+  135:56 f: $Closure3
+  135:56 $Shared3: <$Closure3 as InvokeV<T, U>>::Shared, held by `&`
+  135:56 $Excl3: <$Closure3 as InvokeV<T, U>>::Excl, held by `&mut`
+  136:27 x: T
+  139:22 self: Option<T>
+  139:28 fallback: U
+  139:41 f: $Closure1
+  139:41 $Shared1: <$Closure1 as InvokeV<T, U>>::Shared, held by `&`
+  139:41 $Excl1: <$Closure1 as InvokeV<T, U>>::Excl, held by `&mut`
+  140:27 x: T
+  143:24 self: Option<T>
+  143:30 f: $Closure0
+  143:30 $Shared0: <$Closure0 as InvokeV<T, Option<U>>>::Shared, held by `&`
+  143:30 $Excl0: <$Closure0 as InvokeV<T, Option<U>>>::Excl, held by `&mut`
+  144:27 x: T
+  147:24 self: Option<T>
+  147:30 f: $Closure0
+  147:30 $Shared0: <$Closure0 as InvokeV<T, bool>>::Shared, held by `&`
+  147:30 $Excl0: <$Closure0 as InvokeV<T, bool>>::Excl, held by `&mut`
+  148:27 x: T
+  151:23 self: Option<T>
+  151:29 f: $Closure0
+  151:29 $Shared0: <$Closure0 as InvokeV<T, bool>>::Shared, held by `&`
+  151:29 $Excl0: <$Closure0 as InvokeV<T, bool>>::Excl, held by `&mut`
+  152:27 x: T
+  155:19 self: Option<T>
+  155:25 f: $Closure0
+  155:25 $Shared0: <$Closure0 as InvokeS<T, bool>>::Shared, held by `&`
+  155:25 $Excl0: <$Closure0 as InvokeS<T, bool>>::Excl, held by `&mut`
+  157:18 x: T
+  166:27 self: Option<T>
+  166:33 fallback: $Closure0
+  166:33 $Shared0: <$Closure0 as Invoke<T>>::Shared, held by `&`
+  166:33 $Excl0: <$Closure0 as Invoke<T>>::Excl, held by `&mut`
+  167:27 x: T
+  170:20 self: Option<T>
+  170:26 fallback: $Closure0
+  170:26 $Shared0: <$Closure0 as Invoke<Option<T>>>::Shared, held by `&`
+  170:26 $Excl0: <$Closure0 as Invoke<Option<T>>>::Excl, held by `&mut`
+  171:27 x: T
+  174:16 self: Option<T>
+  174:22 other: Option<T>
+  175:27 x: T
+  178:19 self: Option<T>
+  178:25 other: Option<U>
+  180:18 x: T
+  180:43 y: U
+  187:20 a: <Option<T> as Model>::M
+  187:29 b: <Option<T> as Model>::M
+  190:18 x: <T as Model>::M
+  190:54 y: <T as Model>::M
+  194:19 a: <Option<T> as Model>::M
+  194:28 b: <Option<T> as Model>::M
+  194:37 h: @(..)
+  201:25 g: @(..)
+  205:18 x: <T as Model>::M
+  207:25 g: @(..)
+  210:22 y: <T as Model>::M
+  211:25 f: @(..)
+  218:20 a: <Option<T> as Model>::M
+  218:29 b: <Option<T> as Model>::M
+  218:38 c: <Option<T> as Model>::M
+  218:47 h1: @(..)
+  218:62 h2: @(..)
+  226:29 g: @(..)
+  231:25 g: @(..)
+  235:18 x: <T as Model>::M
+  237:25 g: @(..)
+  240:22 y: <T as Model>::M
+  242:29 g: @(..)
+  245:26 z: <T as Model>::M
+  246:29 f1: @(..)
+  247:29 f2: @(..)
+  257:19 a: <Option<T> as Model>::M
+  262:18 x: <T as Model>::M
+  271:20 a: <Option<T> as Model>::M
+  271:29 b: <Option<T> as Model>::M
+  271:38 h: @(..)
+  278:25 g: @(..)
+  282:18 x: <T as Model>::M
+  284:25 g: @(..)
+  287:22 y: <T as Model>::M
+  288:25 k: @(..)
+  289:25 e: @(..)
+  298:12 self: Option<T>, held by `&`
+  298:18 other: Option<T>, held by `&`
+  298:36 r: bool
+  301:18 a: T, held by `&`
+  301:59 b: T, held by `&`
+  315:30 self: Option<T>
+  316:27 v: T
+  319:39 self: Option<T>, held by `&mut`
+  319:49 r: T
+  322:32 v: T, held by `&mut`
+  327:39 self: Option<T>
+  327:45 f: $Closure0
+  327:45 $Shared0: <$Closure0 as InvokeV<T, U>>::Shared, held by `&`
+  327:45 $Excl0: <$Closure0 as InvokeV<T, U>>::Excl, held by `&mut`
+  328:27 v: T
+  10:19 a: <Option<T> as Model>::M
+  10:19 b: <Option<T> as Model>::M
+  10:19 a0: <T as Model>::M
+  10:19 b0: <T as Model>::M
+  10:19 a: <Option<T> as Model>::M
+  10:19 b: <Option<T> as Model>::M
 foundation/perm/perm.prvb:
   15:13 a: (), held by `&`
   15:23 b: (), held by `&`
@@ -5008,6 +5018,129 @@ foundation/logical/tuple.prvb:
   5268:20 k: @(..)
   5269:13 decided: @(..)
   5304:13 decided: @(..)
+foundation/lifetime/api.prvb:
+  26:19 a: State
+  26:28 b: State
+  39:20 a: State
+foundation/lifetime/body.prvb:
+  5:9 a: State
+  6:9 predicate: State -> Prop
+  7:9 empty: @(..)
+  8:9 live: @(..)
+  9:9 ended: @(..)
+  10:9 conflict: @(..)
+  13:13 arm: @(..)
+  14:31 g: Goal
+  16:13 arm: @(..)
+  17:31 g: Goal
+  19:13 arm: @(..)
+  20:31 g: Goal
+  22:13 arm: @(..)
+  23:31 g: Goal
+  29:25 b: State
+  33:26 a: State
+  36:14 candidate: State
+  56:28 b: State
+  60:29 a: State
+  63:14 candidate: State
+  111:24 b: State
+  114:14 candidate: State
+  118:25 g: Goal
+  123:25 g: Goal
+  127:25 g: Goal
+  133:25 b: State
+  138:14 candidate: State
+  142:25 g: Goal
+  146:25 g: Goal
+  151:25 g: Goal
+  159:9 a: State
+  160:9 b: State
+  161:9 c: State
+  162:9 ab: State
+  163:9 bc: State
+  164:9 result: State
+  165:9 left_inner: @(..)
+  166:9 right_inner: @(..)
+  167:9 left: @(..)
+  168:9 right: @(..)
+  170:23 g: Goal
+  173:30 c: State
+  179:14 candidate: State
+  182:31 g: Goal
+  213:31 g: Goal
+  218:31 c: State
+  224:14 candidate: State
+  227:31 g: Goal
+  258:31 g: Goal
+  263:25 b: State
+  263:35 c: State
+  268:14 candidate: State
+  272:25 g: Goal
+  278:25 g: Goal
+  284:31 c: State
+  290:14 candidate: State
+  293:31 g: Goal
+  324:31 g: Goal
+  329:32 c: State
+  335:14 candidate: State
+  338:31 g: Goal
+  369:31 g: Goal
+  374:26 b: State
+  374:36 c: State
+  380:14 candidate: State
+  384:25 g: Goal
+  390:25 g: Goal
+  397:29 f: State
+  397:39 live: @(..)
+  401:13 arm: @(..)
+  403:25 g: Goal
+  406:13 arm: @(..)
+  407:31 g: Goal
+  409:13 arm: @(..)
+  410:31 g: Goal
+  412:13 arm: @(..)
+  413:31 g: Goal
+  419:17 f: State
+  422:10 f: State
+  422:13 live: @(..)
+  426:23 g: Goal
+  431:19 a: State
+  431:28 b: State
+  434:14 candidate: State
+  437:25 g: Goal
+  443:25 g: Goal
+  449:20 a: State
+  449:29 b: State
+  449:38 c: State
+  454:14 candidate: State
+  457:31 g: Goal
+  462:31 g: Goal
+  467:19 a: State
+  468:23 g: Goal
+  471:25 a: State
+  471:34 b: State
+  471:43 v: @(..)
+  475:13 arm: @(..)
+  476:31 g: Goal
+  478:13 arm: @(..)
+  479:31 g: Goal
+  481:13 arm: @(..)
+  482:31 g: Goal
+  484:13 arm: @(..)
+  485:31 g: Goal
+  491:23 g: Goal
+  500:10 asset: Asset<State>
+  500:17 live: Share<State, asset, State::Live>
+  504:23 s: State
+  504:33 is_live: @(..)
+  505:13 f: State
+  507:9 end: @(..)
+  508:19 g: Goal
+  513:5 live: Share<State, asset, s>
+  514:5 is_live: @(..)
+  515:7 e: State
+  515:17 ended: Share<State, asset, a tuple component>
+  516:9 ended: Share<State, asset, State::Ended>
 std/logical.prvb:
   106:17 a: Nat
   106:25 b: Nat
@@ -9894,65 +10027,91 @@ std/mem_block.prvb:
   58:26 self: MemBlock<N, ALIGN>, held by `&mut`
   58:38 block: Fresh<a, N, ALIGN, INLINE>
 std/lifetime/api.prvb:
-  41:20 s: Snap<Ref<k, T>>
-  60:20 s: Snap<RefMut<k, T>>
-  120:20 p: Snap<Ref<k, T>>
-  120:35 v: Snap<T>
-  135:20 p: Snap<RefMut<k, T>>
-  135:35 v: Snap<T>
-  300:35 s: <Lending<T> as Model>::M
-  300:53 x: <Ref<k, T> as Model>::M
-  319:35 s: <LendingMut<T> as Model>::M
-  319:53 x: <RefMut<k, T> as Model>::M
-  360:19 a: State
-  360:28 b: State
-  373:20 a: State
-  470:17 s: <At as Model>::M
-  470:35 w: <[T] as Model>::M
-  474:20 s: <At as Model>::M
-  474:38 w: <[T] as Model>::M
-  474:55 v: <T as Model>::M
-  475:17 a: @(..)
-  503:17 s: <Span as Model>::M
-  503:35 w: <[T] as Model>::M
-  507:20 s: <Span as Model>::M
-  507:38 w: <[T] as Model>::M
-  507:55 v: <[T] as Model>::M
-  531:17 s: <Uncons as Model>::M
-  531:35 w: <[T] as Model>::M
-  553:17 s: <Cut as Model>::M
-  553:35 w: <[T] as Model>::M
-  573:61 whole: Ref<k, T>
-  573:79 part: P
-  574:5 out: Ref<k, <P as Part<T>>::Out>
-  579:9 given: @(..)
-  580:9 s: T, held by `&`
-  581:9 link: @(..)
-  582:9 here: @(..)
-  583:27 z: <T as Model>::M
-  584:9 x: <P as Part<T>>::Out, held by `&`
-  585:9 shown: @(..)
-  586:9 known: @(..)
-  587:22 z: T
-  588:9 view: Lending<<P as Part<T>>::Out>, held by `&`
-  589:9 lent: @(..)
-  590:19 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
-  591:13 entered: @(..)
-  592:13 same: @(..)
-  593:13 found: @(..)
-  596:18 v: <P as Part<T>>::Out
-  618:9 whole: RefMut<k, T>
-  619:5 part: P
-  624:13 s: T, held by `&mut`
-  626:17 x: <P as Part<T>>::Out, held by `&mut`
-  627:35 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
-  638:9 whole: RefMut<k, T>
-  639:5 part: P
-  644:13 s: T, held by `&mut`
-  646:18 x: <P as Split<T>>::Left, held by `&mut`
-  646:21 y: <P as Split<T>>::Right, held by `&mut`
-  647:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
-  648:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
+  37:20 s: Snap<Ref<k, T>>
+  56:20 s: Snap<RefMut<k, T>>
+  102:20 p: Snap<Ref<k, T>>
+  102:35 v: Snap<T>
+  117:20 p: Snap<RefMut<k, T>>
+  117:35 v: Snap<T>
+  279:35 s: <Lending<T> as Model>::M
+  279:53 x: <Ref<k, T> as Model>::M
+  298:35 s: <LendingMut<T> as Model>::M
+  298:53 x: <RefMut<k, T> as Model>::M
+  394:17 s: <At as Model>::M
+  394:35 w: <[T] as Model>::M
+  398:20 s: <At as Model>::M
+  398:38 w: <[T] as Model>::M
+  398:55 v: <T as Model>::M
+  399:17 a: @(..)
+  427:17 s: <Span as Model>::M
+  427:35 w: <[T] as Model>::M
+  431:20 s: <Span as Model>::M
+  431:38 w: <[T] as Model>::M
+  431:55 v: <[T] as Model>::M
+  455:17 s: <Uncons as Model>::M
+  455:35 w: <[T] as Model>::M
+  477:17 s: <Cut as Model>::M
+  477:35 w: <[T] as Model>::M
+  497:61 whole: Ref<k, T>
+  497:79 part: P
+  498:5 out: Ref<k, <P as Part<T>>::Out>
+  503:9 given: @(..)
+  504:9 s: T, held by `&`
+  505:9 link: @(..)
+  506:9 here: @(..)
+  507:27 z: <T as Model>::M
+  508:9 x: <P as Part<T>>::Out, held by `&`
+  509:9 shown: @(..)
+  510:9 known: @(..)
+  511:22 z: T
+  512:9 view: Lending<<P as Part<T>>::Out>, held by `&`
+  513:9 lent: @(..)
+  514:19 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
+  515:13 entered: @(..)
+  516:13 same: @(..)
+  517:13 found: @(..)
+  520:18 v: <P as Part<T>>::Out
+  542:9 whole: RefMut<k, T>
+  543:5 part: P
+  548:13 s: T, held by `&mut`
+  550:17 x: <P as Part<T>>::Out, held by `&mut`
+  551:35 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
+  562:9 whole: RefMut<k, T>
+  563:5 part: P
+  568:13 s: T, held by `&mut`
+  570:18 x: <P as Split<T>>::Left, held by `&mut`
+  570:21 y: <P as Split<T>>::Right, held by `&mut`
+  571:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
+  572:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
+  627:17 s: <Target<T> as Model>::M
+  627:35 w: <T as Model>::M
+  632:20 s: <Target<T> as Model>::M
+  632:38 w: <T as Model>::M
+  632:53 v: <<T as Deref>::Target as Model>::M
+  636:14 self: Target<T>
+  636:20 whole: T, held by `&`
+  636:35 b: bool
+  642:13 h: @(..)
+  645:13 ok: @(..)
+  645:72 p: Prop
+  649:12 self: Target<T>
+  649:18 whole: T, held by `&`
+  649:33 r: <T as Deref>::Target
+  653:13 r: <T as Deref>::Target, held by `&`
+  654:13 h: @(..)
+  658:13 shown: @(..)
+  658:81 p: Prop
+  664:16 self: Target<T>
+  664:22 whole: T, held by `&mut`
+  672:21 p: <Target<T> as Model>::M
+  672:39 w: <T as Model>::M
+  673:13 h: @(..)
+  674:24 q: Prop
+  678:64 parent: Ref<k, T>
+  684:9 p: Target<T>
+  685:9 valid: @(..)
+  690:5 parent: RefMut<k, T>
+  694:9 p: Target<T>
 std/mem.prvb:
   23:33 _value: T, held by `&`
   23:49 s: usize
@@ -9962,9 +10121,11 @@ std/mem.prvb:
   36:43 value: T
   36:57 old: T
   39:9 old: T
-  45:26 a: T, held by `&mut`
-  45:37 b: T, held by `&mut`
-  46:9 x: T
+  45:39 dest: T, held by `&mut`
+  45:57 old: T
+  50:26 a: T, held by `&mut`
+  50:37 b: T, held by `&mut`
+  51:9 x: T
 std/representation.prvb:
   24:5 x: Snap<R>
   25:5 y: Snap<R>
@@ -10364,323 +10525,506 @@ std/range.prvb:
   1153:23 self: Range<isize>, held by `&mut`
   1154:12 h: @(..)
 std/option.prvb:
-  10:30 value: Option<T>
-  10:48 error: E
-  10:62 r: Result<T, E>
-  11:38 x: T
-  13:24 x: T
-  16:35 value: Option<T>
-  16:53 error: $Closure1
-  16:53 $Shared1: <$Closure1 as Invoke<E>>::Shared, held by `&`
-  16:53 $Excl1: <$Closure1 as Invoke<E>>::Excl, held by `&mut`
-  17:24 x: T
-  20:44 value: Option<Result<T, E>>
-  22:14 inner: Result<T, E>
-  22:41 x: T
-  22:64 e: E
-  36:19 s: <Option<T> as Model>::M
-  36:37 b: <Branch<T, NoneResidual> as Model>::M
-  37:36 x: <T as Model>::M
-  40:19 b: <Branch<T, NoneResidual> as Model>::M
-  40:56 r: <Option<T> as Model>::M
-  41:36 x: <T as Model>::M
-  44:15 self: Option<T>
-  44:25 b: Branch<T, NoneResidual>
-  45:27 x: T
-  48:20 x: T
-  48:30 r: Option<T>
-  52:22 x: NoneResidual
-  52:43 r: Option<T>
+  16:30 value: Option<T>
+  16:48 error: E
+  16:62 r: Result<T, E>
+  17:38 x: T
+  19:24 x: T
+  22:35 value: Option<T>
+  22:53 error: $Closure1
+  22:53 $Shared1: <$Closure1 as Invoke<E>>::Shared, held by `&`
+  22:53 $Excl1: <$Closure1 as Invoke<E>>::Excl, held by `&mut`
+  23:24 x: T
+  26:44 value: Option<Result<T, E>>
+  28:14 inner: Result<T, E>
+  28:41 x: T
+  28:64 e: E
+  42:19 s: <Option<T> as Model>::M
+  42:37 b: <Branch<T, NoneResidual> as Model>::M
+  43:36 x: <T as Model>::M
+  46:19 b: <Branch<T, NoneResidual> as Model>::M
+  46:56 r: <Option<T> as Model>::M
+  47:36 x: <T as Model>::M
+  50:15 self: Option<T>
+  50:25 b: Branch<T, NoneResidual>
+  51:27 x: T
+  54:20 x: T
+  54:30 r: Option<T>
+  58:22 x: NoneResidual
+  58:43 r: Option<T>
+  76:17 s: <Present as Model>::M
+  76:35 w: <Option<T> as Model>::M
+  80:20 s: <Present as Model>::M
+  80:38 w: <Option<T> as Model>::M
+  80:61 v: <T as Model>::M
+  84:14 self: Present
+  84:20 whole: Option<T>, held by `&`
+  84:43 b: bool
+  90:13 e: @(..)
+  96:21 h: @(..)
+  97:21 ok: @(..)
+  98:36 p: Prop
+  102:21 h: @(..)
+  103:21 ok: @(..)
+  104:36 p: Prop
+  110:12 self: Present
+  110:18 whole: Option<T>, held by `&`
+  110:41 r: T
+  111:15 h: @(..)
+  114:13 visible: @(..)
+  118:13 some: @(..)
+  118:65 p: Prop
+  120:18 x: T, held by `&`
+  121:21 holds: @(..)
+  122:21 e: @(..)
+  126:21 shows: @(..)
+  127:36 p: Prop
+  136:16 self: Present
+  136:22 whole: Option<T>, held by `&mut`
+  137:15 h: @(..)
+  139:13 e: @(..)
+  143:13 some: @(..)
+  143:59 p: Prop
+  144:33 x: T, held by `&mut`
+  148:41 parent: Ref<k, Option<T>>
+  154:41 parent: RefMut<k, Option<T>>
+  160:39 parent: Ref<k, Option<T>>
+  163:47 x: Ref<k, T>
+  166:37 value: Option<Ref<k, T>>
+  167:24 x: Ref<k, T>
+  170:38 value: Option<Ref<k, T>>
+  172:14 x: Ref<k, T>
+  173:17 v: T, held by `&`
+  180:43 parent: RefMut<k, Option<T>>
+  186:48 x: RefMut<k, T>
+  189:41 value: Option<RefMut<k, T>>
+  190:24 x: RefMut<k, T>
+  193:42 value: Option<RefMut<k, T>>
+  197:14 x: RefMut<k, T>
+  198:17 v: T, held by `&`
+  205:63 parent: Ref<k, Option<T>>
+  210:33 x: Ref<k, T>
+  214:5 parent: RefMut<k, Option<T>>
+  218:33 x: RefMut<k, T>
 std/perm.prvb:
   31:13 a: Abort, held by `&`
   31:23 b: Abort, held by `&`
   37:13 a: Globals, held by `&`
   37:23 b: Globals, held by `&`
 std/result.prvb:
-  15:19 self: Result<T, E>, held by `&`
-  15:29 r: bool
-  21:20 self: Result<T, E>, held by `&`
-  21:30 r: bool
-  27:20 self: Result<T, E>
-  27:26 f: $Closure0
-  27:26 $Shared0: <$Closure0 as InvokeS<T, ()>>::Shared, held by `&`
-  27:26 $Excl0: <$Closure0 as InvokeS<T, ()>>::Excl, held by `&mut`
-  27:39 r: Result<T, E>
-  28:26 x: T, held by `&`
-  32:24 self: Result<T, E>
-  32:30 f: $Closure0
-  32:30 $Shared0: <$Closure0 as InvokeS<E, ()>>::Shared, held by `&`
-  32:30 $Excl0: <$Closure0 as InvokeS<E, ()>>::Excl, held by `&mut`
-  32:43 r: Result<T, E>
-  33:40 e: E, held by `&`
-  37:23 self: Result<T, E>
-  37:33 e: E
-  41:51 e: E
-  45:19 self: Result<T, E>
-  45:29 x: T
-  49:25 x: T
-  54:21 self: Result<T, E>
-  54:31 x: T
-  55:25 x: T
-  60:15 self: Result<T, E>
-  60:25 r: Option<T>
-  61:39 x: T
-  63:25 x: T
-  68:16 self: Result<T, E>
-  68:26 r: Option<E>
-  69:55 e: E
-  71:41 e: E
-  76:20 self: Result<Result<T, E>, E>
-  76:30 r: Result<T, E>
-  77:39 inner: Result<T, E>
-  77:60 e: E
-  79:25 inner: Result<T, E>
-  79:46 e: E
-  84:22 self: Result<Option<T>, E>
-  86:16 value: Option<T>
-  86:45 x: T
-  87:17 e: E
-  93:22 self: Result<T, E>
-  93:28 fallback: T
-  93:45 r: T
-  94:39 x: T
-  96:25 x: T
-  99:19 self: Result<T, E>
-  99:25 other: Result<U, E>
-  99:50 r: Result<U, E>
-  100:56 e: E
-  102:42 e: E
-  105:18 self: Result<T, E>
-  105:24 other: Result<T, F>
-  105:49 r: Result<T, F>
-  106:39 x: T
-  108:25 x: T
-  111:23 self: Result<T, E>
-  111:29 f: $Closure0
-  111:29 $Shared0: <$Closure0 as InvokeV<T, U>>::Shared, held by `&`
-  111:29 $Excl0: <$Closure0 as InvokeV<T, U>>::Excl, held by `&mut`
-  112:25 x: T
-  112:45 e: E
-  115:27 self: Result<T, E>
-  115:33 f: $Closure0
-  115:33 $Shared0: <$Closure0 as InvokeV<E, F>>::Shared, held by `&`
-  115:33 $Excl0: <$Closure0 as InvokeV<E, F>>::Excl, held by `&mut`
-  116:25 x: T
-  116:42 e: E
-  119:31 self: Result<T, E>
-  119:37 fallback: $Closure0
-  119:37 $Shared0: <$Closure0 as InvokeV<E, U>>::Shared, held by `&`
-  119:37 $Excl0: <$Closure0 as InvokeV<E, U>>::Excl, held by `&mut`
-  119:57 f: $Closure3
-  119:57 $Shared3: <$Closure3 as InvokeV<T, U>>::Shared, held by `&`
-  119:57 $Excl3: <$Closure3 as InvokeV<T, U>>::Excl, held by `&mut`
-  120:25 x: T
-  120:41 e: E
-  123:22 self: Result<T, E>
-  123:28 fallback: U
-  123:41 f: $Closure1
-  123:41 $Shared1: <$Closure1 as InvokeV<T, U>>::Shared, held by `&`
-  123:41 $Excl1: <$Closure1 as InvokeV<T, U>>::Excl, held by `&mut`
-  124:25 x: T
-  127:27 self: Result<T, E>
-  127:33 f: $Closure0
-  127:33 $Shared0: <$Closure0 as InvokeV<E, T>>::Shared, held by `&`
-  127:33 $Excl0: <$Closure0 as InvokeV<E, T>>::Excl, held by `&mut`
-  128:25 x: T
-  128:38 e: E
-  131:24 self: Result<T, E>
-  131:30 f: $Closure0
-  131:30 $Shared0: <$Closure0 as InvokeV<T, Result<U, E>>>::Shared, held by `&`
-  131:30 $Excl0: <$Closure0 as InvokeV<T, Result<U, E>>>::Excl, held by `&mut`
-  132:25 x: T
-  132:41 e: E
-  135:23 self: Result<T, E>
-  135:29 f: $Closure0
-  135:29 $Shared0: <$Closure0 as InvokeV<E, Result<T, F>>>::Shared, held by `&`
-  135:29 $Excl0: <$Closure0 as InvokeV<E, Result<T, F>>>::Excl, held by `&mut`
-  136:25 x: T
-  136:42 e: E
-  139:22 self: Result<T, E>
-  139:28 f: $Closure0
-  139:28 $Shared0: <$Closure0 as InvokeV<T, bool>>::Shared, held by `&`
-  139:28 $Excl0: <$Closure0 as InvokeV<T, bool>>::Excl, held by `&mut`
-  140:25 x: T
-  143:23 self: Result<T, E>
-  143:29 f: $Closure0
-  143:29 $Shared0: <$Closure0 as InvokeV<E, bool>>::Shared, held by `&`
-  143:29 $Excl0: <$Closure0 as InvokeV<E, bool>>::Excl, held by `&mut`
-  144:42 e: E
-  149:20 a: <Result<T, E> as Model>::M
-  149:29 b: <Result<T, E> as Model>::M
-  151:16 x: <T as Model>::M
-  151:35 y: <T as Model>::M
-  152:17 x: <E as Model>::M
-  152:53 y: <E as Model>::M
-  156:19 a: <Result<T, E> as Model>::M
-  156:28 b: <Result<T, E> as Model>::M
-  156:37 h: @(..)
+  22:19 self: Result<T, E>, held by `&`
+  22:29 r: bool
+  28:20 self: Result<T, E>, held by `&`
+  28:30 r: bool
+  34:23 self: Result<T, E>
+  34:33 e: E
+  38:51 e: E
+  42:19 self: Result<T, E>
+  42:29 x: T
+  46:25 x: T
+  51:21 self: Result<T, E>
+  51:31 x: T
+  52:25 x: T
+  57:24 self: Result<T, E>
+  57:30 f: $Closure0
+  57:30 $Shared0: <$Closure0 as InvokeS<E, ()>>::Shared, held by `&`
+  57:30 $Excl0: <$Closure0 as InvokeS<E, ()>>::Excl, held by `&mut`
+  57:43 r: Result<T, E>
+  58:40 e: E, held by `&`
+  62:15 self: Result<T, E>
+  62:25 r: Option<T>
+  63:39 x: T
+  65:25 x: T
+  70:20 self: Result<T, E>
+  70:26 f: $Closure0
+  70:26 $Shared0: <$Closure0 as InvokeS<T, ()>>::Shared, held by `&`
+  70:26 $Excl0: <$Closure0 as InvokeS<T, ()>>::Excl, held by `&mut`
+  70:39 r: Result<T, E>
+  71:26 x: T, held by `&`
+  75:16 self: Result<T, E>
+  75:26 r: Option<E>
+  76:55 e: E
+  78:41 e: E
+  83:20 self: Result<Result<T, E>, E>
+  83:30 r: Result<T, E>
+  84:39 inner: Result<T, E>
+  84:60 e: E
+  86:25 inner: Result<T, E>
+  86:46 e: E
+  91:22 self: Result<Option<T>, E>
+  93:16 value: Option<T>
+  93:45 x: T
+  94:17 e: E
+  100:22 self: Result<T, E>
+  100:28 fallback: T
+  100:45 r: T
+  101:39 x: T
+  103:25 x: T
+  106:19 self: Result<T, E>
+  106:25 other: Result<U, E>
+  106:50 r: Result<U, E>
+  107:56 e: E
+  109:42 e: E
+  112:18 self: Result<T, E>
+  112:24 other: Result<T, F>
+  112:49 r: Result<T, F>
+  113:39 x: T
+  115:25 x: T
+  118:23 self: Result<T, E>
+  118:29 f: $Closure0
+  118:29 $Shared0: <$Closure0 as InvokeV<T, U>>::Shared, held by `&`
+  118:29 $Excl0: <$Closure0 as InvokeV<T, U>>::Excl, held by `&mut`
+  119:25 x: T
+  119:45 e: E
+  122:27 self: Result<T, E>
+  122:33 f: $Closure0
+  122:33 $Shared0: <$Closure0 as InvokeV<E, F>>::Shared, held by `&`
+  122:33 $Excl0: <$Closure0 as InvokeV<E, F>>::Excl, held by `&mut`
+  123:25 x: T
+  123:42 e: E
+  126:31 self: Result<T, E>
+  126:37 fallback: $Closure0
+  126:37 $Shared0: <$Closure0 as InvokeV<E, U>>::Shared, held by `&`
+  126:37 $Excl0: <$Closure0 as InvokeV<E, U>>::Excl, held by `&mut`
+  126:57 f: $Closure3
+  126:57 $Shared3: <$Closure3 as InvokeV<T, U>>::Shared, held by `&`
+  126:57 $Excl3: <$Closure3 as InvokeV<T, U>>::Excl, held by `&mut`
+  127:25 x: T
+  127:41 e: E
+  130:22 self: Result<T, E>
+  130:28 fallback: U
+  130:41 f: $Closure1
+  130:41 $Shared1: <$Closure1 as InvokeV<T, U>>::Shared, held by `&`
+  130:41 $Excl1: <$Closure1 as InvokeV<T, U>>::Excl, held by `&mut`
+  131:25 x: T
+  134:27 self: Result<T, E>
+  134:33 f: $Closure0
+  134:33 $Shared0: <$Closure0 as InvokeV<E, T>>::Shared, held by `&`
+  134:33 $Excl0: <$Closure0 as InvokeV<E, T>>::Excl, held by `&mut`
+  135:25 x: T
+  135:38 e: E
+  138:24 self: Result<T, E>
+  138:30 f: $Closure0
+  138:30 $Shared0: <$Closure0 as InvokeV<T, Result<U, E>>>::Shared, held by `&`
+  138:30 $Excl0: <$Closure0 as InvokeV<T, Result<U, E>>>::Excl, held by `&mut`
+  139:25 x: T
+  139:41 e: E
+  142:23 self: Result<T, E>
+  142:29 f: $Closure0
+  142:29 $Shared0: <$Closure0 as InvokeV<E, Result<T, F>>>::Shared, held by `&`
+  142:29 $Excl0: <$Closure0 as InvokeV<E, Result<T, F>>>::Excl, held by `&mut`
+  143:25 x: T
+  143:42 e: E
+  146:22 self: Result<T, E>
+  146:28 f: $Closure0
+  146:28 $Shared0: <$Closure0 as InvokeV<T, bool>>::Shared, held by `&`
+  146:28 $Excl0: <$Closure0 as InvokeV<T, bool>>::Excl, held by `&mut`
+  147:25 x: T
+  150:23 self: Result<T, E>
+  150:29 f: $Closure0
+  150:29 $Shared0: <$Closure0 as InvokeV<E, bool>>::Shared, held by `&`
+  150:29 $Excl0: <$Closure0 as InvokeV<E, bool>>::Excl, held by `&mut`
+  151:42 e: E
+  156:20 a: <Result<T, E> as Model>::M
+  156:29 b: <Result<T, E> as Model>::M
   158:16 x: <T as Model>::M
-  159:20 y: <T as Model>::M
-  160:25 f: @(..)
-  161:29 g: Goal
-  162:25 r: @(..)
-  163:35 g: Goal
-  166:35 g: Goal
-  169:17 x: <E as Model>::M
-  171:35 g: Goal
-  173:21 y: <E as Model>::M
-  174:25 f: @(..)
-  175:29 g: Goal
-  176:25 r: @(..)
-  177:35 g: Goal
-  183:20 a: <Result<T, E> as Model>::M
-  183:29 b: <Result<T, E> as Model>::M
-  183:38 c: <Result<T, E> as Model>::M
-  183:47 h1: @(..)
-  183:62 h2: @(..)
-  185:16 x: <T as Model>::M
-  186:20 y: <T as Model>::M
-  187:24 z: <T as Model>::M
-  188:29 f1: @(..)
-  189:33 g: Goal
-  190:29 f2: @(..)
-  191:33 g: Goal
-  192:29 r: @(..)
-  193:39 g: Goal
-  196:39 g: Goal
-  200:35 g: Goal
-  203:17 x: <E as Model>::M
-  205:35 g: Goal
-  207:21 y: <E as Model>::M
-  209:39 g: Goal
-  211:25 z: <E as Model>::M
-  212:29 f1: @(..)
-  213:33 g: Goal
-  214:29 f2: @(..)
-  215:33 g: Goal
-  216:29 r: @(..)
-  217:39 g: Goal
-  226:12 self: Result<T, E>, held by `&`
-  226:18 other: Result<T, E>, held by `&`
-  226:36 r: bool
-  228:16 a: T, held by `&`
-  228:40 b: T, held by `&`
-  229:17 a: E, held by `&`
-  229:58 b: E, held by `&`
-  235:19 a: <Result<T, E> as Model>::M
-  237:16 x: <T as Model>::M
-  238:21 r: @(..)
-  239:31 g: Goal
-  241:17 x: <E as Model>::M
-  242:21 r: @(..)
-  243:31 g: Goal
-  253:20 a: <Result<T, E> as Model>::M
-  253:29 b: <Result<T, E> as Model>::M
-  253:38 h: @(..)
-  255:16 x: <T as Model>::M
-  256:20 y: <T as Model>::M
-  257:25 k: @(..)
-  258:29 g: Goal
-  259:25 e: @(..)
-  263:35 g: Goal
-  266:17 x: <E as Model>::M
-  268:35 g: Goal
-  270:21 y: <E as Model>::M
-  271:25 k: @(..)
-  272:29 g: Goal
-  273:25 e: @(..)
-  284:21 self: Result<T, E>, held by `&`
-  284:27 other: Result<T, E>, held by `&`
-  286:16 a: T, held by `&`
-  286:40 b: T, held by `&`
-  287:17 a: E, held by `&`
-  289:21 b: E, held by `&`
-  296:13 self: Result<T, E>, held by `&`
-  296:19 other: Result<T, E>, held by `&`
-  296:37 r: Ordering
-  311:16 a: T, held by `&`
-  311:40 b: T, held by `&`
-  312:17 a: E, held by `&`
-  312:70 b: E, held by `&`
-  319:17 a: <Result<T, E> as Model>::M
-  319:26 b: <Result<T, E> as Model>::M
-  321:17 x: <E as Model>::M
-  321:37 y: <E as Model>::M
-  322:16 x: <T as Model>::M
-  324:20 y: <T as Model>::M
-  329:22 a: <Result<T, E> as Model>::M
-  331:17 x: <E as Model>::M
-  332:16 x: <T as Model>::M
-  336:27 a: <Result<T, E> as Model>::M
-  336:36 b: <Result<T, E> as Model>::M
-  340:17 x: <E as Model>::M
-  341:21 y: <E as Model>::M
-  343:25 deny: @(..)
-  343:53 bad: @(..)
-  344:25 proof: @(..)
-  348:16 x: <T as Model>::M
-  350:25 proof: @(..)
-  353:20 y: <T as Model>::M
-  358:23 a: <Result<T, E> as Model>::M
-  358:32 b: <Result<T, E> as Model>::M
-  362:17 x: <E as Model>::M
-  363:21 y: <E as Model>::M
-  365:25 proof: @(..)
-  369:16 x: <T as Model>::M
-  371:25 proof: @(..)
-  374:20 y: <T as Model>::M
-  380:9 a: <Result<T, E> as Model>::M
-  381:9 b: <Result<T, E> as Model>::M
-  382:9 ab: @(..)
-  383:9 ba: @(..)
-  386:17 x: <E as Model>::M
-  387:21 y: <E as Model>::M
-  390:16 x: <T as Model>::M
-  392:20 y: <T as Model>::M
-  397:26 a: <Result<T, E> as Model>::M
-  397:35 b: <Result<T, E> as Model>::M
-  397:44 eq: @(..)
-  401:17 x: <E as Model>::M
-  402:21 y: <E as Model>::M
-  405:16 x: <T as Model>::M
-  407:20 y: <T as Model>::M
-  413:9 a: <Result<T, E> as Model>::M
-  414:9 b: <Result<T, E> as Model>::M
-  415:9 c: <Result<T, E> as Model>::M
-  416:9 ab: @(..)
-  417:9 bc: @(..)
-  420:17 x: <E as Model>::M
-  421:21 y: <E as Model>::M
-  422:25 z: <E as Model>::M
-  427:16 x: <T as Model>::M
-  430:29 proof: @(..)
-  435:20 y: <T as Model>::M
+  158:35 y: <T as Model>::M
+  159:17 x: <E as Model>::M
+  159:53 y: <E as Model>::M
+  163:19 a: <Result<T, E> as Model>::M
+  163:28 b: <Result<T, E> as Model>::M
+  163:37 h: @(..)
+  165:16 x: <T as Model>::M
+  166:20 y: <T as Model>::M
+  167:25 f: @(..)
+  168:29 g: Goal
+  169:25 r: @(..)
+  170:35 g: Goal
+  173:35 g: Goal
+  176:17 x: <E as Model>::M
+  178:35 g: Goal
+  180:21 y: <E as Model>::M
+  181:25 f: @(..)
+  182:29 g: Goal
+  183:25 r: @(..)
+  184:35 g: Goal
+  190:20 a: <Result<T, E> as Model>::M
+  190:29 b: <Result<T, E> as Model>::M
+  190:38 c: <Result<T, E> as Model>::M
+  190:47 h1: @(..)
+  190:62 h2: @(..)
+  192:16 x: <T as Model>::M
+  193:20 y: <T as Model>::M
+  194:24 z: <T as Model>::M
+  195:29 f1: @(..)
+  196:33 g: Goal
+  197:29 f2: @(..)
+  198:33 g: Goal
+  199:29 r: @(..)
+  200:39 g: Goal
+  203:39 g: Goal
+  207:35 g: Goal
+  210:17 x: <E as Model>::M
+  212:35 g: Goal
+  214:21 y: <E as Model>::M
+  216:39 g: Goal
+  218:25 z: <E as Model>::M
+  219:29 f1: @(..)
+  220:33 g: Goal
+  221:29 f2: @(..)
+  222:33 g: Goal
+  223:29 r: @(..)
+  224:39 g: Goal
+  233:12 self: Result<T, E>, held by `&`
+  233:18 other: Result<T, E>, held by `&`
+  233:36 r: bool
+  235:16 a: T, held by `&`
+  235:40 b: T, held by `&`
+  236:17 a: E, held by `&`
+  236:58 b: E, held by `&`
+  242:19 a: <Result<T, E> as Model>::M
+  244:16 x: <T as Model>::M
+  245:21 r: @(..)
+  246:31 g: Goal
+  248:17 x: <E as Model>::M
+  249:21 r: @(..)
+  250:31 g: Goal
+  260:20 a: <Result<T, E> as Model>::M
+  260:29 b: <Result<T, E> as Model>::M
+  260:38 h: @(..)
+  262:16 x: <T as Model>::M
+  263:20 y: <T as Model>::M
+  264:25 k: @(..)
+  265:29 g: Goal
+  266:25 e: @(..)
+  270:35 g: Goal
+  273:17 x: <E as Model>::M
+  275:35 g: Goal
+  277:21 y: <E as Model>::M
+  278:25 k: @(..)
+  279:29 g: Goal
+  280:25 e: @(..)
+  291:21 self: Result<T, E>, held by `&`
+  291:27 other: Result<T, E>, held by `&`
+  293:16 a: T, held by `&`
+  293:40 b: T, held by `&`
+  294:17 a: E, held by `&`
+  296:21 b: E, held by `&`
+  303:13 self: Result<T, E>, held by `&`
+  303:19 other: Result<T, E>, held by `&`
+  303:37 r: Ordering
+  318:16 a: T, held by `&`
+  318:40 b: T, held by `&`
+  319:17 a: E, held by `&`
+  319:70 b: E, held by `&`
+  326:17 a: <Result<T, E> as Model>::M
+  326:26 b: <Result<T, E> as Model>::M
+  328:17 x: <E as Model>::M
+  328:37 y: <E as Model>::M
+  329:16 x: <T as Model>::M
+  331:20 y: <T as Model>::M
+  336:22 a: <Result<T, E> as Model>::M
+  338:17 x: <E as Model>::M
+  339:16 x: <T as Model>::M
+  343:27 a: <Result<T, E> as Model>::M
+  343:36 b: <Result<T, E> as Model>::M
+  347:17 x: <E as Model>::M
+  348:21 y: <E as Model>::M
+  350:25 deny: @(..)
+  350:53 bad: @(..)
+  351:25 proof: @(..)
+  355:16 x: <T as Model>::M
+  357:25 proof: @(..)
+  360:20 y: <T as Model>::M
+  365:23 a: <Result<T, E> as Model>::M
+  365:32 b: <Result<T, E> as Model>::M
+  369:17 x: <E as Model>::M
+  370:21 y: <E as Model>::M
+  372:25 proof: @(..)
+  376:16 x: <T as Model>::M
+  378:25 proof: @(..)
+  381:20 y: <T as Model>::M
+  387:9 a: <Result<T, E> as Model>::M
+  388:9 b: <Result<T, E> as Model>::M
+  389:9 ab: @(..)
+  390:9 ba: @(..)
+  393:17 x: <E as Model>::M
+  394:21 y: <E as Model>::M
+  397:16 x: <T as Model>::M
+  399:20 y: <T as Model>::M
+  404:26 a: <Result<T, E> as Model>::M
+  404:35 b: <Result<T, E> as Model>::M
+  404:44 eq: @(..)
+  408:17 x: <E as Model>::M
+  409:21 y: <E as Model>::M
+  412:16 x: <T as Model>::M
+  414:20 y: <T as Model>::M
+  420:9 a: <Result<T, E> as Model>::M
+  421:9 b: <Result<T, E> as Model>::M
+  422:9 c: <Result<T, E> as Model>::M
+  423:9 ab: @(..)
+  424:9 bc: @(..)
+  427:17 x: <E as Model>::M
+  428:21 y: <E as Model>::M
+  429:25 z: <E as Model>::M
+  434:16 x: <T as Model>::M
   437:29 proof: @(..)
-  440:24 z: <T as Model>::M
-  458:19 s: <Result<T, E> as Model>::M
-  458:37 b: <Branch<T, ResultResidual<E>> as Model>::M
-  459:36 x: <T as Model>::M
-  459:69 e: <ResultResidual<E> as Model>::M
-  462:19 b: <Branch<T, ResultResidual<E>> as Model>::M
-  462:61 r: <Result<T, E> as Model>::M
-  463:36 x: <T as Model>::M
-  463:69 e: <ResultResidual<E> as Model>::M
-  466:15 self: Result<T, E>
-  466:25 b: Branch<T, ResultResidual<E>>
-  468:16 x: T
-  469:17 e: E
-  473:20 x: T
-  473:30 r: Result<T, E>
-  477:22 x: ResultResidual<E>
-  477:48 r: Result<T, E>
-  8:19 a: <Result<T, E> as Model>::M
-  8:19 b: <Result<T, E> as Model>::M
-  8:19 a0: <T as Model>::M
-  8:19 b0: <T as Model>::M
-  8:19 a0: <E as Model>::M
-  8:19 b0: <E as Model>::M
-  8:19 a: <Result<T, E> as Model>::M
-  8:19 b: <Result<T, E> as Model>::M
+  442:20 y: <T as Model>::M
+  444:29 proof: @(..)
+  447:24 z: <T as Model>::M
+  465:19 s: <Result<T, E> as Model>::M
+  465:37 b: <Branch<T, ResultResidual<E>> as Model>::M
+  466:36 x: <T as Model>::M
+  466:69 e: <ResultResidual<E> as Model>::M
+  469:19 b: <Branch<T, ResultResidual<E>> as Model>::M
+  469:61 r: <Result<T, E> as Model>::M
+  470:36 x: <T as Model>::M
+  470:69 e: <ResultResidual<E> as Model>::M
+  473:15 self: Result<T, E>
+  473:25 b: Branch<T, ResultResidual<E>>
+  475:16 x: T
+  476:17 e: E
+  480:20 x: T
+  480:30 r: Result<T, E>
+  484:22 x: ResultResidual<E>
+  484:48 r: Result<T, E>
+  495:30 self: Result<T, E>
+  496:25 v: T
+  501:39 self: Result<T, E>
+  501:45 f: $Closure0
+  501:45 $Shared0: <$Closure0 as InvokeV<T, U>>::Shared, held by `&`
+  501:45 $Excl0: <$Closure0 as InvokeV<T, U>>::Excl, held by `&mut`
+  502:25 v: T
+  513:9 p: <Success as Model>::M
+  514:9 w: <Result<T, E> as Model>::M
+  515:9 h: @(..)
+  517:13 e: @(..)
+  521:24 v: Prop
+  528:17 s: <Success as Model>::M
+  528:35 w: <Result<T, E> as Model>::M
+  532:20 s: <Success as Model>::M
+  532:38 w: <Result<T, E> as Model>::M
+  532:64 v: <T as Model>::M
+  536:14 self: Success
+  536:20 whole: Result<T, E>, held by `&`
+  536:46 b: bool
+  542:13 e: @(..)
+  548:21 h: @(..)
+  549:21 ok: @(..)
+  550:36 p: Prop
+  554:21 h: @(..)
+  555:21 ok: @(..)
+  556:36 p: Prop
+  562:12 self: Success
+  562:18 whole: Result<T, E>, held by `&`
+  562:44 r: T
+  563:15 h: @(..)
+  566:13 visible: @(..)
+  570:13 present: @(..)
+  570:66 p: Prop
+  572:16 x: T, held by `&`
+  573:21 holds: @(..)
+  574:21 e: @(..)
+  578:21 shows: @(..)
+  579:36 p: Prop
+  588:16 self: Success
+  588:22 whole: Result<T, E>, held by `&mut`
+  589:15 h: @(..)
+  591:13 e: @(..)
+  595:13 present: @(..)
+  595:60 p: Prop
+  596:31 x: T, held by `&mut`
+  605:9 p: <Failure as Model>::M
+  606:9 w: <Result<T, E> as Model>::M
+  607:9 h: @(..)
+  609:13 e: @(..)
+  613:24 v: Prop
+  620:17 s: <Failure as Model>::M
+  620:35 w: <Result<T, E> as Model>::M
+  624:20 s: <Failure as Model>::M
+  624:38 w: <Result<T, E> as Model>::M
+  624:64 v: <E as Model>::M
+  628:14 self: Failure
+  628:20 whole: Result<T, E>, held by `&`
+  628:46 b: bool
+  634:13 e: @(..)
+  640:21 h: @(..)
+  641:21 ok: @(..)
+  642:36 p: Prop
+  646:21 h: @(..)
+  647:21 ok: @(..)
+  648:36 p: Prop
+  654:12 self: Failure
+  654:18 whole: Result<T, E>, held by `&`
+  654:44 r: E
+  655:15 h: @(..)
+  658:13 visible: @(..)
+  662:13 present: @(..)
+  662:67 p: Prop
+  664:17 x: E, held by `&`
+  665:21 holds: @(..)
+  666:21 e: @(..)
+  670:21 shows: @(..)
+  671:36 p: Prop
+  680:16 self: Failure
+  680:22 whole: Result<T, E>, held by `&mut`
+  681:15 h: @(..)
+  683:13 e: @(..)
+  687:13 present: @(..)
+  687:61 p: Prop
+  688:32 x: E, held by `&mut`
+  692:54 parent: Ref<k, Result<T, E>>
+  698:9 w: Result<T, E>, held by `&`
+  701:17 p: Success
+  702:17 h: @(..)
+  703:17 here: @(..)
+  704:17 link: @(..)
+  705:17 ok: @(..)
+  708:22 z: Result<T, E>
+  714:17 p: Failure
+  715:17 h: @(..)
+  716:17 here: @(..)
+  717:17 link: @(..)
+  718:17 ok: @(..)
+  721:22 z: Result<T, E>
+  731:58 parent: RefMut<k, Result<T, E>>
+  738:12 r: RefMut<k, T>
+  739:13 parent: RefMut<k, Result<T, E>>
+  740:16 r: RefMut<k, E>
+  741:17 parent: RefMut<k, Result<T, E>>
+  746:52 parent: Ref<k, Result<T, E>>
+  752:47 x: Ref<k, T>
+  756:19 self: Result<Ref<k, T>, E>
+  757:25 x: Ref<k, T>
+  757:48 e: E
+  762:19 self: Result<Ref<k, T>, E>
+  764:16 x: Ref<k, T>
+  765:21 v: T, held by `&`
+  768:17 e: E
+  773:56 parent: RefMut<k, Result<T, E>>
+  779:48 x: RefMut<k, T>
+  783:23 self: Result<RefMut<k, T>, E>
+  784:25 x: RefMut<k, T>
+  784:57 e: E
+  789:23 self: Result<RefMut<k, T>, E>
+  791:16 x: RefMut<k, T>
+  792:21 v: T, held by `&`
+  795:17 e: E
+  801:5 parent: Ref<k, Result<T, E>>
+  805:31 x: Ref<k, T>
+  805:59 e: Ref<k, E>
+  810:5 parent: RefMut<k, Result<T, E>>
+  815:15 x: RefMut<k, T>
+  815:50 v: RefMut<k, <T as Deref>::Target>
+  816:16 e: RefMut<k, E>
+  15:19 a: <Result<T, E> as Model>::M
+  15:19 b: <Result<T, E> as Model>::M
+  15:19 a0: <T as Model>::M
+  15:19 b0: <T as Model>::M
+  15:19 a0: <E as Model>::M
+  15:19 b0: <E as Model>::M
+  15:19 a: <Result<T, E> as Model>::M
+  15:19 b: <Result<T, E> as Model>::M
 std/array/api.prvb:
   68:19 b: <Refs<k, Ref<k, [T]>> as Model>::M
   68:37 item: <Option<Ref<k, T>> as Model>::M
@@ -21230,386 +21574,268 @@ std/iter/body.prvb:
   2018:16 n: usize
   2018:26 step: usize
 std/lifetime/body.prvb:
-  5:13 a: Alive<k>, held by `&`
-  5:23 b: Alive<k>, held by `&`
-  11:12 self: Ref<k, T>
-  11:22 value: T
-  17:15 self: Ref<k, T>, held by `&`
-  17:25 r: T
-  26:15 self: RefMut<k, T>, held by `&`
-  26:25 r: T
-  32:23 self: RefMut<k, T>, held by `&mut`
-  32:33 r: T
-  44:15 self: Lending<T>, held by `&`
-  44:25 k: Lifetime
-  44:38 x: Ref<a tuple component, T>
-  48:27 self: Lending<T>, held by `&`
-  48:39 alive: Alive<k>
-  54:19 self: LendingMut<T>, held by `&mut`
-  54:29 k: Lifetime
-  54:42 x: RefMut<a tuple component, T>
-  58:31 self: LendingMut<T>, held by `&mut`
-  58:43 alive: Alive<k>
-  65:9 a: State
-  66:9 predicate: State -> Prop
-  67:9 empty: @(..)
-  68:9 live: @(..)
-  69:9 ended: @(..)
-  70:9 conflict: @(..)
-  73:13 arm: @(..)
-  74:31 g: Goal
-  76:13 arm: @(..)
-  77:31 g: Goal
-  79:13 arm: @(..)
-  80:31 g: Goal
-  82:13 arm: @(..)
-  83:31 g: Goal
-  89:25 b: State
-  93:26 a: State
-  96:14 candidate: State
-  116:28 b: State
-  120:29 a: State
-  123:14 candidate: State
-  171:24 b: State
-  174:14 candidate: State
-  178:25 g: Goal
-  183:25 g: Goal
-  187:25 g: Goal
-  193:25 b: State
-  198:14 candidate: State
-  202:25 g: Goal
-  206:25 g: Goal
-  211:25 g: Goal
-  219:9 a: State
-  220:9 b: State
-  221:9 c: State
-  222:9 ab: State
-  223:9 bc: State
-  224:9 result: State
-  225:9 left_inner: @(..)
-  226:9 right_inner: @(..)
-  227:9 left: @(..)
-  228:9 right: @(..)
-  230:23 g: Goal
-  233:30 c: State
-  239:14 candidate: State
-  242:31 g: Goal
-  273:31 g: Goal
-  278:31 c: State
-  284:14 candidate: State
-  287:31 g: Goal
-  318:31 g: Goal
-  323:25 b: State
-  323:35 c: State
-  328:14 candidate: State
-  332:25 g: Goal
-  338:25 g: Goal
-  344:31 c: State
-  350:14 candidate: State
-  353:31 g: Goal
-  384:31 g: Goal
-  389:32 c: State
-  395:14 candidate: State
-  398:31 g: Goal
-  429:31 g: Goal
-  434:26 b: State
-  434:36 c: State
-  440:14 candidate: State
-  444:25 g: Goal
-  450:25 g: Goal
-  457:29 f: State
-  457:39 live: @(..)
-  461:13 arm: @(..)
-  463:25 g: Goal
-  466:13 arm: @(..)
-  467:31 g: Goal
-  469:13 arm: @(..)
-  470:31 g: Goal
-  472:13 arm: @(..)
-  473:31 g: Goal
-  479:17 f: State
-  482:10 f: State
-  482:13 live: @(..)
-  486:23 g: Goal
-  491:19 a: State
-  491:28 b: State
-  494:14 candidate: State
-  497:25 g: Goal
-  503:25 g: Goal
-  509:20 a: State
-  509:29 b: State
-  509:38 c: State
-  514:14 candidate: State
-  517:31 g: Goal
-  522:31 g: Goal
-  527:19 a: State
-  528:23 g: Goal
-  531:25 a: State
-  531:34 b: State
-  531:43 v: @(..)
-  535:13 arm: @(..)
-  536:31 g: Goal
-  538:13 arm: @(..)
-  539:31 g: Goal
-  541:13 arm: @(..)
-  542:31 g: Goal
-  544:13 arm: @(..)
-  545:31 g: Goal
-  551:23 g: Goal
-  560:10 asset: Asset<State>
-  560:17 live: Share<State, asset, State::Live>
-  564:23 s: State
-  564:33 is_live: @(..)
-  565:13 f: State
-  567:9 end: @(..)
-  568:19 g: Goal
-  573:5 live: Share<State, asset, s>
-  574:5 is_live: @(..)
-  575:7 e: State
-  575:17 ended: Share<State, asset, a tuple component>
-  576:9 ended: Share<State, asset, State::Ended>
-  582:52 parent: Ref<k, [T]>
-  582:73 i: usize
-  583:5 out: Option<Ref<k, T>>
-  588:18 value: Ref<k, T>
-  589:29 h: @(..)
-  594:9 part: At
-  595:9 w: List<<T as Model>::M>
-  597:14 r: Ref<k, T>
-  598:17 h: @(..)
-  599:17 got: @(..)
-  600:17 b: @(..)
-  600:77 p: Prop
-  601:17 all: @(..)
-  601:32 a: @(..)
-  602:69 p: Prop
-  603:17 found: @(..)
-  605:33 a: @(..)
-  610:17 h: @(..)
-  611:17 no: @(..)
-  611:81 p: Prop
-  612:17 far: @(..)
-  619:33 s: <At as Model>::M
-  619:49 w: <[T] as Model>::M
-  625:36 s: <At as Model>::M
-  625:52 w: <[T] as Model>::M
-  625:69 v: <T as Model>::M
-  627:26 a: @(..)
-  634:14 self: At
-  634:20 whole: [T], held by `&`
-  634:37 b: bool
-  640:13 xs: List<Snap<T>>
-  641:13 w: List<<T as Model>::M>
-  641:48 v: Snap<T>
-  642:13 size: @(..)
-  642:40 v: Snap<T>
-  643:13 i: usize
-  645:17 b: @(..)
-  646:17 c: @(..)
-  646:57 n: Nat
-  647:17 h: @(..)
-  648:60 p: Prop
-  651:17 b: @(..)
-  652:17 c: @(..)
-  652:60 n: Nat
-  653:17 h: @(..)
-  654:60 p: Prop
-  659:12 self: At
-  659:18 whole: [T], held by `&`
-  659:35 r: T
-  660:15 h: @(..)
-  663:13 xs: List<Snap<T>>
-  664:13 w: List<<T as Model>::M>
-  664:48 v: Snap<T>
-  665:13 size: @(..)
-  665:40 v: Snap<T>
-  666:13 i: usize
-  667:13 a: @(..)
-  667:73 p: Prop
-  668:13 b: @(..)
-  668:50 n: Nat
-  669:13 slot: T, held by `&`
-  670:13 same: @(..)
-  671:13 all: @(..)
-  671:28 a: @(..)
-  672:14 a: _
-  674:39 x: Snap<T>
-  676:13 got: @(..)
-  677:73 p: Prop
-  683:16 self: At
-  683:22 whole: [T], held by `&mut`
-  683:55 h: @(..)
-  684:13 xs: List<Snap<T>>
-  685:13 w: List<<T as Model>::M>
-  685:48 v: Snap<T>
-  686:13 size: @(..)
-  686:40 v: Snap<T>
-  687:13 i: usize
-  688:13 a: @(..)
-  688:73 p: Prop
-  689:13 b: @(..)
-  689:50 n: Nat
-  695:33 s: <Span as Model>::M
-  695:51 w: <[T] as Model>::M
-  701:36 s: <Span as Model>::M
-  701:54 w: <[T] as Model>::M
-  701:71 v: <[T] as Model>::M
-  710:14 self: Span
-  710:20 whole: [T], held by `&`
-  710:37 b: bool
-  716:13 xs: List<Snap<T>>
-  717:13 w: List<<T as Model>::M>
-  717:48 v: Snap<T>
-  718:13 size: @(..)
-  718:40 v: Snap<T>
-  719:13 start: usize
-  720:13 end: usize
-  722:17 no: @(..)
-  723:17 h: @(..)
-  724:62 p: Prop
-  727:13 ordered: @(..)
-  729:17 past: @(..)
-  730:17 beyond: @(..)
-  730:64 n: Nat
-  731:17 no: @(..)
-  732:17 h: @(..)
-  733:62 p: Prop
-  736:13 fits: @(..)
-  737:13 inside: @(..)
-  737:61 n: Nat
-  738:13 both: @(..)
-  739:13 h: @(..)
-  740:58 p: Prop
-  744:12 self: Span
-  744:18 whole: [T], held by `&`
-  744:35 r: [T]
-  745:15 h: @(..)
-  748:13 xs: List<Snap<T>>
-  749:13 w: List<<T as Model>::M>
-  749:48 v: Snap<T>
-  750:13 size: @(..)
-  750:40 v: Snap<T>
-  751:13 start: usize
-  752:13 end: usize
-  753:13 both: @(..)
-  754:53 p: Prop
-  755:13 ordered: @(..)
-  756:13 inside: @(..)
-  757:13 b: @(..)
-  757:53 n: Nat
-  758:13 r: [T], held by `&`
-  759:13 rs: List<<T as Model>::M>
-  760:46 v: Snap<T>
-  761:13 view: @(..)
-  762:60 v: Snap<T>
-  767:18 v: Snap<T>
-  773:13 seen: @(..)
-  774:60 v: Snap<T>
-  777:13 all: @(..)
-  778:13 got: @(..)
-  779:65 p: Prop
-  785:33 s: <Uncons as Model>::M
-  785:53 w: <[T] as Model>::M
-  793:14 self: Uncons
-  793:20 whole: [T], held by `&`
-  793:37 b: bool
-  796:13 xs: List<Snap<T>>
-  797:13 w: List<<T as Model>::M>
-  797:48 v: Snap<T>
-  798:13 size: @(..)
-  798:40 v: Snap<T>
-  800:17 b: @(..)
-  801:17 c: @(..)
-  801:57 n: Nat
-  802:17 h: @(..)
-  803:64 p: Prop
-  809:14 self: Uncons
-  809:20 whole: [T], held by `&mut`
-  809:41 a: T
-  809:52 b: [T]
-  810:15 h: @(..)
-  812:13 xs: List<Snap<T>>
-  813:13 w: List<<T as Model>::M>
-  813:48 v: Snap<T>
-  814:13 size: @(..)
-  814:40 v: Snap<T>
-  815:13 c: @(..)
-  815:77 p: Prop
-  816:13 b: @(..)
-  816:50 n: Nat
-  822:33 s: <Cut as Model>::M
-  822:50 w: <[T] as Model>::M
-  830:14 self: Cut
-  830:20 whole: [T], held by `&`
-  830:37 b: bool
-  833:13 xs: List<Snap<T>>
-  834:13 w: List<<T as Model>::M>
-  834:48 v: Snap<T>
-  835:13 size: @(..)
-  835:40 v: Snap<T>
-  836:13 mid: usize
-  838:17 b: @(..)
-  839:17 c: @(..)
-  839:60 n: Nat
-  840:17 h: @(..)
-  841:61 p: Prop
-  847:14 self: Cut
-  847:20 whole: [T], held by `&mut`
-  847:41 a: [T]
-  847:54 b: [T]
-  848:15 h: @(..)
-  850:13 xs: List<Snap<T>>
-  851:13 w: List<<T as Model>::M>
-  851:48 v: Snap<T>
-  852:13 size: @(..)
-  852:40 v: Snap<T>
-  853:13 mid: usize
-  854:13 c: @(..)
-  854:77 p: Prop
-  855:13 b: @(..)
-  855:53 n: Nat
-  861:58 whole: Ref<k, T>
-  861:76 part: P
-  862:5 out: Option<Ref<k, <P as Part<T>>::Out>>
-  867:18 r: Ref<k, <P as Part<T>>::Out>
-  872:9 s: T, held by `&`
-  873:9 link: @(..)
-  875:13 here: @(..)
-  876:13 h: @(..)
-  877:26 z: T
-  878:13 r: Ref<k, <P as Part<T>>::Out>
-  879:13 found: @(..)
-  882:9 here: @(..)
-  883:9 h: @(..)
-  884:22 z: T
-  889:63 parent: RefMut<k, [T]>
-  898:54 parent: RefMut<k, [T]>
-  903:53 parts: (RefMut<k, T>, RefMut<k, [T]>)
-  907:44 parent: Ref<k, [T]>
-  907:65 start: usize
-  907:79 end: usize
-  908:5 out: Option<Ref<k, [T]>>
-  914:18 value: Ref<k, [T]>
-  919:9 part: Span
-  920:9 w: List<<T as Model>::M>
-  922:14 r: Ref<k, [T]>
-  923:17 h: @(..)
-  924:17 got: @(..)
-  925:17 both: @(..)
-  926:57 p: Prop
-  927:17 same: @(..)
-  928:71 p: Prop
-  929:17 found: @(..)
-  936:17 h: @(..)
-  937:17 no: @(..)
-  938:57 p: Prop
-  939:17 past: @(..)
-  940:18 _b: _
-  941:25 both: @(..)
-  944:17 far: @(..)
-  950:51 parent: RefMut<k, [T]>
-  950:75 mid: usize
-  955:47 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
+  4:13 a: Alive<k>, held by `&`
+  4:23 b: Alive<k>, held by `&`
+  10:12 self: Ref<k, T>
+  10:22 value: T
+  16:15 self: Ref<k, T>, held by `&`
+  16:25 r: T
+  25:15 self: RefMut<k, T>, held by `&`
+  25:25 r: T
+  31:23 self: RefMut<k, T>, held by `&mut`
+  31:33 r: T
+  43:15 self: Lending<T>, held by `&`
+  43:25 k: Lifetime
+  43:38 x: Ref<a tuple component, T>
+  47:27 self: Lending<T>, held by `&`
+  47:39 alive: Alive<k>
+  53:19 self: LendingMut<T>, held by `&mut`
+  53:29 k: Lifetime
+  53:42 x: RefMut<a tuple component, T>
+  57:31 self: LendingMut<T>, held by `&mut`
+  57:43 alive: Alive<k>
+  64:52 parent: Ref<k, [T]>
+  64:73 i: usize
+  65:5 out: Option<Ref<k, T>>
+  70:18 value: Ref<k, T>
+  71:29 h: @(..)
+  76:9 part: At
+  77:9 w: List<<T as Model>::M>
+  79:14 r: Ref<k, T>
+  80:17 h: @(..)
+  81:17 got: @(..)
+  82:17 b: @(..)
+  82:77 p: Prop
+  83:17 all: @(..)
+  83:32 a: @(..)
+  84:69 p: Prop
+  85:17 found: @(..)
+  87:33 a: @(..)
+  92:17 h: @(..)
+  93:17 no: @(..)
+  93:81 p: Prop
+  94:17 far: @(..)
+  101:33 s: <At as Model>::M
+  101:49 w: <[T] as Model>::M
+  107:36 s: <At as Model>::M
+  107:52 w: <[T] as Model>::M
+  107:69 v: <T as Model>::M
+  109:26 a: @(..)
+  116:14 self: At
+  116:20 whole: [T], held by `&`
+  116:37 b: bool
+  122:13 xs: List<Snap<T>>
+  123:13 w: List<<T as Model>::M>
+  123:48 v: Snap<T>
+  124:13 size: @(..)
+  124:40 v: Snap<T>
+  125:13 i: usize
+  127:17 b: @(..)
+  128:17 c: @(..)
+  128:57 n: Nat
+  129:17 h: @(..)
+  130:60 p: Prop
+  133:17 b: @(..)
+  134:17 c: @(..)
+  134:60 n: Nat
+  135:17 h: @(..)
+  136:60 p: Prop
+  141:12 self: At
+  141:18 whole: [T], held by `&`
+  141:35 r: T
+  142:15 h: @(..)
+  145:13 xs: List<Snap<T>>
+  146:13 w: List<<T as Model>::M>
+  146:48 v: Snap<T>
+  147:13 size: @(..)
+  147:40 v: Snap<T>
+  148:13 i: usize
+  149:13 a: @(..)
+  149:73 p: Prop
+  150:13 b: @(..)
+  150:50 n: Nat
+  151:13 slot: T, held by `&`
+  152:13 same: @(..)
+  153:13 all: @(..)
+  153:28 a: @(..)
+  154:14 a: _
+  156:39 x: Snap<T>
+  158:13 got: @(..)
+  159:73 p: Prop
+  165:16 self: At
+  165:22 whole: [T], held by `&mut`
+  165:55 h: @(..)
+  166:13 xs: List<Snap<T>>
+  167:13 w: List<<T as Model>::M>
+  167:48 v: Snap<T>
+  168:13 size: @(..)
+  168:40 v: Snap<T>
+  169:13 i: usize
+  170:13 a: @(..)
+  170:73 p: Prop
+  171:13 b: @(..)
+  171:50 n: Nat
+  177:33 s: <Span as Model>::M
+  177:51 w: <[T] as Model>::M
+  183:36 s: <Span as Model>::M
+  183:54 w: <[T] as Model>::M
+  183:71 v: <[T] as Model>::M
+  192:14 self: Span
+  192:20 whole: [T], held by `&`
+  192:37 b: bool
+  198:13 xs: List<Snap<T>>
+  199:13 w: List<<T as Model>::M>
+  199:48 v: Snap<T>
+  200:13 size: @(..)
+  200:40 v: Snap<T>
+  201:13 start: usize
+  202:13 end: usize
+  204:17 no: @(..)
+  205:17 h: @(..)
+  206:62 p: Prop
+  209:13 ordered: @(..)
+  211:17 past: @(..)
+  212:17 beyond: @(..)
+  212:64 n: Nat
+  213:17 no: @(..)
+  214:17 h: @(..)
+  215:62 p: Prop
+  218:13 fits: @(..)
+  219:13 inside: @(..)
+  219:61 n: Nat
+  220:13 both: @(..)
+  221:13 h: @(..)
+  222:58 p: Prop
+  226:12 self: Span
+  226:18 whole: [T], held by `&`
+  226:35 r: [T]
+  227:15 h: @(..)
+  230:13 xs: List<Snap<T>>
+  231:13 w: List<<T as Model>::M>
+  231:48 v: Snap<T>
+  232:13 size: @(..)
+  232:40 v: Snap<T>
+  233:13 start: usize
+  234:13 end: usize
+  235:13 both: @(..)
+  236:53 p: Prop
+  237:13 ordered: @(..)
+  238:13 inside: @(..)
+  239:13 b: @(..)
+  239:53 n: Nat
+  240:13 r: [T], held by `&`
+  241:13 rs: List<<T as Model>::M>
+  242:46 v: Snap<T>
+  243:13 view: @(..)
+  244:60 v: Snap<T>
+  249:18 v: Snap<T>
+  255:13 seen: @(..)
+  256:60 v: Snap<T>
+  259:13 all: @(..)
+  260:13 got: @(..)
+  261:65 p: Prop
+  267:33 s: <Uncons as Model>::M
+  267:53 w: <[T] as Model>::M
+  275:14 self: Uncons
+  275:20 whole: [T], held by `&`
+  275:37 b: bool
+  278:13 xs: List<Snap<T>>
+  279:13 w: List<<T as Model>::M>
+  279:48 v: Snap<T>
+  280:13 size: @(..)
+  280:40 v: Snap<T>
+  282:17 b: @(..)
+  283:17 c: @(..)
+  283:57 n: Nat
+  284:17 h: @(..)
+  285:64 p: Prop
+  291:14 self: Uncons
+  291:20 whole: [T], held by `&mut`
+  291:41 a: T
+  291:52 b: [T]
+  292:15 h: @(..)
+  294:13 xs: List<Snap<T>>
+  295:13 w: List<<T as Model>::M>
+  295:48 v: Snap<T>
+  296:13 size: @(..)
+  296:40 v: Snap<T>
+  297:13 c: @(..)
+  297:77 p: Prop
+  298:13 b: @(..)
+  298:50 n: Nat
+  304:33 s: <Cut as Model>::M
+  304:50 w: <[T] as Model>::M
+  312:14 self: Cut
+  312:20 whole: [T], held by `&`
+  312:37 b: bool
+  315:13 xs: List<Snap<T>>
+  316:13 w: List<<T as Model>::M>
+  316:48 v: Snap<T>
+  317:13 size: @(..)
+  317:40 v: Snap<T>
+  318:13 mid: usize
+  320:17 b: @(..)
+  321:17 c: @(..)
+  321:60 n: Nat
+  322:17 h: @(..)
+  323:61 p: Prop
+  329:14 self: Cut
+  329:20 whole: [T], held by `&mut`
+  329:41 a: [T]
+  329:54 b: [T]
+  330:15 h: @(..)
+  332:13 xs: List<Snap<T>>
+  333:13 w: List<<T as Model>::M>
+  333:48 v: Snap<T>
+  334:13 size: @(..)
+  334:40 v: Snap<T>
+  335:13 mid: usize
+  336:13 c: @(..)
+  336:77 p: Prop
+  337:13 b: @(..)
+  337:53 n: Nat
+  343:58 whole: Ref<k, T>
+  343:76 part: P
+  344:5 out: Option<Ref<k, <P as Part<T>>::Out>>
+  349:18 r: Ref<k, <P as Part<T>>::Out>
+  354:9 s: T, held by `&`
+  355:9 link: @(..)
+  357:13 here: @(..)
+  358:13 h: @(..)
+  359:26 z: T
+  360:13 r: Ref<k, <P as Part<T>>::Out>
+  361:13 found: @(..)
+  364:9 here: @(..)
+  365:9 h: @(..)
+  366:22 z: T
+  371:63 parent: RefMut<k, [T]>
+  380:54 parent: RefMut<k, [T]>
+  385:53 parts: (RefMut<k, T>, RefMut<k, [T]>)
+  389:44 parent: Ref<k, [T]>
+  389:65 start: usize
+  389:79 end: usize
+  390:5 out: Option<Ref<k, [T]>>
+  396:18 value: Ref<k, [T]>
+  401:9 part: Span
+  402:9 w: List<<T as Model>::M>
+  404:14 r: Ref<k, [T]>
+  405:17 h: @(..)
+  406:17 got: @(..)
+  407:17 both: @(..)
+  408:57 p: Prop
+  409:17 same: @(..)
+  410:71 p: Prop
+  411:17 found: @(..)
+  418:17 h: @(..)
+  419:17 no: @(..)
+  420:57 p: Prop
+  421:17 past: @(..)
+  422:18 _b: _
+  423:25 both: @(..)
+  426:17 far: @(..)
+  432:51 parent: RefMut<k, [T]>
+  432:75 mid: usize
+  437:47 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
 std/loans_impl.prvb:
   3:15 a: Book
   3:24 b: Book
