@@ -1,7 +1,8 @@
 # Generic code at types that hold typed memory's records
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-26, who accepted RFC 0159 in the project thread "Make generic code work with Heap"
 - **Blocks:** generic code used at `Heap`, and so containers over any Corp (RFC 0157, paused)
 - **Rules:** `logic.level`, `logic.level.param`, `logic.level.arg`, `core.level`, `core.level.check`, `core.kernel.level`
 
@@ -33,3 +34,11 @@ An adversarial review of the draft found no soundness problem. It found that the
 rule also has to look at bounds, that two steps of the plan were in the wrong order,
 and that the Lean proofs behind `trusted.deeds` are for one level. All three are
 corrected.
+
+The owner accepted the RFC (10:31Z): "Sounds good - I accept this but I don't want you
+to build it. Please write it up along with any hand off notes on [GitHub] and I will
+have Codex pick it up". So each question has its recommended answer (a): levels in the
+trusted kernel, the bound `Logical` as the line, and a build after PRs 836 and 840 to 843.
+The owner had been told before that this refuses `Option`'s methods, `?` and `Drop` for a
+run-time struct with a record in it. The build and its hand-off notes are in
+[type-levels-build](type-levels-build.md).

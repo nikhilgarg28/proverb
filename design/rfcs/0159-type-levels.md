@@ -1,6 +1,6 @@
 # RFC 0159: Generic code works at `Heap`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/type-levels.md
 - **Supersedes:** none
 
@@ -18,11 +18,12 @@ Lean's, which has the same rule. It changes the part of the decision
 such types are "never generic arguments" and never in std's containers. That
 decision names this step as one that may come later.
 
-Accepting it authorizes the rules of
+The owner accepted it on 2026-12-26. That authorizes the rules of
 [chapter 159](../../spec/159-proposed-type-levels.md) and the build that
 [type-levels-build](../../issues/type-levels-build.md) plans. It does not take up
 containers over any Corp (RFC 0157), which stay paused. Nothing of the build
-exists. A trial kernel was written and measured, and the numbers below are its.
+exists. A trial kernel was written and measured, and the numbers below are its
+([spikes/type-levels](../../spikes/type-levels/README.md)).
 
 ## Motivation
 
@@ -355,13 +356,10 @@ The rules change these accepted ones, as the chapter's last section says:
 
 ## Unresolved questions
 
-The owner's choices are in [type-levels](../../issues/type-levels.md). The
-recommended answers are what this text says:
-
-1. Do this at all, in the trusted kernel?
-2. Which type parameters take records: by the bound `Logical`, as above? That
-   leaves run-time types such as `Note` without `Option`'s methods.
-3. When does the build start?
+None. The owner accepted the RFC on 2026-12-26 with the recommended answers in
+[type-levels](../../issues/type-levels.md): levels are in the trusted kernel, and a type
+parameter takes records by the bound `Logical`. That leaves run-time types such as
+`Note` without `Option`'s methods.
 
 The build is planned in [type-levels-build](../../issues/type-levels-build.md), in
 seven steps with a measured exit for each. It starts after PRs 836 and 840 to

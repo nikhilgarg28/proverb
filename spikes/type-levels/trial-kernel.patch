@@ -1,0 +1,1874 @@
+diff --git a/compiler/crates/core/examples/levels.rs b/compiler/crates/core/examples/levels.rs
+new file mode 100644
+index 0000000000..a5cb63f1e3
+--- /dev/null
++++ b/compiler/crates/core/examples/levels.rs
+@@ -0,0 +1,69 @@
++use proverb_core::proof_kernel::lift::*;
++fn main() {
++    let run = std::thread::Builder::new().stack_size(4 << 30).spawn(go).unwrap();
++    run.join().unwrap();
++}
++/// The folder with what `nodes.py` wrote.
++fn go() {
++    let dir = std::env::args().nth(1).expect("the folder with std.nodes and std.json");
++    let l = Loader::read(&std::fs::read_to_string(format!("{dir}/std.nodes")).unwrap());
++    let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/std.json")).unwrap()).unwrap();
++    let s = |v: &serde_json::Value| v.as_str().unwrap().to_owned();
++    let mut c = Corpus::default();
++    for i in j["inductives"].as_array().unwrap() {
++        c.inductives.push(Ind {
++            name: s(&i["name"]),
++            params: i["params"].as_u64().unwrap() as u32,
++            ty: l.id(i["type"].as_u64().unwrap()),
++            ctors: i["ctors"].as_array().unwrap().iter().map(|c| (s(&c["name"]), l.id(c["type"].as_u64().unwrap()))).collect(),
++            after: i["after"].as_str().map(str::to_owned),
++        });
++    }
++    for d in j["definitions"].as_array().unwrap() {
++        c.definitions.push(Decl { name: s(&d["name"]), ty: l.id(d["type"].as_u64().unwrap()), value: l.id(d["value"].as_u64().unwrap()), opaque: d["opaqueBody"].as_bool().unwrap() });
++    }
++    for d in j["judgements"].as_array().unwrap() {
++        c.judgements.push(Judged { at: s(&d["at"]), term: l.id(d["term"].as_u64().unwrap()), ty: l.id(d["type"].as_u64().unwrap()) });
++    }
++    let start = std::time::Instant::now();
++    let t = lift(l, c).unwrap();
++    println!("lifting took {:.1} s", start.elapsed().as_secs_f64());
++    for (what, c) in [("inductives", &t.inductives), ("definitions", &t.definitions), ("judgements", &t.judgements)] {
++        println!("{what}: {} in all, {} with type parameters, {} lifted, {} all but one, {} refused, {} broken, {} ordinary by the rule", c.all, c.with_types, c.lifted, c.partly, c.refused.len(), c.broken.len(), c.ordinary.len());
++        for (n, w) in c.refused.iter().take(12) { println!("   refused {n}: {w}"); }
++        for (n, w) in c.broken.iter().take(12) { println!("   BROKEN {n}: {w}"); }
++    }
++    for (n, at) in copies(&t) { println!("copy of {n}: {at:?}"); }
++    if std::env::var("WHY").is_ok() { return; }
++    for what in ["foundation::corp::Corp.interface", "Charter.interface", "foundation::corp::State.interface"] {
++        let names = naming(&t, what);
++        let some: Vec<_> = t.definitions.some.iter().filter(|x| names.contains(&x.0)).collect();
++        let none: Vec<_> = t.definitions.refused.iter().filter(|x| names.contains(&x.0)).collect();
++        println!("USE {what}: {} definitions, {} all but one, {} none", names.len(), some.len(), none.len());
++        for x in some.iter().take(14) { println!("USE    {} without parameter {} of {}", x.0, x.1, x.2) }
++        for x in none.iter().take(14) { println!("USE    none {}", x.0) }
++    }
++    println!("USE all refused: {:?}", t.definitions.refused.iter().map(|x| x.0.as_str()).filter(|n| !n.contains("impl#")).collect::<Vec<_>>());
++    if std::env::var("USE").is_ok() { println!("ORDINARY {:?}", t.inductives.ordinary); for x in &t.inductives.some { println!("IND {}|{}|{}", x.0, x.1, x.2) } for x in &t.definitions.some { println!("SOME {}|{}|{}", x.0, x.1, x.2) } for x in &t.definitions.refused { println!("NONE {} :: {}", x.0, x.1.chars().take(700).collect::<String>()) } return; }
++    let (p, q) = (alone(&t, &t.plain), alone(&t, &t.lifted));
++    drop(t);
++    println!("plain {}", p.size());
++    println!("lifted {}", q.size());
++    if let Ok(path) = std::env::var("DUMP") { dump(if path.contains("plain") { &p } else { &q }, &path); return; }
++    if std::env::var("SIZE").is_ok() { return; }
++    if let Ok(which) = std::env::var("COUNT") {
++        // for `valgrind --tool=callgrind --instr-atstart=no`: switch counting on now
++        eprintln!("READY");
++        std::thread::sleep(std::time::Duration::from_secs(8));
++        let t = if which == "plain" { &p } else { &q };
++        println!("{which} {:?}", t.time(&t.plain));
++        return;
++    }
++    for round in 0..5 {
++        for (what, t) in [("plain", &p), ("lifted", &q)] {
++            let r = &t.plain;
++            let (a, b, failed, puts) = t.time(r);
++            println!("{round} {what}: declarations {a:.3} s, judgements {b:.3} s, {failed} failed, {puts} nodes given levels");
++        }
++    }
++}
+diff --git a/compiler/crates/core/src/proof_kernel.rs b/compiler/crates/core/src/proof_kernel.rs
+index defc3ac1f9..7adb338ab7 100644
+--- a/compiler/crates/core/src/proof_kernel.rs
++++ b/compiler/crates/core/src/proof_kernel.rs
+@@ -176,6 +176,10 @@ pub struct Request {
+     pub r#type: Term,
+ }
+ 
++thread_local!(pub static AT_LEVELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
++thread_local!(pub static WHY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
++pub mod levels;
++pub mod lift;
+ type Result<T> = std::result::Result<T, String>;
+ 
+ use proverb_store::terms::{
+@@ -268,6 +272,8 @@ struct Admitted {
+     ty: Id,
+     value: Id,
+     opaque: bool,
++    /// How many level parameters it has.
++    params: u32,
+     /// Exactly the prelude's definition of this name
+     /// (`prelude::quotient_definitions`), whose `Nat.div` and `Nat.mod`
+     /// the kernel computes natively on two numerals.
+@@ -409,6 +415,8 @@ struct Kernel {
+     /// be named ([`CheckedLogicEnv::reserve`]).
+     reserved: HashSet<String>,
+     primitive_types: Memo<(String, Vec<u32>), Id>,
++    at_levels: HashMap<(Id, u32), Id>,
++    level_arity: HashMap<String, u32>,
+     /// The identity of each telescope: of the one before its last variable,
+     /// and that variable.
+     contexts: Memo<(ContextId, Id), ContextId>,
+@@ -462,8 +470,9 @@ struct Kernel {
+ /// What a term needs around it to mean something.
+ #[derive(Clone, Copy, Default)]
+ struct Needs {
+-    /// The number of outer binders.
+-    binders: u32,
++    /// The number of outer binders, and above bit 24 how many level
++    /// parameters it needs.
++    outer: u32,
+     /// One more than the highest level of a variable in scope it names,
+     /// counting those its variables' types and values name; 0 for none.
+     level: u32,
+@@ -471,14 +480,24 @@ struct Needs {
+ 
+ impl Needs {
+     fn and(self, other: Needs) -> Needs {
+-        Needs {
+-            binders: self.binders.max(other.binders),
+-            level: self.level.max(other.level),
++        let level = self.level.max(other.level);
++        if (self.outer | other.outer) < 1 << 24 {
++            return Needs { outer: self.outer.max(other.outer), level };
+         }
++        Needs::of(self.binders().max(other.binders()), level, self.params().max(other.params()))
++    }
++    fn of(binders: u32, level: u32, params: u32) -> Needs {
++        Needs { outer: binders | params << 24, level }
++    }
++    fn binders(self) -> u32 {
++        self.outer & 0xff_ffff
++    }
++    fn params(self) -> u32 {
++        self.outer >> 24
+     }
+     fn under_binder(self) -> Needs {
+         Needs {
+-            binders: self.binders.saturating_sub(1),
++            outer: self.outer - u32::from(self.binders() > 0),
+             ..self
+         }
+     }
+@@ -610,7 +629,7 @@ impl Kernel {
+     /// The variable in scope of this level, type and value.
+     fn local(&mut self, level: u32, ty: Id, value: Option<Id>) -> Result<Id> {
+         let around = value.map_or(self.needs(ty), |v| self.needs(ty).and(self.needs(v)));
+-        if around.binders > 0 || around.level > level {
++        if around.binders() > 0 || around.level > level {
+             return Err("a variable's type names what is not in scope before it".into());
+         }
+         level.checked_add(1).ok_or("too many variables")?;
+@@ -694,7 +713,8 @@ impl Kernel {
+         self.lists = self.lists.max(levels.0 + 1);
+         let id = self.store.constant_at(name, levels);
+         if !self.taken(id) {
+-            self.fill_needs(id, Needs::default());
++            let params = self.params_of(levels);
++            self.fill_needs(id, Needs::of(0, 0, params));
+         }
+         id
+     }
+@@ -708,21 +728,85 @@ impl Kernel {
+         }
+         Ok(self.intern(Node::Sort(level)))
+     }
++    #[inline]
+     fn needs(&self, id: Id) -> Needs {
+-        let Some(place) = id.place() else {
+-            return Needs {
+-                binders: id.bound().map_or(0, |index| index + 1),
+-                level: 0,
+-            };
++        match id.place() {
++            Some(place) => (self.needs.get(place as usize).copied().flatten())
++                .expect("a term the kernel has taken in"),
++            None => match id.bound() {
++                Some(index) => Needs { outer: index + 1, level: 0 },
++                None if id.no_levels() => Needs::default(),
++                None => self.needs_of_leaf(id),
++            },
++        }
++    }
++    /// Of a sort or a constant that is an id alone.
++    fn needs_of_leaf(&self, id: Id) -> Needs {
++        let params = match id.kind() {
++            tag::SORT => match self.store.view(id) {
++                View::Sort { level } => levels::params(level),
++                _ => 0,
++            },
++            tag::CONSTANT => match self.store.view(id) {
++                View::Constant { levels, .. } => self.params_of(levels),
++                _ => 0,
++            },
++            _ => 0,
++        };
++        Needs::of(0, 0, params)
++    }
++    fn params_of(&self, l: List) -> u32 {
++        if l.0 == 0 {
++            return 0;
++        }
++        (self.store.items(l).iter()).map(|&l| levels::params(l)).max().unwrap_or(0)
++    }
++    /// `e` with the levels `us` put in for its parameters.
++    fn at_levels(&mut self, e: Id, us: List) -> Result<Id> {
++        if self.needs(e).params() == 0 {
++            return Ok(e);
++        }
++        if let Some(&v) = self.at_levels.get(&(e, us.0)) {
++            return Ok(v);
++        }
++        AT_LEVELS.with(|n| n.set(n.get() + 1));
++        let out = match self.node(e) {
++            Node::Sort(l) => {
++                let l = levels::at(l, self.store.items(us));
++                self.sort(l)?
++            }
++            Node::Constant(n, ls) => {
++                let ls = self.at_list(ls, us);
++                self.constant_at(n.sym, ls)
++            }
++            Node::App(f, args) => self.map_call(f, args, |k, e| k.at_levels(e, us))?,
++            Node::Lam(a, b) => {
++                let n = Node::Lam(self.at_levels(a, us)?, self.at_levels(b, us)?);
++                self.intern(n)
++            }
++            Node::Pi(a, b) => {
++                let n = Node::Pi(self.at_levels(a, us)?, self.at_levels(b, us)?);
++                self.intern(n)
++            }
++            Node::Let(a, b, c) => {
++                let n = Node::Let(self.at_levels(a, us)?, self.at_levels(b, us)?, self.at_levels(c, us)?);
++                self.intern(n)
++            }
++            Node::Local(..) | Node::Bound(_) | Node::Nat(_) => return Err("levels put into an open term".into()),
+         };
+-        self.needs
+-            .get(place as usize)
+-            .copied()
+-            .flatten()
+-            .expect("a term the kernel has taken in")
++        self.at_levels.insert((e, us.0), out);
++        Ok(out)
++    }
++    fn at_list(&mut self, ls: List, us: List) -> List {
++        if self.params_of(ls) == 0 {
++            return ls;
++        }
++        let us = self.store.items(us);
++        let ls: Vec<u32> = self.store.items(ls).iter().map(|&l| levels::at(l, us)).collect();
++        self.store.list(&ls)
+     }
+     fn binders(&self, id: Id) -> u32 {
+-        self.needs(id).binders
++        self.needs(id).binders()
+     }
+     /// The first level above every variable in scope that `id` names.
+     fn level(&self, id: Id) -> u32 {
+@@ -795,10 +879,9 @@ impl Kernel {
+         let of = |id: Id| self.needs(id);
+         let needs = match n {
+             // what its type and value name is below its level
+-            Node::Local(level, ..) => Needs {
+-                binders: 0,
+-                level: *level + 1,
+-            },
++            Node::Local(level, ty, value) => {
++                Needs::of(0, *level + 1, of(*ty).params().max(value.map_or(0, |v| of(v).params())))
++            }
+             Node::App(function, args) => {
+                 let args = self.store.args(*args);
+                 args.into_iter().map(of).fold(of(*function), Needs::and)
+@@ -807,7 +890,7 @@ impl Kernel {
+                 of(*domain).and(of(*body).under_binder())
+             }
+             Node::Let(ty, value, body) => of(*ty).and(of(*value)).and(of(*body).under_binder()),
+-            Node::Constant(..) => Needs::default(),
++            Node::Constant(_, levels) => Needs::of(0, 0, self.params_of(*levels)),
+             Node::Sort(_) | Node::Bound(_) | Node::Nat(_) => return,
+         };
+         self.fill_needs(i, needs);
+@@ -824,16 +907,16 @@ impl Kernel {
+                 return Err(format!("wrong universe arity for {name}"));
+             }
+         } else if self.definitions.contains_key(name) || self.checked_defs.contains_key(name) {
+-            if levels != 0 {
+-                return Err(format!(
+-                    "ordinary definition {name} has no universe parameters"
+-                ));
++            let arity = self.definitions.get(name).map_or(0, |d| d.params) as usize;
++            if levels != arity {
++                return Err(format!("wrong universe arity for {name}"));
+             }
+         } else if let Some(t) = self.inductive_of(name) {
+             if t != name && self.reserved.contains(t) {
+                 return Err(format!("unknown logical constant {name}"));
+             }
+-            let arity = usize::from(self.recursor_of(name).is_some() && !self.is_prop(t));
++            let own = self.inductive_params(t);
++            let arity = own + usize::from(self.recursor_of(name).is_some() && !self.is_prop(t));
+             if levels != arity {
+                 return Err(format!("wrong universe arity for {name}"));
+             }
+@@ -1053,6 +1136,20 @@ impl Kernel {
+         let number = number.and_then(|d| d.parse().ok());
+         Ok(self.mk_nat(number.ok_or("invalid natural literal")?))
+     }
++    pub(crate) fn show(&self, e: Id, d: u32) -> String {
++        if d == 0 { return "..".into(); }
++        match &self.node(e) {
++            Node::Sort(l) => format!("Sort {}", levels::show(*l)),
++            Node::Bound(i) => format!("#{i}"),
++            Node::Local(l, ty, _) => format!("x{l}:({})", self.show(*ty, if d > 3 { 2 } else { d - 1 })),
++            Node::Constant(n, ls) => format!("{}.{{{}}}", &**n, self.levels(*ls).iter().map(|&l| levels::show(l)).collect::<Vec<_>>().join(",")),
++            Node::Nat(_) => "nat".into(),
++            Node::App(f, a) => format!("({} {})", self.show(*f, d), self.store.args(*a).iter().map(|&a| self.show(a, d - 1)).collect::<Vec<_>>().join(" ")),
++            Node::Lam(a, b) => format!("(fun {} => {})", self.show(*a, d - 1), self.show(*b, d - 1)),
++            Node::Pi(a, b) => format!("({} -> {})", self.show(*a, d - 1), self.show(*b, d - 1)),
++            Node::Let(..) => "let..".into(),
++        }
++    }
+     fn output(&self, e: Id) -> Term {
+         match &self.node(e) {
+             Node::Sort(level) => Term::Sort { level: *level },
+@@ -1422,12 +1519,17 @@ impl Kernel {
+                 Node::Bound(_) => return Err("unbound logical variable".into()),
+                 Node::Local(_, _, value) => value,
+                 Node::Constant(n, _) if n == "Nat.zero" => Some(self.mk_nat(BigUint::zero())),
+-                Node::Constant(n, _) => {
++                Node::Constant(n, us) => {
+                     self.read_in(&n)?;
+-                    self.definitions
++                    let value = self.definitions
+                         .get(n.as_str())
+                         .filter(|d| !d.opaque && !self.preserve_definitions)
+-                        .map(|d| d.value)
++                        .map(|d| (d.value, d.params));
++                    match value {
++                        Some((v, 0)) => Some(v),
++                        Some((v, _)) => Some(self.at_levels(v, us)?),
++                        None => None,
++                    }
+                 }
+                 Node::App(..) if !self.unfold_quotients => match self.native_quotient(value)? {
+                     Some(v) => Some(v),
+@@ -2054,6 +2156,11 @@ impl Kernel {
+                 let domain = self.put_values(domain, &args[put..i], list, 0)?;
+                 let at = self.infer(a)?;
+                 if !self.equal(at, domain)? {
++                    if WHY.with(|w| w.get()) {
++                        let show = |k: &mut Kernel, e: Id| k.show(e, 5);
++                        let (h, d, t) = (show(self, head), show(self, domain), show(self, at));
++                        eprintln!("ARG {i} of {h}\n   wants {d}\n   given {t}");
++                    }
+                     // which kind of argument, for the diagnostic only
+                     return Err(if self.sort_of(domain)? == 0 {
+                         WRONG_PROOF.into()
+@@ -2070,13 +2177,14 @@ impl Kernel {
+ 
+     fn type_uncached(&mut self, e: Id, check: bool) -> Result<Id> {
+         let out = match self.node(e) {
+-            Node::Sort(u) => self.sort(u + 1)?,
++            Node::Sort(u) => self.sort(levels::succ(u))?,
+             Node::Bound(_) => return Err("unbound logical variable".into()),
+             Node::Local(_, ty, _) => ty,
+             Node::Constant(n, us) => {
+                 self.read_in(&n)?;
+                 if let Some(d) = self.definitions.get(n.as_str()) {
+-                    d.ty
++                    let ty = d.ty;
++                    if d.params == 0 { ty } else { self.at_levels(ty, us)? }
+                 } else if let Some(ty) = self.inductive_constant_type(&n, &self.levels(us))? {
+                     ty
+                 } else {
+@@ -2129,7 +2237,7 @@ impl Kernel {
+         let sort = self.sort_at(body, check);
+         let sort = self.under_failed(sort, &variables)?;
+         // a function type into a proposition is one
+-        let sort = (sorts.into_iter().rev()).fold(sort, |v, u| if v == 0 { 0 } else { u.max(v) });
++        let sort = (sorts.into_iter().rev()).fold(sort, |v, u| if v == 0 { 0 } else { levels::max(u, v) });
+         Ok(self.intern(Node::Sort(sort)))
+     }
+     /// The type of the body of a chain of lets. A let is a definition, not
+@@ -2250,7 +2358,7 @@ impl Kernel {
+             return Ok(None);
+         }
+         let (head, args) = self.spine(selected);
+-        let (Node::Constant(name, _), [arg]) = (self.node(head), args.as_slice()) else {
++        let (Node::Constant(name, us), [arg]) = (self.node(head), args.as_slice()) else {
+             return Ok(None);
+         };
+         self.read_in(&name)?;
+@@ -2260,7 +2368,9 @@ impl Kernel {
+         if def.opaque || def.native {
+             return Ok(None);
+         }
+-        let Node::Lam(_, body) = self.node(def.value) else {
++        let value = def.value;
++        let value = if def.params == 0 { value } else { self.at_levels(value, us)? };
++        let Node::Lam(_, body) = self.node(value) else {
+             return Ok(None);
+         };
+         let arg = self.head_without_definitions(*arg)?;
+@@ -2542,6 +2652,7 @@ impl Kernel {
+                 ty,
+                 value,
+                 opaque: d.opaque_body,
++                params: self.needs(ty).params().max(self.needs(value).params()),
+                 native: false,
+             },
+         );
+@@ -2611,6 +2722,7 @@ impl Kernel {
+                 ty,
+                 value,
+                 opaque: d.opaque_body,
++                params: self.needs(ty).params().max(self.needs(value).params()),
+                 native,
+             },
+         );
+diff --git a/compiler/crates/core/src/proof_kernel/inductive.rs b/compiler/crates/core/src/proof_kernel/inductive.rs
+index e433d40713..df44192b2e 100644
+--- a/compiler/crates/core/src/proof_kernel/inductive.rs
++++ b/compiler/crates/core/src/proof_kernel/inductive.rs
+@@ -111,6 +111,8 @@ pub(super) struct Admitted {
+     /// same one took it from here.
+     pub(super) source: Arc<Inductive>,
+     params: u32,
++    /// TRIAL: how many level parameters.
++    level_params: u32,
+     /// The parameters' types, each under the parameters before it.
+     param_types: Vec<Id>,
+     /// A declared proposition's indices' types, each under the parameters
+@@ -328,10 +330,20 @@ impl Kernel {
+         let args: Ids = (0..params)
+             .map(|p| self.bound(depth + params - 1 - p))
+             .collect();
+-        let name = self.constant(name);
++        let own = self.own_levels(name);
++        let name = self.mk_constant(name, &own);
+         self.apps(name, &args)
+     }
+ 
++    /// The level parameters of the inductive type `t`, as levels.
++    fn own_levels(&self, t: &str) -> Vec<u32> {
++        (0..self.inductive_params(t) as u32).map(super::levels::param).collect()
++    }
++
++    pub(super) fn inductive_params(&self, t: &str) -> usize {
++        self.level_arity.get(t).copied().unwrap_or(0) as usize
++    }
++
+     /// `t` as the type of `m`, called `name`, at its `params` parameters,
+     /// `depth` binders below them, and then `indices` arguments that do not
+     /// mention it: those arguments, or `None` when it is something else.
+@@ -426,11 +438,11 @@ impl Kernel {
+     }
+ 
+     /// The fields of `e`, a value of the structure `t` at `params`.
+-    fn projections(&mut self, t: &str, params: &[Id], e: Id) -> Vec<Id> {
++    fn projections(&mut self, t: &str, levels: &[u32], params: &[Id], e: Id) -> Vec<Id> {
+         let n = self.inductives[t].ctors[0].fields.len();
+         (0..n)
+             .map(|i| {
+-                let get = self.mk_constant(&proj_name(t, i), &[]);
++                let get = self.mk_constant(&proj_name(t, i), levels);
+                 let of = self.apps(get, params);
+                 self.app(of, e)
+             })
+@@ -442,9 +454,10 @@ impl Kernel {
+     /// fields; none where `a` is no such value.
+     pub(super) fn structure_eta(&mut self, a: Id, b: Id) -> Result<Option<bool>> {
+         let (head, args) = self.spine(a);
+-        let Node::Constant(c, _) = self.node(head) else {
++        let Node::Constant(c, levels) = self.node(head) else {
+             return Ok(None);
+         };
++        let levels = self.levels(levels);
+         let Some((t, _)) = self.ctor_of.get(&*c).cloned() else {
+             return Ok(None);
+         };
+@@ -457,7 +470,7 @@ impl Kernel {
+         if !self.equal(at, bt)? {
+             return Ok(Some(false));
+         }
+-        for (x, y) in (args[n..].iter()).zip(self.projections(&t, &args[..n], b)) {
++        for (x, y) in (args[n..].iter()).zip(self.projections(&t, &levels, &args[..n], b)) {
+             if !self.equal(*x, y)? {
+                 return Ok(Some(false));
+             }
+@@ -557,11 +570,27 @@ impl Kernel {
+     pub(super) fn forget_inductive(&mut self, i: &Inductive) {
+         self.inductives.remove(&i.name);
+         self.inductive_types.remove(&i.name);
++        self.level_arity.remove(&i.name);
+         for c in &i.ctors {
+             self.ctor_of.remove(&c.name);
+         }
+     }
+ 
++    fn store_params(&mut self, t: &super::SharedTerm) -> Result<u32> {
++        fn go(t: &super::Term) -> u32 {
++            use super::Term::*;
++            let l = super::levels::params;
++            match t {
++                Sort { level } => l(*level),
++                Constant { levels, .. } => levels.iter().map(|&x| l(x)).max().unwrap_or(0),
++                App { r#fn: a, arg: b } | Lam { domain: a, body: b } | Pi { domain: a, body: b } => go(a).max(go(b)),
++                LetE { r#type, value, body } => go(r#type).max(go(value)).max(go(body)),
++                _ => 0,
++            }
++        }
++        Ok(go(t))
++    }
++
+     /// Check and add an inductive declaration (RFC 0031, RFC 0070).
+     pub(super) fn admit_inductive(&mut self, i: &Inductive) -> Result<()> {
+         // Check this entire block against itself as well as the prefix.
+@@ -593,8 +622,8 @@ impl Kernel {
+         // any
+         let (indices, result) = self.all_binders(sort);
+         let (level, prop) = match self.node(result) {
+-            Node::Sort(at @ 1..=2) if indices.is_empty() => (at, None),
+             Node::Sort(0) => (0, Some(indices)),
++            Node::Sort(at) if indices.is_empty() => (at, None),
+             _ => {
+                 return Err(format!(
+                     "{} is neither a type without indices nor a proposition",
+@@ -604,6 +633,12 @@ impl Kernel {
+         };
+         // Recursive fields may refer to the type. Its recursors must
+         // remain unknown until all their minor premises have been checked.
++        let mut level_params = self.needs(ty).params();
++        for c in &i.ctors {
++            let c = self.store_params(&c.r#type)?;
++            level_params = level_params.max(c);
++        }
++        self.level_arity.insert(i.name.clone(), level_params);
+         self.inductive_types.insert(i.name.clone(), ty);
+         let checked = self
+             .admit_block(i, &param_types, level, prop.as_deref())
+@@ -631,6 +666,7 @@ impl Kernel {
+             Arc::new(Admitted {
+                 source: Arc::new(i.clone()),
+                 params: i.params,
++                level_params,
+                 param_types,
+                 prop,
+                 ctors,
+@@ -687,7 +723,7 @@ impl Kernel {
+             for &f in &fields {
+                 let ty = self.open(&context, f)?;
+                 // a proposition may quantify over anything
+-                if self.sort_of(ty)? > level && prop.is_none() {
++                if prop.is_none() && !super::levels::le(self.sort_of(ty)?, level) {
+                     return Err(format!(
+                         "a field of {} exceeds its declared universe",
+                         c.name
+@@ -695,9 +731,6 @@ impl Kernel {
+                 }
+                 // Semantic records may quantify over small types. Keep
+                 // recursive blocks in the existing single-universe fragment.
+-                if level == 2 && self.mentions(&mut m, f) {
+-                    return Err("recursive large records are unsupported".into());
+-                }
+                 self.bind(&mut context, ty, None)?;
+             }
+             own.push((c.name.clone(), fields, at));
+@@ -809,10 +842,12 @@ impl Kernel {
+                         ctors.push(self.pair_ctor(ds[0], ds[1])?);
+                     }
+                     for x in nested.iter().flat_map(|a| &a.ctors) {
++                        let inner_levels = levels;
+                         // each field under the parameters, and the fields
+                         // before it
+                         let mut fields = vec![];
+                         for (r, &f) in x.fields.iter().enumerate() {
++                            let f = self.at_levels(f, inner_levels)?;
+                             fields.push(self.instantiate_under(f, &ds, r as u32)?);
+                         }
+                         ctors.push(AdmittedCtor {
+@@ -927,10 +962,10 @@ impl Kernel {
+                 // the constructor at the parameters, or at the nested
+                 // type's arguments, and at the fields
+                 let levels = match x {
+-                    0 => &[][..],
+-                    _ => &a.aux[x as usize - 1].levels,
++                    0 => self.own_levels(t),
++                    _ => a.aux[x as usize - 1].levels.clone(),
+                 };
+-                let mut made = self.mk_constant(&c.name, levels);
++                let mut made = self.mk_constant(&c.name, &levels);
+                 match x {
+                     0 => {
+                         for p in 0..n {
+@@ -1003,13 +1038,14 @@ impl Kernel {
+         n: &str,
+         levels: &[u32],
+     ) -> Result<Option<Id>> {
++        let us = self.store.list(levels);
+         if let Some(&ty) = self.inductive_types.get(n) {
+-            return Ok(Some(ty));
++            return self.at_levels(ty, us).map(Some);
+         }
+         if let Some((t, k)) = self.ctor_of.get(n).cloned() {
+             let key = (n.to_string(), vec![]);
+             if let Some(&id) = self.primitive_types.get(&key) {
+-                return Ok(Some(id));
++                return self.at_levels(id, us).map(Some);
+             }
+             let a = Arc::clone(&self.inductives[&t]);
+             let c = &a.ctors[k];
+@@ -1018,12 +1054,12 @@ impl Kernel {
+             let made = self.pis(&c.fields, made);
+             let id = self.pis(&a.param_types, made);
+             self.primitive_types.insert(key, id);
+-            return Ok(Some(id));
++            return self.at_levels(id, us).map(Some);
+         }
+         if let Some((t, i)) = self.projection_of(n) {
+             let key = (n.to_string(), vec![]);
+             if let Some(&id) = self.primitive_types.get(&key) {
+-                return Ok(Some(id));
++                return self.at_levels(id, us).map(Some);
+             }
+             let t = t.to_string();
+             let a = Arc::clone(&self.inductives[&t]);
+@@ -1031,29 +1067,33 @@ impl Kernel {
+             // before this one
+             let mut under = self.variables(a.params + 1);
+             let value = under.pop().expect("the value");
+-            let before = self.projections(&t, &under, value);
++            let own = self.own_levels(&t);
++            let before = self.projections(&t, &own, &under, value);
+             under.extend(&before[..i]);
+             let field = self.instantiate(a.ctors[0].fields[i], &under)?;
+             let of = self.at_params(&t, a.params, 0);
+             let read = self.pis(&[of], field);
+             let id = self.pis(&a.param_types, read);
+             self.primitive_types.insert(key, id);
+-            return Ok(Some(id));
++            return self.at_levels(id, us).map(Some);
+         }
+         if let Some((t, b)) = self.recursor_of(n) {
+-            let u = match levels {
+-                [u] if !self.inductives[t].is_prop() => *u,
+-                [] if self.inductives[t].is_prop() => 0,
+-                _ => return Err(format!("wrong universe arity for {n}")),
+-            };
+-            let key = (n.to_string(), levels.to_vec());
++            // the parameters of the type come first here, then the motive's
++            let own = self.inductives[t].level_params;
++            let prop = self.inductives[t].is_prop();
++            if levels.len() != own as usize + usize::from(!prop) {
++                return Err(format!("wrong universe arity for {n}"));
++            }
++            let u = if prop { 0 } else if own == 0 { levels[0] } else { super::levels::param(own) };
++            let key = (n.to_string(), if own == 0 { levels.to_vec() } else { vec![] });
++            let us = if own == 0 { proverb_store::terms::List(0) } else { us };
+             if let Some(&id) = self.primitive_types.get(&key) {
+-                return Ok(Some(id));
++                return self.at_levels(id, us).map(Some);
+             }
+             let t = t.to_string();
+             let id = self.recursor_type(&t, b, u)?;
+             self.primitive_types.insert(key, id);
+-            return Ok(Some(id));
++            return self.at_levels(id, us).map(Some);
+         }
+         Ok(None)
+     }
+@@ -1088,7 +1128,11 @@ impl Kernel {
+         let (ctor, fields) = self.spine(major);
+         let known = |k: &Self, c: Id| matches!(k.node(c), Node::Constant(c, _) if k.ctor_of.contains_key(&*c));
+         if a.is_structure() && !self.preserve_definitions && !known(self, ctor) {
+-            let fields = self.projections(&t, &args[..n], major);
++            let Node::Constant(_, levels) = self.node(head) else {
++                return Ok(None);
++            };
++            let levels = self.levels(levels);
++            let fields = self.projections(&t, &levels[..a.level_params as usize], &args[..n], major);
+             let out = self.apps(args[n + 1], &fields);
+             return Ok(Some(self.apps(out, &args[major_at + 1..])));
+         }
+@@ -1123,7 +1167,8 @@ impl Kernel {
+         let mut out = self.apps(args[minor], &fields[p..]);
+         // The ctor's type at the actual parameters and fields, to read the
+         // argument types of a recursive field under functions.
+-        let ctor_ty = match self.inductive_constant_type(&c, &[])? {
++        let at = self.levels(ctor_levels);
++        let ctor_ty = match self.inductive_constant_type(&c, &at)? {
+             Some(id) => id,
+             None => self.primitive_type(&c, &self.levels(ctor_levels))?,
+         };
+diff --git a/compiler/crates/core/src/proof_kernel/levels.rs b/compiler/crates/core/src/proof_kernel/levels.rs
+new file mode 100644
+index 0000000000..a7f2a60227
+--- /dev/null
++++ b/compiler/crates/core/src/proof_kernel/levels.rs
+@@ -0,0 +1,141 @@
++//! TRIAL: universe levels with parameters.
++//!
++//! A number below [`OPEN`] is that level. One from there on names a level of
++//! the table: `max(c, P_i + k_i, ..)`, where every parameter is at least 1
++//! (a type is never a proposition), in the one form that equal levels have.
++use std::cell::RefCell;
++use std::collections::HashMap;
++
++pub const OPEN: u32 = 1 << 24;
++
++#[derive(Clone, Default, PartialEq, Eq, Hash)]
++struct Level {
++    least: u32,
++    parts: Vec<(u32, u32)>,
++}
++
++#[derive(Default)]
++struct Table {
++    all: Vec<Level>,
++    index: HashMap<Level, u32>,
++}
++
++thread_local!(static TABLE: RefCell<Table> = RefCell::default());
++
++fn read(l: u32) -> Level {
++    match l.checked_sub(OPEN) {
++        None => Level { least: l, parts: vec![] },
++        Some(at) => TABLE.with(|t| t.borrow().all[at as usize].clone()),
++    }
++}
++
++fn write(mut l: Level) -> u32 {
++    l.parts.sort();
++    // the largest offset of each parameter
++    l.parts.dedup_by(|next, kept| {
++        let same = next.0 == kept.0;
++        if same {
++            kept.1 = kept.1.max(next.1);
++        }
++        same
++    });
++    if l.parts.is_empty() {
++        return l.least;
++    }
++    if l.parts.iter().any(|&(_, k)| k + 1 >= l.least) {
++        l.least = 0;
++    }
++    TABLE.with(|t| {
++        let t = &mut *t.borrow_mut();
++        if let Some(&at) = t.index.get(&l) {
++            return at;
++        }
++        let at = OPEN + t.all.len() as u32;
++        t.all.push(l.clone());
++        t.index.insert(l, at);
++        at
++    })
++}
++
++pub fn param(i: u32) -> u32 {
++    write(Level { least: 0, parts: vec![(i, 0)] })
++}
++
++pub fn succ(l: u32) -> u32 {
++    if l < OPEN {
++        return l + 1;
++    }
++    let mut l = read(l);
++    if l.least > 0 {
++        l.least += 1;
++    }
++    for p in &mut l.parts {
++        p.1 += 1;
++    }
++    write(l)
++}
++
++pub fn max(a: u32, b: u32) -> u32 {
++    if a == b || b == 0 {
++        return a;
++    }
++    if a < OPEN && b < OPEN {
++        return a.max(b);
++    }
++    let (mut a, b) = (read(a), read(b));
++    a.least = a.least.max(b.least);
++    a.parts.extend(b.parts);
++    write(a)
++}
++
++pub fn le(a: u32, b: u32) -> bool {
++    max(a, b) == b
++}
++
++/// `l` with the parameters `us` put in.
++pub fn at(l: u32, us: &[u32]) -> u32 {
++    if l < OPEN {
++        return l;
++    }
++    let l = read(l);
++    let mut out = l.least;
++    for (p, k) in l.parts {
++        let mut u = us[p as usize];
++        for _ in 0..k {
++            u = succ(u);
++        }
++        out = max(out, u);
++    }
++    out
++}
++
++/// One more than the largest parameter of `l`.
++pub fn params(l: u32) -> u32 {
++    if l < OPEN {
++        return 0;
++    }
++    read(l).parts.iter().map(|p| p.0 + 1).max().unwrap_or(0)
++}
++
++pub fn show(l: u32) -> String {
++    if l < OPEN {
++        return l.to_string();
++    }
++    let l = read(l);
++    let mut out: Vec<String> = l.parts.iter().map(|(p, k)| if *k == 0 { format!("P{p}") } else { format!("P{p}+{k}") }).collect();
++    if l.least > 0 { out.push(l.least.to_string()) }
++    out.join("|")
++}
++
++/// `c` or `c,p:k,..`.
++pub fn dump(l: u32) -> String {
++    let l = read(l);
++    let mut out = l.least.to_string();
++    for (p, k) in l.parts { out += &format!(",{p}:{k}"); }
++    out
++}
++
++/// The parameters of `l`.
++pub fn parts(l: u32) -> Vec<u32> {
++    if l < OPEN { vec![] } else { read(l).parts.iter().map(|p| p.0).collect() }
++}
+diff --git a/compiler/crates/core/src/proof_kernel/lift.rs b/compiler/crates/core/src/proof_kernel/lift.rs
+new file mode 100644
+index 0000000000..bbed6b81b3
+--- /dev/null
++++ b/compiler/crates/core/src/proof_kernel/lift.rs
+@@ -0,0 +1,948 @@
++//! TRIAL: rewrite checked declarations so that each type parameter may be of
++//! any level, and measure what the kernel spends on both forms.
++use super::inductive::Ctor;
++use super::*;
++use std::time::Instant;
++
++pub struct Decl {
++    pub name: String,
++    pub ty: Id,
++    pub value: Id,
++    pub opaque: bool,
++}
++pub struct Ind {
++    pub name: String,
++    pub params: u32,
++    pub ty: Id,
++    pub ctors: Vec<(String, Id)>,
++    pub after: Option<String>,
++}
++pub struct Judged {
++    pub at: String,
++    pub term: Id,
++    pub ty: Id,
++}
++#[derive(Default)]
++pub struct Corpus {
++    pub inductives: Vec<Ind>,
++    pub definitions: Vec<Decl>,
++    pub judgements: Vec<Judged>,
++}
++
++#[derive(Default)]
++pub struct Loader {
++    k: Kernel,
++    ids: Vec<Id>,
++}
++
++impl Loader {
++    /// One node a line, over the ones before it.
++    pub fn read(text: &str) -> Loader {
++        let mut l = Loader::default();
++        let st = &mut l.k.store;
++        for line in text.lines() {
++            let mut w = line.split(' ');
++            let kind = w.next().unwrap();
++            let rest: Vec<&str> = w.collect();
++            let n = |i: usize| rest[i].parse::<u32>().unwrap();
++            let at = |i: usize| l.ids[n(i) as usize];
++            let id = match kind {
++                "S" => st.sort(n(0)),
++                "B" => st.bound(n(0)),
++                "C" => {
++                    let levels: Vec<u32> = (1..rest.len()).map(n).collect();
++                    st.constant(&rest[0].replace('\u{1}', " "), &levels)
++                }
++                "A" => st.call(at(0), &[at(1)]),
++                "L" => st.lam(at(0), at(1)),
++                "P" => st.pi(at(0), at(1)),
++                "E" => st.let_e(at(0), at(1), at(2)),
++                "N" => st.nat(rest[0]),
++                _ => st.sort(0),
++            };
++            l.ids.push(id);
++        }
++        l
++    }
++    pub fn id(&self, i: u64) -> Id {
++        self.ids[i as usize]
++    }
++}
++
++/// How many type parameters are lifted, and how many had to stay.
++#[derive(Default, Debug)]
++pub struct Counts {
++    pub all: usize,
++    pub with_types: usize,
++    pub lifted: usize,
++    pub partly: usize,
++    pub some: Vec<(String, usize, usize)>,
++    pub refused: Vec<(String, String)>,
++    /// Those whose type parameters all take ordinary types by the rule.
++    pub ordinary: Vec<String>,
++    pub broken: Vec<(String, String)>,
++}
++
++struct Lift {
++    k: Kernel,
++    /// The type parameters of each declaration that have a level parameter.
++    poly: HashMap<String, Vec<usize>>,
++    memo: HashMap<(Id, u32), Id>,
++    free: HashMap<Id, u32>,
++    /// The type parameters of each declaration, with a level parameter or not.
++    fam: HashMap<String, Vec<usize>>,
++    /// The level parameters given where only an ordinary type is taken.
++    forced: Vec<u32>,
++}
++
++impl Lift {
++    fn free(&mut self, e: Id) -> u32 {
++        if let Some(&n) = self.free.get(&e) {
++            return n;
++        }
++        let n = match self.k.store.view(e) {
++            View::Bound { index } => index + 1,
++            View::App { r#fn, args } => {
++                let args = self.k.store.args(args);
++                let f = self.free(r#fn);
++                args.iter().map(|&a| self.free(a)).fold(f, u32::max)
++            }
++            View::Lam { domain, body } | View::Pi { domain, body } => {
++                self.free(domain).max(self.free(body).saturating_sub(1))
++            }
++            View::LetE { r#type, value, body } => (self.free(r#type).max(self.free(value)))
++                .max(self.free(body).saturating_sub(1)),
++            _ => 0,
++        };
++        self.free.insert(e, n);
++        n
++    }
++    fn list(&mut self, env: &[Id]) -> Values {
++        env.iter().fold(Values::NONE, |l, &v| self.k.values.push(l, v))
++    }
++    fn go(&mut self, e: Id, env: &mut Vec<Id>) -> Result<Id> {
++        let open = self.free(e);
++        let key = (e, if open == 0 { 0 } else { self.list(env).number });
++        if let Some(&v) = self.memo.get(&key) {
++            return Ok(v);
++        }
++        let out = match self.k.store.view(e) {
++            View::Sort { level } => self.k.sort(level)?,
++            View::Bound { index } => env[env.len() - 1 - index as usize],
++            View::Nat { value } => {
++                let digits: BigUint = self.k.store.digits(value).parse().unwrap();
++                self.k.mk_nat(digits)
++            }
++            View::Constant { name, levels } => self.call(name, levels, &[])?,
++            View::App { r#fn, args } => {
++                let args = self.k.store.args(args);
++                let mut given = vec![];
++                for &a in args.iter() {
++                    given.push(self.go(a, env)?);
++                }
++                match self.k.store.view(r#fn) {
++                    View::Constant { name, levels } => self.call(name, levels, &given)?,
++                    _ => {
++                        let f = self.applied(r#fn, &given, env)?;
++                        self.k.apps(f, &given)
++                    }
++                }
++            }
++            View::Lam { domain, body } => {
++                let d = self.go(domain, env)?;
++                let b = self.under(d, None, body, env)?;
++                self.k.intern(Node::Lam(d, b))
++            }
++            View::Pi { domain, body } => {
++                let d = self.go(domain, env)?;
++                let b = self.under(d, None, body, env)?;
++                self.k.intern(Node::Pi(d, b))
++            }
++            View::LetE { r#type, value, body } => {
++                let t = self.go(r#type, env)?;
++                let v = self.go(value, env)?;
++                let b = self.under(t, Some(v), body, env)?;
++                self.k.intern(Node::Let(t, v, b))
++            }
++            View::Local { .. } => return Err("a local in the corpus".into()),
++        };
++        self.memo.insert(key, out);
++        Ok(out)
++    }
++    /// `f` where it is applied to `args`: a parameter of an inlined
++    /// definition takes the level of its argument.
++    fn applied(&mut self, f: Id, args: &[Id], env: &mut Vec<Id>) -> Result<Id> {
++        let (View::Lam { domain, body }, Some((a, rest))) = (self.k.store.view(f), args.split_first()) else {
++            return self.go(f, env);
++        };
++        let d = match self.is_family(domain) {
++            true => {
++                let l = self.level_of(Some(a));
++                self.raised(domain, l, env)?
++            }
++            false => self.go(domain, env)?,
++        };
++        let x = self.k.local(env.len() as u32, d, None)?;
++        env.push(x);
++        let b = self.applied(body, rest, env);
++        env.pop();
++        let b = self.k.close(b?, &[x], 0)?;
++        Ok(self.k.intern(Node::Lam(d, b)))
++    }
++    fn under(&mut self, d: Id, v: Option<Id>, body: Id, env: &mut Vec<Id>) -> Result<Id> {
++        let x = self.k.local(env.len() as u32, d, v)?;
++        env.push(x);
++        let b = self.go(body, env);
++        env.pop();
++        self.k.close(b?, &[x], 0)
++    }
++    /// The level of the types that `f` gives, or 1.
++    fn level_of(&mut self, f: Option<&Id>) -> u32 {
++        let Some(&f) = f else { return 1 };
++        let mut at = |k: &mut Kernel| -> Result<u32> {
++            let mut ty = k.known_type(f)?;
++            loop {
++                ty = k.whnf(ty)?;
++                match k.node(ty) {
++                    Node::Sort(l) => return Ok(l),
++                    Node::Pi(d, b) => {
++                        let x = k.level(ty);
++                        let x = k.local(x, d, None)?;
++                        ty = k.instantiate(b, &[x])?;
++                    }
++                    _ => return Err("no family".into()),
++                }
++            }
++        };
++        at(&mut self.k).unwrap_or(1)
++    }
++    fn call(&mut self, name: proverb_store::terms::Sym, levels: List, args: &[Id]) -> Result<Id> {
++        let name = self.k.store.name(name).to_owned();
++        let old = self.k.levels(levels);
++        let mut to = name.clone();
++        let mut l = |s: &mut Self, i: usize| s.level_of(args.get(i));
++        let new = match name.as_str() {
++            "Eq" | "Eq.refl" | "False.elim" | "Bool.rec" | "Nat.rec" | "Int.rec" if !args.is_empty() => {
++                vec![l(self, 0)]
++            }
++            "Eq.rec" if args.len() > 2 => vec![l(self, 2), l(self, 0)],
++            "PUnit.rec" if !args.is_empty() => vec![l(self, 0), old[1]],
++            "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd" if args.len() > 1 => {
++                vec![l(self, 0), l(self, 1)]
++            }
++            "funext" | "semanticFunext" if args.len() > 1 => {
++                to = "polyFunext".into();
++                vec![l(self, 0), l(self, 1)]
++            }
++            _ => {
++                let owner = self.k.inductive_of(&name).map(str::to_owned);
++                let rec = self.k.recursor_of(&name).map(|(t, b)| (t.to_owned(), b));
++                let at = self.poly.get(owner.as_deref().unwrap_or(&name)).cloned();
++                let at = at.unwrap_or_default();
++                let fam = self.fam.get(owner.as_deref().unwrap_or(&name)).cloned().unwrap_or_default();
++                for i in fam.into_iter().filter(|i| !at.contains(i) && *i < args.len()) {
++                    let given = l(self, i);
++                    self.forced.extend(levels::parts(given));
++                }
++                let mut new: Vec<u32> = at.iter().map(|&i| l(self, i)).collect();
++                match rec {
++                    Some((t, b)) if !old.is_empty() => {
++                        let at = self.k.inductives[&t].source.params + b;
++                        new.push(if args.len() > at as usize { l(self, at as usize) } else { old[0] });
++                    }
++                    None if owner.is_none() && new.is_empty() => new = old,
++                    _ => {}
++                }
++                new
++            }
++        };
++        let f = self.k.mk_constant(&to, &new);
++        Ok(self.k.apps(f, args))
++    }
++
++    /// The domain `d`, a family of types of level 1, as one of level `l`.
++    fn raised(&mut self, d: Id, l: u32, env: &mut Vec<Id>) -> Result<Id> {
++        match self.k.store.view(d) {
++            View::Sort { .. } => self.k.sort(l),
++            View::Pi { domain, body } => {
++                let d = self.go(domain, env)?;
++                let x = self.k.local(env.len() as u32, d, None)?;
++                env.push(x);
++                let b = self.raised(body, l, env);
++                env.pop();
++                let b = self.k.close(b?, &[x], 0)?;
++                Ok(self.k.intern(Node::Pi(d, b)))
++            }
++            _ => Err("no family".into()),
++        }
++    }
++    fn is_family(&self, mut d: Id) -> bool {
++        loop {
++            match self.k.store.view(d) {
++                View::Sort { level } => return level == 1,
++                View::Pi { body, .. } => d = body,
++                _ => return false,
++            }
++        }
++    }
++    /// The positions of the type parameters in the telescope of `ty`.
++    fn families(&self, mut ty: Id) -> Vec<usize> {
++        let mut out = vec![];
++        let mut i = 0;
++        loop {
++            match self.k.store.view(ty) {
++                View::Pi { domain, body } => {
++                    if self.is_family(domain) {
++                        out.push(i);
++                    }
++                    ty = body;
++                    i += 1;
++                }
++                View::LetE { body, .. } => ty = body,
++                _ => return out,
++            }
++        }
++    }
++
++    /// The positions of the types that a run-time type parameter brings: its
++    /// snapshot type and its model type, with the model function after them.
++    fn stored(&self, mut ty: Id) -> Vec<usize> {
++        let mut doms = vec![];
++        while let View::Pi { domain, body } = self.k.store.view(ty) {
++            doms.push(domain);
++            ty = body;
++        }
++        let sort = |d: Id| matches!(self.k.store.view(d), View::Sort { level: 1 });
++        let mut out = vec![];
++        for i in 0..doms.len().saturating_sub(2) {
++            let View::Pi { domain, .. } = self.k.store.view(doms[i + 2]) else { continue };
++            if sort(doms[i]) && sort(doms[i + 1]) && matches!(self.k.store.view(domain), View::Bound { index: 1 }) {
++                out.extend([i, i + 1]);
++            }
++        }
++        // but for an associated type that its trait bounds by `Charter`
++        for (at, &d) in doms.iter().enumerate() {
++            let View::App { r#fn, args } = self.k.store.view(d) else { continue };
++            let View::Constant { name, .. } = self.k.store.view(r#fn) else { continue };
++            let which = match self.k.store.name(name) {
++                "foundation::corp::Corp.interface" => 1,
++                "Charter.interface" => 0,
++                _ => continue,
++            };
++            let args = self.k.store.args(args);
++            if let Some(View::Bound { index }) = args.get(which).map(|&a| self.k.store.view(a)) {
++                let model = at - 1 - index as usize;
++                out.retain(|&i| i != model && i + 1 != model);
++            }
++        }
++        out
++    }
++
++    /// `term : ty` with the parameters at `at` raised.
++    fn pair(&mut self, term: Id, ty: Id, at: &[usize]) -> Result<(Id, Id)> {
++        let (mut term, mut ty) = (term, ty);
++        let mut env = vec![];
++        let mut entries = vec![];
++        let mut i = 0;
++        loop {
++            match (self.k.store.view(term), self.k.store.view(ty)) {
++                (View::Lam { domain, body }, View::Pi { domain: d2, body: b2 }) if domain == d2 => {
++                    let d = match at.iter().position(|&p| p == i) {
++                        Some(p) => self.raised(domain, levels::param(p as u32), &mut env)?,
++                        None => self.go(domain, &mut env)?,
++                    };
++                    entries.push((d, None));
++                    env.push(self.k.local(env.len() as u32, d, None)?);
++                    (term, ty) = (body, b2);
++                    i += 1;
++                }
++                (
++                    View::LetE { r#type, value, body },
++                    View::LetE { r#type: t2, value: v2, body: b2 },
++                ) if r#type == t2 && value == v2 => {
++                    let t = self.go(r#type, &mut env)?;
++                    let v = self.go(value, &mut env)?;
++                    entries.push((t, Some(v)));
++                    env.push(self.k.local(env.len() as u32, t, Some(v))?);
++                    (term, ty) = (body, b2);
++                }
++                _ => break,
++            }
++        }
++        if at.iter().any(|&p| p >= i) {
++            return Err("a type parameter the value does not bind".into());
++        }
++        let body = self.go(term, &mut env)?;
++        let result = match self.k.store.view(ty) {
++            View::Sort { level } if level > 0 => {
++                let t = self.k.known_type(body)?;
++                self.k.whnf(t)?
++            }
++            _ => self.go(ty, &mut env)?,
++        };
++        let (mut term, mut ty) = (self.k.close(body, &env, 0)?, self.k.close(result, &env, 0)?);
++        for (i, (d, v)) in entries.into_iter().enumerate().rev() {
++            let d = self.k.close(d, &env[..i], 0)?;
++            (term, ty) = match v {
++                None => (self.k.intern(Node::Lam(d, term)), self.k.intern(Node::Pi(d, ty))),
++                Some(v) => {
++                    let v = self.k.close(v, &env[..i], 0)?;
++                    (self.k.intern(Node::Let(d, v, term)), self.k.intern(Node::Let(d, v, ty)))
++                }
++            };
++        }
++        Ok((term, ty))
++    }
++    /// Goes through the types of a signature, for `forced`.
++    fn header(&mut self, mut ty: Id, at: &[usize]) -> Result<()> {
++        self.memo.clear();
++        let (mut env, mut i) = (vec![], 0);
++        loop {
++            match self.k.store.view(ty) {
++                View::Pi { domain, body } => {
++                    let d = match at.iter().position(|&p| p == i) {
++                        Some(p) => self.raised(domain, levels::param(p as u32), &mut env)?,
++                        None => self.go(domain, &mut env)?,
++                    };
++                    env.push(self.k.local(env.len() as u32, d, None)?);
++                    (ty, i) = (body, i + 1);
++                }
++                View::LetE { r#type, value, body } => {
++                    let t = self.go(r#type, &mut env)?;
++                    let v = self.go(value, &mut env)?;
++                    env.push(self.k.local(env.len() as u32, t, Some(v))?);
++                    ty = body;
++                }
++                _ => {
++                    self.go(ty, &mut env)?;
++                    self.memo.clear();
++                    return Ok(());
++                }
++            }
++        }
++    }
++    fn checked(&mut self, term: Id, ty: Id, at: &[usize]) -> Result<(Id, Id)> {
++        let (term, ty) = self.pair(term, ty, at)?;
++        self.k.check(term, ty)?;
++        Ok((term, ty))
++    }
++    /// The most type parameters that can be raised: all, all but one, none.
++    fn best(&mut self, name: &str, term: Id, ty: Id, c: &mut Counts) -> Result<(Id, Id, Vec<usize>)> {
++        c.all += 1;
++        let mut at = self.families(ty);
++        self.fam.insert(name.into(), at.clone());
++        let any = at.len();
++        if std::env::var("RULE").is_ok() {
++            let stored = self.stored(ty);
++            at.retain(|i| !stored.contains(i));
++            // what the signature puts where only an ordinary type fits
++            while !at.is_empty() {
++                self.forced.clear();
++                self.header(ty, &at)?;
++                let forced: Vec<usize> = self.forced.iter().map(|&p| at[p as usize]).collect();
++                if forced.is_empty() { break }
++                if std::env::var("USE").is_ok() { println!("FORCED {name} {forced:?} of {at:?}"); }
++                at.retain(|i| !forced.contains(i));
++            }
++        }
++        if at.is_empty() && any > 0 { c.ordinary.push(name.into()); }
++        if !at.is_empty() {
++            c.with_types += 1;
++            WHY.with(|w| w.set(c.refused.len() < 60 && std::env::var("WHY").is_ok()));
++            let first = self.checked(term, ty, &at);
++            WHY.with(|w| w.set(false));
++            if first.is_err() && std::env::var("WHY").is_ok() { eprintln!("^^ {name} at {at:?}"); }
++            let why = match first {
++                Ok((t, y)) => {
++                    c.lifted += 1;
++                    return Ok((t, y, at));
++                }
++                Err(why) => why,
++            };
++            if at.len() > 1 {
++                for drop in 0..at.len() {
++                    let mut some = at.clone();
++                    some.remove(drop);
++                    WHY.with(|w| w.set(std::env::var("WHY").is_ok() && (name.contains("may_write") || name.contains("VacantBox.snap.get#ptr"))));
++                    let tried = self.checked(term, ty, &some);
++                    WHY.with(|w| w.set(false));
++                    if let (Err(e), true) = (&tried, std::env::var("WHY").is_ok()) { eprintln!("^^ {name} with {some:?}: {e}"); }
++                    if let Ok((t, y)) = tried {
++                        c.partly += 1;
++                        c.some.push((name.into(), drop, at.len()));
++                        return Ok((t, y, some));
++                    }
++                }
++            }
++            c.refused.push((name.into(), why));
++        }
++        let r = self.checked(term, ty, &[]);
++        if let Err(why) = &r {
++            c.broken.push((name.into(), why.clone()));
++        }
++        r.map(|(t, y)| (t, y, vec![]))
++    }
++
++    fn inductive(&mut self, i: &Ind, at: &[usize]) -> Result<Inductive> {
++        // the level: the largest of its fields'
++        let (mut domains, mut ty) = (vec![], i.ty);
++        let mut env = vec![];
++        for p in 0..i.params as usize {
++            let View::Pi { domain, body } = self.k.store.view(ty) else { unreachable!() };
++            let d = match at.iter().position(|&q| p == q) {
++                Some(q) => self.raised(domain, levels::param(q as u32), &mut env)?,
++                None => self.go(domain, &mut env)?,
++            };
++            domains.push(d);
++            env.push(self.k.local(p as u32, d, None)?);
++            ty = body;
++        }
++        let View::Sort { level: old } = self.k.store.view(ty) else {
++            return Err("an indexed proposition".into());
++        };
++        let mut level = old;
++        for _ in 0..6 {
++            self.k.inferred.clear();
++            self.k.known_types.clear();
++            self.k.compared.clear();
++            self.memo.clear();
++            let sort = self.k.sort(level)?;
++            let close = |s: &mut Self, mut body: Id, n: usize| -> Result<Id> {
++                body = s.k.close(body, &env[..n], 0)?;
++                for p in (0..n).rev() {
++                    let d = s.k.close(domains[p], &env[..p], 0)?;
++                    body = s.k.intern(Node::Pi(d, body));
++                }
++                Ok(body)
++            };
++            let own = close(self, sort, env.len())?;
++            self.poly.insert(i.name.clone(), at.to_vec());
++            self.k.level_arity.insert(i.name.clone(), at.len() as u32);
++            self.k.inductive_types.insert(i.name.clone(), own);
++            let mut next = level;
++            let mut ctors = vec![];
++            for (name, ty) in &i.ctors {
++                let mut ty = *ty;
++                let mut env2 = env.clone();
++                for _ in 0..i.params {
++                    let View::Pi { body, .. } = self.k.store.view(ty) else { unreachable!() };
++                    ty = body;
++                }
++                let mut fields = vec![];
++                while let View::Pi { domain, body } = self.k.store.view(ty) {
++                    let d = self.go(domain, &mut env2)?;
++                    if old > 0 {
++                        next = levels::max(next, self.k.sort_at(d, false)?);
++                    }
++                    fields.push(d);
++                    env2.push(self.k.local(env2.len() as u32, d, None)?);
++                    ty = body;
++                }
++                let mut out = self.go(ty, &mut env2)?;
++                out = self.k.close(out, &env2, 0)?;
++                for (n, d) in fields.into_iter().enumerate().rev() {
++                    let d = self.k.close(d, &env2[..env.len() + n], 0)?;
++                    out = self.k.intern(Node::Pi(d, out));
++                }
++                for p in (0..env.len()).rev() {
++                    let d = self.k.close(domains[p], &env[..p], 0)?;
++                    out = self.k.intern(Node::Pi(d, out));
++                }
++                ctors.push((name.clone(), out));
++            }
++            if next == level {
++                let out = Inductive {
++                    name: i.name.clone(),
++                    params: i.params,
++                    r#type: self.k.output(own).into(),
++                    ctors: ctors.into_iter().map(|(name, t)| Ctor { name, r#type: self.k.output(t).into() }).collect(),
++                    after: i.after.clone(),
++                };
++                self.k.inductive_types.remove(&i.name);
++                self.k.level_arity.remove(&i.name);
++                return Ok(out);
++            }
++            level = next;
++        }
++        Err("no level".into())
++    }
++    fn admit(&mut self, i: &Ind, c: &mut Counts) -> Result<Inductive> {
++        c.all += 1;
++        let mut at = self.families(i.ty);
++        c.with_types += usize::from(!at.is_empty());
++        self.fam.insert(i.name.clone(), at.clone());
++        if std::env::var("RULE").is_ok() {
++            // a trait's own type parameters go by their bounds
++            if i.name.ends_with(".interface") {
++                let name = i.name.strip_prefix("$semantic.").unwrap_or(&i.name).trim_end_matches(".interface");
++                match name.rsplit("::").next().unwrap() {
++                    // the ones that give `Logical`
++                    "PartialEquiv" | "Equiv" | "ExactEquiv" | "TotalOrder" | "DecidableEq" | "Charter" | "Sum" | "Difference"
++                    | "Product" | "Quotient" | "Remainder" | "Negation" | "Intersection" | "Union" | "SymmetricDifference"
++                    | "ShiftLeft" | "ShiftRight" | "Complement" | "Widen" => {}
++                    // `Stake`; `S` and `I`
++                    "Corp" => at.retain(|&i| i == 1),
++                    "State" => at.retain(|&i| i > 0),
++                    _ => at.clear(),
++                }
++            }
++            // a field that needs an ordinary type
++            loop {
++                self.forced.clear();
++                let _ = self.inductive(i, &at);
++                self.memo.clear();
++                let forced: Vec<usize> = self.forced.iter().map(|&p| at[p as usize]).collect();
++                if forced.is_empty() { break }
++                if std::env::var("USE").is_ok() { println!("FORCED {} {forced:?} of {at:?}", i.name); }
++                at.retain(|i| !forced.contains(i));
++            }
++            if at.is_empty() { c.ordinary.push(i.name.clone()); }
++        }
++        let mut tries = vec![at.clone()];
++        if at.len() > 1 {
++            for drop in 0..at.len() {
++                let mut some = at.clone();
++                some.remove(drop);
++                tries.push(some);
++            }
++        }
++        if !at.is_empty() {
++            tries.push(vec![]);
++        }
++        let n = tries.len();
++        let mut why = String::new();
++        for (t, at) in tries.into_iter().enumerate() {
++            let made = self.inductive(i, &at).and_then(|d| self.k.admit_inductive(&d).map(|()| d));
++            self.memo.clear();
++            match made {
++                Ok(d) => {
++                    if !at.is_empty() {
++                        if t == 0 { c.lifted += 1 } else { c.partly += 1 }
++                    } else if n > 1 {
++                        c.refused.push((i.name.clone(), why));
++                    }
++                    self.poly.insert(i.name.clone(), at);
++                    return Ok(d);
++                }
++                Err(e) => {
++                    if t == 0 { why = e }
++                    self.k.inductive_types.remove(&i.name);
++                    self.k.level_arity.remove(&i.name);
++                }
++            }
++        }
++        c.broken.push((i.name.clone(), why.clone()));
++        Err(why)
++    }
++}
++
++/// A corpus with its inductive declarations as the kernel takes them.
++pub struct Ready {
++    pub inductives: Vec<Inductive>,
++    pub definitions: Vec<Decl>,
++    pub judgements: Vec<Judged>,
++}
++
++pub struct Trial {
++    store: Arc<Store>,
++    pub plain: Ready,
++    pub lifted: Ready,
++    pub inductives: Counts,
++    pub definitions: Counts,
++    pub judgements: Counts,
++}
++
++pub fn lift(l: Loader, corpus: Corpus) -> Result<Trial> {
++    let mut plain = Ready { inductives: vec![], definitions: vec![], judgements: vec![] };
++    for i in &corpus.inductives {
++        let tree = |id| stored::unfold(&l.k.store, id).unwrap();
++        plain.inductives.push(Inductive {
++            name: i.name.clone(),
++            params: i.params,
++            r#type: tree(i.ty).into(),
++            ctors: (i.ctors.iter()).map(|(n, t)| Ctor { name: n.clone(), r#type: tree(*t).into() }).collect(),
++            after: i.after.clone(),
++        });
++    }
++    let mut x = Lift { k: l.k, poly: HashMap::default(), memo: HashMap::default(), free: HashMap::default(), fam: HashMap::default(), forced: vec![] };
++    let (mut ci, mut cd, mut cj) = (Counts::default(), Counts::default(), Counts::default());
++    let mut lifted = Ready { inductives: vec![], definitions: vec![], judgements: vec![] };
++    let after = |x: &mut Lift, name: Option<&str>, ci: &mut Counts, out: &mut Vec<Inductive>| {
++        for i in corpus.inductives.iter().filter(|i| i.after.as_deref() == name) {
++            if let Ok(d) = x.admit(i, ci) {
++                out.push(d);
++            }
++        }
++    };
++    after(&mut x, None, &mut ci, &mut lifted.inductives);
++    for d in &corpus.definitions {
++        if let Ok((value, ty, at)) = x.best(&d.name, d.value, d.ty, &mut cd) {
++            let params = at.len() as u32;
++            x.poly.insert(d.name.clone(), at);
++            let source = Arc::new(Definition {
++                name: d.name.clone(),
++                r#type: Term::Sort { level: 0 }.into(),
++                value: Term::Sort { level: 0 }.into(),
++                opaque_body: d.opaque,
++            });
++            let native = ["Nat.modGo", "Nat.divGo", "Nat.mod", "Nat.div", "Nat.bitwiseGo", "Nat.land", "Nat.lor", "Nat.xor"].contains(&d.name.as_str());
++            x.k.definitions.insert(d.name.clone(), Admitted { source, ty, value, opaque: d.opaque, params, native });
++            lifted.definitions.push(Decl { name: d.name.clone(), ty, value, opaque: d.opaque });
++        }
++        after(&mut x, Some(&d.name), &mut ci, &mut lifted.inductives);
++    }
++    for j in &corpus.judgements {
++        if let Ok((term, ty, _)) = x.best(&j.at, j.term, j.ty, &mut cj) {
++            lifted.judgements.push(Judged { at: j.at.clone(), term, ty });
++        }
++    }
++    plain.definitions = corpus.definitions;
++    plain.judgements = corpus.judgements;
++    let store = Arc::new(std::mem::take(&mut x.k.store));
++    Ok(Trial { store, plain, lifted, inductives: ci, definitions: cd, judgements: cj })
++}
++
++impl Trial {
++    /// Time to check the declarations, and then the judgements.
++    pub fn time(&self, r: &Ready) -> (f64, f64, usize, u64) {
++        let mut k = Kernel { store: Store::over_sealed(Arc::clone(&self.store)), ..Kernel::default() };
++        let none = Context::default();
++        let mut failed = 0;
++        AT_LEVELS.with(|n| n.set(0));
++        let start = Instant::now();
++        let after = |k: &mut Kernel, name: Option<&str>, failed: &mut usize| {
++            for i in r.inductives.iter().filter(|i| i.after.as_deref() == name) {
++                if let Err(e) = k.admit_inductive(i) {
++                    *failed += 1;
++                    if *failed < 5 { eprintln!("{}: {e}", i.name) }
++                }
++            }
++        };
++        let grouped: HashSet<&str> = r.inductives.iter().filter_map(|i| i.after.as_deref()).collect();
++        after(&mut k, None, &mut failed);
++        for d in &r.definitions {
++            let mut admit = || -> Result<()> {
++                let ty = k.take(&none, d.ty)?;
++                let value = k.take(&none, d.value)?;
++                k.check(value, ty)?;
++                let params = k.needs(ty).params().max(k.needs(value).params());
++                let source = Arc::new(Definition {
++                    name: d.name.clone(),
++                    r#type: Term::Sort { level: 0 }.into(),
++                    value: Term::Sort { level: 0 }.into(),
++                    opaque_body: d.opaque,
++                });
++                let native = ["Nat.modGo", "Nat.divGo", "Nat.mod", "Nat.div", "Nat.bitwiseGo", "Nat.land", "Nat.lor", "Nat.xor"].contains(&d.name.as_str());
++                k.definitions.insert(d.name.clone(), Admitted { source, ty, value, opaque: d.opaque, params, native });
++                Ok(())
++            };
++            if let Err(e) = admit() {
++                failed += 1;
++                if failed < 5 { eprintln!("{}: {e}", d.name) }
++            }
++            if grouped.contains(d.name.as_str()) {
++                after(&mut k, Some(&d.name), &mut failed);
++            }
++        }
++        let first = start.elapsed().as_secs_f64();
++        let start = Instant::now();
++        let mut by: std::collections::BTreeMap<String, f64> = Default::default();
++        for j in &r.judgements {
++            let began = Instant::now();
++            struct Add<'a>(&'a mut f64, Instant);
++            impl Drop for Add<'_> { fn drop(&mut self) { *self.0 += self.1.elapsed().as_secs_f64() } }
++            let key: Vec<&str> = j.at.split("::").take(2).collect();
++            let _add = Add(by.entry(key.join("::")).or_default(), began);
++            let mut check = || -> Result<()> {
++                let ty = k.take(&none, j.ty)?;
++                let term = k.take(&none, j.term)?;
++                k.check(term, ty)
++            };
++            if let Err(e) = check() {
++                failed += 1;
++                if failed < 5 { eprintln!("{}: {e}", j.at) }
++            }
++        }
++        if std::env::var("BY").is_ok() { let mut by: Vec<_> = by.into_iter().collect(); by.sort_by(|a, b| b.1.total_cmp(&a.1)); for (k, t) in by.iter().take(16) { println!("BY {k} {:.0} ms", t * 1000.0) } }
++        (first, start.elapsed().as_secs_f64(), failed, AT_LEVELS.with(|n| n.get()))
++    }
++}
++
++impl Trial {
++    pub fn size(&self) -> String {
++        let ids: Vec<Id> = (self.plain.definitions.iter().flat_map(|d| [d.ty, d.value]))
++            .chain(self.plain.judgements.iter().flat_map(|j| [j.term, j.ty])).collect();
++        let (mut seen, mut lists, mut todo) = (HashSet::<Id>::default(), HashSet::<Vec<u32>>::default(), ids);
++        let mut constants = (0usize, 0usize);
++        while let Some(id) = todo.pop() {
++            if !seen.insert(id) { continue }
++            match self.store.view(id) {
++                View::Constant { levels, .. } => {
++                    let l = self.store.items(levels).to_vec();
++                    constants.0 += 1;
++                    constants.1 += usize::from(!l.is_empty());
++                    lists.insert(l);
++                }
++                View::App { r#fn, args } => { todo.push(r#fn); todo.extend(self.store.args(args)) }
++                View::Lam { domain, body } | View::Pi { domain, body } => todo.extend([domain, body]),
++                View::LetE { r#type, value, body } => todo.extend([r#type, value, body]),
++                _ => {}
++            }
++        }
++        format!("{} terms, {} constants of which {} have levels, {} distinct lists", seen.len(), constants.0, constants.1, lists.len())
++    }
++}
++
++/// `r` with its terms alone in a new store.
++pub fn alone(t: &Trial, r: &Ready) -> Trial {
++    let mut to = Store::new();
++    let mut copying = proverb_store::terms::Copying::new(&t.store, &to);
++    let mut copy = |id| to.copy(&t.store, id, &mut copying);
++    let definitions = r.definitions.iter().map(|d| Decl { name: d.name.clone(), ty: copy(d.ty), value: copy(d.value), opaque: d.opaque }).collect();
++    let judgements = r.judgements.iter().map(|j| Judged { at: j.at.clone(), term: copy(j.term), ty: copy(j.ty) }).collect();
++    Trial {
++        store: Arc::new(to),
++        plain: Ready { inductives: r.inductives.clone(), definitions, judgements },
++        lifted: Ready { inductives: vec![], definitions: vec![], judgements: vec![] },
++        inductives: Counts::default(), definitions: Counts::default(), judgements: Counts::default(),
++    }
++}
++
++/// Whether `$semantic.X` is `X` with some levels put in, names aside.
++pub fn copies(t: &Trial) -> Vec<(String, Option<Vec<u32>>)> {
++    fn at(t: &Term, us: &[u32]) -> Term {
++        let go = |t: &Term| Box::new(at(t, us));
++        match t {
++            Term::Sort { level } => Term::Sort { level: levels::at(*level, us) },
++            Term::Constant { name, .. } => Term::Constant { name: name.replace("$semantic.", ""), levels: vec![] },
++            Term::App { r#fn, arg } => Term::App { r#fn: go(r#fn), arg: go(arg) },
++            Term::Lam { domain, body } => Term::Lam { domain: go(domain), body: go(body) },
++            Term::Pi { domain, body } => Term::Pi { domain: go(domain), body: go(body) },
++            Term::LetE { r#type, value, body } => Term::LetE { r#type: go(r#type), value: go(value), body: go(body) },
++            t => t.clone(),
++        }
++    }
++    let mut out = vec![];
++    for copy in &t.plain.inductives {
++        let Some(name) = copy.name.strip_prefix("$semantic.") else { continue };
++        let Some(x) = t.lifted.inductives.iter().find(|i| i.name == name) else {
++            out.push((name.to_owned(), None));
++            continue;
++        };
++        let all = |i: &Inductive, us: &[u32]| -> Vec<Term> {
++            std::iter::once(at(&i.r#type, us)).chain(i.ctors.iter().map(|c| at(&c.r#type, us))).collect()
++        };
++        let n = x.params as usize;
++        let found = (0..1u32 << n)
++            .map(|b| (0..n).map(|i| 1 + (b >> i & 1)).collect::<Vec<u32>>())
++            .find(|us| all(x, us) == all(copy, us));
++        out.push((name.to_owned(), found));
++    }
++    out
++}
++
++/// The declarations whose types name a constant with `what` in it.
++pub fn naming(t: &Trial, what: &str) -> Vec<String> {
++    fn has(s: &Store, id: Id, what: &str, seen: &mut HashSet<Id>) -> bool {
++        if !seen.insert(id) { return false }
++        match s.view(id) {
++            View::Constant { name, .. } => s.name(name) == what,
++            View::App { r#fn, args } => has(s, r#fn, what, seen) || s.args(args).iter().any(|&a| has(s, a, what, seen)),
++            View::Lam { domain, body } | View::Pi { domain, body } => has(s, domain, what, seen) || has(s, body, what, seen),
++            View::LetE { r#type, value, body } => has(s, r#type, what, seen) || has(s, value, what, seen) || has(s, body, what, seen),
++            _ => false,
++        }
++    }
++    t.plain.definitions.iter().filter(|d| has(&t.store, d.ty, what, &mut HashSet::default())).map(|d| d.name.clone()).collect()
++}
++
++/// For Lean: nodes, one a line, then declarations and judgements.
++pub fn dump(t: &Trial, path: &str) {
++    use std::io::Write;
++    let mut st = Store::over_sealed(Arc::clone(&t.store));
++    let mut decls = vec![];
++    let mut roots = vec![];
++    let mut induct = |st: &mut Store, i: &Inductive, roots: &mut Vec<Id>| {
++        let ty = stored::intern(st, &i.r#type).unwrap();
++        roots.push(ty);
++        let ctors: Vec<(String, Id)> = i.ctors.iter().map(|c| { let id = stored::intern(st, &c.r#type).unwrap(); roots.push(id); (c.name.clone(), id) }).collect();
++        (i.name.clone(), i.params, ty, ctors)
++    };
++    enum D { I((String, u32, Id, Vec<(String, Id)>)), F(String, Id, Id, bool) }
++    let r = &t.plain;
++    for i in r.inductives.iter().filter(|i| i.after.is_none()) { decls.push(D::I(induct(&mut st, i, &mut roots))); }
++    for d in &r.definitions {
++        roots.extend([d.ty, d.value]);
++        decls.push(D::F(d.name.clone(), d.ty, d.value, d.opaque));
++        for i in r.inductives.iter().filter(|i| i.after.as_deref() == Some(&d.name)) { decls.push(D::I(induct(&mut st, i, &mut roots))); }
++    }
++    for j in &r.judgements { roots.extend([j.term, j.ty]); }
++    let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
++    let mut num: HashMap<Id, usize> = HashMap::default();
++    let esc = |s: &str| s.replace(' ', "\u{1}");
++    // children first, without recursion
++    let mut todo: Vec<(Id, bool)> = vec![];
++    for r in roots {
++        todo.push((r, false));
++        while let Some((id, done)) = todo.pop() {
++            if num.contains_key(&id) { continue }
++            let kids: Vec<Id> = match st.view(id) {
++                View::App { r#fn, args } => std::iter::once(r#fn).chain(st.args(args)).collect(),
++                View::Lam { domain, body } | View::Pi { domain, body } => vec![domain, body],
++                View::LetE { r#type, value, body } => vec![r#type, value, body],
++                _ => vec![],
++            };
++            if !done && !kids.is_empty() {
++                todo.push((id, true));
++                todo.extend(kids.iter().map(|&k| (k, false)));
++                continue;
++            }
++            let k = kids.iter().map(|k| num[k].to_string()).collect::<Vec<_>>().join(" ");
++            let line = match st.view(id) {
++                View::Sort { level } => format!("S {}", levels::dump(level)),
++                View::Bound { index } => format!("B {index}"),
++                View::Constant { name, levels } => format!("C {} {}", esc(st.name(name)), st.items(levels).iter().map(|&l| levels::dump(l)).collect::<Vec<_>>().join(" ")),
++                View::App { .. } => format!("A {k}"),
++                View::Lam { .. } => format!("L {k}"),
++                View::Pi { .. } => format!("P {k}"),
++                View::LetE { .. } => format!("E {k}"),
++                View::Nat { value } => format!("N {}", st.digits(value)),
++                View::Local { .. } => unreachable!(),
++            };
++            writeln!(out, "{}", line.trim_end()).unwrap();
++            let n = num.len();
++            num.insert(id, n);
++        }
++    }
++    let params = |t: Id| -> u32 {
++        // the largest parameter in the term
++        let (mut seen, mut todo, mut n) = (HashSet::<Id>::default(), vec![t], 0);
++        while let Some(id) = todo.pop() {
++            if !seen.insert(id) { continue }
++            match st.view(id) {
++                View::Sort { level } => n = n.max(levels::params(level)),
++                View::Constant { levels, .. } => n = st.items(levels).iter().map(|&l| levels::params(l)).fold(n, u32::max),
++                View::App { r#fn, args } => { todo.push(r#fn); todo.extend(st.args(args)) }
++                View::Lam { domain, body } | View::Pi { domain, body } => todo.extend([domain, body]),
++                View::LetE { r#type, value, body } => todo.extend([r#type, value, body]),
++                _ => {}
++            }
++        }
++        n
++    };
++    for d in &decls {
++        match d {
++            D::I((name, n, ty, ctors)) => {
++                let l = ctors.iter().map(|c| params(c.1)).fold(params(*ty), u32::max);
++                let c = ctors.iter().map(|(n, t)| format!("{} {}", esc(n), num[t])).collect::<Vec<_>>().join(" ");
++                writeln!(out, "{}", format!("I {} {l} {n} {} {c}", esc(name), num[ty]).trim_end()).unwrap();
++            }
++            D::F(name, ty, value, opaque) => {
++                writeln!(out, "D {} {} {} {} {}", esc(name), params(*ty).max(params(*value)), num[ty], num[value], u32::from(*opaque)).unwrap();
++            }
++        }
++    }
++    for j in &r.judgements {
++        writeln!(out, "J {} {} {}", params(j.term).max(params(j.ty)), num[&j.term], num[&j.ty]).unwrap();
++    }
++}
+diff --git a/compiler/crates/core/src/proof_kernel/prelude.rs b/compiler/crates/core/src/proof_kernel/prelude.rs
+index 3647fdedad..5729ef95f6 100644
+--- a/compiler/crates/core/src/proof_kernel/prelude.rs
++++ b/compiler/crates/core/src/proof_kernel/prelude.rs
+@@ -20,6 +20,7 @@ pub(super) fn arity(name: &str) -> Option<usize> {
+         | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
+         | "Or.elim" => 0,
+         "funext" | "semanticFunext" => 0,
++        "polyFunext" => 2,
+         "Prop.classical" | "Prop.classical.law" => 0,
+         "Lin.ok" | "Lin.Holds" | "Lin.holds" => 0,
+         _ => return None,
+@@ -238,7 +239,7 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
+             let w = levels[1];
+             let pair = || apps(T::C("PSigma", levels.to_vec()), [v("A"), v("B")]);
+             let body = match name {
+-                "PSigma" => T::Sort(1.max(u).max(w)),
++                "PSigma" => T::Sort(super::levels::max(super::levels::max(1, u), w)),
+                 "PSigma.mk" => pi("x", v("A"), arrow(app(v("B"), v("x")), pair())),
+                 "PSigma.fst" => arrow(pair(), v("A")),
+                 _ => pi(
+@@ -332,13 +333,18 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
+         ),
+         // The Lean checker derives both instances from Lean's funext.
+         // Map keys are small. A map into a semantic record is itself large.
+-        "funext" | "semanticFunext" => {
+-            let u = if name == "funext" { 1 } else { 2 };
++        "funext" | "semanticFunext" | "polyFunext" => {
++            let (w, u) = match name {
++                "funext" => (1, 1),
++                "semanticFunext" => (1, 2),
++                _ => (levels[0], levels[1]),
++            };
+             let eq = |t: T, a: T, b: T| apps(cu("Eq", u), [t, a, b]);
++            let whole = |a: T, b: T| apps(cu("Eq", super::levels::max(w, u)), [arrow(v("A"), v("B")), a, b]);
+             let fun = || arrow(v("A"), v("B"));
+             pi(
+                 "A",
+-                T::Sort(1),
++                T::Sort(w),
+                 pi(
+                     "B",
+                     T::Sort(u),
+@@ -354,7 +360,7 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
+                                     v("A"),
+                                     eq(v("B"), app(v("f"), v("x")), app(v("g"), v("x"))),
+                                 ),
+-                                eq(fun(), v("f"), v("g")),
++                                whole(v("f"), v("g")),
+                             ),
+                         ),
+                     ),
+diff --git a/compiler/crates/store/src/terms.rs b/compiler/crates/store/src/terms.rs
+index 7733a115ed..65123c48a8 100644
+--- a/compiler/crates/store/src/terms.rs
++++ b/compiler/crates/store/src/terms.rs
+@@ -83,6 +83,16 @@ impl Id {
+         (self.kind() == tag::BOUND).then(|| self.payload())
+     }
+ 
++    /// Whether this is a leaf without levels, or with none but a number.
++    #[inline]
++    pub fn no_levels(self) -> bool {
++        match self.kind() {
++            tag::CONSTANT => self.payload() % node::NEAR_LISTS == 0,
++            tag::SORT => self.payload() < 1 << 24,
++            _ => true,
++        }
++    }
++
+     /// How much of a store the id speaks of: it is the same term in every
+     /// store that shares that much.
+     #[inline]

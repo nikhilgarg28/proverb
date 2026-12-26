@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Generic code works at `Heap` (RFC 0159, accepted, not built)
+
+- A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
+  (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 
 - The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for

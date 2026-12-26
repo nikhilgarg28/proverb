@@ -1,8 +1,8 @@
 # 159. Proposed: types that hold records (RFC 0159)
 
-[RFC 0159](../design/rfcs/0159-type-levels.md) proposes these rules. None is
-accepted or implemented. Once they are built, the `logic.*` rules move to
-chapter 5 and the `core.*` rules to chapter 13.
+These rules are from [RFC 0159](../design/rfcs/0159-type-levels.md), which the owner
+accepted on 2026-12-26. None is implemented yet. Once they are built, the `logic.*`
+rules move to chapter 5 and the `core.*` rules to chapter 13.
 
 r[logic.level]
 Every type of the logic has a *level*, a number. A type of level 0 is *ordinary*.

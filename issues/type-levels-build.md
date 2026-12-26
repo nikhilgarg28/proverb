@@ -9,10 +9,14 @@
 [RFC 0159](../design/rfcs/0159-type-levels.md): generic code works for types that
 hold typed memory's records, and the hand-made second copies are gone.
 
-This waits for the owner's decision in [type-levels](type-levels.md), and then for
-PRs 836 and 840 to 843. They change `proof_kernel.rs`, `inductive.rs` and the term
-store. The plan is for the kernel that they leave: a constant with its list of
-levels in its id, and calls stored whole.
+The owner accepted the RFC on 2026-12-26 and gives this build to Codex. Nothing of it
+is written. It starts once PRs 836 and 840 to 843 are on main. They change
+`proof_kernel.rs`, `inductive.rs` and the term store, and the plan is for the kernel
+that they leave: a constant with its list of levels in its id, and calls stored whole.
+
+**Where to start.** Read [the RFC](../design/rfcs/0159-type-levels.md), then
+[chapter 159](../spec/159-proposed-type-levels.md), which has the exact rules, then
+[Hand-off notes](#hand-off-notes) below. The first two pull requests are steps 1 and 2.
 
 ## Steps
 
@@ -55,13 +59,100 @@ a feature that nothing uses, and it can be taken out by reverting whole pull req
 `Vec`, `Box` and other containers over any Corp (RFC 0157, paused by the owner), and
 functions without a `Logical` bound that take records.
 
-## Material
+## Hand-off notes
 
-The trial kernel, the script that reads std's term file and the check with Lean's
-kernel are not in the repository. Step 3 uses them to put levels into std.
+Names of functions are those at the head of PR 843 on 2026-12-26 (`b33b80f01`).
+
+### What is decided, and what is open
+
+The owner decided what the RFC and chapter 159 say. In particular a function's body never
+decides what its type parameters take, programs write no levels, and `Note` in the RFC
+goes without `Option`'s methods. A change of any of these is a question to the owner. The
+steps, their order and their limits are a plan, and can change with a reason in the log.
+
+`Vec` and `Box` over any Corp are not part of this. The owner paused them on 2026-12-26.
+
+### Where things are
+
+| What | Where |
+|---|---|
+| Levels in the Rust kernel | `compiler/crates/core/src/proof_kernel.rs`: `Node::Sort`, `constant_at`, `sort_of`, and the check that says "ordinary definition .. has no universe parameters" |
+| Inductive types | `proof_kernel/inductive.rs`: `admit_inductive` takes only `Sort 1` and `Sort 2`, and refuses "recursive large records". `inductive_constant_type` gives constructors, projections and recursors their types |
+| `funext`, `semanticFunext` | `proof_kernel/prelude.rs`, and `semanticFunextType` in `lean/Proverb/ProofKernel.lean` |
+| Lean's side of the kernel | `lean/Proverb/ProofKernel.lean`: each `levelParams := []`, and `inductDecl []`. `lean/Proverb/ProofLibrary.lean` reads all of std for CI's check and needs the same |
+| The stored file | `compiler/crates/store/src/terms/stored.rs`, `lean/Proverb/TermStore.lean`, `lean/Proverb/CoreSpec/TermStore.lean` |
+| Type parameters in Core | `TyParam` and `Bound` in `compiler/crates/core/src/chapter13.rs` and in `lean/Proverb/CoreSpec/Syntax.lean`. The marks go there. `lean/Proverb/CoreSpec/Kernel.lean` makes contexts, interfaces and witnesses, with `.sort 1` for every type parameter |
+| The proofs behind `trusted.deeds` | `lean/Proverb/Ledger.lean`: `class Charter (R : Type)` and the `variable` line below it |
+| The level of a type in elaboration | `Env::level_of`, `Env::large` and `classify_records` in `compiler/crates/elab/src/from_typed/logic.rs`. `level_of` gives 1 or 2 and has four callers. It is the function to grow into the one place that knows levels |
+| The second copies | `$semantic.` in `from_typed.rs` and `from_typed/logic.rs`; `semantic_traits`, `lifted_models` and `LARGE_OPTION`; `specialize_large` and `specialize_scoped` |
+| Derived `DecidableEq` | `compiler/crates/elab/src/from_typed/derived.rs` |
+
+This finds 137 lines of elaboration with a level in them, tests left out. Most of the
+others are in `with_equation` (`declared.rs`), in `fuel.rs`, and where `large` is asked:
+
+```sh
+git grep -nE '&\[(0|1|2|level|u|v)(, *(0|1|2|level|u|v))*\]|Sort \{ (u|level): *[a-z0-9]+|levels: vec!\[[0-9a-z]' \
+    -- compiler/crates/elab/src | grep -v tests.rs
+```
+
+### What is easy to get wrong
+
+- **The numbers differ by one.** `Sort 0` is `Prop`, `Sort 1` is the RFC's level 0, and
+  `Sort 2` its level 1. A level parameter `p` stands for `Sort 1` and above, so in Lean it is
+  `Sort (p + 1)`. Because no parameter is `Prop`, the level of a function type is the
+  larger of its two parts, unless its result is a proposition.
+- **Two levels are equal only in one written form.** Keep the largest offset of each
+  parameter, sort by parameter, and drop the number if some `p + k` is at least as
+  large for every `p`. `levels.rs` in the trial does this.
+- **Recursors take one level more,** for the result. Lean has it first, and the trial
+  has it last. Choose one order, and turn it round in one place, where terms go to Lean.
+- **Each type parameter needs its own level.** One level for a whole definition fails at
+  `Pair<Rec, Nat>`, since a type has exactly one level.
+- **`match` arms of different levels.** The derived `DecidableEq` computes a type with a
+  `match`, with one arm at the level of `T` and one at 0. The smaller arm has to be wrapped.
+- **The mark is trusted where no body is checked.** For the trusted functions of
+  `foundation::perm` this is why step 1 changes `Ledger.lean` before any mark exists.
+- **Bounds count too.** `A: Logical + Copy + Need` is ordinary if `Need`'s `Self` is. The
+  first draft of the RFC missed this. Declarations that use each other are decided
+  together: start with every parameter that the table allows, and take away until nothing
+  changes.
+- **Core has a gap today** that step 4 closes: it accepts `ignore<Rec>(a)` for a function
+  that was checked for ordinary types only. The RFC has the program. Don't rely on Core to
+  report a missing mark before that step.
+
+### What was tried
+
+[spikes/type-levels](../spikes/type-levels/README.md) has a trial kernel as a patch, with
+how to run it, its numbers, and what not to copy from it. It answers whether std passes and
+what it costs. It is not a start of the build: it puts levels into std's finished
+definitions and does not touch elaboration, Core or the Lean model. Step 3 can use it to get
+a std with levels before elaboration writes any. PR 841 changes the layout of the term file,
+so `nodes.py` there needs a change first.
+
+An adversarial review of the design found no way to prove something false. Not tried by
+anybody: elaboration that writes levels, a user's program, and derives that std doesn't use.
+
+### Other work in the same files
+
+- RFC 0127, types that contain each other, is accepted and adds groups of inductive types.
+  Whoever comes second includes the other's case, as step 3 says.
+- RFC 0166, being written on 2026-12-26, lets a `Rec` also hold the exact type of its value,
+  with the type's arguments, to close a soundness hole. Read it before step 4 if it is there.
+  As planned, each type parameter whose values can be stored brings one more hidden value.
+  That is an unmarked one. A marked one can stand for `Rec`, which has no such value. A type
+  whose *arguments* hold records, such as `Holding<HeapStake, Heap, x>`, has level 0 by
+  `logic.level`, because the level comes from the fields. It has no such value either, so
+  RFC 0166 has to say whether an unmarked parameter still takes it. Std's proofs make no record
+  of such a type (checked on the term file of 2026-12-26). Type arguments of calls in function
+  bodies were not checked.
+- PR 625 changes the kernel too. Several open pull requests add cases to
+  `lean/Proverb/CoreSpec/Kernel.lean`.
 
 ## Log
 
 ### 2026-12-26, project thread "Make generic code work with Heap"
 
 Planned with RFC 0159.
+
+The owner accepted the RFC and gives the build to Codex. The hand-off notes and the trial
+were added.
