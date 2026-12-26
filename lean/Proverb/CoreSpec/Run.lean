@@ -983,6 +983,18 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | some (.retPlaces [b]) => exec P { fr with names := (x, b) :: fr.names } s
     | some (.retPlaces bs) =>
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
+    -- An erased accessor (`fn.erase`): each place has no cells.
+    | none =>
+      let .fn g := f.callee | stuck "an erased accessor of a trait"
+      let some sig := P.fnSig g | stuck s!"no function {g}"
+      let .places cs := sig.ret | stuck "an accessor that yields no place"
+      let callee := frameAt sig (f.types.map (close P fr)) (f.evidence.map (closeEv P fr))
+      let bs ← cs.mapM fun (_, T) => do
+        let T := close P callee T
+        if (← sizeM P T) != 0 then stuck "an erased accessor of a runtime place"
+        pure (Binding.at (← alloc []) T none)
+      let b := match bs with | [b] => b | _ => .parts bs (.tuple [])
+      exec P { fr with names := (x, b) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.

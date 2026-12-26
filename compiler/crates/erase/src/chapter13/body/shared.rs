@@ -227,7 +227,7 @@ pub(crate) fn byte_ptr() -> RTy {
 }
 
 /// Whether a type mentions a type parameter.
-fn mentions_param(t: &Ty) -> bool {
+pub(super) fn mentions_param(t: &Ty) -> bool {
     super::super::ty::any_component(t, &|u| matches!(u, Ty::Param { .. }))
 }
 

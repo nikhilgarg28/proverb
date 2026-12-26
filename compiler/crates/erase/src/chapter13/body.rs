@@ -602,9 +602,19 @@ impl Fx<'_, '_> {
     /// for its bounds there, and its signature at them, or nothing for an
     /// erased function.
     fn target(&mut self, f: &c::Target) -> Result<Option<Resolved>> {
+        let (g, types, evs) = self.callee_at(f)?;
+        let Some(sig) = self.read_sig(&g) else {
+            return Ok(None);
+        };
+        let sig = self.sig_at(&sig, &types, &evs)?;
+        Ok(Some((g, types, evs, sig)))
+    }
+
+    /// The function a target names, its type arguments and its evidence.
+    fn callee_at(&self, f: &c::Target) -> Result<(String, Vec<Ty>, Vec<c::Ev>)> {
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
         let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
-        let (g, types, evs) = match &f.callee {
+        Ok(match &f.callee {
             Callee::Fn { g } => (g.clone(), types, evs),
             Callee::Member {
                 r#trait, args, m, ..
@@ -612,14 +622,48 @@ impl Fx<'_, '_> {
                 let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
                 member_fn(self.cx, r#trait, &args, m, types, evs)?
             }
+        })
+    }
+
+    /// A signature at the type arguments and evidence of a call.
+    fn sig_at(&self, sig: &c::FnSig, types: &[Ty], evs: &[c::Ev]) -> Result<c::FnSig> {
+        let s = bind(&sig.type_params, types)?;
+        let es = c::kernel::evidence_for(&sig.type_params, evs);
+        Ok(close_sig_ev(self.cx, sig, &s, &es, &self.scope))
+    }
+
+    /// `hold x = f(..)` of an erased accessor (`fn.erase`): the call is
+    /// removed, and `x` names places that have no run-time part. False
+    /// where `f` is not erased.
+    fn hold_erased(&mut self, x: &str, f: &c::Target) -> Result<bool> {
+        // A bound's member has no implementation chosen in a shared body.
+        if let Callee::Member { args, .. } = &f.callee
+            && args.iter().any(|t| shared::mentions_param(&self.close(t)))
+        {
+            return Ok(false);
+        }
+        let (g, types, evs) = self.callee_at(f)?;
+        let Some(sig) = self.cx.erased_signature(&g) else {
+            return Ok(false);
         };
-        let Some(sig) = self.read_sig(&g) else {
-            return Ok(None);
+        let sig = self.sig_at(sig, &types, &evs)?;
+        let FnResult::Places { components } = &sig.ret else {
+            return Err(unsupported("a hold of a call that yields no place"));
         };
-        let s = bind(&sig.type_params, &types)?;
-        let es = c::kernel::evidence_for(&sig.type_params, &evs);
-        let sig = close_sig_ev(self.cx, &sig, &s, &es, &self.scope);
-        Ok(Some((g, types, evs, sig)))
+        for (_, t) in components {
+            if self.rty(t)?.is_runtime() {
+                return Err(unsupported("an erased accessor of a runtime place"));
+            }
+        }
+        let bind = match components.as_slice() {
+            [(_, t)] => Bind::Erased(t.clone()),
+            _ => Bind::Split(
+                vec![None; components.len()],
+                Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
+            ),
+        };
+        self.names.insert(x.to_string(), bind);
+        Ok(true)
     }
 
     fn args(&mut self, params: &[(String, (CMode, Ty))], args: &[CArg]) -> Result<Vec<Arg>> {
@@ -2145,12 +2189,14 @@ impl Fx<'_, '_> {
         args: &[CArg],
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
-        if self.hold_shared(x, f, args, out)? {
+        if self.hold_erased(x, f)? || self.hold_shared(x, f, args, out)? {
             return Ok(());
         }
         let start = self.stmts.len();
         let Some((g, types, evs, sig)) = self.target(f)? else {
-            return Err(unsupported("an erased accessor"));
+            return Err(unsupported(
+                "a call of a function the program does not declare",
+            ));
         };
         let FnResult::Places { components } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));

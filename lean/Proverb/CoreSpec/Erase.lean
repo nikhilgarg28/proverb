@@ -145,7 +145,11 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .bool => pure .bool
   | .char => pure .char
   | .float w => pure (.float w)
-  | .ptr t => return .ptr (← rty P t)
+  -- A pointer has a run-time part also where its target has none
+  -- (`mach.value`: such a value has no bytes); it points at `()`.
+  | .ptr t => do
+    let r ← rty P t
+    return .ptr (if r.isRuntime then r else .tuple [])
   | .array t (.lit n) => return .array (← rty P t) n
   | .const (.lit n) => pure (.const n)
   | .array _ (.param _) | .const (.param _) => throw (unsupported "an unsubstituted const parameter")
@@ -3349,9 +3353,36 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
     setName x (.split parts (.tuple (comps.map (·.2))))
   pure true
 
+/-- `hold x = f(..)` of an erased accessor (`fn.erase`): the call is
+removed, and `x` names places that have no run-time part. False where `f`
+is not erased. -/
+def holdErased (x : String) (f : Target KTm KTy) : LM Bool := do
+  let types ← f.types.mapM fun t => liftM (closeTy P t)
+  let evs ← f.evidence.mapM fun e => liftM (closeEv P e)
+  let (g, types, evs) ← match f.callee with
+    | .fn g => pure (g, types, evs)
+    | .member I args m _ => do
+      let args ← args.mapM fun t => liftM (closeTy P t)
+      -- A bound's member has no implementation chosen in a shared body.
+      if args.any mentionsParam then return false
+      liftE (memberFn P I args m types evs)
+  let some sig := P.fnSig g | return false
+  if !sig.erased then return false
+  let s ← liftE (bindTypes sig.typeParams types)
+  let (_, ret) := closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams evs) (← getThe Fx).scope
+  let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
+  for (_, t) in comps do
+    if (← liftE (rty P t)).isRuntime then throwE (unsupported "an erased accessor of a runtime place")
+  setName x (match comps with
+    | [(_, t)] => .erased t
+    | _ => .split (comps.map fun _ => none) (.tuple (comps.map (·.2))))
+  return true
+
 def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Unit := do
+  if ← holdErased P x f then return
   if ← holdShared P x f as then return
-  let some (g, _, params, ret, i) ← target P f | throwE (unsupported "an erased accessor")
+  let some (g, _, params, ret, i) ← target P f
+    | throwE (unsupported "a call of a function the program does not declare")
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
   let as ← args P params as
   let rt ← liftE (resultRty P ret)
@@ -3362,7 +3393,8 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
       | .value p :: _ => pure (IValue.use p)
       | _ => throwE (unsupported "via without its pointer")
     else
-      let some (g, _, _) ← resolve P f | throwE (unsupported "an erased accessor")
+      let some (g, _, _) ← resolve P f
+        | throwE (unsupported "a call of a function the program does not declare")
       pure (.call g as)
   emit (.assign ⟨tmp, []⟩ v)
   match comps with

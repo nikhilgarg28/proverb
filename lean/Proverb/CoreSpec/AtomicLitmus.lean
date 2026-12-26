@@ -196,6 +196,21 @@ def cases : List (TraitCase × Option Int) := [
       let_ "done" .bool (.use (.copy (.field (loc "r") "0"))) <|
       release "a" "CELL" (t := u64) <|
       .case (.copy (loc "done")) "h" [("true", none, .ret (byte 1) []), ("false", none, .ret (byte 0) [])]), some 1),
+  -- `fn.erase`: the call of an erased accessor is removed, and what it lends
+  -- has no run-time part.
+  (case_ "a step by what an erased function lends"
+    (sigs := [("part_of", { params := [("by", .shr, permission)], ret := .places [(false, permission)], erased := true })])
+    (with_ "now" fun rest =>
+      .holdCall "part" { callee := .fn "part_of" } [.shr (loc "by")] [] [] [] <|
+      let_ "r" (.tuple [u8, permission]) (.call { callee := .fn "load", types := [u8, orderTy .acquire] }
+        [p_ "pa", .val (.copy (loc "Acquire")), .shr (loc "part")] [] [] []) <|
+      .release "part" [] <| let_ "now" u8 (.use (.copy (.field (loc "r") "0"))) rest), some 7),
+  -- `mach.value`: a value with no run-time part is stored without bytes.
+  (case_ "a store of a value that has no run-time part"
+    (with_ "now" fun rest =>
+      let_ "cell" (.ptr permission) (.call { callee := .fn "cast", types := [u8, permission] } [p_ "pa"] [] [] []) <|
+      op "s" "plain_store" permission [p_ "cell", .val (.copy (loc "by"))] <|
+      fetch "now" "load" u8 [] .relaxed rest), some 7),
   refused "a load that takes no order" "load" { loadSig with params := [("p", .val, .ptr T), ("by", .shr, permission)] },
   refused "a load whose order is the value's type" "load"
     { loadSig with params := [("p", .val, .ptr T), ("o", .val, T), ("by", .shr, permission)] },
