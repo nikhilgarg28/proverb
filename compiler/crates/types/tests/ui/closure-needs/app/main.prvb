@@ -1,0 +1,13 @@
+// A closure of the logic has no `needs`: no call supplies it
+// (`fn.closure.needs`).
+logic fn twice(f: Nat -> Nat, x: Nat) -> Nat { f(f(x)) }
+logic fn one_more(x: Nat) -> Nat { twice(|y| needs(&Abort) { y + 1 }, x) }
+
+// its body is checked all the same
+logic fn wrong(x: Nat) -> Nat { twice(|_y| needs(&Abort) { true }, x) }
+
+fn proves() {
+    let h: @(forall |n: Nat| n === n) = |n| needs(&Abort) { _ };
+}
+
+fn main() {}
