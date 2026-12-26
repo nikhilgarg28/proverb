@@ -229,7 +229,7 @@ fn not_null(element: TypeId, elements: &str) -> String {
 /// imported function, whose locals hold Proverb's arguments, passes for it.
 fn import_parameters(p: &Program, f: &Function) -> Vec<(String, String)> {
     let mut out = vec![];
-    for a in &f.params {
+    for a in f.c_params() {
         let (ty, x) = (f.locals[a.local.0].ty, local(a));
         match (a.mode, &p.types[ty.0]) {
             (Mode::Value, _) if p.zero_sized(ty) => (),

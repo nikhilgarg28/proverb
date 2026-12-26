@@ -527,6 +527,8 @@ pub enum InstanceKey {
         name: String,
         arguments: Vec<RuntimeType>,
     },
+    /// The call through a pointer of this `extern fn` type.
+    ForeignCall(RuntimeType),
 }
 
 impl InstanceKey {
@@ -566,7 +568,9 @@ impl InstanceKey {
             Self::Function { arguments, .. } | Self::CResult { arguments, .. } => arguments,
             // Trait arguments already appear in the display label.
             Self::Thunk { receiver, .. } => std::slice::from_ref(receiver),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) => std::slice::from_ref(t),
+            Self::Glue(t) | Self::RecordDrop(Some(t)) | Self::ForeignCall(t) => {
+                std::slice::from_ref(t)
+            }
             _ => &[],
         }
     }
@@ -587,6 +591,10 @@ pub(crate) enum Table {
 /// What the name of the function that foreign code calls has behind the name
 /// of the function that it calls ([`InstanceKey::CResult`]).
 pub(crate) const C_RESULT: &str = "<result>";
+
+/// The name of every call through a pointer to foreign code
+/// ([`InstanceKey::ForeignCall`]).
+pub(crate) const FOREIGN_CALL: &str = "$call";
 
 /// The name of the drop entry of the records of types with no cleanup.
 pub(crate) const RECORD_DROP_NONE: &str = "$drop.none";

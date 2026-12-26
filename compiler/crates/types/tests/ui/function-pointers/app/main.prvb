@@ -32,8 +32,8 @@ fn signature() -> u32 { apply(shrink, 2) }
 fn compared(f: fn(u32) -> u32) -> bool { f == half }
 fn count(f: fn(u32) -> u32) -> u32 { f(1, 2) }
 fn mode(g: fn(&mut u32)) { let mut y = 1; g(y); }
-// rejected: C and ordinary pointers do not convert; a C pointer is called
-// only in trusted code
+// rejected: C and ordinary pointers do not convert
 fn ordinary() -> i32 { invoke(uses) }
 fn foreign() -> u32 { apply(callback, 1) }
-fn untrusted(cb: extern fn(i32) -> i32) -> i32 { cb(1) }
+// accepted: a C pointer is called as any other (`trust.abi.call` as RFC 0115 has it)
+fn through(cb: extern fn(i32) -> i32) -> i32 { cb(1) }

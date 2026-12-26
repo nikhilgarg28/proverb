@@ -145,6 +145,14 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
             "pub extern type Float = f32;",
             "this extern alias names a float",
         ),
+        (
+            "pub extern fn run(f: extern fn(u32, f64)) -> u32 { 1 }",
+            "extern signature",
+        ),
+        (
+            "pub extern fn some() -> Option<f64> { None }",
+            "extern signature",
+        ),
     ] {
         w.write("main.prvb", source);
         let out = w.run(&["check", "main.prvb"]);
@@ -5365,6 +5373,69 @@ fn main() -> u32 needs(Heap, Abort) {
     on_event(Box::new(j), add);
     let ran = fire(10) == 14 && fire(20) == 34;
     if named && ran { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// A library gives out a table of functions, as the comparators of a database
+/// are, and Proverb code calls what is in it (`foreign.frame`).
+#[test]
+fn proverb_calls_the_functions_in_a_table_of_c() {
+    let w = Workspace::new();
+    w.write(
+        "order.h",
+        r#"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+struct order {
+    int32_t (*compare)(const uint8_t *, size_t, const uint8_t *, size_t);
+    void (*note)(void *, uint32_t);
+};
+struct order bytewise(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "order.h"
+#include <string.h>
+static int32_t compare(const uint8_t *a, size_t n, const uint8_t *b, size_t m) {
+    int r = memcmp(a, b, n < m ? n : m);
+    return r ? (r < 0 ? -1 : 1) : (n > m) - (n < m);
+}
+static void note(void *sum, uint32_t by) { *(uint32_t *)sum += by; }
+struct order bytewise(void) { return (struct order){compare, note}; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"import c "order.h" {
+    #[derive(Copy)]
+    pub struct order {
+        pub compare: extern fn(&[u8], &[u8]) -> i32,
+        pub note: extern fn(&mut u32, u32),
+    }
+    trusted "gives functions that keep to their types" fn bytewise() -> order;
+}
+
+fn compare(by: order, a: &[u8], b: &[u8], count: &mut u32) -> i32 {
+    let note = by.note;
+    note(&mut count, 20);
+    let compare = by.compare;
+    compare(&a, &b)
+}
+
+fn main() -> u32 {
+    let by = bytewise();
+    let mut n = 2u32;
+    let one = [1u8, 2];
+    let two = [1u8, 3];
+    let less = compare(by, &one[..], &two[..], &mut n) == -1;
+    let same = compare(by, &one[..], &one[..], &mut n) == 0;
+    if less && same { n } else { 1 }
 }
 "#,
     );

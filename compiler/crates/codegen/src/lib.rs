@@ -510,6 +510,8 @@ impl Selection {
                 .iter()
                 .copied()
                 .filter(|&id| program.functions[id].body.is_none())
+                // a call through a pointer needs no binding
+                .filter(|&id| program.functions[id].through().is_none())
                 .collect(),
             called,
             selected,

@@ -429,6 +429,28 @@ impl Lower<'_> {
             }
         }
     }
+    /// The C function `name`, which the function `id` is or calls. C takes and
+    /// gives the part of a value that it sees.
+    fn foreign_call(&mut self, id: usize, name: &str, args: Vec<Val>) -> Val {
+        let f = &self.p.functions[id];
+        let args = args
+            .into_iter()
+            .zip(f.c_params())
+            .map(|(arg, param)| match param.mode {
+                Mode::Value => self.as_c(arg),
+                _ => arg,
+            })
+            .collect::<Vec<_>>();
+        let abi = Abi::function(self.p, self.layouts, id, true);
+        let (path, seen) = self.p.c_value(f.result);
+        let value = self.call(name, &abi, seen, &args);
+        if path.is_empty() {
+            return value;
+        }
+        let ptr = self.stack(f.result);
+        self.store(&ptr, &value);
+        self.load(&ptr, f.result)
+    }
     fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
         let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
         let mut args = out.iter().cloned().collect::<Vec<_>>();
@@ -1382,6 +1404,11 @@ pub(crate) fn function(
         if l.stmt(body) {
             l.abort(7);
         }
+    } else if f.through().is_some() {
+        let mut args = l.arguments();
+        let address = args.remove(0);
+        let v = l.foreign_call(id, &address.v, args);
+        l.return_(v);
     } else {
         let args = l.arguments();
         let v = match &prepared.options().bindings[&f.name] {
@@ -1436,26 +1463,7 @@ pub(crate) fn function(
                     v: "null".into(),
                 }
             }
-            Binding::External(s) => {
-                let args = args
-                    .into_iter()
-                    .zip(&f.params)
-                    .map(|(arg, param)| match param.mode {
-                        Mode::Value => l.as_c(arg),
-                        _ => arg,
-                    })
-                    .collect::<Vec<_>>();
-                let abi = Abi::function(p, layouts, id, true);
-                let (path, seen) = p.c_value(f.result);
-                let value = l.call(&format!("@{s}"), &abi, seen, &args);
-                if path.is_empty() {
-                    value
-                } else {
-                    let ptr = l.stack(f.result);
-                    l.store(&ptr, &value);
-                    l.load(&ptr, f.result)
-                }
-            }
+            Binding::External(s) => l.foreign_call(id, &format!("@{s}"), args),
         };
         l.return_(v);
     }

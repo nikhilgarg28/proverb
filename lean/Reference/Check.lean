@@ -4994,15 +4994,11 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     expect n .proof exp
     return .proof
   -- through a function pointer (`fn.pointer.call`)
-  | .fnPtr ps r ext =>
+  | .fnPtr ps r _ =>
     if (← get).logic then
       report "P0206" callee
       unknownArgs n
       return .error
-    -- `trust.abi.call`
-    let sig := (← read).sig
-    if ext && !((← read).w.files[sig.file]!.src.has sig.node "TrustedNote") then
-      report "P0231" callee
     args n (ps.toArray.map fun p => match p with
       | .lent t true => (Mode.mut, t)
       | .lent t false => (Mode.shr, t)

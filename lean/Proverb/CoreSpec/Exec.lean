@@ -1215,7 +1215,9 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
-    let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
+    let (ms, Ts, R) ← match T with
+      | .fnPtr ms Ts R | .externFn ms Ts R => pure (ms, Ts, R)
+      | _ => throw (err "core.check.call-pointer" "the operand is not a function pointer")
     need (ms.length == Ts.length) (err "core.check.call-pointer" "malformed function pointer type")
     let (S2, _, ws, used, _) ← args K D O S1 as (pointerParams ms Ts) {}
     apartAll K O S1 used []

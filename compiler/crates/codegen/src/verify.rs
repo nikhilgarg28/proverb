@@ -317,6 +317,14 @@ fn verify_program(
                 }
             }
         }
+        if f.linkage == Linkage::Through
+            && (f.body.is_some()
+                || !parameters(f).next().is_some_and(|(mode, t)| {
+                    mode == Mode::Value && p.types[t.0] == Type::ForeignFn
+                }))
+        {
+            return Err(format!("{}: no address to call through", f.name));
+        }
         if f.body.is_none()
             && f.statements
                 .iter()
@@ -522,7 +530,7 @@ impl Verify<'_> {
             Operand::ForeignFn(id) => {
                 let f = self.p.functions.get(id);
                 let f = f.ok_or_else(|| format!("unknown function {id}"))?;
-                if f.body.is_some() && f.linkage.is_internal() {
+                if f.body.is_some() && f.linkage.is_internal() || f.through().is_some() {
                     return Err(format!("{}: foreign code cannot call it", f.name));
                 }
                 self.ty(Type::ForeignFn)

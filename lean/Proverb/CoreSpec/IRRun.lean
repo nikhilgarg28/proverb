@@ -411,6 +411,10 @@ mutual
 partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M Image := do
   tick
   let f ← lookupFn P g
+  if f.through then
+    let (.value o, caller) :: args := args | stuck "a call through no pointer"
+    let .fn g _ ← cell P caller o | stuck "a call through a value that is not a function address"
+    return ← callFn P g args
   if f.body.isNone && f.cAbi then
     if let some img ← environment P g (← args.mapM fun (a, caller) => match a with
         | .value o => cell P caller o
