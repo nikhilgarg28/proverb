@@ -29,6 +29,8 @@ machine/birth-foreign-grant.reject.prvb: Loc
 machine/birth-own-permission.accept.prvb: Addr a
 machine/birth-wrapped-grant.reject.prvb: Loc a
 machine/claim-swap-states.reject.prvb: std
+machine/closure-beside-a-stake.accept.prvb: v
+machine/closure-over-a-claim.reject.prvb: v
 machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr Loc
 machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr Loc
 machine/free-while-init.reject.prvb: std::heap std::heap std::heap
