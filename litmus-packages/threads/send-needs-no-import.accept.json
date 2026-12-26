@@ -1,0 +1,13 @@
+{
+  "question": "May a bound name `Send` without an import?",
+  "spec": [
+    "mod.prelude"
+  ],
+  "rfc": "0168",
+  "issue": "issues/relaxed-reads-in-order.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn first<T: ?Send>(a: T, b: T) -> T { a }\n\nfn smaller(a: u32, b: u32) -> u32 { first(a, b) }\n"
+  }
+}
