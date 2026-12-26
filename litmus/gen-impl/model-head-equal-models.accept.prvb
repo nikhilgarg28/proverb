@@ -1,0 +1,15 @@
+//~ question: May two structs whose models are equal on some target each have an implementation?
+//~ spec: gen.impl.coherence
+//~ rfc: 0072
+
+use std::logical::ModelOf;
+
+struct Wrap<T> { v: T }
+trait Tag: Logical { logic fn tag(a: Self) -> Nat; }
+
+// on a 64-bit target the two models are one type, and the heads still differ
+impl Tag for ModelOf<Wrap<usize>> { logic fn tag(a: Self) -> Nat { 0 } }
+impl Tag for ModelOf<Wrap<u64>> { logic fn tag(a: Self) -> Nat { 1 } }
+
+logic fn of_usize(p: ModelOf<Wrap<usize>>) -> Nat { <ModelOf<Wrap<usize>> as Tag>::tag(p) }
+logic fn of_u64(p: ModelOf<Wrap<u64>>) -> Nat { <ModelOf<Wrap<u64>> as Tag>::tag(p) }

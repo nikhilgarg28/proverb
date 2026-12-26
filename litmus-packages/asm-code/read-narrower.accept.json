@@ -2,7 +2,10 @@
   "question": "On x86-64, does an instruction on 32 bits read the low half of a register that holds a `u64`?",
   "spec": [
     "asm.reg.read",
-    "asm.operand"
+    "asm.operand",
+    "core.asm.part",
+    "core.asm.part.code",
+    "asm.instr.text"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
