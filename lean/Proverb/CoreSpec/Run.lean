@@ -98,6 +98,13 @@ structure Heap where
   each with its block of `machine`. Its bytes are a block of their own here,
   since a place has one cell per scalar and a block one per byte. -/
   entered : List (Loc × Nat) := []
+  /-- The mem blocks turned into their bytes or made from them
+  (`mem.block.raw`): the block of `machine` that holds the place, and the one
+  that holds its bytes, for the reason `entered` gives. -/
+  views : List (Nat × Nat) := []
+  /-- Each `static mut` (`static.mut.handle`) by its place: its block of
+  `machine`, for the reason `entered` gives, and whether it is held. -/
+  mutStatics : List (Loc × Nat × Bool) := []
   /-- Where each static is stored. -/
   statics : List (String × Binding) := []
   fuel : Nat
@@ -405,6 +412,17 @@ def constCells : Const → List Cell
   | .unit => []
   | .str s => s.toUTF8.toList.map fun b => .int b.toNat
 
+/-- The type of the mem block that a step on a pointer to one takes or gives
+(`mem.block.raw`). -/
+def _root_.Proverb.CoreSpec.FnSig.blockType? (sig : FnSig KTm KTy) : MemOp → Option Kernel.Ty
+  | .inlineBytes => match sig.params with
+    | (_, _, .ptr T) :: _ => some T
+    | _ => none
+  | .inlineBlock => match sig.ret with
+    | .owned (.tuple ts _) => ts.findSome? fun | .ptr T => some T | _ => none
+    | _ => none
+  | _ => none
+
 /-- A function is run only if it is declared with a body to run; any other
 callee (a share rule, an erased function, a step of a permission record) is
 erased. -/
@@ -648,9 +666,10 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
     off := off + (← sizeM P U)
 
 /-- A memory operation (RFC 0082 `mach.model`) at `T`. A `take` reads as
-a `load` does: what it clears is the ghost record, which does not run. -/
-partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (args : List Binding) :
-    M Flow := do
+a `load` does: what it clears is the ghost record, which does not run. `block`
+is the mem block's type, for the steps on a pointer to one. -/
+partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (args : List Binding)
+    (block : Option Kernel.Ty := none) : M Flow := do
   -- The runtime projection has no receipt. The zero byte range is
   -- aligned for every type and cannot supply storage for any byte.
   if op == .freshEmpty then
@@ -682,6 +701,40 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let some (_, b) := (← get).entered.find? (·.1 == l) | stuck "a mem block left that was not entered"
     modify fun h => { h with entered := h.entered.filter (·.1 != l) }
     free ⟨b, 0⟩
+    return .ret []
+  -- What was written through one of the two is not there through the other:
+  -- the claim that comes with each says nothing of its contents.
+  if op matches .inlineBytes | .inlineBlock then
+    let p :: _ := args | stuck "a mem block operation without its pointer"
+    let [.ptr from_ 0] ← read P p | stuck "a mem block operation on a pointer into a block"
+    let some align := (← get).machine.lookup from_ | stuck "a mem block operation on memory the environment did not give"
+    let some (some old) := (← get).blocks[from_]? | stuck "a mem block operation on a retired block"
+    let toBytes := op == .inlineBytes
+    let known := (← get).views.findSome? fun (l, b) =>
+      if toBytes then (if l == from_ then some b else none) else if b == from_ then some l else none
+    if let some to := known then
+      let some (some new) := (← get).blocks[to]? | stuck "a mem block operation on a retired block"
+      writeCells ⟨to, 0⟩ (List.replicate new.size .empty)
+      return .ret [.ptr to 0]
+    let some T := block | stuck "a mem block operation without its block"
+    let (size, _) ← bytesM P T
+    if !toBytes && old.size != size then stuck "a mem block made from other than its bytes"
+    let cells ← if toBytes then pure size else sizeM P T
+    let to := (← alloc (List.replicate (max size cells) .empty)).block
+    modify fun h => { h with machine := (to, align) :: h.machine
+                             views := (if toBytes then (from_, to) else (to, from_)) :: h.views }
+    return .ret [.ptr to 0]
+  if op matches .staticMark | .staticStorage | .staticUnmark then
+    let .at l _ _ :: _ := args | stuck "a step on a static mut without its place"
+    let some (b, held) := (← get).mutStatics.lookup l | stuck "a step on a place that is no static mut"
+    let mark (held : Bool) : M Unit := modify fun h =>
+      { h with mutStatics := h.mutStatics.map fun s => if s.1 == l then (l, b, held) else s }
+    if op == .staticMark then
+      mark true
+      return .ret [.bool !held]
+    if !held then stuck "a step on a static mut that is not held"
+    if op == .staticStorage then return .ret [.ptr b 0]
+    mark false
     return .ret []
   if op == .returnSystem then
     let p :: _ := args | stuck "invalid System deallocation"
@@ -760,7 +813,8 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (e
   -- `abort` (RFC 0080 D24) stops the run.
   if sig.intrinsic == some .abort then throw .abort
   if let some (.mem op) := sig.intrinsic then
-    return (← memOp P op types args)
+    return (← memOp P op types args (sig.blockType? op |>.map fun T =>
+      Kernel.normTy P (P.substTyEv ((sig.typeParams.map (·.name)).zip types) [] [] sig.typeParams T)))
   if sig.cAbi && (P.bodies.lookup g).isNone then
     if let some cs ← environment g (← args.mapM (read P)) then return .ret cs
   if let some i := sig.intrinsic then
@@ -968,13 +1022,43 @@ inductive Outcome where
   | outOfFuel
   deriving Inhabited
 
+/-- The cells of the data `d` of type `T`, as those of the value a function
+builds. -/
+partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List Cell)
+  | .const c => pure (constCells c)
+  | .fields xs => do
+    let some fs := fieldsOf P T | stuck "a static of a type that has no fields"
+    return (← (fs.zip xs).mapM fun (f, x) => datumCells P f.2 x).flatten
+  | .variant v xs => do
+    let some vs := variantsOf P T | stuck "a static of a type that has no variants"
+    let some i := vs.findIdx? (·.1 == v) | stuck s!"no variant {v}"
+    let payload := (← ((vs[i]!).2.zip xs).mapM fun (U, x) => datumCells P U x).flatten
+    pure (.tag i :: payload ++ List.replicate ((← sizeM P T) - 1 - payload.length) .empty)
+  | .array xs => do
+    let .array U _ := T | stuck "a static of a type that is not an array"
+    return (← xs.mapM (datumCells P U)).flatten
+  | .repeated x => do
+    let .array U (.lit n) := T | stuck "a static of a type that is not an array"
+    let cs ← datumCells P U x
+    return (List.replicate n cs).flatten
+  | .within _ x => datumCells P T x
+
 /-- Store every static before the run starts. -/
 def allocStatics (P : Kernel.Program) : M Unit :=
   P.statics.forM fun d => do
-    let cs := constCells d.init
+    if let some T := if d.mutable then staticMutOf P d.ty else none then
+      let cs ← datumCells P (Kernel.normTy P T) d.init
+      let (size, align) ← bytesM P T
+      let l ← alloc (List.replicate (← sizeM P d.ty) .empty)
+      let b := (← alloc (cs ++ List.replicate (size - cs.length) .empty)).block
+      modify fun h => { h with machine := (b, align) :: h.machine
+                               mutStatics := (l, b, false) :: h.mutStatics
+                               statics := h.statics ++ [(d.name, .at l d.ty none)] }
+      return
+    let cs ← datumCells P (Kernel.normTy P d.ty) d.init
     let l ← alloc cs
     let b := match d.init with
-      | .str _ => Binding.at l .str (some cs.length)
+      | .const (.str _) => Binding.at l .str (some cs.length)
       | _ => Binding.at l d.ty none
     modify fun h => { h with statics := h.statics ++ [(d.name, b)] }
 

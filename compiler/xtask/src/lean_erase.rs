@@ -275,7 +275,14 @@ impl Canon<'_> {
             .p
             .statics
             .iter()
-            .map(|s| Ok(json!([s.name, self.ty(s.ty), self.operands(&s.init)?])))
+            .map(|s| {
+                Ok(json!([
+                    s.name,
+                    self.ty(s.ty),
+                    self.operands(&s.init)?,
+                    s.variants
+                ]))
+            })
             .collect::<Result<Vec<J>, String>>()?;
         let structs: BTreeMap<&str, J> = self
             .p
@@ -345,6 +352,12 @@ impl Canon<'_> {
             .filter_map(|s| Some((s.name.as_str(), s.align?)))
             .collect();
         aligned.sort_unstable();
+        // the structs whose bytes change behind a `&`, by name
+        let mut shared: Vec<&str> = (self.p.structs.iter())
+            .filter(|s| s.shared_writes)
+            .map(|s| s.name.as_str())
+            .collect();
+        shared.sort_unstable();
         Ok(json!({
             "statics": statics,
             "structs": structs.into_values().collect::<Vec<_>>(),
@@ -352,6 +365,7 @@ impl Canon<'_> {
             "untagged": untagged,
             "tags": tags,
             "aligned": aligned,
+            "shared": shared,
             "functions": functions.into_values().collect::<Vec<_>>(),
         }))
     }
@@ -641,7 +655,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "aligned":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "aligned":[], "shared":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

@@ -1,0 +1,268 @@
+// Operations that move or overwrite elements in place. Each runs on every
+// range of a small array and must leave what is outside the range alone.
+use std::clone::Clone;
+use std::cmp::Ordering;
+use std::iter::Produce;
+use std::slice::SliceOrder;
+use std::test::{TestResult, expect};
+
+// No Copy, so that a swap or a sort has to move its elements.
+pub struct Parcel {
+    value: u32,
+}
+
+fn holds(a: &[u32; 5], i: usize, x: u32) -> bool {
+    i < a.len() && a[i] == x
+}
+
+fn same(a: &[u32; 5], b: &[u32; 5]) -> bool {
+    a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4]
+}
+
+#[test]
+fn rotations_and_reversal_place_every_element() -> TestResult {
+    let start = [3u32, 5, 7, 11, 13];
+    let mut ok = true;
+    for lo in 0usize..6 {
+        for hi in lo..6 {
+            let n = hi - lo;
+            let mut turned = start;
+            turned[lo..hi].reverse();
+            for i in 0usize..5 {
+                let to = if lo <= i && i < hi {
+                    lo + (hi - 1 - i)
+                } else {
+                    i
+                };
+                ok = ok && holds(&turned, to, start[i]);
+            }
+            for k in 0usize..n + 1 {
+                let mut left = start;
+                left[lo..hi].rotate_left(k);
+                let mut right = start;
+                right[lo..hi].rotate_right(k);
+                for i in 0usize..5 {
+                    // Where element i goes: k places back, or k places on.
+                    let mut back = i;
+                    let mut on = i;
+                    if lo <= i && i < hi {
+                        back = if i < lo + k {
+                            i + (n - k)
+                        } else {
+                            i - k
+                        };
+                        on = if i + k < hi {
+                            i + k
+                        } else {
+                            i - (n - k)
+                        };
+                    }
+                    ok = ok && holds(&left, back, start[i]) && holds(&right, on, start[i]);
+                }
+            }
+        }
+    }
+    expect(ok)
+}
+
+#[test]
+fn swap_with_slice_exchanges_the_two_ranges() -> TestResult {
+    let mut ok = true;
+    let first = [3u32, 5, 7, 11, 13];
+    let second = [17u32, 19, 23, 29, 31];
+    for lo in 0usize..6 {
+        for hi in lo..6 {
+            let mut a = first;
+            let mut b = second;
+            a[lo..hi].swap_with_slice(&mut b[lo..hi]);
+            for i in 0usize..5 {
+                let inside = lo <= i && i < hi;
+                let x = if inside {
+                    second[i]
+                } else {
+                    first[i]
+                };
+                let y = if inside {
+                    first[i]
+                } else {
+                    second[i]
+                };
+                ok = ok && a[i] == x && b[i] == y;
+            }
+        }
+    }
+    expect(ok)
+}
+
+#[test]
+fn copies_within_a_slice_read_the_original_elements() -> TestResult {
+    let start = [3u32, 5, 7, 11, 13];
+    let mut ok = true;
+    for count in 0usize..6 {
+        for src in 0usize..6 - count {
+            for dst in 0usize..6 - count {
+                let mut a = start;
+                a[..].copy_within(src..src + count, dst);
+                for i in 0usize..5 {
+                    let from = if dst <= i && i < dst + count {
+                        src + (i - dst)
+                    } else {
+                        i
+                    };
+                    ok = ok && holds(&start, from, a[i]);
+                }
+            }
+        }
+    }
+    expect(ok)
+}
+
+struct ByValue {}
+
+impl SliceOrder<Parcel> for ByValue {
+    fn compare(&mut self, x: &Parcel, y: &Parcel) -> Ordering {
+        x.value.cmp(&y.value)
+    }
+}
+
+fn three() -> [Parcel; 3] {
+    [Parcel { value: 7 }, Parcel { value: 3 }, Parcel { value: 5 }]
+}
+
+fn reads(a: &[Parcel; 3], x: u32, y: u32, z: u32) -> bool {
+    a[0].value == x && a[1].value == y && a[2].value == z
+}
+
+#[test]
+fn elements_without_copy_move() -> TestResult {
+    let start = [7u32, 3, 5];
+    let mut ok = true;
+    for i in 0usize..3 {
+        for j in 0usize..3 {
+            let mut a = three();
+            a[..].swap(i, j);
+            let mut want = start;
+            want[i] = start[j];
+            want[j] = start[i];
+            ok = ok && reads(&a, want[0], want[1], want[2]);
+        }
+    }
+    for k in 0usize..4 {
+        let mut left = three();
+        left[..].rotate_left(k);
+        let mut right = three();
+        right[..].rotate_right(3 - k);
+        let at = k % 3;
+        let next = (k + 1) % 3;
+        let last = (k + 2) % 3;
+        ok = ok && reads(&left, start[at], start[next], start[last]);
+        ok = ok && reads(&right, start[at], start[next], start[last]);
+    }
+    let mut a = three();
+    a[..].reverse();
+    ok = ok && reads(&a, 5, 3, 7);
+    a[..].sort_by(ByValue {});
+    ok = ok && reads(&a, 3, 5, 7);
+    let mut b = three();
+    b[..].sort_unstable_by(ByValue {});
+    ok = ok && reads(&b, 3, 5, 7);
+    a[1..].swap_with_slice(&mut b[..2]);
+    expect(ok && reads(&a, 3, 3, 5) && reads(&b, 5, 7, 7))
+}
+
+struct Count {
+    calls: u32,
+}
+
+impl Produce for Count {
+    type Needs = ();
+
+    type Output = Parcel;
+
+    fn produce(&mut self) -> Parcel needs(&()) {
+        self.calls = self.calls.wrapping_add(1);
+        Parcel { value: self.calls }
+    }
+}
+
+impl Clone for Parcel {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        Parcel { value: self.value }
+    }
+}
+
+#[test]
+fn bulk_writes_reach_exactly_the_range() -> TestResult {
+    let start = [97u32, 11, 22, 33, 99];
+    let source = [6u32, 5, 4, 3, 2];
+    let mut ok = true;
+    for lo in 0usize..6 {
+        for hi in lo..6 {
+            let mut filled = start;
+            filled[lo..hi].fill(42);
+            let mut copied = start;
+            copied[lo..hi].copy_from_slice(&source[lo..hi]);
+            for i in 0usize..5 {
+                let inside = lo <= i && i < hi;
+                ok = ok
+                    && filled[i]
+                        == if inside {
+                            42u32
+                        } else {
+                            start[i]
+                        };
+                ok = ok
+                    && copied[i]
+                        == if inside {
+                            source[i]
+                        } else {
+                            start[i]
+                        };
+            }
+        }
+    }
+    expect(ok)
+}
+
+fn parcels(a: u32, b: u32, c: u32, d: u32, e: u32) -> [Parcel; 5] {
+    [
+        Parcel { value: a },
+        Parcel { value: b },
+        Parcel { value: c },
+        Parcel { value: d },
+        Parcel { value: e },
+    ]
+}
+
+#[test]
+fn clones_and_generated_values_reach_exactly_the_range() -> TestResult {
+    let mut ok = true;
+    for lo in 0usize..6 {
+        for hi in lo..6 {
+            let mut data = parcels(11, 22, 33, 44, 55);
+            let before = parcels(11, 22, 33, 44, 55);
+            let source = parcels(1, 2, 3, 4, 5);
+            data[lo..hi].clone_from_slice(&source[lo..hi]);
+            for i in 0usize..5 {
+                let inside = lo <= i && i < hi;
+                let x = if inside {
+                    source[i].value
+                } else {
+                    before[i].value
+                };
+                ok = ok && data[i].value == x;
+            }
+            data[lo..hi].fill_with(Count { calls: 0 });
+            let mut calls = 0u32;
+            for i in 0usize..5 {
+                if lo <= i && i < hi {
+                    calls = calls.wrapping_add(1);
+                    ok = ok && data[i].value == calls;
+                } else {
+                    ok = ok && data[i].value == before[i].value;
+                }
+            }
+        }
+    }
+    expect(ok)
+}
