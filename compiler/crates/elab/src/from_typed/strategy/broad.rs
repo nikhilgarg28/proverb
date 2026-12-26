@@ -182,6 +182,8 @@ struct Broad<'h, 'a, 'p> {
     spells: FxMap<Tm, bool>,
     /// [`Self::calls`] of each term asked for.
     calls: FxMap<Tm, Rc<[Tm]>>,
+    /// [`Self::reads`] of each term asked for.
+    reads: FxMap<Tm, Rc<[Tm]>>,
     ifs: FxMap<Tm, Rc<[Tm]>>,
     /// [`Self::decides`] of each term asked for.
     deciders: FxMap<Tm, Option<(Decider, Tm)>>,
@@ -222,6 +224,7 @@ impl Host<'_, '_> {
             named: FxMap::default(),
             spells: FxMap::default(),
             calls: FxMap::default(),
+            reads: FxMap::default(),
             ifs: FxMap::default(),
             deciders: FxMap::default(),
             decisions: FxMap::default(),
@@ -385,35 +388,65 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             return known.clone();
         }
         let mut out = vec![];
-        self.calls_in(t, &mut FxMap::default(), &mut out);
+        self.each_value(t, &mut FxMap::default(), &mut |st, t| {
+            if is_call(st, t) && closed(st, t) {
+                out.push(t);
+            }
+            false
+        });
         let out: Rc<[Tm]> = out.into();
         self.calls.insert(t, out.clone());
         out
     }
 
-    fn calls_in(&mut self, t: Tm, seen: &mut FxMap<Tm, ()>, out: &mut Vec<Tm>) {
-        if seen.insert(t, ()).is_some() {
-            return;
+    /// The fields that `t` reads and that name no binder of `t`, each once:
+    /// `s.a.b`, but not the `s.a` in it. Like [`Self::calls`], it passes the
+    /// proofs over.
+    fn reads(&mut self, t: Tm) -> Rc<[Tm]> {
+        if let Some(known) = self.reads.get(&t) {
+            return known.clone();
         }
-        if is_call(self.st(), t) && closed(self.st(), t) {
-            out.push(t);
+        let mut out = vec![];
+        self.each_value(t, &mut FxMap::default(), &mut |st, t| {
+            let read = is_field(st, t) && closed(st, t);
+            if read {
+                out.push(t);
+            }
+            read
+        });
+        let out: Rc<[Tm]> = out.into();
+        self.reads.insert(t, out.clone());
+        out
+    }
+
+    /// Calls `f` on `t` and the terms in it outside proofs, each once and
+    /// before its own parts. The parts of one that `f` accepts are passed
+    /// over.
+    fn each_value(
+        &mut self,
+        t: Tm,
+        seen: &mut FxMap<Tm, ()>,
+        f: &mut dyn FnMut(&Store, Tm) -> bool,
+    ) {
+        if seen.insert(t, ()).is_some() || f(self.st(), t) {
+            return;
         }
         match self.st().tm_view(t) {
             View::App { .. } => {
                 let (of, args) = mk::spine(self.st(), t);
-                self.calls_in(of, seen, out);
+                self.each_value(of, seen, f);
                 let types = types_of_pairs(self.st(), of);
                 for (i, a) in args.into_iter().enumerate().skip(types) {
                     if !self.logic().is_proof(of, i) {
-                        self.calls_in(a, seen, out);
+                        self.each_value(a, seen, f);
                     }
                 }
             }
             View::Lam { domain, body } | View::Pi { domain, body } => {
-                self.calls_in(domain, seen, out);
-                self.calls_in(body, seen, out);
+                self.each_value(domain, seen, f);
+                self.each_value(body, seen, f);
             }
-            View::IsBool { t, .. } => self.calls_in(t, seen, out),
+            View::IsBool { t, .. } => self.each_value(t, seen, f),
             _ => {}
         }
     }
@@ -1152,10 +1185,17 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// The calls that an equation rewrites in an argument, at its other side:
     /// `f(g(x)) = f(y)` from `g(x) = y`, and `f(g(x).a) = f(b)` from
     /// `g(x) = S { a: b }`. Not for numbers, which [`Self::congruences`]
-    /// compares by `linear`.
+    /// compares by `linear`. The same for the fields that facts read:
+    /// `g(x).a = y.a`.
     fn rewrites(&mut self, b: &mut Branch, goal: Tm, equations: &[Equation]) -> bool {
         let n = b.facts.len();
-        for (call, _) in self.ground(b, goal) {
+        let mut of: Vec<Tm> = self.ground(b, goal).into_iter().map(|(t, _)| t).collect();
+        let mut seen = FxMap::<Tm, ()>::default();
+        for fact in &b.facts {
+            let reads = self.reads(fact.says);
+            of.extend(reads.iter().filter(|t| seen.insert(**t, ()).is_none()));
+        }
+        for call in of {
             for e in equations {
                 if !in_parts(self.st(), call, e.left)
                     || b.made.insert(Made::rewrite(call, e), ()).is_some()
@@ -1410,11 +1450,10 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
                 continue;
             }
             let at = logic.at(&b.l, x)?;
-            let ty = beta_head(logic.st, at.ty);
-            if !logic.has_type(&b.l, y, ty) {
+            if !logic.has_type(&b.l, y, at.ty) {
                 return None;
             }
-            out.push((i, At { ty, ..at }));
+            out.push((i, at));
         }
         (!out.is_empty()).then_some(out)
     }
@@ -1747,7 +1786,8 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     }
 
     /// The condition to split on: an `if`'s, what a call opens to, or a
-    /// comparison that an implication waits for.
+    /// comparison that an implication waits for. Not one that the facts
+    /// already decide: a case split on it would tell nothing.
     fn undecided(&mut self, b: &Branch, goal: Tm) -> Option<Tm> {
         let mut all = self.ifs(goal).to_vec();
         for f in &b.facts {
@@ -1759,10 +1799,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
                 comparisons(self.st(), *q, &mut all);
             }
         }
-        all.into_iter().find(|d| {
-            let mut values = [true, false].into_iter();
-            !values.any(|v| self.known_is(b, *d, v).is_some())
-        })
+        all.into_iter().find(|d| self.condition(b, *d).is_none())
     }
 
     /// The decider that the call in the fact `p` opens to.
