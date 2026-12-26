@@ -8056,11 +8056,32 @@ impl Types<'_> {
                     evidence: c::Evidence(evidence),
                 }
             }
-            t::Ty::FnPtr { modes, params, ret } => c::Ty::FnPtr {
-                modes: modes.iter().map(|m| mode(*m)).collect(),
-                params: self.tys(st, node, params)?,
-                ret: Box::new(self.ty(st, node, *ret)?),
-            },
+            // the entries are the last parameters and parts of the result,
+            // as in the function's signature (`fn.contract.entries`)
+            t::Ty::FnPtr {
+                modes,
+                params,
+                ret,
+                needs,
+                gives,
+            } => {
+                let mut params = self.tys(st, node, params)?;
+                for (_, ty) in needs {
+                    params.push(self.ty(st, node, *ty)?);
+                }
+                let mut ret = self.ty(st, node, *ret)?;
+                if !gives.is_empty() {
+                    let mut parts = vec![ret];
+                    parts.extend(self.tys(st, node, gives)?);
+                    ret = c::Ty::tuple(parts);
+                }
+                let modes = modes.iter().chain(needs.iter().map(|(m, _)| m));
+                c::Ty::FnPtr {
+                    modes: modes.map(|m| mode(*m)).collect(),
+                    params,
+                    ret: Box::new(ret),
+                }
+            }
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
@@ -10105,6 +10126,10 @@ struct Body<'a> {
     /// The permissions calls with logical results gave: the type of each,
     /// which may name those results, is the one its local was declared at.
     given_with_results: BTreeSet<t::LocalId>,
+    /// What the body's blocks and forms with branches hand on, by form, and
+    /// the local each entry on the way goes to (`fn.contract.tail`).
+    passed_on: &'a [t::PassedOn],
+    passed_to: BTreeMap<t::LocalId, t::LocalId>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
     locals: &'a [t::LocalDecl],
@@ -10970,6 +10995,10 @@ impl<'a> Body<'a> {
             fresh_results: Vec::new(),
             fresh_call: None,
             given_with_results: BTreeSet::new(),
+            passed_on: &f.passed_on,
+            passed_to: (f.passed_on.iter())
+                .flat_map(|p| p.from.iter().map(|&x| (x, p.local)))
+                .collect(),
             at,
             locals: &f.locals,
             names,
@@ -14690,10 +14719,25 @@ impl<'a> Body<'a> {
         if let K::Return(_) | K::Break { .. } | K::Continue { .. } = e.kind {
             self.leaving = Some(e.node);
         }
-        let r = self.expr_at(e, dest);
+        let r = self
+            .declare_passed_on(e.node)
+            .and_then(|()| self.expr_at(e, dest));
         self.leaving = leaving;
         self.at = outer;
         r
+    }
+
+    /// Declare, where the form at `form` stands, the locals of what it hands
+    /// on: the last call of each path writes them (`fn.contract.tail`).
+    fn declare_passed_on(&mut self, form: t::NodeId) -> R<()> {
+        let first = self.passed_on.partition_point(|p| p.form < form);
+        let of_form = self.passed_on[first..].iter();
+        for p in of_form.take_while(|p| p.form == form) {
+            let ty = self.locals[p.local.0 as usize].ty;
+            let ty = self.body_ty(form, ty)?;
+            self.declare(self.local(p.local), ty);
+        }
+        Ok(())
     }
 
     fn expr_at(&mut self, e: &t::Expr, dest: Dest) -> R<()> {
@@ -18142,11 +18186,14 @@ impl<'a> Body<'a> {
             let unnamed = self.locals[g.local.0 as usize].name == "_";
             let x = match unnamed.then(|| self.emptied_place(&tys[i + 1])).flatten() {
                 Some(place) => place,
-                None => {
-                    let x = self.local(g.local);
-                    self.declare(x.clone(), tys[i + 1].clone());
-                    x
-                }
+                None => match self.passed_to.get(&g.local) {
+                    Some(&to) => self.local(to),
+                    None => {
+                        let x = self.local(g.local);
+                        self.declare(x.clone(), tys[i + 1].clone());
+                        x
+                    }
+                },
             };
             self.write(c::Place::Loc { x }, c::RVal::Use { o });
         }
@@ -19094,10 +19141,27 @@ impl<'a> Body<'a> {
                 self.prim_call(prim, std::slice::from_ref(&**value), proof.as_ref())?
             }
             K::Transport { value, proofs } => self.transport(e, value, proofs)?,
-            K::CallPtr { f, args } => c::RVal::CallPtr {
-                o: self.operand_before(f, args.iter().any(t::Expr::may_emit))?,
-                args: self.args(args)?,
-            },
+            K::CallPtr {
+                f,
+                args,
+                needs,
+                outputs,
+            } => {
+                let args: Vec<&t::Expr> = args.iter().chain(passed(needs)).collect();
+                let o = self.operand_before(f, args.iter().any(|a| a.may_emit()))?;
+                let mut args = self.args(&args)?;
+                let entries = self.value_args(e.node, &mut args, needs)?;
+                args.extend(entries);
+                let call = c::RVal::CallPtr { o, args };
+                if outputs.is_empty() {
+                    call
+                } else {
+                    // this call has no logical results
+                    self.fresh_results = vec![];
+                    let values: Vec<_> = outputs.iter().map(|(_, g)| g).collect();
+                    self.split_value_gives(e, call, &values)?
+                }
+            }
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
