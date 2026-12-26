@@ -15,7 +15,7 @@ fiber::run_with(UrgentFirst::new(), Uring::new()?, || ..)      // your order, yo
 sim::check(1000, |world| ..)                                   // the same program, simulated
 ```
 
-All of it is std, with no change to the language but one. An imported C function that goes to the operating system by itself has
+All of it is std, with one change to the language. An imported C function that goes to the operating system by itself has
 to list `&Host`, so that the simulator can refuse it.
 
 It builds on [0150](0150-waiting-and-fibers.md), and on RFC 0019 for the roots `Net`, `Fs`, `Clock` and `Host`, which is still a proposal (PR 115). Nothing here is built.
@@ -37,6 +37,7 @@ all their code for it. Here every wait and all I/O already go through one place.
 trait Policy<F> {                              // who runs next
     fn ready(&mut self, f: F);
     fn next(&mut self) -> Option<F>;
+    fn end(self, back: &mut Returned<F>);      // every fiber has ended
 }
 trait Driver {                                 // everything outside the program
     fn now(&self) -> Instant;
@@ -50,10 +51,11 @@ trait Driver {                                 // everything outside the program
 std keeps the rest: memory, switching, handles, groups, cancelling, timers. So those behave the same everywhere.
 
 - One can replace just one part. A game brings a `Policy` and keeps std's `Driver`.
-- An `F` is a fiber that can run and an `Op` an operation that a fiber waits for. Both must be used up. A policy that forgets a fiber, or a driver that forgets an
-  operation, would be a program that hangs now and then. Here it doesn't compile.
+- An `F` is a fiber that can run and an `Op` an operation that a fiber waits for. Both must be used up. So a policy that drops a fiber or queues it twice doesn't compile, and neither
+  does a driver that drops an operation. One can still keep them in a queue forever.
 - A driver may hand an `Op` back, and std does it on a helper thread. So a driver can be tiny, and std can add operations later.
-- A program with its own loop calls `rt.run_for(Duration::millis(2))` in each turn.
+- A program with its own loop calls `rt.run_for(Duration::millis(2))` in each turn. That needs `&mut Suspend`, so it can't happen inside a lock block.
+- A driver for the real system is made with `&Host`. Otherwise `System::new().now()` would read the clock without `&Clock`.
 
 A fiber can run a scheduler of its own. So a library may use fibers inside, and its callers don't have to know.
 
@@ -63,7 +65,7 @@ A fiber can run a scheduler of its own. So a library may use fibers inside, and 
 pointer. A program without fibers contains no scheduler.
 
 The kernel may write straight into `buf`, because a fiber that waits can't be thrown away. In Rust a future can, so libraries for
-io_uring have to own the buffer.
+io_uring have to own the buffer. A driver must show that the number of bytes that it reports fits the buffer.
 
 There is one trait `Read` and one `Write`. What differs is what reading needs:
 
@@ -82,7 +84,7 @@ memory and about many reads, and work without it too:
 
 ```proverb-loose
 using conn.receive()? as data { parse(&data) }      // waits without holding a buffer
-file.read_many(&mut pages, &offsets)?;              // all at once
+file.read_many(&mut pages, &offsets)                // all at once
 ```
 
 The ring itself is in `std::os::linux`, for those who want the rest. Only its user can promise that the kernel is done with a
@@ -97,7 +99,7 @@ a fiber in the background takes a group from its caller.
 
 ```proverb-loose
 #[test]
-fn money_is_never_lost() -> TestResult {
+fn money_is_never_lost() -> TestResult needs(&mut Suspend) {
     sim::check(1000, |world| needs(&mut Suspend, &Net, &Clock) {
         let bank = world.machine("bank", || needs(&mut Suspend, &Net, &Fs) { serve() });
         world.lose_messages(2);
@@ -108,12 +110,14 @@ fn money_is_never_lost() -> TestResult {
 ```
 
 Each run takes its order of fibers, delays, losses and crashes from one number. A failed run prints it, and `sim::replay` does the same again. When everything waits,
-the clock jumps, so an hour of timeouts takes no time.
+the clock jumps, so an hour of timeouts takes no time. `Net`, `Fs`, `Clock`, `Random` and `Env` are the world's own, and the test needs none of them. Everything else, such as `Abort`, the
+test has to have and lend.
 
 This is honest only if the program can't reach the real world behind the simulator's back. A C function that reads the clock could. So one that goes to the operating system by itself lists
 `&Host`, and the simulator never lends that. Then the error is at compile time, not in a run that can't be repeated.
 
-It finds no error between two threads that both run at the same moment, such as a wrong order on an atomic. The proofs of 0134 are for those.
+It finds no error between two threads that both run at the same moment, such as a wrong order on an atomic. The proofs of 0134 are for those. A thread that spins until another one changes
+an atomic never gets on there. And the machines share the program's statics, which real ones wouldn't.
 
 ## Rules
 
@@ -121,9 +125,9 @@ It finds no error between two threads that both run at the same moment, such as 
 |---|---|
 | `rt.parts` | `litmus-packages/runtimes/driver-that-only-has-a-clock.accept.json`, `litmus-packages/runtimes/ring-with-settings.accept.json`, `litmus-packages/runtimes/urgent-first.accept.json` |
 | `rt.policy` | `litmus-packages/runtimes/policy-loses-a-fiber.reject.json`, `litmus-packages/runtimes/policy-runs-one-twice.reject.json`, `litmus-packages/runtimes/urgent-first.accept.json` |
-| `rt.driver` | `litmus-packages/runtimes/driver-forgets-an-operation.reject.json`, `litmus-packages/runtimes/driver-that-only-has-a-clock.accept.json` |
+| `rt.driver` | `litmus-packages/runtimes/driver-forgets-an-operation.reject.json`, `litmus-packages/runtimes/driver-of-the-system-without-host.reject.json`, `litmus-packages/runtimes/driver-that-only-has-a-clock.accept.json` |
 | `rt.nested` | `litmus-packages/runtimes/run-in-a-fiber.accept.json` |
-| `rt.own.loop` | `litmus-packages/runtimes/a-loop-of-its-own.accept.json`, `litmus-packages/runtimes/runtime-not-finished.reject.json` |
+| `rt.own.loop` | `litmus-packages/runtimes/a-loop-in-a-lock-block.reject.json`, `litmus-packages/runtimes/a-loop-of-its-own.accept.json`, `litmus-packages/runtimes/runtime-not-finished.reject.json` |
 | `rt.io` | `litmus-packages/runtimes/one-read-for-both.accept.json`, `litmus-packages/runtimes/read-that-does-not-say-it-waits.reject.json` |
 | `std.io.read` | `litmus-packages/runtimes/one-parser-on-a-connection-unmarked.reject.json`, `litmus-packages/runtimes/one-parser.accept.json` |
 | `std.io.modules` | `litmus-packages/runtimes/server.accept.json`, `litmus-packages/runtimes/sleep-without-a-clock.reject.json` |
@@ -131,10 +135,10 @@ It finds no error between two threads that both run at the same moment, such as 
 | `std.io.receive` | `litmus-packages/runtimes/receive-into-a-block.accept.json`, `litmus-packages/runtimes/received-bytes-leave.reject.json` |
 | `std.io.many` | `litmus-packages/runtimes/many-reads-without-as-many-places.reject.json`, `litmus-packages/runtimes/many-reads.accept.json` |
 | `std.io.linux` | `litmus-packages/runtimes/ring-with-settings.accept.json` |
-| `sim.check` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/sim-without-a-simulated-world.reject.json` |
+| `sim.check` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/sim-without-a-simulated-world.reject.json`, `litmus-packages/runtimes/simulated-abort-without-the-real-one.reject.json`, `litmus-packages/runtimes/simulation-in-a-lock-block.reject.json` |
 | `sim.world` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/sim-without-a-simulated-world.reject.json` |
 | `sim.repeat` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/simulated-code-reads-the-real-clock.reject.json` |
-| `trust.import.roots.direct` | `litmus-packages/runtimes/import-that-reads-the-clock.accept.json`, `litmus-packages/runtimes/simulated-code-reads-the-real-clock.reject.json` |
+| `trust.import.roots.direct` | `litmus-packages/runtimes/import-that-reads-the-clock.accept.json`, `litmus-packages/runtimes/import-that-waits-for-the-network.reject.json`, `litmus-packages/runtimes/simulated-code-reads-the-real-clock.reject.json` |
 
 `rt.parts`, `rt.nested` and `std.io.linux` say what std's parts do, and refuse nothing.
 
@@ -144,7 +148,7 @@ Nothing here is built. On 2026-12-26 I ran programs on today's compiler with sta
 
 | What | Result |
 |---|---|
-| a policy that runs urgent fibers first | runs; losing a fiber is P0311, queueing it twice P0310 |
+| a policy that runs urgent fibers first | runs; dropping a fiber is P0311, queueing it twice P0310 |
 | a driver that knows only files | runs; forgetting an operation is P0311 |
 | one generic parser for bytes and a socket | runs; the socket without `Suspend` is refused, P0224 |
 | a simulated clock, and a C clock with `&Host` | runs; the C clock in the simulation is refused, P0224 |
@@ -169,7 +173,7 @@ What crates take from Tokio was counted by names in their source.
 | Trust model and Lean model | See below. |
 
 New trust: std's drivers claim that the kernel is done with memory when it says so. That an import without `&Host` doesn't go to the operating system is part of what its declaration
-asserts, as all of its effects are. `sim.repeat` rests on that, and on no proof. The Lean model doesn't change.
+asserts, as all of its effects are. One that lists `&Net` or the like without `&Host` is refused. `sim.repeat` rests on these claims, and on no proof. The Lean model doesn't change.
 
 ## Alternatives
 
@@ -188,8 +192,8 @@ asserts, as all of its effects are. `sim.repeat` rests on that, and on no proof.
 
 ## Unresolved questions
 
-The owner has answered every choice in this text, one at a time, on 2026-12-26. The
-[issue](../../issues/runtimes-io-and-simulation.md) lists them.
+The owner has answered the design choices in this text, one at a time, on 2026-12-26. The
+[issue](../../issues/runtimes-io-and-simulation.md) lists them, and also what came up only while the rules were written and reviewed.
 
 Left for later: a `Policy` for pools, `sendfile` and other operations without a buffer, and one driver for a program and a C library with its own loop. The exact functions of
 each std module are reviewed with their build PRs.

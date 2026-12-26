@@ -28,10 +28,17 @@ Is [RFC 0150](../design/rfcs/0150-waiting-and-fibers.md) accepted, with chapter 
 12. A `drop` may wait. A type whose cleanup can fail has a function to end it instead.
 13. `spawn` hands the job back if there is no memory. A fiber starts small and grows. If it can't, the process ends.
 
-### 2026-12-26, found while the rules were written
+### 2026-12-26, found while the rules were written and reviewed
 
-The owner hasn't seen these three before the pull request:
+The owner hasn't seen these before the pull request:
 
 1. `get`, `set` and `replace` of a `LocalMutex` need `&mut Suspend`. Otherwise a function could change the value while a block has it open.
 2. `timeout`, `shield` and `abort_after` need `&Clock`, as `sleep` does.
-3. A fiber of a pool can't start fibers in its own thread's name. It calls `fiber::run`, and those fibers move with it. They have no `Current`.
+3. A fiber of a pool is lent no `Schedule`. It calls `fiber::run`, and those fibers move with it. They have no `Current`.
+4. A scope states three things about its block and not only what its exit needs: `Needs`, `NeedsMut` and `Holds`. The last one is how a lock block keeps `Suspend`.
+5. A fiber that uses something of its thread is started with `fiber::spawn_on<t>(job)`. `fiber::spawn` takes only jobs that name no thread.
+6. `Semaphore::acquire` needs `&Deadlock`, since a permit may be held over a wait.
+7. The types of a C function that waits must have `Send`, unless it lists a `Current`. The error is on the declaration.
+8. If C calls Proverb code that waits, its whole thread waits, fibers included.
+9. A `select` on a handle says only that the fiber has ended. The result comes from `join`.
+10. `shield` holds back only requests from outside its block, and `timeout` cancels what was started in its block too.

@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nfn reset(hits: &mut Atomic<u64>) -> u64 {\n    let old = hits.get_mut();\n    hits.get_mut() = 0;\n    old\n}\nfn hit(hits: &Atomic<u64>) { hits.fetch_add(1, Relaxed); }\n"
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nfn reset(hits: &mut Atomic<u64>) -> u64 {\n    let old = hits.get_mut();\n    hits.get_mut() = 0;\n    old\n}\nfn hit(hits: &Atomic<u64>) { let _ = hits.fetch_add(1, Relaxed); }\n"
   }
 }

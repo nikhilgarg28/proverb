@@ -8,6 +8,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{LocalMutex, Receiver, Stop};\n\nfn count(hits: &LocalMutex<u32>, inbox: &mut Receiver<u32>) -> Result<(), Stop> needs(&mut Suspend) {\n    let n = inbox.recv()?;\n    using hits.lock() as mut h { h = h.wrapping_add(n); }\n    hits.set(hits.get().wrapping_add(1));\n    Ok(())\n}\n"
+    "app/main.prvb": "use std::sync::{LocalMutex, Receiver, Stop};\n\nfn count(hits: &LocalMutex<u32>, inbox: &mut Receiver<u32>) -> Result<(), Stop> needs(&mut Suspend) {\n    let n = inbox.recv()?;\n    using hits.lock() as mut h { h.* = h.wrapping_add(n); }\n    hits.set(hits.get().wrapping_add(1));\n    Ok(())\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
   }
 }

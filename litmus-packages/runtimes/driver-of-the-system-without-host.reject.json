@@ -1,0 +1,17 @@
+{
+  "question": "Does a function that makes a driver for the system say so?",
+  "spec": [
+    "rt.driver"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{run_with, Fifo, System};\n\nfn start() -> u32 needs(&mut Suspend, &Spawn) { run_with(Fifo::new(), System::new(), || 7u32) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Host"
+  }
+}

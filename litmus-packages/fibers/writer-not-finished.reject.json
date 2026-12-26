@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::fs::File;\nuse std::io::{BufWriter, IoError};\n\nfn save(f: File) -> Result<(), IoError> needs(&mut Suspend, &mut Malloc, &Abort) {\n    let mut w = BufWriter::new(f).or_abort();\n    w.write(b\"done\")?;\n    Ok(())\n}\n"
+    "app/main.prvb": "use std::fs::File;\nuse std::io::{BufWriter, IoError};\n\nfn save(f: File) -> Result<(), IoError> needs(&mut Suspend, &mut Malloc, &Abort) {\n    let mut w = BufWriter::new(f).or_abort();\n    w.write_all(&b\"done\"[..])?;\n    Ok(())\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

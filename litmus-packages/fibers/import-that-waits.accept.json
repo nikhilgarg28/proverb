@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "import c \"db.h\" {\n    pub trusted \"a connection may be used on any thread\" struct db;\n    trusted \"waits for the server's answer\"\n    fn db_query(c: &mut db, n: u32) -> i32 needs(&mut Suspend);\n}\n\nfn ask(c: &mut db) -> i32 needs(&mut Suspend) { db_query(&mut c, 7) }\n"
+    "app/main.prvb": "import c \"db.h\" {\n    pub trusted \"a connection may be used on any thread\" struct db;\n    trusted \"waits for the server's answer\"\n    fn db_query(c: &mut db, n: u32) -> i32 needs(&mut Suspend, &Host);\n}\n\nfn ask(c: &mut db) -> i32 needs(&mut Suspend, &Host) { db_query(&mut c, 7) }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."

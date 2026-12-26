@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::fs::File;\nuse std::io::IoError;\n\nfn load(f: &File, pages: &mut [[u8; 4096]], offsets: &[u64]) -> Result<(), IoError>\n    needs(&mut Suspend, @(pages.len() == offsets.len()))\n{\n    f.read_many(&mut pages, &offsets)\n}\n"
+    "app/main.prvb": "use std::fs::File;\nuse std::io::IoError;\n\nfn load(f: &File, pages: &mut [[u8; 4096]], offsets: &[u64]) -> Result<(), (usize, IoError)>\n    needs(&mut Suspend, @(pages.len() == offsets.len()))\n{\n    f.read_many(&mut pages, &offsets)\n}\n"
   }
 }

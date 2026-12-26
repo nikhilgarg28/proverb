@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::fiber::{Fifo, Runtime, System};\nuse std::time::Duration;\n\nfn frames(n: u32) needs(&mut Suspend, &Spawn, &Clock, &Abort) {\n    let mut rt = Runtime::new(Fifo::new(), System::new());\n    rt.start(|| ()).or_abort();\n    for _ in 0u32..n { rt.run_for(Duration::millis(2)); }\n    rt.finish();\n}\n"
+    "app/main.prvb": "use std::fiber::{Fifo, Runtime, System};\nuse std::time::Duration;\n\nfn frames(n: u32) needs(&mut Suspend, &Spawn, &Host, &Abort) {\n    let mut rt = Runtime::new(Fifo::new(), System::new());\n    let first = rt.start(|| 7u32).or_abort();\n    for _ in 0u32..n { rt.run_for(Duration::millis(2)); }\n    let _ = rt.finish();\n    let _ = first.join();                      // it has ended, so this doesn't wait\n}\n"
   }
 }

@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::fiber;\nuse std::sync::{Atomic, Relaxed};\n\nstatic DONE: Atomic<u32> = 0;\n\nfn work(jobs: u32) needs(&mut Suspend, &Spawn, &Abort, globals: &mut Globals) {\n    using fiber::pool(8) as mut p {\n        for _ in 0u32..jobs {\n            let own = globals.duplicate();\n            p.spawn([own] || { DONE.fetch_add(1, Relaxed) # (&own); }).or_abort();\n        }\n        p.wait();\n    }\n}\n"
+    "app/main.prvb": "use std::fiber;\nuse std::sync::{Atomic, Relaxed};\n\nstatic DONE: Atomic<u32> = 0;\n\nfn one() needs(&Globals) { let _ = DONE.fetch_add(1, Relaxed); }\n\nfn work(jobs: u32) needs(&mut Suspend, &Spawn, &Abort, globals: &mut Globals) {\n    using fiber::pool(8) as mut p {\n        for _ in 0u32..jobs {\n            let own = globals.duplicate();\n            let _ = p.spawn([own] || one() # (&own)).or_abort();\n        }\n        p.wait();\n    }\n}\n"
   }
 }

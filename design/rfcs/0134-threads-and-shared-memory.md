@@ -43,7 +43,7 @@ In Rust a `Mutex<T>` or `Cell<T>` can change behind `&`, and every tool has to k
 `Mutex<T>` is a handle to a block of memory. The handle stays the same, and the block is what changes:
 
 ```proverb-loose
-fn count(hits: &Atomic<u64>) { hits.fetch_add(1, Relaxed); }     // `hits` is the same handle afterwards
+fn count(hits: &Atomic<u64>) { let _ = hits.fetch_add(1, Relaxed); }   // `hits` is the same handle afterwards
 ```
 
 The cost is one allocation for each lock or atomic that is a field of something. A global one has none.
@@ -132,7 +132,7 @@ Whoever writes a lock-free structure proves this once. Whoever uses it sees no p
 ```proverb-loose
 using queue.lock() as mut q {
     q.push(job).or_abort();
-    inbox.recv();             // error: the block holds `Suspend`, so nothing in it can wait
+    let _ = inbox.recv();     // error: the block holds `Suspend`, so nothing in it can wait
 }
 ```
 

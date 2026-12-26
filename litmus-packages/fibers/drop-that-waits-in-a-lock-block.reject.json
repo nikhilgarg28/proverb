@@ -8,7 +8,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Mutex, Sender};\n\npub struct Session { out: Sender<u32> }\nimpl Drop for Session {\n    type Needs = ();\n    type NeedsMut = Suspend;\n    type Gives = ();\n    fn drop(&mut self) needs(&mut Suspend) { self.out.send(0).ok(); }\n}\n\nfn wrong(total: &Mutex<u32>, out: Sender<u32>) needs(&mut Suspend) {\n    using total.lock() as mut n {\n        let s = Session { out };\n        n = 0;\n    }\n}\n"
+    "app/main.prvb": "use std::sync::{Mutex, Sender};\n\npub struct Session { out: Sender<u32> }\nimpl Drop for Session {\n    type Needs = ();\n    type NeedsMut = Suspend;\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = self.out.send(0); }\n}\n\nfn wrong(total: &Mutex<u32>, out: Sender<u32>) needs(&mut Suspend) {\n    using total.lock() as mut n {\n        let s = Session { out };\n        n.* = 0;\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
   },
   "error": {
     "path": "app/main.prvb",
