@@ -9410,13 +9410,62 @@ fn proof_strategy_packages_reach_their_verdicts() {
 /// is not built.
 #[test]
 fn loop_write_packages_reach_their_verdicts() {
-    assert_eq!(packages_reach_their_verdicts("loop-writes", &[]), 15);
+    assert_eq!(packages_reach_their_verdicts("loop-writes", &[]), 12);
     let labels = [
         "character-value.accept.json",
         "lifetime.reject.json",
         "while-else-never-ends.reject.json",
     ];
     assert_eq!(packages_reach_their_verdicts("loop-labels", &labels), 5);
+}
+
+/// A write on a path that leaves counts neither at the top of a loop nor at
+/// the end of an `if`, for one field of a struct as for a local, and also
+/// where the place was written before (`elab.loop.writes`, `elab.join`).
+#[test]
+fn a_write_on_a_path_that_leaves_forgets_no_other_field_or_earlier_write() {
+    let source = "\
+struct Two { a: u32, b: u32 }
+
+fn small(m: u32) needs(@(m < 2)) { let _m = m; }
+
+pub fn field(c: bool) {
+    let mut t = Two { a: 0, b: 0 };
+    let mut i = 0u32;
+    while i < 3 {
+        small(t.a);
+        if c { t.a = 9; let _x = t.a; return; }
+        t.b = 9;
+        i = i + 1;
+    }
+    small(t.a);
+}
+
+pub fn earlier(c: bool, d: bool) {
+    let mut m = 9u32;
+    m = m - 8;
+    if c {
+        if d { m = 7; let _x = m; return; }
+    }
+    small(m);
+}
+";
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"leaves\"\n");
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // the pass that comes back writes the field, the one that leaves another
+    let repeats = source.replace("t.b = 9;", "t.a = 9;").replace(
+        "if c { t.a = 9; let _x = t.a; return; }",
+        "if c { t.b = 9; let _x = t.b; return; }",
+    );
+    w.write("src/lib.prvb", &repeats);
+    let out = w.run(&["check"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("lib.prvb:9:9"), "{}", text(&out));
 }
 
 /// The laws that a derive writes prove themselves on types of each shape,
