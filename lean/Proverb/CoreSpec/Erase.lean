@@ -2727,6 +2727,13 @@ def gather (mode : Mode) (parts : List Bind) (t : Kernel.Ty) (out : SharedArgs) 
   pure (whole, if mode == .mut then { out with putBack := out.putBack ++ groupLeaves parts whole }
     else out)
 
+/-- Nested tuples of places, without the proofs that their types take. -/
+partial def grouped : Grouped KTm Bind → Bind
+  | .leaf place => place
+  | .node parts _ =>
+    let parts := parts.map grouped
+    .group parts (.tuple (parts.map Bind.ty))
+
 /-- An argument for a parameter declared at type `decl` and closed at `t`,
 of the shared ABI: as `arg` where `decl` is concrete; by address where it
 is generic, a concrete argument spilled to a temporary first when passed
@@ -2753,10 +2760,9 @@ def declaredArg (mode : Mode) (decl t : Kernel.Ty) (a : Arg KTm KTy) (out : Shar
       | apart => gather P mode (← partsOf apart) t out
     | .shrs ps | .muts ps => do
       gather P mode (← ps.mapM fun p => do partOf P (← place P p)) t out
-    | .group ps shape => do
+    | .group ps shape proofs => do
       let leaves ← ps.mapM fun p => do partOf P (← place P p)
-      let join := fun (parts : List Bind) => Bind.group parts (.tuple (parts.map Bind.ty))
-      let some (.group parts _) := groupPlaces join shape leaves
+      let some (.group parts _) := (groupPlaces shape proofs leaves).map grouped
         | throwE (unsupported "a tuple of places of another shape")
       gather P mode parts t out
   let ptr ← addressOf q rt
