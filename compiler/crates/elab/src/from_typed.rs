@@ -18,6 +18,7 @@
 //! What this stage does not cover yet is reported, by the source node, as
 //! [`Unsupported`]; nothing is guessed.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
@@ -2700,8 +2701,8 @@ pub enum SourceMessage {
     Unfound(Box<Unfound>),
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
-    /// for a call's entry (`fn.contract.find`).
-    MissingEntry(Box<str>),
+    /// for a call's entry (`fn.contract.find`), which borrows it so.
+    MissingEntry(t::Mode, Box<str>),
     /// The local of this type that would serve a call's entry already serves
     /// another one (`fn.contract.find.choice`).
     TakenEntry(Box<str>),
@@ -2775,7 +2776,7 @@ impl SourceMessage {
             Self::SidesApart(ty) => format!(
                 "this call needs `{ty}` with other permissions, and no one side of the `Merged` has them all"
             ),
-            Self::MissingEntry(ty) => {
+            Self::MissingEntry(_, ty) => {
                 format!("no local of type `{ty}` is in scope for this call")
             }
         }
@@ -9720,7 +9721,7 @@ impl Types<'_> {
         }
     }
 
-    fn missing_entry(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
+    fn missing_entry(&self, node: t::NodeId, ty: t::TyId, mode: t::Mode) -> Unsupported {
         Unsupported {
             node,
             construct: "a missing entry".into(),
@@ -9729,10 +9730,50 @@ impl Types<'_> {
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::MissingEntry(self.written(ty).into()),
+                message: SourceMessage::MissingEntry(mode, self.written(ty).into()),
                 help: "Pass the value with `# (..)`, or add it to this function's `needs`.".into(),
             }),
         }
+    }
+
+    /// What the `drop` of a value of type `of` gave is let go, though it must
+    /// be consumed (`values.drop.call`).
+    fn lost_give(&self, node: t::NodeId, of: t::TyId, gives: t::TyId, which: &str) -> Unsupported {
+        let (of, gives) = (self.written(of), self.written(gives));
+        Unsupported {
+            node,
+            construct: "an unconsumed linear value".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::UNCONSUMED_LINEAR.0,
+                message: SourceMessage::Text(
+                    format!("the `drop` of `{of}` runs here and gives `{gives}`, {which}").into(),
+                ),
+                help: format!(
+                    "List `{gives}` in this function's `gives`, or pass it on to a call that takes it."
+                ),
+            }),
+        }
+    }
+
+    /// The error of a value of type `ty` that ends where what its `drop`
+    /// borrows is missing (`values.drop.call`), from that of the call.
+    fn unmet_drop(&self, mut e: Unsupported, ty: t::TyId) -> Unsupported {
+        if let Some(found) = &mut e.diagnostic
+            && let SourceMessage::MissingEntry(mode, needed) = &found.message
+        {
+            let borrow = if *mode == t::Mode::Mut { "&mut " } else { "&" };
+            let text = format!(
+                "a value of type `{}` is dropped here and its `drop` needs `{borrow}{needed}`",
+                self.written(ty)
+            );
+            found.message = SourceMessage::Text(text.into());
+            found.help =
+                "Add it to this function's `needs`, or move the value to where it is held.".into();
+        }
+        e
     }
 
     /// `ty` as the source writes it, for a message: a declared type by
@@ -10174,8 +10215,13 @@ struct Body<'a> {
     passed_to: BTreeMap<t::LocalId, t::LocalId>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
-    locals: &'a [t::LocalDecl],
+    /// The body's locals, and after them one for each value that a `drop`
+    /// gave (`values.drop.call`), which no source names.
+    locals: Cow<'a, [t::LocalDecl]>,
     names: Vec<String>,
+    /// What each value that a `drop` gave is, by its place: the type of the
+    /// value dropped, and that of the one given.
+    given_by_drop: BTreeMap<String, (t::TyId, t::TyId)>,
     fresh: u32,
     seg: Seg,
     loops: Vec<LoopCx>,
@@ -10519,6 +10565,27 @@ struct Reserved {
     /// Whether the call writes the local it passes, so that nothing is
     /// looked up.
     written: bool,
+}
+
+/// A value entry of `gives` at the end of a function
+/// (`values.drop.before-gives`).
+enum GivenValue {
+    /// Moved out of its place before the drops.
+    Written(c::Operand),
+    /// Found before the drops, which may still borrow it.
+    Kept(t::LocalId),
+    /// Looked for after the drops, among what they gave too.
+    Later,
+}
+
+impl GivenValue {
+    /// The local that no drop at the end of the function ends.
+    fn kept(&self, fx: &Body) -> Option<String> {
+        match self {
+            GivenValue::Kept(x) => Some(fx.local(*x)),
+            _ => None,
+        }
+    }
 }
 
 /// The roots of the places a call's argument lends.
@@ -11078,7 +11145,8 @@ impl<'a> Body<'a> {
                 .flat_map(|p| p.from.iter().map(|&x| (x, p.local)))
                 .collect(),
             at,
-            locals: &f.locals,
+            locals: Cow::Borrowed(&f.locals),
+            given_by_drop: BTreeMap::new(),
             names,
             fresh: 0,
             seg: Seg::new(flow),
@@ -11360,23 +11428,30 @@ impl<'a> Body<'a> {
                 (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
                     && self.owned.get(x).is_some_and(|t| !self.plain(t))
             });
+        // or before what `#` passes is evaluated
+        let written = self.giving.as_deref().unwrap_or_default();
+        let emits = passed(written).iter().any(|e| e.may_emit());
         let o = match (o, ty.clone()) {
-            (o, Some(ty)) if drops => self.read_out(o, ty),
+            (o, Some(ty)) if drops || emits => self.read_out(o, ty),
             (o, _) => o,
         };
         // the accessor calls aliases name are released first: what they
         // hold is free again for `gives` (`fn.contract.find.choice`)
         self.release_aliases(0)?;
-        // the values `gives` returns beside it, read before the drops
-        // (`fn.contract.entries`)
-        let o = self.with_value_gives(o, ty)?;
+        // the values `gives` returns beside it: the ones written out are
+        // read before the drops, which may still borrow the ones found
+        // (`values.drop.before-gives`)
+        let slots = self.value_gives(drops)?;
         // the proofs written are read before the drops
         let given = match self.giving.take() {
             Some(entries) => Some(self.return_entries(entries)?),
             None if output.is_some() => Some(self.return_entries(vec![])?),
             None => None,
         };
-        self.drop_all()?;
+        let kept: Vec<String> = slots.iter().filter_map(|(_, g)| g.kept(self)).collect();
+        let dropped = self.drop_but(&kept)?;
+        let o = self.with_value_gives(o, ty, slots)?;
+        self.let_go(dropped)?;
         let mut gives = mem::take(&mut self.result_terms);
         gives.extend(match given {
             Some(gives) => gives,
@@ -11702,8 +11777,8 @@ impl<'a> Body<'a> {
 
     /// A name for what the kept binding `h` is given next.
     fn fresh_kept(&mut self, h: t::LocalId) -> String {
-        let locals = self.locals;
-        self.fresh(&locals[h.0 as usize].name)
+        let name = self.locals[h.0 as usize].name.clone();
+        self.fresh(&name)
     }
 
     /// End the path with `s`, which holds the chains `children`.
@@ -12477,6 +12552,17 @@ impl<'a> Body<'a> {
         let Some(ty) = self.owned.get(x).cloned() else {
             return Ok(());
         };
+        if let Some(&(of, gives)) = self.given_by_drop.get(x) {
+            let which = match ty {
+                _ if self.linear(&ty) => Some("which is linear"),
+                // no bound says what an associated type is
+                c::Ty::Assoc { .. } => Some("which may be linear"),
+                _ => None,
+            };
+            if let Some(which) = which {
+                return Err(self.tys.lost_give(self.at, of, gives, which));
+            }
+        }
         let p = c::Place::Loc { x: x.to_string() };
         if self.drop_self.as_deref() == Some(x) {
             return self.drop_fields(p, &ty);
@@ -12504,6 +12590,15 @@ impl<'a> Body<'a> {
         }
         self.push(Frame::Unpack { p: p.clone() });
         self.drop_open(p, ty, &Opened::new())
+    }
+
+    /// Whether the type is a struct or enum declared linear.
+    fn linear(&self, ty: &c::Ty) -> bool {
+        let c::Ty::Named { name, .. } = ty else {
+            return false;
+        };
+        let enums = &self.tys.env.adts.1;
+        self.linear_struct_named(name) || enums.iter().any(|e| e.name == *name && e.linear)
     }
 
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
@@ -12580,26 +12675,29 @@ impl<'a> Body<'a> {
                 }
             }
         };
-        let needs = [(drop.needs, t::Mode::Shr), (drop.needs_mut, t::Mode::Mut)].map(
-            |(ty, mode)| t::Entry::Perm {
-                ty,
-                mode,
-                explicit: None,
-            },
-        );
+        let needs =
+            [(drop.needs, t::Mode::Shr), (drop.needs_mut, t::Mode::Mut)].map(|(ty, mode)| {
+                t::Entry::Perm {
+                    ty,
+                    mode,
+                    explicit: None,
+                }
+            });
         let lent = mem::take(&mut self.lent);
         let found = self.value_args(node, &mut vec![], &needs);
         self.lent = lent;
         let mut args = vec![c::Arg::Val {
             o: c::Operand::Move { p },
         }];
-        args.extend(found?);
-        if !self.tys.unit_entry(drop.gives) {
-            return unsupported(node, "a `drop` that gives something");
-        }
-        let u = self.temp(c::Ty::tuple(vec![c::Ty::unit(), c::Ty::unit()]));
+        args.extend(found.map_err(|e| self.tys.unmet_drop(e, drop.ty))?);
+        let gives = match self.tys.unit_entry(drop.gives) {
+            true => c::Ty::unit(),
+            false => self.entry_type(node, drop.gives)?,
+        };
+        let u = self.temp(c::Ty::tuple(vec![c::Ty::unit(), gives.clone()]));
+        let at = c::Place::Loc { x: u.clone() };
         self.write(
-            c::Place::Loc { x: u.clone() },
+            at.clone(),
             c::RVal::Call {
                 f,
                 args,
@@ -12608,7 +12706,38 @@ impl<'a> Body<'a> {
                 apart: vec![],
             },
         );
+        if !self.tys.unit_entry(drop.gives) {
+            let part = c::Place::Field {
+                p: Box::new(at),
+                f: "1".into(),
+            };
+            let o = self.take_part(node, part, &gives)?;
+            let x = match self.emptied_place(&gives) {
+                Some(place) => place,
+                None => self.given_local(drop, gives),
+            };
+            self.write(c::Place::Loc { x }, c::RVal::Use { o });
+        }
         self.end(&u)
+    }
+
+    /// A local for what `drop` gave, of type `ty`. It is in scope from here
+    /// on, as what a call written here gives would be
+    /// (`values.drop.order`).
+    fn given_local(&mut self, drop: &t::DropOf, ty: c::Ty) -> String {
+        let x = self.fresh("given");
+        // a loop's body is read more than once, each time from its locals
+        self.locals.to_mut().truncate(self.names.len());
+        self.locals.to_mut().push(t::LocalDecl {
+            name: "_".into(),
+            ty: drop.gives,
+            mutable: true,
+            node: self.at,
+        });
+        self.names.push(x.clone());
+        self.given_by_drop.insert(x.clone(), (drop.ty, drop.gives));
+        self.declare(x.clone(), ty);
+        x
     }
 
     /// The `drop` that a value of type `ty` ends by where it asks for
@@ -12651,10 +12780,33 @@ impl<'a> Body<'a> {
             || declared(&env.adts.1, name).is_some_and(|d| d.derived_drop)
     }
 
+    /// Drop every owned local in scope before a return but for the ones in
+    /// `kept`, and return what the drops gave.
+    fn drop_but(&mut self, kept: &[String]) -> R<Vec<String>> {
+        let first = self.ends_from(0);
+        for x in first.iter().filter(|x| !kept.contains(x)) {
+            self.drop_local(x)?;
+        }
+        let mut given = self.ends_from(0);
+        given.retain(|x| !first.contains(x));
+        Ok(given)
+    }
+
     /// Drop every owned local in scope before a return.
     fn drop_all(&mut self) -> R<()> {
-        for x in self.ends_from(0) {
-            self.drop_local(&x)?;
+        let given = self.drop_but(&[])?;
+        self.let_go(given)
+    }
+
+    /// Drop `xs`, and what their drops give.
+    fn let_go(&mut self, mut xs: Vec<String>) -> R<()> {
+        while !xs.is_empty() {
+            let before: BTreeSet<String> = self.seg.flow.scope.iter().cloned().collect();
+            for x in &xs {
+                self.drop_local(x)?;
+            }
+            xs = self.ends_from(0);
+            xs.retain(|x| !before.contains(x));
         }
         Ok(())
     }
@@ -12688,16 +12840,7 @@ impl<'a> Body<'a> {
         // A whole explicitly linear struct or enum needs a source consumption.
         // Automatically unpacking its fields cannot discharge the outer
         // obligation, even if all the fields are plain.
-        if let c::Ty::Named { name, .. } = ty
-            && (self.linear_struct_named(name)
-                || self
-                    .tys
-                    .env
-                    .adts
-                    .1
-                    .iter()
-                    .any(|e| e.name == *name && e.linear))
-        {
+        if self.linear(ty) {
             return Err(Unsupported {
                 node: self.at,
                 construct: "an unconsumed linear value".into(),
@@ -12801,6 +12944,30 @@ impl<'a> Body<'a> {
                     .collect())
             }
             _ => unsupported(self.at, "dropping a value of this type"),
+        }
+    }
+
+    /// Whether nothing moves out of the value in `p`: its type has a `drop`
+    /// of its own, which takes the whole value (`values.open.owned`). Only
+    /// that `drop` takes its `self` apart.
+    fn kept_whole(&self, p: &c::Place, ty: &c::Ty) -> bool {
+        self.drop_impl(ty).is_some() && !self.derives_drop(ty) && !self.is_drop_self(p)
+    }
+
+    fn payload_moved(&self, node: t::NodeId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "a payload moved out of an enum with a `Drop`".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::USED_OPEN.0,
+                message: SourceMessage::Plain(
+                    "the payload of a value whose type implements `Drop` is moved out here",
+                ),
+                help: "Its `drop` takes the whole value. Borrow the payload instead.".into(),
+            }),
+            internal: false,
+            file: None,
         }
     }
 
@@ -13131,6 +13298,7 @@ impl<'a> Body<'a> {
                         help: "Every function that names the static reads it. Take it by `&`, or copy what is `Copy`.".into(),
                     }),
                 }),
+                c::Place::Payload { .. } => Err(self.payload_moved(node)),
                 _ => unsupported(node, "moving out of this place"),
             };
         };
@@ -13436,8 +13604,18 @@ impl<'a> Body<'a> {
         self.join(j, &base.scope, &arrivals, rest)
     }
 
-    /// End every local declared after the first `depth`.
+    /// End every local declared after the first `depth`, and what their
+    /// drops give.
     fn end_to(&mut self, depth: usize) -> R<()> {
+        while self.seg.flow.scope.len() > depth {
+            self.end_block(depth)?;
+        }
+        Ok(())
+    }
+
+    /// End every local declared after the first `depth`. What their drops
+    /// give belongs to the enclosing scope (`values.drop.order`).
+    fn end_block(&mut self, depth: usize) -> R<()> {
         for x in self.ends_from(depth) {
             self.end(&x)?;
         }
@@ -14737,7 +14915,7 @@ impl<'a> Body<'a> {
         self.leave_scope(level)?;
         self.alias_holds.retain(|(l, _)| *l < level);
         if !self.ended() {
-            self.end_to(depth)?;
+            self.end_block(depth)?;
         }
         Ok(())
     }
@@ -17600,7 +17778,7 @@ impl<'a> Body<'a> {
                     lookup.used.entries.push(((*x).into(), m));
                     Parts::whole((*x).into())
                 }
-                Some(_) => return Err(self.tys.missing_entry(node, ty)),
+                Some(_) => return Err(self.tys.missing_entry(node, ty, m)),
                 None => self.entry_parts(node, ty, m, slot, &mut lookup)?,
             };
             out[slot] = Some(self.pass_parts(node, ty, m, parts)?);
@@ -17774,13 +17952,13 @@ impl<'a> Body<'a> {
         mode: t::Mode,
         used: &'s Reserved,
     ) -> impl Iterator<Item = (Held, t::TyId)> + 's {
-        self.locals
-            .iter()
+        // what a loop's body was given is out of reach once its names are
+        let known = self.names.len().min(self.locals.len());
+        (self.locals[..known].iter().zip(&self.names))
             .enumerate()
             .rev()
-            .filter_map(move |(i, l)| {
+            .filter_map(move |(i, (l, x))| {
                 let local = t::LocalId(i as u32);
-                let x = &self.names[i];
                 let shared = |m: t::Mode| mode == t::Mode::Shr && m == t::Mode::Shr;
                 let at = self.aliases.get(&local).map_or(Some(x.as_str()), root);
                 let free = used
@@ -18224,11 +18402,11 @@ impl<'a> Body<'a> {
         Ok(c::Operand::Move { p })
     }
 
-    /// The result `o` of type `ty`, and after it each value entry of
-    /// `gives`, as the one tuple the function returns: the value written
-    /// in the `#` list at its place, or else the latest local in scope of
-    /// its type (`fn.contract.entries`). `o` itself where there is none.
-    fn with_value_gives(&mut self, o: c::Operand, ty: Option<c::Ty>) -> R<c::Operand> {
+    /// The value entries of `gives`, each with what it is known to be before
+    /// the drops at the end of the function, where there are some
+    /// (`values.drop.before-gives`). What is written in the `#` list has been
+    /// moved out by then.
+    fn value_gives(&mut self, drops: bool) -> R<Vec<(t::TyId, GivenValue)>> {
         let slots: Vec<(usize, t::TyId)> = self
             .gives
             .iter()
@@ -18236,33 +18414,83 @@ impl<'a> Body<'a> {
             .filter(|(_, g)| self.tys.value_entry(g.ty))
             .map(|(i, g)| (i, g.ty))
             .collect();
+        let written = self.giving.clone().unwrap_or_default();
+        let mut out: Vec<(t::TyId, GivenValue)> = vec![];
+        let mut used = Reserved::default();
+        for (i, ty) in slots {
+            let given = match written.get(i) {
+                Some(e @ (t::Entry::Perm { .. } | t::Entry::Passed(_))) => {
+                    if let t::Entry::Perm {
+                        explicit: Some(x), ..
+                    } = e
+                    {
+                        used.entries.push(((*x).into(), t::Mode::Val));
+                    }
+                    GivenValue::Written(self.given_value(e.clone())?)
+                }
+                _ => GivenValue::Later,
+            };
+            out.push((ty, given));
+        }
+        if drops {
+            for (ty, given) in &mut out {
+                match given {
+                    GivenValue::Written(o) => {
+                        let core = self.body_ty(self.at, *ty)?;
+                        let core = self.at_given_results(core);
+                        *o = self.read_out(o.clone(), core);
+                    }
+                    GivenValue::Later => {
+                        if let Some(held) = self.find_entry(self.at, *ty, t::Mode::Val, &used)? {
+                            *given = GivenValue::Kept(held.local);
+                            used.entries.push((held, t::Mode::Val));
+                        }
+                    }
+                    GivenValue::Kept(_) => {}
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// What the entry of `gives` moves out.
+    fn given_value(&mut self, entry: t::Entry) -> R<c::Operand> {
+        let mut args = self.args(&passed(std::slice::from_ref(&entry)))?;
+        let args = self.value_args(self.at, &mut args, &[entry])?;
+        match args.as_slice() {
+            [c::Arg::Val { o }] => Ok(o.clone()),
+            _ => unsupported(self.at, "a value in `gives` by reference"),
+        }
+    }
+
+    /// The result `o` of type `ty`, and after it each value entry of
+    /// `gives`, as the one tuple the function returns: the value written
+    /// in the `#` list at its place, or else the latest local in scope of
+    /// its type (`fn.contract.entries`). `o` itself where there is none.
+    fn with_value_gives(
+        &mut self,
+        o: c::Operand,
+        ty: Option<c::Ty>,
+        slots: Vec<(t::TyId, GivenValue)>,
+    ) -> R<c::Operand> {
         if slots.is_empty() {
             return Ok(o);
         }
-        let written = self.giving.clone().unwrap_or_default();
-        // the value is read before what `#` passes is evaluated
-        let o = if passed(&written).iter().any(|e| e.may_emit()) {
-            self.read_out(o, ty.clone().unwrap_or(c::Ty::unit()))
-        } else {
-            o
-        };
         let mut elems = vec![o];
         let mut tys = vec![ty.unwrap_or(c::Ty::unit())];
-        for (i, give) in slots {
-            let entry = match written.get(i) {
-                Some(e @ (t::Entry::Perm { .. } | t::Entry::Passed(_))) => e.clone(),
-                _ => t::Entry::Perm {
+        for (give, given) in slots {
+            let explicit = match given {
+                GivenValue::Written(_) | GivenValue::Later => None,
+                GivenValue::Kept(x) => Some(x),
+            };
+            elems.push(match given {
+                GivenValue::Written(o) => o,
+                _ => self.given_value(t::Entry::Perm {
                     ty: give,
                     mode: t::Mode::Val,
-                    explicit: None,
-                },
-            };
-            let mut args = self.args(&passed(std::slice::from_ref(&entry)))?;
-            let args = self.value_args(self.at, &mut args, &[entry])?;
-            let [c::Arg::Val { o }] = args.as_slice() else {
-                return unsupported(self.at, "a value in `gives` by reference");
-            };
-            elems.push(o.clone());
+                    explicit,
+                })?,
+            });
             // it may name the function's logical results, as the value's
             // type does (`types.tuple.dependent`)
             let ty = self.body_ty(self.at, give)?;
@@ -19462,6 +19690,7 @@ impl<'a> Body<'a> {
             && matches!(&place, c::Place::Loc { x } if self.owned.contains_key(x))
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
             && !self.copy(&ty)
+            && !self.kept_whole(&place, &ty)
             && let c::Ty::Named { name, args, .. } = ty
             && declared(&self.tys.env.adts.1, &name).is_some()
         {
@@ -20629,7 +20858,7 @@ impl<'a> Body<'a> {
                     Some(c::Operand::Copy {
                         p: col.place.clone(),
                     })
-                } else if col.by_value && !is_bool {
+                } else if col.by_value && !is_bool && !self.kept_whole(&col.place, &ty) {
                     Some(c::Operand::Move {
                         p: col.place.clone(),
                     })
@@ -20964,6 +21193,15 @@ impl<'a> Body<'a> {
                 self.aliases.insert(*x, place.clone());
                 continue;
             } else {
+                let (mut inner, mut kept) = (place, false);
+                while let c::Place::Field { p, .. } | c::Place::Payload { p, .. } = inner {
+                    inner = p;
+                    kept |=
+                        (self.place_core_ty(inner)).is_some_and(|ty| self.kept_whole(inner, &ty));
+                }
+                if kept {
+                    return Err(self.payload_moved(node));
+                }
                 return unsupported(node, "moving a value out of a matched place");
             };
             // A later field's type names an earlier field this row binds:

@@ -539,7 +539,7 @@ impl Body<'_> {
         };
         Ok(match self.find_entry(node, ty, m, &any)? {
             Some(_) => self.tys.taken_entry(node, ty),
-            None => self.tys.missing_entry(node, ty),
+            None => self.tys.missing_entry(node, ty, m),
         })
     }
 

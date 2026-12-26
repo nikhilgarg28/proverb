@@ -287,9 +287,7 @@ impl<'p> Cx<'p> {
         }
         if let c::FnResult::Owned { ty } = &mut sig.ret {
             *ty = match &*ty {
-                c::Ty::Tuple { elems, .. } => {
-                    c::Ty::tuple(elems.iter().map(|_| unit()).collect())
-                }
+                c::Ty::Tuple { elems, .. } => c::Ty::tuple(elems.iter().map(|_| unit()).collect()),
                 _ => unit(),
             };
         }

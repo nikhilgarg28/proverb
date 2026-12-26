@@ -35,7 +35,9 @@ fn drop_requires_explicit_parameters_even_when_the_type_has_defaults() {
         ("impl Drop for W", "P0201"),
         ("impl Drop for W<u8, u8, u8>", "P0201"),
     ] {
-        let report = errors(&format!("{source} {head} {{ type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}} }}"));
+        let report = errors(&format!(
+            "{source} {head} {{ type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}} }}"
+        ));
         if expected.is_empty() {
             assert!(report.is_empty(), "{report}");
         } else {

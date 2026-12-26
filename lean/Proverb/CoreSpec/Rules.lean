@@ -914,6 +914,13 @@ def DropSelf (S : State Tm LT) : Prop :=
       ∃ fs ob, l.content = .opened fs ob ∧
         ∀ e ∈ fs, Discardable D e.2.1 e.2.2 ∨ ((∃ t, e.2.2 = .whole t) ∧ D.droppable e.2.1))
 
+/-- `core.check.case`: whether a `case` may take the operand `o` of the type
+`T` apart. The `drop` of a type that has one of its own takes the whole value
+(`values.open.owned`), and only that `drop` takes its `self` apart. -/
+def MayTakeApart (o : Operand Tm LT) (T : CTy Tm LT) : Prop :=
+  D.dropImpl T = false ∨
+    sig.dropDef = true ∧ ∃ x q ps, sig.params = (x, q) :: ps ∧ o = .move (.loc x)
+
 /-- The names an arm gives the components of its variant's payload: `h.0`,
 `h.1`, .. after the arm's fact `h`. -/
 def payloadNames (h : String) (n : Nat) : List String :=
@@ -1078,6 +1085,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | case {J S S1 o T t h arms vs} :
       OperandOk K D S o T t S1 → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
+      (∀ a ∈ arms, a.2.1.isSome → MayTakeApart D sig o T) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ xs, a.2.1 = some xs →
         xs.length = (Us.filter fun U => !U.isLogical).length ∧ xs.Nodup ∧
           h ∉ xs ∧ ∀ x ∈ xs, S1.fresh x) →

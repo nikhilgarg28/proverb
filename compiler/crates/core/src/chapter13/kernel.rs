@@ -8591,8 +8591,12 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.hasDropImpl`).
     pub fn has_drop_impl(&self, t: &Ty) -> bool {
         match t {
-            Ty::Named { name, .. } => declared(&self.program.structs, name)
-                .is_some_and(|d| d.drop.is_some() && !d.derived_drop),
+            Ty::Named { name, .. } => {
+                let own = |drop: &Option<_>, derived| drop.is_some() && !derived;
+                declared(&self.program.structs, name).is_some_and(|d| own(&d.drop, d.derived_drop))
+                    || declared(&self.program.enums, name)
+                        .is_some_and(|d| own(&d.drop, d.derived_drop))
+            }
             _ => false,
         }
     }

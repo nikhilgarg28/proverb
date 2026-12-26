@@ -3272,7 +3272,9 @@ fn drop_targets(cx: &Cx<'_>, t: &Ty, out: &mut Vec<c::Target>) {
                 // a `drop` that asks or gives runs only where it is called
                 let free = cx.signature(f).is_some_and(|sig| {
                     let s = bind(&sig.type_params, args);
-                    s.is_ok_and(|s| super::drops_freely(&close_sig(cx, &sig, &s, &vec![])).is_some())
+                    s.is_ok_and(|s| {
+                        super::drops_freely(&close_sig(cx, &sig, &s, &vec![])).is_some()
+                    })
                 });
                 if !free {
                     return;

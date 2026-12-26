@@ -4058,6 +4058,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// `MayTakeApart`.
+    fn may_take_apart(&self, sig: &FnSig, o: &Operand, t: &Ty) -> bool {
+        !self.k.has_drop_impl(t)
+            || sig.drop_def
+                && matches!((sig.params.first(), o), (Some((x, _)), Operand::Move { p: Place::Loc { x: y } }) if x == y)
+    }
+
     /// `DropSelf`.
     fn drop_self(&mut self, sig: &FnSig, s: &State) -> bool {
         if !sig.drop_def {
@@ -4604,6 +4611,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the arms are not the variants"
                 );
                 need!(!s.has_name(h), Rule::CheckCase, "the name {h} is not fresh");
+                need!(
+                    self.may_take_apart(sig, o, &t) || arms.iter().all(|a| a.1.0.is_none()),
+                    Rule::CheckCase,
+                    "a value with a `drop` of its own is taken apart"
+                );
                 let e = k.enum_at(self.st, &t);
                 for (i, (variant, (binds, body))) in arms.iter().enumerate() {
                     let Some(us) = lookup(&vs, variant.as_str()) else {
@@ -7917,7 +7929,11 @@ fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
 /// with the same bounds, of a type declared with cleanup unless the
 /// implementation is derived. It borrows what it needs, and may ask `Drop` of a parameter marked `?Discard`
 /// (`values.drop.param`, `Kernel.Program.check`).
-fn drop_ok(p: &Program, functions: &Functions, (name, ps, drop, plain, derived): Dropped<'_>) -> Chk<()> {
+fn drop_ok(
+    p: &Program,
+    functions: &Functions,
+    (name, ps, drop, plain, derived): Dropped<'_>,
+) -> Chk<()> {
     let Some(f) = drop else { return Ok(()) };
     let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
     if plain != derived {

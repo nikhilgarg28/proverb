@@ -3304,7 +3304,8 @@ def dropContractCases : List TraitCase :=
       (holdBody := holdBody) (derived := false) (slotFull := slotFull) : TraitCase :=
     { name, sig, body, expect, traits := [dropTrait]
       enums := [{ name := "Slot", variants := [("Empty", []), ("Full", [handle])], drop := some "slot_drop" }]
-      structs := [{ name := "Handle", fields := [("id", u8)], drop := some "handle_drop", derivedDrop := derived },
+      structs := [{ name := "Handle", fields := [("id", u8)], drop := some "handle_drop"
+                    plain := derived, derivedDrop := derived },
         { name := "Key", fields := [("id", u8)] },
         { name := "Quiet", fields := [("id", u8)], drop := some "quiet_drop" },
         { name := "Hold", typeParams := [{ name := "T", maybeLinear := true }], fields := [("v", T)]
@@ -3370,6 +3371,8 @@ def dropContractCases : List TraitCase :=
       (derived := true),
     case_ "a type whose drop is written taken apart" (main [] handle u8 unitT) (.unpack (loc "x") (retUnit []))
       "core.check.return",
+    case_ "an enum whose drop is written taken apart" (main [] (.named "Slot" [] [] []) u8 unitT)
+      (.case (.move (loc "x")) "h" [("Empty", some [], retUnit []), ("Full", some ["y"], retUnit [])]) "core.check.case",
     case_ "an enum's drop that leaves a payload" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) [])
       "core.check.return" (slotFull := retUnit []),
     case_ "a drop that takes a permission by value" (main [] .bool unitT .bool) (.ret (.copy (loc "x")) [])

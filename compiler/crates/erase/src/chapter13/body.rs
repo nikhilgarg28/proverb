@@ -887,7 +887,16 @@ impl Fx<'_, '_> {
             }
             Ok::<_, crate::Error>(out)
         };
-        if let (Some(f), Ty::Named { name, args, evidence, .. }) = (self.cx.drop_fn(t), t) {
+        if let (
+            Some(f),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            },
+        ) = (self.cx.drop_fn(t), t)
+        {
             let declared = self.cx.type_params_of(name);
             return self.own_drop(p, f, declared, args, &evidence.0);
         }

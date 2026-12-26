@@ -4491,10 +4491,12 @@ def isLinearStruct (P : Program) : Ty → Bool
   | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
   | _ => false
 
-/-- A struct type with a `drop` of its own, which takes the whole value. -/
+/-- A struct or enum type with a `drop` of its own, which takes the whole
+value. -/
 def hasDropImpl (P : Program) : Ty → Bool
   | .named nm _ _ _ =>
-    (P.structs.find? (·.name == nm)).any fun d => d.drop.isSome && !d.derivedDrop
+    ((P.structs.find? (·.name == nm)).any fun d => d.drop.isSome && !d.derivedDrop) ||
+      (P.enums.find? (·.name == nm)).any fun d => d.drop.isSome && !d.derivedDrop
   | _ => false
 
 /-- `Decls.partsDiscard`. -/

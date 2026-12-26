@@ -38,7 +38,13 @@ pub(crate) fn ending(
     walk(store, sigs, bounds, t, DEPTH)
 }
 
-fn walk<S: Store>(store: &mut S, sigs: &Sigs, bounds: Bounds<'_>, t: Ty, depth: usize) -> Option<Ending> {
+fn walk<S: Store>(
+    store: &mut S,
+    sigs: &Sigs,
+    bounds: Bounds<'_>,
+    t: Ty,
+    depth: usize,
+) -> Option<Ending> {
     let depth = depth.checked_sub(1)?;
     if asks(sigs, bounds, t) {
         return Some(Ending::Called);
@@ -129,7 +135,13 @@ fn asks(sigs: &Sigs, bounds: Bounds<'_>, t: Ty) -> bool {
 }
 
 /// How a value ends that has a part of each of these types.
-fn worst<S: Store>(store: &mut S, sigs: &Sigs, bounds: Bounds<'_>, parts: Vec<Ty>, depth: usize) -> Option<Ending> {
+fn worst<S: Store>(
+    store: &mut S,
+    sigs: &Sigs,
+    bounds: Bounds<'_>,
+    parts: Vec<Ty>,
+    depth: usize,
+) -> Option<Ending> {
     let mut all = Some(Ending::Free);
     for t in parts {
         match walk(store, sigs, bounds, t, depth) {
@@ -149,7 +161,9 @@ fn partless<S: Store>(store: &mut S, sigs: &Sigs, bounds: Bounds<'_>, t: Ty, dep
     };
     let kind = store.kind(t);
     match kind {
-        Kind::Tuple(l) => (types(store, l).into_iter()).all(|t| partless(store, sigs, bounds, t, depth)),
+        Kind::Tuple(l) => {
+            (types(store, l).into_iter()).all(|t| partless(store, sigs, bounds, t, depth))
+        }
         Kind::Adt(_, l) if sigs.merged(kind) => {
             (types(store, l).into_iter()).all(|t| partless(store, sigs, bounds, t, depth))
         }
@@ -229,7 +243,8 @@ pub(crate) fn derive(sigs: &mut Sigs, resolved: &Resolved) {
         // a member has those of its implementation first in its own
         for m in imp.methods.clone() {
             if let Some(f) = sigs.fns.original_mut(m.0 as usize) {
-                f.bounds.splice(written.0..written.0, bounds.iter().cloned());
+                f.bounds
+                    .splice(written.0..written.0, bounds.iter().cloned());
                 let at = written.1.min(f.equalities.len());
                 f.equalities.splice(at..at, fixed.iter().cloned());
             }

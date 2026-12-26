@@ -1636,6 +1636,12 @@ def dropSelf (sig : FnSig Tm LT) (S : State Tm LT) : Bool :=
             | _ => false
       | _ => false
 
+/-- `MayTakeApart`. -/
+def mayTakeApart (sig : FnSig Tm LT) (o : Operand Tm LT) (T : CTy Tm LT) : Bool :=
+  !O.dropImpl T || sig.dropDef && match sig.params, o with
+    | (x, _) :: _, .move (.loc y) => decide (x = y)
+    | _, _ => false
+
 /-- `core.check.logical-results`: a return's first `n` gives are the logical
 results' terms, each wanted at its declared type with the earlier ones
 substituted (holes filled once). The instantiation of the logical results,
@@ -1802,6 +1808,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some vs := D.variants T | throw (err "core.check.case" "not an enum or a bool")
     need (arms.map Prod.fst == vs.map Prod.fst) (err "core.check.case" "the arms are not the variants")
     need (decide (h ∉ S.names)) (err "core.check.case" s!"the name {h} is not fresh")
+    need (mayTakeApart O sig o T || arms.all (·.2.1.isNone))
+      (err "core.check.case" "a value with a `drop` of its own is taken apart")
     let mut i := 0
     for a in arms.attach do
       have : sizeOf a.1.2.2 < 1 + sizeOf o + sizeOf h + sizeOf arms := by

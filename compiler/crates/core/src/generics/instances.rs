@@ -1187,7 +1187,11 @@ impl<'p> Follow<'p> {
     fn provide(&mut self, r#trait: Sym, head: Head, imp: Arc<Implementation>) -> u32 {
         let c = self.kept.implementations.len() as u32;
         self.kept.implementations.push(Some(imp));
-        self.kept.by_head.entry((r#trait, head)).or_default().push(c);
+        self.kept
+            .by_head
+            .entry((r#trait, head))
+            .or_default()
+            .push(c);
         c
     }
 

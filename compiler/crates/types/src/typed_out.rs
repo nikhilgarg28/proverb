@@ -1043,9 +1043,9 @@ impl<'a> Emit<'a> {
     fn drops(&mut self, at: Node<'_>, f: &FnSig) -> R<()> {
         let mut types = std::mem::take(&mut self.droppable);
         let own = f.owner.map(|id| &self.sigs.impls[id.0 as usize]);
-        let dropped = own.and_then(|imp| imp.application()).filter(|app| {
-            Some(app.interface) == self.sigs.drop_trait
-        });
+        let dropped = own
+            .and_then(|imp| imp.application())
+            .filter(|app| Some(app.interface) == self.sigs.drop_trait);
         if types.is_empty() && dropped.is_none() {
             return Ok(());
         }
