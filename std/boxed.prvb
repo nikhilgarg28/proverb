@@ -7,6 +7,7 @@
 // the caller can omit the allocator. Heap and Abort still come from the caller.
 
 use std::alloc::{Allocator, Malloc};
+use std::ops::{Deref, DerefMut};
 use std::perm::{Abort, Heap};
 use std::mem::representation::{Encode, Decode};
 use foundation::mem::{layout_align, layout_size};
@@ -52,6 +53,30 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     // Take the value, keeping the allocation for reuse or release.
     pub fn into_parts(self) -> (x: T, storage: VacantBox<T, A>)
         gives(@(snap!(x) === Self::value(snap!(self))));
+}
+
+// `b.*` is the value in the box.
+impl<T: ?Discard, A: ?Discard + Allocator> Deref for Box<T, A> {
+    type Target = T;
+
+    type Needs = ();
+
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop {
+        v === Box::value(p)
+    }
+
+    fn deref(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))));
+}
+
+impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Box<T, A> {
+    fn deref_mut(&mut self) -> (r: &mut T)
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(unfold!(<Self as Deref>::shows(snap!(self), snap!(r)))),
+            @(unfold!(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r))))),
+        );
 }
 
 impl<T: ?Discard> Box<T, Malloc> {
