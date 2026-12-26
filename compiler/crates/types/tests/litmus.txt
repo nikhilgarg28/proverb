@@ -185,15 +185,8 @@ machine/birth-wrapped-grant.reject.prvb: P0216 P0200 P0290
 machine/claim-forge.reject.prvb: P0204
 machine/claim-from-snapshot.reject.prvb: P0200
 machine/claim-other-index.reject.prvb: P0200
-machine/corp-own-books.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
-machine/corp-value-unowned.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 machine/grant-write-half.reject.prvb: P0200
 machine/heap-claim-for-nothing.reject.prvb: P0203
-machine/store-with-owner.accept.prvb: P0201
-machine/store-without-owner.reject.prvb: P0201
-machine/unclaimed-value.accept.prvb: P0203 P0203
-machine/write-with-owner.accept.prvb: P0201
-machine/write-without-owner.reject.prvb: P0201
 mem-alloc/free-interior.reject.prvb: P0203
 mem-alloc/free-with-empty-block.reject.prvb: P0334
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
@@ -326,6 +319,7 @@ perm-struct/logic-reference-receiver.reject.prvb: P0269
 perm-struct/phantom-runtime-field.reject.prvb: P0264
 perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200
+static-mut/static-mut-no-permission.reject.prvb: P0228 P0200
 static-read/static-written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
@@ -350,6 +344,8 @@ types-class/copy-not-discard.reject.prvb: P0215
 types-class/copy-with-drop.reject.prvb: P0215
 types-class/evidence-type-args-discard.reject.prvb: P0225
 types-class/linear-field-undeclared.reject.prvb: P0216
+types-class/literal-pointer-field.reject.prvb: P0260
+types-class/literal-with-drop.reject.prvb: P0260
 types-class/structural-bound-float.reject.prvb: P0206
 types-class/structural-enum.accept.prvb: P0206
 types-class/structural-written-eq.accept.prvb: P0206

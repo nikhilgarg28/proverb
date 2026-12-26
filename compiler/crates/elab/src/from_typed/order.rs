@@ -116,19 +116,46 @@ pub(super) struct Step {
     pub after: usize,
 }
 
-/// The order in which [`AdmissionOrder`] gives out `items` when all of
-/// them are admitted.
-pub(super) fn steps(items: &[Item<'_>], fallback: usize) -> Vec<Step> {
+/// An order in which to admit `items`, each after those it uses, in rounds.
+/// The items `searched` says have proofs to find: a round is all of these
+/// that wait for none of its own, side by side, after the items that need no
+/// search and wait for no more than they do. So there are no more rounds
+/// than searched items in the longest chain of uses, however the source is
+/// ordered. Within a round, and in a cycle, the order is
+/// [`AdmissionOrder`]'s.
+pub(super) fn steps(
+    items: &[Item<'_>],
+    fallback: usize,
+    searched: impl Fn(usize) -> bool,
+) -> Vec<Step> {
     let names = || items.iter().flat_map(|item| item.names.iter().copied());
     let mut order = AdmissionOrder::new(names(), fallback);
     for item in items {
         order.push(item.uses.clone());
     }
+    // the first round in which each name is there to be used, once its item
+    // has come
+    let mut usable: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut rounds = Vec::with_capacity(items.len());
+    while let Some(item) = order.next() {
+        let Item { names, uses } = &items[item];
+        let used = uses.iter().filter_map(|used| usable.get(used));
+        let round = used.copied().max().unwrap_or(0);
+        for name in names {
+            usable
+                .entry(name)
+                .or_insert(round + usize::from(searched(item)));
+            order.resolve(name);
+        }
+        rounds.push((round, searched(item), item));
+    }
+    // stable: what is used in a round by an item of the same round, neither
+    // of them searched, still comes first
+    rounds.sort_by_key(|&(round, searched, _)| (round, searched));
     // the step that admits each name, once it has come
     let mut admitted: BTreeMap<&str, Option<usize>> = names().map(|name| (name, None)).collect();
     let mut steps = Vec::with_capacity(items.len());
-    while let Some(item) = order.next() {
-        let turn = steps.len();
+    for (turn, (_, _, item)) in rounds.into_iter().enumerate() {
         let Item { names, uses } = &items[item];
         let after = uses
             .iter()
@@ -138,7 +165,6 @@ pub(super) fn steps(items: &[Item<'_>], fallback: usize) -> Vec<Step> {
             .unwrap_or(0);
         for name in names {
             admitted.get_mut(name).unwrap().get_or_insert(turn);
-            order.resolve(name);
         }
         steps.push(Step { item, after });
     }
@@ -274,32 +300,73 @@ mod tests {
     }
 
     /// Every item a step's `after` lets start has all it uses admitted,
-    /// and could not have started a step sooner.
+    /// and could not have started a step sooner. With no cycle, each comes
+    /// after all it uses, and the searched items are taken in as few rounds
+    /// as their longest chain.
     #[test]
     fn a_step_may_start_once_all_it_uses_is_admitted() {
         let names = ["a", "b", "c", "d"];
         for edges in 0..=u16::MAX {
-            let uses = |i: usize, j: usize| edges & (1 << (4 * i + j)) != 0;
+            let uses = |i: usize, j: usize| i != j && edges & (1 << (4 * i + j)) != 0;
             let items: Vec<_> = (0..4)
                 .map(|i| {
                     let used = (0..4).filter(|&j| uses(i, j));
                     Item::new([names[i]], used.map(|j| names[j]).collect())
                 })
                 .collect();
-            let steps = steps(&items, 0);
-            let mut order = AdmissionOrder::new(names.into_iter(), 0);
-            items.iter().for_each(|item| order.push(item.uses.clone()));
-            let turn = |i| steps.iter().position(|s| s.item == i).unwrap();
-            for (at, step) in steps.iter().enumerate() {
-                assert_eq!(order.next(), Some(step.item), "graph {edges:016b}");
-                order.resolve(names[step.item]);
-                let last = (0..4)
-                    .filter(|&j| j != step.item && uses(step.item, j))
-                    .map(|j| turn(j) + 1)
-                    .max()
-                    .unwrap_or(0);
-                // in a cycle, an item waits for its own turn at the latest
-                assert_eq!(step.after, last.min(at), "graph {edges:016b}");
+            // the most searched items on a chain of uses from each item,
+            // itself included, or none if there is a cycle
+            let chains = |searched: u8| {
+                let mut chain = [0usize; 4];
+                for _ in 0..4 {
+                    chain = std::array::from_fn(|i| {
+                        let used = (0..4).filter(|&j| uses(i, j)).map(|j| chain[j]);
+                        used.max().unwrap_or(0) + usize::from(searched & (1 << i) != 0)
+                    });
+                }
+                chain
+            };
+            let mut reach: [[bool; 4]; 4] =
+                std::array::from_fn(|i| std::array::from_fn(|j| uses(i, j)));
+            for k in 0..4 {
+                for i in 0..4 {
+                    for j in 0..4 {
+                        reach[i][j] |= reach[i][k] && reach[k][j];
+                    }
+                }
+            }
+            let cyclic = (0..4).any(|i| reach[i][i]);
+            // no item, and a choice of items that differs from graph to graph
+            for searched in [0, (edges % 15 + 1) as u8] {
+                let is_searched = |i: usize| searched & (1 << i) != 0;
+                let steps = steps(&items, 0, is_searched);
+                let turn = |i| steps.iter().position(|s| s.item == i).unwrap();
+                for (at, step) in steps.iter().enumerate() {
+                    let last = (0..4)
+                        .filter(|&j| uses(step.item, j))
+                        .map(|j| turn(j) + 1)
+                        .max()
+                        .unwrap_or(0);
+                    // in a cycle, an item waits for its own turn at the latest
+                    assert_eq!(step.after, last.min(at), "graph {edges:016b}");
+                    assert!(cyclic || last <= at, "graph {edges:016b}");
+                }
+                if cyclic {
+                    continue;
+                }
+                // take at each searched step all that can start by then
+                let mut taken = [false; 4];
+                let mut rounds = 0;
+                for (at, step) in steps.iter().enumerate() {
+                    if is_searched(step.item) && !taken[step.item] {
+                        rounds += 1;
+                        for s in steps.iter().filter(|s| s.after <= at) {
+                            taken[s.item] = true;
+                        }
+                    }
+                }
+                let longest = chains(searched).into_iter().max().unwrap();
+                assert_eq!(rounds, longest, "graph {edges:016b}, {searched:04b}");
             }
         }
     }
@@ -313,8 +380,13 @@ mod tests {
             Item::new(["P", "P.Arm"], BTreeSet::from(["P", "P.Arm", "lemma"])),
             Item::new(["last"], BTreeSet::new()),
         ];
-        let steps: Vec<_> = steps(&items, 0).iter().map(|s| (s.item, s.after)).collect();
-        assert_eq!(steps, [(1, 0), (2, 1), (0, 2), (3, 0)]);
+        let steps = |searched: fn(usize) -> bool| -> Vec<_> {
+            let steps = steps(&items, 0, searched);
+            steps.iter().map(|s| (s.item, s.after)).collect()
+        };
+        assert_eq!(steps(|_| false), [(1, 0), (2, 1), (0, 2), (3, 0)]);
+        // what waits for no search comes before the lemma that needs one
+        assert_eq!(steps(|i| i == 1), [(3, 0), (1, 0), (2, 2), (0, 3)]);
     }
 
     #[test]
