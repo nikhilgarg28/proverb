@@ -82,6 +82,11 @@ inductive RTy where
   pointer (`IOperand.isPointer`) and the records of `n` type arguments
   (issues/witness-table-dictionaries.md, R1). -/
   | record (n : Nat)
+  /-- What foreign code gets for a result of an enum such as `Option`
+  (`foreign.result`): a tag of one byte, then the payloads. -/
+  | cResult (t : RTy)
+  /-- The union of the payloads that such a result has. -/
+  | cPayload (t : RTy)
   deriving BEq, Inhabited
 
 def RTy.isRuntime : RTy → Bool
@@ -112,6 +117,8 @@ partial def RTy.show : RTy → String
   | .erased => "_"
   | .table t => s!"table {t}"
   | .record n => s!"record {n}"
+  | .cResult t => s!"result {t.show}"
+  | .cPayload t => s!"payload {t.show}"
 
 def unsupported (what : String) : String := s!"the compiler does not support {what} yet"
 
@@ -188,7 +195,8 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .never => .never
   | .const n => .const (.lit n)
   | .erased => .logical .none
-  | .table _ | .record _ => panic! "a member table or a record is no type argument"
+  | .table _ | .record _ | .cResult _ | .cPayload _ =>
+    panic! "no type argument is a type that only erasure makes"
 
 /-! ## The IR, as trees -/
 
@@ -422,6 +430,9 @@ inductive Kind where
   `types[0]`, its arguments type parameters: the drop entry of the records a
   shared body makes for its dynamic types (`lowerSharedGlue`). -/
   | sharedGlue
+  /-- What foreign code calls for an exported function whose result C sees as
+  a struct (`foreign.result`). -/
+  | cResult
   deriving BEq, Inhabited
 
 /-- A static a lowered function refers to by the key the linker makes it
@@ -734,6 +745,46 @@ def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty
         (v, ts.map fun t => normTy P (P.substTyEv s [] evs d.typeParams t)))
     | none => .error (unsupported "a variant of a value that is not an enum")
   | _ => .error (unsupported "a variant of a value that is not an enum")
+
+/-- Foreign code gets a struct for a value of `t`: an enum such as `Option`
+(`Kernel.isTagged`) that is not itself one pointer that may be null
+(`foreign.result`). -/
+def isCStruct (t : RTy) : Except String Bool := do
+  let .named n _ := t | pure false
+  if !(P.enums.any fun e => e.name == n && Kernel.isTagged e) then return false
+  let isPointer : Kernel.Ty → Bool
+    | .ptr _ => true
+    | .named n .. => P.structs.any fun s =>
+        s.name == n && (Kernel.ownsForeign s || Kernel.ownsObject P s)
+    | _ => false
+  match ← enumVariants P t.toTy with
+  | [(_, []), (_, [held])] | [(_, [held]), (_, [])] => pure (!isPointer held)
+  | [_, _] => pure true
+  | _ => pure false
+
+/-- The payloads that C sees, each with the name of its variant: all but `()`. -/
+def cPayloads (t : RTy) : Except String (List (String × RTy)) := do
+  let mut out := []
+  for (v, ts) in ← enumVariants P t.toTy do
+    for held in ts do
+      let held ← rty P held
+      if held.isRuntime && held != .tuple [] then out := out ++ [(v, held)]
+  pure out
+
+/-- The type in which C sees a payload. -/
+def cSeen (held : RTy) : Except String RTy := do
+  pure (if ← isCStruct P held then .cResult held else held)
+
+/-- Foreign code calls a function that converts the result of one of this
+signature. -/
+def convertsResult (sig : FnSig KTm KTy) : Except String Bool := do
+  match sig.ret with
+  | .owned t => if sig.cAbi then isCStruct P (← rty P t) else pure false
+  | _ => pure false
+
+/-- What the name of the function that foreign code calls has behind the name
+of the function that it calls (`Kind.cResult`). -/
+def cResultSuffix : String := "<result>"
 
 def runtimePosition (rts : List RTy) (i : Nat) : Nat :=
   (rts.take i).countP RTy.isRuntime
@@ -1222,6 +1273,24 @@ partial def itype : RTy → RM (Option IType)
         modify fun r => { r with enums := r.enums.map fun e =>
           if e.1 == name then (name, variants) else e }
       pure (some (.enum name))
+  | t@(.cResult of) => do
+    let name := t.show
+    if !((← get).structs.any (·.1 == name)) then
+      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      let payload ← if (← liftM (cPayloads P of)).isEmpty then pure [] else
+        pure [("payload", ← needed (← itype (.cPayload of)))]
+      setStruct name (("tag", .int 8 false) :: payload)
+    pure (some (.struct name))
+  | t@(.cPayload of) => do
+    let name := t.show
+    if !((← get).enums.any (·.1 == name)) then
+      modify fun r => { r with enums := r.enums ++ [(name, [])], untagged := r.untagged ++ [name] }
+      let mut variants := []
+      for (v, held) in ← liftM (cPayloads P of) do
+        variants := variants ++ [(v, [← needed (← itype (← liftM (cSeen P held)))])]
+      modify fun r => { r with enums := r.enums.map fun e =>
+        if e.1 == name then (name, variants) else e }
+    pure (some (.enum name))
   | t@(.table I) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
@@ -3643,7 +3712,55 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
     pure (out, limits, result, body)
   let ((ps, limits, result, body), fx) ← go.run { types := s, word, params := sig.typeParams, evidence := evs }
   let name := if inst.types.isEmpty then inst.name else inst.key
-  pure { finish fx name sig.cAbi ps result body with limits }
+  -- foreign code calls the function that converts the result
+  let cAbi := sig.cAbi && !(body.isSome && (← convertsResult P sig))
+  pure { finish fx name cAbi ps result body with limits }
+
+/-- Move the value of the enum `t` into the struct that C sees: the
+statements and the struct. Bytes of the union that the variant doesn't use stay
+unset, as they do in C. -/
+partial def convertResult (value : Nat) (t : RTy) : FxM (List IStmt × Nat) := do
+  let out ← temp (.cResult t)
+  let mut arms := []
+  let mut member := 0
+  for ((_, ts), v) in (← liftM (enumVariants P t.toTy)).zipIdx do
+    let mut arm := [IStmt.assign ⟨out, [.field 0]⟩ (.use (.integer 8 false v))]
+    let mut binds := []
+    for held in ts do
+      let held ← rtyM P held
+      if !held.isRuntime then continue
+      let mut x ← temp held
+      binds := binds ++ [x]
+      if held == .tuple [] then continue
+      if ← liftM (isCStruct P held) then
+        let (inner, y) ← convertResult x held
+        arm := arm ++ inner
+        x := y
+      arm := arm ++ [.assign ⟨out, [.field 1]⟩
+        (.enum (RTy.cPayload t).show member [.read ⟨x, []⟩])]
+      member := member + 1
+    arms := arms ++ [(v, binds, .block arm)]
+  pure ([.case (.read ⟨value, []⟩) arms], out)
+
+/-- The function that foreign code calls for one that returns such a value: it
+calls that one with the same arguments, and converts what it returns. -/
+def lowerCResult (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+  let some sig := runtimeSig P inst.name
+    | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
+  let go : FxM (List (Nat × IMode) × RTy × IStmt) := do
+    let mut params := []
+    let mut args := []
+    for (x, m, t) in sig.params do
+      params := params ++ (← bindParam P x m t)
+      args := args ++ (← paramArg x m)
+    let result ← liftM (resultRty P sig.ret)
+    let value ← temp result
+    let g ← callee P inst.name [] []
+    let (ss, out) ← convertResult P value result
+    pure (params, .cResult result,
+      .block ([.assign ⟨value, []⟩ (.call g args)] ++ ss ++ [.ret (.read ⟨out, []⟩)]))
+  let ((ps, result, body), fx) ← go.run { types := [], word }
+  pure (finish fx (inst.name ++ cResultSuffix) true ps result (some body))
 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
@@ -4025,6 +4142,7 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .glue => lowerGlue P word inst
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
+  | .cResult => lowerCResult P word inst
   | .inst =>
     if !inst.types.isEmpty && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
@@ -4053,6 +4171,8 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
     if queue.any (·.key == name) then throw (EraseError.of (unsupported "two functions of one name"))
     queue := queue.push { name, types := [], key := name }
+    if (P.bodyOf name).isSome && (← convertsResult P sig) then
+      queue := queue.push { name, types := [], key := name ++ cResultSuffix, kind := .cResult }
   let forced := forcedSpecialize P
   let mut next := 0
   let mut lowered : Array Lowered := #[]

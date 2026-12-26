@@ -8372,6 +8372,37 @@ fn foreign_pointer(
     }
 }
 
+/// What foreign code gets as a struct of a tag and a union (`foreign.result`):
+/// an enum such as `Option` or `Result`. Every type argument is `()`, a plain
+/// value, one pointer, or such an enum again.
+fn foreign_tagged(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    indices.is_empty()
+        && k.program
+            .enums
+            .iter()
+            .any(|e| &e.name == name && e.is_tagged())
+        && args.iter().all(|t| {
+            matches!(t, Ty::Tuple { elems, .. } if elems.is_empty())
+                || foreign_value(k.program, t, known)
+                || foreign_pointer(k, st, t, known)
+                || foreign_tagged(k, st, t, known)
+        })
+}
+
 /// What a borrow that crosses may cover, in either direction
 /// (`foreign.borrow`, `foreign.borrow.result`).
 fn foreign_loan(
@@ -8430,7 +8461,8 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
             need!(
                 matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
                     || foreign_value(k.program, ty, &mut known)
-                    || foreign_pointer(k, st, ty, &mut known),
+                    || foreign_pointer(k, st, ty, &mut known)
+                    || foreign_tagged(k, st, ty, &mut known),
                 Rule::CheckForeign,
                 "an extern result is not a plain value"
             );

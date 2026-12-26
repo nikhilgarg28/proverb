@@ -3785,6 +3785,20 @@ def foreignCases : List TraitCase :=
     { case_ name { params := [("a", mode, T)], ret := .owned (if mode == .val then T else .bool), cAbi := true }
         pair expect (if mode == .val then .ret (.move (loc "a")) [] else retBool true)
       with structs := pair :: own :: box :: list :: rights, enums := [maybe] }
+  -- results that C sees as a tag and a union
+  let either : EnumDecl :=
+    { name := "Either", typeParams := [{ name := "T" }, { name := "E" }],
+      variants := [("Ok", [.param "T"]), ("Err", [.param "E"])] }
+  let enums (maybe either : EnumDecl) (t : TraitCase) : TraitCase :=
+    { t with structs := pair :: own :: box :: list :: rights, enums := [maybe, either] }
+  let tagged (name : String) (t : Ty) (maybe := maybe) (expect := "core.check.foreign") : TraitCase :=
+    let T : Ty := .named "Maybe" [t] [] []
+    enums maybe either <| case_ name { params := [], ret := .owned T, cAbi := true } pair expect
+      (.var "o" T (.assign (loc "o") (.variant T "None" [] []) (.ret (.move (loc "o")) [])))
+  let failed (name : String) (t : Ty) (either := either) (expect := "core.check.foreign") : TraitCase :=
+    let T : Ty := .named "Either" [t, .bool] [] []
+    enums maybe either <| case_ name { params := [("a", .val, .bool)], ret := .owned T, cAbi := true } pair expect
+      (.var "o" T (.assign (loc "o") (.variant T "Err" [.copy (loc "a")] []) (.ret (.move (loc "o")) [])))
   let returning (name : String) (ps : List (Mode × Ty)) (places : List (Bool × Ty))
       (what : List (Place KTm KTy)) (expect := "core.check.foreign") : TraitCase :=
     case_ name { taking ps with ret := .places places } pair expect (.retPlaces what [])
@@ -3857,6 +3871,24 @@ def foreignCases : List TraitCase :=
       { maybe with variants := [("Some", [.param "T", .bool]), ("None", [])] },
     orNull "a union with a pointer" (.ptr u8) { maybe with union := true },
     orNull "a borrow of an address that may be null" (.ptr u8) (mode := .shr),
+    tagged "an integer returned that may be missing" u8 maybe "ok",
+    tagged "a missing value inside one that may be missing" (.named "Maybe" [u8] [] []) maybe "ok",
+    tagged "nothing returned, which may be missing" (.tuple []) maybe "ok",
+    failed "an integer or an error" u8 either "ok",
+    failed "nothing or an error" (.tuple []) either "ok",
+    failed "a box or an error" (boxOf table) either "ok",
+    failed "an owner that may be missing or an error" (.named "Maybe" [ownOf (named "list")] [] []) either "ok",
+    tagged "a tuple returned that may be missing" (.tuple [.bool]),
+    tagged "an object returned that may be missing" table,
+    tagged "a right returned that may be missing" (named "Abort"),
+    tagged "a borrowed slice's type that may be missing" (.ptr (.slice u8)) maybe "ok",
+    failed "a 128-bit integer or an error" (.int 128 false false),
+    failed "a box that cannot cross or an error" (boxOf (.slice u8)),
+    tagged "an integer beside a third variant" u8 { maybe with variants := maybe.variants ++ [("More", [])] },
+    failed "two values or an error" u8 { either with variants := [("Ok", [.param "T", .param "T"]), ("Err", [.param "E"])] },
+    failed "a value of the declaration's own or an error" u8
+      { either with variants := [("Ok", [.bool]), ("Err", [.param "E"])] },
+    failed "a result that must be used up" u8 { either with linear := true },
     case_ "a borrowed tuple" (taking [(.shr, .tuple [table])]),
     returning "a borrowed field" [(.shr, table)] [(false, .bool)] (field "a0") "ok",
     returning "a field that may be changed" [(.mut, table)] [(true, .bool)] (field "a0") "ok",

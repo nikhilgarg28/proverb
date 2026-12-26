@@ -4685,6 +4685,24 @@ private def foreignPointer (P : Program) (T : Ty) : Bool := foreignOwner P T || 
     | _ => false
   | _ => false
 
+/-- `foreign.result`: an enum of two variants, each of which holds nothing or
+one value of a type parameter, such as `Option` and `Result`. Without cleanup of
+its own, nothing is lost when its parts go into a struct of C. -/
+def isTagged (e : EnumDecl) : Bool :=
+  !e.union && !e.linear && e.drop.isNone && e.variants.length == 2 &&
+    e.variants.all fun (_, held) => match held with
+      | [] => true
+      | [.param x] => e.typeParams.any (·.name == x)
+      | _ => false
+
+/-- What foreign code gets as a struct of a tag and a union. Every type
+argument is `()`, a plain value, one pointer, or such an enum again. -/
+private def foreignTagged (P : Program) : Ty → Bool
+  | .named n ts [] _ => P.enums.any (fun e => e.name == n && isTagged e) &&
+      ts.all fun T => T == .tuple [] || foreignValue P P.structs.length T ||
+        foreignPointer P T || foreignTagged P T
+  | _ => false
+
 /-- Destruction needs an aggregate whose fields are visible from the
 lexical module of the body, including when the body is generic. -/
 def canDestruct (P : Program) (T : Ty) (m : Option String) : Bool :=
@@ -4790,6 +4808,7 @@ def decls (P : Program) : Decls KTm KTy where
   lendable T := foreignRight P T = true
   object T := foreignObject P T = true
   owner T := foreignPointer P T = true
+  tagged T := foreignTagged P T = true
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
@@ -4819,6 +4838,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   lendable := foreignRight P
   object := foreignObject P
   owner := foreignPointer P
+  tagged := foreignTagged P
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
@@ -5725,7 +5745,7 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
   let K := logic P
   let results ← match sig.ret with
     | .owned t => do
-      unless t == .tuple [] || ok t || (oracle P).owner t do
+      unless t == .tuple [] || ok t || (oracle P).owner t || (oracle P).tagged t do
         failAt "an extern result is not a plain value"
       pure [(sig.result, K.snap t)]
     | .places [(exclusive, t)] => do

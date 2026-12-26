@@ -112,6 +112,11 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                 return Err(unsupported("two functions of one name"));
             }
             instances.push(instance);
+            if cx.body(name).is_some() && super::body::result::converts(cx, sig)? {
+                let called = super::body::result::instance(name);
+                ids.insert(called.key.clone(), instances.len());
+                instances.push(called);
+            }
         }
     }
     let mut types = Types::new(cx);
@@ -250,8 +255,8 @@ struct Types<'a, 'p> {
 }
 
 /// A core type for a runtime type: what is needed to lay it out.
-fn to_ty(t: &RTy) -> Ty {
-    let all = |ts: &[RTy]| ts.iter().map(to_ty).collect();
+pub(crate) fn runtime_type(t: &RTy) -> Ty {
+    let all = |ts: &[RTy]| ts.iter().map(runtime_type).collect();
     match t {
         RTy::Int { bits, signed } => Ty::Int {
             width: *bits,
@@ -267,14 +272,14 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Char => Ty::Char,
         RTy::Float(w) => Ty::Float { width: *w },
         RTy::Ptr(t) => Ty::Ptr {
-            target: Box::new(to_ty(t)),
+            target: Box::new(runtime_type(t)),
         },
         RTy::Array(t, n) => Ty::Array {
-            elem: Box::new(to_ty(t)),
+            elem: Box::new(runtime_type(t)),
             len: c::Len::Lit { n: *n },
         },
         RTy::Slice(t) => Ty::Slice {
-            elem: Box::new(to_ty(t)),
+            elem: Box::new(runtime_type(t)),
         },
         RTy::Str => Ty::Str,
         RTy::Tuple(ts) => Ty::tuple(all(ts)),
@@ -284,7 +289,7 @@ fn to_ty(t: &RTy) -> Ty {
                 .map(|group| (group.iter().map(|i| (i.clone(), vec![])).collect(), false))
                 .collect(),
             logicals: vec![],
-            body: Box::new(to_ty(payload)),
+            body: Box::new(runtime_type(payload)),
         },
         RTy::Named { name, args } => Ty::Named {
             name: name.clone(),
@@ -301,8 +306,8 @@ fn to_ty(t: &RTy) -> Ty {
                     Mode::Mutable => c::Mode::Mut,
                 })
                 .collect(),
-            params: ps.iter().map(|p| to_ty(&p.1)).collect(),
-            ret: Box::new(to_ty(r)),
+            params: ps.iter().map(|p| runtime_type(&p.1)).collect(),
+            ret: Box::new(runtime_type(r)),
         },
         RTy::Never => Ty::Never,
         RTy::Const(n) => Ty::Const {
@@ -311,8 +316,8 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
-        RTy::Table(_) | RTy::Record(_) => {
-            unreachable!("a member table or a record is no type argument")
+        RTy::Table(_) | RTy::Record(_) | RTy::CResult(_) | RTy::CPayload(_) => {
+            unreachable!("no type argument is a type that only erasure makes")
         }
     }
 }
@@ -356,19 +361,17 @@ impl<'a, 'p> Types<'a, 'p> {
     fn publish(&mut self, foreign: &super::Foreign) -> Result<()> {
         let mut found = 0;
         for f in &mut self.program.functions {
-            if let Some(name) = foreign.functions.get(&f.name) {
-                if f.linkage != crate::Linkage::C {
-                    return Err(unsupported(
-                        "an exported function without C calling convention",
-                    ));
-                }
+            let source = f.name.strip_suffix(super::C_RESULT).unwrap_or(&f.name);
+            if f.linkage == crate::Linkage::C
+                && let Some(name) = foreign.functions.get(source)
+            {
                 f.linkage = crate::Linkage::Export(name.clone());
                 found += 1;
             }
         }
         if found != foreign.functions.len() {
             return Err(unsupported(
-                "an exported function without a runtime definition",
+                "an exported function without a runtime definition of C calling convention",
             ));
         }
         self.program.header = foreign.header.clone();
@@ -572,6 +575,52 @@ impl<'a, 'p> Types<'a, 'p> {
                 self.program.structs[s].fields = fields;
                 return Ok(Some(id));
             }
+            RTy::CResult(of) => {
+                let s = self.program.structs.len();
+                let id = self.reserve(t, Type::Struct(s));
+                self.program.structs.push(Struct {
+                    name: t.to_string(),
+                    linkage: crate::Linkage::C,
+                    copy: false,
+                    discard: false,
+                    has_erased_fields: false,
+                    foreign: false,
+                    fields: vec![],
+                    align: None,
+                });
+                let mut fields = vec![Field {
+                    name: "tag".into(),
+                    ty: self.runtime(&super::body::result::TAG)?,
+                }];
+                if !super::body::result::payloads(self.cx, of)?.is_empty() {
+                    fields.push(Field {
+                        name: "payload".into(),
+                        ty: self.runtime(&RTy::CPayload(of.clone()))?,
+                    });
+                }
+                self.program.structs[s].fields = fields;
+                return Ok(Some(id));
+            }
+            RTy::CPayload(of) => {
+                let e = self.program.enums.len();
+                let id = self.reserve(t, Type::Enum(e));
+                self.program.enums.push(Enum {
+                    name: t.to_string(),
+                    linkage: crate::Linkage::Internal,
+                    variants: vec![],
+                    untagged: true,
+                });
+                let mut variants = vec![];
+                for (name, held) in super::body::result::payloads(self.cx, of)? {
+                    let ty = self.runtime(&super::body::result::seen(self.cx, held)?)?;
+                    variants.push(Variant {
+                        name,
+                        fields: vec![ty],
+                    });
+                }
+                self.program.enums[e].variants = variants;
+                return Ok(Some(id));
+            }
             RTy::Table(r#trait) => {
                 let s = self.program.structs.len();
                 let id = self.reserve(t, Type::Struct(s));
@@ -626,7 +675,7 @@ impl<'a, 'p> Types<'a, 'p> {
                 Type::Pointer(self.runtime(object)?)
             }
             RTy::Named { name, .. } => {
-                let ty = to_ty(t);
+                let ty = runtime_type(t);
                 if let Ty::Named { args, .. } = &ty
                     && too_large(args)
                 {

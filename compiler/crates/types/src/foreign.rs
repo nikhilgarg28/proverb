@@ -123,12 +123,11 @@ impl<'a> Values<'a> {
             {
                 self.crosses(mode, *held)
             }
-            (Mode::Val, Kind::Adt(id, _)) if self.reader.resolved().world.is_lang(id, "option") => {
-                Err(format!(
-                    "`{}` is not one pointer in C: an `Option` crosses where it holds a `Ptr`, a `Box` or an `Own`",
-                    self.show(t)
-                ))
-            }
+            // nothing is said about how one lies in memory (`foreign.result`)
+            (_, Kind::Adt(id, _)) if self.tagged(id).is_some() => Err(format!(
+                "`{}` crosses only as a result, and only an `Option` of a `Ptr`, a `Box` or an `Own` is one pointer in C",
+                self.show(t)
+            )),
             // the pointer that it holds (`foreign.own.cross`)
             (Mode::Val, Kind::Adt(id, args)) if Some(id) == self.sigs.box_adt => {
                 self.boxed(interner.global_list(args)[0])
@@ -161,6 +160,48 @@ impl<'a> Values<'a> {
             _ => self.cached_value(t),
         }
     }
+    /// What crosses as a result: also an `Option` or a `Result` that is not one
+    /// pointer, as a struct (`foreign.result`).
+    fn returns(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        if mode == Mode::Val
+            && let Some(payloads) = self.as_struct(t)
+        {
+            return payloads
+                .into_iter()
+                .filter(|(_, held)| !self.unit(*held))
+                .try_for_each(|(_, held)| self.returns(mode, held));
+        }
+        self.crosses(mode, t)
+    }
+    fn unit(&self, t: Ty) -> bool {
+        let interner = &self.sigs.interner;
+        matches!(interner.global_kind(t), Kind::Tuple(l) if interner.global_list(l).is_empty())
+    }
+    /// The names of an enum whose value foreign code gets as a struct: its own
+    /// and those of the members, one for each type argument.
+    fn tagged(&self, id: ItemId) -> Option<(&'static str, &'static [&'static str])> {
+        let world = &self.reader.resolved().world;
+        if world.is_lang(id, "option") {
+            Some(("Option", &["some"]))
+        } else if world.is_lang(id, "result") {
+            Some(("Result", &["ok", "err"]))
+        } else {
+            None
+        }
+    }
+    /// The payloads of `t`, each with its member's name, if foreign code gets a
+    /// struct of a tag and a union for a result of this type (`foreign.result`).
+    fn as_struct(&self, t: Ty) -> Option<Vec<(&'static str, Ty)>> {
+        let Kind::Adt(id, args) = self.sigs.interner.global_kind(t) else {
+            return None;
+        };
+        let (name, members) = self.tagged(id)?;
+        let args = self.sigs.interner.global_list(args);
+        if name == "Option" && self.pointer(args[0]) {
+            return None;
+        }
+        Some(members.iter().copied().zip(args.iter().copied()).collect())
+    }
     /// A type of which one pointer that is not null is all that runs.
     fn pointer(&self, t: Ty) -> bool {
         match self.sigs.interner.global_kind(t) {
@@ -185,7 +226,30 @@ impl<'a> Values<'a> {
     /// name, and what tells it from another type of that name
     /// (`foreign.names`).
     fn c_name(&self, t: Ty) -> (String, String) {
-        match self.sigs.interner.global_kind(t) {
+        let join = |name: &str, parts: &[Ty]| {
+            let mut out = (name.to_string(), name.to_string());
+            for part in parts {
+                let (name, which) = self.c_name(*part);
+                out.0.push_str(&format!("_{name}"));
+                out.1.push_str(&format!("_{which}"));
+            }
+            out
+        };
+        let interner = &self.sigs.interner;
+        match interner.global_kind(t) {
+            _ if self.unit(t) => ("unit".into(), "unit".into()),
+            Kind::Adt(id, args) if let Some((name, _)) = self.tagged(id) => {
+                join(name, interner.global_list(args))
+            }
+            Kind::Adt(id, args) if Some(id) == self.sigs.own_adt => {
+                join("Own", interner.global_list(args))
+            }
+            // the allocator is no part of the name, so two of them clash
+            Kind::Adt(id, args) if Some(id) == self.sigs.box_adt => {
+                let args = interner.global_list(args);
+                let (name, which) = join("Box", &args[..1]);
+                (name, format!("{which} {}", join("", &args[1..]).1))
+            }
             Kind::Std(Std::Ptr, args) => {
                 let target = self.sigs.interner.global_list(args)[0];
                 // C sees a `void *` where the target has no C type
@@ -376,7 +440,7 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 .crosses(a.mode, a.ty)
                 .map_err(|why| (a.span, format!("parameter `{}`: {why}", a.name)))?;
         }
-        let unit = matches!(sigs.interner.global_kind(f.ret), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty());
+        let unit = values.unit(f.ret);
         if !f.ret_places.is_empty() {
             return Err((
                 f.ret_span.unwrap_or(f.name_span),
@@ -385,7 +449,7 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
         }
         if !unit || f.ret_mode != Mode::Val {
             values
-                .crosses(f.ret_mode, f.ret)
+                .returns(f.ret_mode, f.ret)
                 .map_err(|why| (f.ret_span.unwrap_or(f.name_span), format!("result: {why}")))?;
         }
         Ok(())
@@ -458,7 +522,16 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
     out
 }
 
-/// The names that the generated header gives to borrowed results.
+/// The struct that the generated header declares for an `Option` or a `Result`
+/// (`foreign.result`).
+pub struct ResultStruct {
+    pub name: String,
+    /// The members of the union: the name and the type of each payload that
+    /// is not `()`.
+    pub members: Vec<(&'static str, Ty)>,
+}
+
+/// The names that the generated header gives to results.
 pub struct ViewNames<'a>(Values<'a>);
 impl<'a> ViewNames<'a> {
     pub fn new(resolved: &'a proverb_resolve::Resolved, sigs: &'a Sigs) -> Self {
@@ -468,6 +541,15 @@ impl<'a> ViewNames<'a> {
     /// slice or text.
     pub fn result(&self, f: &FnSig) -> Option<String> {
         self.0.view(f.ret_mode, f.ret).map(|(name, _)| name)
+    }
+    /// The struct of a tag and a union, where C gets one for a `t` by value.
+    pub fn as_struct(&self, t: Ty) -> Option<ResultStruct> {
+        let mut members = self.0.as_struct(t)?;
+        members.retain(|(_, held)| !self.0.unit(*held));
+        Some(ResultStruct {
+            name: self.0.c_name(t).0,
+            members,
+        })
     }
 }
 
@@ -525,11 +607,19 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
                 };
                 let f = &sigs.fns[f.0 as usize];
                 let result = (f.ret_mode, f.ret, f.ret_span.unwrap_or(f.name_span));
-                for (mode, ty, span) in f
-                    .params
-                    .iter()
-                    .map(|p| (p.mode, p.ty, p.span))
-                    .chain([result])
+                let mut held = vec![];
+                let mut todo = vec![result.1];
+                while let Some(ty) = todo.pop() {
+                    let of = values.as_struct(ty).filter(|_| result.0 == Mode::Val);
+                    let Some(of) = of else {
+                        held.push((result.0, ty, result.2));
+                        continue;
+                    };
+                    let (name, which) = values.c_name(ty);
+                    take(item.file, result.2, &name, &which, true, true);
+                    todo.extend(of.iter().rev().map(|(_, ty)| *ty));
+                }
+                for (mode, ty, span) in f.params.iter().map(|p| (p.mode, p.ty, p.span)).chain(held)
                 {
                     let ty = match sigs.interner.global_kind(ty) {
                         Kind::Adt(id, args) if world.is_lang(id, "option") => {

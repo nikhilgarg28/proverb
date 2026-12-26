@@ -39,6 +39,7 @@ pub(super) fn declared_type(p: &Program, t: TypeId, declares: &CType) -> String 
         (_, CType::Size) => "size_t".into(),
         (Type::Pointer(to), CType::Pointer(of)) => pointer(&declared_type(p, *to, of)),
         (_, CType::Object(name)) => format!("struct {name}"),
+        (_, CType::Result(of)) => of.name.clone(),
         _ => abi_type(p, t),
     }
 }
@@ -342,6 +343,89 @@ fn mark_borrowed(p: &Program, t: TypeId, used: &mut [bool]) {
         mark(p, t, used);
     }
 }
+/// The payloads in the struct that C gets for an `Option` or a `Result`, each
+/// as C sees it (`foreign.result`).
+fn payloads(p: &Program, t: TypeId) -> Vec<TypeId> {
+    let Type::Struct(s) = p.types[t.0] else {
+        return vec![];
+    };
+    let [_, payload] = &p.structs[s].fields[..] else {
+        return vec![];
+    };
+    let Type::Enum(e) = p.types[payload.ty.0] else {
+        return vec![];
+    };
+    let variants = p.enums[e].variants.iter();
+    variants
+        .flat_map(|v| &v.fields)
+        .map(|held| p.c_value(*held).1)
+        .collect()
+}
+/// The types that the header needs for a result.
+fn mark_result(p: &Program, t: TypeId, of: &CType, used: &mut [bool]) {
+    match (&p.types[t.0], of) {
+        (_, CType::Result(of)) => {
+            for (held, (_, of)) in payloads(p, t).into_iter().zip(&of.members) {
+                mark_result(p, held, of, used);
+            }
+        }
+        (Type::Unit, _) => (),
+        (Type::Slice(element), _) => mark(p, *element, used),
+        (Type::Pointer(to), _) => mark_borrowed(p, *to, used),
+        _ => mark(p, t, used),
+    }
+}
+/// Declare a type of the header that is laid out by what its name says. The
+/// header of another package may define it too, unless the name contains a type
+/// that is not `built_in` (`foreign.names`).
+fn view(name: &str, fields: &str, built_in: bool, out: &mut String) {
+    let view = format!("typedef struct {name} {{ {fields} }} {name};");
+    if built_in {
+        let guard = format!("PROVERB_{name}");
+        writeln!(out, "#ifndef {guard}\n#define {guard}\n{view}\n#endif").unwrap();
+    } else {
+        writeln!(out, "{view}").unwrap();
+    }
+}
+/// Declare the struct that C gets for an `Option` or a `Result`, after those
+/// that it contains. It is known by its name: one name is one type
+/// (`foreign.names`).
+fn result_struct<'p>(
+    p: &Program,
+    t: TypeId,
+    of: &'p CType,
+    known: &mut BTreeSet<&'p str>,
+    out: &mut String,
+) {
+    let CType::Result(of) = of else {
+        return;
+    };
+    let held = payloads(p, t);
+    for (t, (_, of)) in held.iter().zip(&of.members) {
+        result_struct(p, *t, of, known, out);
+    }
+    if !known.insert(&of.name) {
+        return;
+    }
+    let mut fields = "uint8_t tag;".to_string();
+    if !held.is_empty() {
+        fields.push_str(" union {");
+        for (t, (name, of)) in held.iter().zip(&of.members) {
+            write!(fields, " {};", beside(&declared_type(p, *t, of), name)).unwrap();
+        }
+        fields.push_str(" };");
+    }
+    view(&of.name, &fields, built_in_result(p, t, of), out);
+}
+fn built_in_result(p: &Program, t: TypeId, of: &CResult) -> bool {
+    payloads(p, t)
+        .into_iter()
+        .zip(&of.members)
+        .all(|(t, (_, of))| match of {
+            CType::Result(of) => built_in_result(p, t, of),
+            _ => of.objects().is_empty() && built_in(p, t),
+        })
+}
 /// Whether a type's C name contains built-in types only (`foreign.names`).
 fn built_in(p: &Program, t: TypeId) -> bool {
     match p.types[t.0] {
@@ -351,10 +435,12 @@ fn built_in(p: &Program, t: TypeId) -> bool {
     }
 }
 /// The objects that exported functions borrow or give away, which C declares and
-/// never defines, and the structs that hold a borrowed slice as a result.
+/// never defines, and the structs that hold a borrowed slice, an `Option` or a
+/// `Result` as a result.
 fn borrowed_types(p: &Program, out: &mut String) {
     let mut objects = BTreeSet::new();
     let mut views = BTreeSet::new();
+    let mut results = BTreeSet::new();
     for f in &p.functions {
         let Linkage::Export(name) = &f.linkage else {
             continue;
@@ -363,24 +449,19 @@ fn borrowed_types(p: &Program, out: &mut String) {
             continue;
         };
         for of in s.params.iter().map(|a| &a.of).chain([&s.result.of]) {
-            if let Some(name) = of.object()
-                && objects.insert(name)
-            {
-                writeln!(out, "struct {name};").unwrap();
+            for name in of.objects() {
+                if objects.insert(name) {
+                    writeln!(out, "struct {name};").unwrap();
+                }
             }
         }
+        result_struct(p, f.result, &s.result.of, &mut results, out);
         if let (Type::Slice(element), Some(view)) = (&p.types[f.result.0], &s.result.view)
             && views.insert(view)
         {
             let ptr = borrow(p, s.result.mode == Mode::Mutable, *element, &s.result.of);
-            let view = format!("typedef struct {view} {{ {ptr}ptr; size_t len; }} {view};");
-            if built_in(p, *element) {
-                // the header of another package may define it too
-                let guard = format!("PROVERB_{}", s.result.view.as_deref().unwrap_or_default());
-                writeln!(out, "#ifndef {guard}\n#define {guard}\n{view}\n#endif").unwrap();
-            } else {
-                writeln!(out, "{view}").unwrap();
-            }
+            let fields = format!("{ptr}ptr; size_t len;");
+            self::view(view, &fields, built_in(p, *element), out);
         }
     }
 }
@@ -471,13 +552,12 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
                     _ => mark(p, p.c_value(ty).1, &mut used),
                 }
             }
-            let (_, seen) = p.c_value(f.result);
-            match p.types[seen.0] {
-                Type::Unit => (),
-                Type::Slice(element) => mark(p, element, &mut used),
-                Type::Pointer(to) => mark_borrowed(p, to, &mut used),
-                _ => mark(p, seen, &mut used),
+            let of = match &f.linkage {
+                Linkage::Export(name) => p.header.functions.get(name),
+                _ => None,
             }
+            .map_or(&CType::Plain, |s| &s.result.of);
+            mark_result(p, p.c_value(f.result).1, of, &mut used);
         }
     }
     for (_, ty) in &p.type_exports {

@@ -1491,6 +1491,24 @@ pub struct EnumDecl {
     pub phantom: bool,
 }
 
+impl EnumDecl {
+    /// `foreign.result`: an enum of two variants, each of which holds nothing
+    /// or one value of a type parameter, such as `Option` and `Result`. Without
+    /// cleanup of its own, nothing is lost when its parts go into a struct of
+    /// C.
+    pub fn is_tagged(&self) -> bool {
+        !self.union
+            && !self.linear
+            && self.drop.is_none()
+            && self.variants.len() == 2
+            && self.variants.iter().all(|(_, held)| match &held[..] {
+                [] => true,
+                [Ty::Param { name }] => self.type_params.iter().any(|p| &p.name == name),
+                _ => false,
+            })
+    }
+}
+
 /// A struct; a field's type may mention the type parameters and indices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -620,6 +620,10 @@ structure Decls (Tm LT : Type) where
   the right to use one object that foreign code made, with the duty to end it,
   or a box of an object of Proverb. -/
   owner : CTy Tm LT → Prop := fun _ => False
+  /-- What foreign code gets as a struct of a tag and a union
+  (`foreign.result`): an enum such as `Option` or `Result` over what may be a
+  result itself. -/
+  tagged : CTy Tm LT → Prop := fun _ => False
   /-- A value of the type exists only in checking: a Phantom type
   (`fn.erase.body`, `types.class.phantom`). -/
   erasable : CTy Tm LT → Prop

@@ -1251,7 +1251,7 @@ def ForeignEntryOk : Prop :=
   sig.typeParams = [] ∧ sig.generic = [] ∧ sig.needs = [] ∧
   (∀ q ∈ sig.params, ForeignParamOk D q.2.1 q.2.2) ∧
   sig.params.Pairwise (fun p q => D.lendable p.2.2 → p.2.2 ≠ q.2.2) ∧
-  ((∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R ∨ D.owner R)) ∨
+  ((∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R ∨ D.owner R ∨ D.tagged R)) ∨
     ∃ exclusive T, sig.ret = .places [(exclusive, T)] ∧ ForeignLoanOk D exclusive T)
 
 end Proverb.CoreSpec

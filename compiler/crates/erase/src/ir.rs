@@ -216,16 +216,27 @@ pub enum CType {
     Text,
     /// A type of this name that C never looks inside.
     Object(String),
+    /// A struct of a tag and a union (`foreign.result`).
+    Result(Box<CResult>),
 }
 impl CType {
-    /// The object that it names, itself or behind pointers.
-    pub fn object(&self) -> Option<&str> {
+    /// The objects that it names, itself, behind pointers or in a union.
+    pub fn objects(&self) -> Vec<&str> {
         match self {
-            CType::Object(name) => Some(name),
-            CType::Pointer(of) => of.object(),
-            CType::Plain | CType::Size | CType::Text => None,
+            CType::Object(name) => vec![name],
+            CType::Pointer(of) => of.objects(),
+            CType::Result(of) => of.members.iter().flat_map(|(_, m)| m.objects()).collect(),
+            CType::Plain | CType::Size | CType::Text => vec![],
         }
     }
+}
+/// How the header declares the struct that C gets for an `Option` or a
+/// `Result`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CResult {
+    pub name: String,
+    /// The members of the union, in the order of the variants that have one.
+    pub members: Vec<(String, CType)>,
 }
 /// A parameter of an exported function as its source declares it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

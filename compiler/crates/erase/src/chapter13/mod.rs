@@ -521,6 +521,9 @@ pub enum InstanceKey {
     /// A struct or enum and its const arguments.
     SharedNamedGlue(String, Vec<u64>),
     SharedTupleGlue(usize),
+    /// What foreign code calls for an exported function whose result C sees
+    /// as a struct (`foreign.result`).
+    CResult(String),
 }
 
 impl InstanceKey {
@@ -534,7 +537,9 @@ impl InstanceKey {
     /// Synthetic jobs have no declaration and use their portable symbol.
     pub fn scheduling_key(&self, plan: c::check::BodySchedule<'_>) -> [u8; 32] {
         match self {
-            Self::Function { name, .. } | Self::Shared(name) => plan.key(name),
+            Self::Function { name, .. } | Self::Shared(name) | Self::CResult(name) => {
+                plan.key(name)
+            }
             _ => self.symbol(),
         }
     }
@@ -575,6 +580,10 @@ pub(crate) enum Table {
     Members(c::Bound),
     Record,
 }
+
+/// What the name of the function that foreign code calls has behind the name
+/// of the function that it calls ([`InstanceKey::CResult`]).
+pub(crate) const C_RESULT: &str = "<result>";
 
 /// The name of the drop entry of the records of types with no cleanup.
 pub(crate) const RECORD_DROP_NONE: &str = "$drop.none";

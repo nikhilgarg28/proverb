@@ -5350,11 +5350,11 @@ fn main() -> u32 needs(Heap, Abort) {{
         ),
         (
             "pub extern fn f(p: Option<u32>) {}",
-            "parameter `p`: `Option<u32>` is not one pointer in C",
+            "parameter `p`: `Option<u32>` crosses only as a result",
         ),
         (
             "pub extern fn f(p: Option<Option<Ptr<u32>>>) {}",
-            "parameter `p`: `Option<Option<Ptr<u32>>>` is not one pointer in C",
+            "parameter `p`: `Option<Option<Ptr<u32>>>` crosses only as a result",
         ),
         (
             "pub extern fn f(p: Box<(u32, u32), Malloc>) {}",
@@ -5367,6 +5367,146 @@ fn main() -> u32 needs(Heap, Abort) {{
         (
             "import c \"keep.h\" { trusted \"t\" fn list_close(v: Box<Parser, Malloc>); }",
             "`Box<Parser, Malloc>` does not match `struct list *`",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An exported function returns an `Option` or a `Result` to C as a struct of a
+/// tag and a union, which the generated header declares (`foreign.result`).
+#[test]
+fn options_and_results_are_structs_to_c() {
+    let w = Workspace::new();
+    w.write(
+        "drive.h",
+        "#include <stdint.h>\nuint32_t drive(const uint8_t *p, uint32_t n);\n",
+    );
+    let declarations = r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+#[derive(Copy)]
+pub extern struct Point { x: u32, y: u64, z: u64 }
+pub struct Parser { depth: u32 }
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+import c "drive.h" {{
+    trusted "calls the exports" fn drive(p: &u8, n: u32) -> u32;
+}}
+
+pub extern fn first(d: &[u8]) -> Option<u8> {{ if d.len() == 0 {{ None }} else {{ Some(d[0]) }} }}
+pub extern fn trailer(d: &[u8]) -> Result<usize, u8> {{
+    if d.len() < 5 {{ Err(7) }} else {{ Ok(d.len() - 5) }}
+}}
+pub extern fn check(ok: bool) -> Result<(), ()> {{ if ok {{ Ok(()) }} else {{ Err(()) }} }}
+pub extern fn point(n: u32) -> Option<Point> {{
+    if n == 0 {{ None }} else {{ Some(Point {{ x: n, y: 9, z: 11 }}) }}
+}}
+pub extern fn nested(n: u32) -> Option<Result<u16, i64>> {{
+    if n == 0 {{ return None; }}
+    if n == 1 {{ Some(Ok(300)) }} else {{ Some(Err(-5)) }}
+}}
+pub extern fn address(p: Option<Ptr<u32>>) -> Result<Option<Ptr<u32>>, u8> {{ Ok(p) }}
+pub extern fn parser_new(depth: u32) -> Result<Box<Parser, Malloc>, u32> needs(&Heap, &Abort) {{
+    if depth == 0 {{ Err(42) }} else {{ Ok(Box::new(Parser {{ depth }})) }}
+}}
+// `Ok` is one pointer and `Err` holds nothing, yet it is no `Option`
+pub extern fn parser_check(p: Box<Parser, Malloc>) -> Result<Box<Parser, Malloc>, ()> {{ Ok(p) }}
+pub extern fn parser_free(p: Box<Parser, Malloc>) -> u32 {{ p.into_inner().depth }}
+
+// Proverb code gets the value itself
+fn inside(d: &[u8; 6]) -> u32 {{
+    match trailer(&d[..]) {{ Ok(n) => {{ if n == 1 {{ 1 }} else {{ 2 }} }} Err(_) => {{ 0 }} }}
+}}
+fn main() -> u32 {{
+    let bytes = [3u8, 1, 4, 1, 5, 9];
+    if inside(&bytes) != 1 {{ return 1; }}
+    drive(&bytes[0], 6)
+}}
+"#
+        ),
+    );
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "typedef struct Option_u8 { uint8_t tag; union { uint8_t some; }; } Option_u8;",
+        "typedef struct Result_usize_u8 { uint8_t tag; union { size_t ok; uint8_t err; }; } Result_usize_u8;",
+        "typedef struct Result_unit_unit { uint8_t tag; } Result_unit_unit;",
+        "union { Result_u16_i64 some; }; } Option_Result_u16_i64;",
+        "union { struct Parser *ok; uint32_t err; }; } Result_Box_Parser_u32;",
+        "Option_u8 first(const uint8_t *d, size_t d_len);",
+        "#define PROVERB_Option_u8\n",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    for name in ["Option_Point", "Result_Box_Parser_unit"] {
+        assert!(!header.contains(&format!("PROVERB_{name}")), "{header}");
+    }
+    w.write(
+        "c.c",
+        r#"
+#include "out.h"
+#include "drive.h"
+uint32_t drive(const uint8_t *p, uint32_t n) {
+    Option_u8 a = first(p, n);
+    if (a.tag != 0 || a.some != 3 || first(p, 0).tag != 1) return 2;
+    Result_usize_u8 b = trailer(p, n), c = trailer(p, 2);
+    if (b.tag != 0 || b.ok != 1 || c.tag != 1 || c.err != 7) return 3;
+    if (check(true).tag != 0 || check(false).tag != 1) return 4;
+    Option_Point q = point(8);
+    if (q.tag != 0 || q.some.x != 8 || q.some.y != 9 || q.some.z != 11 || point(0).tag != 1) return 5;
+    Option_Result_u16_i64 x = nested(1), y = nested(2);
+    if (nested(0).tag != 1 || x.tag != 0 || x.some.tag != 0 || x.some.ok != 300) return 6;
+    if (y.tag != 0 || y.some.tag != 1 || y.some.err != -5) return 7;
+    uint32_t word = 0;
+    if (address(&word).ok != &word || address(NULL).tag != 0 || address(NULL).ok) return 8;
+    Result_Box_Parser_u32 none = parser_new(0), some = parser_new(42);
+    if (none.tag != 1 || none.err != 42 || some.tag != 0) return 9;
+    Result_Box_Parser_unit same = parser_check(some.ok);
+    if (same.tag != 0 || same.ok != some.ok) return 10;
+    return parser_free(same.ok);
+}
+"#,
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        // nothing is said about how one lies in memory
+        (
+            "pub extern fn f(p: Option<u32>) {}",
+            "parameter `p`: `Option<u32>` crosses only as a result",
+        ),
+        (
+            "pub extern fn f(p: &mut Result<u32, ()>) {}",
+            "parameter `p`: `Result<u32, ()>` crosses only as a result",
+        ),
+        (
+            "#[derive(Copy)] pub extern struct S { a: Option<u32> }",
+            "field `a`: `Option` cannot cross to foreign code by value",
+        ),
+        (
+            "pub extern fn f() -> Option<(u32, u32)> { None }",
+            "result: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "pub extern fn f() -> Result<u32, Parser> { Ok(1) }",
+            "result: `Parser` crosses only behind a pointer",
+        ),
+        (
+            "pub extern fn f() -> Option<u8> { None } pub extern struct Option_u8 { a: u32 }",
+            "P0331]: the C header has one name, `Option_u8`, for two things",
         ),
     ] {
         w.write(

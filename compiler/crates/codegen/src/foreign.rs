@@ -112,8 +112,35 @@ fn returns(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     match p.types[ty.0] {
         Type::Unit => true,
         Type::Slice(element) => admitted(p, element, seen),
-        _ => admitted(p, ty, seen) || owner(p, ty),
+        _ => admitted(p, ty, seen) || owner(p, ty) || tagged(p, ty, seen),
     }
+}
+/// The struct that foreign code gets for an `Option` or a `Result`
+/// (`foreign.result`), as erasure made it: a tag, then a union of plain values,
+/// single pointers and structs of this form.
+fn tagged(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
+    let Type::Struct(s) = p.types[ty.0] else {
+        return false;
+    };
+    let d = &p.structs[s];
+    let byte = Type::Integer {
+        bits: 8,
+        signed: false,
+    };
+    let payloads = match &d.fields[..] {
+        [tag] | [tag, _] if p.types[tag.ty.0] != byte => return false,
+        [_] => return !d.linkage.is_internal(),
+        [_, payload] => match p.types[payload.ty.0] {
+            Type::Enum(e) if p.enums[e].untagged => &p.enums[e].variants,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    !d.linkage.is_internal()
+        && payloads.iter().all(|v| {
+            matches!(v.fields[..], [held]
+                if admitted(p, held, seen) || owner(p, held) || tagged(p, held, seen))
+        })
 }
 /// A type of Proverb of which one pointer is all that runs, and which crosses
 /// as that pointer (`foreign.own.cross`): a struct, or an enum stored as a
@@ -130,6 +157,7 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         if let Type::Struct(s) = t
             && !p.structs[*s].linkage.is_internal()
             && !admitted(p, TypeId(i), &mut values)
+            && !tagged(p, TypeId(i), &mut values)
         {
             return Err(format!(
                 "{}: extern type is not a conservative C value type",
@@ -193,9 +221,7 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
     for signature in p.header.functions.values() {
         let params = signature.params.iter().map(|a| &a.of);
         for of in params.chain([&signature.result.of]) {
-            if let Some(name) = of.object()
-                && !identifier(name)
-            {
+            if let Some(name) = of.objects().iter().find(|name| !identifier(name)) {
                 return Err(format!(
                     "{name}: foreign name is not an available C identifier"
                 ));
