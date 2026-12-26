@@ -244,6 +244,17 @@ structure Justified (X : Exec A) (P : Rights R A) : Prop extends F.Exchanges X P
   free : ∀ e w, e < X.N → F.step e → ¬ F.plain e → F.sees e = some w → ∀ d f, F.brings (F.place e) d →
     P.ok (join (join (join (F.own e) (F.sends e)) d) f) →
     ∃ d', F.brings (F.place e) d' ∧ (F.stores (F.place e) → d' = d) ∧ P.ok (join (join (F.out e) d') f)
+
+/-- The rule for a step without an acquire, as chapter 134 says it (RFC 0160): whatever deposit lies there, the Corp
+allows an exchange that takes the same and leaves a deposit. -/
+theorem free_of_exchange {P : Rights R A} {e : Nat}
+    (h : ∀ d, F.brings (F.place e) d → P.ok (join (join (F.own e) (F.sends e)) d) →
+      ∃ d', F.brings (F.place e) d' ∧ (F.stores (F.place e) → d' = d) ∧
+        P.Exch (join (join (F.own e) (F.sends e)) d) (join (F.out e) d')) (d f : R)
+    (hd : F.brings (F.place e) d) (ok : P.ok (join (join (join (F.own e) (F.sends e)) d) f)) :
+    ∃ d', F.brings (F.place e) d' ∧ (F.stores (F.place e) → d' = d) ∧ P.ok (join (join (F.out e) d') f) :=
+  let ⟨d', b, s, x⟩ := h d hd (P.part _ _ ok)
+  ⟨d', b, s, x f ok⟩
 end Flow
 
 /-! ### The execution without one node and all that happens after it -/
