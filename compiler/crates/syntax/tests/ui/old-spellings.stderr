@@ -86,3 +86,12 @@ error[P0010]: expected a header in quotes, found `{`
 23 | import c { fn abs(x: i32) -> i32; }
    |          ^ expected a header in quotes
 
+error[P0017]: an `import` names its language
+  --> old-spellings.prvb:25:5
+   |
+25 | pub import "stdlib.h" { fn abs(x: i32) -> i32; }
+   |     ^^^^^^ the language belongs after this word
+help: write `import c`
+   |
+25 | pub import c "stdlib.h" { fn abs(x: i32) -> i32; }
+
