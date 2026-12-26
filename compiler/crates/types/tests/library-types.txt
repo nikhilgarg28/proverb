@@ -13670,6 +13670,10 @@ std/boxed_impl.prvb:
   459:9 out: Box<U, A>
   460:9 after: @(..)
   461:9 kept: @(..)
+  466:15 self: Box<T, A>, held by `&`
+  466:25 r: T
+  475:23 self: Box<T, A>, held by `&mut`
+  475:33 r: T
 std/heap/heap_impl.prvb:
   6:64 e: @(..)
   6:79 f: @(..)
