@@ -1,0 +1,11 @@
+//~ question: May a slice of bytes be viewed as `bool`s with no proof about its elements?
+//~ spec: transmute.view, transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn flags(b: &[u8]) -> &[bool] {
+    b.view() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

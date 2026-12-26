@@ -1,0 +1,11 @@
+//~ question: May a byte be viewed for writing as a `bool` with no proof that it is one?
+//~ spec: transmute.view.mut
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn set(n: &mut u8) {
+    n.view_mut<bool>() = true; //~ error[P0312]: cannot prove
+}
+
+fn main() {}

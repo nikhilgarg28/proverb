@@ -1,0 +1,11 @@
+//~ question: May a number be read from fewer bytes than it has?
+//~ spec: transmute.read
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn id(p: &[u8; 3]) -> u32 {
+    p.read_as() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

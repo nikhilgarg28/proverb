@@ -1,0 +1,20 @@
+//~ question: Is a header viewed at the front of a run of bytes, with the rest?
+//~ spec: transmute.view.part, transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Header {
+    kind: [u8; 2],
+    len: [u8; 2],
+}
+
+fn split(s: &[u8]) -> (h: &Header, rest: &[u8])
+    needs(@(4 <= s.len()))
+{
+    s.view_prefix()
+}
+
+fn main() {}

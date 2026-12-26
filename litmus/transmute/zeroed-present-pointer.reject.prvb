@@ -1,0 +1,12 @@
+//~ question: Is a pointer that must be there made of zeros?
+//~ spec: transmute.zeroed
+//~ rfc: 0111
+
+use foundation::mem::Zeroable;
+
+#[derive(Zeroable)] //~ error[P0297]: `p`
+struct Item {
+    p: Ptr<u8>,
+}
+
+fn main() {}

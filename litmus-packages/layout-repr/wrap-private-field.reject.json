@@ -1,0 +1,17 @@
+{
+  "question": "May a borrow be wrapped by code that cannot see the field of the wrapper?",
+  "spec": [
+    "layout.wrap"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/raw.prvb": "#[repr(transparent)]\npub struct Checked { n: u32 }\n\nimpl Checked {\n    pub fn new(n: &u32) -> Option<u32> {\n        let c = &Checked::wrap(n);\n        if c.n < 10 { Some(c.n) } else { None }\n    }\n}\n",
+    "app/src/main.prvb": "use crate::raw::Checked;\n\nmod raw;\n\nfn any(n: &u32) -> &Checked {\n    Checked::wrap(n)\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`n`"
+  }
+}

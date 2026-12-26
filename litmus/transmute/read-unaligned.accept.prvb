@@ -1,0 +1,14 @@
+//~ question: Is a number read at any place of a run of bytes?
+//~ spec: transmute.read
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn id(p: &[u8], at: usize) -> Option<u32> {
+    if p.len() < 4 || p.len() - 4 < at {
+        return None;
+    }
+    Some(p[at..at + 4].read_as())
+}
+
+fn main() {}

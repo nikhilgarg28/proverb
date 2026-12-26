@@ -1,0 +1,15 @@
+{
+  "question": "May the run-time test of a proof field say something else than the proof?",
+  "spec": [
+    "bytes.class.derive"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use foundation::mem::TryFromBytes;\n\n#[repr(C)]\n#[derive(TryFromBytes)]\nstruct Span {\n    lo: u32,\n    hi: u32,\n    #[check(lo < hi)]\n    h: @(lo <= hi),\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`h` can hold where this is false"
+  }
+}

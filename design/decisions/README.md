@@ -9,6 +9,7 @@ when it is out of date.
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
 | [`&A` can be viewed as `&B` and `&mut A` as `&mut B` without a copy, when the alignment of the types allows it](a-borrow-can-be-viewed-at-another-type.md) | 2026-12-23 16:42Z | `transmute.view`, `transmute.view.mut`, `transmute.view.try` | — |
+| [A borrow becomes a borrow of a `repr(transparent)` struct around it wherever the struct could be written, with no derive](a-borrow-is-wrapped-where-the-field-is-visible.md) | 2026-12-26 08:59Z | `layout.wrap` | — |
 | [A program may write its own Corp, and the Corp says which claim owns each stored value, so that no program loses a value that may not be lost](a-corp-says-who-owns-each-value.md) | 2026-12-24 05:31Z | `corp.trait`, `corp.owns` | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
@@ -227,6 +228,7 @@ when it is out of date.
 | [Nat `div`/`mod` have real match-based fuel definitions in both kernels; native numeral fast path is the trusted set; `%` carries `r < m` and `n = q*m + r`](nat-div-mod-fuel-definitions.md) | 2026-12-10 | Core prelude | D39 |
 | [`needs` and `gives` are sugar for a longer parameter and result list; their entries must be `Fungible`, and the language treats them consistently with parameters and results in every other regard](needs-gives-are-sugar.md) | 2026-12-25 07:03Z | `fn.contract.entries`, and every rule about an entry of `needs` or `gives` | — |
 | [Blocks hand on entries, `final!` is allowed in results, results may mix places and values, functions with entries have pointers, entries have no condition; `main` alone gets roots only through `needs`](needs-gives-differences-settled.md) | 2026-12-25 07:19Z | `fn.contract.explicit`, `fn.contract.final`, `fn.accessor.one`, `fn.pointer.from`, `syntax.fn`, `fn.entry.roots` | — |
+| [No legitimate use is left that proofs cannot cover, since the language has no `unsafe`; RFC 0111 covers every conversion that the audit of Rust crates found, those of `bytemuck` included](no-legitimate-conversion-needs-unsafe.md) | 2026-12-26 09:01Z | RFC 0111, goal of the language | — |
 | [No loop `invariant` construct; user proof bindings plus RFC 0040 `gives`](no-loop-invariant-construct.md) | 2026-12-09 18:03Z | ch40 | D28 |
 | [Mutually recursive propositions are rejected for now, as mutually recursive logical types are](no-mutual-propositions-yet.md) | 2026-12-13 04:23Z | logic.prop.decl.mutual | — |
 | [No `#[open]` attribute](no-open-attribute.md) | 2026-12-09 | ch22 | D32 |
@@ -376,5 +378,6 @@ when it is out of date.
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
 | [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
 | [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |
+| [Bytes can be viewed as a slice of larger elements, and as a header and the rest, with a proof or a run-time test of length and address](views-may-join-elements.md) | 2026-12-26 08:58Z | `transmute.view`, `transmute.view.part`, `transmute.view.try` | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
 | [A written proof has exactly the proposition stated for it: one that differs only in a `Nat` conversion is refused](written-proof-has-exactly-its-stated-proposition.md) | 2026-12-23 15:44Z | `logic.prop`, `logic.fn.lemma` | — |

@@ -1,0 +1,14 @@
+//~ question: Is a pointer with a number in its low bits given back as it was?
+//~ spec: ptr.tag
+//~ rfc: 0111
+
+use foundation::mem::Tagged;
+
+fn mark(p: Ptr<u64>) -> (t: Tagged<u64, 8>)
+    needs(@(p.addr() % 8 === 0))
+    gives(@(t.ptr() === Some(p)))
+{
+    Tagged::new(Some(p), 5)
+}
+
+fn main() {}

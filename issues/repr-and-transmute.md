@@ -27,7 +27,15 @@ these choices.
 | T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | the owner agreed, 2026-12-24 05:56Z |
 | T12 | Whether a view may give larger elements than its bytes | Yes: a slice view whose length divides, and a prefix view that gives the rest, with a proof or a run-time test | the owner agreed, 2026-12-26 08:58Z |
 | T13 | Whether `&T` can become `&W<T>` for a `repr(transparent)` `W` | Yes, wherever `W { f: t }` may be written | the owner agreed, 2026-12-26 08:59Z |
-| T14 | Whether arrays and slices of any `T` can be regrouped without a copy | Yes, by value and borrowed, and a slice into chunks and a rest | open |
+| T14 | Whether arrays and slices of any `T` can be regrouped without a copy | Yes, by value and borrowed, and a slice into chunks and a rest | the owner asked for every case of the audit, 2026-12-26 09:01Z |
+| T15 | Whether a struct with a proof can come from bytes | Yes: `#[check(c)]` on the proof field is the run-time test, and the derive proves `c <==> P` | in the draft, open |
+| T16 | One view function, or one for each of value, slice and part | One `view` for sized types, slices and `str`, by the number of bytes, and `view_prefix` and `view_suffix` | in the draft, open |
+| T17 | How a slice, `Box` or `Vec` of values becomes one of wrappers | Library functions that take `W::wraps()`, a logical value that only code seeing the fields can write | in the draft, open |
+| T18 | Values at any address, and values of zeros | `read_as` with the proof of `transmute`, and `zeroed` for types that derive `Zeroable`, which may hold absent pointers | in the draft, open |
+| T19 | How generic code uses a `T` it knows to be `f32` | `same_type<T, f32>()` at run time, then `cast` with that proof | in the draft, open |
+| T20 | How a union that stores its own tag is read | `common_part` reads bytes that are data in every variant of a `repr(C)` union, and `common_word` a word that is a number or a pointer | in the draft, open |
+| T21 | Tagged pointers | `Tagged<T, ALIGN>` keeps a number in the low bits, `TaggedHigh` in the high ones; no pointer comes from a number | in the draft, open |
+| T22 | How an owned buffer changes its type | `recast` on the permission to the cells, and `Box::recast` and `Vec::recast` over it | in the draft, open |
 
 ## What earlier decisions settle
 
@@ -257,3 +265,23 @@ other choices are settled.
 `wrap_mut` work wherever `Meters { value: t }` would, with no derive, and that an
 author who wants to offer it to other modules writes a public function. The message
 beside it added that a wrapper with a proof field asks for that proof.
+
+### 2026-12-26 09:01Z, the owner on the audit
+
+"Can you please take an edit pass on the RFC and make it cover all identified cases. Note
+that our goal with Proverb is that there are no legitimate use cases left which can't be
+covered via proofs without unsafe (since there is no unsafe in the language). Also zero
+copy conversions from crates like bytemuck are worth supporting as well - please include
+them in your analysis and edits to the rfc".
+
+So T14 is taken as answered, and T15 to T22 are written into the draft as recommended. The
+functions of `bytemuck` 1.25 and `zerocopy` 0.8 were listed and compared: the RFC's section
+"What it covers" has both tables, with what is still missing. Those are atomic access to a
+borrowed place (std's, over RFC 0134), a struct that holds an owner and a borrow of it, and
+an allocator that hands out zeroed memory.
+
+A fresh review of the new rules (2026-12-26) had 18 findings, and all are answered in the text.
+Six were about soundness: slices of elements without bytes, `align_to` for such a type, the
+payload of an enum inside a union, a wrapper with a permission, races between two halves of a
+view, and `recast` of part of a run. `view_mut` now takes a type of which only some bytes are a
+value, with a proof, and `Zeroable` became a class of its own.

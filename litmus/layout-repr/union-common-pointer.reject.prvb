@@ -1,0 +1,25 @@
+//~ question: May a byte be read that is part of a pointer in one variant?
+//~ spec: layout.repr.common
+//~ rfc: 0111
+
+use foundation::mem::common_part;
+
+#[repr(C)]
+#[derive(Copy)]
+struct Far {
+    p: Ptr<u8>,
+    len: [u8; 8],
+    rest: [u8; 8],
+}
+
+#[repr(C)]
+union Text {
+    Near([u8; 24]),
+    Far(Far),
+}
+
+fn first(t: &Text) -> u8 {
+    common_part<Text, u8>(t, 0) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

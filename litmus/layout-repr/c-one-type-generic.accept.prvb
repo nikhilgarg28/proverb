@@ -1,0 +1,19 @@
+//~ question: Is the size of a generic struct of three fields of one type that of an array of three?
+//~ spec: layout.repr.c
+//~ rfc: 0111
+
+use foundation::mem::{layout_size, FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(FromBytes, IntoBytes)]
+struct Rgb<T: FromBytes + IntoBytes> {
+    r: T,
+    g: T,
+    b: T,
+}
+
+fn rgb<T: FromBytes + IntoBytes>(a: [T; 3]) -> Rgb<T> {
+    a.transmute()
+}
+
+fn main() {}

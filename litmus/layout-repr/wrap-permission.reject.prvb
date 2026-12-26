@@ -1,0 +1,17 @@
+//~ question: Does wrapping a borrow make a permission that the wrapper holds?
+//~ spec: layout.wrap
+//~ rfc: 0111
+
+use std::heap::Heap;
+
+#[repr(transparent)]
+struct Holder {
+    n: u32,
+    h: Heap,
+}
+
+fn forge(n: &u32) -> &Holder {
+    Holder::wrap(n) //~ error[P0203]: `Holder` has no function `wrap`
+}
+
+fn main() {}

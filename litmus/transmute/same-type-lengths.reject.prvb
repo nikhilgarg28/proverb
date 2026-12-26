@@ -1,0 +1,11 @@
+//~ question: Are arrays of two lengths one type?
+//~ spec: types.same
+//~ rfc: 0111
+
+use foundation::marker::cast;
+
+fn longer(a: [u8; 4]) -> [u8; 8] {
+    cast<[u8; 4], [u8; 8]>(a) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

@@ -1,0 +1,14 @@
+//~ question: May `align_to` cut out a run of values that not all bytes are?
+//~ spec: transmute.view.try
+//~ rfc: 0111
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn flags<k: Lifetime>(b: Ref<k, [u8]>) -> Ref<k, [bool]>
+    needs(&Alive<k>)
+{
+    let (_, mid, _) = b.align_to<bool>(); //~ error[P0225]: `bool` does not implement `FromBytes`
+    mid
+}
+
+fn main() {}

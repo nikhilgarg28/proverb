@@ -1,11 +1,11 @@
-//~ question: May a struct that holds a proof be made from bytes?
+//~ question: May a struct that holds a proof be made from bytes with no test of the proof?
 //~ spec: bytes.class.derive
 //~ rfc: 0111
 
 use foundation::mem::TryFromBytes;
 
 #[repr(transparent)]
-#[derive(TryFromBytes)] //~ error[P0297]: `h` is a proof
+#[derive(TryFromBytes)] //~ error[P0297]: `h` has no `#[check(..)]`
 struct Even {
     n: u32,
     h: @(n % 2 === 0),

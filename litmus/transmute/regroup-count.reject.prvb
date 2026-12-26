@@ -1,0 +1,9 @@
+//~ question: May an array of arrays be regrouped as an array of another length?
+//~ spec: array.regroup
+//~ rfc: 0111
+
+fn flat(g: [[u8; 3]; 2]) -> [u8; 5] {
+    g.flatten() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

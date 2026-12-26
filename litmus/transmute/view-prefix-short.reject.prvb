@@ -1,0 +1,18 @@
+//~ question: May a header be viewed at the front of a run of bytes that may be too short?
+//~ spec: transmute.view.part
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Header {
+    kind: [u8; 2],
+    len: [u8; 2],
+}
+
+fn split(s: &[u8]) -> (h: &Header, rest: &[u8]) {
+    s.view_prefix() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

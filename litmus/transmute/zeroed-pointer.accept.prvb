@@ -1,0 +1,19 @@
+//~ question: Is a struct with a pointer that may be absent made of zeros?
+//~ spec: transmute.zeroed
+//~ rfc: 0111
+
+use foundation::mem::{zeroed, Zeroable};
+
+#[repr(C)]
+#[derive(Copy, Zeroable)]
+struct Message {
+    name: Option<Ptr<u8>>,
+    len: u32,
+    flags: u32,
+}
+
+fn message() -> Message {
+    zeroed()
+}
+
+fn main() {}

@@ -1,0 +1,22 @@
+//~ question: Is a slice of values a slice of wrappers around them, and back?
+//~ spec: layout.wrap
+//~ rfc: 0111
+
+use foundation::mem::{peel_each, wrap_each};
+
+#[repr(transparent)]
+struct Meters {
+    value: f64,
+}
+
+fn meters(xs: &[f64]) -> (ms: &[Meters])
+    gives(@(ms.len() === xs.len()))
+{
+    wrap_each(xs, Meters::wraps())
+}
+
+fn numbers(ms: &[Meters]) -> &[f64] {
+    peel_each(ms, Meters::wraps())
+}
+
+fn main() {}

@@ -1,0 +1,17 @@
+//~ question: Is a word that is a number or a pointer read as a number?
+//~ spec: layout.repr.common
+//~ rfc: 0111
+
+use foundation::mem::common_word;
+
+#[repr(C)]
+union Word {
+    Num(usize),
+    Obj(Ptr<u32>),
+}
+
+fn bits(w: &Word) -> usize {
+    common_word<Word>(w, 0)
+}
+
+fn main() {}

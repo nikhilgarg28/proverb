@@ -1,0 +1,23 @@
+//~ question: Is the payload of an enum inside a union common to its variants?
+//~ spec: layout.repr.common
+//~ rfc: 0111
+
+use foundation::mem::common_part;
+
+#[repr(C, u8)]
+enum Shape {
+    Dot,
+    Line(u32),
+}
+
+#[repr(C)]
+union Text {
+    Near([u8; 8]),
+    Shape(Shape),
+}
+
+fn payload(t: &Text) -> u8 {
+    common_part<Text, u8>(t, 4) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

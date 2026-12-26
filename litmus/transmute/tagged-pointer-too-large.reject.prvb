@@ -1,0 +1,13 @@
+//~ question: May a tag have more bits than the alignment leaves free?
+//~ spec: ptr.tag
+//~ rfc: 0111
+
+use foundation::mem::Tagged;
+
+fn mark(p: Ptr<u64>) -> Tagged<u64, 8>
+    needs(@(p.addr() % 8 === 0))
+{
+    Tagged::new(Some(p), 8) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

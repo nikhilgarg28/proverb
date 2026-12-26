@@ -13,6 +13,11 @@ promises can be converted by reading the bytes of one as the other:
 bytes are a value of the target, which the compiler finds by itself when
 every run of bytes is one, and no unsafe code is involved.
 
+The goal is that no conversion a Rust program makes for a good reason needs an escape from
+the proofs, since Proverb has none. The conversions in 84 widely used crates, and every
+function of `bytemuck` and `zerocopy`, were compared with the design. The section
+"What it covers" lists each kind with the rule for it, or with what is still missing.
+
 This is the second phase that RFC 0082 planned. It adds rules and changes
 the text of `trust.layout`, `mem.layout` and `types.struct`. It also corrects
 `fn.contract.determined` (RFC 0003), which kept a type parameter that a contract
@@ -20,10 +25,10 @@ names from being inferred. It depends on
 proofs computing the size and alignment of every concrete type, which the
 owner chose on 2026-12-23 and which RFC 0112, now accepted, specifies.
 
-PR 600, a draft, builds its `align(..)` with `const` parameters, for a block of
-bytes with a size and an alignment. Nothing else in it has been built or run.
-Its choices are T1 to T11 in the issue, and the text below takes the owner's
-answers. The rules are in
+Its `align(..)`, with `const` parameters, is built (PR 600). Nothing else in it is. For the audit,
+proofs were tried with stand-ins for its functions, so the proofs were run and the laws were not.
+Its choices are T1 to T22 in the issue. The text below takes the owner's answers to T1 to
+T14, and the recommendation for the rest. The rules are in
 [chapter 111](../../spec/111-proposed-fixed-layouts.md).
 
 ## Motivation
@@ -198,14 +203,25 @@ implementation can be written by hand:
   has at most one field with bytes, since the order of two is not promised;
 - each field has the class, also one with no bytes: a `struct Token { seal: () }`
   that only its module makes must not come out of nothing;
-- there is no logical field, no `Drop`, and the type is not `!Discard`;
+- there is no logical field but a proof, no `Drop`, and the type is not `!Discard`;
+- for `TryFromBytes`, a proof field says how it is tested at run time, and the compiler
+  proves that the test and the proposition agree. No bytes are a `FromBytes` value of a
+  type with a proof;
 - for `IntoBytes`, there is no padding on the target, and an enum has no
   payload. A generic struct must have none for any argument, so its fields with
   bytes all have one type and it has no `align(N)`.
 
+```proverb
+#[repr(C)]
+#[derive(Copy, TryFromBytes, IntoBytes)]
+struct Span { lo: u32, hi: u32, #[check(lo <= hi)] h: @(lo <= hi) }
+
+let s = bytes.try_transmute<Span>();      // tests lo <= hi, and `s` has the proof
+```
+
 So these have none of the three: a type with no `repr`, a union (its tag is
 logical), a pointer or function pointer or anything holding one, and a
-type holding a proof or a permission.
+type holding a permission.
 
 The derive is a decision of the type's author, because it lets anyone make
 a value from bytes without going through the type's functions:
@@ -231,7 +247,7 @@ pub trait TryFromBytes {
     logic fn reads(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;     // these bytes are the value x
 }
 pub trait FromBytes: TryFromBytes {
-    logic fn any(b: List<Snap<u8>>, n: @(len(b) === layout_size<Self>())) -> @(Self::valid(b));
+    logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
 }
 ```
 
@@ -241,8 +257,9 @@ pub trait FromBytes: TryFromBytes {
 | a float | always | `x` is the float with those bits |
 | `bool` | the byte is 0 or 1 | `x` is `false` or `true` |
 | `char` | the four bytes are a Unicode scalar value | `x` is that `char` |
-| `[T; N]` | each element's bytes are valid | each element is read from its bytes |
-| a struct | each field's bytes, at its offset, are valid; padding may be anything | each field is read from its bytes |
+| `[T; N]`, `[T]` | each element's bytes are valid | each element is read from its bytes |
+| `str` | the bytes are UTF-8 | `x` is that text |
+| a struct | each field's bytes, at its offset, are valid, and its proofs hold of the values; padding may be anything | each field is read from its bytes |
 | an enum | the tag is a variant's, and that variant's payload is valid | `x` is that variant with that payload |
 
 `reads` is a relation and not a function from bytes to a value. A logic fn is
@@ -256,9 +273,15 @@ For a type with both `IntoBytes` and `TryFromBytes`, `x` is read from `bytes(x)`
 from no other list. These speak of snapshots, which keep every bit of a float.
 The models of two NaNs are the same.
 
+`fits<T>(n)` says that a `T` may have `n` bytes. For a sized type that is its size, for `[T]`
+any multiple of the size of a `T`, and for `str` any number.
+
 A hole does not open these members. A program opens one with `unfold!` where
 the fields of the type are visible, or uses the laws in `foundation::mem`, one of
-which says which number an integer's bytes are.
+which says which number an integer's bytes are, and one that a value converted there and back
+is the same. A derived struct has a law that its parts make it, `Msg::valid_parts`. In the
+trials for the audit, a proof by hand that eight bytes are a struct with an enum and a `bool`
+took about 20 lines without it.
 
 Byte order is a fact about the target, as pointer width is
 (`types.target.proofs`). A proof that `[1, 0, 0, 0]` reads as the `u32` 1
@@ -375,30 +398,45 @@ uses `try_transmute`.
 ### Viewing a borrow at another type (`transmute.view`)
 
 ```proverb
-// methods of `IntoBytes`
+// methods of `IntoBytes`; `Self` and `B` are sized types, slices or `str`
 fn view<B: TryFromBytes>(&self) -> (b: &B)
-    needs(@(layout_size<Self>() === layout_size<B>()), @(layout_align<B>() <= layout_align<Self>()),
+    needs(@(fits<B>(value_size<Self>(snap!(self)))), @(layout_align<B>() <= layout_align<Self>()),
           @(B::valid(Self::bytes(snap!(self)))));
 
-fn view_mut<B: IntoBytes + FromBytes>(&mut self) -> (b: &mut B)
+fn view_mut<B: IntoBytes + TryFromBytes>(&mut self) -> (b: &mut B)
     where Self: FromBytes
-    needs(@(layout_size<Self>() === layout_size<B>()), @(layout_align<B>() <= layout_align<Self>()));
+    needs(@(fits<B>(value_size<Self>(snap!(self)))), @(layout_align<B>() <= layout_align<Self>()),
+          @(B::valid(Self::bytes(snap!(self)))));
 ```
 
 Both are accessors (`fn.accessor`): the view borrows the receiver, and nothing
-is copied. `view` owes the proof that `transmute` owes. `view_mut` needs all
-four promises instead, because what is written through `b` is read back as a
-`Self`: bytes that the write leaves as padding would not be data. When the loan
-ends, the viewed place holds the value of the bytes left in `b`. `view_slice`
-and `view_slice_mut`, methods of a slice `[A]`, do the same and give a `[B]`,
-when the size of `B` divides the size of `A`. Any bytes must be a value of `B`
-there, so that no proof speaks of every element of a slice.
+is copied. Both owe the proof that `transmute` owes. `view_mut` also needs any bytes to be a
+`Self`, and every byte of a `B` to be data, because what is written through `b` is read back
+as a `Self`. So the `bool` in a packet can be set in place, once it is known to be one. When the loan
+ends, the viewed place holds the value of the bytes left in `b`.
+
+One function serves for values, slices and text, in every direction, since only the
+number of bytes counts (T12, T16). `value_size` is the size of a sized type, and the length
+times the size of an element for a slice:
+
+```proverb
+h.view<[u8]>()            // a header as its bytes
+raw.view<[Rgb]>()         // bytes as pixels: needs raw.len() % 3 === 0
+raw.view<Header>()        // needs raw.len() === 8
+raw.view<[bool]>()        // needs a proof that each byte is 0 or 1
+raw.view<str>()           // needs a proof that the bytes are UTF-8
+```
+
+`view_prefix<Header>()` and `view_suffix<Header>()` give the value at one end of a `[u8]` and
+the rest. They are `split_at` and `view`.
 
 In the machine model a view is a part of the viewed place, as a field is. A
-read through it reads the place at its own type and converts the value, and a
-write writes back the value with the new bytes. Memory keeps its record of the
-place's own type, so no rule of the model changes. The branch of PR 463 has
-the Lean proofs for this (`lean/Proverb/Machine/Reinterpret.lean`).
+read through it converts what is read, and a write leaves the value that has the new bytes.
+Only the bytes of the accessed part are touched, so two halves of a view may be written by two
+threads. Memory keeps its record of the
+place's own type, so no rule of the model changes. Lean proofs exist for a view of one
+size (`lean/Proverb/Machine/Reinterpret.lean`), and not yet for one whose elements are
+split or joined.
 
 The alignment is compared between types, because no proof can speak of a
 borrow's address (`mem.no-local-ptr`). A buffer that will be viewed as
@@ -414,18 +452,131 @@ fn rows(p: &Page) -> &[Row; 256] { p.view() }          // Row: 16 bytes, alignme
 
 A slice from a mapped file has the type `[u8]`, whose alignment is 1, though
 its address may well be a multiple of 8. `try_view` tests the address, the
-length and the bytes at run time, and gives `None` when one does not fit. A
-`None` proves nothing. It is a method of `Ref<k, [u8]>` of `std::lifetime` and
-gives a `Ref`, since an `Option` cannot hold a borrow:
+length and the bytes at run time (`transmute.view.try`). A `None` proves nothing. It is a
+method of `Ref` and `RefMut` of `std::lifetime`, since an `Option` cannot hold a borrow:
 
 ```proverb
-fn try_view<B: TryFromBytes>(self) -> (r: Option<Ref<k, B>>)
-    needs(&Alive<k>);
+let table = b.try_view<[u32]>()?;                 // Ref<k, [u8]> to Ref<k, [u32]>
+let (h, rest) = b.try_view_prefix<Header>()?;     // a header and what follows
+let (front, mid, back) = b.align_to<u64>();       // the aligned middle, for fast loops
 ```
 
-Reusing a heap cell at another type is a `take`, a `transmute` and an
-`init` through an empty `Grant` whose size and alignment match. A single
-step for it belongs with `Grant`, after the Heap lands.
+Where the address does not matter, `read_as` copies the value out, wherever it lies
+(`transmute.read`). `zeroed` makes the value whose bytes are all 0 (`transmute.zeroed`), for a
+type that derives a fourth class, `Zeroable`. Its fields may be pointers that are absent, and it
+needs no `repr`, so the structs of system calls are made this way:
+
+```proverb
+let id: u32 = p[4..8].read_as();
+let st: Stat = zeroed();
+```
+
+### Values that stay what they are
+
+Some conversions make no value from bytes. They need no class, and hold for every `T`, also
+for one that is linear or holds a pointer.
+
+**A wrapper around a borrow** (`layout.wrap`, T13). `Meters::wrap(&d)` is a `&Meters<f64>`
+wherever `Meters { value: d }` may be written, so a private field keeps the right to wrap with
+its module. A proof field asks for its proof. The field may be text or a slice, which makes
+the struct unsized too:
+
+```proverb
+#[repr(transparent)]
+pub struct RawValue { json: str }
+impl RawValue { pub fn checked(s: &str) -> &RawValue { RawValue::wrap(s) } }
+```
+
+To convert a slice, a `Box` or a `Vec` of values, library code takes `Meters::wraps()`, a
+logical value that says the two types are the same in memory (T17). Only code that sees the
+field can write it:
+
+```proverb
+let ms = &wrap_each(&ds, Meters::wraps());        // &[f64] to &[Meters<f64>]
+let mv = v.wrap_all(Meters::wraps());             // Vec<f64, Malloc> to Vec<Meters<f64>, Malloc>
+```
+
+**Arrays of arrays** (`array.regroup`, T14): `flatten` and `group` by value, `as_flattened`,
+`as_chunks` and `as_rchunks` for slices.
+
+**One type under two names** (`types.same`, T19). Generic code with a fast path for `f32` tests
+`same_type<T, f32>()`, and `cast` then uses its `T` as the `f32` it is. The test is a constant
+in the program.
+
+### Pointers with a tag, and unions (`ptr.tag`, `layout.repr.common`)
+
+`Tagged<T, 8>` keeps a number below 8 in the low bits of a pointer whose address is a
+multiple of 8, and gives both back (T21). The pointer never becomes a number, so it keeps
+its provenance. What a string stores inline in place of its pointer is a union, whose variant
+only a proof knows. `common_part` reads a byte that every variant has as data, such as the
+last one, which says which variant it is (T20). `common_word` reads a word that is a number in
+some variants and a pointer in others, as a number. With it a value can be a float or a pointer
+in 8 bytes, as in many interpreters: floats are stored with an offset, so that no float looks
+like an address. `TaggedHigh` keeps a number in the bits above an address.
+
+### Memory that a program owns (`mem.recast`)
+
+`Vec<Rgb>` becomes `Vec<u8>` in place with `recast`, when the alignments are equal and the
+buffer's size is a multiple of the new element's (T22). The step under it is on the
+permission to all cells of a run and the record of how the run was cut, so an arena or a container of the program's own has it too.
+
+### What it covers
+
+The audit read 310 `transmute`-like calls of 84 crates one by one and a sample of 260
+pointer casts ([the report](https://claude.ai/artifact/FtzxbnTHSQsx6vubTedpni)). "Rule" says
+where each kind is covered, and "State" whether that rule is on main, accepted, or
+proposed here. Nothing proposed here is built but `align`.
+
+| Kind of conversion | Rule | State |
+|---|---|---|
+| Numbers, C structs, enum tags, by value | `transmute.value`, `transmute.try` | here |
+| Borrows of plain data, bytes as elements, headers, bits of a page | `transmute.view`, `.mut`, `.part`, `.try` | here |
+| A number at any address | `transmute.read` | here |
+| SIMD vectors and arrays | `bytes.class`, once the language has vector types | here, waits for those types |
+| Bytes and text | `transmute.view` with `str` | here |
+| A newtype around a borrow, a slice, a `Box` or a `Vec` | `layout.wrap`, `mem.recast` | here |
+| Arrays regrouped | `array.regroup` | here |
+| A slice as an array of known length | `types.slice.array-loan` (RFC 0103) | accepted |
+| Generic code at one known type | `types.same` | here |
+| Tagged pointers, in the low or the high bits | `ptr.tag` | here |
+| A float or a pointer in one word (NaN boxing) | `layout.repr.common` | here |
+| Values of zeros, null pointers included | `transmute.zeroed` | here |
+| Overlapping representations | `layout.repr.common` with `types.union` | here |
+| The buffer of a `Vec` or a `Box` | `mem.recast` | here |
+| Function pointers, `void *`, structs passed to C | RFC 0115 | proposed there |
+| Uninitialized memory | an empty `Grant`, `heap.bytes`, `MemBlock` | on main |
+| Type-erased values | `Any` (RFC 0012), and `heap.bytes` for a layout of one's own | on main |
+| A longer lifetime | `Ref` and arenas (RFC 0152), threads that are joined (`thread.scoped`, RFC 0134) | arenas on main, threads accepted |
+| Atomic access to a plain value | `mach.atomic.size` (RFC 0134) allows it; std has no handle for a borrowed place yet | missing in std, [issue](../../issues/conversions-left-by-rfc-0111.md) |
+| A struct that holds an owner and a borrow of it | a permission to a part of the owner's memory; not tried on a real program | open, same issue |
+
+The functions of the two crates:
+
+| `bytemuck` and `zerocopy` | Here |
+|---|---|
+| `cast`, `must_cast`, `transmute!`, `try_transmute!`, `checked::cast` | `transmute`, `try_transmute` |
+| `cast_ref`, `cast_mut`, `cast_slice`, `cast_slice_mut`, `bytes_of`, `from_bytes`, `as_bytes`, `as_mut_bytes`, `transmute_ref!`, `transmute_mut!`, `checked::cast_mut`, `checked::cast_slice_mut` | `view`, `view_mut` |
+| `try_cast_slice`, `try_from_bytes`, `ref_from_bytes`, `mut_from_bytes`, `try_mut_from_bytes`, `Ref` | `try_view` |
+| `ref_from_prefix`, `ref_from_suffix`, and the forms with a count of elements | `view_prefix`, `try_view_prefix`, `try_view_suffix`; `project_range` first for a count |
+| `pod_align_to` | `align_to` |
+| `pod_read_unaligned`, `read_from_bytes`, `write_to`, `Unalign` | `read_as`, `try_read_as`, `view<[u8]>` and a copy; a field `[u8; N]` |
+| `zeroed`, `Zeroable`, `FromZeros`, `write_zeroes`, `fill_zeroes` | `zeroed`, `Zeroable`, and an assignment or `fill` with it |
+| `TransparentWrapper` | `wrap`, `wraps`, `wrap_each`, `peel_each`, `wrap_all`, `peel_all` |
+| `cast_vec`, `cast_box` | `recast` |
+| `cast_slice_box` | `Vec::recast`; std has no `Box` of a slice |
+| `pod_collect_to_vec` | `view`, and a `Vec` made of the slice |
+| `BoxBytes` | `Bytes` with its `Receipt` (`std::heap`) |
+| `read_from_io`, `write_to_io` | reading into `view_mut<[u8]>()`, writing `view<[u8]>()` |
+| `PodInOption`, `ZeroableInOption` | a `repr(transparent)` struct of the integer, with a function that gives an `Option<NonZero>`. An `Option` itself keeps a tag |
+| `Contiguous`, `CheckedBitPattern`, `NonZeroU32` | a tag-only enum; a proof field with `#[check(..)]` |
+| `offset_of!` | `offset_of!` |
+| `byteorder::U32<BE>` | a `repr(transparent)` struct of `[u8; 4]`, in ordinary code |
+| `cast_rc`, `cast_arc` | none: other owners keep the old type. Each reader views the value |
+| structs that end in a slice (`KnownLayout`, `SplitAt`) | none: a header and the rest, from `view_prefix` |
+| `zeroed_vec`, `zeroed_box` with memory that the system gives zeroed | values are filled in; asking the allocator for zeros is a change to `mem.alloc.trait`, same issue |
+
+A struct with padding has no `IntoBytes`, as in the two crates, so its bytes are never copied
+out with the padding.
 
 ### Alignment, and no `packed` (`layout.repr.align`)
 
@@ -468,8 +619,12 @@ let n = u32::from_be_bytes(r.count);
 |---|---|
 | The layout rule, now with `repr`, that both proofs and backends use | one definition in Lean, compared with each backend's layout on every target; the C backend asserts the size, alignment and offsets of every type it lays out |
 | `bytes`, `valid` and `reads` for the scalars | the round-trip laws in Lean; runs on a little-endian and a big-endian target |
-| `transmute` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
-| `view`, `view_mut`, `try_view` and their slice forms | the same theorem at a borrowed place |
+| `transmute`, `read_as`, `zeroed` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
+| `view`, `view_mut`, `try_view`, `align_to`, `common_part`, `common_word` | the same theorem at a borrowed place, for elements that are split or joined too |
+| `recast`, `wrap_cells`, `peel_cells` | in Lean, equal to a take of every cell, the conversion of the values, and an `init` of every new cell |
+| `wrap`, `wrap_mut` and the functions on a `Wraps` | in Lean, the same bytes decode to the struct and to its field |
+| `cast` and its forms, `same_type` | `typeid` gives different types different keys, const arguments included; stated in `types.same`, since main has it only in a comment |
+| `Tagged`, `TaggedHigh`, `Ptr::address` | the pointer model of LLVM, by which a masked pointer keeps its provenance; runs on each backend |
 
 The members of a struct, an array and an enum are definitions built from
 those of their parts, and their laws are proved, not assumed.
@@ -488,41 +643,52 @@ by byte unless it asks to.
 
 | Rule | Examples |
 |---|---|
-| `layout.repr` | `litmus/layout-repr/align-by-own-size.reject.prvb`, `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-too-large.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb`, `litmus/layout-repr/enum-c-alone.reject.prvb`, `litmus/layout-repr/enum-parameter-without-c.reject.prvb`, `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-without-variants.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb`, `litmus/layout-repr/on-extern-struct.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb`, `litmus/layout-repr/transparent-two-parameters.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus-packages/layout-repr/repr-in-implementation.reject.json`, `litmus-packages/layout-repr/repr-in-spec.accept.json` |
-| `layout.repr.c` | `litmus/layout-repr/c-offset-is-padded.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb` |
+| `layout.repr` | `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus-packages/layout-repr/repr-in-implementation.reject.json`, `litmus-packages/layout-repr/repr-in-spec.accept.json`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/layout-repr/align-by-own-size.reject.prvb`, `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-too-large.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb`, `litmus/layout-repr/enum-c-alone.reject.prvb`, `litmus/layout-repr/enum-parameter-without-c.reject.prvb`, `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-without-variants.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb`, `litmus/layout-repr/on-extern-struct.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb`, `litmus/layout-repr/transparent-two-parameters.reject.prvb` |
+| `layout.repr.c` | `litmus/layout-repr/c-offset-is-padded.reject.prvb`, `litmus/layout-repr/c-one-type-generic.accept.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb` |
 | `layout.repr.transparent` | `litmus/layout-repr/transparent-generic.accept.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb`, `litmus/layout-repr/transparent-two-parameters.reject.prvb` |
-| `layout.repr.tag` | `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-is-stored.accept.prvb`, `litmus-packages/layout-repr/enum-tag-out-of-range.reject.json`, `litmus-packages/layout-repr/enum-tag-repeated.reject.json`, `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus-packages/layout-repr/enum-tag-without-repr.reject.json`, `litmus-packages/layout-repr/union-tag.reject.json`, `litmus-packages/transmute/enum-signed-tag.accept.json`, `litmus-packages/transmute/enum-tag.accept.json`, `litmus-packages/transmute/enum-tags-to-the-end.accept.json` |
-| `layout.repr.align` | `litmus/layout-repr/align-by-own-size.reject.prvb`, `litmus/layout-repr/align-by-parameter.accept.prvb`, `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-parameter-not-a-power.reject.prvb`, `litmus/layout-repr/align-parameter-unknown.reject.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/align-too-large.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus-packages/layout-repr/repr-in-spec.accept.json` |
+| `layout.wrap` | `litmus-packages/layout-repr/wrap-private-field.reject.json`, `litmus/layout-repr/peel-each-mut-proof.reject.prvb`, `litmus/layout-repr/wrap-each.accept.prvb`, `litmus/layout-repr/wrap-permission.reject.prvb`, `litmus/layout-repr/wrap-text.accept.prvb`, `litmus/layout-repr/wrap-without-proof.reject.prvb`, `litmus/layout-repr/wrap.accept.prvb` |
+| `layout.repr.tag` | `litmus-packages/layout-repr/enum-tag-out-of-range.reject.json`, `litmus-packages/layout-repr/enum-tag-repeated.reject.json`, `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus-packages/layout-repr/enum-tag-without-repr.reject.json`, `litmus-packages/layout-repr/union-tag.reject.json`, `litmus-packages/transmute/enum-signed-tag.accept.json`, `litmus-packages/transmute/enum-tag.accept.json`, `litmus-packages/transmute/enum-tags-to-the-end.accept.json`, `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-is-stored.accept.prvb` |
+| `layout.repr.align` | `litmus-packages/layout-repr/repr-in-spec.accept.json`, `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/layout-repr/align-by-own-size.reject.prvb`, `litmus/layout-repr/align-by-parameter.accept.prvb`, `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-parameter-not-a-power.reject.prvb`, `litmus/layout-repr/align-parameter-unknown.reject.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/align-too-large.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/transmute/view-page.accept.prvb` |
 | `layout.offset` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-of-a-proof.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
+| `layout.repr.common` | `litmus/layout-repr/union-common-enum.reject.prvb`, `litmus/layout-repr/union-common-pointer.reject.prvb`, `litmus/layout-repr/union-common.accept.prvb`, `litmus/layout-repr/union-word.accept.prvb` |
 | `bytes.class` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb` |
-| `bytes.class.derive` | `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/payload-proof.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb`, `litmus/bytes-class/written-by-hand.reject.prvb`, `litmus-packages/bytes-class/token-field.reject.json` |
-| `bytes.value` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/round-trip-over-limit.reject.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
+| `bytes.class.derive` | `litmus-packages/bytes-class/proof-field-any-bytes.reject.json`, `litmus-packages/bytes-class/proof-field-checked.accept.json`, `litmus-packages/bytes-class/proof-field-wrong-check.reject.json`, `litmus-packages/bytes-class/token-field.reject.json`, `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/payload-proof.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb`, `litmus/bytes-class/written-by-hand.reject.prvb` |
+| `bytes.value` | `litmus-packages/bytes-class/proof-field-checked.accept.json`, `litmus-packages/transmute/enum-value.accept.json`, `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/parts-make-it.accept.prvb`, `litmus/bytes-class/round-trip-over-limit.reject.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb` |
 | `bytes.order` | `litmus/bytes-class/byte-order-other.reject.prvb`, `litmus/bytes-class/byte-order.accept.prvb` |
-| `transmute.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
+| `transmute.value` | `litmus-packages/transmute/enum-value.accept.json`, `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb` |
 | `transmute.try` | `litmus/transmute/try-bool.accept.prvb`, `litmus/transmute/try-sizes-differ.reject.prvb` |
-| `transmute.proof` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/char-above-surrogates.accept.prvb`, `litmus/transmute/char-known.accept.prvb`, `litmus/transmute/char-surrogate.reject.prvb`, `litmus/transmute/enum-tags-in-a-row.accept.prvb`, `litmus/transmute/generic-any-bytes.accept.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/signed-to-bool.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb`, `litmus-packages/transmute/enum-not-a-tag.reject.json`, `litmus-packages/transmute/enum-signed-tag.accept.json`, `litmus-packages/transmute/enum-tag.accept.json`, `litmus-packages/transmute/enum-tags-to-the-end.accept.json` |
-| `transmute.view` | `litmus/transmute/view-holds-the-place.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/view-slice.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
-| `transmute.view.mut` | `litmus/transmute/view-mut-bool.reject.prvb`, `litmus/transmute/view-mut-row.accept.prvb` |
-| `transmute.view.try` | `litmus/transmute/view-try-none.reject.prvb`, `litmus/transmute/view-try.accept.prvb` |
+| `transmute.proof` | `litmus-packages/transmute/enum-not-a-tag.reject.json`, `litmus-packages/transmute/enum-signed-tag.accept.json`, `litmus-packages/transmute/enum-tag.accept.json`, `litmus-packages/transmute/enum-tags-to-the-end.accept.json`, `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/char-above-surrogates.accept.prvb`, `litmus/transmute/char-known.accept.prvb`, `litmus/transmute/char-surrogate.reject.prvb`, `litmus/transmute/enum-tags-in-a-row.accept.prvb`, `litmus/transmute/generic-any-bytes.accept.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/signed-to-bool.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb`, `litmus/transmute/view-bools.reject.prvb`, `litmus/transmute/view-larger-elements.accept.prvb`, `litmus/transmute/view-prefix.accept.prvb` |
+| `transmute.view` | `litmus/transmute/view-as-bytes.accept.prvb`, `litmus/transmute/view-bools.reject.prvb`, `litmus/transmute/view-holds-the-place.reject.prvb`, `litmus/transmute/view-larger-elements.accept.prvb`, `litmus/transmute/view-larger-elements.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/view-slice.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
+| `transmute.view.mut` | `litmus/transmute/view-mut-bool.reject.prvb`, `litmus/transmute/view-mut-checked.accept.prvb`, `litmus/transmute/view-mut-row.accept.prvb`, `litmus/transmute/view-mut-unchecked.reject.prvb` |
+| `transmute.view.part` | `litmus/transmute/view-prefix-aligned.reject.prvb`, `litmus/transmute/view-prefix-short.reject.prvb`, `litmus/transmute/view-prefix.accept.prvb` |
+| `transmute.view.try` | `litmus/transmute/align-to-bool.reject.prvb`, `litmus/transmute/view-try-none.reject.prvb`, `litmus/transmute/view-try-slice.accept.prvb`, `litmus/transmute/view-try.accept.prvb` |
+| `transmute.read` | `litmus/transmute/read-too-short.reject.prvb`, `litmus/transmute/read-unaligned.accept.prvb` |
+| `transmute.zeroed` | `litmus-packages/transmute/zeroed-no-tag.reject.json`, `litmus/transmute/zeroed-pointer.accept.prvb`, `litmus/transmute/zeroed-present-pointer.reject.prvb`, `litmus/transmute/zeroed-proof.reject.prvb`, `litmus/transmute/zeroed.accept.prvb` |
+| `array.regroup` | `litmus/transmute/regroup-count.reject.prvb`, `litmus/transmute/regroup.accept.prvb` |
+| `types.same` | `litmus/transmute/same-type-lengths.reject.prvb`, `litmus/transmute/same-type-untested.reject.prvb`, `litmus/transmute/same-type.accept.prvb` |
+| `ptr.tag` | `litmus/transmute/tagged-pointer-parts.accept.prvb`, `litmus/transmute/tagged-pointer-too-large.reject.prvb`, `litmus/transmute/tagged-pointer.accept.prvb` |
+| `mem.recast` | `litmus/transmute/recast-vec-alignment.reject.prvb`, `litmus/transmute/recast-vec.accept.prvb` |
+| `types.static` | `litmus/layout-repr/wrap-text.accept.prvb` |
+| `ops.union` | `litmus/layout-repr/union-common.accept.prvb` |
 | `types.struct` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
-| `types.array` | `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
+| `types.array` | `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
 | `syntax.attr` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/packed.reject.prvb` |
 | `syntax.data` | `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus-packages/layout-repr/enum-tag-without-repr.reject.json` |
 | `builtin.syntax` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
 | `const.expr` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-of-a-proof.reject.prvb` |
-| `ops.no-reinterpret` | `litmus/transmute/view-page.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
-| `mem.retype` | `litmus/transmute/view-page.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb` |
-| `trust.base` | `litmus/transmute/packet.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
-| `mod.std.trusted` | `litmus/transmute/packet.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
+| `ops.no-reinterpret` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/view-page.accept.prvb` |
+| `mem.retype` | `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/transmute/view-page.accept.prvb` |
+| `trust.base` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/packet.accept.prvb` |
+| `mod.std.trusted` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/packet.accept.prvb` |
 | `trust.layout` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
-| `mem.layout` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-offset-is-padded.reject.prvb` |
-| `mach.value` | `litmus/transmute/packet.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
-| `mach.value.size` | `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/layout-repr/align-by-parameter.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb` |
-| `types.class.derive.compiler` | `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb` |
-| `types.target.proofs` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/byte-order-other.reject.prvb` |
+| `mem.layout` | `litmus/layout-repr/c-offset-is-padded.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb` |
+| `mach.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/packet.accept.prvb` |
+| `mach.value.size` | `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus/layout-repr/align-by-parameter.accept.prvb`, `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb`, `litmus/transmute/view-slice.accept.prvb` |
+| `types.class.derive.compiler` | `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb` |
+| `types.target.proofs` | `litmus/bytes-class/byte-order-other.reject.prvb`, `litmus/bytes-class/byte-order.accept.prvb` |
 | `logic.unfold.lookup` | `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
-| `fn.contract.determined` | `litmus/fn-contract/default-after-context.accept.prvb`, `litmus/fn-contract/inferred-from-a-later-use.accept.prvb`, `litmus/fn-contract/needed-permission-from-context.accept.prvb`, `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/inferred-from-a-later-block.reject.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb` |
-| `fn.contract.determined.gives` | `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb` |
+| `fn.contract.determined` | `litmus/fn-contract/default-after-context.accept.prvb`, `litmus/fn-contract/inferred-from-a-later-block.reject.prvb`, `litmus/fn-contract/inferred-from-a-later-use.accept.prvb`, `litmus/fn-contract/needed-permission-from-context.accept.prvb`, `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb` |
+| `fn.contract.determined.gives` | `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb` |
 | `fn.contract.find` | `litmus/fn-contract/needed-permission-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb` |
 | `logic.hole.laws` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
 
@@ -570,8 +736,16 @@ by byte unless it asks to.
   copying a padded struct to another of the same shape, or one struct of
   pointers to another. Field-by-field code does both, and proofs about
   `u8` stay simpler. The contracts above do not prevent adding it later.
-- **Transmuting a type with proofs, supplying the proof beside it.** The
-  runtime part can be transmuted and the struct written with its proof.
+- **A view function for each of value, slice and part.** An earlier text had `view_slice`, for
+  elements that are split. With joined elements, single values and text there would be about
+  ten names for one operation.
+- **A function for each wrapped container**, made by the compiler. With `Wraps` the
+  compiler knows nothing of `Vec`, and containers of other packages can offer the same.
+- **One relation for all types with the same parts in the same places**, which would also turn a
+  `[T; 3]` of any `T` into an `Rgb<T>` in place, or one struct of pointers into another. The audit
+  found no use that `wrap`, `flatten` and code field by field do not serve.
+- **Pointers from numbers.** Then no pointer could be trusted to have come from its memory, and
+  every tagged pointer found in the audit keeps the pointer it began with.
 
 ## Prior art
 
@@ -587,7 +761,7 @@ a proof where the caller has one, and states which value results.
 
 ## Unresolved questions
 
-None. The build, in order:
+T15 to T22 await the owner. The build, in order:
 
 1. Done: scalar alignments from the target (PR 546, merged into the branch
    of PR 463). `u64` is aligned to 4 on i686 and `u128` to 8 on s390x, for
@@ -604,10 +778,12 @@ None. The build, in order:
 5. The correction to `fn.contract.determined`, then `transmute` in Core and the
    backends, the two steps of a hole on top of RFC 0104's build (PR 518), and
    `try_transmute`. The check of std is timed before and after the steps.
-6. The views. The Lean machine model has their proofs on the branch of PR 463.
-   `view_slice` can give more elements than its argument has, so it waits for slices
-   that store their length at the target's width
-   ([target-width-slice-lengths](../../issues/target-width-slice-lengths.md)).
+6. The views, first of one size and then of slices, with their proofs in the Lean machine model.
+   Proofs about lengths need `n * layout_size<u16>()` to count as `n * 2`: in the trials every
+   slice took one or two lines by hand for that.
+7. `layout.wrap`, `array.regroup` and `types.slice.array-loan`, which need nothing of steps 3 to 6.
+8. `mem.recast` and the functions of `Box` and `Vec`, then `types.same`, `ptr.tag` and
+   `layout.repr.common`.
 
 It needs the computed sizes of RFC 0112. The branch that builds them has
 `std::mem::representation` (`Encode`, `Decode`, `convert`) and the Heap's

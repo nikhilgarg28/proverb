@@ -1,0 +1,11 @@
+//~ question: May generic code use a value at another type with no test?
+//~ spec: types.same
+//~ rfc: 0111
+
+use foundation::marker::{cast, Typed};
+
+fn number<T: Copy + Typed>(x: T) -> f32 {
+    cast<T, f32>(x) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

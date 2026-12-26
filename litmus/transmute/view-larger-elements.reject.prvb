@@ -1,0 +1,19 @@
+//~ question: May bytes of any length be viewed as a slice of larger elements?
+//~ spec: transmute.view
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Rgb {
+    r: u8,
+    g: u8,
+    b: u8,
+}
+
+fn pixels(raw: &[u8]) -> &[Rgb] {
+    raw.view() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

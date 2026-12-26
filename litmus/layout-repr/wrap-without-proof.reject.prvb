@@ -1,0 +1,15 @@
+//~ question: May a value be wrapped with no proof of what the wrapper says of it?
+//~ spec: layout.wrap
+//~ rfc: 0111
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn any(n: &u32) -> &NonZero {
+    NonZero::wrap(n) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

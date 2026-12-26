@@ -1,0 +1,12 @@
+{
+  "question": "Is a struct with a proof made from bytes when a run-time test decides the proof?",
+  "spec": [
+    "bytes.class.derive",
+    "bytes.value"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use foundation::mem::{IntoBytes, TryFromBytes};\n\n#[repr(C)]\n#[derive(Copy, TryFromBytes, IntoBytes)]\nstruct Span {\n    lo: u32,\n    hi: u32,\n    #[check(lo <= hi)]\n    h: @(lo <= hi),\n}\n\nfn span(b: [u8; 8]) -> Option<Span> {\n    match b.try_transmute<Span>() {\n        Ok(s) => Some(s),\n        Err(_) => None,\n    }\n}\n\nfn main() {}\n"
+  }
+}

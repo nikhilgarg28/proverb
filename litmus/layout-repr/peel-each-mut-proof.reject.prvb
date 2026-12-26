@@ -1,0 +1,17 @@
+//~ question: May the values in wrappers with a proof be written with no regard to it?
+//~ spec: layout.wrap
+//~ rfc: 0111
+
+use foundation::mem::peel_each_mut;
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn numbers(xs: &mut [NonZero]) -> &mut [u32] {
+    peel_each_mut(xs, NonZero::wraps()) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

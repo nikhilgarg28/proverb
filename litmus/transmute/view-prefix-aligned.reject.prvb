@@ -1,0 +1,13 @@
+//~ question: May a type with an alignment be viewed at the front of bytes with no test of the address?
+//~ spec: transmute.view.part
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn number(s: &[u8]) -> (n: &u32, rest: &[u8])
+    needs(@(4 <= s.len()))
+{
+    s.view_prefix() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

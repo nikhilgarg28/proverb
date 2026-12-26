@@ -1,0 +1,14 @@
+//~ question: Does a tagged pointer give back the pointer and the number?
+//~ spec: ptr.tag
+//~ rfc: 0111
+
+use foundation::mem::Tagged;
+
+fn low(t: Tagged<u64, 8>) -> (n: usize)
+    gives(@(n < 8))
+{
+    let (_, n) = t.get();
+    n
+}
+
+fn main() {}

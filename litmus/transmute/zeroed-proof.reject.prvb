@@ -1,0 +1,13 @@
+//~ question: Has a struct a value of zeros where its own proof is false of 0?
+//~ spec: transmute.zeroed
+//~ rfc: 0111
+
+use foundation::mem::Zeroable;
+
+#[derive(Zeroable)] //~ error[P0297]: `h`
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn main() {}

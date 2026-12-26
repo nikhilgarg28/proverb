@@ -1,0 +1,25 @@
+//~ question: Is a byte that every variant of a union has read without knowing the variant?
+//~ spec: layout.repr.common, ops.union
+//~ rfc: 0111
+
+use foundation::mem::common_part;
+
+#[repr(C)]
+#[derive(Copy)]
+struct Far {
+    p: Ptr<u8>,
+    len: [u8; 8],
+    rest: [u8; 8],
+}
+
+#[repr(C)]
+union Text {
+    Near([u8; 24]),
+    Far(Far),
+}
+
+fn last(t: &Text) -> u8 {
+    common_part<Text, u8>(t, 16)
+}
+
+fn main() {}

@@ -1,0 +1,26 @@
+//~ question: Is a borrow of any value a borrow of a transparent struct around it?
+//~ spec: layout.wrap
+//~ rfc: 0111
+
+#[repr(transparent)]
+struct Marked<T> {
+    value: T,
+}
+
+fn tag<T>(t: &T) -> &Marked<T> {
+    Marked::wrap(t)
+}
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn some(n: &u32) -> &NonZero
+    needs(@(n !== 0))
+{
+    NonZero::wrap(n)
+}
+
+fn main() {}

@@ -1,0 +1,15 @@
+//~ question: Does generic code use a value at a type that a test finds to be its own?
+//~ spec: types.same
+//~ rfc: 0111
+
+use foundation::marker::{cast, same_type, Typed};
+
+fn bits<T: Copy + Typed>(x: T) -> Option<u32> {
+    if same_type<T, f32>() {
+        Some(cast<T, f32>(x).to_bits())
+    } else {
+        None
+    }
+}
+
+fn main() {}

@@ -1,0 +1,14 @@
+//~ question: May a transparent struct hold text, and be made of a borrow of it?
+//~ spec: layout.wrap, types.static
+//~ rfc: 0111
+
+#[repr(transparent)]
+struct Path {
+    text: str,
+}
+
+fn path(s: &str) -> &Path {
+    Path::wrap(s)
+}
+
+fn main() {}

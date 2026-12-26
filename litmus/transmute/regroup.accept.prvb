@@ -1,0 +1,20 @@
+//~ question: Are arrays of arrays of any type regrouped by value, and a slice cut into chunks?
+//~ spec: array.regroup
+//~ rfc: 0111
+
+fn flat<T: ?Discard>(g: [[T; 3]; 2]) -> [T; 6] {
+    g.flatten()
+}
+
+fn rows<T: ?Discard>(a: [T; 6]) -> [[T; 3]; 2] {
+    a.group()
+}
+
+fn whole(s: &[Ptr<u32>]) -> (n: usize)
+    gives(@(n === s.len() / 16))
+{
+    let (c, _) = &s.as_chunks<16>();
+    c.len()
+}
+
+fn main() {}
