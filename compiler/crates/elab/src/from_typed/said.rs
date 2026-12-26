@@ -122,7 +122,6 @@ said! {
         scalar_align,
         field_witnesses,
         awaited,
-        lifted_models,
         funext_fn,
         memory_bound,
         adts,

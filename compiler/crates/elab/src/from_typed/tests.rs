@@ -3995,61 +3995,6 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
 }
 
 #[test]
-fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
-    let mut env = Env::empty(64);
-    env.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
-    env.large_types.insert("Record".into());
-    let mut issuer = c::Bound::new("lib::Corp");
-    issuer
-        .bindings
-        .push(("Stake".into(), c::Ty::Param { name: "S".into() }));
-    let param = |name: &str, bound| c::TyParam {
-        any_level: false,
-        name: name.into(),
-        r#const: false,
-        bounds: vec![bound],
-        copy: false,
-        phantom: false,
-        maybe_linear: false,
-    };
-    let st = &mut c::new_store();
-    // the model at the model types of both parameters
-    let model = |st: &mut Store, name: &str| {
-        let params = ["S", "K"].map(|a| c::tree::var(&c::kernel::model_name(a)));
-        c::tree::id(st, &c::tree::apps(c::tree::c(name, &[]), params))
-    };
-    let source = c::StructDecl {
-        name: "lib::Holding".into(),
-        c_abi: false,
-        type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
-        indices: vec![("x".into(), c::LogicalTy::None)],
-        fields: vec![("_seal".into(), c::Ty::unit())],
-        proofs: vec![],
-        plain: true,
-        linear: false,
-        copy: false,
-        drop: None,
-        model: Some(model(st, "lib::Holding.model")),
-        own: None,
-        phantom: true,
-        sealed: Some("lib".into()),
-        align: None,
-    };
-    // Merely spelling a type Holding cannot opt in.
-    assert!(env.semantic_record(st, &source).is_none());
-    env.lifted_models.insert(
-        "lib::Holding.model".into(),
-        "$semantic.lib::Holding.model".into(),
-    );
-    let derived = env.semantic_record(st, &source).unwrap();
-    let mut expected = source;
-    expected.name = "$semantic.lib::Holding".into();
-    expected.model = Some(model(st, "$semantic.lib::Holding.model"));
-    expected.type_params[0].any_level = true;
-    assert_eq!(derived, expected);
-}
-
-#[test]
 fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     let mut b = B::default();
     let u = b.u32();
@@ -4067,10 +4012,6 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     let mut e = env(std::slice::from_ref(&d));
     assert!(e.semantic_access.contains(path));
     e.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
-    e.lifted_models.insert(
-        "lib::Holding.model".into(),
-        "$semantic.lib::Holding.model".into(),
-    );
     e.large_types.insert("Record".into());
     let st = &mut c::new_store();
     let stake = c::Ty::Logical {
@@ -4163,7 +4104,7 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     assert_eq!(
         sig.ret,
         c::FnResult::Owned {
-            ty: holding("$semantic.lib::Holding", vec![stake, issuer])
+            ty: holding("lib::Holding", vec![stake, issuer])
         }
     );
 }
@@ -4640,4 +4581,33 @@ fn a_proof_hole_can_use_the_carriers_open_level() {
         .find(|d| d.name == "app::reflexive")
         .unwrap();
     assert_eq!(def.level_params, 1);
+}
+
+#[test]
+fn a_holding_has_one_model_with_a_level_for_its_stake_but_none_for_its_issuer() {
+    use proverb_core::proof_kernel::Level;
+    let mut env = Env::empty(64);
+    let path = "lib::Holding";
+    env.memory_bound = Some(("lib::Corp".into(), "Stake".into(), path.into()));
+    env.type_levels.insert(
+        path.into(),
+        type_levels::Signature {
+            params: vec![("S".into(), true), ("K".into(), false)],
+            ..Default::default()
+        },
+    );
+    let model = LogicalAdt {
+        name: format!("{path}.model"),
+        params: ["S", "K"].map(c::kernel::model_name).to_vec(),
+        numbers: Default::default(),
+        snapshots: Default::default(),
+        ctors: vec![("mk".into(), vec![("_seal".into(), c::tree::unit_ty())])],
+    };
+    env.models.insert(path.into(), model.clone());
+    let term = model.whole(&env);
+    let (head, levels, args) = trees::spine(&term).unwrap();
+    assert_eq!(head, model.name);
+    assert_eq!(levels, &[Level::param(1)]);
+    assert_eq!(args.len(), 2);
+    assert_eq!(env.level_of(&term), Level::Num(1));
 }

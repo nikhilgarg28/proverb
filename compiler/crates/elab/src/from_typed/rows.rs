@@ -148,8 +148,7 @@ impl Rows {
                 rows.origins.push(FnOrigins::of_static(identity, d, &s));
                 rows.statics.push(s);
             }
-            Elaborated::Struct(s, special) => {
-                rows.structs.extend(special.map(|special| *special));
+            Elaborated::Struct(s) => {
                 rows.structs.push(s);
             }
             Elaborated::Enum(e) => rows.enums.push(e),

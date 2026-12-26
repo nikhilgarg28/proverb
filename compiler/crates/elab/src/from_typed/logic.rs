@@ -1352,8 +1352,7 @@ impl Types<'_> {
                 };
                 let args = self.adt_args(node, self.d.path_of(*path), args)?;
                 Ok(t_::apps(
-                    self.env
-                        .adt_const(&adt.name, self.env.model_at(&adt.name, &args), &args, None),
+                    self.env.adt_const(&adt.name, &adt.name, &args, None),
                     args,
                 ))
             }
@@ -1386,7 +1385,7 @@ impl Types<'_> {
             return unsupported(node, "a logical value of this type");
         };
         let args = self.adt_args(node, self.d.path_of(*path), args)?;
-        Ok((self.env.model_at(&adt.name, &args), adt, args))
+        Ok((&adt.name, adt, args))
     }
 
     /// The arguments of the inductive type of `path` at the type arguments
@@ -3197,7 +3196,7 @@ impl Types<'_> {
         at: c::TmTree,
     ) -> R<c::TmTree> {
         let model = self.model_type(node, ty)?;
-        let Some((name, _, models)) = super::trees::spine(&model) else {
+        let Some((name, levels, models)) = super::trees::spine(&model) else {
             return unsupported(node, "a structural model without a constructor");
         };
         // Keep the formal positions distinct even when two parameters
@@ -3225,12 +3224,15 @@ impl Types<'_> {
             return unsupported(node, "a structural model with inconsistent parameters");
         }
         let vars: Vec<_> = (0..models.len()).map(|i| format!("$arg{i}")).collect();
-        let formal = t_::apps(t_::c(name, &[]), vars.iter().map(|x| t_::var(x)));
+        let formal = t_::apps(
+            t_::at_levels(name, levels.to_vec()),
+            vars.iter().map(|x| t_::var(x)),
+        );
         let sub: Vec<_> = vars.into_iter().zip(models.into_iter().cloned()).collect();
         let fields = match self.d.ty(ty) {
             t::Ty::Adt { path, .. } if self.env.own_holders.contains(self.d.path_of(*path)) => {
                 let (shapes, given) = self.arguments(node, ty, args)?;
-                self.params_at(&self.runtime_name(node, *path, args)?, shapes, &given)
+                self.params_at(&self.path(*path), shapes, &given)
             }
             _ => None,
         };
@@ -3327,7 +3329,7 @@ impl Types<'_> {
         let Some(adt) = self.env.models.get(name) else {
             return Ok(structural());
         };
-        let Some((target, _, args)) = super::trees::spine(formal) else {
+        let Some((target, levels, args)) = super::trees::spine(formal) else {
             return Ok(structural());
         };
         if target != adt.name || args.len() != adt.params.len() {
@@ -3392,7 +3394,10 @@ impl Types<'_> {
                     inner.as_ref(),
                 )?);
             }
-            Ok(t_::apps(t_::c(&format!("{target}.{ctor}"), &[]), values))
+            Ok(t_::apps(
+                t_::at_levels(&format!("{target}.{ctor}"), levels.to_vec()),
+                values,
+            ))
         };
         if let Some(fields) = self.env.fields_of(shape) {
             return construct(0, &fields, false);
@@ -4768,7 +4773,7 @@ impl Types<'_> {
             vars.push((x.clone(), u.clone()));
         }
         let mut ctors = ctors;
-        if !vars.is_empty() || name.ends_with(".interface") {
+        if !vars.is_empty() || name.ends_with(".interface") || name.ends_with(".model") {
             for (_, ty) in &mut typed {
                 self.env.field_levels(ty, &vars);
             }
@@ -4791,8 +4796,7 @@ impl Types<'_> {
             .filter(|(_, ty)| *ty == c::TmTree::Sort { u: 2.into() })
             .map(|(p, _)| p.as_str())
             .collect();
-        let level = if name == LARGE_OPTION
-            || self.env.large_types.contains(name)
+        let level = if self.env.large_types.contains(name)
             || ctors
                 .iter()
                 .any(|(_, fs)| fs.iter().any(|(_, ty)| self.env.large_over(ty, &carriers)))
@@ -6554,7 +6558,7 @@ impl Types<'_> {
                 let (shapes, models) = self.arguments(node, ty, args)?;
                 self.named_shape_at(
                     node,
-                    &self.runtime_name(node, *path, args)?,
+                    &self.path(*path),
                     &shapes,
                     &models,
                     indices.as_deref(),
@@ -7229,8 +7233,11 @@ impl Types<'_> {
                         params.push(self.core_seen_as(node, owner, a, sub, terms)?);
                     }
                 }
-                let name = self.env.model_at(&adt.name, &params);
-                Some(t_::apps(t_::c(name, &[]), params))
+                let name = &adt.name;
+                Some(t_::apps(
+                    self.env.adt_const(name, name, &params, None),
+                    params,
+                ))
             }
             // its own model where it has one: a float, a logical type
             c::Ty::Float { .. } | c::Ty::Logical { .. } => {
@@ -12091,9 +12098,24 @@ impl super::LogicalAdt {
     }
 
     /// The type itself, over its parameters as variables.
-    pub(super) fn whole(&self) -> c::TmTree {
+    pub(super) fn whole(&self, env: &super::Env) -> c::TmTree {
+        let mut levels = vec![];
+        if !env.adt_slots(&self.name).is_empty()
+            && let Some(sig) = self
+                .name
+                .strip_suffix(".model")
+                .and_then(|owner| env.type_levels.get(owner))
+        {
+            for (i, (x, _)) in sig.params.iter().filter(|(_, m)| *m).enumerate() {
+                for (j, n) in [x.clone(), k::model_name(x)].iter().enumerate() {
+                    if self.params.contains(n) {
+                        levels.push(proverb_core::proof_kernel::Level::param((2 * i + j) as u32));
+                    }
+                }
+            }
+        }
         t_::apps(
-            t_::c(&self.name, &[]),
+            t_::at_levels(&self.name, levels),
             self.params.iter().map(|p| c::TmTree::Var { x: p.clone() }),
         )
     }
@@ -12167,10 +12189,6 @@ enum Opened {
     At { helper: c::TmTree, settled: bool },
 }
 
-// Option's ordinary model ranges over small types. Its proof-only
-// instance is a second checked inductive with the same constructors.
-const LARGE_OPTION: &str = "$semantic.Option";
-
 impl super::Env {
     pub(super) fn function_slots(&self, path: &str) -> &[usize] {
         self.type_levels
@@ -12181,6 +12199,23 @@ impl super::Env {
     /// Positions of the arguments giving a logical inductive's
     /// level parameters. A constant parameter has no level argument.
     pub(super) fn adt_slots(&self, path: &str) -> Vec<usize> {
+        if let Some(owner) = path.strip_suffix(".model")
+            && (self.enums.contains_key(owner) || self.memory_record(owner))
+            && let Some(model) = self.models.get(owner)
+            && let Some(sig) = self.type_levels.get(owner)
+        {
+            return model
+                .params
+                .iter()
+                .enumerate()
+                .filter_map(|(j, n)| {
+                    sig.params
+                        .iter()
+                        .any(|(x, m)| *m && (n == x || n == &k::model_name(x)))
+                        .then_some(j)
+                })
+                .collect();
+        }
         if path == "List" {
             return vec![0];
         }
@@ -12326,16 +12361,6 @@ impl super::Env {
         t_::at_levels(name, levels)
     }
 
-    fn model_at<'a>(&'a self, name: &'a str, args: &[c::TmTree]) -> &'a str {
-        if let Some(lifted) = self.lifted_models.get(name)
-            && args.first().is_some_and(|a| self.large(a))
-        {
-            lifted
-        } else {
-            name
-        }
-    }
-
     pub(super) fn eq(&self, ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
         t_::apps(t_::at_levels("Eq", [self.level_of(&ty)]), [ty, a, b])
     }
@@ -12383,11 +12408,18 @@ impl super::Env {
                 {
                     return u.clone();
                 }
-                let base = Level::Num(if name == LARGE_OPTION || self.large_types.contains(name) {
-                    2
-                } else {
-                    1
-                });
+                let base = Level::Num(
+                    if self.large_types.contains(name)
+                        || name
+                            .strip_suffix(".model")
+                            .and_then(|x| self.type_levels.get(x))
+                            .is_some_and(|sig| sig.record)
+                    {
+                        2
+                    } else {
+                        1
+                    },
+                );
                 let Some(sig) = self
                     .type_levels
                     .get(name.strip_suffix(".model").unwrap_or(name))
@@ -12412,9 +12444,10 @@ impl super::Env {
     /// [`Env::large`] under variables of which `carriers` are large types.
     fn large_over(&self, ty: &c::TmTree, carriers: &[&str]) -> bool {
         match ty {
-            c::TmTree::Const { name, .. } => {
-                name == LARGE_OPTION || self.large_types.contains(name)
-            }
+            c::TmTree::Const { .. } => matches!(
+                self.level_of(ty),
+                proverb_core::proof_kernel::Level::Num(2..)
+            ),
             c::TmTree::Var { x } => carriers.contains(&x.as_str()),
             c::TmTree::App { f, .. } => self.large_over(f, carriers),
             c::TmTree::Pi { domain, body } => {
@@ -12429,10 +12462,6 @@ impl super::Env {
             match d.lang.as_deref() {
                 Some("typed.record") => {
                     self.large_types.insert(d.path_of(d.path).to_string());
-                }
-                Some("option") => {
-                    self.lifted_models
-                        .insert(format!("{}.model", d.path_of(d.path)), LARGE_OPTION.into());
                 }
                 _ => {}
             }
@@ -12545,30 +12574,6 @@ impl super::Env {
             for (path, d, _) in &owners {
                 let a = &self.models[*path];
                 let tys = Types::new(self, d);
-                // A holding takes a large stake index but stores no stake.
-                // Its model stays small. Its issuer remains a distinct parameter.
-                if let Some(lifted) = self.lifted_models.get(&a.name)
-                    && !self.large_types.is_empty()
-                {
-                    // the variables of its first type parameter
-                    let first = 1 + usize::from(a.snapshots.contains(&0));
-                    let params = a
-                        .params
-                        .iter()
-                        .enumerate()
-                        .map(|(j, p)| {
-                            (
-                                p.clone(),
-                                c::TmTree::Sort {
-                                    u: if j < first { 2.into() } else { 1.into() },
-                                },
-                            )
-                        })
-                        .collect::<Vec<_>>();
-                    if let Ok(big) = tys.inductive_over(st, lifted, &params, a.ctors.clone()) {
-                        inductives.push(big);
-                    }
-                }
                 match tys.inductive_over(st, &a.name, &a.typed_params(), a.ctors.clone()) {
                     Ok(i) => inductives.push(i),
                     Err(_) => unlowered.push(a.name.clone()),
@@ -12908,7 +12913,7 @@ impl Types<'_> {
                 LOGICAL
             }
             t::Ty::Adt { path, args, .. } => c::Ty::Named {
-                name: self.runtime_name(node, *path, args)?,
+                name: self.path(*path),
                 args: all(args)?,
                 indices: vec![],
                 // no layout depends on what meets a bound

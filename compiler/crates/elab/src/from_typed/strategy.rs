@@ -86,9 +86,10 @@ pub(super) fn declared(item: &str, path: &str, domains: &[Tree], result: &Tree) 
         return None;
     }
     let value = match trees::spine(result)? {
-        ("foundation::option::Option.model", _, of) => {
-            applied_to(c::tree::c(NONE, &[]), of.into_iter().cloned())
-        }
+        ("foundation::option::Option.model", levels, of) => applied_to(
+            c::tree::at_levels(NONE, levels.to_vec()),
+            of.into_iter().cloned(),
+        ),
         ("Bool", _, _) => c::tree::c("Bool.false", &[]),
         _ => {
             let own = domains.iter().rev().position(|d| d == result)?;

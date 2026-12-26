@@ -211,7 +211,6 @@ pub struct Env {
     pub large_types: BTreeSet<String>,
     #[serde(default)]
     pub(super) semantic_access: BTreeSet<String>,
-    pub lifted_models: BTreeMap<String, String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
     /// The models of runtime structs and enums, by the declaration's path:
@@ -579,23 +578,6 @@ impl Env {
                 )
             })
         })
-    }
-
-    // Mirror the closed semantic dictionary instance in the erased
-    // permission. Its private seal, issuer and linearity are unchanged.
-    fn semantic_record(&self, st: &mut Store, s: &c::StructDecl) -> Option<c::StructDecl> {
-        let model = c::tree::tree(st, s.model?);
-        let (name, _, args) = trees::spine(&model)?;
-        let lifted = c::tree::c(self.lifted_models.get(name)?, &[]);
-        let model = c::tree::apps(lifted, args.into_iter().cloned());
-        if !self.memory_record(&s.name) || self.large_types.is_empty() {
-            return None;
-        }
-        let mut out = s.clone();
-        out.name = format!("$semantic.{}", s.name);
-        out.type_params[0].any_level = true;
-        out.model = Some(c::tree::id(st, &model));
-        Some(out)
     }
 
     /// The supertraits without arguments of the trait `path`, transitively.
@@ -1431,7 +1413,6 @@ impl Env {
             type_levels: LayeredMap::new(),
             large_types: BTreeSet::new(),
             semantic_access: BTreeSet::new(),
-            lifted_models: BTreeMap::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
             awaited: BTreeSet::new(),
@@ -1617,10 +1598,6 @@ impl Env {
                     }
                     if matches!(f.attrs.lang.as_deref(), Some("mem.store" | "mem.take")) {
                         if let Some(dep) = Self::memory_dependency(d, f) {
-                            env.lifted_models.insert(
-                                format!("{}.model", dep.2),
-                                format!("$semantic.{}.model", dep.2),
-                            );
                             env.memory_bound = Some(dep);
                         }
                         env.semantic_access.insert(path.to_owned());
@@ -1821,6 +1798,22 @@ impl Env {
             }
         }
         type_levels::classify(&mut env.type_levels, decls);
+        // A field may name an enum model before any runtime declaration
+        // is elaborated. Its level arguments already depend on its kind.
+        for &d in &aggregates {
+            if let t::DeclKind::Enum(e) = &d.kind {
+                let path = d.path_of(d.path).to_string();
+                let variants = e
+                    .variants
+                    .iter()
+                    .map(|(v, fs)| {
+                        let runtime = fs.iter().filter(|f| !env.logical(d, f.ty)).count();
+                        (v.clone(), runtime)
+                    })
+                    .collect();
+                env.enums.insert(path, variants);
+            }
+        }
         env.classify_records(&aggregates);
         // Only bodyless, erased rules on the primitive's record
         // can reuse their authority at a concrete semantic carrier.
@@ -1938,15 +1931,6 @@ impl Env {
                     }
                 }
                 t::DeclKind::Enum(e) => {
-                    let variants = e
-                        .variants
-                        .iter()
-                        .map(|(v, fs)| {
-                            let runtime = fs.iter().filter(|f| !env.logical(d, f.ty)).count();
-                            (v.clone(), runtime)
-                        })
-                        .collect();
-                    env.enums.insert(path, variants);
                     if let Some(f) = e.drop {
                         env.drop_fns.insert(d.path_of(f).to_string());
                     }
@@ -2937,9 +2921,7 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
 pub enum Elaborated {
     Fn(Box<ElabFn>),
     Static(c::StaticDecl),
-    /// A struct, and the large instance of a holding that comes with it
-    /// ([`Env::semantic_record`]).
-    Struct(c::StructDecl, Option<Box<c::StructDecl>>),
+    Struct(c::StructDecl),
     Enum(c::EnumDecl),
     /// A trait, its members' signatures still to be filled from their
     /// declarations (`core.syntax.decls`).
@@ -2987,12 +2969,7 @@ impl Elaborated {
                 f.prims.values_mut().for_each(|s| s.ids(m));
             }
             Elaborated::Static(s) => s.ids(m),
-            Elaborated::Struct(s, special) => {
-                s.ids(m);
-                if let Some(special) = special {
-                    special.ids(m);
-                }
-            }
+            Elaborated::Struct(s) => s.ids(m),
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, ..) => t.ids(m),
             Elaborated::Impl(i) => i.ids(m),
@@ -3509,7 +3486,7 @@ fn elaborate_with_reads(
                     ))
                 })
                 .collect::<R<Vec<_>>>()?;
-            let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole()));
+            let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole(env)));
             let own = env.own_models.get(&name).map(|o| c::OwnModel {
                 ty: c::tree::id(st, &o.ty),
                 r#fn: o.r#fn.clone(),
@@ -3542,8 +3519,7 @@ fn elaborate_with_reads(
                 sealed: s.sealed.clone(),
                 align: s.align.as_ref().map(logic::core_len),
             };
-            let special = env.semantic_record(st, &s).map(Box::new);
-            Ok(Elaborated::Struct(s, special))
+            Ok(Elaborated::Struct(s))
         }
         t::DeclKind::Enum(e) => {
             let variants = e
@@ -3557,7 +3533,7 @@ fn elaborate_with_reads(
                     Ok((v.clone(), us))
                 })
                 .collect::<R<Vec<_>>>()?;
-            let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole()));
+            let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole(env)));
             Ok(Elaborated::Enum(c::EnumDecl {
                 model,
                 name,
@@ -4105,7 +4081,7 @@ impl Layouts<'_, '_> {
             let mut rest = vec![];
             for d in std::mem::take(&mut self.pending) {
                 match elaborate(st, env, d) {
-                    Ok(Elaborated::Struct(s, special)) => {
+                    Ok(Elaborated::Struct(s)) => {
                         let mut args = Vec::new();
                         for (_, u) in &s.fields {
                             logical_args_in(u, &mut |t| {
@@ -4118,15 +4094,6 @@ impl Layouts<'_, '_> {
                             env.logical_args.insert(s.name.clone(), args);
                         }
                         env.note_holder(&mut self.holders, &s.name, s.fields.iter().map(|f| &f.1));
-                        if let Some(special) = special {
-                            let fields = special.fields.iter().map(|f| &f.1);
-                            env.note_holder(&mut self.holders, &special.name, fields);
-                            self.unnamed.push((special.name.clone(), d));
-                            if let Some(args) = env.logical_args.get(&s.name).cloned() {
-                                env.logical_args.insert(special.name.clone(), args);
-                            }
-                            env.adts.0.push(*special);
-                        }
                         self.unnamed.push((s.name.clone(), d));
                         env.adts.0.push(s);
                         added = true;
@@ -5306,25 +5273,6 @@ fn semantic_memory(
             }
             let mut closed = k.subst_sig(st, &types, &params, sig, &locals, &evs);
             closed.type_params.drain(at..at + 2);
-            fn lift(env: &Env, ty: &mut c::Ty) {
-                match ty {
-                    c::Ty::Named { name, .. } if env.memory_record(name) => {
-                        *name = format!("$semantic.{name}")
-                    }
-                    c::Ty::Tuple { elems, .. } => {
-                        for t in elems {
-                            lift(env, t)
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for (_, (_, t)) in &mut closed.params {
-                lift(env, t);
-            }
-            if let c::FnResult::Owned { ty } = &mut closed.ret {
-                lift(env, ty);
-            }
             // Split's premise and join's logical result compare stakes,
             // so their equality lives at the carrier's own universe.
             for ty in closed
@@ -7841,18 +7789,6 @@ impl Types<'_> {
             .collect()
     }
 
-    fn runtime_name(&self, node: t::NodeId, path: t::PathId, args: &[t::TyId]) -> R<String> {
-        let name = self.path(path);
-        if self.env.memory_record(&name)
-            && let Some(s) = args.first()
-            && self.env.large(&self.logical_type(node, *s)?)
-        {
-            Ok(format!("$semantic.{name}"))
-        } else {
-            Ok(name)
-        }
-    }
-
     /// The Core type of `id`, with `s` the scope a tuple type's proof
     /// components are read in: the signature's or the body's. A tuple
     /// type whose components name one another needs it.
@@ -7964,7 +7900,7 @@ impl Types<'_> {
                         }),
                     });
                 }
-                let name = self.runtime_name(node, *path, args)?;
+                let name = self.path(*path);
                 let args = self.tys_in(st, node, args, s)?;
                 c::Ty::Named {
                     name,
@@ -8259,6 +8195,7 @@ impl Types<'_> {
     fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         let levels = match &self.d.kind {
             t::DeclKind::Enum(_) => true,
+            t::DeclKind::Struct(_) => self.env.memory_record(self.d.path_of(self.d.path)),
             t::DeclKind::Fn(f) => f.type_params.iter().all(|q| q.bounds.is_empty()),
             _ => false,
         };
@@ -8271,13 +8208,14 @@ impl Types<'_> {
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
-                    any_level: levels && self
-                        .env
-                        .type_levels
-                        .get(self.d.path_of(self.d.path))
-                        .is_some_and(|sig| {
-                            sig.params.iter().any(|(n, marked)| n == &p.name && *marked)
-                        }),
+                    any_level: levels
+                        && self
+                            .env
+                            .type_levels
+                            .get(self.d.path_of(self.d.path))
+                            .is_some_and(|sig| {
+                                sig.params.iter().any(|(n, marked)| n == &p.name && *marked)
+                            }),
                     name: p.name.clone(),
                     r#const: p.r#const,
                     bounds,

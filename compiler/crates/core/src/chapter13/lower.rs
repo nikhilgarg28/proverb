@@ -1129,6 +1129,7 @@ fn outside(st: &mut Store, t: Tm, by: u32) -> Result<Tm, String> {
 /// The constructors of an inductive type at its arguments, each with its
 /// field types there, and those arguments.
 struct CtorsAt {
+    levels: Vec<u32>,
     ctors: Vec<(String, Vec<Tm>)>,
     args: Vec<Tm>,
 }
@@ -1173,9 +1174,10 @@ impl Lo<'_> {
             return Ok(Rc::clone(c));
         }
         let (head, args) = mk::spine(self.st, r);
-        let View::Const { name, .. } = self.st.tm_view(head) else {
+        let View::Const { name, levels } = self.st.tm_view(head) else {
             return Err("a model whose type is not an inductive type".into());
         };
+        let levels = self.st.items(levels).to_vec();
         let name = self.st.name(name);
         let ind = self
             .scope
@@ -1194,7 +1196,9 @@ impl Lo<'_> {
         let unused = mk::c(self.st, "PUnit.unit", &[1]);
         let mut ctors = Vec::with_capacity(ind.ctors.len());
         for k in &ind.ctors {
-            let mut ty = Tm::from(stored::intern(self.st, &k.r#type)?);
+            let ty = Tm::from(stored::intern(self.st, &k.r#type)?);
+            let mut ty = super::levels::instantiate(self.st, ty, &levels)
+                .ok_or("a constructor with invalid levels")?;
             for &a in &args {
                 let View::Pi { body, .. } = self.st.tm_view(ty) else {
                     return Err(format!("the constructor {} has too few parameters", k.name));
@@ -1209,6 +1213,7 @@ impl Lo<'_> {
             ctors.push((k.name.clone(), fields));
         }
         let c = Rc::new(CtorsAt {
+            levels,
             ctors,
             args: args.to_vec(),
         });
@@ -1375,7 +1380,7 @@ impl Lo<'_> {
                 let (ctor, rs) = ctors.only()?;
                 let mut parts = ctors.args.clone();
                 parts.extend(self.field_models(ctx, k, &p, &fields, value, rs)?);
-                let ctor = mk::c(self.st, ctor, &[]);
+                let ctor = mk::c(self.st, ctor, &ctors.levels);
                 Ok(mk::apps(self.st, ctor, parts))
             }
         }
@@ -1418,7 +1423,7 @@ impl Lo<'_> {
                 let r = shift(self.st, *r, n);
                 parts.push(self.model(inner, at.after(j), f.1, part, r)?);
             }
-            let ctor = mk::c(self.st, ctor, &[]);
+            let ctor = mk::c(self.st, ctor, &ctors.levels);
             let mut arm = mk::apps(self.st, ctor, parts);
             for (j, f) in fields.iter().enumerate().rev() {
                 let domain = self.field_type(ctx, k, j as u32, f.1)?;
@@ -1429,7 +1434,8 @@ impl Lo<'_> {
         }
         args.push(value);
         let us = self.snap_levels(ctx, self.decl(of), &args)?;
-        let cases = self.decl(of).cases(self.st, 1, us);
+        let level = self.field_level(r, self.depth(ctx))?;
+        let cases = self.decl(of).cases(self.st, level, us);
         Ok(mk::apps(self.st, cases, args))
     }
 

@@ -2020,19 +2020,6 @@ private def imageWith (shape : Ty → Option Shape) (T : Ty) := Shape.asType (sh
 private def modelWith (shape : Ty → Option Shape) (model : Ty → Option KTm) (T : Ty) :=
   (model T).getD (imageWith shape T)
 
-/-- The structural model type `M` of a declaration at its arguments: each of
-its type parameters' variables is replaced by the argument's, a const one's
-by its number, and a type's by its snapshot type and model type, the
-snapshot type again where it has no model, as a pointer has none
-(`types.logical.model.structural`). -/
-private def modelAtArgs (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm)
-    (ps : List TyParam) (M : KTm) (Ts : List Ty) : Option KTm := do
-  let σ ← (ps.zip Ts).flatMapM fun (a, T) => do
-    if let .const n := T then return constVarTerms P a.name n
-    let S := shape T
-    pure [(a.name, Shape.asType S), (modelName a.name, ← (model T) <|> (S.map fun s => Shape.asType (some s)))]
-  return M.subst σ
-
 /-- The constructor `v` of the inductive type `M`, at `M`'s arguments. -/
 private def ctorOf (v : String) : KTm → KTm
   | .app f a => .app (ctorOf v f) a
@@ -2246,6 +2233,21 @@ def Program.typeLevel (P : Program) : KTm → ProofKernel.Univ
     else 1
   | .sort u => .succ u
   | _ => 1
+
+/-- The structural model type `M` of a declaration at its arguments: each of
+its type parameters' variables is replaced by the argument's, a const one's
+by its number, and a type's by its snapshot type and model type, the
+snapshot type again where it has no model, as a pointer has none
+(`types.logical.model.structural`). -/
+private def modelAtArgs (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm)
+    (ps : List TyParam) (M : KTm) (Ts : List Ty) : Option KTm := do
+  let σ ← (ps.zip Ts).flatMapM fun (a, T) => do
+    if let .const n := T then return constVarTerms P a.name n
+    let S := shape T
+    pure [(a.name, Shape.asType S), (modelName a.name, ← (model T) <|> (S.map fun s => Shape.asType (some s)))]
+  let us ← (ps.filter (·.anyLevel)).flatMapM fun p =>
+    [p.name, modelName p.name].mapM fun x => return P.typeLevel (← σ.lookup x)
+  return (M.atLevels us).subst σ
 
 def Program.interfaceAt (P : Program) (t : TraitDecl) (self : KTm) (args assocs dicts : List KTm) : KTm :=
   if t.markedParams.isEmpty && t.markedAssocs.isEmpty then t.dictTy self args assocs dicts else
@@ -3598,6 +3600,7 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
       return ← struct n fs fun i => do
         let some (f, _) := fs[i]? | throw s!"no field {i}"
         return kapps (kc (d.get f) (D.snapLevels L bound.length d args)) (args ++ [value])
+    let (.constant _ us, _) := EnumModel.spine r | throw "invalid enum model"
     let (ctors, params) ← EnumModel.ctorsAt D.inductives r
     unless ctors.length == variants.length do throw "the model of an enum at a type with other constructors"
     let arms ← (ctors.zip variants).mapM fun ((ctor, rs), (_, payload)) => do
@@ -3611,9 +3614,12 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
       let models ← (runtime.zip rs).mapM fun ((f, j), r) =>
         modelOfShape D L names bound ((List.range j).map (.bound <| n - j + ·) ++ inst.map (RuntimeModel.shift n))
           (out + n) f.2 (.bound (n - 1 - j)) (RuntimeModel.shift n r)
-      let arm := kapps (kc ctor) (params.map (RuntimeModel.shift n) ++ models)
+      let arm := kapps (kc ctor us) (params.map (RuntimeModel.shift n) ++ models)
       return types.foldr .lam arm
-    return kapps (d.casesFn 1 (D.snapLevels L bound.length d args)) (args ++ [.lam type (RuntimeModel.shift 1 r)] ++ arms ++ [value])
+    let cases := match D.levelIn L bound.length r with
+      | .num u => d.casesFn u (D.snapLevels L bound.length d args)
+      | u => ProofKernel.Term.constant (d.type ++ ".rec") (D.snapLevels L bound.length d args ++ [u])
+    return kapps cases (args ++ [.lam type (RuntimeModel.shift 1 r)] ++ arms ++ [value])
   where
   struct (n : String) (fs : List (String × Shape)) (read : Nat → Except String KTerm) : Except String KTerm := do
     let values ← (List.range fs.length).mapM read
@@ -3625,9 +3631,10 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
     -- a tuple of models (`modelOfTy`): the product of its components' models
     if let some (rs, tail) := EnumModel.tupleParts r then
       return ← RuntimeModel.productValue rs tail (← models rs) (← EnumModel.markerValue tail)
+    let (.constant _ us, _) := EnumModel.spine r | throw "invalid struct model"
     let ([(ctor, rs)], args) ← EnumModel.ctorsAt D.inductives r
       | throw "the model of a struct at a type with other than one constructor"
-    return kapps (kc ctor) (args ++ (← models rs))
+    return kapps (kc ctor us) (args ++ (← models rs))
 partial def lowerShape (D : TypeDecls) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String KTerm
   | .scalar A | .proof A => lower D L names bound A

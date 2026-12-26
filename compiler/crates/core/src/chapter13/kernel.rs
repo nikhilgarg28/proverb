@@ -1642,11 +1642,12 @@ pub fn len_term(st: &mut Store, n: &Len) -> Tm {
 /// (`Kernel.ctorOf`).
 fn ctor_of(st: &mut Store, t: Tm, v: &str) -> Option<Tm> {
     let (head, args) = mk::spine(st, t);
-    let View::Const { name, .. } = st.tm_view(head) else {
+    let View::Const { name, levels } = st.tm_view(head) else {
         return None;
     };
     let name = format!("{}.{v}", st.name(name));
-    let ctor = c(st, &name, &[]);
+    let us = st.items(levels).to_vec();
+    let ctor = c(st, &name, &us);
     Some(apps(st, ctor, args))
 }
 
@@ -6036,6 +6037,58 @@ impl<'p> Kernel<'p> {
         self.model_within(st, &Within::TOP, t)
     }
 
+    /// The level of a model argument while building the logical context.
+    /// Calling kernel inference here would ask for that same context.
+    fn type_level(&self, st: &mut Store, t: Tm) -> Option<u32> {
+        let (head, _) = mk::spine(st, t);
+        match st.tm_view(head) {
+            View::Var { x } => {
+                for (i, n) in self.level_vars(st).iter().enumerate() {
+                    if st.name(x) == n {
+                        return st.level_param(2 * i as u32).ok();
+                    }
+                    if st.name(x) == model_name(n) {
+                        return st.level_param(2 * i as u32 + 1).ok();
+                    }
+                }
+                Some(1)
+            }
+            View::Const { name, levels } => {
+                let name = st.name(name);
+                let ty = declared(&self.program.inductives, name)
+                    .map(|i| &i.r#type)
+                    .or_else(|| {
+                        self.program
+                            .definitions
+                            .iter()
+                            .find(|d| d.name == name)
+                            .map(|d| &d.r#type)
+                    });
+                let Some(ty) = ty else { return Some(1) };
+                let mut ty = &**ty;
+                while let Term::Pi { body, .. } = ty {
+                    ty = body;
+                }
+                let Term::Sort { level } = ty else {
+                    return Some(1);
+                };
+                let u = level.intern(st).ok()?;
+                st.level_at(u, levels).ok()
+            }
+            View::Lam { body, .. } => self.type_level(st, body),
+            View::Pi { domain, body } => {
+                let u = self.type_level(st, body)?;
+                if u == 0 {
+                    return Some(0);
+                }
+                let v = self.type_level(st, domain)?;
+                st.level_max(u, v).ok()
+            }
+            View::Sort { u } => st.level_succ(u).ok(),
+            _ => Some(1),
+        }
+    }
+
     /// The structural model type `model` of a declaration at its arguments
     /// `args`: each variable of its type parameters `params` is replaced by
     /// the argument's, a const one's by its number, and a type's by its
@@ -6050,6 +6103,9 @@ impl<'p> Kernel<'p> {
         model: Tm,
         args: &[Ty],
     ) -> Option<Tm> {
+        let (head, _) = mk::spine(st, model);
+        let open = matches!(st.tm_view(head),View::Const{levels,..} if st.items(levels).iter().any(|u|st.level_arity(*u)>0));
+        let mut levels = vec![];
         let mut sigma = Vec::with_capacity(2 * args.len());
         for (a, u) in params.iter().zip(args) {
             if let Ty::Const { arg } = u {
@@ -6062,10 +6118,15 @@ impl<'p> Kernel<'p> {
                 Some(m) => m,
                 None => snapshot.map(|_| ty)?,
             };
+            if open && a.any_level {
+                for arg in [ty, seen] {
+                    levels.push(self.type_level(st, arg)?);
+                }
+            }
             sigma.push((a.name.clone(), ty));
             sigma.push((model_name(&a.name), seen));
         }
-        Some(model.subst(st, &sigma))
+        Some(super::levels::instantiate(st, model, &levels)?.subst(st, &sigma))
     }
 
     fn model_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
