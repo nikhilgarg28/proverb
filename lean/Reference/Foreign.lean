@@ -29,10 +29,17 @@ def externValue (w : World) : Nat → Ty → Bool
     | none => false
     | some a =>
       let f := w.files[a.file]!.src
-      f.has a.node "Extern" && a.kind == "StructItem" && a.generics.isEmpty &&
+      f.has a.node "Extern" && a.generics.isEmpty &&
       a.copy && !bound f a.node "Discard" true && !bound f a.node "Logical" &&
-      !a.fields.isEmpty && a.fields.all (fun field =>
-        !field.logical && externValue w fuel field.ty)
+      match a.kind with
+      | "StructItem" => !a.fields.isEmpty && a.fields.all (fun field =>
+          !field.logical && externValue w fuel field.ty)
+      -- `foreign.value.enum`
+      | "EnumItem" =>
+        let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+        (w.files[si]!.src.declaredTag decl).isSome &&
+          a.variants.all (·.2.all (externValue w fuel))
+      | _ => false
   | _, _ => false
 
 private def value (w : World) (t : Ty) : Bool := externValue w (w.adts.size + 1) t
@@ -317,6 +324,11 @@ def externNameErrors (w : World) : Array (Nat × Nat) := Id.run do
       let mut taken : Array (Nat × String × String × Bool × Bool) := #[]
       match f.kind n with
       | "StructItem" | "TypeItem" => taken := taken.push (ident, f.text ident, keyOf w.files[fi]! n, true, true)
+      | "EnumItem" =>
+        let key := keyOf w.files[fi]! n
+        taken := taken.push (ident, f.text ident, key, true, true)
+        for (variant, _) in ((w.adts[key]?).map (·.variants)).getD #[] do
+          taken := taken.push (ident, s!"{f.text ident}_{variant}", s!"{key}_{variant}", false, true)
       | "FnItem" =>
         taken := taken.push (ident, f.text ident, own, false, true)
         let some s := w.fns.find? (fun s => s.file == fi && s.node == n) | continue
