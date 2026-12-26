@@ -1,6 +1,6 @@
 # A memory cell does not record the exact type of its value
 
-- **Kind:** soundness
+- **Kind:** decision
 - **Status:** open
 - **Blocks:** nothing
 - **Rules:** `mach.model`, `mach.type`, `core.type.logical`
