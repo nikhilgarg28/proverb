@@ -944,36 +944,47 @@ impl<'de> Deserialize<'de> for Listed {
 pub type CaseArm = (Option<Vec<String>>, Stmt);
 
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
+/// `block` copies, writes and reads it.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    remote = "Self",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Stmt {
     Var {
         x: String,
         ty: Ty,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Assign {
         p: Place,
         r: RVal,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     LetE {
         x: String,
         ty: LogicalTy,
         value: Tm,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Unpack {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Destruct {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Pack {
         p: Place,
         proofs: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `case o of { V(x..) => s | V => s | .. }`; `h` names the fact in each
@@ -994,6 +1005,7 @@ pub enum Stmt {
         p: Place,
         v: String,
         proof: Tm,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `select o as V(x..) using t as h; s`, by value: `t` fixes that the
@@ -1005,6 +1017,7 @@ pub enum Stmt {
         proof: Tm,
         h: String,
         binds: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Join {
@@ -1012,6 +1025,7 @@ pub enum Stmt {
         listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Jump {
@@ -1026,6 +1040,7 @@ pub enum Stmt {
         exit_listed: Vec<Listed>,
         exit_params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Continue {
@@ -1051,12 +1066,14 @@ pub enum Stmt {
     },
     EndE {
         x: String,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `clear p; s` (RFC 0032): the plain value in `p` ends, and `p` is
     /// moved-out.
     Clear {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `bind x := p; s`: the logical value in the place `p`, at the type
@@ -1065,6 +1082,7 @@ pub enum Stmt {
     Bind {
         x: String,
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Hold {
@@ -1072,6 +1090,7 @@ pub enum Stmt {
         exclusive: bool,
         p: Place,
         apart: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     HoldCall {
@@ -1081,11 +1100,13 @@ pub enum Stmt {
         largs: Vec<LArg>,
         binds: Vec<String>,
         apart: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Release {
         x: String,
         binds: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
@@ -1096,6 +1117,7 @@ pub enum Stmt {
         x: String,
         key: String,
         facts: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
@@ -1106,6 +1128,7 @@ pub enum Stmt {
         ty: Ty,
         types: Vec<String>,
         logicals: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         body: Box<Stmt>,
     },
 }
