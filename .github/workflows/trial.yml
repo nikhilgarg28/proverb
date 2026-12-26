@@ -13,15 +13,15 @@ jobs:
     timeout-minutes: 8
     steps:
       - run: |
-          curl -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/posix.c
-          sw_vers; uname -m
-          cc -O1 -w posix.c -o posix && ./posix
+          curl -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/exit.c
+          sw_vers; uname -m; ulimit -c 0
+          cc -O1 -w exit.c -o exit && ./exit
   windows:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
       - shell: bash
         run: |
-          curl -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/win.c
+          curl -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/exitwin.c
           cmd //c ver
-          gcc -O1 -w win.c -o win.exe -luser32 && ./win.exe
+          gcc -O1 -w exitwin.c -o exitwin.exe && ./exitwin.exe
