@@ -243,11 +243,13 @@ struct Jump {
 }
 
 /// One arrival at a join point whose common facts elaboration finds: the
-/// hole the jump leaves for their proofs, the facts in scope there, and
-/// each listed place's content with the variable naming it at the join.
+/// hole the jump leaves for their proofs, what it passes for everything
+/// else, the facts in scope there, and each listed place's content with the
+/// variable naming it at the join.
 #[derive(Debug, Clone)]
 struct Edge {
     hole: u32,
+    passed: Inst,
     logic: Shared<(String, LogicalTy)>,
     contents: Vec<(Tm, String)>,
 }
@@ -2298,26 +2300,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         mut inst: Inst,
         args: &[LArg],
         ps: &[(String, LogicalTy)],
-    ) -> Chk<()> {
+    ) -> Chk<Inst> {
         let k = self.k;
         let mut args = args.iter();
         let mut ps = ps.iter();
         loop {
             match (args.next(), ps.next()) {
-                (None, None) => return Ok(()),
+                (None, None) => return Ok(inst),
                 (Some(LArg::Term { t }), Some((y, a))) => {
                     let want = k.subst(self.st, &inst, a);
                     let t = self.term_here(s, t, &want)?;
-                    if !k.has_type(self.st, &s.logic, &t, &want) {
-                        let error = CoreError::new(
-                            Rule::CheckJoin,
-                            format!("the proof for {y} does not check"),
-                        );
-                        if k.proof_type(self.st, &s.logic, &want) {
-                            return Err(error.because(Cause::JoinProof));
-                        }
-                        return Err(error);
-                    }
+                    self.proves(&s.logic, y, &t, &want)?;
                     inst = inst.bind(y, t);
                 }
                 _ => fail!(
@@ -2326,6 +2319,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ),
             }
         }
+    }
+
+    /// A jump where `logic` is known passes `t` for the parameter `y`,
+    /// which wants a term of type `want` there.
+    fn proves(
+        &mut self,
+        logic: &[(String, LogicalTy)],
+        y: &str,
+        t: &Tm,
+        want: &LogicalTy,
+    ) -> Chk<()> {
+        if self.k.has_type(self.st, logic, t, want) {
+            return Ok(());
+        }
+        let error = CoreError::new(Rule::CheckJoin, format!("the proof for {y} does not check"));
+        Err(if self.k.proof_type(self.st, logic, want) {
+            error.because(Cause::JoinProof)
+        } else {
+            error
+        })
     }
 
     /// `ListedWhole`.
@@ -2525,7 +2538,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 self.jump_args(s, inst, args, &sig.params)?;
                 None
             }
-            Some((i, _)) => {
+            Some((i, own)) => {
                 let hole = match args.get(i) {
                     Some(LArg::Term { t }) => match self.st.tm_view(*t) {
                         View::Hole { id } => id,
@@ -2536,8 +2549,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "a jump passes no hole for the common facts"
                     ),
                 };
+                need!(
+                    hole != own,
+                    Rule::CheckJoin,
+                    "a jump's hole for the common facts is the join point's own"
+                );
                 let (args, params) = (without(args, i), without(&sig.params, i));
-                self.jump_args(s, inst, &args, &params)?;
+                let passed = self.jump_args(s, inst, &args, &params)?;
                 let mut contents = vec![];
                 for l in &sig.listed {
                     if let Content::Whole(t) = self.place(s, &l.at())?.2 {
@@ -2546,6 +2564,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
                 let edge = Edge {
                     hole,
+                    passed,
                     logic: s.logic.clone(),
                     contents,
                 };
@@ -2607,9 +2626,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The join point's listed places and parameters, with what its
     /// arrivals `jumps` share written for its placeholder
     /// (`elab.join.common`): elaboration finds the common facts and the
-    /// listed variables every arrival leaves one value. Check scope and
-    /// the proposed values here. Record the proposed proofs for checking
-    /// at the corresponding jumps in the materialized body. `iteration` is
+    /// listed variables every arrival leaves one value. Their scope, the
+    /// values and each arrival's proofs are checked here, as they are at the
+    /// jumps of the body with them written in. `iteration` is
     /// [`CommonJoin::iteration`].
     fn common_params(
         &mut self,
@@ -2629,26 +2648,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let name = &params[i].0;
         let mut edges = vec![];
         for e in jumps {
-            match &e.edge {
-                Some(edge) => edges.push(edge),
-                None => fail!(
+            let Some(edge) = &e.edge else {
+                fail!(
                     Rule::CheckJoin,
                     "a jump leaves no hole for the common facts"
-                ),
-            }
+                )
+            };
+            need!(
+                edges.iter().all(|e: &&Edge| e.hole != edge.hole),
+                Rule::CheckJoin,
+                "two jumps leave one hole for the common facts"
+            );
+            edges.push(edge);
         }
         let before: crate::intern::FxSet<&str> = base.logic.iter().map(|e| e.0.as_str()).collect();
         let scope: crate::intern::FxSet<&str> = before
             .iter()
             .copied()
             .chain(listed.iter().map(|e| e.var.as_str()))
-            .chain(
-                params
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != i)
-                    .map(|(_, e)| e.0.as_str()),
-            )
+            .chain(params[..i].iter().map(|e| e.0.as_str()))
             .collect();
         // what the function's type parameters bring is in scope at every
         // join: the parameters, their bounds' associated types, and the
@@ -2736,25 +2754,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Rule::ElabHole,
                 "a common fact names what is not in scope after the join"
             );
-            // Search needs the proposition for the continuation, but
-            // never consumes the candidate jump proofs. Check them once
-            // at the actual jumps in the search-free pass (check_recorded).
             for (out, proof) in proofs.iter_mut().zip(ps) {
                 out.push(proof);
             }
             facts.push(p);
         }
+        let found: Vec<_> = (facts.iter().enumerate())
+            .map(|(n, p)| found_param(self.st, name, n, *p))
+            .collect();
         for (edge, ps) in edges.iter().zip(proofs) {
+            let mut inst = edge.passed.clone();
+            for ((y, a), proof) in found.iter().zip(&ps) {
+                let want = k.subst(self.st, &inst, a);
+                self.proves(&edge.logic, y, proof, &want)?;
+                inst = inst.bind(y, *proof);
+            }
             self.splice(edge.hole, ps);
         }
         let mut out = params.to_vec();
-        out.splice(
-            i..=i,
-            facts
-                .iter()
-                .enumerate()
-                .map(|(n, p)| found_param(self.st, name, n, *p)),
-        );
+        out.splice(i..=i, found);
         self.splice(hole, facts);
         Ok((listed, out))
     }
@@ -5168,6 +5186,33 @@ pub fn check_fn(k: &Kernel<'_>, st: &mut Store, sig: &FnSig, body: &Stmt) -> Chk
     check_fn_with(k, st, sig, body, None).map(|_| ())
 }
 
+/// How often a body with holes is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passes {
+    /// While its holes are filled: every term found is checked where it is
+    /// used, and nothing is accepted that does not check.
+    One,
+    /// Then also the body with those terms written in, without a search.
+    /// This finds a compiler bug that writes one in another place than it
+    /// was found for.
+    Two,
+}
+
+/// How the holes of the bodies are filled.
+#[derive(Clone, Copy)]
+struct Filling<'s> {
+    search: &'s dyn Search,
+    passes: Passes,
+}
+
+/// Fill with `search`, in two passes.
+fn twice(search: &dyn Search) -> Filling<'_> {
+    Filling {
+        search,
+        passes: Passes::Two,
+    }
+}
+
 /// `check_fn`, filling the body's holes and current values where they
 /// stand when elaboration's `search` is given (`elab.hole`): what each id
 /// resolved to after checking the resulting body without search.
@@ -5178,7 +5223,7 @@ pub fn check_fn_with<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<Vec<(u32, Tm)>> {
-    check_recorded(k, st, sig, body, search).map(|r| r.fills.terms)
+    check_recorded(k, st, sig, body, search.map(twice)).map(|r| r.fills.terms)
 }
 
 fn check_recorded<'k>(
@@ -5186,13 +5231,11 @@ fn check_recorded<'k>(
     st: &mut Store,
     sig: &FnSig,
     body: &Stmt,
-    search: Option<&'k dyn Search>,
+    filling: Option<Filling<'k>>,
 ) -> Chk<BodyResult> {
-    let mut result = check_pass(k, st, sig, body, search)?;
-    if !result.fills.is_empty() {
-        // Search checks each proposed proof in its local context. Only
-        // checking the materialized body also validates the substitution
-        // across occurrences, including join parameters and jump arguments.
+    let mut result = check_pass(k, st, sig, body, filling.map(|f| f.search))?;
+    let again = filling.is_some_and(|f| f.passes == Passes::Two);
+    if again && !result.fills.is_empty() {
         // Do this before a worker publishes solutions for session reuse.
         let mut filled = body.clone();
         result.fills.apply(st, k.snaps(), &mut filled);
@@ -7093,7 +7136,7 @@ fn prim_value_tree(
             ],
         );
         return Some(TT::Record {
-            s: shape,
+            s: Arc::new(shape),
             values: vec![value, over],
         });
     }
@@ -7255,7 +7298,7 @@ fn prim_value_tree(
             ],
         );
         return Some(TT::Record {
-            s: shape,
+            s: Arc::new(shape),
             values: vec![value, over],
         });
     }
@@ -7849,7 +7892,8 @@ pub fn check_parallel<'a>(
     library: Option<&super::kernel::LibraryKernel>,
     schedule: impl Into<BodySchedule<'a>>,
 ) -> Chk<super::Fills> {
-    let (fills, _) = check_program_bodies(st, p, search, library, schedule.into(), None, None)?;
+    let filling = search.map(twice);
+    let (fills, _) = check_program_bodies(st, p, filling, library, schedule.into(), None, None)?;
     Ok(named(p, fills))
 }
 
@@ -7893,18 +7937,22 @@ pub fn check_and_fill(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<()> {
-    check_and_fill_indexed(st, p, search, library, threads).map(drop)
+    check_and_fill_indexed(st, p, search, Passes::Two, library, threads).map(drop)
 }
 
+/// [`check_and_fill`] in as many passes as given, with where each function
+/// is.
 pub fn check_and_fill_indexed(
     st: &mut Store,
     p: &mut Program,
     search: &dyn Search,
+    passes: Passes,
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<FunctionPositions> {
+    let filling = Some(Filling { search, passes });
     let (fills, directory) =
-        check_program_bodies(st, p, Some(search), library, threads.into(), None, None)?;
+        check_program_bodies(st, p, filling, library, threads.into(), None, None)?;
     apply_fills(st, p, fills, threads);
     Ok(directory)
 }
@@ -7924,7 +7972,7 @@ pub fn check_and_fill_library(
     let (fills, _) = check_program_bodies(
         st,
         p,
-        Some(search),
+        Some(twice(search)),
         None,
         threads.into(),
         None,
@@ -8183,6 +8231,7 @@ struct Snapshot {
 pub struct FillingSession<'lib, S> {
     session: Session,
     search: S,
+    passes: Passes,
     library: Option<&'lib super::kernel::LibraryKernel>,
 }
 
@@ -8191,8 +8240,14 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         Self {
             session: Session::default(),
             search,
+            passes: Passes::Two,
             library,
         }
+    }
+
+    /// Check each body in as many passes, instead of two.
+    pub fn with_passes(self, passes: Passes) -> Self {
+        Self { passes, ..self }
     }
 
     /// Supply the unfilled revision each time. On success, write both
@@ -8215,10 +8270,14 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
     ) -> Chk<(usize, FunctionPositions)> {
         let plan = schedule.into();
         let threads = plan.schedule.threads;
+        let filling = Filling {
+            search: &self.search,
+            passes: self.passes,
+        };
         let (fills, directory) = check_program_bodies(
             st,
             p,
-            Some(&self.search),
+            Some(filling),
             self.library,
             plan,
             Some(&mut self.session),
@@ -8920,13 +8979,13 @@ impl Session {
         &mut self,
         st: &mut Store,
         p: &Program,
-        search: Option<&dyn Search>,
+        filling: Option<Filling<'_>>,
         library: Option<&super::kernel::LibraryKernel>,
         plan: BodySchedule<'_>,
     ) -> Option<Chk<Indexed>> {
         // It is about the last revision until the edit is accepted.
         let mut naming = self.runtime.as_mut()?.naming.take();
-        let result = self.replace_rows(st, p, search, library, plan, &mut naming);
+        let result = self.replace_rows(st, p, filling, library, plan, &mut naming);
         self.runtime.as_mut()?.naming = naming;
         result
     }
@@ -8935,7 +8994,7 @@ impl Session {
         &mut self,
         st: &mut Store,
         p: &Program,
-        search: Option<&dyn Search>,
+        filling: Option<Filling<'_>>,
         library: Option<&super::kernel::LibraryKernel>,
         plan: BodySchedule<'_>,
         naming: &mut Option<Naming>,
@@ -9259,7 +9318,7 @@ impl Session {
 
         let mut reads = Dependencies::default();
         let count = jobs.len();
-        let fills = match check_local(st, k, &impls, jobs, search, plan, Some(&mut reads)) {
+        let fills = match check_local(st, k, &impls, jobs, filling, plan, Some(&mut reads)) {
             Ok(fills) => fills,
             Err(e) => return Some(Err(e)),
         };
@@ -9359,11 +9418,11 @@ impl Session {
         &self,
         st: &mut Store,
         p: &Program,
-        search: Option<&dyn Search>,
+        filling: Option<Filling<'_>>,
         library: Option<&super::kernel::LibraryKernel>,
         result: &Chk<Indexed>,
     ) {
-        let whole = check_program_bodies(st, p, search, library, 1.into(), None, None);
+        let whole = check_program_bodies(st, p, filling, library, 1.into(), None, None);
         let (fills, directory, revised) = match (whole, result) {
             (Ok((fills, whole)), Ok((_, revised))) => (fills, whole, revised),
             (whole, result) => {
@@ -9393,7 +9452,7 @@ impl Session {
 fn check_program_bodies(
     st: &mut Store,
     p: &Program,
-    search: Option<&dyn Search>,
+    filling: Option<Filling<'_>>,
     library: Option<&super::kernel::LibraryKernel>,
     plan: BodySchedule<'_>,
     mut session: Option<&mut Session>,
@@ -9410,10 +9469,10 @@ fn check_program_bodies(
         })?),
     };
     if let Some(live) = session.as_deref_mut()
-        && let Some(result) = live.replace_runtime(st, p, search, library, plan)
+        && let Some(result) = live.replace_runtime(st, p, filling, library, plan)
     {
         #[cfg(debug_assertions)]
-        live.assert_replaced(st, p, search, library, &result);
+        live.assert_replaced(st, p, filling, library, &result);
         return result;
     }
     let BodyIndex {
@@ -9558,7 +9617,7 @@ fn check_program_bodies(
                 }
             }
         }
-        let mut fills = check_local(st, k, &impls, bodies, search, plan, Some(&mut reads))?;
+        let mut fills = check_local(st, k, &impls, bodies, filling, plan, Some(&mut reads))?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -9662,7 +9721,7 @@ fn check_program_bodies(
         fills.append(&mut replay);
         return Ok((fills, directory));
     }
-    check_local(st, k, &impls, bodies, search, plan, None).map(|fills| (fills, directory))
+    check_local(st, k, &impls, bodies, filling, plan, None).map(|fills| (fills, directory))
 }
 
 // Only the outer scheduled check owns the signature log. A search may
@@ -9673,10 +9732,10 @@ fn check_job(
     name: &str,
     sig: &FnSig,
     body: &Stmt,
-    search: Option<&dyn Search>,
+    filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     k.checking(name);
-    let result = check_recorded(k, st, sig, body, search);
+    let result = check_recorded(k, st, sig, body, filling);
     let (signatures, ran) = k.take_reads();
     let mut result = result?;
     result.reads.signatures = signatures;
@@ -9692,7 +9751,7 @@ fn check_local(
     mut k: Kernel<'_>,
     impls: &[&super::Impl],
     bodies: Vec<Body<'_>>,
-    search: Option<&dyn Search>,
+    filling: Option<Filling<'_>>,
     plan: BodySchedule<'_>,
     mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
@@ -9768,7 +9827,7 @@ fn check_local(
                         let job = &jobs[i];
                         kernel.rescope(super::any::fn_scope(&mut local, job.sig, job.body));
                         let BodyResult { mut fills, reads } =
-                            check_job(&kernel, &mut local, job.name, job.sig, job.body, search)?;
+                            check_job(&kernel, &mut local, job.name, job.sig, job.body, filling)?;
                         if fills.is_empty() {
                             return Ok(Some((reads, None)));
                         }
@@ -9831,7 +9890,7 @@ fn check_local(
             continue;
         }
         k.rescope(super::any::fn_scope(st, sig, body));
-        match check_job(&k, st, name, sig, body, search) {
+        match check_job(&k, st, name, sig, body, filling) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);
                 if !fills.is_empty() {

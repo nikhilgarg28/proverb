@@ -704,7 +704,11 @@ fn callback(
         let value = Tokens::capture(token, src);
         let field = capture_name(token, src, &prefix);
         let t = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
-        let field_copy = proverb_types::is_copy(view, sigs, scope.params, local.ty) == Some(true);
+        let declared = proverb_types::Scope {
+            generics: scope.params,
+            ..proverb_types::Scope::of(owner)
+        };
+        let field_copy = proverb_types::is_copy(view, sigs, declared, local.ty);
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
         init.splice(&quote!([field] ":" [value] ","));
