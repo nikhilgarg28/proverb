@@ -1,0 +1,532 @@
+//# The registers and instructions of x86-64. `compiler/xtask/src/archgen.rs` says
+//# what the lines with `#` mean; `cargo xtask std` writes `x86_64.prvb`.
+#table registers Name
+Rax
+Rbx
+Rcx
+Rdx
+Rsi
+Rdi
+Rbp
+R8
+R9
+R10
+R11
+R12
+R13
+R14
+R15
+#end
+#table flag_names Name
+Carry
+Zero
+Sign
+Overflow
+Parity
+#end
+//# The `needs` and `gives` that many instructions share.
+#let flags
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+#end
+#let flags_set
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+#end
+//# the result is written to the whole register, 0 above its width
+#let written
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < $POW),
+#end
+#let result_flags
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> $HALF <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < $HALF),
+#end
+#let reads_z
+    needs(z: Zero, @(matches!(z, Flag::Set(_))))
+#end
+#let reads_c
+    needs(c: Carry, @(matches!(c, Flag::Set(_))))
+#end
+#let reads_g
+    needs(g: Sign, @(matches!(g, Flag::Set(_))))
+#end
+#let reads_cz
+    needs(c: Carry, z: Zero, @(matches!(c, Flag::Set(_))), @(matches!(z, Flag::Set(_))))
+#end
+// Registers and instructions of x86-64 (RFC 0121 `asm.reg`, `asm.instr`).
+//
+// A register is an ordinary value of a union that says whether it holds
+// something. `Set` and `Unset` do not exist at run time.
+
+use foundation::arch::{Address, Mem, Operand, num};
+pub use foundation::arch::{adjacent, consecutive, mem_aligned, no_constant, no_memory};
+use foundation::logical::pow;
+
+// What a CPU of this architecture may have beyond the baseline, named as
+// `cfg(target_feature = ..)` names it.
+#[derive(Logical)]
+pub enum Feature {
+    Bmi2,
+    Popcnt,
+}
+
+pub use self::Feature::{Bmi2, Popcnt};
+
+// The CPU that runs the program has `f`, and the operating system supports
+// it. It is the same during the whole run.
+pub prop Has(f: Feature);
+
+// One empty struct for each register, so each has a type of its own.
+pub mod names {
+#each registers
+    pub struct $Name {}
+
+#end
+#each flag_names
+    pub struct $Name {}
+
+#end
+}
+
+// The structs that name a general register, and those that name a flag.
+pub trait General {}
+
+pub trait Status {}
+
+#each registers
+impl General for names::$Name {}
+
+#end
+#each flag_names
+impl Status for names::$Name {}
+
+#end
+#[derive(Copy)]
+pub union Gpr<R: General> {
+    Unset,
+    Set(u64),
+}
+
+#[derive(Copy)]
+pub union Flag<R: Status> {
+    Unset,
+    Set(bool),
+}
+
+// What a register holds in logical code. Of one that is `Unset` nothing is
+// known.
+impl<R: General> Gpr<R> {
+    pub logic fn get(self) -> Nat {
+        match self {
+            Gpr::Set(v) => v,
+            Gpr::Unset => unset_number(),
+        }
+    }
+
+    // The lowest 4, 2 and 1 bytes.
+    pub logic fn u32(self) -> Nat {
+        self.get() % 4294967296
+    }
+
+    pub logic fn u16(self) -> Nat {
+        self.get() % 65536
+    }
+
+    pub logic fn u8(self) -> Nat {
+        self.get() % 256
+    }
+}
+
+impl<R: Status> Flag<R> {
+    pub logic fn get(self) -> bool {
+        match self {
+            Flag::Set(v) => v,
+            Flag::Unset => unset_flag(),
+        }
+    }
+}
+
+// No program can look into these two, so nothing is known of their values.
+logic fn unset_number() -> Nat {
+    0
+}
+
+logic fn unset_flag() -> bool {
+    false
+}
+
+#each registers
+pub type $Name = Gpr<names::$Name>;
+
+#end
+#each flag_names
+pub type $Name = Flag<names::$Name>;
+
+#end
+// Of the 64-bit instructions only `mov` to a register has room for a whole
+// constant. The others extend one of 4 bytes by its sign.
+pub logic fn imm32(o: Operand) -> Prop {
+    match o {
+        Operand::Constant(c) => c < 2147483648 || 18446744071562067968 <= c,
+        _ => true,
+    }
+}
+
+// A register that the older vector encodings have room for.
+pub logic fn low16(o: Operand) -> Prop {
+    match o {
+        Operand::Register(n) => n < 16,
+        _ => true,
+    }
+}
+
+#[instruction("mov {d}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
+
+#[instruction("mov {d}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov_mem(d: &mut Mem<u64>, s: u64)
+    needs(@(unfold!(imm32(operand!(s)))), @(unfold!(no_memory(operand!(s)))))
+    gives(@(final!(d) === Mem::Set(s)));
+
+// An instruction on 4 bytes sets the upper half of its register to 0.
+#[instruction("mov {d:32}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov32<D: General>(d: &mut Gpr<D>, s: u32) gives(@(final!(d) === Gpr::Set(s)));
+
+#[instruction("mov {d}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov32_mem(d: &mut Mem<u32>, s: u32)
+    needs(@(unfold!(no_memory(operand!(s)))))
+    gives(@(final!(d) === Mem::Set(s)));
+
+// One on 1 byte keeps the bytes above.
+#[instruction("mov {d:8}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov8<D: General>(d: &mut Gpr<D>, s: u8)
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).u8() === s),
+        @(matches!(d, Gpr::Set(_)) ==> final!(d).get() + d.u8() === d.get() + s),
+    );
+
+#[instruction("mov {d}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov8_mem(d: &mut Mem<u8>, s: u8)
+    needs(@(unfold!(no_memory(operand!(s)))))
+    gives(@(final!(d) === Mem::Set(s)));
+
+#[instruction("movzx {d:32}, {s}")]
+pub trusted "Intel SDM, MOVZX"
+fn movzx8<D: General>(d: &mut Gpr<D>, s: u8)
+    needs(@(unfold!(no_constant(operand!(s)))))
+    gives(@(final!(d) === Gpr::Set(s)));
+
+// The address itself, with no access to memory.
+#[instruction("lea {d}, {a}")]
+pub trusted "Intel SDM, LEA"
+fn lea<D: General>(d: &mut Gpr<D>, a: Address)
+    gives(@(matches!(final!(d), Gpr::Set(_))), @(final!(d).get() === a.get()));
+
+// The flags after an instruction that sets all of them are its result: `z`
+// says whether it is 0 and `g` its highest bit. Nothing is said yet of what the
+// overflow and the parity flag hold.
+
+#table arith Name Op Manual W Way By Note
+add   | add | ADD | 64 | up   | s                | `d = d + s`, with the carry in `c`.
+add32 | add | ADD | 32 | up   | s                | `d = d + s` on the lowest 4 bytes, with the carry in `c`.
+adc   | adc | ADC | 64 | up   | s + num(c.get()) | `d = d + s + c`, with the carry in `c`.
+sub   | sub | SUB | 64 | down | s                | `d = d - s`, with the borrow in `c`.
+sbb   | sbb | SBB | 64 | down | s + num(c.get()) | `d = d - s - c`, with the borrow in `c`.
+#end
+#each arith
+// $Note
+#[instruction("$Op {d$REG}, {s}")]
+pub trusted "Intel SDM, $Manual"
+fn $Name<D: General>(d: &mut Gpr<D>, s: u$W)
+    needs(
+#use flags
+        @(matches!(d, Gpr::Set(_))),
+#if $By != s
+        @(matches!(c, Flag::Set(_))),
+#end
+#if $W = 64
+        @(unfold!(imm32(operand!(s)))),
+#end
+    )
+    gives(
+#use written
+#use flags_set
+        @(num(final!(c).get()) <= 1),
+#if $Way = up
+        @(final!(d).get() + num(final!(c).get()) * $POW === d.$GET + $By),
+#end
+#if $Way = down
+        @(final!(d).get() + $By === d.$GET + num(final!(c).get()) * $POW),
+#end
+#use result_flags
+    );
+
+#end
+#table whole W
+64
+#end
+// Compare `a` with `b`: `c` says whether `a` is less, `z` whether they are equal.
+#[instruction("cmp {a}, {b}")]
+pub trusted "Intel SDM, CMP"
+fn cmp(a: u64, b: u64)
+    needs(
+#use flags
+        @(unfold!(no_constant(operand!(a)))),
+        @(unfold!(imm32(operand!(b)))),
+        @(unfold!(no_memory(operand!(a))) || unfold!(no_memory(operand!(b)))),
+    )
+    gives(
+#use flags_set
+        @(final!(c).get() ==> a < b),
+        @(!final!(c).get() ==> b <= a),
+        @(final!(z).get() ==> a === b),
+        @(!final!(z).get() ==> a !== b),
+    );
+
+// The flags of `a & b`; `test(r, r)` says whether `r` is 0.
+#[instruction("test {a}, {b}")]
+pub trusted "Intel SDM, TEST"
+fn test(a: u64, b: u64)
+    needs(
+#use flags
+        @(unfold!(no_constant(operand!(a)))),
+        @(unfold!(imm32(operand!(b)))),
+        @(unfold!(no_memory(operand!(a))) || unfold!(no_memory(operand!(b)))),
+    )
+    gives(
+#use flags_set
+        @(!final!(c).get()),
+        @(!final!(o).get()),
+        @(a === b && final!(z).get() ==> a === 0),
+        @(a === b && !final!(z).get() ==> 0 < a),
+        @(a === b && final!(g).get() ==> 9223372036854775808 <= a),
+        @(a === b && !final!(g).get() ==> a < 9223372036854775808),
+    );
+
+#each whole
+// Keeps the carry flag.
+#[instruction("inc {d}")]
+pub trusted "Intel SDM, INC"
+fn inc<D: General>(d: &mut Gpr<D>)
+    needs(z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity, @(matches!(d, Gpr::Set(_))))
+    gives(
+#use written
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        // the result is zero exactly where it wraps
+        @(final!(d).get() + num(final!(z).get()) * 18446744073709551616 === d.get() + 1),
+#use result_flags
+    );
+#end
+
+#each whole
+// Keeps the carry flag.
+#[instruction("dec {d}")]
+pub trusted "Intel SDM, DEC"
+fn dec<D: General>(d: &mut Gpr<D>)
+    needs(z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity, @(matches!(d, Gpr::Set(_))))
+    gives(
+#use written
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(
+            (0 < d.get() && final!(d).get() + 1 === d.get())
+                || (d.get() === 0 && final!(d).get() === 18446744073709551615)
+        ),
+#use result_flags
+    );
+#end
+
+// `d = 0`, whatever `d` held.
+#[instruction("xor {d}, {d}")]
+pub trusted "Intel SDM, XOR"
+fn zero<D: General>(d: &mut Gpr<D>)
+    needs(c: &mut Carry, z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity)
+    gives(
+        @(final!(d) === Gpr::Set(0)),
+#use flags_set
+        @(!final!(c).get()),
+        @(final!(z).get()),
+        @(!final!(g).get()),
+        @(!final!(o).get()),
+    );
+
+#each whole
+// `d = 0 - d`, with the borrow in `c`: it is set unless `d` was 0.
+#[instruction("neg {d}")]
+pub trusted "Intel SDM, NEG"
+fn neg<D: General>(d: &mut Gpr<D>)
+    needs(
+#use flags
+        @(matches!(d, Gpr::Set(_))),
+    )
+    gives(
+#use written
+#use flags_set
+        @(num(final!(c).get()) <= 1),
+        @(final!(d).get() + d.get() === num(final!(c).get()) * 18446744073709551616),
+#use result_flags
+    );
+#end
+
+// `rdx * 2^64 + rax = rax * b`. `c` and `o` say whether `rdx` is not 0; the
+// other flags hold nothing that is known.
+#[instruction("mul {b}")]
+pub trusted "Intel SDM, MUL"
+fn mul(b: u64)
+    needs(
+        lo: &mut Rax,
+        hi: &mut Rdx,
+#use flags
+        @(matches!(lo, Gpr::Set(_))),
+        @(unfold!(no_constant(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(lo), Gpr::Set(_))),
+        @(final!(lo).get() < 18446744073709551616),
+        @(matches!(final!(hi), Gpr::Set(_))),
+        @(final!(hi).get() < 18446744073709551616),
+        @(final!(lo).get() + final!(hi).get() * 18446744073709551616 === lo.get() * b),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(final!(c).get() ==> 0 < final!(hi).get()),
+        @(!final!(c).get() ==> final!(hi).get() === 0),
+        @(final!(o).get() === final!(c).get()),
+    );
+
+// The whole product of `rdx` and `b`, its low half in `lo` and its high half
+// in `hi`. The flags keep what they hold.
+#[instruction("mulx {hi}, {lo}, {b}")]
+pub trusted "Intel SDM, MULX"
+fn mulx<H: General, L: General>(hi: &mut Gpr<H>, lo: &mut Gpr<L>, b: u64)
+    needs(
+        a: Rdx,
+        @Has(Bmi2),
+        @(matches!(a, Gpr::Set(_))),
+        @(unfold!(no_constant(operand!(b)))),
+    )
+    gives(
+        @(matches!(final!(lo), Gpr::Set(_))),
+        @(final!(lo).get() < 18446744073709551616),
+        @(matches!(final!(hi), Gpr::Set(_))),
+        @(final!(hi).get() < 18446744073709551616),
+        @(final!(lo).get() + final!(hi).get() * 18446744073709551616 === a.get() * b),
+    );
+
+// How many bits of `s` are 1.
+#[instruction("popcnt {d}, {s}")]
+pub trusted "Intel SDM, POPCNT"
+fn popcnt<D: General>(d: &mut Gpr<D>, s: u64)
+    needs(
+#use flags
+        @Has(Popcnt),
+        @(unfold!(no_constant(operand!(s)))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() <= 64),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(final!(z).get() ==> s === 0),
+        @(!final!(z).get() ==> 0 < s),
+        @(final!(c) === Flag::Set(false)),
+        @(final!(g) === Flag::Set(false)),
+        @(final!(o) === Flag::Set(false)),
+        @(final!(p) === Flag::Set(false)),
+    );
+
+// `d` shifted left by the lowest 6 bits of `rcx`. Nothing is known of the flags.
+#[instruction("shl {d}, cl")]
+pub trusted "Intel SDM, SHL"
+fn shl_cl<D: General>(d: &mut Gpr<D>)
+    needs(
+        n: Rcx,
+#use flags
+        @(matches!(n, Gpr::Set(_))),
+        @(matches!(d, Gpr::Set(_))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === d.get() * pow(2, n.u8() % 64) % 18446744073709551616),
+    );
+
+// The lowest byte says what the carry flag is, and the bytes above are kept.
+#[instruction("setb {d:8}")]
+pub trusted "Intel SDM, SETcc"
+fn setb<D: General>(d: &mut Gpr<D>)
+    needs(c: Carry, @(matches!(c, Flag::Set(_))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).u8() === num(c.get())),
+        @(matches!(d, Gpr::Set(_)) ==> final!(d).get() + d.u8() === d.get() + num(c.get())),
+    );
+
+#[instruction("nop")]
+pub trusted "Intel SDM, NOP"
+fn nop();
+
+// A label of the asm code that a jump goes to (RFC 0121 `asm.jump`). Only an
+// instruction takes one.
+pub struct Label {
+    addr: u64,
+}
+
+// The result of a jump says whether it jumps: `true` on the way into its label,
+// `false` at the next statement.
+#[instruction("jmp {to}")]
+pub trusted "Intel SDM, JMP"
+fn jmp(to: Label) -> !;
+
+#table jumps Name Flags Taken Not Note
+je  | z  | z.get()             | !z.get()             | Jumps if the last comparison found its two sides equal, or the last result was 0.
+jne | z  | !z.get()            | z.get()              | Jumps if they were not equal, or the result was not 0.
+jb  | c  | c.get()             | !c.get()             | Jumps if the first side was below the second, as numbers without a sign.
+jae | c  | !c.get()            | c.get()              | Jumps if the first side was not below the second.
+ja  | cz | !c.get() && !z.get() | c.get() || z.get()  | Jumps if the first side was above the second.
+jbe | cz | c.get() || z.get()  | !c.get() && !z.get() | Jumps if the first side was not above the second.
+js  | g  | g.get()             | !g.get()             | Jumps if the highest bit of the last result was 1.
+jns | g  | !g.get()            | g.get()              | Jumps if it was 0.
+#end
+#each jumps
+// $Note
+#[instruction("$Name {to}")]
+pub trusted "Intel SDM, Jcc"
+fn $Name(to: Label) -> (taken: bool)
+#use reads_$Flags
+    gives(@(taken ==> $Taken), @(!taken ==> $Not));
+
+#end
+// `rcx = rcx - 1`, and jumps if it is not 0 then. No flag is written or read.
+#[instruction("loop {to}")]
+pub trusted "Intel SDM, LOOP"
+fn loop_(to: Label) -> (taken: bool)
+    needs(n: &mut Rcx, @(matches!(n, Gpr::Set(_))))
+    gives(
+        @(matches!(final!(n), Gpr::Set(_))),
+        @(final!(n).get() < 18446744073709551616),
+        @(
+            (0 < n.get() && final!(n).get() + 1 === n.get())
+                || (n.get() === 0 && final!(n).get() === 18446744073709551615)
+        ),
+        @(taken ==> 0 < final!(n).get()),
+        @(!taken ==> final!(n).get() === 0),
+    );

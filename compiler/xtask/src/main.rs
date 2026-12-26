@@ -1,5 +1,6 @@
 //! Repository checks for Proverb. See `AGENTS.md` for when to run each.
 
+mod archgen;
 mod backend_bench;
 mod bench;
 mod chapter13_corpus;
