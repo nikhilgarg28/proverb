@@ -1,0 +1,18 @@
+{
+  "question": "Can a button hold callbacks that may own the button?",
+  "spec": [
+    "types.owner.circle",
+    "types.owner.hidden"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Invoke;\nuse std::sync::{Keeps, Mutex};\n\n#[derive(!Discard)]\nstruct Button { on_click: Mutex<Vec<Any<|F: Invoke<()> + Keeps<Button>| -> Box<F, Malloc>>, Malloc>> }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Button`"
+  }
+}

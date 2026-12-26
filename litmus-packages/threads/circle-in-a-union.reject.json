@@ -1,0 +1,17 @@
+{
+  "question": "Is a circle found in a union?",
+  "spec": [
+    "types.owner.circle"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Arc, Mutex};\n\nunion Slot { Free(usize), Link(Arc<Mutex<Slot>>) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Slot"
+  }
+}

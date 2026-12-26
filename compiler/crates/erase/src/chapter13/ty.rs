@@ -9,13 +9,17 @@
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::kernel::TypesOnly;
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::terms::{Terms, View};
 use proverb_core::chapter13::{self as c, Len, LogicalTy, Ty, TyParam};
+use proverb_core::intern::{Interned, Interner, Name};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
+use std::ops::Deref;
 
 use super::link::too_large;
+use super::mentions::Visit;
 use super::{Cx, misaligned, unsupported};
 use crate::Result;
 
@@ -36,8 +40,77 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
         }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
-pub enum RTy {
+/// The names of the declarations in a type, apart from those in its logic:
+/// that has no run-time effect.
+pub(super) fn names(t: &Ty, each: Visit<'_>) {
+    match t {
+        Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        }
+        | Ty::Assoc {
+            r#trait: name,
+            args,
+            evidence,
+            ..
+        } => {
+            each(name);
+            args.iter().for_each(|t| names(t, each));
+            evidence.0.iter().for_each(|e| evidence_names(e, each));
+        }
+        Ty::Any { binders, body, .. } => {
+            names(body, each);
+            for (name, args) in binders.iter().flat_map(|(bounds, _)| bounds) {
+                each(name);
+                args.iter().for_each(|t| names(t, each));
+            }
+        }
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| names(t, each)),
+        Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
+            names(t, each);
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            params.iter().for_each(|t| names(t, each));
+            names(ret, each);
+        }
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Str
+        | Ty::Never
+        | Ty::Param { .. }
+        | Ty::Const { .. }
+        | Ty::Logical { .. } => {}
+    }
+}
+
+/// The names of the implementations in evidence, and of the declarations in
+/// its types.
+pub(super) fn evidence_names(e: &c::Ev, each: Visit<'_>) {
+    match e {
+        c::Ev::Impl {
+            name, types, reqs, ..
+        } => {
+            each(name);
+            types.iter().for_each(|t| names(t, each));
+            reqs.iter().for_each(|e| evidence_names(e, each));
+        }
+        c::Ev::Bound { recv, .. } => names(recv, each),
+    }
+}
+
+/// Equal ones are the same allocation ([`Interner`]), so that a program with
+/// many functions at the same types compares and copies pointers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+pub struct RTy(Interned<RTyKind>);
+
+static TYPES: Interner<RTyKind> = Interner::new();
+
+#[derive(Debug, PartialEq, Eq, Hash, serde::Serialize)]
+pub enum RTyKind {
     Int {
         bits: u32,
         signed: bool,
@@ -51,17 +124,17 @@ pub enum RTy {
     Bool,
     Char,
     Float(u32),
-    Ptr(Box<RTy>),
-    Array(Box<RTy>, u64),
-    Slice(Box<RTy>),
+    Ptr(RTy),
+    Array(RTy, u64),
+    Slice(RTy),
     Str,
     Tuple(Vec<RTy>),
     /// A struct or enum declared in the program, at its type arguments.
     Named {
-        name: String,
+        name: Name,
         args: Vec<RTy>,
     },
-    FnPtr(Vec<(crate::Mode, RTy)>, Box<RTy>),
+    FnPtr(Vec<(crate::Mode, RTy)>, RTy),
     /// `!`: no value exists, so any representation serves; it is `()`.
     Never,
     /// A const argument, which only a struct or an enum holds.
@@ -70,23 +143,117 @@ pub enum RTy {
     Erased,
     /// The member table of a trait: a function pointer per runtime member,
     /// of the shared ABI (`body::thunk_abi`).
-    Table(String),
+    Table(Name),
     /// A type record, a type argument's witness in the shared ABI: its size,
     /// its alignment, its drop `fn(*u8 record, *u8 value)`, whether it is
     /// one pointer (`Operand::IsPointer`) and the records of `n` type
     /// arguments (issues/witness-table-dictionaries.md, R1).
     Record(usize),
     /// Concrete payload and the ordered member tables per hidden type.
-    Package(Box<RTy>, Vec<Vec<String>>),
+    Package(RTy, Vec<Vec<Name>>),
+}
+
+impl From<RTyKind> for RTy {
+    fn from(kind: RTyKind) -> Self {
+        Self(TYPES.intern(kind))
+    }
+}
+
+impl Deref for RTy {
+    type Target = RTyKind;
+    fn deref(&self) -> &RTyKind {
+        &self.0
+    }
+}
+
+impl fmt::Debug for RTy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 impl RTy {
     pub(crate) fn unit() -> RTy {
-        RTy::Tuple(vec![])
+        RTy::tuple(vec![])
+    }
+
+    pub(crate) fn bool() -> RTy {
+        RTyKind::Bool.into()
+    }
+
+    pub(crate) fn str() -> RTy {
+        RTyKind::Str.into()
+    }
+
+    pub(crate) fn int(bits: u32, signed: bool) -> RTy {
+        RTyKind::Int { bits, signed }.into()
+    }
+
+    pub(crate) fn size(bits: u32, signed: bool) -> RTy {
+        RTyKind::Size { bits, signed }.into()
+    }
+
+    pub(crate) fn ptr(target: RTy) -> RTy {
+        RTyKind::Ptr(target).into()
+    }
+
+    pub(crate) fn array(element: RTy, len: u64) -> RTy {
+        RTyKind::Array(element, len).into()
+    }
+
+    pub(crate) fn slice(element: RTy) -> RTy {
+        RTyKind::Slice(element).into()
+    }
+
+    pub(crate) fn tuple(parts: Vec<RTy>) -> RTy {
+        RTyKind::Tuple(parts).into()
+    }
+
+    pub(crate) fn fn_ptr(params: Vec<(crate::Mode, RTy)>, result: RTy) -> RTy {
+        RTyKind::FnPtr(params, result).into()
+    }
+
+    pub(crate) fn table(r#trait: &str) -> RTy {
+        RTyKind::Table(r#trait.into()).into()
+    }
+
+    pub(crate) fn record(arguments: usize) -> RTy {
+        RTyKind::Record(arguments).into()
     }
 
     pub(crate) fn is_runtime(&self) -> bool {
-        !matches!(self, RTy::Erased)
+        !matches!(**self, RTyKind::Erased)
+    }
+
+    /// The names of the declarations in it: structs, enums and traits.
+    pub(super) fn names(&self, each: Visit<'_>) {
+        match &**self {
+            RTyKind::Named { name, args } => {
+                each(name);
+                args.iter().for_each(|t| t.names(each));
+            }
+            RTyKind::Table(name) => each(name),
+            RTyKind::Package(t, groups) => {
+                t.names(each);
+                groups.iter().flatten().for_each(|name| each(name));
+            }
+            RTyKind::Tuple(ts) => ts.iter().for_each(|t| t.names(each)),
+            RTyKind::Ptr(t) | RTyKind::Array(t, _) | RTyKind::Slice(t) => t.names(each),
+            RTyKind::FnPtr(ps, r) => {
+                ps.iter().for_each(|p| p.1.names(each));
+                r.names(each);
+            }
+            RTyKind::Int { .. }
+            | RTyKind::Size { .. }
+            | RTyKind::Bool
+            | RTyKind::Char
+            | RTyKind::Float(_)
+            | RTyKind::Str
+            | RTyKind::Never
+            | RTyKind::Const(_)
+            | RTyKind::Erased
+            | RTyKind::Record(_) => {}
+        }
     }
 }
 
@@ -109,17 +276,17 @@ impl fmt::Display for RTy {
             }
             Ok(())
         };
-        match self {
-            RTy::Int { bits, signed } => write!(f, "{}{bits}", if *signed { "i" } else { "u" }),
-            RTy::Size { signed, .. } => f.write_str(if *signed { "isize" } else { "usize" }),
-            RTy::Bool => f.write_str("bool"),
-            RTy::Char => f.write_str("char"),
-            RTy::Float(w) => write!(f, "f{w}"),
-            RTy::Ptr(t) => write!(f, "Ptr<{t}>"),
-            RTy::Array(t, n) => write!(f, "[{t}; {n}]"),
-            RTy::Slice(t) => write!(f, "[{t}]"),
-            RTy::Str => f.write_str("str"),
-            RTy::Tuple(ts) => {
+        match &**self {
+            RTyKind::Int { bits, signed } => write!(f, "{}{bits}", if *signed { "i" } else { "u" }),
+            RTyKind::Size { signed, .. } => f.write_str(if *signed { "isize" } else { "usize" }),
+            RTyKind::Bool => f.write_str("bool"),
+            RTyKind::Char => f.write_str("char"),
+            RTyKind::Float(w) => write!(f, "f{w}"),
+            RTyKind::Ptr(t) => write!(f, "Ptr<{t}>"),
+            RTyKind::Array(t, n) => write!(f, "[{t}; {n}]"),
+            RTyKind::Slice(t) => write!(f, "[{t}]"),
+            RTyKind::Str => f.write_str("str"),
+            RTyKind::Tuple(ts) => {
                 f.write_str("(")?;
                 list(f, ts)?;
                 if ts.len() == 1 {
@@ -127,7 +294,7 @@ impl fmt::Display for RTy {
                 }
                 f.write_str(")")
             }
-            RTy::Named { name, args } => {
+            RTyKind::Named { name, args } => {
                 f.write_str(name)?;
                 if !args.is_empty() {
                     f.write_str("<")?;
@@ -136,7 +303,7 @@ impl fmt::Display for RTy {
                 }
                 Ok(())
             }
-            RTy::FnPtr(ps, r) => {
+            RTyKind::FnPtr(ps, r) => {
                 f.write_str("fn(")?;
                 for (i, (m, t)) in ps.iter().enumerate() {
                     if i > 0 {
@@ -151,15 +318,18 @@ impl fmt::Display for RTy {
                 }
                 write!(f, ") -> {r}")
             }
-            RTy::Never => f.write_str("!"),
-            RTy::Const(n) => write!(f, "{n}"),
-            RTy::Erased => f.write_str("_"),
-            RTy::Table(t) => write!(f, "table {t}"),
-            RTy::Record(n) => write!(f, "record {n}"),
-            RTy::Package(payload, groups) => {
+            RTyKind::Never => f.write_str("!"),
+            RTyKind::Const(n) => write!(f, "{n}"),
+            RTyKind::Erased => f.write_str("_"),
+            RTyKind::Table(t) => write!(f, "table {t}"),
+            RTyKind::Record(n) => write!(f, "record {n}"),
+            RTyKind::Package(payload, groups) => {
                 let bounds = groups
                     .iter()
-                    .map(|group| group.join("+"))
+                    .map(|group| {
+                        let group: Vec<&str> = group.iter().map(|name| &**name).collect();
+                        group.join("+")
+                    })
                     .collect::<Vec<_>>();
                 write!(f, "Any<|{}| {payload}>", bounds.join(", "))
             }
@@ -199,10 +369,7 @@ impl<'p> Cx<'p> {
     }
 
     pub(crate) fn impls(&self) -> c::kernel::Impls<'_, '_> {
-        c::kernel::Impls {
-            program: self.p,
-            scope: &[],
-        }
+        c::kernel::Impls::new(self.p, &[])
     }
 
     /// `t` with the type parameters `params` replaced as `s` says, each
@@ -478,10 +645,7 @@ impl<'p> Cx<'p> {
                             return kept;
                         }
                         let seen: Vec<Ty> = seen.iter().cloned().chain([kept.clone()]).collect();
-                        let impls = c::kernel::Impls {
-                            program: self.p,
-                            scope,
-                        };
+                        let impls = c::kernel::Impls::new(self.p, scope);
                         let fixed = scope
                             .iter()
                             .filter(|q| &q.name == a)
@@ -546,8 +710,8 @@ impl<'p> Cx<'p> {
         c::any::in_any(&[], binders)
     }
 
-    pub(super) fn package_groups(&self, binders: &[c::AnyBinder]) -> Result<Vec<Vec<String>>> {
-        c::any::in_any(&[], binders)
+    pub(super) fn package_groups(&self, binders: &[c::AnyBinder]) -> Result<Vec<Vec<Name>>> {
+        self.any_params(binders)
             .iter()
             .map(|p| {
                 super::bound_refs(self, p)
@@ -556,7 +720,7 @@ impl<'p> Cx<'p> {
                         if !bound.args.is_empty() {
                             return Err(unsupported("a trait value"));
                         }
-                        Ok(bound.r#trait)
+                        Ok(bound.r#trait.as_str().into())
                     })
                     .collect()
             })
@@ -566,32 +730,32 @@ impl<'p> Cx<'p> {
     /// The runtime type of a closed, normalized core type.
     pub(crate) fn rty(&self, t: &Ty) -> Result<RTy> {
         let all = |ts: &[Ty]| ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>();
-        Ok(match t {
+        Ok(RTy::from(match t {
             Ty::Int {
                 width,
                 signed,
                 size: true,
-            } => RTy::Size {
+            } => RTyKind::Size {
                 bits: *width,
                 signed: *signed,
             },
-            Ty::Int { width, signed, .. } => RTy::Int {
+            Ty::Int { width, signed, .. } => RTyKind::Int {
                 bits: *width,
                 signed: *signed,
             },
-            Ty::Bool => RTy::Bool,
-            Ty::Char => RTy::Char,
-            Ty::Float { width } => RTy::Float(*width),
-            Ty::Ptr { target } => RTy::Ptr(Box::new(self.rty(target)?)),
-            Ty::Array { elem, len } => RTy::Array(Box::new(self.rty(elem)?), number(len)?),
-            Ty::Const { arg } => RTy::Const(number(arg)?),
-            Ty::Slice { elem } => RTy::Slice(Box::new(self.rty(elem)?)),
-            Ty::Str => RTy::Str,
-            Ty::Tuple { elems, .. } => RTy::Tuple(all(elems)?),
+            Ty::Bool => RTyKind::Bool,
+            Ty::Char => RTyKind::Char,
+            Ty::Float { width } => RTyKind::Float(*width),
+            Ty::Ptr { target } => RTyKind::Ptr(self.rty(target)?),
+            Ty::Array { elem, len } => RTyKind::Array(self.rty(elem)?, number(len)?),
+            Ty::Const { arg } => RTyKind::Const(number(arg)?),
+            Ty::Slice { elem } => RTyKind::Slice(self.rty(elem)?),
+            Ty::Str => RTyKind::Str,
+            Ty::Tuple { elems, .. } => RTyKind::Tuple(all(elems)?),
             Ty::Named { name, args, .. } => {
                 let phantom = match (
-                    self.structs.get(name.as_str()),
-                    self.enums.get(name.as_str()),
+                    declared(&self.p.structs, name),
+                    declared(&self.p.enums, name),
                 ) {
                     (Some(d), _) => d.phantom,
                     (None, Some(d)) => d.phantom,
@@ -603,40 +767,40 @@ impl<'p> Cx<'p> {
                 // checker verified holds only Phantom parts, has no
                 // runtime representation
                 if phantom {
-                    return Ok(RTy::Erased);
+                    return Ok(RTyKind::Erased.into());
                 }
-                let r = RTy::Named {
-                    name: name.clone(),
+                let r = RTyKind::Named {
+                    name: name.as_str().into(),
                     args: all(args)?,
                 };
                 if let Some(n) = self.align_number(t)
                     && proverb_target::alignment(n).is_none()
                 {
-                    return Err(misaligned(&r, n));
+                    return Err(misaligned(&r.into(), n));
                 }
                 r
             }
-            Ty::FnPtr { modes, params, ret } => RTy::FnPtr(
+            Ty::FnPtr { modes, params, ret } => RTyKind::FnPtr(
                 modes
                     .iter()
                     .map(|m| super::link::mode(*m))
                     .zip(all(params)?)
                     .collect(),
-                Box::new(self.rty(ret)?),
+                self.rty(ret)?,
             ),
             Ty::ExternFn { .. } => return Err(unsupported("a C function pointer")),
             Ty::Assoc { .. } => {
                 return Err(unsupported("an associated type with no implementation"));
             }
-            Ty::Never => RTy::Never,
+            Ty::Never => RTyKind::Never,
             Ty::Param { .. } => return Err(unsupported("an unsubstituted type parameter")),
             // Logical trait values carry permissions only (core.any.held).
-            Ty::Any { .. } if t.is_logical() => RTy::Erased,
+            Ty::Any { .. } if t.is_logical() => RTyKind::Erased,
             Ty::Any { binders, body, .. } => {
-                RTy::Package(Box::new(self.rty(body)?), self.package_groups(binders)?)
+                RTyKind::Package(self.rty(body)?, self.package_groups(binders)?)
             }
-            Ty::Logical { .. } => RTy::Erased,
-        })
+            Ty::Logical { .. } => RTyKind::Erased,
+        }))
     }
 
     /// Whether a type is made of a struct declared with a number that is no
@@ -729,8 +893,8 @@ impl<'p> Cx<'p> {
             return None;
         };
         let (s, e) = (
-            self.structs.get(name.as_str()),
-            self.enums.get(name.as_str()),
+            declared(&self.p.structs, name),
+            declared(&self.p.enums, name),
         );
         let drop = s.map(|d| &d.drop).or_else(|| e.map(|d| &d.drop));
         drop?.as_deref()
@@ -755,7 +919,7 @@ impl<'p> Cx<'p> {
             } => (name, args, evidence),
             _ => return Ok(false),
         };
-        let Some(d) = self.structs.get(name.as_str()).filter(|d| !d.phantom) else {
+        let Some(d) = declared(&self.p.structs, name).filter(|d| !d.phantom) else {
             return Ok(false);
         };
         let s = bind(&d.type_params, args)?;
@@ -791,9 +955,7 @@ impl<'p> Cx<'p> {
         else {
             return Err(unsupported("a field of a value that is not a struct"));
         };
-        let d = self
-            .structs
-            .get(name.as_str())
+        let d = declared(&self.p.structs, name)
             .ok_or_else(|| unsupported("a field of a value that is not a struct"))?;
         let s = bind(&d.type_params, args)?;
         let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
@@ -837,7 +999,7 @@ impl<'p> Cx<'p> {
         let Ty::Named { name, .. } = t else {
             return None;
         };
-        if !self.enums.get(name.as_str())?.union {
+        if !declared(&self.p.enums, name)?.union {
             return None;
         }
         match self.enum_variants(t).ok()?.as_slice() {
@@ -860,9 +1022,7 @@ impl<'p> Cx<'p> {
         else {
             return Err(unsupported("a variant of a value that is not an enum"));
         };
-        let d = self
-            .enums
-            .get(name.as_str())
+        let d = declared(&self.p.enums, name)
             .ok_or_else(|| unsupported("a variant of a value that is not an enum"))?;
         let s = bind(&d.type_params, args)?;
         let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);

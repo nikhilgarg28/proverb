@@ -1,0 +1,13 @@
+{
+  "question": "Is a boxed trait value dropped where its allocator is?",
+  "spec": [
+    "values.drop.discard"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::Malloc;\n\npub trait Shape { fn area(&self) -> u32; }\npub fn one(b: Any<|S: Shape| -> Box<S, Malloc>>) needs(&mut Malloc) {}\npub fn all(v: Vec<Any<|S: Shape| -> Box<S, Malloc>>, Malloc>) needs(&mut Malloc) {}\n"
+  }
+}

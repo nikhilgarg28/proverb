@@ -1,0 +1,13 @@
+{
+  "question": "Can a loop whose clock stands still give its fibers a fair share of a frame?",
+  "spec": [
+    "rt.own.loop"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber::{Fifo, ReadyFiber, Runtime, System};\n\nfn frame(rt: &mut Runtime<Fifo<ReadyFiber>, System>) needs(&mut Suspend) {\n    for _ in 0u32..100 {\n        if !rt.run_turn() { return; }              // none of them can run\n    }\n}\n"
+  }
+}

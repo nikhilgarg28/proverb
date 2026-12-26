@@ -20,9 +20,13 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
+pub use bodies::{Bodies, SharedBody};
+mod signatures;
 use serde::{Deserialize, Serialize};
+pub use signatures::Signatures;
 
 /// A term of the logic (`Kernel.KTm`): the id of its node in the store
 /// the program's terms are in ([`terms`]). It reads and writes as its tree
@@ -1818,7 +1822,7 @@ fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::St
         std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let program = terms::with_store(&mut st, || {
+        let program: Program = terms::with_store(&mut st, || {
             serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
         })
         .expect("the exported prelude reads as a program");
@@ -1851,7 +1855,7 @@ pub struct Program {
     /// definitions.
     #[serde(default)]
     pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
-    pub definitions: LayeredVec<Definition>,
+    pub definitions: crate::proof_kernel::Definitions,
     /// The snapshot types of the structs, enums and unions that have one
     /// (`Kernel.Program.snaps`). `inductives` and `definitions` have what the
     /// proof kernel admits for each ([`snaps::SnapDecl`]). A stored library
@@ -1863,11 +1867,11 @@ pub struct Program {
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
     pub impls: LayeredVec<Impl>,
-    pub fns: LayeredVec<(String, FnSig)>,
+    pub fns: Signatures,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
-    pub bodies: LayeredVec<(String, Stmt)>,
+    pub bodies: Bodies,
     #[serde(default)]
     pub statics: LayeredVec<StaticDecl>,
     /// The standard library's declarations bound to the prelude's by
@@ -1973,12 +1977,14 @@ impl Program {
     ) -> Result<Program, String> {
         let mut out = self.without_body_terms(st);
         logic.with_store(st, |env| {
-            for d in &mut out.definitions {
+            let mut defs = std::mem::take(&mut out.definitions).into_vec();
+            for d in &mut defs {
                 if env.is_proof(d)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }
             }
+            out.definitions = defs.into();
             Ok::<(), String>(())
         })?;
         Ok(out)
@@ -2028,18 +2034,15 @@ impl Program {
             pointer_width: self.pointer_width,
             scalar_align: self.scalar_align,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
-            definitions: self
-                .definitions
-                .into_suffix(base.definitions.len())
-                .collect(),
+            definitions: self.definitions.suffix(base.definitions.len()),
             snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
             impls: self.impls.into_suffix(base.impls.len()).collect(),
-            fns: self.fns.into_suffix(base.fns.len()).collect(),
+            fns: self.fns.suffix(base.fns.len()),
             erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
-            bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
+            bodies: self.bodies.suffix(base.bodies.len()),
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
@@ -2069,30 +2072,75 @@ impl Program {
         self.statics.freeze();
     }
 
+    /// Make a copy of the program, and a comparison with one, cost only
+    /// what differs: its own declarations move to shared pages, and the
+    /// library's stay as they are.
+    pub fn share_clients(&mut self) {
+        let Program {
+            pointer_width: _,
+            scalar_align: _,
+            inductives,
+            definitions,
+            snaps,
+            structs,
+            enums,
+            traits,
+            impls,
+            fns,
+            erased_fns,
+            bodies,
+            statics,
+            bound,
+            reserved,
+            scope_trait: _,
+            scope_trait_mut: _,
+        } = self;
+        inductives.share_clients();
+        definitions.share_clients();
+        snaps.share_clients();
+        structs.share_clients();
+        enums.share_clients();
+        traits.share_clients();
+        impls.share_clients();
+        fns.share_clients();
+        erased_fns.share_clients();
+        bodies.share_clients();
+        statics.share_clients();
+        bound.share_clients();
+        reserved.share_clients();
+    }
+
     /// Every declaration retained from a checked library, in order.
     /// Test before deriving any local declarations or skipping checks.
     pub(super) fn extends_library(&self, base: &Program) -> bool {
-        // a base that names no width, as the prelude, is for every target
-        (base.pointer_width.is_none()
-            || (self.pointer_width == base.pointer_width && self.scalar_align == base.scalar_align))
-            && self.inductives.starts_with(&base.inductives)
-            && self.definitions.starts_with(&base.definitions)
-            && self.snaps.starts_with(&base.snaps)
-            && self.structs.starts_with(&base.structs)
-            && self.enums.starts_with(&base.enums)
-            && self.traits.starts_with(&base.traits)
-            && self.impls.starts_with(&base.impls)
-            && self.fns.starts_with(&base.fns)
-            && self.erased_fns.starts_with(&base.erased_fns)
-            && self.bodies.starts_with(&base.bodies)
-            && self.statics.starts_with(&base.statics)
-            && self.bound.starts_with(&base.bound)
-            && self.reserved.starts_with(&base.reserved)
+        let keeps = |mine: &Option<String>, base: &Option<String>| base.is_none() || mine == base;
+        let extends = || {
+            // a base that names no width, as the prelude, is for every target
+            (base.pointer_width.is_none()
+                || (self.pointer_width == base.pointer_width
+                    && self.scalar_align == base.scalar_align))
+                && keeps(&self.scope_trait, &base.scope_trait)
+                && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
+                && self.inductives.starts_with(&base.inductives)
+                && self.definitions.starts_with(&base.definitions)
+                && self.snaps.starts_with(&base.snaps)
+                && self.structs.starts_with(&base.structs)
+                && self.enums.starts_with(&base.enums)
+                && self.traits.starts_with(&base.traits)
+                && self.impls.starts_with(&base.impls)
+                && self.fns.starts_with(&base.fns)
+                && self.erased_fns.starts_with(&base.erased_fns)
+                && self.bodies.starts_with(&base.bodies)
+                && self.statics.starts_with(&base.statics)
+                && self.bound.starts_with(&base.bound)
+                && self.reserved.starts_with(&base.reserved)
+        };
+        exactly(extends)
     }
 
     pub fn linked_after(mut self, library: &Program) -> Program {
         let fns: std::collections::HashSet<&str> =
-            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+            library.fns.names().map(String::as_str).collect();
         let inductives: std::collections::HashSet<&str> =
             library.inductives.iter().map(|i| i.name.as_str()).collect();
         self.fns.retain(|(n, _)| !fns.contains(n.as_str()));
@@ -2318,10 +2366,13 @@ pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
+pub mod lookup;
 pub mod lower;
 pub mod mentions;
 mod names;
+mod naming;
 pub mod print;
+mod retyped;
 pub mod snaps;
 pub mod terms;
 pub mod tree;
