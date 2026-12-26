@@ -72,8 +72,7 @@ def main (args : List String) : IO UInt32 := do
   | ["fuzz", first, count, dir] =>
       let (some first, some count) := (first.toNat?, count.toNat?)
         | IO.eprintln "usage: export fuzz <first seed> <count> <dir>"; pure 1
-      Lean.initSearchPath (← Lean.findSysroot)
-      let env ← Lean.importModules #[{module := `Init}] {}
+      let env ← Proverb.ProofKernel.initial
       IO.FS.createDirAll dir
       let base := Export.base env
       let prelude := base.exported
@@ -111,8 +110,7 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"wrote {count} programs and {count} with a planted mistake to {dir}, {rejected} wrong verdicts"
       pure (if rejected == 0 then 0 else 1)
   | "chapter13" :: dir :: prefixes =>
-      Lean.initSearchPath (← Lean.findSysroot)
-      let env ← Lean.importModules #[{module := `Init}] {}
+      let env ← Proverb.ProofKernel.initial
       IO.FS.createDirAll dir
       let base := Export.base env
       let prelude := base.exported

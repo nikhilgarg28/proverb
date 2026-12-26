@@ -5,5 +5,5 @@ struct Stack<T> { head: Option<Box<Node<T>, Malloc>> }
 
 fn push<T>(s: &mut Stack<T>, x: T) {
     let old = s.head;                                      // s is open
-    s.head = Some(Box::new(Node { elem: x, next: old }));  // s is whole
+    s.head = Some(Box::new(Node { elem: x, next: old }).or_abort());  // s is whole
 }

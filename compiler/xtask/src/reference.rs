@@ -580,6 +580,10 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             ty_text(v, w, r)
         ),
         Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
+        Kind::Entry(t, gives) => {
+            let word = if gives { "gives" } else { "needs" };
+            format!("{word} {}", ty_text(v, w, t))
+        }
         Kind::Numeral(n) => n.to_string(),
         Kind::ValueParam(i) => format!("param{i}"),
         Kind::FieldParam(i) => format!("field{i}"),
