@@ -1,0 +1,13 @@
+{
+  "question": "Do qualified, imported and prelude Some types leave the Option constructor in scope?",
+  "spec": [
+    "mod.prelude",
+    "mod.std.builtin",
+    "syntax.any.type"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::any::Some as Hidden;\n\ntrait Show {}\nstruct Num {}\nimpl Show for Num {}\n\nfn one() -> std::any::Some<|S: Show| -> S> { Num {} }\nfn two() -> Hidden<|S: Show| -> S> { one() }\nfn three() -> Option<Some<|S: Show| -> S>> { Some(two()) }\n"
+  }
+}

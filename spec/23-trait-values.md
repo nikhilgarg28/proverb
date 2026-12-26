@@ -210,15 +210,6 @@ in every build profile.
 
 ## Static trait values (`Some`)
 
-`Some<|S: B| -> Body>` is written as a trait value type is
-([gen.any.type](23-trait-values.md)) and means the same thing to the code
-that sees it: a value of `Body` for some type `S` that satisfies `B`, with
-nothing known of `S` but `B`. The difference is where `S` lives. A value of
-an `Any` type carries its witnesses' tables when the program runs. A value
-of a `Some` type carries nothing: the compiler knows its hidden type at
-every place it compiles, and only the code that reads the type is kept from
-knowing it.
-
 ### The type
 
 r[gen.some.type]
