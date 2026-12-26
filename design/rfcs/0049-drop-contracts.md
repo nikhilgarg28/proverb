@@ -274,7 +274,7 @@ Expectation changes that the build makes with the owner's label:
 - **`Merged` as a shorthand for the tuple without doubles.** See above: which parts are doubles can't always be decided, and the number of pointers would depend on it.
 - **Needs lists**, a new kind of trait member that names several borrowed permissions with their modes. It was the first version of this RFC. It would also close the gap that stays with `Merged`. The owner judged it too much for the language.
 - **One `Needs`, borrowed with `&`.** A `drop` could then neither free memory nor wait.
-- **An exception for `Malloc`**, or for every permission that anyone may make: `Vec<u8, Malloc>` would then be `Discard`, and the short `first` would take it. The owner refused it. One rule for all allocators is simpler. Once nothing makes a missing `&mut Malloc` (N8), a signature also shows that the function may free memory.
+- **An exception for `Malloc`**, or for every permission that anyone may make: `Vec<u8, Malloc>` would then be `Discard`, and the short `first` would take it. The owner refused it. One rule for all allocators is simpler.
 - **One type for tuples with the same parts.** `((), ())` would be `()`, and an adapter over two things without needs would meet a bound `Needs = ()`. But a generic contract about `p.1` would speak of another component once the first one is a tuple. Nothing here needs it.
 - **A tuple or a closure with such a part is linear.** This was the rule in the first versions. `Vec` could then be dropped and `(Vec, u32)` couldn't.
 - **A `Drop` that follows from the fields.** Less to write, but a private field would change what a type asks of its users.
@@ -291,9 +291,9 @@ I know of no language in which an implicit drop is checked against what the call
 
 ## Unresolved questions
 
-The owner has answered most choices. The [issue](../../issues/drop-needs-and-gives.md) lists them, and what the text settles without having asked. One is open:
+The owner has answered the choices. The [issue](../../issues/drop-needs-and-gives.md) lists them, and what the text settles without having asked.
 
-- N8: does the compiler go on making a missing `&mut Malloc` at a call (`fn.contract.ambient`, RFC 0090)? As long as it does, it makes one at a drop too, because a drop is a call. The rules and examples here hold either way.
+The compiler goes on making a missing `&mut Malloc` at a call (`fn.contract.ambient`, RFC 0090), and so at a drop too, because a drop is a call. [An issue](../../issues/ambient-permissions.md) keeps the question whether it should. The rules and examples here hold either way.
 
 Left for later:
 

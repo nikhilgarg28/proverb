@@ -12,8 +12,8 @@ permission types, and should every trait that leaves borrowed
 permissions to its implementations state them as `Needs` and `NeedsMut`,
 as
 [RFC 0049](../design/rfcs/0049-drop-contracts.md) proposes? The table has
-all the choices. N8 is open. The entry of 2026-12-26 on the review lists what
-the text settles without having asked.
+all the choices, which are made, but for N4, left for later. The entry of
+2026-12-26 on the review lists what the text settles without having asked.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -24,7 +24,7 @@ the text settles without having asked.
 | N5 | When are a scope's permissions let go, against the drops of its run-time values? | (a) After them: each drop may use any permission of the scope. (b) In declaration order with everything else: `let e = entry(); let mut j = journal();` is then rejected | **Decided 2026-12-10: (a)**, `values.drop.order` |
 | N6 | Are tuples of permissions one type if their parts are the same, so that `((), ())` is `()`? | (a) Yes. (b) No: types are compared as written. An entry is still found part by part, and one without parts asks for nothing | (b) since 2026-12-26, before: (a). It is how types are compared today, and nothing here needs more, so the question is withdrawn |
 | N7 | Is a container over `Malloc` `Discard`, so that any code may let it go, since anyone may make a `Malloc`? | (a) Yes, as is every type whose `drop` needs only ambient permissions. (b) No: a `Vec` is dropped where its allocator is in scope, whichever that is | **Decided 2026-12-26: (b)** |
-| N8 | Does the compiler go on making a missing `&mut Malloc` at a call (`fn.contract.ambient`, RFC 0090)? Blocks nothing here | (a) Yes. (b) No: `Ambient` is removed, and a function that uses `Malloc` lists it | (b), so that `Malloc` is passed like any other allocator |
+| N8 | Does the compiler go on making a missing `&mut Malloc` at a call (`fn.contract.ambient`, RFC 0090)? Blocks nothing here | (a) Yes. (b) No: `Ambient` is removed, and a function that uses `Malloc` lists it | **Decided 2026-12-26: (a) for now.** [An issue](ambient-permissions.md) keeps the question |
 | N9 | May two parts that borrow the same permission mutably be combined? | (a) No, as in the first versions. (b) Yes, by a type `Merged<A, B>` that asks for each side separately. (c) A rule for `drop` alone | **Decided 2026-12-26: (b)**, `perm.merged` |
 
 ## Log
@@ -161,7 +161,8 @@ The last two follow from the owner's decisions and were not asked separately.
 
 `Malloc` is an ambient permission: anyone may make one, and the compiler does so where a call lacks it. It was proposed that a type whose `drop` needs only ambient permissions be `Discard` (N7), so that `fn first<T>(a: T, b: T) -> T` takes a `Vec` over `Malloc`. The owner refused: the compiler should not treat `Malloc` in a special way, and a `Vec` can be dropped as long as what its `drop` needs is in scope.
 
-That raises N8. `Malloc` is the only type in std that is ambient.
+That raised N8. `Malloc` is the only type in std that is ambient. The owner keeps this for now, and
+[ambient-permissions.md](ambient-permissions.md) is for looking at it again.
 
 ### 2026-12-26, third adversarial review
 
