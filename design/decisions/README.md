@@ -190,6 +190,7 @@ when it is out of date.
 | [`let` may take a proof apart in any function, when it names only proofs](let-takes-a-proof-apart-in-running-code.md) | 2026-12-25 05:47Z | `logic.prop.match.let` | — |
 | [Library functions have kernel-checked bodies; no binding std fns to prelude definitions](library-fns-have-kernel-checked-bodies.md) | 2026-12-09 | std | D24 |
 | [`linear` considers at most 64 facts and 64 atoms, twice as many as before](linear-considers-64-facts-and-atoms.md) | 2026-12-24 12:02Z | `logic.hole.linear.facts` | — |
+| [RFC 0090's example of a fact about a struct that holds itself through `Box` becomes an accepted one, since RFC 0108 gives the struct a snapshot type](list-value-example-is-accepted.md) | 2026-12-26 00:27Z | `mem.containers`, `types.snapshot.recursive` | — |
 | [Agent, on Nikhil's deferral: only `enter` of `Lending` and `LendingMut` may return the key that `begin_shared` or `begin_mutable` gives; both stay private to `std::lifetime` and std is reviewed for it](loan-key-returned-only-by-enter.md) | 2026-12-23 | `std::lifetime`, ch10 `life.lend` (no change of text) | — |
 | [Logic fns sealed everywhere unless `open logic fn`; `open` a qualifier dictated by the trait; `unfold E;` = `rewrite E => unfold!(E);` (RFC 0063)](logic-fns-sealed-unless-open.md) | 2026-12-12 08:2xZ | ch05, ch22 | D61 |
 | [Logic trait members = witness record (Core-only)](logic-trait-members-witness-record.md) | 2026-12-09 | Core | D19 |
