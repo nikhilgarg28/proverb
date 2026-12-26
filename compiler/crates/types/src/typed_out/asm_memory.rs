@@ -23,14 +23,16 @@ impl<'a> Emit<'a> {
         Ok(Some(self.node_expr(e, ty, t::ExprKind::Address { place })))
     }
 
-    /// `a.mem(&p)` as an argument of an instruction.
-    pub(super) fn memory_operand(&mut self, a: Node<'a>, m: Mode) -> R<Option<t::Expr>> {
-        if self.logic {
-            return Ok(None);
+    /// The address that the input `a` is.
+    pub(super) fn address(&mut self, a: Node<'a>) -> R<Option<t::Address>> {
+        match Operand::address(a, self.text) {
+            Some(operand) => self.address_of(a, &operand),
+            None => Ok(None),
         }
-        let Some(operand) = Operand::of(a, self.text) else {
-            return Ok(None);
-        };
+    }
+
+    /// The address of an operand, if its base is a register.
+    fn address_of(&mut self, a: Node<'a>, operand: &Operand<'a>) -> R<Option<t::Address>> {
         let Some(holds) = self.held_ty(operand.base) else {
             return Ok(None);
         };
@@ -42,8 +44,29 @@ impl<'a> Emit<'a> {
             Some((register, scale)) => Some((self.held(register, register, holds)?, scale)),
             None => None,
         };
-        let (Some(offset), Some((place, _))) = (operand.offset(self.text), operand.place()) else {
-            return unsupported(a, "a memory operand with a part missing");
+        let Some(offset) = operand.offset(self.text) else {
+            return unsupported(a, "an address with a constant of another form");
+        };
+        Ok(Some(t::Address {
+            base,
+            index,
+            offset,
+        }))
+    }
+
+    /// `a.mem(&p)` as an argument of an instruction.
+    pub(super) fn memory_operand(&mut self, a: Node<'a>, m: Mode) -> R<Option<t::Expr>> {
+        if self.logic {
+            return Ok(None);
+        }
+        let Some(operand) = Operand::of(a, self.text) else {
+            return Ok(None);
+        };
+        let Some(address) = self.address_of(a, &operand)? else {
+            return Ok(None);
+        };
+        let Some((place, _)) = operand.place() else {
+            return unsupported(a, "a memory operand that lends nothing");
         };
         let outside = std::mem::replace(&mut self.asm_place, true);
         let place = self.expr(place);
@@ -61,9 +84,7 @@ impl<'a> Emit<'a> {
             },
         };
         let memory = t::Memory {
-            base,
-            index,
-            offset,
+            address,
             operand: self.node_expr(a, ty, lent),
         };
         let kind = t::ExprKind::Memory(Box::new(memory));

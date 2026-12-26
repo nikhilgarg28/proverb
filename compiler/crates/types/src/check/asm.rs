@@ -477,9 +477,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match a.kind() {
             K::PathExpr if self.names_register(a) => {
                 let register = self.check(a, None);
-                self.register_holds(register)
+                let holds = self.register_holds(register)?;
+                let part = matches!(
+                    self.kind(formal),
+                    Kind::Int(IntTy::U8 | IntTy::U16 | IntTy::U32 | IntTy::Usize)
+                );
+                let smaller = part || self.takes_address(formal);
+                let general = self.kind(holds) == Kind::Int(IntTy::U64);
+                Some(if general && smaller { formal } else { holds })
             }
-            K::MethodCall if self.read_of(a).is_some() => None,
+            K::MethodCall if self.read_of(a).is_some() => self.asm_read_operand(a, formal),
             K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr | K::LabelExpr => None,
             _ => {
                 self.asm_other(a);
@@ -488,6 +495,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(formal)
             }
         }
+    }
+
+    /// `r.u32()` as an input: a read of another integer type than the
+    /// parameter's is not converted, but written in another way.
+    fn asm_read_operand(&mut self, a: Node<'r>, formal: Ty) -> Option<Ty> {
+        let read = self.check(a, None);
+        let (Kind::Int(takes), Kind::Int(reads)) = (self.kind(formal), self.kind(read)) else {
+            return Some(read);
+        };
+        if takes == reads {
+            return Some(read);
+        }
+        let register = self.read_of(a)?.text(self.text);
+        let (takes, reads) = (self.show(formal), self.show(read));
+        let help = if takes == "u64" {
+            format!("write `{register}`, the whole register")
+        } else {
+            format!("write `{register}.{takes}()`")
+        };
+        self.report(
+            Diagnostic::new(
+                codes::MISMATCH,
+                format!("expected `{takes}`, found `{reads}`"),
+                a.span(),
+                format!("this is `{reads}`"),
+            )
+            .help(help),
+        );
+        Some(formal)
     }
 
     /// The type of the place in memory that an argument for a parameter of

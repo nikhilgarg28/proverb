@@ -64,11 +64,10 @@ fn args(args: &[Arg], p: Is<'_>) -> bool {
         Arg::Val { o } => o.mentions(p),
         Arg::Shr { p: q } | Arg::Mut { p: q } | Arg::Mem { p: q, .. } => q.mentions(p),
         Arg::MemAt { p: q, at, .. } => {
-            q.mentions(p)
-                || at.base.mentions(p)
-                || at.index.iter().any(|(o, _)| o.mentions(p))
-                || p.tm(&at.proof)
+            q.mentions(p) || at.sum.registers().any(|o| o.mentions(p)) || p.tm(&at.proof)
         }
+        Arg::Part { p: q, proof, .. } => q.mentions(p) || proof.iter().any(|t| p.tm(t)),
+        Arg::Addr { sum } => sum.registers().any(|o| o.mentions(p)),
         Arg::Group { ps, proofs, .. } => {
             ps.iter().any(|q| q.mentions(p)) || proofs.iter().any(|ts| terms(ts, p))
         }

@@ -20,4 +20,17 @@ pub union Mem<T: Copy> {
     Set(T),
 }
 
+// An address as a number, for an instruction that computes one and reads no
+// memory: `lea(&mut rax, rdi.index(rcx, 4).at(8))`. Only the compiler makes
+// one, of what registers hold.
+pub struct Address {
+    sum: u64,
+}
+
+impl Address {
+    pub logic fn get(self) -> Nat {
+        self.sum
+    }
+}
+
 pub mod x86_64;

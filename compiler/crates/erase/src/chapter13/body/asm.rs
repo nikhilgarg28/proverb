@@ -57,12 +57,52 @@ pub(super) struct Block<'s> {
     start: (usize, usize),
 }
 
+/// An operand as the assembler writes it.
+struct Written<'p> {
+    text: String,
+    /// The general register that it is, whose parts have names too.
+    register: Option<&'p c::Register>,
+}
+
+impl From<String> for Written<'_> {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            register: None,
+        }
+    }
+}
+
+/// The name of the lowest `bits` bits of a general register
+/// (`asm.instr.text`).
+fn part_name(r: &c::Register, bits: u32) -> Option<String> {
+    if bits == 64 {
+        return Some(r.name.clone());
+    }
+    let x = r.name.get(1..)?;
+    Some(match (&*r.arch, bits) {
+        // `r8` to `r15`, then the eight with names of their own
+        ("x86_64", _) if x.bytes().all(|b| b.is_ascii_digit()) => match bits {
+            32 => format!("{}d", r.name),
+            16 => format!("{}w", r.name),
+            8 => format!("{}b", r.name),
+            _ => return None,
+        },
+        ("x86_64", 32) => format!("e{x}"),
+        ("x86_64", 16) => x.to_owned(),
+        ("x86_64", 8) => format!("{}l", x.strip_suffix('x').unwrap_or(x)),
+        ("aarch64", 32) => format!("w{x}"),
+        _ => return None,
+    })
+}
+
 /// The text of an instruction with `{x}` replaced by the operand of its
-/// parameter `x` (`asm.instr`).
+/// parameter `x`, and `{x:32}` by the name of the lowest 32 bits of the
+/// register that it is (`asm.instr.text`).
 fn instruction_line<'a>(
     text: &str,
     params: impl Iterator<Item = &'a String> + Clone,
-    operands: &[String],
+    operands: &[Written<'_>],
 ) -> Result<String> {
     let mut parts = text.split('{');
     let mut line = parts.next().unwrap_or_default().to_owned();
@@ -70,10 +110,22 @@ fn instruction_line<'a>(
         let Some((x, after)) = part.split_once('}').filter(|(_, a)| !a.contains('}')) else {
             return Err(unsupported("a brace in an instruction's text"));
         };
-        let Some((_, operand)) = params.clone().zip(operands).find(|(p, _)| *p == x) else {
+        let (x, bits) = match x.split_once(':') {
+            Some((x, bits)) => (x, Some(bits)),
+            None => (x, None),
+        };
+        let operand = params.clone().zip(operands).find(|(p, _)| *p == x);
+        let written = operand.and_then(|(_, o)| match bits {
+            None => Some(o.text.clone()),
+            Some(bits) => {
+                let bits = bits.parse().ok().filter(|b| *b < 64)?;
+                part_name(o.register?, bits)
+            }
+        });
+        let Some(written) = written else {
             return Err(unsupported("an instruction's text that names no operand"));
         };
-        line.push_str(operand);
+        line.push_str(&written);
         line.push_str(after);
     }
     Ok(line)
@@ -324,7 +376,7 @@ impl<'p> Fx<'_, 'p> {
     }
 
     /// An address as the assembler of `arch` writes it (`core.asm.mem.at`).
-    fn address_text(&mut self, arch: &str, a: &c::MemAddr) -> Result<String> {
+    fn address_text(&mut self, arch: &str, a: &c::AddrSum) -> Result<String> {
         let mut name = |o: &c::Operand| {
             let c::Operand::Copy { p } = o else {
                 return Err(unsupported("a part of an address that is no register"));
@@ -386,7 +438,7 @@ impl<'p> Fx<'_, 'p> {
     /// An operand as the assembler writes it: a register's name, or a
     /// constant in decimal (`asm.operand`), or a place in memory by its
     /// number ([`AsmMemory`]).
-    fn asm_operand(&mut self, b: &mut Block<'_>, a: &CArg) -> Result<String> {
+    fn asm_operand(&mut self, b: &mut Block<'_>, a: &CArg) -> Result<Written<'p>> {
         let place = match a {
             CArg::Mem { m, p } => {
                 let PlaceL::Whole(place, _) = self.place(p)? else {
@@ -406,7 +458,7 @@ impl<'p> Fx<'_, 'p> {
                     };
                     if *listed == place {
                         *w |= written;
-                        return Ok(format!("{{{n}}}"));
+                        return Ok(format!("{{{n}}}").into());
                     }
                     let mut steps = listed.path.iter().zip(&place.path);
                     if listed.root == place.root && steps.all(|(x, y)| x == y) {
@@ -415,14 +467,29 @@ impl<'p> Fx<'_, 'p> {
                         ));
                     }
                 }
-                return Ok(b.operand(AsmMemory::Place { place, written }));
+                return Ok(b.operand(AsmMemory::Place { place, written }).into());
             }
             CArg::MemAt { p, at, .. } => {
                 let t = self.type_at(p)?;
-                let text = self.address_text(b.arch, at)?;
+                let text = self.address_text(b.arch, &at.sum)?;
                 let t = self.rty(&t)?;
                 let ty = self.type_id(t);
-                return Ok(b.operand(AsmMemory::Address { text, ty }));
+                return Ok(b.operand(AsmMemory::Address { text, ty }).into());
+            }
+            CArg::Addr { sum } => return Ok(self.address_text(b.arch, sum)?.into()),
+            CArg::Part { ty, p, .. } => {
+                let (Some(x), Ty::Int { width, .. }) = (p.register_root(), ty) else {
+                    return Err(unsupported("a part of a register"));
+                };
+                let register = self.register(x)?;
+                // the parts of 8 and 16 bits are named as those of 32 there
+                let bits = match &*register.arch {
+                    "aarch64" => (*width).max(32),
+                    _ => *width,
+                };
+                return part_name(register, bits)
+                    .map(Written::from)
+                    .ok_or_else(|| unsupported("a part of a register"));
             }
             CArg::Mut { p } | CArg::Shr { p } => p,
             CArg::Val {
@@ -436,14 +503,20 @@ impl<'p> Fx<'_, 'p> {
                     Operand::Integer { value, .. } => value.to_string(),
                     Operand::Bool(b) => u8::from(b).to_string(),
                     _ => return Err(unsupported("an operand of an instruction")),
-                });
+                }
+                .into());
             }
             _ => return Err(unsupported("an operand of an instruction")),
         };
         let Some(x) = place.register_root() else {
             return Err(unsupported("an operand of an instruction"));
         };
-        Ok(self.register(x)?.name.clone())
+        let register = self.register(x)?;
+        let general = !register.flag && matches!(a, CArg::Mut { .. } | CArg::Shr { .. });
+        Ok(Written {
+            text: register.name.clone(),
+            register: general.then_some(register),
+        })
     }
 
     /// A group of labels. Each child is a piece of the text. The one that
@@ -540,7 +613,7 @@ impl<'p> Fx<'_, 'p> {
                     return Err(unsupported("a jump to a label of no block"));
                 };
                 let to = if b.piece.order < *n { 'f' } else { 'b' };
-                operands.push(format!("{}{to}", label_number(*n)));
+                operands.push(format!("{}{to}", label_number(*n)).into());
             }
             (None, None) => {}
             _ => return Err(unsupported("a jump that goes nowhere")),

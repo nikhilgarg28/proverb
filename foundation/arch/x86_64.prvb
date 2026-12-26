@@ -3,7 +3,8 @@
 // A register is an ordinary value of a union that says whether it holds
 // something. `Set` and `Unset` do not exist at run time.
 
-use foundation::arch::{Mem, num};
+use foundation::arch::{Address, Mem, num};
+use foundation::logical::pow;
 
 // One empty struct for each register, so each has a type of its own.
 pub mod names {
@@ -195,6 +196,42 @@ fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
 pub trusted "Intel SDM, MOV"
 fn mov_mem(d: &mut Mem<u64>, s: u64) gives(@(final!(d) === Mem::Set(s)));
 
+// An instruction on 4 bytes sets the upper half of its register to 0.
+#[instruction("mov {d:32}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov32<D: General>(d: &mut Gpr<D>, s: u32) gives(@(final!(d) === Gpr::Set(s)));
+
+#[instruction("mov {d}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov32_mem(d: &mut Mem<u32>, s: u32) gives(@(final!(d) === Mem::Set(s)));
+
+// One on 1 byte keeps the bytes above.
+#[instruction("mov {d:8}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov8<D: General>(d: &mut Gpr<D>, s: u8)
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).u8() === s),
+        @(matches!(d, Gpr::Set(_)) ==> final!(d).get() + d.u8() === d.get() + s),
+    );
+
+#[instruction("mov {d}, {s}")]
+pub trusted "Intel SDM, MOV"
+fn mov8_mem(d: &mut Mem<u8>, s: u8) gives(@(final!(d) === Mem::Set(s)));
+
+#[instruction("movzx {d:32}, {s}")]
+pub trusted "Intel SDM, MOVZX"
+fn movzx8<D: General>(d: &mut Gpr<D>, s: u8) gives(@(final!(d) === Gpr::Set(s)));
+
+// The address itself, with no access to memory.
+#[instruction("lea {d}, {a}")]
+pub trusted "Intel SDM, LEA"
+fn lea<D: General>(d: &mut Gpr<D>, a: Address)
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === a.get()),
+    );
+
 // The flags after an instruction that sets all of them are its result: `z`
 // says whether it is 0 and `g` its highest bit. Nothing is said yet of what the
 // overflow and the parity flag hold.
@@ -225,6 +262,34 @@ fn add<D: General>(d: &mut Gpr<D>, s: u64)
         @(!final!(z).get() ==> 0 < final!(d).get()),
         @(final!(g).get() ==> 9223372036854775808 <= final!(d).get()),
         @(!final!(g).get() ==> final!(d).get() < 9223372036854775808),
+    );
+
+// `d = d + s` on the lowest 4 bytes, with the carry in `c`.
+#[instruction("add {d:32}, {s}")]
+pub trusted "Intel SDM, ADD"
+fn add32<D: General>(d: &mut Gpr<D>, s: u32)
+    needs(
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(matches!(d, Gpr::Set(_))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() < 4294967296),
+        @(matches!(final!(c), Flag::Set(_))),
+        @(matches!(final!(z), Flag::Set(_))),
+        @(matches!(final!(g), Flag::Set(_))),
+        @(matches!(final!(o), Flag::Set(_))),
+        @(matches!(final!(p), Flag::Set(_))),
+        @(num(final!(c).get()) <= 1),
+        @(final!(d).get() + num(final!(c).get()) * 4294967296 === d.u32() + s),
+        @(final!(z).get() ==> final!(d).get() === 0),
+        @(!final!(z).get() ==> 0 < final!(d).get()),
+        @(final!(g).get() ==> 2147483648 <= final!(d).get()),
+        @(!final!(g).get() ==> final!(d).get() < 2147483648),
     );
 
 // `d = d + s + c`, with the carry in `c`.
@@ -467,6 +532,36 @@ fn mul(b: u64)
         @(final!(c).get() ==> 0 < final!(hi).get()),
         @(!final!(c).get() ==> final!(hi).get() === 0),
         @(final!(o).get() === final!(c).get()),
+    );
+
+// `d` shifted left by the lowest 6 bits of `rcx`. Nothing is known of the flags.
+#[instruction("shl {d}, cl")]
+pub trusted "Intel SDM, SHL"
+fn shl_cl<D: General>(d: &mut Gpr<D>)
+    needs(
+        n: Rcx,
+        c: &mut Carry,
+        z: &mut Zero,
+        g: &mut Sign,
+        o: &mut Overflow,
+        p: &mut Parity,
+        @(matches!(n, Gpr::Set(_))),
+        @(matches!(d, Gpr::Set(_))),
+    )
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).get() === d.get() * pow(2, n.u8() % 64) % 18446744073709551616),
+    );
+
+// The lowest byte says what the carry flag is, and the bytes above are kept.
+#[instruction("setb {d:8}")]
+pub trusted "Intel SDM, SETcc"
+fn setb<D: General>(d: &mut Gpr<D>)
+    needs(c: Carry, @(matches!(c, Flag::Set(_))))
+    gives(
+        @(matches!(final!(d), Gpr::Set(_))),
+        @(final!(d).u8() === num(c.get())),
+        @(matches!(d, Gpr::Set(_)) ==> final!(d).get() + d.u8() === d.get() + num(c.get())),
     );
 
 #[instruction("nop")]

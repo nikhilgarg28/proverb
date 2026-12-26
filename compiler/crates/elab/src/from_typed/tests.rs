@@ -678,6 +678,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            address: false,
             register: None,
             ambient: false,
             c_abi: false,
@@ -1313,6 +1314,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            address: false,
             register: None,
             ambient: false,
             c_abi: false,
@@ -1531,6 +1533,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            address: false,
             register: None,
             ambient: false,
             c_abi: false,
@@ -3146,6 +3149,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                address: false,
                 register: None,
                 ambient: false,
                 c_abi: false,
@@ -3545,6 +3549,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            address: false,
             register: None,
             ambient: false,
             c_abi: false,
@@ -4012,6 +4017,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         maybe_linear: false,
     };
     let source = c::StructDecl {
+        address: false,
         name: "lib::Holding".into(),
         c_abi: false,
         type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],

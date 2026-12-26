@@ -3062,6 +3062,7 @@ fn elaborate_with_reads(
                             returned: body.returned,
                             registers: body.registers,
                             addresses: body.addresses,
+                            parts: body.parts,
                             guarantees: body.guarantees,
                         },
                         prims,
@@ -3263,6 +3264,7 @@ fn elaborate_with_reads(
             });
             Ok(Elaborated::Struct(c::StructDecl {
                 c_abi: s.c_abi,
+                address: s.address,
                 register: s.register.as_ref().map(|r| c::Register {
                     arch: r.arch.clone(),
                     name: r.name.clone(),
@@ -8820,6 +8822,9 @@ pub struct Origins {
     /// The place each memory operand of asm code lends, by the hole of the
     /// proof that its address is that place's.
     pub addresses: BTreeMap<u32, t::NodeId>,
+    /// The registers given for a smaller integer, with its bits, by the hole
+    /// of the proof that the number fits (`core.asm.part`).
+    pub parts: BTreeMap<u32, (t::NodeId, u32)>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
     /// The holes of written proofs a return compares with the declared
@@ -10087,6 +10092,8 @@ struct Body<'a> {
     guarantees: BTreeSet<u32>,
     /// The holes that say a register holds a value.
     registers: BTreeMap<u32, t::NodeId>,
+    /// See [`Origins::parts`].
+    parts: BTreeMap<u32, (t::NodeId, u32)>,
     /// See [`Origins::addresses`].
     addresses: BTreeMap<u32, t::NodeId>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
@@ -10353,7 +10360,7 @@ struct Reserved {
 /// The roots of the places a call's argument lends.
 fn lent_roots(a: &c::Arg) -> Vec<String> {
     let ps = match a {
-        c::Arg::Val { .. } => &[],
+        c::Arg::Val { .. } | c::Arg::Part { .. } | c::Arg::Addr { .. } => &[],
         c::Arg::Shr { p } | c::Arg::Mut { p } | c::Arg::Mem { p, .. } | c::Arg::MemAt { p, .. } => {
             std::slice::from_ref(p)
         }
@@ -10938,6 +10945,7 @@ impl<'a> Body<'a> {
             guarantees: BTreeSet::new(),
             registers: BTreeMap::new(),
             addresses: BTreeMap::new(),
+            parts: BTreeMap::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
@@ -18466,6 +18474,10 @@ impl<'a> Body<'a> {
                     }
                 }
                 t::ExprKind::Memory(memory) => self.memory_at(e.node, memory)?,
+                t::ExprKind::Part { register, fits } => self.register_part(e, register, *fits)?,
+                t::ExprKind::Sum(address) => c::Arg::Addr {
+                    sum: self.address_sum(address)?,
+                },
                 _ => c::Arg::Val {
                     o: self.operand_before(e, i < last && !direct)?,
                 },
@@ -18520,7 +18532,11 @@ impl<'a> Body<'a> {
                 c::Arg::Shr { p } => moved && overlaps(p),
                 c::Arg::Shrs { ps } | c::Arg::Group { ps, .. } => moved && ps.iter().any(overlaps),
                 // only an instruction has one, and it reads before it writes
-                c::Arg::Val { .. } | c::Arg::Mem { .. } | c::Arg::MemAt { .. } => false,
+                c::Arg::Val { .. }
+                | c::Arg::Mem { .. }
+                | c::Arg::MemAt { .. }
+                | c::Arg::Part { .. }
+                | c::Arg::Addr { .. } => false,
             }) {
                 continue;
             }
@@ -21828,7 +21844,8 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
             c::Arg::Val {
                 o: c::Operand::Move { p },
             } => uses.push((p, true)),
-            c::Arg::Val { .. } => {}
+            // neither is in `core.check.apart`
+            c::Arg::Val { .. } | c::Arg::Part { .. } | c::Arg::Addr { .. } => {}
             c::Arg::Shr { p } => uses.push((p, false)),
             c::Arg::Mut { p } => uses.push((p, true)),
             c::Arg::Mem { m, p } | c::Arg::MemAt { m, p, .. } => uses.push((p, *m == c::Mode::Mut)),

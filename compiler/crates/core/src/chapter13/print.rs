@@ -476,6 +476,17 @@ fn grouped(st: &Store, g: &super::Grouped<'_, &Place>) -> String {
     format!("({parts}; {proofs})")
 }
 
+fn addr_sum(st: &Store, a: &AddrSum) -> String {
+    let index = a.index.as_ref();
+    let index = index.map_or_else(String::new, |(i, k)| format!(" + {} * {k}", operand(st, i)));
+    let disp = match a.disp {
+        0 => String::new(),
+        n if n < 0 => format!(" - {}", n.unsigned_abs()),
+        n => format!(" + {n}"),
+    };
+    format!("{}{index}{disp}", operand(st, &a.base))
+}
+
 fn arg(st: &Store, a: &Arg) -> String {
     match a {
         Arg::Val { o } => operand(st, o),
@@ -490,23 +501,14 @@ fn arg(st: &Store, a: &Arg) -> String {
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
         Arg::Mem { m, p } => format!("mem {}{}", mode(*m), place(st, p)),
         Arg::MemAt { m, p, at } => {
-            let index = at
-                .index
-                .as_ref()
-                .map_or_else(String::new, |(i, k)| format!(" + {} * {k}", operand(st, i)));
-            let disp = match at.disp {
-                0 => String::new(),
-                n if n < 0 => format!(" - {}", n.unsigned_abs()),
-                n => format!(" + {n}"),
-            };
-            format!(
-                "mem {}{} at {}{index}{disp} # {}",
-                mode(*m),
-                place(st, p),
-                operand(st, &at.base),
-                term(st, &at.proof)
-            )
+            let (at, proof) = (addr_sum(st, &at.sum), term(st, &at.proof));
+            format!("mem {}{} at {at} # {proof}", mode(*m), place(st, p))
         }
+        Arg::Part { ty: t, p, proof } => {
+            let proof = proof.map_or_else(String::new, |h| format!(" # {}", term(st, &h)));
+            format!("part {} {}{proof}", ty(st, t), place(st, p))
+        }
+        Arg::Addr { sum } => format!("addr {}", addr_sum(st, sum)),
     }
 }
 

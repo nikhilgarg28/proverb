@@ -27,8 +27,8 @@ use std::borrow::Cow;
 type TT = super::TmTree;
 use super::kernel::{EnumAt, Inst, Kernel, covers, field_name, final_name, lookup};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, MemAddr, Mode, Operand, Place, Program,
-    RVal, Stmt, Target, Tm, Ty, TyParam,
+    AddrSum, Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, MemAddr, Mode, Operand, Place,
+    Program, RVal, Stmt, Target, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv};
 
@@ -2106,6 +2106,32 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     used.push((rp.clone(), *m));
                     held.push((rp, *m));
                 }
+                (
+                    Some(Arg::Part {
+                        ty,
+                        p: place,
+                        proof,
+                    }),
+                    Some((x, (Mode::Val, p))),
+                ) => {
+                    let v = self.register_part(&s, ty, place, *proof)?;
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&s.logic, ty, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
+                    // Read before anything is written, so it is no use of
+                    // the register that another argument is apart from.
+                    inst = inst.bind(x, v);
+                }
+                (Some(Arg::Addr { sum }), Some((x, (Mode::Val, p)))) => {
+                    let (base, index) = self.address_parts(&s, sum)?;
+                    let w = k.subst_ty(self.st, &inst, p);
+                    let Some(f) = k.address_field(self.st, &w) else {
+                        fail!(Rule::AsmAddr, "the parameter {x} takes no address")
+                    };
+                    let v = k.address_sum(self.st, base, index, sum.disp);
+                    inst = inst.bind(x, k.struct_(self.st, &w, &[(f.to_owned(), v)]));
+                }
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
             }
         }
@@ -2226,22 +2252,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::AsmMemAt,
             "no pointer is named for the place"
         );
-        let base = self.address_part(s, &at.base)?;
-        let index = match &at.index {
-            None => None,
-            Some((o, k)) => {
-                need!([1, 2, 4, 8, 16].contains(k), Rule::AsmMemAt, "no scale {k}");
-                Some((self.address_part(s, o)?, *k))
-            }
-        };
-        need!(
-            i32::try_from(at.disp).is_ok(),
-            Rule::AsmMemAt,
-            "the constant does not fit in 32 bits"
-        );
+        let (base, index) = self.address_parts(s, &at.sum)?;
         for q in named {
             let q = var(self.st, q);
-            let want = self.k.address_is(self.st, base, index, at.disp, q);
+            let want = self.k.address_is(self.st, base, index, at.sum.disp, q);
             // a proof that is searched for is one for the first pointer
             let proof = self.term_here(s, &at.proof, &want)?;
             if self.k.has_type(self.st, &s.logic, &proof, &want) {
@@ -2252,6 +2266,62 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::AsmMemAt,
             "the address is not shown to be that of the place"
         )
+    }
+
+    /// `SumOk`: the numbers that the registers of a sum hold.
+    fn address_parts(&mut self, s: &State, a: &AddrSum) -> Chk<(Tm, Option<(Tm, u64)>)> {
+        let base = self.address_part(s, &a.base)?;
+        let index = match &a.index {
+            None => None,
+            Some((o, k)) => {
+                need!([1, 2, 4, 8, 16].contains(k), Rule::AsmMemAt, "no scale {k}");
+                Some((self.address_part(s, o)?, *k))
+            }
+        };
+        need!(
+            i32::try_from(a.disp).is_ok(),
+            Rule::AsmMemAt,
+            "the constant does not fit in 32 bits"
+        );
+        Ok((base, index))
+    }
+
+    /// `part U p` (`core.asm.part`): its value, a `U`.
+    fn register_part(&mut self, s: &State, u: &Ty, p: &Place, proof: Option<Tm>) -> Chk<Tm> {
+        let Ty::Int {
+            width: b,
+            signed: false,
+            ..
+        } = *u
+        else {
+            fail!(Rule::AsmPart, "a part that is no unsigned integer")
+        };
+        need!(
+            matches!(b, 8 | 16 | 32 | 64),
+            Rule::AsmPart,
+            "a part of {b} bits"
+        );
+        let (t, held, _) = self.operand(s.clone(), &Operand::Copy { p: p.clone() })?;
+        need!(
+            t == U64,
+            Rule::AsmPart,
+            "a part of a register that holds no u64"
+        );
+        let proof = match proof {
+            None => None,
+            Some(h) => {
+                need!(b != 64, Rule::AsmPart, "a proof for a whole register");
+                let want = self.k.fits_part(self.st, b, held);
+                let h = self.term_here(s, &h, &want)?;
+                need!(
+                    self.k.has_type(self.st, &s.logic, &h, &want),
+                    Rule::AsmPart,
+                    "the number is not shown to fit in {b} bits"
+                );
+                Some(h)
+            }
+        };
+        Ok(self.k.part_of(self.st, b, held, proof))
     }
 
     /// `NumberOk`: the number of an operand, a `u64` that a register holds.
@@ -2648,7 +2718,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         // `apart_all` reads no state.
         let before = (!us.is_empty()).then(|| s.clone());
         if fs.instruction.is_none() {
-            no_memory(args)?;
+            ordinary_args(args)?;
         }
         let (s1, inst1, ws, used, held) = self.args(s, args, &fs.params, inst0)?;
         let (s2, inst2) = self.largs(&fs, s1, largs, inst1)?;
@@ -3475,7 +3545,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckCallPointer,
                     "malformed function pointer type"
                 );
-                no_memory(args)?;
+                ordinary_args(args)?;
                 let (s2, _, ws, used, _) =
                     self.args(s1, args, &pointer_params(&modes, &params), Inst::default())?;
                 self.apart_all(&s2, &used, &[])?;
@@ -8157,14 +8227,13 @@ fn phantom_decls_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     Ok(())
 }
 
-/// Only an instruction takes a place in memory (`core.asm.mem`).
-fn no_memory(args: &[Arg]) -> Chk<()> {
-    need!(
-        !args.iter().any(Arg::in_memory),
-        Rule::AsmMem,
-        "a place in memory for a function that is no instruction"
-    );
-    Ok(())
+/// Only an instruction takes a place in memory, a part of a register or an
+/// address (`core.asm.mem`, `core.asm.part`, `core.asm.addr`).
+fn ordinary_args(args: &[Arg]) -> Chk<()> {
+    match args.iter().find_map(Arg::instruction_only) {
+        Some(rule) => fail!(rule, "an argument that only an instruction takes"),
+        None => Ok(()),
+    }
 }
 
 fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {

@@ -787,6 +787,62 @@ pub fn nat_op(st: &mut Store, op: &str, a: Tm, b: Tm) -> Tm {
     apps(st, f, [a, b])
 }
 
+/// `b + i * k + n`, where a negative `n` counts as `2^64 + n`
+/// (`core.asm.mem.at`, `Kernel.sumOf`).
+fn sum_of(st: &mut Store, base: Tm, index: Option<(Tm, u64)>, disp: i64) -> Tm {
+    let mut sum = base;
+    if let Some((i, k)) = index {
+        let k = nat(st, k.into());
+        let i = nat_op(st, "Nat.mul", i, k);
+        sum = nat_op(st, "Nat.add", sum, i);
+    }
+    if disp != 0 {
+        let n = nat(st, (disp as u64).into());
+        sum = nat_op(st, "Nat.add", sum, n);
+    }
+    sum
+}
+
+/// The unsigned integer `e` of `w` bits, from `pf : e < 2^w`: a function
+/// applied to both, whose body is checked with neither known, so a large
+/// constant in `e` is never counted down (`Kernel.fittingAny`).
+fn fitting(st: &mut Store, w: u32, e: Tm, pf: Tm) -> Tm {
+    let (n, h) = (mk::bound(st, 1), mk::bound(st, 0));
+    let (lim, max) = (nat(st, 1 << w), nat(st, (1 << w) - 1));
+    let number = c(st, "Nat", &[]);
+    let succ = c(st, "Nat.succ", &[]);
+    let next = app(st, succ, n);
+    let complete = c(st, "Nat.ble.complete", &[]);
+    let less = apps(st, complete, [next, lim, h]);
+    let sound = c(st, "Nat.ble.sound", &[]);
+    let fits = apps(st, sound, [n, max, less]);
+    let (domain, range) = int_parts(w, false).expect("the width of an integer type");
+    let (domain, range) = (embed(st, &domain), embed(st, &range));
+    let pair = c(st, "PSigma.mk", &[1, 0]);
+    let value = apps(st, pair, [domain, range, n, fits]);
+    let below = nat_lt(st, h, lim);
+    let body = mk::lam(st, below, value);
+    let f = mk::lam(st, number, body);
+    apps(st, f, [e, pf])
+}
+
+/// `s mod 2^w`, as an unsigned integer of `w` bits (`Kernel.lowBits`).
+fn low_bits(st: &mut Store, w: u32, s: Tm) -> Tm {
+    let (one, lim) = (nat(st, 1), nat(st, 1 << w));
+    let (refl, bool_, yes) = (
+        c(st, "Eq.refl", &[1]),
+        c(st, "Bool", &[]),
+        c(st, "Bool.true", &[]),
+    );
+    let decided = apps(st, refl, [bool_, yes]);
+    let sound = c(st, "Nat.ble.sound", &[]);
+    let positive = apps(st, sound, [one, lim, decided]);
+    let e = nat_op(st, "Nat.mod", s, lim);
+    let below = c(st, "Nat.mod_lt", &[]);
+    let pf = apps(st, below, [s, lim, positive]);
+    fitting(st, w, e, pf)
+}
+
 /// `a % b = 0` on `Nat`.
 fn multiple(st: &mut Store, a: Tm, b: Tm) -> Tm {
     let (rest, zero, number) = (nat_op(st, "Nat.mod", a, b), nat(st, 0), c(st, "Nat", &[]));
@@ -7838,20 +7894,58 @@ impl<'p> Kernel<'p> {
         disp: i64,
         q: Tm,
     ) -> LogicalTy {
-        let mut sum = base;
-        if let Some((i, k)) = index {
-            let k = nat(st, k.into());
-            let i = nat_op(st, "Nat.mul", i, k);
-            sum = nat_op(st, "Nat.add", sum, i);
-        }
-        if disp != 0 {
-            let n = nat(st, (disp as u64).into());
-            sum = nat_op(st, "Nat.add", sum, n);
-        }
+        let sum = sum_of(st, base, index, disp);
         let (top, number) = (nat(st, 1 << 64), c(st, "Nat", &[]));
         let sum = nat_op(st, "Nat.mod", sum, top);
         let at = self.address_number(st, q);
         prop(eq(st, number, sum, at))
+    }
+
+    /// `b + i * c + n` modulo `2^64`, a `u64` (`core.asm.addr`,
+    /// `Logic.addressSum`).
+    pub fn address_sum(&self, st: &mut Store, base: Tm, index: Option<(Tm, u64)>, disp: i64) -> Tm {
+        let sum = sum_of(st, base, index, disp);
+        low_bits(st, 64, sum)
+    }
+
+    /// The field of `Address` (`core.asm.addr`, `Decls.address`).
+    pub(super) fn address_field(&self, st: &mut Store, t: &Ty) -> Option<&str> {
+        let t = self.norm_ty(st, t);
+        let Ty::Named { name, .. } = &t else {
+            return None;
+        };
+        let d = self.program.structs.iter().find(|d| &d.name == name)?;
+        match &d.fields[..] {
+            [
+                (
+                    f,
+                    Ty::Int {
+                        width: 64,
+                        signed: false,
+                        size: false,
+                    },
+                ),
+            ] if d.address => Some(f),
+            _ => None,
+        }
+    }
+
+    /// `@(t < 2^b)`, for a `u64` `t` (`core.asm.part`, `Logic.fitsPart`).
+    pub fn fits_part(&self, st: &mut Store, b: u32, t: Tm) -> LogicalTy {
+        let (t, lim) = (int_model_of(st, 64, false, t), nat(st, 1 << b));
+        prop(nat_lt(st, t, lim))
+    }
+
+    /// The unsigned integer of `b` bits that is the `u64` `t`, where the
+    /// proof shows that it fits, or its lowest bits without one
+    /// (`core.asm.part`, `Logic.partOf`).
+    pub fn part_of(&self, st: &mut Store, b: u32, t: Tm, proof: Option<Tm>) -> Tm {
+        let number = int_model_of(st, 64, false, t);
+        match proof {
+            Some(h) => fitting(st, b, number, h),
+            None if b == 64 => t,
+            None => low_bits(st, b, number),
+        }
     }
 
     pub(super) fn functions(&self) -> &Functions<'p> {

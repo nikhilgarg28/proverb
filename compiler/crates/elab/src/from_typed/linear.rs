@@ -1707,9 +1707,12 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
     }
 }
 
-/// Whether the model `t` is written as a case of an enum or a union.
-fn written_case(st: &Store, t: Tm) -> bool {
-    term::head_const(st, t).is_some_and(|name| name.contains(".model."))
+/// Whether the model `t` is written out: a struct, or a case of an enum or
+/// a union.
+fn written_out(st: &Store, t: Tm) -> bool {
+    let of_record = |t| matches!(st.tm_view(t), View::Record { .. });
+    matches!(st.tm_view(t), View::Model { t, .. } if of_record(t))
+        || term::head_const(st, t).is_some_and(|name| name.contains(".model."))
 }
 
 /// The natural that the `Int` numeral `t` is, where it is not negative.
@@ -2104,7 +2107,9 @@ fn layout_number(
 }
 
 /// What the read `r.get()` of a register or flag gives where `r` is `Set(e)`
-/// written out: `e` (`asm.reg.facts`). The name only selects a candidate: the
+/// written out: `e` (`asm.reg.facts`), a read of its lowest bytes, `r.u32()`,
+/// a remainder of `r.get()`, and that of an address: its sum
+/// (`asm.mem.address.number`). The name only selects a candidate: the
 /// kernel computes the read.
 fn register_read(
     k: &c::kernel::Kernel<'_>,
@@ -2114,8 +2119,8 @@ fn register_read(
 ) -> Option<Tm> {
     let (name, args) = spine(st, t)?;
     if !(name.starts_with("foundation::arch::")
-        && name.ends_with("::get")
-        && args.last().is_some_and(|r| written_case(st, *r)))
+        && ["get", "u32", "u16", "u8"].contains(&name.rsplit("::").next()?)
+        && args.last().is_some_and(|r| written_out(st, *r)))
     {
         return None;
     }

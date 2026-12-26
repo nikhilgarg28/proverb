@@ -8,7 +8,9 @@
 
 use super::snaps::SnapDecl;
 use super::terms::{Terms, View};
-use super::{Arg, Callee, Ev, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
+use super::{
+    AddrSum, Arg, Callee, Ev, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty,
+};
 use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
 
@@ -122,6 +124,13 @@ impl Operand {
     }
 }
 
+impl AddrSum {
+    fn map(&mut self, m: &mut dyn Map) {
+        self.base.map(m);
+        self.index.iter_mut().for_each(|(o, _)| o.map(m));
+    }
+}
+
 fn args(args: &mut [Arg], m: &mut dyn Map) {
     for a in args {
         match a {
@@ -129,10 +138,15 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
             Arg::Shr { p } | Arg::Mut { p } | Arg::Mem { p, .. } => p.map(m),
             Arg::MemAt { p, at, .. } => {
                 p.map(m);
-                at.base.map(m);
-                at.index.iter_mut().for_each(|(o, _)| o.map(m));
+                at.sum.map(m);
                 at.proof = m.tm(at.proof);
             }
+            Arg::Part { ty, p, proof } => {
+                types(std::slice::from_mut(ty), m);
+                p.map(m);
+                proof.iter_mut().for_each(|t| *t = m.tm(*t));
+            }
+            Arg::Addr { sum } => sum.map(m),
             Arg::Group { ps, proofs, .. } => {
                 ps.iter_mut().for_each(|p| p.map(m));
                 proofs.iter_mut().for_each(|ts| terms(ts, m));

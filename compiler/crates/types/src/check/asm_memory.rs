@@ -58,6 +58,19 @@ impl<'r> Operand<'r> {
         })
     }
 
+    /// The address that `e` is, a register alone included, if it lends
+    /// nothing.
+    pub(crate) fn address(e: Node<'r>, text: &str) -> Option<Self> {
+        if e.kind() == K::PathExpr {
+            return Some(Self {
+                base: e,
+                steps: vec![],
+                lent: None,
+            });
+        }
+        Self::of(e, text).filter(|_| method(e).is_some_and(|m| m.text(text) != "mem"))
+    }
+
     /// The register that `index` adds, with its scale.
     pub(crate) fn index(&self, text: &str) -> Option<(Node<'r>, u64)> {
         let (_, args) = self.steps.iter().find(|(m, _)| m.text(text) == "index")?;
@@ -213,6 +226,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(e) => self.resolved_type(e.ty),
             None => self.unknown(),
         };
+        if self.takes_address(formal) {
+            self.address(m, formal);
+            if method(a).is_some_and(|name| name.text(self.text) == "mem") {
+                self.report(
+                    Diagnostic::new(
+                        codes::ASM_CODE,
+                        format!("`{instruction}` takes an address, and reads no memory"),
+                        a.span(),
+                        "memory",
+                    )
+                    .help("leave out `.mem(..)`"),
+                );
+            }
+            return formal;
+        }
         let memory = self.asm_memory(formal);
         if mode != Mode::Val && memory.is_none() {
             self.report(Diagnostic::new(
@@ -257,6 +285,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.require_mutable(place, "borrowed by `&mut`");
         }
         if mode == Mode::Val { formal } else { actual }
+    }
+
+    /// Whether an instruction's parameter takes an address as a number
+    /// (`core.asm.addr`).
+    pub(super) fn takes_address(&mut self, formal: Ty) -> bool {
+        matches!(self.kind(formal), Kind::Adt(id, _) if self.cx.reader.std().is_address(id))
     }
 
     /// Whether the lent `place`, of type `actual`, is memory for a `holds`.

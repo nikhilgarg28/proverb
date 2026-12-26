@@ -174,7 +174,9 @@ pub(super) fn operands<E: std::borrow::Borrow<t::Expr>>(
         let (m, p) = match a {
             c::Arg::Val {
                 o: c::Operand::Const { .. },
-            } => continue,
+            }
+            | c::Arg::Part { .. }
+            | c::Arg::Addr { .. } => continue,
             c::Arg::MemAt { .. } => {
                 in_memory += 1;
                 continue;
@@ -724,14 +726,44 @@ impl Body<'_> {
         q
     }
 
+    /// `b + r * k + n`, of what registers hold.
+    pub(super) fn address_sum(&mut self, address: &t::Address) -> R<c::AddrSum> {
+        Ok(c::AddrSum {
+            base: self.operand(&address.base)?,
+            index: match &address.index {
+                Some((register, scale)) => Some((self.operand(register)?, *scale)),
+                None => None,
+            },
+            disp: address.offset,
+        })
+    }
+
+    /// The lowest bits of a register as the input `e` (`core.asm.part`):
+    /// where the whole number has to fit, search proves that it does.
+    pub(super) fn register_part(
+        &mut self,
+        e: &t::Expr,
+        register: &t::Expr,
+        fits: bool,
+    ) -> R<c::Arg> {
+        let ty = self.body_ty(e.node, e.ty)?;
+        let c::Ty::Int { width, .. } = ty else {
+            return unsupported(e.node, "a part of a register that is no integer");
+        };
+        let p = self.place(register)?;
+        let proof = if fits {
+            self.parts.insert(self.next_id, (e.node, width));
+            Some(self.hole())
+        } else {
+            None
+        };
+        Ok(c::Arg::Part { ty, p, proof })
+    }
+
     /// The operand `a.mem(&p)` (`core.asm.mem.at`): search proves that `a`
     /// is the address of `p`.
     pub(super) fn memory_at(&mut self, node: t::NodeId, memory: &t::Memory) -> R<c::Arg> {
-        let base = self.operand(&memory.base)?;
-        let index = match &memory.index {
-            Some((register, scale)) => Some((self.operand(register)?, *scale)),
-            None => None,
-        };
+        let sum = self.address_sum(&memory.address)?;
         let (m, place) = match &memory.operand.kind {
             t::ExprKind::Use { place, .. } => (c::Mode::Val, place),
             t::ExprKind::Borrow { mode, place } => match mode {
@@ -756,12 +788,7 @@ impl Body<'_> {
         Ok(c::Arg::MemAt {
             m,
             p,
-            at: c::MemAddr {
-                base,
-                index,
-                disp: memory.offset,
-                proof,
-            },
+            at: c::MemAddr { sum, proof },
         })
     }
 }

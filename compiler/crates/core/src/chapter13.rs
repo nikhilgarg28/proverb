@@ -573,19 +573,46 @@ pub enum Arg {
         #[serde(rename = "at_")]
         at: MemAddr,
     },
+    /// `part U p` and `part U p # h`: the lowest bits of what a register
+    /// holds, as a `U`, for an instruction (`core.asm.part`).
+    Part {
+        ty: Ty,
+        p: Place,
+        #[serde(default)]
+        proof: Option<Tm>,
+    },
+    /// `addr t`: an address as a number, for an instruction
+    /// (`core.asm.addr`).
+    Addr {
+        sum: AddrSum,
+    },
 }
 
-/// `b + i * c + n # h` (`core.asm.mem.at`): `base` and the index are what
-/// registers hold, `u64`s; `proof` shows that the sum modulo `2^64` is the
-/// address of the place.
+/// `b + i * c + n` (`core.asm.mem.at`): `base` and the index are what
+/// registers hold, `u64`s.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MemAddr {
+pub struct AddrSum {
     pub base: Operand,
     #[serde(default)]
     pub index: Option<(Operand, u64)>,
     #[serde(default)]
     pub disp: i64,
+}
+
+impl AddrSum {
+    /// What it reads of registers.
+    pub fn registers(&self) -> impl Iterator<Item = &Operand> {
+        std::iter::once(&self.base).chain(self.index.iter().map(|(o, _)| o))
+    }
+}
+
+/// `t # h` (`core.asm.mem.at`): `proof` shows that the sum modulo `2^64` is
+/// the address of the place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemAddr {
+    pub sum: AddrSum,
     pub proof: Tm,
 }
 
@@ -1636,6 +1663,10 @@ pub struct StructDecl {
     /// The register the struct names (`asm.reg`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub register: Option<Register>,
+    /// `Address`, which stands for an address as a number
+    /// (`core.asm.addr`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub address: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
     /// Its logical parameters, each with its type over the type parameters

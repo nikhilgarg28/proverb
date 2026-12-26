@@ -881,6 +881,15 @@ impl World {
         item.name == "Mem" && self.in_arch(item.module) && self.module(item.module).path.len() == 2
     }
 
+    /// Whether an item is `foundation::arch::Address`, the type of an
+    /// instruction's parameter for an address as a number (`core.asm.addr`).
+    pub fn is_address(&self, id: ItemId) -> bool {
+        let item = self.item(id);
+        item.name == "Address"
+            && self.in_arch(item.module)
+            && self.module(item.module).path.len() == 2
+    }
+
     /// Whether a module is `foundation::arch` or one inside it, which alone
     /// declares instructions (`asm.instr`).
     pub fn in_arch(&self, module: ModuleId) -> bool {

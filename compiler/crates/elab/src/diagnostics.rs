@@ -234,6 +234,31 @@ pub fn rejection<'a>(
         return Ok((f.file, d));
     }
     if let Some(Cause::Hole(id)) = &e.cause
+        && let Some((node, bits)) = f.origins.parts.get(id)
+    {
+        let at = tree.node(node.0);
+        let register = at.text(text);
+        let call = at.parent().and_then(|args| args.parent());
+        let callee = call.and_then(|call| call.children().find(|c| !c.is_token()));
+        let instruction = callee.map_or("this instruction", |f| f.text(text));
+        let limit = 1u128 << bits;
+        let mut d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!(
+                "`{instruction}` reads a `u{bits}`, and nothing here proves `{register}.get() < {limit}`"
+            ),
+            at.span(),
+            format!("may hold more than {bits} bits"),
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(format!(
+            "write `{register}.u{bits}()` to take its lowest {bits} bits"
+        ));
+        return Ok((f.file, d));
+    }
+    if let Some(Cause::Hole(id)) = &e.cause
         && let Some(node) = f.origins.addresses.get(id)
     {
         let at = tree.node(node.0);

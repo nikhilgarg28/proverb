@@ -142,7 +142,7 @@ impl<'a> Emit<'a> {
             return Ok(None);
         };
         let read = self.body.exprs.get(&n.index()).copied();
-        if read != Some(holds) && (self.narrower(read).is_none() || self.is_operand(n)) {
+        if read != Some(holds) && self.narrower(read).is_none() {
             return unsupported(n, "reading a part of a register");
         }
         Ok(Some((register, holds)))
@@ -160,17 +160,45 @@ impl<'a> Emit<'a> {
         }
     }
 
-    /// Whether `n` is an argument of an instruction.
-    fn is_operand(&self, n: Node<'a>) -> bool {
-        n.parent()
-            .filter(|args| args.kind() == K::Args)
-            .and_then(|args| args.parent())
-            .and_then(|call| self.body.calls.get(&call.index()))
-            .is_some_and(|call| {
-                self.sigs.fns[call.function.0 as usize]
-                    .instruction
-                    .is_some()
-            })
+    /// The input `a` of an instruction that is a part of a register or an
+    /// address, for a parameter of type `formal` (`asm.operand`). `None`: it
+    /// is an argument like any other.
+    pub(super) fn part_or_address(&mut self, a: Node<'a>, formal: Ty) -> R<Option<t::Expr>> {
+        if let Kind::Adt(id, _) = self.view.kind(formal)
+            && self.resolved.world.is_address(id)
+        {
+            let Some(address) = self.address(a)? else {
+                return Ok(None);
+            };
+            let ty = self.ty(a, formal)?;
+            let kind = t::ExprKind::Sum(Box::new(address));
+            return Ok(Some(self.node_expr(a, ty, kind)));
+        }
+        // a register alone gives all of its number, and a read some bits
+        let alone = a.kind() == K::PathExpr;
+        let (register, read) = if alone {
+            (a, formal)
+        } else {
+            let Some((register, _)) = self.register_read(a)? else {
+                return Ok(None);
+            };
+            (register, self.body.exprs[&a.index()])
+        };
+        let Some(holds) = self.held_ty(register) else {
+            return Ok(None);
+        };
+        let Some(bits) = self.narrower(Some(read)).filter(|_| read != holds) else {
+            return Ok(None);
+        };
+        let held = self.ty(a, holds)?;
+        let register = Box::new(self.expr(register)?);
+        let place = self.node_expr(a, held, t::ExprKind::Held { register });
+        let kind = t::ExprKind::Part {
+            register: Box::new(place),
+            fits: alone && bits.is_some(),
+        };
+        let ty = self.ty(a, read)?;
+        Ok(Some(self.node_expr(a, ty, kind)))
     }
 
     /// The read at `n` of a register that holds `holds`: all of it, or its

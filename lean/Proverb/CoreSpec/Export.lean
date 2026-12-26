@@ -116,7 +116,14 @@ instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
 
 deriving instance ToJson, FromJson for Place, Operand
 deriving instance ToJson, FromJson for AddrSum
-deriving instance ToJson, FromJson for MemAddr
+
+instance {Tm LT : Type} [ToJson Tm] [ToJson LT] : ToJson (MemAddr Tm LT) where
+  toJson a := .mkObj [("sum", toJson a.toAddrSum), ("proof", toJson a.proof)]
+
+instance {Tm LT : Type} [FromJson Tm] [FromJson LT] : FromJson (MemAddr Tm LT) where
+  fromJson? j := do
+    let sum : AddrSum Tm LT ← j.getObjValAs? _ "sum"
+    pure { toAddrSum := sum, proof := ← j.getObjValAs? _ "proof" }
 deriving instance ToJson, FromJson for Arg, LArg, Callee,
   Target, RVal
 

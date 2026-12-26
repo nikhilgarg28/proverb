@@ -7393,7 +7393,15 @@ impl<'a> Emit<'a> {
             if logical {
                 callee.logical.push(self.logic_number(a)?);
             } else {
-                args.push(self.argument(a, m)?);
+                let formal = i.checked_sub(offset).map(|i| sig.params[i].ty);
+                let operand = match formal.filter(|_| sig.instruction.is_some() && m == Mode::Val) {
+                    Some(formal) => self.part_or_address(a, formal)?,
+                    None => None,
+                };
+                args.push(match operand {
+                    Some(operand) => operand,
+                    None => self.argument(a, m)?,
+                });
             }
         }
         let needs = self.call_needs(n, sig, &callee.types)?;
@@ -8062,6 +8070,7 @@ pub fn emit_adt(
             t::DeclKind::Struct(t::StructDecl {
                 ambient: adt.ambient,
                 align,
+                address: resolved.world.is_address(adt.item),
                 c_abi: decl.child(K::Extern).is_some(),
                 type_params,
                 indices,

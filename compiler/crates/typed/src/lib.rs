@@ -390,6 +390,9 @@ pub struct StructDecl {
     pub ambient: bool,
     #[serde(default)]
     pub c_abi: bool,
+    /// `foundation::arch::Address` (`core.asm.addr`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub address: bool,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,
@@ -622,10 +625,9 @@ impl Expr {
     }
 }
 
-/// An operand of an instruction that is memory at an address
-/// (`asm.mem.address`). Indices in its place are terms.
+/// `b.index(r, k).at(n)`: an address in registers (`asm.mem.address`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Memory {
+pub struct Address {
     /// What the base register holds.
     pub base: Expr,
     /// What another register holds, and the scale it counts in.
@@ -633,6 +635,13 @@ pub struct Memory {
     pub index: Option<(Expr, u64)>,
     #[serde(default)]
     pub offset: i64,
+}
+
+/// An operand of an instruction that is memory at an address
+/// (`asm.mem.address`). Indices in its place are terms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    pub address: Address,
     /// The use or the borrow of the place.
     pub operand: Expr,
 }
@@ -1066,6 +1075,16 @@ pub enum ExprKind {
     /// `b.index(r, k).at(n).mem(&p)` (`asm.mem.right`): `operand`, which
     /// reads or lends a place, reached by an address in registers.
     Memory(Box<Memory>),
+    /// An input of an instruction that is the lowest bits of what
+    /// `register`, a `Held`, stands for, as the unsigned type of this
+    /// expression (`core.asm.part`).
+    Part {
+        register: Box<Expr>,
+        /// Whether all of the number has to fit in them.
+        fits: bool,
+    },
+    /// An address as a number (`core.asm.addr`).
+    Sum(Box<Address>),
     If {
         cond: Box<Expr>,
         then: Block,

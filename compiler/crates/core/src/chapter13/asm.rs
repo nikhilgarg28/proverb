@@ -9,7 +9,9 @@
 
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::Kernel;
-use super::{Arg, FnResult, FnSig, Instruction, Operand, Place, RVal, Register, Stmt, Target, Ty};
+use super::{
+    Arg, FnResult, FnSig, Instruction, MemAddr, Operand, Place, RVal, Register, Stmt, Target, Ty,
+};
 use proverb_store::terms::Store;
 
 /// The first statement of a body that may not stand where it does.
@@ -86,11 +88,14 @@ impl<'s> Block<'s> {
                 o: Operand::Const { .. },
             } => true,
             Arg::Mem { p, .. } => p.frame_root().is_some_and(|x| !register(x)),
-            Arg::MemAt { at, .. } => std::iter::once(&at.base)
-                .chain(at.index.iter().map(|(o, _)| o))
-                .all(
-                    |o| matches!(o, Operand::Copy { p } if p.register_root().is_some_and(register)),
-                ),
+            Arg::MemAt {
+                at: MemAddr { sum, .. },
+                ..
+            }
+            | Arg::Addr { sum } => sum.registers().all(
+                |o| matches!(o, Operand::Copy { p } if p.register_root().is_some_and(register)),
+            ),
+            Arg::Part { p, .. } => p.register_root().is_some_and(register),
             _ => false,
         }
     }
@@ -100,6 +105,17 @@ impl Arg {
     /// An operand in memory (`core.asm.mem`), at an address or not.
     pub fn in_memory(&self) -> bool {
         matches!(self, Arg::Mem { .. } | Arg::MemAt { .. })
+    }
+
+    /// The rule that keeps the argument for instructions: a place in memory,
+    /// a part of a register or an address is one of no other function.
+    pub fn instruction_only(&self) -> Option<Rule> {
+        match self {
+            Arg::Mem { .. } | Arg::MemAt { .. } => Some(Rule::AsmMem),
+            Arg::Part { .. } => Some(Rule::AsmPart),
+            Arg::Addr { .. } => Some(Rule::AsmAddr),
+            _ => None,
+        }
     }
 }
 
