@@ -59,11 +59,13 @@ pub(crate) fn written_proof_hole(id: u32) -> bool {
 }
 mod linear;
 mod live;
+mod records;
 mod restate;
 pub use live::{ElaborationCache, Exported};
 pub(crate) use live::{Replay, Tree};
 mod entries;
 mod evidence;
+mod exact;
 mod found;
 mod logic;
 mod model_params;
@@ -327,6 +329,9 @@ pub struct Env {
     /// not use all of them: it takes no more of their variables
     /// ([`used_params`]).
     pub used_params: LayeredMap<String, used_params::UsedParams>,
+    /// Whether the snapshot type of a run-time struct, enum or union names the
+    /// exact types of its type arguments ([`used_params`]).
+    pub exact_params: LayeredMap<String, used_params::ExactParams>,
     /// The run-time types that have no snapshot type, by path, and, of those
     /// that contain themselves in a way proofs cannot follow, what keeps
     /// them from having one ([`no_snapshot`]).
@@ -386,7 +391,7 @@ pub struct Env {
     /// Each implementation's associated types, by name: the snapshot type,
     /// model type, model function and layout a call passes where a run-time type
     /// parameter's bound leaves one open (`generic_binders`).
-    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 4])>>,
+    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 5])>>,
     /// The logical parameters by function path, with the propositions of
     /// the run-time proof parameters, then of the proofs in `needs` where
     /// there are logical parameters. A caller uses the propositions for
@@ -724,6 +729,7 @@ impl Env {
         self.impl_indices.freeze();
         self.runtime_params.freeze();
         self.used_params.freeze();
+        self.exact_params.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
@@ -1092,6 +1098,25 @@ pub fn drop_sig() -> c::FnSig {
         intrinsic: Some(c::Intrinsic::Drop),
         closed: vec![],
         module: None,
+    }
+}
+
+impl used_params::Known for Env {
+    fn of_fn(&self, path: &str, i: usize) -> used_params::Used {
+        let used = || {
+            let name = &self.logic_generics.get(path)?.get(i)?.name;
+            self.used_params.get(path)?.get(name)
+        };
+        used().copied().unwrap_or(used_params::Used::All)
+    }
+
+    fn of_type(&self, path: &str, i: usize) -> used_params::Exact {
+        let used = self.exact_params.get(path).and_then(|used| used.get(i));
+        used.copied().unwrap_or(used_params::Exact::Used)
+    }
+
+    fn own_model(&self, path: &str) -> bool {
+        self.own_models.contains_key(path)
     }
 }
 
@@ -1490,6 +1515,7 @@ impl Env {
             impl_indices: LayeredMap::new(),
             runtime_params: LayeredMap::new(),
             used_params: LayeredMap::new(),
+            exact_params: LayeredMap::new(),
             unnamed: BTreeSet::new(),
             no_snapshot: BTreeMap::new(),
             param_indices: LayeredMap::new(),
@@ -1535,13 +1561,15 @@ impl Env {
         self.with_inputs(st, decls, 1)
     }
 
-    /// Fills [`Env::used_params`] for the logic fns of `inputs`. A trait's
+    /// Fills [`Env::used_params`] for the logic fns of `inputs` and
+    /// [`Env::exact_params`] for the types that `types` declare. A trait's
     /// members, and an implementation's of one, take what the trait's
     /// interface gives them, which is all of their parameters.
     fn read_used_params(
         &mut self,
         inputs: &DeclarationIndex<'_>,
         implementations: &[(&t::TypedDecl, &t::ImplDecl, &t::TraitRef)],
+        types: &[&t::TypedDecl],
     ) {
         let members: BTreeSet<&str> = (implementations.iter())
             .flat_map(|(d, i, _)| i.members.iter().map(|(_, f)| d.path_of(*f)))
@@ -1554,14 +1582,9 @@ impl Env {
                     && !members.contains(path)
             })
             .collect();
-        let found = used_params::of(&fns, |path, i| {
-            let used = || {
-                let name = &self.logic_generics.get(path)?.get(i)?.name;
-                self.used_params.get(path)?.get(name)
-            };
-            used().copied().unwrap_or(used_params::Used::All)
-        });
-        self.used_params.extend(found);
+        let (used, exact) = used_params::of(&fns, types, self);
+        self.used_params.extend(used);
+        self.exact_params.extend(exact);
     }
 
     /// [`Self::with`], on up to `threads` workers, which never change the
@@ -1936,7 +1959,7 @@ impl Env {
                 env.runtime_params.insert(path, runtime);
             }
         }
-        env.read_used_params(&inputs, &implementations);
+        env.read_used_params(&inputs, &implementations, &aggregates);
         let mut with_args = vec![];
         for &(d, tr) in &traits {
             // where an argument does not lower, the declaration reports why
@@ -3299,6 +3322,7 @@ fn elaborate_with_reads(
         ..Types::new(env, d)
     };
     env.sees_declared(d)?;
+    tys.stored_declared()?;
     let name = d.path_of(d.path).to_string();
     // logic takes the witness of a bound on a parameter's model as a proof
     // parameter; nothing that runs does yet
@@ -3563,6 +3587,10 @@ fn elaborate_with_reads(
                         Ok((x.name.clone(), c::LogicalTy::Ty { r#type }))
                     })
                     .collect::<R<_>>()?,
+                proof_indices: (s.indices.iter())
+                    .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
+                    .map(|x| x.name.clone())
+                    .collect(),
                 plain: !s.linear && !s.drops,
                 linear: s.linear,
                 copy: s.copy,
@@ -4148,12 +4176,19 @@ impl Layouts<'_, '_> {
                 match elaborate(st, env, d) {
                     Ok(Elaborated::Struct(s, special)) => {
                         let mut args = Vec::new();
+                        let mut keep = |t| {
+                            if !args.iter().any(|(u, _)| *u == t) {
+                                args.push((t, c::tree::tree(st, t)));
+                            }
+                        };
                         for (_, u) in &s.fields {
-                            logical_args_in(u, &mut |t| {
-                                if !args.iter().any(|(u, _)| *u == t) {
-                                    args.push((t, c::tree::tree(st, t)));
-                                }
-                            });
+                            logical_args_in(u, &mut keep);
+                        }
+                        // the types of the values that an exact type names
+                        for (_, a) in &s.indices {
+                            if let c::LogicalTy::Ty { r#type } = a {
+                                keep(*r#type);
+                            }
                         }
                         if !args.is_empty() {
                             env.logical_args.insert(s.name.clone(), args);
@@ -7752,7 +7787,7 @@ impl Types<'_> {
     fn logic_generic(&self, a: &str) -> bool {
         match &self.d.kind {
             // a struct's own model function is a definition over its type
-            // parameters' four variables (`types.logical.model.replace`)
+            // parameters' variables (`types.logical.model.replace`)
             t::DeclKind::LogicFn(_)
                 if self.env.own_model_fns.contains(self.d.path_of(self.d.path)) =>
             {
@@ -8149,6 +8184,7 @@ impl Types<'_> {
                     });
                 }
                 let name = self.runtime_name(node, *path, args)?;
+                self.stored_in(node, self.d.path_of(*path), args)?;
                 let args = self.tys_in(st, node, args, s)?;
                 c::Ty::Named {
                     name,
@@ -16934,15 +16970,24 @@ impl<'a> Body<'a> {
             })
             .collect();
         let path = self.tys.path(callee.item);
+        // a trait's member may be called on such a type (`mach.type.arg`)
+        let receivers = usize::from(self.tys.env.members.contains_key(&path));
+        for u in callee.types.iter().skip(receivers) {
+            self.tys.stored(node, *u, &path)?;
+        }
         let types = callee
             .types
             .iter()
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
-        if self.tys.env.semantic_access.contains(&path)
+        let env = self.tys.env;
+        let large = |st: &mut Store, u: &c::Ty| {
+            matches!(u, c::Ty::Logical { ty }
+                if trees::prop_of(st, ty).is_some_and(|s| env.large(&s)))
+        };
+        if env.semantic_access.contains(&path)
             && let Some(at) = types.windows(2).position(|w| {
-                matches!(&w[0], c::Ty::Logical { ty }
-                    if trees::prop_of(self.st, ty).is_some_and(|s| self.tys.env.large(&s)))
+                large(self.st, &w[0])
                     && matches!(&w[1], c::Ty::Named { args, indices, .. }
                         if args.is_empty() && indices.is_empty())
             })
@@ -16972,8 +17017,13 @@ impl<'a> Body<'a> {
         // and selects one; other calls list what their bounds need
         let member = self.tys.env.members.contains_key(&path);
         let met = callee.impls.first().filter(|_| member);
+        self.tys.stored_by(node, met)?;
         let selected = self.selected(node, met, &callee.types, &indices)?;
         let mut target = (self.tys).call_target(self.st, node, callee, types, indices, selected)?;
+        if target.types.iter().any(|u| large(self.st, u)) {
+            // Core has functions at ordinary types only (RFC 0159)
+            return unsupported(node, "generic code at a type that holds typed records");
+        }
         self.define_evidence(&mut target.evidence);
         Ok(target)
     }
@@ -18959,9 +19009,8 @@ impl<'a> Body<'a> {
             values.push((x, index));
         }
         // a type parameter given another one stands for it in the terms
-        // too: its snapshot type, model type, model function and layout,
-        // and, for
-        // a trait member's `Self`, its witness of the trait
+        // too: its snapshot type, model type, model function, layout and
+        // exact type, and, for a trait member's `Self`, its witness of the trait
         // (`Kernel.typeTerms`). A const parameter stands for its argument.
         for (a, t) in &types {
             if let c::Ty::Const { arg } = t {
@@ -18979,6 +19028,7 @@ impl<'a> Body<'a> {
                 (c::kernel::model_name(a), c::kernel::model_name(q)),
                 (c::kernel::model_fn_name(a), c::kernel::model_fn_name(q)),
                 (c::kernel::layout_name(a), c::kernel::layout_name(q)),
+                (c::kernel::exact_name(a), c::kernel::exact_name(q)),
             ];
             if let c::Callee::Member { r#trait, .. } = &f.callee
                 && a == "Self"
