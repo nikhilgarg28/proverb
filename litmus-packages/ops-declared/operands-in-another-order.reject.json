@@ -1,0 +1,18 @@
+{
+  "question": "Is a declaration refused when its body runs the operator on its parameters in another order?",
+  "spec": [
+    "ops.declared.proof",
+    "core.check.prim.gives"
+  ],
+  "rfc": "0164",
+  "entry": "foundation",
+  "files": {
+    "foundation/Proverb.toml": "manifest-version = 1\n[package]\nname = \"foundation\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.prvb\"\n",
+    "foundation/lib.prvb": "pub mod prim;\n",
+    "foundation/prim.prvb": "#[attr(Lang { item: \"intrinsic.and.wrapping.u32\" })]\npub fn and_u32(a: u32, b: u32) -> (r: u32)\n    gives(@(r === a & b), @(b === b))\n{\n    let r = b & a;\n    r # (_, _)\n}\n"
+  },
+  "error": {
+    "path": "foundation/prim.prvb",
+    "contains": "only run its operator"
+  }
+}

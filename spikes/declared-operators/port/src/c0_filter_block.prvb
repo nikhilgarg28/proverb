@@ -1,0 +1,90 @@
+//! `table/filter_block.cc`: finding the filter for a block of the table. The
+//! bytes come from a file, so nothing in them can be trusted.
+use crate::c0_coding::fixed32;
+
+/// Where things are in a filter block. The filters end at `offsets`, where a
+/// table of `count` starting points begins, followed by its own position.
+#[derive(Copy, Discard)]
+pub struct FilterShape {
+    pub offsets: usize,
+    pub count: usize,
+    pub base_lg: u8,
+}
+
+pub fn filter_block_shape(s: &[u8]) -> FilterShape {
+    let n = s.len();
+    // One byte for `base_lg` and four for the position of the table.
+    if n < 5 {
+        return FilterShape { offsets: 0, count: 0, base_lg: 0 };
+    }
+    let last = n - 1;
+    let tail = n - 5;
+    let total = prove!(tail + 5 === n);
+    let base_lg = s[last];
+    let offsets = fixed32(&s, tail) as usize;
+    if offsets > tail {
+        return FilterShape { offsets: 0, count: 0, base_lg: base_lg };
+    }
+    FilterShape { offsets: offsets, count: (tail - offsets) / 4, base_lg: base_lg }
+}
+
+/// Where entry `i` of the table at `offsets` is, and whether it and the next
+/// one are inside a block of `n` bytes.
+fn entry(n: usize, offsets: usize, i: usize) -> (inside: bool, at: usize)
+    gives(@(inside ==> offsets <= at), @(inside ==> at + 8 <= n))
+{
+    if n < 8 {
+        return (false, 0);
+    }
+    let last = n - 8;
+    if offsets > last {
+        return (false, 0);
+    }
+    let room = last - offsets;
+    let most = room / 4;
+    if i > most {
+        return (false, 0);
+    }
+    (true, offsets + i * 4)
+}
+
+/// The filter to ask about a block. With `ask` false there is none to ask, and
+/// `present` is the answer.
+#[derive(Copy, Discard)]
+pub struct FilterRange {
+    pub ask: bool,
+    pub present: bool,
+    pub start: usize,
+    pub len: usize,
+}
+
+pub fn filter_block_find(s: &[u8], shape: FilterShape, block_offset: u64) -> (r: FilterRange)
+    gives(@(r.start + r.len <= s.len()))
+{
+    // Anything wrong with the filters counts as a possible match.
+    let unknown = FilterRange { ask: false, present: true, start: 0, len: 0 };
+    let index = block_offset >> (shape.base_lg as u32);
+    if index >= shape.count as u64 {
+        return unknown;
+    }
+    // `shape` was kept by C++ in between, so nothing is known about it here.
+    let i = usize::truncate(index);
+    let (inside, at) = entry(s.len(), shape.offsets, i);
+    if !inside {
+        return unknown;
+    }
+    prove(at + 8 <= s.len());
+    prove(shape.offsets <= at);
+    let start = fixed32(&s, at) as usize;
+    let end = fixed32(&s, at + 4) as usize;
+    if start > end {
+        return unknown;
+    }
+    if end <= shape.offsets {
+        let len = end - start;
+        prove(start + len === end);
+        return FilterRange { ask: true, present: true, start: start, len: len };
+    }
+    // An empty filter matches nothing.
+    FilterRange { ask: false, present: start != end, start: 0, len: 0 }
+}

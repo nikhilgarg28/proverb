@@ -1,0 +1,13 @@
+{
+  "question": "Is an unsigned `x >> n` known to be at most `x` when `n` is a variable?",
+  "spec": [
+    "ops.declared.scope",
+    "ops.result-facts"
+  ],
+  "rfc": "0164",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn shifted(x: u32, n: u32) -> (r: u32) gives(@(r <= x)) { x >> n }\n"
+  }
+}

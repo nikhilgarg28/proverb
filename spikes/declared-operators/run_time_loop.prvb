@@ -1,0 +1,11 @@
+fn mix(n: u32) -> u32 {
+    let mut h = 2166136261u32;
+    let mut i = 0u32;
+    while i < n {
+        h = (h ^ (i & 255)).wrapping_mul(16777619);
+        h = h.wrapping_add(i);
+        i = i + 1;
+    }
+    h
+}
+fn main() -> u32 { mix(400000000) & 63 }

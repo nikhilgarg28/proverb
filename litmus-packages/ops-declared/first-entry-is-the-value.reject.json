@@ -1,0 +1,17 @@
+{
+  "question": "Is a declaration refused when its first entry does not say what the result is?",
+  "spec": [
+    "ops.declared.value"
+  ],
+  "rfc": "0164",
+  "entry": "foundation",
+  "files": {
+    "foundation/Proverb.toml": "manifest-version = 1\n[package]\nname = \"foundation\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.prvb\"\n",
+    "foundation/lib.prvb": "pub mod prim;\n",
+    "foundation/prim.prvb": "#[attr(Lang { item: \"intrinsic.rem.proved.u32\" })]\npub fn rem_u32(a: u32, b: u32) -> (r: u32)\n    needs(@(b != 0))\n    gives(@(b === b), @(r === a % b));\n"
+  },
+  "error": {
+    "path": "foundation/prim.prvb",
+    "contains": "what its result is"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is no bound known of `x ^ y`, whose declaration gives only what the result is?",
+  "spec": [
+    "ops.declared.scope"
+  ],
+  "rfc": "0164",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn mixed(x: u32, y: u32) {\n    let r = x ^ y;\n    prove!(r <= x);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove `(r <= x)`"
+  }
+}

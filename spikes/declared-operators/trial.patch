@@ -1,0 +1,1977 @@
+diff --git a/compiler/crates/core/src/chapter13/check.rs b/compiler/crates/core/src/chapter13/check.rs
+index fae4e8a6c..ec04eff55 100644
+--- a/compiler/crates/core/src/chapter13/check.rs
++++ b/compiler/crates/core/src/chapter13/check.rs
+@@ -8679,9 +8679,12 @@ fn primitive_ok(
+         return Ok(false);
+     };
+     let fail = |detail: &str| Err(CoreError::new(Rule::CheckPrim, detail).in_decl(name));
+-    if defined {
++    // Trial: a primitive that gives facts has the body that proves them.
++    if defined != !sig.gives.is_empty() && !matches!(i, super::Intrinsic::Mem { .. }) {
+         return fail("a primitive operation has a body");
+     }
++    let bare = FnSig { gives: vec![], ..sig.clone() };
++    let sig = if defined { &bare } else { sig };
+     if stand {
+         return Ok(false);
+     }
+diff --git a/compiler/crates/elab/src/from_typed.rs b/compiler/crates/elab/src/from_typed.rs
+index 40260b173..26dfd7ac0 100644
+--- a/compiler/crates/elab/src/from_typed.rs
++++ b/compiler/crates/elab/src/from_typed.rs
+@@ -3224,10 +3224,31 @@ fn elaborate_with_reads(
+             // taking `self` by value (`core.check.drop-def`).
+             sig.drop_def = env.drop_fns.contains(&name);
+             let mut strings = BTreeMap::new();
++            // Trial: Core's own statement of the obligation, which the
++            // declared one equals.
++            if let Some(i) = sig.intrinsic
++                && i.proved()
++                && std::env::var_os("TRIAL_KEEP").is_none()
++                && f.body.is_none()
++                && let [q] = sig.needs.as_mut_slice()
++                && let c::FnResult::Owned { ty: ret } = &sig.ret
++            {
++                let named: Vec<(&str, &c::Ty)> =
++                    sig.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
++                if let Some(t) = c::check::prim_bound(st, i, &named, ret) {
++                    q.ty = c::LogicalTy::Ty { r#type: t };
++                }
++            }
+             let (body, origins, prims) = match &f.body {
+                 Some(b) => {
++                    let kept = sig.intrinsic.take();
+                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
+-                    let (s, chain) = body.run(b)?;
++                    body.declaring = kept.is_some();
++                    let (mut s, chain) = body.run(b)?;
++                    if kept.is_some() {
++                        sig.intrinsic = kept;
++                        without_value(&mut sig, &mut s);
++                    }
+                     strings = body.strings;
+                     let prims = body.prims;
+                     (
+@@ -3259,11 +3280,21 @@ fn elaborate_with_reads(
+                     let scope = sig.type_params.clone();
+                     let classes = tys.env.classes(&scope);
+                     let copy = |t: &c::Ty| classes.copy(t);
+-                    let (body, prims) = intrinsic_body(st, d.node, f, &mut sig, &copy)?;
++                    let kept = sig.intrinsic.filter(|i| !matches!(i, c::Intrinsic::Mem { .. }));
++                    let (mut body, prims) = intrinsic_body(st, d.node, f, &mut sig, &copy)?;
++                    sig.intrinsic = kept;
++                    if kept.is_some() && name.starts_with("foundation::int::") {
++                        without_value(&mut sig, &mut body);
++                    }
+                     (Some(body), Origins::default(), prims)
+                 }
+                 None => (None, Origins::default(), BTreeMap::new()),
+             };
++            // Trial: a primitive with nothing left to give has no body.
++            let (body, prims) = match sig.intrinsic {
++                Some(i) if sig.gives.is_empty() && !matches!(i, c::Intrinsic::Mem { .. }) => (None, BTreeMap::new()),
++                _ => (body, prims),
++            };
+             Ok(Elaborated::Fn(Box::new(ElabFn {
+                 adapter,
+                 sig,
+@@ -8476,8 +8507,7 @@ impl Types<'_> {
+             }
+             Some(item) => match intrinsic_of_lang_item(item, self.d.ty(f.ret)) {
+                 Some((i, ty))
+-                    if f.body.is_none()
+-                        && matches!(
++                    if matches!(
+                             self.d.ty(f.params.first().map_or(f.ret, |p| p.ty)),
+                             t::Ty::Int(x) if *x == ty
+                         ) =>
+@@ -8762,6 +8792,20 @@ fn intrinsic_body(
+     Ok(prim_call_body(st, sig, g, vec![], vec![], &|_| true, prim))
+ }
+ 
++/// Trial: the first `gives` says what the result is, which its value has.
++/// The signature and the body keep the others.
++fn without_value(sig: &mut c::FnSig, body: &mut c::Stmt) {
++    fn at_return(s: &mut c::Stmt) {
++        match s {
++            c::Stmt::Var { rest, .. } | c::Stmt::Assign { rest, .. } | c::Stmt::LetE { rest, .. } | c::Stmt::EndE { rest, .. } => at_return(rest),
++            c::Stmt::Ret { gives, .. } => { gives.remove(0); }
++            other => panic!("trial: a primitive's body has {other:?}"),
++        }
++    }
++    sig.gives.remove(0);
++    at_return(body);
++}
++
+ /// `r := g(params; needs); return r`, each `gives` of `sig` a hole: the
+ /// body of a function that is the primitive `g` at the types `types` and
+ /// the logical indices `indices`, with what it gives proved from what the
+@@ -10107,6 +10151,8 @@ enum WrappedValue {
+ }
+ 
+ struct Body<'a> {
++    /// Trial: the body is a primitive's declaration.
++    declaring: bool,
+     st: &'a mut Store,
+     tys: Types<'a>,
+     /// The logical locals the body defines (`let x = t`), with their
+@@ -11018,6 +11064,7 @@ impl<'a> Body<'a> {
+             binder_tys: BTreeMap::new(),
+             match_depths: Vec::new(),
+             prims: BTreeMap::new(),
++            declaring: false,
+             strings: BTreeMap::new(),
+             contract,
+             stated: vec![],
+@@ -17198,11 +17245,16 @@ impl<'a> Body<'a> {
+ 
+     fn primitive(
+         &mut self,
+-        (g, sig): (String, c::FnSig),
++        (mut g, sig): (String, c::FnSig),
+         mut operands: Vec<c::Operand>,
+         proof: Option<&t::PrimProof>,
+     ) -> R<c::RVal> {
+-        let operation = self.operation(&sig, &mut operands)?;
++        let declared = self.declared_primitive(&sig, &operands);
++        let operation = match declared {
++            _ if self.declaring => None,
++            Some(_) => None,
++            None => self.operation(&sig, &mut operands)?,
++        };
+         let proved = !sig.needs.is_empty();
+         // `(e by p)` passes `p`; with no `by` the proof is a hole.
+         let proof = if proved {
+@@ -17213,7 +17265,13 @@ impl<'a> Body<'a> {
+         } else {
+             None
+         };
+-        self.prims.insert(g.clone(), sig);
++        let mut binds = vec![];
++        if let Some((name, gives)) = declared {
++            g = name;
++            binds = (0..gives).map(|_| self.fresh("given")).collect();
++        } else {
++            self.prims.insert(g.clone(), sig);
++        }
+         let args = operands.into_iter().map(|o| c::Arg::Val { o }).collect();
+         let call = c::RVal::Call {
+             f: c::Target {
+@@ -17224,7 +17282,7 @@ impl<'a> Body<'a> {
+             },
+             args,
+             largs: proof.iter().map(|t| c::LArg::Term { t: *t }).collect(),
+-            binds: vec![],
++            binds,
+             apart: vec![],
+         };
+         match operation {
+@@ -17233,6 +17291,42 @@ impl<'a> Body<'a> {
+         }
+     }
+ 
++    /// Trial: the declared function an operator on unsigned integers is, and
++    /// how many facts it gives.
++    fn declared_primitive(&self, sig: &c::FnSig, operands: &[c::Operand]) -> Option<(String, usize)> {
++        use c::{ArithOp as A, CmpOp as C, Intrinsic as I};
++        if self.declaring { return None }
++        let ty = |t: &c::Ty| match t {
++            c::Ty::Int { width, signed, size } => {
++                let s = if *signed { "i" } else { "u" };
++                Some(if *size { format!("{s}size") } else { format!("{s}{width}") })
++            }
++            _ => None,
++        };
++        let (_, (_, first)) = sig.params.first()?;
++        let unsigned = matches!(first, c::Ty::Int { signed: false, .. });
++        let mut at = ty(first)?;
++        let (name, gives) = match sig.intrinsic? {
++            I::Arith { op, .. } => match op {
++                A::Add => ("add", 0), A::Sub => ("sub", 0), A::Mul => ("mul", 0),
++                A::Div => ("div", unsigned as usize), A::Rem => ("rem", unsigned as usize),
++                A::And => ("and", unsigned as usize), A::Or => ("or", 0), A::Xor => ("xor", 0),
++                A::Shl | A::Shr => {
++                    at = format!("{at}_{}", ty(&sig.params.get(1)?.1.1)?);
++                    if op == A::Shl { ("shl", 0) } else { ("shr", unsigned as usize) }
++                }
++            },
++            I::Neg { .. } => ("neg", 0),
++            I::Not => ("not", 0),
++            I::Cmp { op } => (match op { C::Eq => "eq", C::Ne => "ne", C::Lt => "lt", C::Le => "le", C::Gt => "gt", C::Ge => "ge" }, 0),
++            _ => return None,
++        };
++        if matches!(sig.intrinsic?, I::Arith { op: A::Div | A::Rem | A::Shr, .. }) && gives == 1
++            && matches!(operands.get(1), Some(c::Operand::Const { .. }))
++            && std::env::var_os("TRIAL_LIT").is_none() { return None }
++        Some((format!("foundation::int::{name}_{at}"), gives))
++    }
++
+     /// The operands of `a / m`, `a % m` or `a & m` on an unsigned type, when
+     /// the result's fact goes into scope with it. After a numeral divisor it
+     /// does not: `linear` reads the fact off the quotient itself
+@@ -20561,7 +20655,13 @@ impl<'a> Body<'a> {
+                         else {
+                             return unsupported(col.pat.node, "a literal pattern of this type");
+                         };
+-                        self.prims.insert(g.clone(), sig);
++                        let g = match self.declared_primitive(&sig, &[]) {
++                            Some((name, _)) => name,
++                            None => {
++                                self.prims.insert(g.clone(), sig);
++                                g
++                            }
++                        };
+                         let b = self.temp(c::Ty::Bool);
+                         self.write(
+                             c::Place::Loc { x: b.clone() },
+diff --git a/compiler/crates/elab/src/from_typed/logic.rs b/compiler/crates/elab/src/from_typed/logic.rs
+index fe7f9fcaa..063667f7b 100644
+--- a/compiler/crates/elab/src/from_typed/logic.rs
++++ b/compiler/crates/elab/src/from_typed/logic.rs
+@@ -11726,6 +11726,10 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
+         "layout.count" => "Layout.count",
+         // function extensionality (`logic.funext`)
+         "funext" => "funext",
++        "nat.div_le" => "Nat.div_le",
++        "nat.mod_lt" => "Nat.mod_lt",
++        "nat.land_le_left" => "Nat.land_le_left",
++        "nat.land_le_right" => "Nat.land_le_right",
+         _ => return None,
+     })
+ }
+diff --git a/compiler/crates/sysroot/src/lib.rs b/compiler/crates/sysroot/src/lib.rs
+index a56858e7a..eb6f6f257 100644
+--- a/compiler/crates/sysroot/src/lib.rs
++++ b/compiler/crates/sysroot/src/lib.rs
+@@ -563,6 +563,7 @@ fn checked_source(
+     // type-check every library body before it can be stored.
+     let checked = proverb_types::check_with_prefix(&prefix.types, &resolved, 0, true, target);
+     if resolved.errors() > 0 || checked.errors() > 0 {
++        eprintln!("trial {} {}", resolved.errors(), checked.errors());
+         return Err("the standard library does not resolve and type check".into());
+     }
+     Ok((resolved, checked))
+diff --git a/foundation/int/mod.prvb b/foundation/int/mod.prvb
+new file mode 100644
+index 000000000..7aaa79505
+--- /dev/null
++++ b/foundation/int/mod.prvb
+@@ -0,0 +1,1704 @@
++// Trial: the integer operators, declared.
++use foundation::logical::{pow2, pred, Nat};
++
++#[attr(Lang { item: "nat.div_le" })]
++pub logic fn div_le(a: Nat, b: Nat) -> @(a / b <= a) { .. }
++
++#[attr(Lang { item: "nat.mod_lt" })]
++pub logic fn mod_lt(a: Nat, b: Nat, h: @(1 <= b)) -> @(a % b < b) { .. }
++
++#[attr(Lang { item: "nat.land_le_left" })]
++pub logic fn land_le_left(a: Nat, b: Nat) -> @(a & b <= a) { .. }
++
++#[attr(Lang { item: "nat.land_le_right" })]
++pub logic fn land_le_right(a: Nat, b: Nat) -> @(a & b <= b) { .. }
++
++// The core's own power of two, which shifts are stated with.
++#[attr(Lang { item: "pow2" })]
++logic fn core_pow2(n: Nat) -> Nat { .. }
++
++#[attr(Lang { item: "intrinsic.add.proved.u8" })]
++pub fn add_u8(a: u8, b: u8) -> (r: u8)
++    needs(@(a + b < pow2(8)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.u8" })]
++pub fn sub_u8(a: u8, b: u8) -> (r: u8)
++    needs(@(b <= a))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.u8" })]
++pub fn mul_u8(a: u8, b: u8) -> (r: u8)
++    needs(@(a * b < pow2(8)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.u8" })]
++pub fn div_u8(a: u8, b: u8) -> (r: u8)
++    needs(@(b != 0))
++    gives(@(r === a / b), @(r <= a))
++{
++    let r = a / b;
++    r # (_, div_le(a, b))
++}
++
++#[attr(Lang { item: "intrinsic.rem.proved.u8" })]
++pub fn rem_u8(a: u8, b: u8) -> (r: u8)
++    needs(@(b != 0))
++    gives(@(r === a % b), @(r < b))
++{
++    let r = a % b;
++    r # (_, mod_lt(a, b, _))
++}
++
++#[attr(Lang { item: "intrinsic.and.wrapping.u8" })]
++pub fn and_u8(a: u8, b: u8) -> (r: u8)
++    gives(@(r === a & b), @(r <= a && r <= b))
++{
++    let r = a & b;
++    let le_a = land_le_left(a, b);
++    let le_b = land_le_right(a, b);
++    r # (_, _)
++}
++
++#[attr(Lang { item: "intrinsic.or.wrapping.u8" })]
++pub fn or_u8(a: u8, b: u8) -> (r: u8)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.u8" })]
++pub fn xor_u8(a: u8, b: u8) -> (r: u8)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.u8" })]
++pub fn not_u8(a: u8) -> (r: u8)
++    gives(@(r === a ^ 255));
++
++#[attr(Lang { item: "intrinsic.eq.u8" })]
++pub fn eq_u8(a: u8, b: u8) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.u8" })]
++pub fn ne_u8(a: u8, b: u8) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.u8" })]
++pub fn lt_u8(a: u8, b: u8) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.u8" })]
++pub fn le_u8(a: u8, b: u8) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.u8" })]
++pub fn gt_u8(a: u8, b: u8) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.u8" })]
++pub fn ge_u8(a: u8, b: u8) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.u8" })]
++pub fn shl_u8_u8(a: u8, b: u8) -> (r: u8)
++    needs(@(a << b < pow2(8)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u8" })]
++pub fn shr_u8_u8(a: u8, b: u8) -> (r: u8)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u8" })]
++pub fn shl_u8_u16(a: u8, b: u16) -> (r: u8)
++    needs(@(a << b < pow2(8)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u8" })]
++pub fn shr_u8_u16(a: u8, b: u16) -> (r: u8)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u8" })]
++pub fn shl_u8_u32(a: u8, b: u32) -> (r: u8)
++    needs(@(a << b < pow2(8)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u8" })]
++pub fn shr_u8_u32(a: u8, b: u32) -> (r: u8)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u8" })]
++pub fn shl_u8_u64(a: u8, b: u64) -> (r: u8)
++    needs(@(a << b < pow2(8)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u8" })]
++pub fn shr_u8_u64(a: u8, b: u64) -> (r: u8)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u8" })]
++pub fn shl_u8_u128(a: u8, b: u128) -> (r: u8)
++    needs(@(a << b < pow2(8)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u8" })]
++pub fn shr_u8_u128(a: u8, b: u128) -> (r: u8)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u8" })]
++pub fn shl_u8_usize(a: u8, b: usize) -> (r: u8)
++    needs(@(a << b < pow2(8)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u8" })]
++pub fn shr_u8_usize(a: u8, b: usize) -> (r: u8)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.add.proved.u16" })]
++pub fn add_u16(a: u16, b: u16) -> (r: u16)
++    needs(@(a + b < pow2(16)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.u16" })]
++pub fn sub_u16(a: u16, b: u16) -> (r: u16)
++    needs(@(b <= a))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.u16" })]
++pub fn mul_u16(a: u16, b: u16) -> (r: u16)
++    needs(@(a * b < pow2(16)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.u16" })]
++pub fn div_u16(a: u16, b: u16) -> (r: u16)
++    needs(@(b != 0))
++    gives(@(r === a / b), @(r <= a))
++{
++    let r = a / b;
++    r # (_, div_le(a, b))
++}
++
++#[attr(Lang { item: "intrinsic.rem.proved.u16" })]
++pub fn rem_u16(a: u16, b: u16) -> (r: u16)
++    needs(@(b != 0))
++    gives(@(r === a % b), @(r < b))
++{
++    let r = a % b;
++    r # (_, mod_lt(a, b, _))
++}
++
++#[attr(Lang { item: "intrinsic.and.wrapping.u16" })]
++pub fn and_u16(a: u16, b: u16) -> (r: u16)
++    gives(@(r === a & b), @(r <= a && r <= b))
++{
++    let r = a & b;
++    let le_a = land_le_left(a, b);
++    let le_b = land_le_right(a, b);
++    r # (_, _)
++}
++
++#[attr(Lang { item: "intrinsic.or.wrapping.u16" })]
++pub fn or_u16(a: u16, b: u16) -> (r: u16)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.u16" })]
++pub fn xor_u16(a: u16, b: u16) -> (r: u16)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.u16" })]
++pub fn not_u16(a: u16) -> (r: u16)
++    gives(@(r === a ^ 65535));
++
++#[attr(Lang { item: "intrinsic.eq.u16" })]
++pub fn eq_u16(a: u16, b: u16) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.u16" })]
++pub fn ne_u16(a: u16, b: u16) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.u16" })]
++pub fn lt_u16(a: u16, b: u16) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.u16" })]
++pub fn le_u16(a: u16, b: u16) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.u16" })]
++pub fn gt_u16(a: u16, b: u16) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.u16" })]
++pub fn ge_u16(a: u16, b: u16) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.u16" })]
++pub fn shl_u16_u8(a: u16, b: u8) -> (r: u16)
++    needs(@(a << b < pow2(16)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u16" })]
++pub fn shr_u16_u8(a: u16, b: u8) -> (r: u16)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u16" })]
++pub fn shl_u16_u16(a: u16, b: u16) -> (r: u16)
++    needs(@(a << b < pow2(16)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u16" })]
++pub fn shr_u16_u16(a: u16, b: u16) -> (r: u16)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u16" })]
++pub fn shl_u16_u32(a: u16, b: u32) -> (r: u16)
++    needs(@(a << b < pow2(16)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u16" })]
++pub fn shr_u16_u32(a: u16, b: u32) -> (r: u16)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u16" })]
++pub fn shl_u16_u64(a: u16, b: u64) -> (r: u16)
++    needs(@(a << b < pow2(16)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u16" })]
++pub fn shr_u16_u64(a: u16, b: u64) -> (r: u16)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u16" })]
++pub fn shl_u16_u128(a: u16, b: u128) -> (r: u16)
++    needs(@(a << b < pow2(16)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u16" })]
++pub fn shr_u16_u128(a: u16, b: u128) -> (r: u16)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u16" })]
++pub fn shl_u16_usize(a: u16, b: usize) -> (r: u16)
++    needs(@(a << b < pow2(16)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u16" })]
++pub fn shr_u16_usize(a: u16, b: usize) -> (r: u16)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.add.proved.u32" })]
++pub fn add_u32(a: u32, b: u32) -> (r: u32)
++    needs(@(a + b < pow2(32)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.u32" })]
++pub fn sub_u32(a: u32, b: u32) -> (r: u32)
++    needs(@(b <= a))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.u32" })]
++pub fn mul_u32(a: u32, b: u32) -> (r: u32)
++    needs(@(a * b < pow2(32)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.u32" })]
++pub fn div_u32(a: u32, b: u32) -> (r: u32)
++    needs(@(b != 0))
++    gives(@(r === a / b), @(r <= a))
++{
++    let r = a / b;
++    r # (_, div_le(a, b))
++}
++
++#[attr(Lang { item: "intrinsic.rem.proved.u32" })]
++pub fn rem_u32(a: u32, b: u32) -> (r: u32)
++    needs(@(b != 0))
++    gives(@(r === a % b), @(r < b))
++{
++    let r = a % b;
++    r # (_, mod_lt(a, b, _))
++}
++
++#[attr(Lang { item: "intrinsic.and.wrapping.u32" })]
++pub fn and_u32(a: u32, b: u32) -> (r: u32)
++    gives(@(r === a & b), @(r <= a && r <= b))
++{
++    let r = a & b;
++    let le_a = land_le_left(a, b);
++    let le_b = land_le_right(a, b);
++    r # (_, _)
++}
++
++#[attr(Lang { item: "intrinsic.or.wrapping.u32" })]
++pub fn or_u32(a: u32, b: u32) -> (r: u32)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.u32" })]
++pub fn xor_u32(a: u32, b: u32) -> (r: u32)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.u32" })]
++pub fn not_u32(a: u32) -> (r: u32)
++    gives(@(r === a ^ 4294967295));
++
++#[attr(Lang { item: "intrinsic.eq.u32" })]
++pub fn eq_u32(a: u32, b: u32) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.u32" })]
++pub fn ne_u32(a: u32, b: u32) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.u32" })]
++pub fn lt_u32(a: u32, b: u32) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.u32" })]
++pub fn le_u32(a: u32, b: u32) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.u32" })]
++pub fn gt_u32(a: u32, b: u32) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.u32" })]
++pub fn ge_u32(a: u32, b: u32) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.u32" })]
++pub fn shl_u32_u8(a: u32, b: u8) -> (r: u32)
++    needs(@(a << b < pow2(32)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u32" })]
++pub fn shr_u32_u8(a: u32, b: u8) -> (r: u32)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u32" })]
++pub fn shl_u32_u16(a: u32, b: u16) -> (r: u32)
++    needs(@(a << b < pow2(32)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u32" })]
++pub fn shr_u32_u16(a: u32, b: u16) -> (r: u32)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u32" })]
++pub fn shl_u32_u32(a: u32, b: u32) -> (r: u32)
++    needs(@(a << b < pow2(32)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u32" })]
++pub fn shr_u32_u32(a: u32, b: u32) -> (r: u32)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u32" })]
++pub fn shl_u32_u64(a: u32, b: u64) -> (r: u32)
++    needs(@(a << b < pow2(32)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u32" })]
++pub fn shr_u32_u64(a: u32, b: u64) -> (r: u32)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u32" })]
++pub fn shl_u32_u128(a: u32, b: u128) -> (r: u32)
++    needs(@(a << b < pow2(32)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u32" })]
++pub fn shr_u32_u128(a: u32, b: u128) -> (r: u32)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u32" })]
++pub fn shl_u32_usize(a: u32, b: usize) -> (r: u32)
++    needs(@(a << b < pow2(32)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u32" })]
++pub fn shr_u32_usize(a: u32, b: usize) -> (r: u32)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.add.proved.u64" })]
++pub fn add_u64(a: u64, b: u64) -> (r: u64)
++    needs(@(a + b < pow2(64)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.u64" })]
++pub fn sub_u64(a: u64, b: u64) -> (r: u64)
++    needs(@(b <= a))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.u64" })]
++pub fn mul_u64(a: u64, b: u64) -> (r: u64)
++    needs(@(a * b < pow2(64)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.u64" })]
++pub fn div_u64(a: u64, b: u64) -> (r: u64)
++    needs(@(b != 0))
++    gives(@(r === a / b), @(r <= a))
++{
++    let r = a / b;
++    r # (_, div_le(a, b))
++}
++
++#[attr(Lang { item: "intrinsic.rem.proved.u64" })]
++pub fn rem_u64(a: u64, b: u64) -> (r: u64)
++    needs(@(b != 0))
++    gives(@(r === a % b), @(r < b))
++{
++    let r = a % b;
++    r # (_, mod_lt(a, b, _))
++}
++
++#[attr(Lang { item: "intrinsic.and.wrapping.u64" })]
++pub fn and_u64(a: u64, b: u64) -> (r: u64)
++    gives(@(r === a & b), @(r <= a && r <= b))
++{
++    let r = a & b;
++    let le_a = land_le_left(a, b);
++    let le_b = land_le_right(a, b);
++    r # (_, _)
++}
++
++#[attr(Lang { item: "intrinsic.or.wrapping.u64" })]
++pub fn or_u64(a: u64, b: u64) -> (r: u64)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.u64" })]
++pub fn xor_u64(a: u64, b: u64) -> (r: u64)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.u64" })]
++pub fn not_u64(a: u64) -> (r: u64)
++    gives(@(r === a ^ 18446744073709551615));
++
++#[attr(Lang { item: "intrinsic.eq.u64" })]
++pub fn eq_u64(a: u64, b: u64) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.u64" })]
++pub fn ne_u64(a: u64, b: u64) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.u64" })]
++pub fn lt_u64(a: u64, b: u64) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.u64" })]
++pub fn le_u64(a: u64, b: u64) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.u64" })]
++pub fn gt_u64(a: u64, b: u64) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.u64" })]
++pub fn ge_u64(a: u64, b: u64) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.u64" })]
++pub fn shl_u64_u8(a: u64, b: u8) -> (r: u64)
++    needs(@(a << b < pow2(64)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u64" })]
++pub fn shr_u64_u8(a: u64, b: u8) -> (r: u64)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u64" })]
++pub fn shl_u64_u16(a: u64, b: u16) -> (r: u64)
++    needs(@(a << b < pow2(64)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u64" })]
++pub fn shr_u64_u16(a: u64, b: u16) -> (r: u64)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u64" })]
++pub fn shl_u64_u32(a: u64, b: u32) -> (r: u64)
++    needs(@(a << b < pow2(64)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u64" })]
++pub fn shr_u64_u32(a: u64, b: u32) -> (r: u64)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u64" })]
++pub fn shl_u64_u64(a: u64, b: u64) -> (r: u64)
++    needs(@(a << b < pow2(64)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u64" })]
++pub fn shr_u64_u64(a: u64, b: u64) -> (r: u64)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u64" })]
++pub fn shl_u64_u128(a: u64, b: u128) -> (r: u64)
++    needs(@(a << b < pow2(64)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u64" })]
++pub fn shr_u64_u128(a: u64, b: u128) -> (r: u64)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u64" })]
++pub fn shl_u64_usize(a: u64, b: usize) -> (r: u64)
++    needs(@(a << b < pow2(64)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u64" })]
++pub fn shr_u64_usize(a: u64, b: usize) -> (r: u64)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.add.proved.u128" })]
++pub fn add_u128(a: u128, b: u128) -> (r: u128)
++    needs(@(a + b < pow2(128)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.u128" })]
++pub fn sub_u128(a: u128, b: u128) -> (r: u128)
++    needs(@(b <= a))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.u128" })]
++pub fn mul_u128(a: u128, b: u128) -> (r: u128)
++    needs(@(a * b < pow2(128)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.u128" })]
++pub fn div_u128(a: u128, b: u128) -> (r: u128)
++    needs(@(b != 0))
++    gives(@(r === a / b), @(r <= a))
++{
++    let r = a / b;
++    r # (_, div_le(a, b))
++}
++
++#[attr(Lang { item: "intrinsic.rem.proved.u128" })]
++pub fn rem_u128(a: u128, b: u128) -> (r: u128)
++    needs(@(b != 0))
++    gives(@(r === a % b), @(r < b))
++{
++    let r = a % b;
++    r # (_, mod_lt(a, b, _))
++}
++
++#[attr(Lang { item: "intrinsic.and.wrapping.u128" })]
++pub fn and_u128(a: u128, b: u128) -> (r: u128)
++    gives(@(r === a & b), @(r <= a && r <= b))
++{
++    let r = a & b;
++    let le_a = land_le_left(a, b);
++    let le_b = land_le_right(a, b);
++    r # (_, _)
++}
++
++#[attr(Lang { item: "intrinsic.or.wrapping.u128" })]
++pub fn or_u128(a: u128, b: u128) -> (r: u128)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.u128" })]
++pub fn xor_u128(a: u128, b: u128) -> (r: u128)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.u128" })]
++pub fn not_u128(a: u128) -> (r: u128)
++    gives(@(r === a ^ 340282366920938463463374607431768211455));
++
++#[attr(Lang { item: "intrinsic.eq.u128" })]
++pub fn eq_u128(a: u128, b: u128) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.u128" })]
++pub fn ne_u128(a: u128, b: u128) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.u128" })]
++pub fn lt_u128(a: u128, b: u128) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.u128" })]
++pub fn le_u128(a: u128, b: u128) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.u128" })]
++pub fn gt_u128(a: u128, b: u128) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.u128" })]
++pub fn ge_u128(a: u128, b: u128) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.u128" })]
++pub fn shl_u128_u8(a: u128, b: u8) -> (r: u128)
++    needs(@(a << b < pow2(128)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u128" })]
++pub fn shr_u128_u8(a: u128, b: u8) -> (r: u128)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u128" })]
++pub fn shl_u128_u16(a: u128, b: u16) -> (r: u128)
++    needs(@(a << b < pow2(128)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u128" })]
++pub fn shr_u128_u16(a: u128, b: u16) -> (r: u128)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u128" })]
++pub fn shl_u128_u32(a: u128, b: u32) -> (r: u128)
++    needs(@(a << b < pow2(128)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u128" })]
++pub fn shr_u128_u32(a: u128, b: u32) -> (r: u128)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u128" })]
++pub fn shl_u128_u64(a: u128, b: u64) -> (r: u128)
++    needs(@(a << b < pow2(128)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u128" })]
++pub fn shr_u128_u64(a: u128, b: u64) -> (r: u128)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u128" })]
++pub fn shl_u128_u128(a: u128, b: u128) -> (r: u128)
++    needs(@(a << b < pow2(128)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u128" })]
++pub fn shr_u128_u128(a: u128, b: u128) -> (r: u128)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.u128" })]
++pub fn shl_u128_usize(a: u128, b: usize) -> (r: u128)
++    needs(@(a << b < pow2(128)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.u128" })]
++pub fn shr_u128_usize(a: u128, b: usize) -> (r: u128)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.add.proved.usize" })]
++pub fn add_usize(a: usize, b: usize) -> (r: usize)
++    needs(@(a + b < pow2(usize::BITS)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.usize" })]
++pub fn sub_usize(a: usize, b: usize) -> (r: usize)
++    needs(@(b <= a))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.usize" })]
++pub fn mul_usize(a: usize, b: usize) -> (r: usize)
++    needs(@(a * b < pow2(usize::BITS)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.usize" })]
++pub fn div_usize(a: usize, b: usize) -> (r: usize)
++    needs(@(b != 0))
++    gives(@(r === a / b), @(r <= a))
++{
++    let r = a / b;
++    r # (_, div_le(a, b))
++}
++
++#[attr(Lang { item: "intrinsic.rem.proved.usize" })]
++pub fn rem_usize(a: usize, b: usize) -> (r: usize)
++    needs(@(b != 0))
++    gives(@(r === a % b), @(r < b))
++{
++    let r = a % b;
++    r # (_, mod_lt(a, b, _))
++}
++
++#[attr(Lang { item: "intrinsic.and.wrapping.usize" })]
++pub fn and_usize(a: usize, b: usize) -> (r: usize)
++    gives(@(r === a & b), @(r <= a && r <= b))
++{
++    let r = a & b;
++    let le_a = land_le_left(a, b);
++    let le_b = land_le_right(a, b);
++    r # (_, _)
++}
++
++#[attr(Lang { item: "intrinsic.or.wrapping.usize" })]
++pub fn or_usize(a: usize, b: usize) -> (r: usize)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.usize" })]
++pub fn xor_usize(a: usize, b: usize) -> (r: usize)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.usize" })]
++pub fn not_usize(a: usize) -> (r: usize)
++    gives(@(r === a ^ pred(pow2(usize::BITS))));
++
++#[attr(Lang { item: "intrinsic.eq.usize" })]
++pub fn eq_usize(a: usize, b: usize) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.usize" })]
++pub fn ne_usize(a: usize, b: usize) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.usize" })]
++pub fn lt_usize(a: usize, b: usize) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.usize" })]
++pub fn le_usize(a: usize, b: usize) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.usize" })]
++pub fn gt_usize(a: usize, b: usize) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.usize" })]
++pub fn ge_usize(a: usize, b: usize) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.usize" })]
++pub fn shl_usize_u8(a: usize, b: u8) -> (r: usize)
++    needs(@(a << b < pow2(usize::BITS)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.usize" })]
++pub fn shr_usize_u8(a: usize, b: u8) -> (r: usize)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.usize" })]
++pub fn shl_usize_u16(a: usize, b: u16) -> (r: usize)
++    needs(@(a << b < pow2(usize::BITS)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.usize" })]
++pub fn shr_usize_u16(a: usize, b: u16) -> (r: usize)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.usize" })]
++pub fn shl_usize_u32(a: usize, b: u32) -> (r: usize)
++    needs(@(a << b < pow2(usize::BITS)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.usize" })]
++pub fn shr_usize_u32(a: usize, b: u32) -> (r: usize)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.usize" })]
++pub fn shl_usize_u64(a: usize, b: u64) -> (r: usize)
++    needs(@(a << b < pow2(usize::BITS)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.usize" })]
++pub fn shr_usize_u64(a: usize, b: u64) -> (r: usize)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.usize" })]
++pub fn shl_usize_u128(a: usize, b: u128) -> (r: usize)
++    needs(@(a << b < pow2(usize::BITS)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.usize" })]
++pub fn shr_usize_u128(a: usize, b: u128) -> (r: usize)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.shl.proved.usize" })]
++pub fn shl_usize_usize(a: usize, b: usize) -> (r: usize)
++    needs(@(a << b < pow2(usize::BITS)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.usize" })]
++pub fn shr_usize_usize(a: usize, b: usize) -> (r: usize)
++    gives(@(r === a >> b), @(r <= a))
++{
++    let r = a >> b;
++    r # (_, div_le(a, core_pow2(b)))
++}
++
++#[attr(Lang { item: "intrinsic.add.proved.i8" })]
++pub fn add_i8(a: i8, b: i8) -> (r: i8)
++    needs(@(0 - pow2(7) <= a + b && a + b < pow2(7)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.i8" })]
++pub fn sub_i8(a: i8, b: i8) -> (r: i8)
++    needs(@(0 - pow2(7) <= a - b && a - b < pow2(7)))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.i8" })]
++pub fn mul_i8(a: i8, b: i8) -> (r: i8)
++    needs(@(0 - pow2(7) <= a * b && a * b < pow2(7)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.i8" })]
++pub fn div_i8(a: i8, b: i8) -> (r: i8)
++    needs(@(b !== 0 && !(a === 0 - pow2(7) && b === 0 - 1)))
++    gives(@(r === a / b));
++
++#[attr(Lang { item: "intrinsic.rem.proved.i8" })]
++pub fn rem_i8(a: i8, b: i8) -> (r: i8)
++    needs(@(b !== 0 && !(a === 0 - pow2(7) && b === 0 - 1)))
++    gives(@(r === a % b));
++
++#[attr(Lang { item: "intrinsic.and.wrapping.i8" })]
++pub fn and_i8(a: i8, b: i8) -> (r: i8)
++    gives(@(r === a & b));
++
++#[attr(Lang { item: "intrinsic.neg.proved.i8" })]
++pub fn neg_i8(a: i8) -> (r: i8)
++    needs(@(a !== 0 - pow2(7)))
++    gives(@(r === -a));
++
++#[attr(Lang { item: "intrinsic.or.wrapping.i8" })]
++pub fn or_i8(a: i8, b: i8) -> (r: i8)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.i8" })]
++pub fn xor_i8(a: i8, b: i8) -> (r: i8)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.i8" })]
++pub fn not_i8(a: i8) -> (r: i8)
++    gives(@(r === !a));
++
++#[attr(Lang { item: "intrinsic.eq.i8" })]
++pub fn eq_i8(a: i8, b: i8) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.i8" })]
++pub fn ne_i8(a: i8, b: i8) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.i8" })]
++pub fn lt_i8(a: i8, b: i8) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.i8" })]
++pub fn le_i8(a: i8, b: i8) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.i8" })]
++pub fn gt_i8(a: i8, b: i8) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.i8" })]
++pub fn ge_i8(a: i8, b: i8) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i8" })]
++pub fn shl_i8_u8(a: i8, b: u8) -> (r: i8)
++    needs(@(0 - pow2(7) <= a << b && a << b < pow2(7)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
++pub fn shr_i8_u8(a: i8, b: u8) -> (r: i8)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i8" })]
++pub fn shl_i8_u16(a: i8, b: u16) -> (r: i8)
++    needs(@(0 - pow2(7) <= a << b && a << b < pow2(7)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
++pub fn shr_i8_u16(a: i8, b: u16) -> (r: i8)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i8" })]
++pub fn shl_i8_u32(a: i8, b: u32) -> (r: i8)
++    needs(@(0 - pow2(7) <= a << b && a << b < pow2(7)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
++pub fn shr_i8_u32(a: i8, b: u32) -> (r: i8)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i8" })]
++pub fn shl_i8_u64(a: i8, b: u64) -> (r: i8)
++    needs(@(0 - pow2(7) <= a << b && a << b < pow2(7)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
++pub fn shr_i8_u64(a: i8, b: u64) -> (r: i8)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i8" })]
++pub fn shl_i8_u128(a: i8, b: u128) -> (r: i8)
++    needs(@(0 - pow2(7) <= a << b && a << b < pow2(7)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
++pub fn shr_i8_u128(a: i8, b: u128) -> (r: i8)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i8" })]
++pub fn shl_i8_usize(a: i8, b: usize) -> (r: i8)
++    needs(@(0 - pow2(7) <= a << b && a << b < pow2(7)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
++pub fn shr_i8_usize(a: i8, b: usize) -> (r: i8)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.add.proved.i16" })]
++pub fn add_i16(a: i16, b: i16) -> (r: i16)
++    needs(@(0 - pow2(15) <= a + b && a + b < pow2(15)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.i16" })]
++pub fn sub_i16(a: i16, b: i16) -> (r: i16)
++    needs(@(0 - pow2(15) <= a - b && a - b < pow2(15)))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.i16" })]
++pub fn mul_i16(a: i16, b: i16) -> (r: i16)
++    needs(@(0 - pow2(15) <= a * b && a * b < pow2(15)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.i16" })]
++pub fn div_i16(a: i16, b: i16) -> (r: i16)
++    needs(@(b !== 0 && !(a === 0 - pow2(15) && b === 0 - 1)))
++    gives(@(r === a / b));
++
++#[attr(Lang { item: "intrinsic.rem.proved.i16" })]
++pub fn rem_i16(a: i16, b: i16) -> (r: i16)
++    needs(@(b !== 0 && !(a === 0 - pow2(15) && b === 0 - 1)))
++    gives(@(r === a % b));
++
++#[attr(Lang { item: "intrinsic.and.wrapping.i16" })]
++pub fn and_i16(a: i16, b: i16) -> (r: i16)
++    gives(@(r === a & b));
++
++#[attr(Lang { item: "intrinsic.neg.proved.i16" })]
++pub fn neg_i16(a: i16) -> (r: i16)
++    needs(@(a !== 0 - pow2(15)))
++    gives(@(r === -a));
++
++#[attr(Lang { item: "intrinsic.or.wrapping.i16" })]
++pub fn or_i16(a: i16, b: i16) -> (r: i16)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.i16" })]
++pub fn xor_i16(a: i16, b: i16) -> (r: i16)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.i16" })]
++pub fn not_i16(a: i16) -> (r: i16)
++    gives(@(r === !a));
++
++#[attr(Lang { item: "intrinsic.eq.i16" })]
++pub fn eq_i16(a: i16, b: i16) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.i16" })]
++pub fn ne_i16(a: i16, b: i16) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.i16" })]
++pub fn lt_i16(a: i16, b: i16) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.i16" })]
++pub fn le_i16(a: i16, b: i16) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.i16" })]
++pub fn gt_i16(a: i16, b: i16) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.i16" })]
++pub fn ge_i16(a: i16, b: i16) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i16" })]
++pub fn shl_i16_u8(a: i16, b: u8) -> (r: i16)
++    needs(@(0 - pow2(15) <= a << b && a << b < pow2(15)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i16" })]
++pub fn shr_i16_u8(a: i16, b: u8) -> (r: i16)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i16" })]
++pub fn shl_i16_u16(a: i16, b: u16) -> (r: i16)
++    needs(@(0 - pow2(15) <= a << b && a << b < pow2(15)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i16" })]
++pub fn shr_i16_u16(a: i16, b: u16) -> (r: i16)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i16" })]
++pub fn shl_i16_u32(a: i16, b: u32) -> (r: i16)
++    needs(@(0 - pow2(15) <= a << b && a << b < pow2(15)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i16" })]
++pub fn shr_i16_u32(a: i16, b: u32) -> (r: i16)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i16" })]
++pub fn shl_i16_u64(a: i16, b: u64) -> (r: i16)
++    needs(@(0 - pow2(15) <= a << b && a << b < pow2(15)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i16" })]
++pub fn shr_i16_u64(a: i16, b: u64) -> (r: i16)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i16" })]
++pub fn shl_i16_u128(a: i16, b: u128) -> (r: i16)
++    needs(@(0 - pow2(15) <= a << b && a << b < pow2(15)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i16" })]
++pub fn shr_i16_u128(a: i16, b: u128) -> (r: i16)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i16" })]
++pub fn shl_i16_usize(a: i16, b: usize) -> (r: i16)
++    needs(@(0 - pow2(15) <= a << b && a << b < pow2(15)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i16" })]
++pub fn shr_i16_usize(a: i16, b: usize) -> (r: i16)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.add.proved.i32" })]
++pub fn add_i32(a: i32, b: i32) -> (r: i32)
++    needs(@(0 - pow2(31) <= a + b && a + b < pow2(31)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.i32" })]
++pub fn sub_i32(a: i32, b: i32) -> (r: i32)
++    needs(@(0 - pow2(31) <= a - b && a - b < pow2(31)))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.i32" })]
++pub fn mul_i32(a: i32, b: i32) -> (r: i32)
++    needs(@(0 - pow2(31) <= a * b && a * b < pow2(31)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.i32" })]
++pub fn div_i32(a: i32, b: i32) -> (r: i32)
++    needs(@(b !== 0 && !(a === 0 - pow2(31) && b === 0 - 1)))
++    gives(@(r === a / b));
++
++#[attr(Lang { item: "intrinsic.rem.proved.i32" })]
++pub fn rem_i32(a: i32, b: i32) -> (r: i32)
++    needs(@(b !== 0 && !(a === 0 - pow2(31) && b === 0 - 1)))
++    gives(@(r === a % b));
++
++#[attr(Lang { item: "intrinsic.and.wrapping.i32" })]
++pub fn and_i32(a: i32, b: i32) -> (r: i32)
++    gives(@(r === a & b));
++
++#[attr(Lang { item: "intrinsic.neg.proved.i32" })]
++pub fn neg_i32(a: i32) -> (r: i32)
++    needs(@(a !== 0 - pow2(31)))
++    gives(@(r === -a));
++
++#[attr(Lang { item: "intrinsic.or.wrapping.i32" })]
++pub fn or_i32(a: i32, b: i32) -> (r: i32)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.i32" })]
++pub fn xor_i32(a: i32, b: i32) -> (r: i32)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.i32" })]
++pub fn not_i32(a: i32) -> (r: i32)
++    gives(@(r === !a));
++
++#[attr(Lang { item: "intrinsic.eq.i32" })]
++pub fn eq_i32(a: i32, b: i32) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.i32" })]
++pub fn ne_i32(a: i32, b: i32) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.i32" })]
++pub fn lt_i32(a: i32, b: i32) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.i32" })]
++pub fn le_i32(a: i32, b: i32) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.i32" })]
++pub fn gt_i32(a: i32, b: i32) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.i32" })]
++pub fn ge_i32(a: i32, b: i32) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i32" })]
++pub fn shl_i32_u8(a: i32, b: u8) -> (r: i32)
++    needs(@(0 - pow2(31) <= a << b && a << b < pow2(31)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
++pub fn shr_i32_u8(a: i32, b: u8) -> (r: i32)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i32" })]
++pub fn shl_i32_u16(a: i32, b: u16) -> (r: i32)
++    needs(@(0 - pow2(31) <= a << b && a << b < pow2(31)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
++pub fn shr_i32_u16(a: i32, b: u16) -> (r: i32)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i32" })]
++pub fn shl_i32_u32(a: i32, b: u32) -> (r: i32)
++    needs(@(0 - pow2(31) <= a << b && a << b < pow2(31)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
++pub fn shr_i32_u32(a: i32, b: u32) -> (r: i32)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i32" })]
++pub fn shl_i32_u64(a: i32, b: u64) -> (r: i32)
++    needs(@(0 - pow2(31) <= a << b && a << b < pow2(31)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
++pub fn shr_i32_u64(a: i32, b: u64) -> (r: i32)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i32" })]
++pub fn shl_i32_u128(a: i32, b: u128) -> (r: i32)
++    needs(@(0 - pow2(31) <= a << b && a << b < pow2(31)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
++pub fn shr_i32_u128(a: i32, b: u128) -> (r: i32)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i32" })]
++pub fn shl_i32_usize(a: i32, b: usize) -> (r: i32)
++    needs(@(0 - pow2(31) <= a << b && a << b < pow2(31)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
++pub fn shr_i32_usize(a: i32, b: usize) -> (r: i32)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.add.proved.i64" })]
++pub fn add_i64(a: i64, b: i64) -> (r: i64)
++    needs(@(0 - pow2(63) <= a + b && a + b < pow2(63)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.i64" })]
++pub fn sub_i64(a: i64, b: i64) -> (r: i64)
++    needs(@(0 - pow2(63) <= a - b && a - b < pow2(63)))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.i64" })]
++pub fn mul_i64(a: i64, b: i64) -> (r: i64)
++    needs(@(0 - pow2(63) <= a * b && a * b < pow2(63)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.i64" })]
++pub fn div_i64(a: i64, b: i64) -> (r: i64)
++    needs(@(b !== 0 && !(a === 0 - pow2(63) && b === 0 - 1)))
++    gives(@(r === a / b));
++
++#[attr(Lang { item: "intrinsic.rem.proved.i64" })]
++pub fn rem_i64(a: i64, b: i64) -> (r: i64)
++    needs(@(b !== 0 && !(a === 0 - pow2(63) && b === 0 - 1)))
++    gives(@(r === a % b));
++
++#[attr(Lang { item: "intrinsic.and.wrapping.i64" })]
++pub fn and_i64(a: i64, b: i64) -> (r: i64)
++    gives(@(r === a & b));
++
++#[attr(Lang { item: "intrinsic.neg.proved.i64" })]
++pub fn neg_i64(a: i64) -> (r: i64)
++    needs(@(a !== 0 - pow2(63)))
++    gives(@(r === -a));
++
++#[attr(Lang { item: "intrinsic.or.wrapping.i64" })]
++pub fn or_i64(a: i64, b: i64) -> (r: i64)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.i64" })]
++pub fn xor_i64(a: i64, b: i64) -> (r: i64)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.i64" })]
++pub fn not_i64(a: i64) -> (r: i64)
++    gives(@(r === !a));
++
++#[attr(Lang { item: "intrinsic.eq.i64" })]
++pub fn eq_i64(a: i64, b: i64) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.i64" })]
++pub fn ne_i64(a: i64, b: i64) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.i64" })]
++pub fn lt_i64(a: i64, b: i64) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.i64" })]
++pub fn le_i64(a: i64, b: i64) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.i64" })]
++pub fn gt_i64(a: i64, b: i64) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.i64" })]
++pub fn ge_i64(a: i64, b: i64) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i64" })]
++pub fn shl_i64_u8(a: i64, b: u8) -> (r: i64)
++    needs(@(0 - pow2(63) <= a << b && a << b < pow2(63)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i64" })]
++pub fn shr_i64_u8(a: i64, b: u8) -> (r: i64)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i64" })]
++pub fn shl_i64_u16(a: i64, b: u16) -> (r: i64)
++    needs(@(0 - pow2(63) <= a << b && a << b < pow2(63)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i64" })]
++pub fn shr_i64_u16(a: i64, b: u16) -> (r: i64)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i64" })]
++pub fn shl_i64_u32(a: i64, b: u32) -> (r: i64)
++    needs(@(0 - pow2(63) <= a << b && a << b < pow2(63)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i64" })]
++pub fn shr_i64_u32(a: i64, b: u32) -> (r: i64)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i64" })]
++pub fn shl_i64_u64(a: i64, b: u64) -> (r: i64)
++    needs(@(0 - pow2(63) <= a << b && a << b < pow2(63)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i64" })]
++pub fn shr_i64_u64(a: i64, b: u64) -> (r: i64)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i64" })]
++pub fn shl_i64_u128(a: i64, b: u128) -> (r: i64)
++    needs(@(0 - pow2(63) <= a << b && a << b < pow2(63)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i64" })]
++pub fn shr_i64_u128(a: i64, b: u128) -> (r: i64)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i64" })]
++pub fn shl_i64_usize(a: i64, b: usize) -> (r: i64)
++    needs(@(0 - pow2(63) <= a << b && a << b < pow2(63)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i64" })]
++pub fn shr_i64_usize(a: i64, b: usize) -> (r: i64)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.add.proved.i128" })]
++pub fn add_i128(a: i128, b: i128) -> (r: i128)
++    needs(@(0 - pow2(127) <= a + b && a + b < pow2(127)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.i128" })]
++pub fn sub_i128(a: i128, b: i128) -> (r: i128)
++    needs(@(0 - pow2(127) <= a - b && a - b < pow2(127)))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.i128" })]
++pub fn mul_i128(a: i128, b: i128) -> (r: i128)
++    needs(@(0 - pow2(127) <= a * b && a * b < pow2(127)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.i128" })]
++pub fn div_i128(a: i128, b: i128) -> (r: i128)
++    needs(@(b !== 0 && !(a === 0 - pow2(127) && b === 0 - 1)))
++    gives(@(r === a / b));
++
++#[attr(Lang { item: "intrinsic.rem.proved.i128" })]
++pub fn rem_i128(a: i128, b: i128) -> (r: i128)
++    needs(@(b !== 0 && !(a === 0 - pow2(127) && b === 0 - 1)))
++    gives(@(r === a % b));
++
++#[attr(Lang { item: "intrinsic.and.wrapping.i128" })]
++pub fn and_i128(a: i128, b: i128) -> (r: i128)
++    gives(@(r === a & b));
++
++#[attr(Lang { item: "intrinsic.neg.proved.i128" })]
++pub fn neg_i128(a: i128) -> (r: i128)
++    needs(@(a !== 0 - pow2(127)))
++    gives(@(r === -a));
++
++#[attr(Lang { item: "intrinsic.or.wrapping.i128" })]
++pub fn or_i128(a: i128, b: i128) -> (r: i128)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.i128" })]
++pub fn xor_i128(a: i128, b: i128) -> (r: i128)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.i128" })]
++pub fn not_i128(a: i128) -> (r: i128)
++    gives(@(r === !a));
++
++#[attr(Lang { item: "intrinsic.eq.i128" })]
++pub fn eq_i128(a: i128, b: i128) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.i128" })]
++pub fn ne_i128(a: i128, b: i128) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.i128" })]
++pub fn lt_i128(a: i128, b: i128) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.i128" })]
++pub fn le_i128(a: i128, b: i128) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.i128" })]
++pub fn gt_i128(a: i128, b: i128) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.i128" })]
++pub fn ge_i128(a: i128, b: i128) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i128" })]
++pub fn shl_i128_u8(a: i128, b: u8) -> (r: i128)
++    needs(@(0 - pow2(127) <= a << b && a << b < pow2(127)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
++pub fn shr_i128_u8(a: i128, b: u8) -> (r: i128)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i128" })]
++pub fn shl_i128_u16(a: i128, b: u16) -> (r: i128)
++    needs(@(0 - pow2(127) <= a << b && a << b < pow2(127)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
++pub fn shr_i128_u16(a: i128, b: u16) -> (r: i128)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i128" })]
++pub fn shl_i128_u32(a: i128, b: u32) -> (r: i128)
++    needs(@(0 - pow2(127) <= a << b && a << b < pow2(127)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
++pub fn shr_i128_u32(a: i128, b: u32) -> (r: i128)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i128" })]
++pub fn shl_i128_u64(a: i128, b: u64) -> (r: i128)
++    needs(@(0 - pow2(127) <= a << b && a << b < pow2(127)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
++pub fn shr_i128_u64(a: i128, b: u64) -> (r: i128)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i128" })]
++pub fn shl_i128_u128(a: i128, b: u128) -> (r: i128)
++    needs(@(0 - pow2(127) <= a << b && a << b < pow2(127)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
++pub fn shr_i128_u128(a: i128, b: u128) -> (r: i128)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.i128" })]
++pub fn shl_i128_usize(a: i128, b: usize) -> (r: i128)
++    needs(@(0 - pow2(127) <= a << b && a << b < pow2(127)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
++pub fn shr_i128_usize(a: i128, b: usize) -> (r: i128)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.add.proved.isize" })]
++pub fn add_isize(a: isize, b: isize) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a + b && a + b < pow2(usize::BITS - 1)))
++    gives(@(r === a + b));
++
++#[attr(Lang { item: "intrinsic.sub.proved.isize" })]
++pub fn sub_isize(a: isize, b: isize) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a - b && a - b < pow2(usize::BITS - 1)))
++    gives(@(r === a - b));
++
++#[attr(Lang { item: "intrinsic.mul.proved.isize" })]
++pub fn mul_isize(a: isize, b: isize) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a * b && a * b < pow2(usize::BITS - 1)))
++    gives(@(r === a * b));
++
++#[attr(Lang { item: "intrinsic.div.proved.isize" })]
++pub fn div_isize(a: isize, b: isize) -> (r: isize)
++    needs(@(b !== 0 && !(a === 0 - pow2(usize::BITS - 1) && b === 0 - 1)))
++    gives(@(r === a / b));
++
++#[attr(Lang { item: "intrinsic.rem.proved.isize" })]
++pub fn rem_isize(a: isize, b: isize) -> (r: isize)
++    needs(@(b !== 0 && !(a === 0 - pow2(usize::BITS - 1) && b === 0 - 1)))
++    gives(@(r === a % b));
++
++#[attr(Lang { item: "intrinsic.and.wrapping.isize" })]
++pub fn and_isize(a: isize, b: isize) -> (r: isize)
++    gives(@(r === a & b));
++
++#[attr(Lang { item: "intrinsic.neg.proved.isize" })]
++pub fn neg_isize(a: isize) -> (r: isize)
++    needs(@(a !== 0 - pow2(usize::BITS - 1)))
++    gives(@(r === -a));
++
++#[attr(Lang { item: "intrinsic.or.wrapping.isize" })]
++pub fn or_isize(a: isize, b: isize) -> (r: isize)
++    gives(@(r === a | b));
++
++#[attr(Lang { item: "intrinsic.xor.wrapping.isize" })]
++pub fn xor_isize(a: isize, b: isize) -> (r: isize)
++    gives(@(r === a ^ b));
++
++#[attr(Lang { item: "intrinsic.not.isize" })]
++pub fn not_isize(a: isize) -> (r: isize)
++    gives(@(r === !a));
++
++#[attr(Lang { item: "intrinsic.eq.isize" })]
++pub fn eq_isize(a: isize, b: isize) -> (r: bool)
++    gives(@(r <==> a == b));
++
++#[attr(Lang { item: "intrinsic.ne.isize" })]
++pub fn ne_isize(a: isize, b: isize) -> (r: bool)
++    gives(@(r <==> a != b));
++
++#[attr(Lang { item: "intrinsic.lt.isize" })]
++pub fn lt_isize(a: isize, b: isize) -> (r: bool)
++    gives(@(r <==> a < b));
++
++#[attr(Lang { item: "intrinsic.le.isize" })]
++pub fn le_isize(a: isize, b: isize) -> (r: bool)
++    gives(@(r <==> a <= b));
++
++#[attr(Lang { item: "intrinsic.gt.isize" })]
++pub fn gt_isize(a: isize, b: isize) -> (r: bool)
++    gives(@(r <==> a > b));
++
++#[attr(Lang { item: "intrinsic.ge.isize" })]
++pub fn ge_isize(a: isize, b: isize) -> (r: bool)
++    gives(@(r <==> a >= b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.isize" })]
++pub fn shl_isize_u8(a: isize, b: u8) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a << b && a << b < pow2(usize::BITS - 1)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.isize" })]
++pub fn shr_isize_u8(a: isize, b: u8) -> (r: isize)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.isize" })]
++pub fn shl_isize_u16(a: isize, b: u16) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a << b && a << b < pow2(usize::BITS - 1)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.isize" })]
++pub fn shr_isize_u16(a: isize, b: u16) -> (r: isize)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.isize" })]
++pub fn shl_isize_u32(a: isize, b: u32) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a << b && a << b < pow2(usize::BITS - 1)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.isize" })]
++pub fn shr_isize_u32(a: isize, b: u32) -> (r: isize)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.isize" })]
++pub fn shl_isize_u64(a: isize, b: u64) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a << b && a << b < pow2(usize::BITS - 1)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.isize" })]
++pub fn shr_isize_u64(a: isize, b: u64) -> (r: isize)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.isize" })]
++pub fn shl_isize_u128(a: isize, b: u128) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a << b && a << b < pow2(usize::BITS - 1)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.isize" })]
++pub fn shr_isize_u128(a: isize, b: u128) -> (r: isize)
++    gives(@(r === a >> b));
++
++#[attr(Lang { item: "intrinsic.shl.proved.isize" })]
++pub fn shl_isize_usize(a: isize, b: usize) -> (r: isize)
++    needs(@(0 - pow2(usize::BITS - 1) <= a << b && a << b < pow2(usize::BITS - 1)))
++    gives(@(r === a << b));
++
++#[attr(Lang { item: "intrinsic.shr.wrapping.isize" })]
++pub fn shr_isize_usize(a: isize, b: usize) -> (r: isize)
++    gives(@(r === a >> b));
+diff --git a/foundation/lib.prvb b/foundation/lib.prvb
+index f51347306..900c8f880 100644
+--- a/foundation/lib.prvb
++++ b/foundation/lib.prvb
+@@ -19,6 +19,8 @@ mod cmp_int;
+ #[path = "corp/corp.prvb"]
+ pub mod corp;
+ 
++pub mod int;
++
+ pub mod logical;
+ 
+ #[path = "marker/drop.prvb"]
