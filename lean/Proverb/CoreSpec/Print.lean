@@ -172,6 +172,14 @@ def const : CoreSpec.Const → String
   | .unit => "()"
   | .str s => quote s
 
+partial def datum : Datum → String
+  | .const c => const c
+  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
+  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
+  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
+  | .repeated x => "[" ++ datum x ++ "; _]"
+  | .within m x => m ++ "{" ++ datum x ++ "}"
+
 mutual
 partial def place : Place KTm KTy → String
   | .loc x => x
@@ -359,6 +367,8 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .ptrCast => "ptr_cast"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
       | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
+      | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
+      | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
   | .bits op => match op with
@@ -432,7 +442,7 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ "}\n"
 
 def staticDecl (s : Kernel.StaticDecl) : String :=
-  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ const s.init ++ ";\n"
+  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
 
 /-- FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8
 hex digits. -/
