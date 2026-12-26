@@ -49,6 +49,10 @@ pub const NOT_AN_EQUALITY: Code = Code(267);
 /// `exit` (`ops.using.deed`).
 pub const NO_PERMISSION_AT_EXIT: Code = Code(316);
 
+/// `types.snapshot.recursive`: a fact about a value of a type that contains
+/// itself in a way proofs cannot follow
+pub const NO_SNAPSHOT: Code = Code(291);
+
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
@@ -75,4 +79,5 @@ pub const ALL: &[Code] = &[
     STRATEGY_NOT_RUN,
     RECURSIVE_PROP,
     NOT_AN_EQUALITY,
+    NO_SNAPSHOT,
 ];

@@ -546,15 +546,16 @@ fn check(root: &Path) -> bool {
             };
             let all = {
                 use proverb_testkit::litmus;
-                let mut errors: Vec<_> =
-                    if number >= 300 || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 267) {
-                        litmus::report(code).all().map(|e| e.code.clone()).collect()
-                    } else {
-                        litmus::front_end(code)
-                            .into_iter()
-                            .map(|e| e.code)
-                            .collect()
-                    };
+                let mut errors: Vec<_> = if number >= 300
+                    || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 267 | 291)
+                {
+                    litmus::report(code).all().map(|e| e.code.clone()).collect()
+                } else {
+                    litmus::front_end(code)
+                        .into_iter()
+                        .map(|e| e.code)
+                        .collect()
+                };
                 errors.sort();
                 errors.dedup();
                 errors

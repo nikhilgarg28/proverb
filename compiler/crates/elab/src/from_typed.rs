@@ -69,6 +69,7 @@ mod entries;
 mod evidence;
 mod found;
 mod logic;
+mod no_snapshot;
 mod opening;
 mod order;
 mod projection;
@@ -84,6 +85,7 @@ mod term;
 mod trees;
 mod unused;
 mod used_params;
+mod visit;
 
 use conditions::Knows;
 use found::{Found, Matched};
@@ -311,6 +313,11 @@ pub struct Env {
     /// not use all of them: it takes no more of their variables
     /// ([`used_params`]).
     pub used_params: LayeredMap<String, used_params::UsedParams>,
+    /// The program's run-time types that have no snapshot type, by path,
+    /// and, of those that contain themselves in a way proofs cannot follow,
+    /// what keeps them from having one ([`no_snapshot`]).
+    pub unnamed: BTreeSet<String>,
+    pub no_snapshot: BTreeMap<String, no_snapshot::NoSnapshot>,
     /// How each parameter's declared type fixes its indices, by logic fn
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
     /// them against its arguments' types here.
@@ -1368,6 +1375,8 @@ impl Env {
             impl_indices: LayeredMap::new(),
             runtime_params: LayeredMap::new(),
             used_params: LayeredMap::new(),
+            unnamed: BTreeSet::new(),
+            no_snapshot: BTreeMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
@@ -2127,6 +2136,10 @@ impl Env {
         env.fn_proofs.extend(fn_proofs);
         layouts.pending.extend(later);
         layouts.place(st, &mut env, true);
+        let unnamed = layouts.unnamed.iter().map(|(_, d)| *d);
+        let unnamed: Vec<&t::TypedDecl> = unnamed.chain(layouts.pending.iter().copied()).collect();
+        env.unnamed = unnamed.iter().map(|d| d.path_of(d.path).into()).collect();
+        env.no_snapshot = no_snapshot::explain(&env, &unnamed);
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
@@ -3033,6 +3046,7 @@ fn elaborate_with_reads(
         reads,
         ..Types::new(env, d)
     };
+    env.sees_declared(d)?;
     let name = d.path_of(d.path).to_string();
     // logic takes the witness of a bound on a parameter's model as a proof
     // parameter; nothing that runs does yet
@@ -17692,6 +17706,12 @@ impl<'a> Body<'a> {
             && matches!(proof.kind, t::ExprKind::Block(_))
         {
             return self.fact_value(x, proof, Some(e.ty));
+        }
+        if let Some(ty) = written {
+            self.tys.env.sees(self.tys.d, ty)?;
+        }
+        if matches!(e.kind, t::ExprKind::Prove(_)) {
+            self.tys.env.sees(self.tys.d, e.ty)?;
         }
         if let t::ExprKind::Block(b) = &e.kind {
             return self.block_with(b, false, |this, tail| {
