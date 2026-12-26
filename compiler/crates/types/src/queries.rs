@@ -644,8 +644,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .and_then(last_segment)
                     .and_then(|n| self.reader.def(file, n.index()));
                 match (std_name(def), parameter) {
-                    (Some(("Copy", _, _)), Some(i)) => copied.push(self::parameter(false, i as u32)),
-                    _ if matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface) => {}
+                    (Some(("Copy", _, _)), Some(i)) => {
+                        copied.push(self::parameter(false, i as u32))
+                    }
+                    _ if matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface) =>
+                        {}
                     _ => return Err("unrepresented class requirement in a where clause".into()),
                 }
             }
