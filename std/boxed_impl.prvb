@@ -475,3 +475,24 @@ fn convert_box<
         by |g: Goal| g.search(names!());
     out
 }
+
+impl<T: ?Discard, A: ?Discard + Allocator> Deref for Box<T, A> {
+    fn deref(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
+    {
+        self.get()
+    }
+}
+
+impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Box<T, A> {
+    fn deref_mut(&mut self) -> (r: &mut T)
+        needs(&<Self as Deref>::Needs)
+        gives(
+            @(unfold!(<Self as Deref>::shows(snap!(self), snap!(r)))),
+            @(unfold!(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r))))),
+        )
+    {
+        self.get_mut()
+    }
+}
