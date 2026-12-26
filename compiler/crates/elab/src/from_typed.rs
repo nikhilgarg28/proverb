@@ -84,7 +84,6 @@ mod used_params;
 mod visit;
 mod writes;
 
-use conditions::Knows;
 use found::{Found, Matched};
 use ranges::Values;
 pub use search::FactSearch;
@@ -16064,9 +16063,7 @@ impl<'a> Body<'a> {
         else_entries: &[t::Entry],
     ) -> R<()> {
         let depth = self.loops[i].depth;
-        // The code after a loop knows nothing of a compound condition: its
-        // exit has the facts of a `break`, and those are what goes on.
-        self.branches(cond, name, Knows::Nothing, false, &mut |fx, value, _| {
+        self.branches(cond, name, false, &mut |fx, value, _| {
             if !value {
                 return fx.false_exit(i, els, else_entries);
             }
@@ -21263,41 +21260,35 @@ impl<'a> Body<'a> {
         };
         // a named arm, and a `matches!`, know what the guard came to
         let proved = arms.iter().any(|a| a.fact.is_some());
-        let result = self.branches(
-            guard,
-            None,
-            Knows::Outcome,
-            proved,
-            &mut |fx, value, proof| {
-                // one by reference is read through its hold
-                let bound = row.binds.iter().map(|(x, ..)| match fx.aliases.get(x) {
-                    Some(c::Place::Loc { x: hold }) => (*x, hold.clone()),
-                    _ => (*x, fx.local(*x)),
-                });
-                let found = Found::Guard {
-                    arm: row.arm,
-                    holds: value,
-                    proof,
-                    bound: bound.collect(),
-                };
-                if value {
-                    return fx.having_found(found, |fx| go(fx, arrivals));
-                }
-                let (holds, level) = (fx.alias_holds.clone(), fx.level);
-                if arm_scope {
-                    fx.leave_scope(level)?;
-                }
-                leave_arm(fx);
-                let rest = rows[1..].to_vec();
-                let result = fx.end_to(bound_from).and_then(|()| {
-                    fx.having_found(found, |fx| {
-                        fx.tree(rest, arms, exits, end, depth, dest, arrivals)
-                    })
-                });
-                (fx.alias_holds, fx.level) = (holds, level);
-                result
-            },
-        );
+        let result = self.branches(guard, None, proved, &mut |fx, value, proof| {
+            // one by reference is read through its hold
+            let bound = row.binds.iter().map(|(x, ..)| match fx.aliases.get(x) {
+                Some(c::Place::Loc { x: hold }) => (*x, hold.clone()),
+                _ => (*x, fx.local(*x)),
+            });
+            let found = Found::Guard {
+                arm: row.arm,
+                holds: value,
+                proof,
+                bound: bound.collect(),
+            };
+            if value {
+                return fx.having_found(found, |fx| go(fx, arrivals));
+            }
+            let (holds, level) = (fx.alias_holds.clone(), fx.level);
+            if arm_scope {
+                fx.leave_scope(level)?;
+            }
+            leave_arm(fx);
+            let rest = rows[1..].to_vec();
+            let result = fx.end_to(bound_from).and_then(|()| {
+                fx.having_found(found, |fx| {
+                    fx.tree(rest, arms, exits, end, depth, dest, arrivals)
+                })
+            });
+            (fx.alias_holds, fx.level) = (holds, level);
+            result
+        });
         leave_arm(self);
         result
     }
