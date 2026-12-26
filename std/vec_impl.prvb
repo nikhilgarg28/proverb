@@ -4333,7 +4333,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> IndexMut<usize> for Vec<T, A> {
                                                 there,
                                             )
         ) =
-            |w, u, e, at, h, read, there| logical::trans(
+            |w, u, _e, at, h, read, there| logical::trans(
                 read,
                 logical::sym(Self::value_seen(w, u, i, at, h, there)),
             );

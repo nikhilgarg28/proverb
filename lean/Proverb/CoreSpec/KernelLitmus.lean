@@ -1309,6 +1309,30 @@ def genericWitnessInField : TraitCase :=
       { name := "size_wrap", typeParams := bound, ty := wrapOf (.param "T"), trait := "Size"
         witness := .lam (.var (modelName "T")) (.app dict (.bound 0)) }] }
 
+/-- `struct Wrap<T: Size> { v: T }`, whose own model is `size(v)`, a `Nat`:
+its definition also takes the dictionary of `T: Size`, and at `Wrap<u8>` gets
+the one of `u8`'s implementation. Without `bounds`, the definition has one
+parameter too many (`types.logical.model.replace`). -/
+def boundedOwnModel (bounds : List String) (expect name : String) : TraitCase :=
+  let size : TraitDecl := { name := "Size", interface := .lam (.sort 1) (.pi (.bound 0) (c "Nat")) }
+  let shape := Shape.named "Wrap" (.ofList [.bound 4])
+  let telescope (bind : KTm → KTm → KTm) (body : KTm) :=
+    bind (.sort 1) (bind (.sort 1) (bind (.pi (.bound 1) (.bound 1))
+      (bind (.app (c "Layout") (.nat (2 ^ 63 - 1))) (bind (.pi (.bound 2) (c "Nat")) (bind (.shapeTy shape) body)))))
+  let value := telescope .lam (.app (.bound 1) (.app (.bound 3) (.field (.bound 0) "v")))
+  let defn : ProofKernel.Definition :=
+    match lower wrapSnaps [] [] [] value, lower wrapSnaps [] [] [] (telescope .pi (c "Nat")) with
+    | .ok v, .ok t => { name := "wrap_size", type := t, value := v }
+    | _, _ => { name := "wrap_size", type := .sort 0, value := .sort 0 }
+  let decl : StructDecl :=
+    { wrapDecl with
+      typeParams := [{ name := "T", bounds := ["Size"] }]
+      own := some { ty := c "Nat", fn := "wrap_size", bounds } }
+  { seenAt (.named "Wrap" [u8] [] [.impl "size_u8" [] [] []]) [decl] (c "Nat")
+      (.model (.field (v "p") "v") (c "Nat")) name with
+    traits := [size], definitions := [defn], expect
+    impls := [flagImpl, { name := "size_u8", ty := u8, trait := "Size", witness := .lam (c "Nat") (.bound 0) }] }
+
 /-- `struct Cap<T> { captured: ModelOf<T> }`: a logical field of its type
 parameter's model type (`types.logical.model`). -/
 def capDecl : StructDecl :=
@@ -1740,6 +1764,9 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     "a struct's own model read by a definition of another type",
   ownModelGiven,
   genericWitnessInField,
+  boundedOwnModel [dictName "T" "Size"] "ok" "a struct's own model that reads a bound of its type parameter",
+  boundedOwnModel [] "core.struct.model"
+    "a struct's own model whose definition takes a bound the struct does not give",
   pickTuple (tupleModel (.nat 0)) "ok"
     "an implementation's witness at a tuple argument is a tuple of its components' models",
   pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"
