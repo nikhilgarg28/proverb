@@ -1,7 +1,7 @@
 //! Lower one data definition. Type and function operands address private
 //! tables, even for associated-type records nested inside a witness.
 use super::body::TableAt;
-use super::ty::{RTy, bind};
+use super::ty::{ClosedType, RTy, bind};
 use super::{
     Cx, Instance, InstanceKey, RECORD_DROP, RECORD_DROP_NONE, RuntimeStatic, Table, body, bound_at,
     bound_refs, runtime_members, trait_decl, unsupported,
@@ -145,7 +145,7 @@ pub(super) struct Members {
     label: String,
     types: c::List<Ty>,
     evidence: c::List<c::Ev>,
-    receiver: RTy,
+    receiver: ClosedType,
     arguments: Arc<[u8]>,
 }
 
@@ -233,8 +233,8 @@ impl Members {
         g.is_some_and(|g| functions.contains(&Name::new(&g)))
     }
 
-    pub fn receiver(&self) -> RTy {
-        self.receiver
+    pub fn receiver(&self) -> &ClosedType {
+        &self.receiver
     }
 
     pub fn arguments(
@@ -242,7 +242,7 @@ impl Members {
         st: &proverb_store::terms::Store,
         given: Given,
     ) -> Result<super::DataKey> {
-        super::DataKey::arguments(st, self.receiver, &self.bound, given)
+        super::DataKey::arguments(st, self.receiver.clone(), &self.bound, given)
     }
 
     pub fn block_name(&self, given: Given) -> String {
@@ -262,7 +262,7 @@ impl Members {
         let key = InstanceKey::Thunk {
             r#trait: self.family,
             member: member.into(),
-            receiver: self.receiver,
+            receiver: self.receiver.clone(),
             arguments: self.arguments.clone(),
         };
         let name = format!("{}.{member}", self.label);
@@ -316,8 +316,9 @@ impl Recipe {
         self.imports.push(instance);
     }
 
-    fn record(&mut self, cx: &Cx<'_>, t: &Ty, rt: RTy) {
-        let drop = record_drop(cx, t, &rt);
+    fn record(&mut self, cx: &Cx<'_>, t: &Ty) -> Result<()> {
+        let rt = cx.rty(t)?;
+        let drop = record_drop(cx, t, &rt)?;
         let mut pointer = Operand::Bool(false);
         if rt.is_runtime() {
             let id = TypeId(self.types.len());
@@ -333,6 +334,7 @@ impl Recipe {
         }
         self.address(drop);
         self.item.init.push(pointer);
+        Ok(())
     }
 }
 
@@ -432,16 +434,16 @@ pub(super) fn table(
     table: &Table,
     t: &Ty,
     evidence: &[c::Ev],
-    rt: RTy,
+    at: &ClosedType,
 ) -> Result<Recipe> {
     let Table::Members(bound) = table else {
-        let mut out = Recipe::new(format!("record for {rt}"), RTy::record(0));
-        out.record(cx, t, rt);
+        let mut out = Recipe::new(format!("record for {at}"), RTy::record(0));
+        out.record(cx, t)?;
         return Ok(out);
     };
     let family = &bound.r#trait;
     let label = c::print::bound(cx.st, bound);
-    let mut out = Recipe::new(format!("{label} table for {rt}"), RTy::table(family));
+    let mut out = Recipe::new(format!("{label} table for {at}"), RTy::table(family));
     let entries = runtime_members(cx, family)?.len();
     let assocs = &trait_decl(cx, family)?.assocs;
     // Four words for the record of each associated type.
@@ -455,7 +457,7 @@ pub(super) fn table(
                 .chain(bound.args.iter().cloned())
                 .collect(),
             evidence: evidence.into(),
-            receiver: rt,
+            receiver: at.clone(),
             // A type argument may select a different implementation even
             // when it has no runtime value. Do not require its layout here.
             arguments: method_arguments(cx.st, &bound.args)?.into(),
@@ -464,8 +466,7 @@ pub(super) fn table(
         out.members = Some((members, entries));
     }
     for a in assocs {
-        let at = assoc_at(cx, bound, t, evidence, a);
-        out.record(cx, &at, cx.rty(&at)?);
+        out.record(cx, &assoc_at(cx, bound, t, evidence, a))?;
     }
     // They lead to the type arguments of entries once a call needs those.
     let itself = Given::ALL.map(|_| Operand::Address(0));
@@ -476,9 +477,9 @@ pub(super) fn table(
 /// The drop entry of the record of the concrete type `t`, of runtime type
 /// `rt`: its drop glue, or the entry that does nothing when `t` has no
 /// cleanup.
-fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
-    if rt.is_runtime() && !cx.plain(t) {
-        let key = InstanceKey::RecordDrop(Some(*rt));
+fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Result<Instance> {
+    Ok(if rt.is_runtime() && !cx.plain(t) {
+        let key = InstanceKey::RecordDrop(Some(cx.closed_type(t, &[])?));
         Instance::new(RECORD_DROP, vec![t.clone()], vec![], key)
     } else {
         Instance::new(
@@ -487,7 +488,7 @@ fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
             vec![],
             InstanceKey::RecordDrop(None),
         )
-    }
+    })
 }
 
 /// The associated type `a` of the trait of `b`, at its arguments, at the

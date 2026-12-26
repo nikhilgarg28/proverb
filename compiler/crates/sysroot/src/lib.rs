@@ -26,7 +26,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
-use proverb_store::terms::{Frozen, Store};
+use proverb_store::terms::Store;
 use proverb_target::{CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::collections::HashMap;
 use std::fs::File;
@@ -152,6 +152,14 @@ impl Library {
     /// library's, in which the library's terms keep their ids.
     pub fn new_store(&self) -> Store {
         Store::over_sealed(self.store.clone())
+    }
+
+    /// The library as programs are elaborated after it.
+    pub fn base(&self) -> c::kernel::Base<'_> {
+        c::kernel::Base {
+            program: &self.program,
+            kernel: self.kernel.as_deref(),
+        }
     }
 
     /// The library as it is stored, for its target: a container
@@ -620,8 +628,7 @@ fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&part, path)
 }
 
-/// The library at `path` if it is stored under this compiler's stamp,
-/// mapped: its terms are read in place.
+/// The library at `path` if it is stored under this compiler's stamp.
 fn load(path: &Path, target: Target, trace: &Startup<'_>) -> Option<Library> {
     let bytes = trace.measure("map", 0, || Bytes::map(path))?;
     decode_observed(bytes, target, trace)
@@ -652,7 +659,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         Some(start..start + file.section(k)?.len())
     };
     let (terms, program, env) = (
-        at(kind::TERMS)?,
+        file.section(kind::TERMS)?,
         at(kind::CORE_PROGRAM)?,
         at(kind::ELAB_ENV)?,
     );
@@ -660,16 +667,10 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
     let (program, bodies) = trace.measure("validate-program", program.len(), || {
         split_pair(&bytes[program])
     })?;
-    let frozen = Arc::new(
-        trace
-            .measure("frozen-terms", terms.len(), || {
-                Frozen::open(bytes.clone(), terms)
-            })
-            .ok()?,
-    );
-    // Both decoders accept only ids in this validated layer, each with an
-    // overlay and an id codec of its own.
-    let st = Arc::new(Store::over(frozen.clone()));
+    let st = trace.measure("terms", terms.len(), || Store::read(terms).ok())?;
+    // Both decoders accept only ids of this checked store, each with a
+    // store over it and an id codec of its own.
+    let st = Arc::new(st);
     let (tables, runtime) = trace.join(
         || {
             let (mut header, signatures) =
@@ -683,7 +684,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
             // records, under the same checked section digest.
             let end = program_end - bodies.len();
             header.fns = trace.measure("index-signatures", signatures.len(), || {
-                c::Signatures::read_image(&bytes, end - signatures.len()..end, &frozen)
+                c::Signatures::read_image(&bytes, end - signatures.len()..end, &st)
             })?;
             Some(header)
         },
@@ -692,7 +693,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
                 proverb_elab::from_typed::Env::read_image(&bytes, env, &st)
             })?;
             let bodies = trace.measure("decode-bodies", bodies.len(), || {
-                c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &frozen)
+                c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &st)
             })?;
             Some((bodies, env))
         },
@@ -735,8 +736,8 @@ mod tests {
             assert_eq!(checked.sigs.target, target);
             let whole = proverb_types::check_for_target(&resolved, 1, true, target);
             assert_eq!(whole.errors(), 0, "{}", whole.render(&resolved));
-            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole);
-            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked);
+            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole, 1);
+            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked, 0);
             assert!(!every.is_empty());
             assert_eq!(every.len(), prefix.len());
             for (expected, actual) in every.into_iter().zip(prefix) {
@@ -779,7 +780,7 @@ mod tests {
             assert_eq!(restored.resolved.use_image_work(), (rows, 0));
             let emit = |p: &Prefix| {
                 let (r, c) = checked_source(p).expect("check every library body");
-                proverb_types::typed_out::emit_std_named(&r, &c)
+                proverb_types::typed_out::emit_std_named(&r, &c, 0)
             };
             assert_eq!(emit(&clean), emit(&restored));
             assert_eq!(restored.types.function_image_work(), (functions, functions));

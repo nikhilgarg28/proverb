@@ -487,12 +487,13 @@ pub fn embed(st: &mut Store, t: &Term) -> Tm {
 /// A kernel term in the scope of `names` as a term of the logic: each
 /// variable is the name at its level. A part the term repeats is read once.
 fn embed_named_id(st: &mut Store, t: Id, names: &[String]) -> Tm {
-    use proverb_store::terms::tag::{LOCAL, LOCAL_LET};
+    use proverb_store::terms::View::Local;
     let id = st.rewrite(
         t,
         &|i| !i.has_local(),
-        &mut |st, n| {
-            matches!(n.tag, LOCAL | LOCAL_LET).then(|| mk::var(st, &names[n.ops[0] as usize]).0)
+        &mut |st, i| match st.kernel_view(i) {
+            Some(Local { level, .. }) => Some(mk::var(st, &names[level as usize]).0),
+            _ => None,
         },
         &mut Default::default(),
     );
@@ -647,18 +648,8 @@ pub fn seq_ty(st: &mut Store, e: Tm, r: Tm) -> Tm {
 
 /// The two parts of a sequence's snapshot written as a pair.
 fn seq_pair(st: &Store, x: Tm) -> Option<(Tm, Tm)> {
-    let app = |t: Tm| match st.tm_view(t) {
-        View::App { f, a } => Some((f, a)),
-        _ => None,
-    };
-    let (f, h) = app(x)?;
-    let (f, l) = app(f)?;
-    let (f, _) = app(f)?;
-    let (f, _) = app(f)?;
-    match st.tm_view(f) {
-        View::Const { name, .. } if st.name(name) == "PSigma.mk" => Some((l, h)),
-        _ => None,
-    }
+    let [_, _, l, h] = mk::args_of(st, x, "PSigma.mk")?;
+    Some((l, h))
 }
 
 /// The list of a sequence's snapshot `x`: of a pair its first part, so that
@@ -718,20 +709,9 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
 /// An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
 /// the numeral `n` (`indexNumeral`).
 fn index_numeral(st: &Store, t: Tm) -> Tm {
-    let app = |t: Tm| match st.tm_view(t) {
-        View::App { f, a } => Some((f, a)),
-        _ => None,
-    };
-    let value = || {
-        let (f, pair) = app(t)?;
-        let (f, _) = app(f)?;
-        let (f, _) = app(f)?;
-        match st.tm_view(f) {
-            View::Const { name, .. } if st.name(name) == "PSigma.fst" => seq_pair(st, pair),
-            _ => None,
-        }
-    };
-    value().map_or(t, |(n, _)| n)
+    let pair = mk::args_of(st, t, "PSigma.fst");
+    let value = pair.and_then(|[_, _, pair]| seq_pair(st, pair));
+    value.map_or(t, |(n, _)| n)
 }
 
 /// The range `lo..hi` covers an array of length `n` (`rangeCovers`,
@@ -1985,6 +1965,23 @@ pub struct LibraryKernel {
     lineage: Vec<proverb_store::terms::Layer>,
 }
 
+/// A checked program that others are elaborated after, and what it was
+/// admitted to where that was kept.
+#[derive(Clone, Copy)]
+pub struct Base<'b> {
+    pub program: &'b Program,
+    pub kernel: Option<&'b LibraryKernel>,
+}
+
+impl<'b> From<&'b Program> for Base<'b> {
+    fn from(program: &'b Program) -> Self {
+        Self {
+            program,
+            kernel: None,
+        }
+    }
+}
+
 impl LibraryKernel {
     /// Load an already checked library. Its proofs may have been stripped.
     /// This is the trust boundary for library images, not a program check.
@@ -2002,21 +1999,24 @@ impl LibraryKernel {
         })
     }
 
-    /// How many nodes of the store are the library's.
-    pub(super) fn nodes(&self) -> u32 {
-        self.lineage.last().map_or(0, |layer| layer.counts.0)
+    /// How many places of the store hold the library's nodes.
+    pub(super) fn places(&self) -> u32 {
+        self.lineage.last().map_or(0, |layer| layer.counts.places)
     }
 
     /// Return the library declarations only for an exact extension in
     /// the same store lineage. This does not check client declarations.
     pub fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {
-        let same_store = st
-            .lineage()
+        (self.made_in(st) && program.extends_library(&self.prefix)).then_some(&self.prefix)
+    }
+
+    /// Whether `st` is the store the library was admitted in, or over it.
+    fn made_in(&self, st: &Store) -> bool {
+        st.lineage()
             .iter()
             .map(|l| l.serial)
             .take(self.lineage.len())
-            .eq(self.lineage.iter().map(|l| l.serial));
-        (same_store && program.extends_library(&self.prefix)).then_some(&self.prefix)
+            .eq(self.lineage.iter().map(|l| l.serial))
     }
 
     /// How many of a program's ordinary functions come from the library.
@@ -2044,28 +2044,31 @@ impl LibraryKernel {
             .get_or_init(|| super::any::BodyTypes::index(&self.prefix))
     }
 
-    /// The environment of `program`, whose prefix was validated before.
-    /// The library's declarations are not read in again. Fresh admission
-    /// takes all inductive types before the definitions, and says which of
-    /// two declarations is refused. So a program that adds one which cannot
-    /// come after the library's, or that reserves more names, is admitted
-    /// afresh.
+    /// The environment of `program`, whose prefix was validated before,
+    /// without the inductive types `waiting` names ([`admit_except`]). The
+    /// library's declarations are not read in again. Fresh admission takes
+    /// the client's inductive types before or between the library's
+    /// definitions, and says which of two declarations is refused. So a
+    /// program that adds one which is refused here, or that reserves more
+    /// names, is admitted afresh.
     pub(super) fn extended(
         &self,
         st: &mut Store,
         program: &Program,
+        waiting: &BTreeSet<String>,
     ) -> Result<CheckedLogicEnv, Unadmitted> {
         let nd = self.prefix.definitions.len();
         let ni = self.prefix.inductives.len();
         if program.reserved.len() != self.prefix.reserved.len() {
-            return admit_after(st, program, nd);
+            return admit_except(st, program, nd, waiting);
         }
         let mut env = self.env.fork();
-        if program.inductives.len() > ni {
-            let added = program.inductives.iter().skip(ni).cloned();
-            if env.with_store(st, |env| env.declare(added)).is_err() {
-                return admit_after(st, program, nd);
-            }
+        let mut added = (program.inductives.iter().skip(ni))
+            .filter(|i| !waiting.contains(&i.name))
+            .cloned()
+            .peekable();
+        if added.peek().is_some() && env.with_store(st, |env| env.declare(added)).is_err() {
+            return admit_except(st, program, nd, waiting);
         }
         env.with_store(st, |env| {
             for d in program.definitions.iter_after(nd) {
@@ -2140,7 +2143,17 @@ pub struct Kernel<'p> {
     kept: RefCell<Kept>,
     /// What the types met so far are in the logic.
     types: Known,
+    /// The type and const parameters this kernel is under.
     scope: Vec<TyParam>,
+    /// [`Self::scope_context`] of `scope`, once asked for.
+    context: RefCell<Option<ScopeContext>>,
+}
+
+/// The logical variables of a kernel's `scope`, and the store that their
+/// types were made in.
+struct ScopeContext {
+    lineage: Vec<proverb_store::terms::Layer>,
+    variables: Rc<[(String, LogicalTy)]>,
 }
 
 /// Answers by the hash of their question, so that asking again does not
@@ -2329,6 +2342,9 @@ struct Constants {
     ids: crate::intern::FxMap<Scalar, Tm>,
     /// The type of a `char`'s snapshot.
     char_ty: Option<Tm>,
+    /// The value that the logic states for the result of a primitive
+    /// operation, by the operation's name and the result's type.
+    results: crate::intern::FxMap<String, Vec<(Ty, Option<Tm>)>>,
 }
 
 impl Constants {
@@ -2385,6 +2401,7 @@ impl<'p> Shared<'_, 'p> {
             found: RefCell::default(),
             kept: RefCell::default(),
             types: Known::default(),
+            context: RefCell::default(),
             scope: vec![],
         }
     }
@@ -4494,7 +4511,7 @@ impl<'p> Admission<'p> {
     /// Elaboration's search environment. Only the exact logical
     /// declarations of its base can be taken as already checked.
     pub fn new_after(st: &mut Store, program: &'p Program, base: &Program) -> Self {
-        Self::new_waiting(st, program, base, &BTreeSet::new())
+        Self::new_waiting(st, program, base.into(), &BTreeSet::new())
     }
 
     /// [`Self::new_after`], where the inductive types `waiting` names are
@@ -4502,20 +4519,24 @@ impl<'p> Admission<'p> {
     pub fn new_waiting(
         st: &mut Store,
         program: &'p Program,
-        base: &Program,
+        base: Base<'_>,
         waiting: &BTreeSet<String>,
     ) -> Self {
-        let prefix_len = if program.definitions.starts_with(&base.definitions)
-            && program.inductives.starts_with(&base.inductives)
-            && program.reserved.starts_with(&base.reserved)
-        {
-            base.definitions.len()
-        } else {
-            0
+        let declares = |base: &Program| {
+            program.definitions.starts_with(&base.definitions)
+                && program.inductives.starts_with(&base.inductives)
+                && program.reserved.starts_with(&base.reserved)
+        };
+        let env = match base.kernel {
+            Some(l) if l.made_in(st) && declares(&l.prefix) => l.extended(st, program, waiting),
+            _ if declares(base.program) => {
+                admit_except(st, program, base.program.definitions.len(), waiting)
+            }
+            _ => admit_except(st, program, 0, waiting),
         };
         Self(Kernel::from_admission(
             program,
-            admit_except(st, program, prefix_len, waiting),
+            env,
             Functions::new(program),
         ))
     }
@@ -4660,7 +4681,7 @@ impl<'p> Kernel<'p> {
                     Some(name) => Unadmitted::definition(name, e.why, e.binding),
                     None => Unadmitted::inductive(e.why),
                 }),
-            (None, Some(l)) => l.extended(st, program),
+            (None, Some(l)) => l.extended(st, program, &BTreeSet::new()),
             (None, None) => admit(st, program),
         };
         (Self::from_admission(program, env, functions), reused)
@@ -4685,6 +4706,7 @@ impl<'p> Kernel<'p> {
             found: RefCell::default(),
             kept: RefCell::default(),
             types: Known::default(),
+            context: RefCell::default(),
             scope: vec![],
         }
     }
@@ -4722,7 +4744,7 @@ impl<'p> Kernel<'p> {
             copy: false,
             phantom: false,
         }])
-        .scope_context(st)
+        .find_scope_context(st)
     }
 
     /// Keep the admitted declarations, with a fresh telescope. No
@@ -4773,6 +4795,7 @@ impl<'p> Kernel<'p> {
             found: RefCell::default(),
             kept: RefCell::default(),
             types: self.types.rescoped(),
+            context: RefCell::default(),
             scope,
         }
     }
@@ -4781,6 +4804,7 @@ impl<'p> Kernel<'p> {
     pub fn rescope(&mut self, scope: Vec<TyParam>) {
         self.scope = scope;
         self.types.scoped = RefCell::default();
+        self.context.take();
     }
 
     /// `search`, which fills one hole, with a table for what it finds. A
@@ -5806,7 +5830,7 @@ impl<'p> Kernel<'p> {
             }
             variants
         };
-        let mut context = k.scope_context(st);
+        let mut context = k.scope_context(st).to_vec();
         context.extend(logical.iter().cloned());
         let mut used = BTreeSet::new();
         for (_, s) in &variants {
@@ -6612,8 +6636,22 @@ impl<'p> Kernel<'p> {
     /// then those of every type parameter and its bounds' associated types;
     /// and then the bounds' dictionaries, whose types may name any of them
     /// (`Kernel.scopeContext`). What is asked in a context is asked with
-    /// these before it.
-    pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
+    /// these before it. They are found once for a store and those over it.
+    pub fn scope_context(&self, st: &mut Store) -> Rc<[(String, LogicalTy)]> {
+        if let Some(kept) = &*self.context.borrow()
+            && proverb_store::terms::keeps_all(&kept.lineage, &st.lineage())
+        {
+            return Rc::clone(&kept.variables);
+        }
+        let variables: Rc<[_]> = self.find_scope_context(st).into();
+        *self.context.borrow_mut() = Some(ScopeContext {
+            lineage: st.lineage(),
+            variables: Rc::clone(&variables),
+        });
+        variables
+    }
+
+    fn find_scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in self.scope.iter().filter(|a| a.r#const) {
             out.extend(const_var_context(st, self.usize(), &a.name));
@@ -6762,10 +6800,10 @@ impl<'p> Kernel<'p> {
         tele.cut(p, keep);
         if !proverb_store::terms::grown(&tele.lineage, &lineage) {
             // what the store's new lineage keeps of the old keeps its id
-            let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
+            let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
             let memo = Memo::default();
             for (_, ids) in &mut tele.ids {
-                ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
+                (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
                 ids.memo = memo.beside();
             }
         }
@@ -7374,6 +7412,30 @@ impl<'p> Kernel<'p> {
     pub fn char_ty(&self, st: &mut Store) -> Tm {
         let mut known = self.constants.borrow_mut();
         *(known.of(st).char_ty).get_or_insert_with(|| super::tree::id(st, &super::tree::char_ty()))
+    }
+
+    /// [`super::check::result_value`] of the function `op`, declared as
+    /// `sig`, built the first time `st` asks for it.
+    pub(super) fn result_value(
+        &self,
+        st: &mut Store,
+        op: &str,
+        sig: &super::FnSig,
+        r: &Ty,
+    ) -> Option<Tm> {
+        sig.intrinsic?;
+        let mut known = self.constants.borrow_mut();
+        let results = &mut known.of(st).results;
+        let known = results
+            .get(op)
+            .and_then(|of| exactly(|| of.iter().find(|(ty, _)| ty == r)));
+        if let Some((_, value)) = known {
+            return *value;
+        }
+        let value = super::check::result_value(st, sig, r);
+        let of_op = results.entry(op.to_string()).or_default();
+        of_op.push((r.clone(), value));
+        value
     }
 
     pub fn const_(&self, st: &mut Store, k: &Const) -> Tm {
@@ -8823,6 +8885,10 @@ mod graph_tests {
         let mut library = crate::chapter13::prelude().clone();
         library.inductives.push(holder("Lib", nat(), None));
         library.definitions.push(is_type("Size", nat()));
+        library.definitions.push(is_type("Wide", c("Size", &[])));
+        library
+            .inductives
+            .push(holder("Late", c("Wide", &[]), Some("Wide")));
         library.freeze();
         let mut st = crate::chapter13::new_store();
         let kernel = LibraryKernel::admit(&mut st, &library).unwrap();
@@ -8852,6 +8918,25 @@ mod graph_tests {
             (vec![holder("A", c("Size", &[]), None)], vec![uses("A")]),
             (vec![holder("A", nat(), Some("Size"))], vec![uses("A")]),
             (vec![holder("A", c("Size", &[]), Some("Size"))], vec![]),
+            (vec![holder("A", c("Late", &[]), Some("Wide"))], vec![]),
+            (
+                vec![
+                    holder("A", c("B", &[]), Some("Wide")),
+                    holder("B", c("Size", &[]), Some("Size")),
+                ],
+                vec![uses("A")],
+            ),
+            // one that rests on a declaration after its place
+            (vec![holder("A", c("Wide", &[]), Some("Size"))], vec![]),
+            (vec![holder("A", c("Late", &[]), Some("Size"))], vec![]),
+            (vec![holder("A", c("Late", &[]), None)], vec![]),
+            (
+                vec![
+                    holder("A", c("B", &[]), Some("Size")),
+                    holder("B", nat(), Some("Wide")),
+                ],
+                vec![],
+            ),
             // a name the library has
             (vec![holder("Lib", nat(), None)], vec![]),
             (vec![holder("Size", nat(), None)], vec![]),
@@ -8866,7 +8951,7 @@ mod graph_tests {
             p.definitions.extend(definitions);
             let nd = library.definitions.len();
             let afresh = admit_after(&mut st, &p, nd);
-            let extended = kernel.extended(&mut st, &p);
+            let extended = kernel.extended(&mut st, &p, &BTreeSet::new());
             let at = format!(
                 "{:?} {:?}",
                 p.inductives.last(),
@@ -8896,7 +8981,7 @@ mod graph_tests {
                 }
             }
         }
-        assert_eq!((accepted, quick), (8, 8));
+        assert_eq!((accepted, quick), (10, 10));
     }
 
     #[test]
@@ -8986,7 +9071,8 @@ mod graph_tests {
         let n = mk::var(&mut lib, "n");
         let lib = std::sync::Arc::new(lib);
         let mut ids = vec![];
-        for value in ["17", "23"] {
+        // large, so that each is a symbol of its store
+        for value in ["17000000000", "23000000000"] {
             let st = &mut Store::over_sealed(lib.clone());
             let value = mk::nat(st, value);
             let l = [(
@@ -9002,8 +9088,8 @@ mod graph_tests {
         assert_eq!(ids[0], ids[1], "the test needs one id for both values");
         // under the first body's `n` the second's value is another number
         let st = &mut Store::over_sealed(lib);
-        let first = mk::nat(st, "17");
-        let second = mk::nat(st, "23");
+        let first = mk::nat(st, "17000000000");
+        let second = mk::nat(st, "23000000000");
         let l = [(
             "n".to_string(),
             LogicalTy::Defined {

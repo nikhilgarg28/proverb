@@ -27,9 +27,11 @@
 //! `T.proj#i` is field `i` (Lean's `Expr.proj`), what the recursor gives on
 //! a value that is not known to be a constructor's.
 
-use super::{Context, HashMap, Id, Kernel, Node, Reach, Result, Values};
+use super::memo::Reach;
+use super::{Context, Counts, Definition, HashMap, Id, Kernel, Node, Result, Values};
+use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
-use proverb_store::terms::Sym;
+use proverb_store::terms::{Ids, Sym};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -62,6 +64,45 @@ impl Inductive {
     /// Its type and its constructors' types.
     pub fn terms(&self) -> impl Iterator<Item = &SharedTerm> {
         std::iter::once(&self.r#type).chain(self.ctors.iter().map(|c| &c.r#type))
+    }
+
+    fn constants(&self) -> impl Iterator<Item = &str> {
+        self.terms().flat_map(SharedTerm::constants)
+    }
+}
+
+/// Where each declaration stands in the order of admission: a definition at
+/// its number, counted from one, and an inductive type at the place of the
+/// definition that it follows, or at 0 before them all. Types that share a
+/// place are in list order.
+pub(super) struct Places<'d> {
+    of: HashMap<&'d str, usize>,
+}
+
+impl<'d> Places<'d> {
+    /// Those of `definitions` and of the `inductives` declared with them.
+    pub(super) fn new(
+        definitions: &'d LayeredVec<Arc<Definition>>,
+        inductives: impl Iterator<Item = &'d Inductive>,
+    ) -> Self {
+        let definitions = definitions.iter().map(|d| d.name.as_str());
+        let mut places = Self {
+            of: definitions.zip(1..).collect(),
+        };
+        for i in inductives {
+            if let Some(at) = places.after(i) {
+                places.of.insert(&i.name, at);
+            }
+        }
+        places
+    }
+
+    /// The place of `i`, unless it follows no definition here.
+    pub(super) fn after(&self, i: &Inductive) -> Option<usize> {
+        match &i.after {
+            None => Some(0),
+            Some(d) => self.of.get(d.as_str()).copied(),
+        }
     }
 }
 
@@ -132,24 +173,26 @@ struct Recursive {
 }
 
 impl Reach for Admitted {
-    fn reach(&self) -> u32 {
+    fn reach(&self) -> Counts {
         let fields = |c: &AdmittedCtor| {
             let recursive = c.recursive.iter().flatten().flat_map(|r| &r.at);
             reach(c.fields.iter().chain(&c.at).chain(recursive))
         };
         let own = reach(self.param_types.iter().chain(self.indices()));
         let aux = |a: &Aux| {
-            let ctors = a.ctors.iter().map(fields).max().unwrap_or(0);
-            reach(a.args.iter().chain([&a.major])).max(ctors)
+            let args = reach(a.args.iter().chain([&a.major]));
+            a.ctors.iter().map(fields).fold(args, Counts::max)
         };
         let ctors = self.ctors.iter().map(fields);
-        ctors.chain(self.aux.iter().map(aux)).fold(own, u32::max)
+        ctors.chain(self.aux.iter().map(aux)).fold(own, Counts::max)
     }
 }
 
-/// How many of the store's first nodes hold all of `terms`.
-fn reach<'a>(terms: impl Iterator<Item = &'a Id>) -> u32 {
-    terms.map(Reach::reach).max().unwrap_or(0)
+/// How much of a store holds all of `terms`.
+fn reach<'a>(terms: impl Iterator<Item = &'a Id>) -> Counts {
+    terms
+        .map(|t| t.reach())
+        .fold(Counts::default(), Counts::max)
 }
 
 impl Admitted {
@@ -221,9 +264,10 @@ impl Kernel {
         }
         let found = match self.node(t) {
             Node::Constant(name, _) => name.sym == m.name,
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                self.mentions(m, a) || self.mentions(m, b)
+            Node::App(f, args) => {
+                self.mentions(m, f) || (self.store.args(args).iter()).any(|&a| self.mentions(m, a))
             }
+            Node::Lam(a, b) | Node::Pi(a, b) => self.mentions(m, a) || self.mentions(m, b),
             Node::Let(a, b, c) => self.mentions(m, a) || self.mentions(m, b) || self.mentions(m, c),
             Node::Local(_, ty, value) => {
                 self.mentions(m, ty) || value.is_some_and(|v| self.mentions(m, v))
@@ -244,7 +288,7 @@ impl Kernel {
         cutoff: u32,
         done: &mut HashMap<(Id, u32), Option<Id>>,
     ) -> Option<Id> {
-        if u64::from(cutoff) >= self.binders(t) {
+        if cutoff >= self.binders(t) {
             return Some(t);
         }
         if let Some(&known) = done.get(&(t, cutoff)) {
@@ -266,10 +310,12 @@ impl Kernel {
             // not below `cutoff`: `t` needs more binders than that
             Node::Bound(i) if i < cutoff + by => return None,
             Node::Bound(i) => Node::Bound(i - by),
-            Node::App(f, a) => Node::App(
-                self.lower(f, by, cutoff, done)?,
-                self.lower(a, by, cutoff, done)?,
-            ),
+            Node::App(f, args) => {
+                let f = self.lower(f, by, cutoff, done)?;
+                let args = self.store.args(args).into_iter();
+                let args: Option<Ids> = args.map(|a| self.lower(a, by, cutoff, done)).collect();
+                return Some(self.apps(f, &args?));
+            }
             Node::Lam(a, b) => Node::Lam(
                 self.lower(a, by, cutoff, done)?,
                 self.lower(b, by, cutoff + 1, done)?,
@@ -291,12 +337,11 @@ impl Kernel {
     /// The type `name` at its `params` parameters, `depth` binders below
     /// them.
     fn at_params(&mut self, name: &str, params: u32, depth: u32) -> Id {
-        let mut t = self.constant(name);
-        for p in 0..params {
-            let p = self.bound(depth + params - 1 - p);
-            t = self.app(t, p);
-        }
-        t
+        let args: Ids = (0..params)
+            .map(|p| self.bound(depth + params - 1 - p))
+            .collect();
+        let name = self.constant(name);
+        self.apps(name, &args)
     }
 
     /// `t` as the type of `m`, called `name`, at its `params` parameters,
@@ -307,22 +352,15 @@ impl Kernel {
         m: &mut Mentions,
         (name, params): (&str, u32),
         indices: usize,
-        mut t: Id,
+        t: Id,
         depth: u32,
     ) -> Option<Vec<Id>> {
-        let mut at = vec![];
-        for _ in 0..indices {
-            let Node::App(f, arg) = self.node(t) else {
-                return None;
-            };
-            if self.mentions(m, arg) {
-                return None;
-            }
-            at.push(arg);
-            t = f;
+        let (head, args) = self.spine(t);
+        let (own, at) = args.split_at(args.len().checked_sub(indices)?);
+        if at.iter().any(|&arg| self.mentions(m, arg)) {
+            return None;
         }
-        at.reverse();
-        (t == self.at_params(name, params, depth)).then_some(at)
+        (self.apps(head, own) == self.at_params(name, params, depth)).then(|| at.to_vec())
     }
 
     /// Splits `n` Pi binders off `t`: their domains, and the body.
@@ -496,11 +534,21 @@ impl Kernel {
     /// Whether `i` rests on an admitted definition: it follows one, or it
     /// names one.
     pub(super) fn rests_on_definition(&self, i: &Inductive) -> bool {
-        let admitted = |n: &str| self.is_definition(n);
-        let names_one = |t: &SharedTerm| t.constants().into_iter().any(admitted);
-        i.after.as_deref().is_some_and(admitted)
-            || names_one(&i.r#type)
-            || i.ctors.iter().any(|c| names_one(&c.r#type))
+        i.after.as_deref().is_some_and(|d| self.is_definition(d))
+            || i.constants().any(|n| self.is_definition(n))
+    }
+
+    /// A constant that `i` names whose declaration comes after `place`.
+    pub(super) fn named_past<'i>(
+        &self,
+        places: &Places<'_>,
+        place: usize,
+        i: &'i Inductive,
+    ) -> Option<&'i str> {
+        i.constants().find(|&n| {
+            let declaration = self.inductive_of(n).unwrap_or(n);
+            (places.of.get(declaration)).is_some_and(|at| *at > place)
+        })
     }
 
     /// Check and add an inductive declaration (RFC 0031, RFC 0070).
@@ -830,7 +878,7 @@ impl Kernel {
             // binders
             let major = self.major(&a, t, x, x + ni)?;
             let major = self.apps(major, &own_indices);
-            let sort = self.intern(Node::Sort(u));
+            let sort = self.sort(u)?;
             let motive = self.pis(&[major], sort);
             let indices = self.indices_under(&a, x)?;
             binders.push(self.pis(&indices, motive));

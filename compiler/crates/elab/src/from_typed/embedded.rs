@@ -25,7 +25,7 @@
 use super::search::{modeled, same, written_fields};
 use super::term::{Tm, head_const, lets};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{self, ShapeView, Terms, TmId, View};
+use proverb_core::chapter13::terms::{self, ShapeView, Terms, TmId, TmIds, View, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, tag};
 
@@ -213,16 +213,17 @@ impl<'a, 'k> Walk<'a, 'k> {
         if let Some(n) = self.sizes.get(&id) {
             return *n;
         }
-        if matches!(st.node(id).tag, tag::MODEL | tag::CASES)
+        let tag = |id| st.form(id).map(|(tag, _)| tag);
+        if matches!(tag(id), Some(tag::MODEL | tag::CASES))
             && st.info(id).closed()
             && let Some(value) = modeled(st, TmId(id))
         {
             self.models.entry(value).or_default().push(TmId(id));
         }
-        if st.node(id).tag == tag::FIELD
+        if tag(id) == Some(tag::FIELD)
             && let View::Field { t, .. } = st.tm_view(TmId(id))
         {
-            self.fields |= matches!(st.node(t.0).tag, tag::RECORD | tag::SET_FIELD);
+            self.fields |= matches!(tag(t.0), Some(tag::RECORD | tag::SET_FIELD));
         }
         let mut n = 1usize;
         st.children(id, &mut |x| n = n.saturating_add(self.size(st, x)));
@@ -245,10 +246,11 @@ impl<'a, 'k> Walk<'a, 'k> {
             return out;
         }
         let out = match st.tm_view(t) {
-            View::App { f, a } => {
+            View::App { f, args } => {
                 let f = self.term(st, f);
-                let a = self.argument(st, a);
-                st.tm(View::App { f, a })
+                let args = st.args_items(args).into_iter();
+                let args: TmIds = args.map(|a| self.argument(st, a)).collect();
+                mk::apps(st, f, args)
             }
             _ => {
                 let part = &mut |st: &mut Store, x: Tm, _: bool| {

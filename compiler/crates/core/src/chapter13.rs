@@ -29,6 +29,7 @@ pub use proverb_layered::List;
 mod signatures;
 use serde::{Deserialize, Serialize};
 pub use signatures::Signatures;
+use std::sync::Arc;
 
 /// A term of the logic (`Kernel.KTm`): the id of its node in the store
 /// the program's terms are in ([`terms`]). It reads and writes as its tree
@@ -39,7 +40,9 @@ pub type Tm = terms::TmId;
 pub type Shape = terms::ShapeId;
 
 /// A term of the logic as a tree: the form terms take in JSON, for the
-/// Lean model and the corpus, and the form [`terms::intern`] reads.
+/// Lean model and the corpus, and the form [`terms::intern`] reads. A copy
+/// of a tree shares its parts, and [`TmTree::map`] keeps those it leaves as
+/// they are.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TmTree {
@@ -57,21 +60,21 @@ pub enum TmTree {
         levels: Vec<u32>,
     },
     App {
-        f: Box<TmTree>,
-        a: Box<TmTree>,
+        f: Arc<TmTree>,
+        a: Arc<TmTree>,
     },
     Lam {
-        domain: Box<TmTree>,
-        body: Box<TmTree>,
+        domain: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     Pi {
-        domain: Box<TmTree>,
-        body: Box<TmTree>,
+        domain: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     LetE {
-        ty: Box<TmTree>,
-        value: Box<TmTree>,
-        body: Box<TmTree>,
+        ty: Arc<TmTree>,
+        value: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     /// A numeral, as a string of digits.
     Nat {
@@ -79,14 +82,14 @@ pub enum TmTree {
     },
     /// `t.f`
     Field {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         f: String,
     },
     /// `t{f := v}`
     SetField {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         f: String,
-        v: Box<TmTree>,
+        v: Arc<TmTree>,
     },
     /// A struct value, its fields in declaration order.
     Record {
@@ -101,7 +104,7 @@ pub enum TmTree {
     },
     /// `@(t === V)` for a `bool`.
     IsBool {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         value: bool,
     },
     /// A snapshot type, as a type of the kernel.
@@ -114,8 +117,8 @@ pub enum TmTree {
     /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
         s: ShapeTree,
-        t: Box<TmTree>,
-        r: Box<TmTree>,
+        t: Arc<TmTree>,
+        r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
         u: u32,
         arms: Vec<TmTree>,
@@ -127,8 +130,8 @@ pub enum TmTree {
     /// scalar itself, a struct or enum field's model at the constructor's
     /// field type.
     Model {
-        t: Box<TmTree>,
-        r: Box<TmTree>,
+        t: Arc<TmTree>,
+        r: Arc<TmTree>,
     },
     /// A term of a type that is not represented.
     Unrepresented {
@@ -153,11 +156,11 @@ pub enum TmTree {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShapeTree {
     Scalar {
-        r#type: Box<TmTree>,
+        r#type: Arc<TmTree>,
     },
     /// A proof field's snapshot: the proof of the proposition, in `Prop`.
     Proof {
-        prop: Box<TmTree>,
+        prop: Arc<TmTree>,
     },
     /// A tuple's or a variant's payload: its components' snapshots.
     Record {

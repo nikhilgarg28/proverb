@@ -14,10 +14,7 @@ use super::terms::{self, Packed};
 use super::{Shape, Stmt, Target, Tm, Ty, exact, exactly};
 use crate::generics::instances::{Ask, InstanceUse, asks};
 use crate::layered::LayeredVec;
-use proverb_store::{
-    Bytes,
-    terms::{Frozen, Store},
-};
+use proverb_store::{Bytes, terms::Store};
 use serde::{Deserialize, Serialize};
 use std::{
     ops::{Deref, Range},
@@ -194,7 +191,7 @@ pub(crate) struct Mapped {
     name: String,
     bytes: Bytes,
     range: Range<usize>,
-    store: Arc<Frozen>,
+    store: Arc<Store>,
     /// None if admission reads the statements in any case, which are
     /// there from the start then.
     projection: Option<Projection>,
@@ -218,7 +215,7 @@ impl Row {
         match self {
             Self::Local(v) => v.read(),
             Self::Image(v) => Reading::Row(v.value.get_or_init(|| {
-                let mut store = Store::over(v.store.clone());
+                let mut store = Store::over_sealed(v.store.clone());
                 let body = terms::with_ids(&mut store, || {
                     postcard::from_bytes(&v.bytes[v.range.clone()])
                 })
@@ -629,11 +626,11 @@ impl Bodies {
     }
     /// Read only under the checked sysroot digest covering declarations,
     /// statement bytes and the projections made by this compiler.
-    pub fn read_image(bytes: &Bytes, range: Range<usize>, store: &Arc<Frozen>) -> Option<Self> {
-        let mut ids = Store::over(store.clone());
+    pub fn read_image(bytes: &Bytes, range: Range<usize>, store: &Arc<Store>) -> Option<Self> {
+        let mut ids = Store::over_sealed(store.clone());
         terms::with_ids(&mut ids, || Self::read_records(bytes, range, store))
     }
-    fn read_records(bytes: &Bytes, range: Range<usize>, store: &Arc<Frozen>) -> Option<Self> {
+    fn read_records(bytes: &Bytes, range: Range<usize>, store: &Arc<Store>) -> Option<Self> {
         let end = range.end;
         let (count, mut input) = postcard::take_from_bytes::<usize>(bytes.get(range)?).ok()?;
         let mut rows = vec![];
@@ -727,16 +724,12 @@ mod tests {
                 rest: Box::new(Stmt::Absurd { t }),
             },
         ));
-        let frozen = |st: &Store| {
-            let bytes = Bytes::from(st.write());
-            let len = bytes.len();
-            Arc::new(Frozen::open(bytes, 0..len).unwrap())
-        };
+        let stored = |st: &Store| Arc::new(Store::read(&st.write()).unwrap());
         let emit = |st: &mut Store, rows: &Bodies| {
             Bytes::from(terms::with_ids(st, || rows.write_image().unwrap()))
         };
         let bytes = emit(&mut st, &bodies);
-        let rows = Bodies::read_image(&bytes, 0..bytes.len(), &frozen(&st)).unwrap();
+        let rows = Bodies::read_image(&bytes, 0..bytes.len(), &stored(&st)).unwrap();
         assert_eq!(rows.admission().map(|(i, _)| i).collect::<Vec<_>>(), [1]);
         assert_eq!(rows.image_work(), (1, 0));
         assert_eq!(rows, bodies);
@@ -746,6 +739,6 @@ mod tests {
         let mut only_lazy = Bodies::default();
         only_lazy.push_shared(bodies.shared(0));
         let bytes = emit(&mut st, &only_lazy);
-        assert!(Bodies::read_image(&bytes, 0..bytes.len(), &frozen(&Store::new())).is_none());
+        assert!(Bodies::read_image(&bytes, 0..bytes.len(), &stored(&Store::new())).is_none());
     }
 }

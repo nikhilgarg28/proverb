@@ -254,6 +254,109 @@ impl RTy {
             | RTyKind::Record(_) => {}
         }
     }
+
+    /// Whether it leaves out a type that has no value at run time, at any
+    /// depth: then distinct core types have it.
+    pub(crate) fn hides(&self) -> bool {
+        match &**self {
+            RTyKind::Erased => true,
+            RTyKind::Ptr(t) | RTyKind::Array(t, _) | RTyKind::Slice(t) | RTyKind::Package(t, _) => {
+                t.hides()
+            }
+            RTyKind::Tuple(ts) | RTyKind::Named { args: ts, .. } => ts.iter().any(RTy::hides),
+            RTyKind::FnPtr(ps, r) => ps.iter().any(|(_, t)| t.hides()) || r.hides(),
+            _ => false,
+        }
+    }
+}
+
+/// An implementation that tells apart the instances of one definition at
+/// closed types. The runtime types do, unless one of them leaves out a type:
+/// an implementation chosen for that type may still run. What a body does
+/// depends on such a type only through evidence: its own, and that which a
+/// type it names carries (`core.check.evidence`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
+pub struct Chosen {
+    implementation: Name,
+    types: Vec<RTy>,
+    /// Those that tell apart the implementation's own types.
+    chosen: Vec<Chosen>,
+}
+
+/// A closed core type, as far as compiled code can tell it from others.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
+pub struct ClosedType {
+    pub(super) ty: RTy,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    chosen: Vec<Chosen>,
+}
+
+#[cfg(test)]
+impl From<RTy> for ClosedType {
+    /// Of a type that no other has the runtime type of.
+    fn from(ty: RTy) -> Self {
+        debug_assert!(!ty.hides());
+        ClosedType { ty, chosen: vec![] }
+    }
+}
+
+impl ClosedType {
+    pub(super) fn parts(&self) -> (&[RTy], &[Chosen]) {
+        (std::slice::from_ref(&self.ty), &self.chosen)
+    }
+
+    /// The names of the declarations in it, and of the implementations that
+    /// tell it apart.
+    pub(super) fn names(&self, each: Visit<'_>) {
+        self.ty.names(each);
+        self.chosen.iter().for_each(|c| c.names(each));
+    }
+}
+
+impl Chosen {
+    fn names(&self, each: Visit<'_>) {
+        each(&self.implementation);
+        self.types.iter().for_each(|t| t.names(each));
+        self.chosen.iter().for_each(|c| c.names(each));
+    }
+}
+
+impl fmt::Display for ClosedType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (types, chosen) = self.parts();
+        arguments(f, types, chosen)
+    }
+}
+
+impl fmt::Display for Chosen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.implementation)?;
+        if self.types.is_empty() {
+            return Ok(());
+        }
+        f.write_str("<")?;
+        arguments(f, &self.types, &self.chosen)?;
+        f.write_str(">")
+    }
+}
+
+/// What a name shows between `<` and `>`.
+pub(super) fn arguments(
+    f: &mut fmt::Formatter<'_>,
+    types: &[RTy],
+    chosen: &[Chosen],
+) -> fmt::Result {
+    let mut before = "";
+    for t in types {
+        write!(f, "{before}{t}")?;
+        before = ", ";
+    }
+    before = "; ";
+    for c in chosen {
+        write!(f, "{before}{c}")?;
+        before = ", ";
+    }
+    Ok(())
 }
 
 /// The number a const argument is in an instance.
@@ -837,6 +940,62 @@ impl<'p> Cx<'p> {
             }
             Ty::Logical { .. } => RTyKind::Erased,
         }))
+    }
+
+    /// What tells apart the instances of one definition at the closed types
+    /// `ts`, with the evidence `es` for its bounds there.
+    pub(super) fn instance_at(&self, ts: &[Ty], es: &[c::Ev]) -> Result<(Vec<RTy>, Vec<Chosen>)> {
+        let types = ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>()?;
+        let mut chosen = vec![];
+        if types.iter().any(RTy::hides) {
+            for (t, rt) in ts.iter().zip(&types) {
+                if rt.hides() {
+                    self.chosen_in(t, &mut chosen)?;
+                }
+            }
+            for e in es {
+                if let c::Ev::Impl {
+                    name, types, reqs, ..
+                } = e
+                {
+                    let (types, inner) = self.instance_at(types, reqs)?;
+                    chosen.push(Chosen {
+                        implementation: name.as_str().into(),
+                        types,
+                        chosen: inner,
+                    });
+                }
+            }
+        }
+        Ok((types, chosen))
+    }
+
+    /// The implementations in the evidence that the type `t` carries.
+    fn chosen_in(&self, t: &Ty, out: &mut Vec<Chosen>) -> Result<()> {
+        let mut at = |ts: &[Ty], es: &[c::Ev]| {
+            out.extend(self.instance_at(ts, es)?.1);
+            Ok(())
+        };
+        match t {
+            Ty::Ptr { target: u }
+            | Ty::Array { elem: u, .. }
+            | Ty::Slice { elem: u }
+            | Ty::Any { body: u, .. } => at(std::slice::from_ref(u), &[]),
+            Ty::Tuple { elems, .. } => at(elems, &[]),
+            Ty::FnPtr { params, ret, .. } => {
+                at(params, &[])?;
+                at(std::slice::from_ref(ret), &[])
+            }
+            Ty::Named { args, evidence, .. } => at(args, &evidence.0),
+            _ => Ok(()),
+        }
+    }
+
+    /// The closed type `t`, with the evidence `es` for a trait it is used at.
+    pub(super) fn closed_type(&self, t: &Ty, es: &[c::Ev]) -> Result<ClosedType> {
+        let (mut types, chosen) = self.instance_at(std::slice::from_ref(t), es)?;
+        let ty = types.pop().expect("one type gives one runtime type");
+        Ok(ClosedType { ty, chosen })
     }
 
     /// Whether a type is made of a struct declared with a number that is no

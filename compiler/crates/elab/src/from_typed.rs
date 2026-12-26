@@ -3718,8 +3718,8 @@ fn elaborate_with_reads(
                 fn redirect(t: &mut c::TmTree, owner: &str) {
                     match t {
                         c::TmTree::App { f, a } => {
-                            redirect(f, owner);
-                            redirect(a, owner);
+                            redirect(Arc::make_mut(f), owner);
+                            redirect(Arc::make_mut(a), owner);
                         }
                         c::TmTree::Const { name, .. }
                             if name == "Charter.interface.mk"
@@ -4620,8 +4620,8 @@ fn over_domains(domains: Vec<(String, c::TmTree)>, body: c::TmTree) -> c::TmTree
         .into_iter()
         .rev()
         .fold(body, |body, (x, domain)| c::TmTree::Lam {
-            domain: Box::new(domain),
-            body: Box::new(trees::abstract_var(&body, &x, 0).unwrap_or(body)),
+            domain: Arc::new(domain),
+            body: Arc::new(trees::abstract_var(&body, &x, 0).unwrap_or(body)),
         })
 }
 
@@ -4937,17 +4937,18 @@ pub fn elaborate_program_after(
     after_with_workers(st, env, decls, library, 1, None, None)
 }
 
-pub(crate) fn after_with_workers(
+pub(crate) fn after_with_workers<'b>(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
-    library: &c::Program,
+    library: impl Into<c::kernel::Base<'b>>,
     threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
+    let library = library.into();
     let (p, origins, _) = elaborate_program_over(st, env, decls, library, threads, ids, cache)?;
-    Ok((p.linked_after(library), origins))
+    Ok((p.linked_after(library.program), origins))
 }
 
 // Corp and Charter have proof-only members. When the stake itself
@@ -5000,23 +5001,23 @@ fn semantic_interface(
     fn lift(t: &mut T, carrier: &str) {
         match t {
             T::App { f, a } => {
-                if let T::Const { name, levels } = f.as_mut()
+                if let T::Const { name, levels } = Arc::make_mut(f)
                     && name == "Eq"
                     && matches!(a.as_ref(), T::Var { x } if x == carrier)
                 {
                     *levels = vec![2];
                 }
-                lift(f, carrier);
-                lift(a, carrier);
+                lift(Arc::make_mut(f), carrier);
+                lift(Arc::make_mut(a), carrier);
             }
             T::Lam { domain, body } | T::Pi { domain, body } => {
-                lift(domain, carrier);
-                lift(body, carrier);
+                lift(Arc::make_mut(domain), carrier);
+                lift(Arc::make_mut(body), carrier);
             }
             T::LetE { ty, value, body } => {
-                lift(ty, carrier);
-                lift(value, carrier);
-                lift(body, carrier);
+                lift(Arc::make_mut(ty), carrier);
+                lift(Arc::make_mut(value), carrier);
+                lift(Arc::make_mut(body), carrier);
             }
             T::Const { name, levels } if name.starts_with("Charter.interface") => {
                 *name = format!("$semantic.{name}");
@@ -5048,15 +5049,17 @@ fn semantic_interface(
     Ok(Some((out, ind)))
 }
 
-pub(crate) fn elaborate_program_over(
+pub(crate) fn elaborate_program_over<'b>(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
-    base: &c::Program,
+    base: impl Into<c::kernel::Base<'b>>,
     threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
+    let library = base.into();
+    let base = library.program;
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
         scalar_align: env.scalar_align,
@@ -5183,7 +5186,7 @@ pub(crate) fn elaborate_program_over(
                 propositions,
                 sigs,
             },
-            base,
+            library,
             env,
             &sources,
             &late,
@@ -5516,7 +5519,7 @@ fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
     open: Open,
-    base: &c::Program,
+    base: c::kernel::Base<'_>,
     env: &Env,
     sources: &Sources,
     late: &BTreeSet<String>,
@@ -5537,7 +5540,7 @@ fn fill_definitions(
         .filter(|i| late.contains(&i.name))
         .cloned()
         .collect();
-    let mut search = declarations_of(p).linked_after(base);
+    let mut search = declarations_of(p).linked_after(base.program);
     search.fns.clear();
     search.bodies.clear();
     // the base's definitions are checked (the prelude, or a library
@@ -5616,7 +5619,7 @@ fn fill_definitions(
     // Each declaration says which definition it is admitted after, so that
     // the checker can start from the logic admitted here.
     let mut places = Places::after(
-        base,
+        base.program,
         propositions
             .iter()
             .flat_map(|d| d.uses())
@@ -6213,12 +6216,12 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
     let n = || k("Nat", &[]);
     let b = |i: u32| c::TmTree::Bound { i };
     let pi = |body: c::TmTree| c::TmTree::Pi {
-        domain: Box::new(n()),
-        body: Box::new(body),
+        domain: Arc::new(n()),
+        body: Arc::new(body),
     };
     let lam = |body: c::TmTree| c::TmTree::Lam {
-        domain: Box::new(n()),
-        body: Box::new(body),
+        domain: Arc::new(n()),
+        body: Arc::new(body),
     };
     let pow = |x: c::TmTree, e: c::TmTree| apps(k(f, &[]), [x, e]);
     let unfold = |x: c::TmTree, e: c::TmTree| apps(k(&fuel::unfold_name(f), &[]), [x, e]);
@@ -6242,8 +6245,8 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
     );
     // `b * f b x` at `x`, under one more binder.
     let at = c::TmTree::Lam {
-        domain: Box::new(n()),
-        body: Box::new(times(b(2), b(0))),
+        domain: Arc::new(n()),
+        body: Arc::new(times(b(2), b(0))),
     };
     let step = apps(
         k("Eq.congrArg'", &[]),
@@ -6284,8 +6287,8 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
         ],
     );
     let step = lam(c::TmTree::Lam {
-        domain: Box::new(claim(b(0))),
-        body: Box::new(step_body),
+        domain: Arc::new(claim(b(0))),
+        body: Arc::new(step_body),
     });
     let by_recursion = lam(apps(
         k("Nat.rec", &[0]),
@@ -8413,7 +8416,7 @@ impl Types<'_> {
     fn result_part_terms(&self, f: &t::FnDecl, result: &c::TmTree) -> Vec<(t::LocalId, c::TmTree)> {
         let split = self.split_result(f);
         let field = |i: usize| c::TmTree::Field {
-            t: Box::new(result.clone()),
+            t: Arc::new(result.clone()),
             f: i.to_string(),
         };
         let parts = f.result_parts.iter().enumerate().filter_map(|(i, p)| {
@@ -9061,9 +9064,9 @@ impl Origins {
 /// A statement with the origins of its chain.
 type Closed = (c::Stmt, Vec<Origin>);
 
-/// An unsigned `a / m` or `a % m`: the values of its operands and their
-/// type.
-struct Quotient {
+/// An unsigned `a / m`, `a % m` or `a & m`: the values of its operands and
+/// their type.
+struct Operation {
     op: c::ArithOp,
     a: c::Tm,
     m: c::Tm,
@@ -12235,7 +12238,7 @@ impl<'a> Body<'a> {
                 Some(c::TmTree::Now { id, x: x.clone() })
             }
             c::Place::Field { p, f } => Some(c::TmTree::Field {
-                t: Box::new(self.place_snapshot(p)?),
+                t: Arc::new(self.place_snapshot(p)?),
                 f: f.clone(),
             }),
             c::Place::Elem { p, index, .. } => {
@@ -12250,9 +12253,9 @@ impl<'a> Body<'a> {
                 let id = self.next_id;
                 self.next_id += 1;
                 let hole = |goal: c::TmTree| c::TmTree::LetE {
-                    ty: Box::new(goal),
-                    value: Box::new(c::TmTree::Hole { id }),
-                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                    ty: Arc::new(goal),
+                    value: Arc::new(c::TmTree::Hole { id }),
+                    body: Arc::new(c::TmTree::Bound { i: 0 }),
                 };
                 Element { snapshot, len, i }
                     .read(self.tys.env.pointer_width, base, |g| Ok(hole(g)))
@@ -14003,7 +14006,7 @@ impl<'a> Body<'a> {
                         // `v` names what entering yielded, though its
                         // permission is pinned from here on
                         let at = c::TmTree::Field {
-                            t: Box::new(c::TmTree::Var { x: v.to_owned() }),
+                            t: Arc::new(c::TmTree::Var { x: v.to_owned() }),
                             f: "0".into(),
                         };
                         self.tys.model_by_fields(node, head.inside, at)?
@@ -17219,9 +17222,9 @@ impl<'a> Body<'a> {
         let width = self.tys.env.pointer_width;
         let nat = tr::c("Nat", &[]);
         Ok(self.id(&c::TmTree::LetE {
-            ty: Box::new(tr::pi(nat.clone(), tr::pi(supplied.clone(), required))),
-            value: Box::new(tr::lam(nat, tr::lam(supplied, tr::bound(0)))),
-            body: Box::new(tr::apps(
+            ty: Arc::new(tr::pi(nat.clone(), tr::pi(supplied.clone(), required))),
+            value: Arc::new(tr::lam(nat, tr::lam(supplied, tr::bound(0)))),
+            body: Arc::new(tr::apps(
                 tr::bound(0),
                 [tr::nat(u128::from(width - 1)), proof],
             )),
@@ -17234,7 +17237,7 @@ impl<'a> Body<'a> {
         mut operands: Vec<c::Operand>,
         proof: Option<&t::PrimProof>,
     ) -> R<c::RVal> {
-        let quotient = self.quotient(&sig, &mut operands)?;
+        let operation = self.operation(&sig, &mut operands)?;
         let proved = !sig.needs.is_empty();
         // `(e by p)` passes `p`; with no `by` the proof is a hole.
         let proof = if proved {
@@ -17259,21 +17262,21 @@ impl<'a> Body<'a> {
             binds: vec![],
             apart: vec![],
         };
-        match (quotient, proof) {
-            (Some(q), Some(nonzero)) => Ok(self.quotient_result(q, nonzero, call)),
-            _ => Ok(call),
+        match operation {
+            Some(o) => self.operation_result(o, proof, call),
+            None => Ok(call),
         }
     }
 
-    /// The operands of `a / m` or `a % m` on an unsigned type, when the
-    /// result's fact goes into scope with it. After a numeral divisor it
+    /// The operands of `a / m`, `a % m` or `a & m` on an unsigned type, when
+    /// the result's fact goes into scope with it. After a numeral divisor it
     /// does not: `linear` reads the fact off the quotient itself
     /// (`logic.hole.linear.facts`).
-    fn quotient(&mut self, sig: &c::FnSig, operands: &mut [c::Operand]) -> R<Option<Quotient>> {
+    fn operation(&mut self, sig: &c::FnSig, operands: &mut [c::Operand]) -> R<Option<Operation>> {
         use c::ArithOp as A;
         let (
             Some(c::Intrinsic::Arith {
-                op: op @ (A::Div | A::Rem),
+                op: op @ (A::Div | A::Rem | A::And),
                 ..
             }),
             [(_, (_, ty)), _],
@@ -17290,7 +17293,7 @@ impl<'a> Body<'a> {
         else {
             return Ok(None);
         };
-        if matches!(m, c::Operand::Const { .. }) {
+        if op != A::And && matches!(m, c::Operand::Const { .. }) {
             return Ok(None);
         }
         let mut value = |o: &mut c::Operand| match o {
@@ -17303,7 +17306,7 @@ impl<'a> Body<'a> {
                 Ok(c::kernel::int_model_of(self.st, *width, false, snapshot))
             }
         };
-        Ok(Some(Quotient {
+        Ok(Some(Operation {
             op,
             a: value(a)?,
             m: value(m)?,
@@ -17311,23 +17314,38 @@ impl<'a> Body<'a> {
         }))
     }
 
-    /// `call`, which is the operation `q`, and the fact of its result
-    /// (`ops.result-facts`): `a % m < m` or `a / m <= a`. The fact is of
-    /// the operands' values, so the result goes to a temporary first: its
-    /// destination may be an operand. `nonzero` is the operation's own
-    /// proof of `m != 0`, which the operation has found or checked by then.
-    fn quotient_result(&mut self, q: Quotient, nonzero: c::Tm, call: c::RVal) -> c::RVal {
-        let result = c::Place::Loc { x: self.temp(q.ty) };
+    /// `call`, which is the operation `o`, and the fact of its result
+    /// (`ops.result-facts`): `a % m < m`, `a / m <= a`, or for `r = a & m`
+    /// the one fact `r <= a && r <= m`. The fact is of the operands' values,
+    /// so the result goes to a temporary first: its destination may be an
+    /// operand. `nonzero` is a division's own proof of `m != 0`, which it has
+    /// found or checked by then.
+    fn operation_result(
+        &mut self,
+        Operation { op, a, m, ty }: Operation,
+        nonzero: Option<c::Tm>,
+        call: c::RVal,
+    ) -> R<c::RVal> {
+        let (prop, proof) = match (op, nonzero) {
+            (c::ArithOp::And, _) => quotient::of_and(self.st, a, m),
+            (_, Some(nonzero)) => quotient::of_operation(self.st, op, a, m, nonzero),
+            _ => {
+                return bug(
+                    self.at,
+                    "a division without a proof that its divisor is not 0",
+                );
+            }
+        };
+        let result = c::Place::Loc { x: self.temp(ty) };
         self.write(result.clone(), call);
-        let (prop, proof) = quotient::of_operation(self.st, q.op, q.a, q.m, nonzero);
         let x = self.fresh("given");
         self.let_known(x.clone(), prop, proof);
         if self.level > 0 {
             self.scoped_facts.push((x, self.level));
         }
-        c::RVal::Use {
+        Ok(c::RVal::Use {
             o: c::Operand::Copy { p: result },
-        }
+        })
     }
 
     /// The snapshot of the operand `o`, of the integer type `ty`. An
@@ -22220,97 +22238,8 @@ fn replace_now(t: &c::TmTree, bound: &[(u32, String)]) -> c::TmTree {
 /// `t` with each current value `Now { id, x }` replaced by `f(id, x)`
 /// where that gives one, in every subterm and shape.
 fn map_now(t: &c::TmTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> c::TmTree {
-    fn shape(s: &c::ShapeTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> c::ShapeTree {
-        match s {
-            c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
-                r#type: Box::new(map_now(r#type, f)),
-            },
-            c::ShapeTree::Proof { prop } => c::ShapeTree::Proof {
-                prop: Box::new(map_now(prop, f)),
-            },
-            c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
-                name: name.clone(),
-                fields: fields
-                    .iter()
-                    .map(|(n, s)| (n.clone(), shape(s, f)))
-                    .collect(),
-            },
-            c::ShapeTree::Named { name, args } => c::ShapeTree::Named {
-                name: name.clone(),
-                args: args.iter().map(|t| map_now(t, f)).collect(),
-            },
-        }
-    }
-    let mut go = |t: &c::TmTree| Box::new(map_now(t, f));
-    match t {
-        c::TmTree::Now { id, x } => f(*id, x).unwrap_or_else(|| t.clone()),
-        c::TmTree::ShapeTy { s } => c::TmTree::ShapeTy { s: shape(s, f) },
-        c::TmTree::App { f: g, a } => {
-            let g = go(g);
-            c::TmTree::App { f: g, a: go(a) }
-        }
-        c::TmTree::Lam { domain, body } => {
-            let domain = go(domain);
-            c::TmTree::Lam {
-                domain,
-                body: go(body),
-            }
-        }
-        c::TmTree::Pi { domain, body } => {
-            let domain = go(domain);
-            c::TmTree::Pi {
-                domain,
-                body: go(body),
-            }
-        }
-        c::TmTree::LetE { ty, value, body } => {
-            let (ty, value) = (go(ty), go(value));
-            c::TmTree::LetE {
-                ty,
-                value,
-                body: go(body),
-            }
-        }
-        c::TmTree::Field { t, f: n } => c::TmTree::Field {
-            t: go(t),
-            f: n.clone(),
-        },
-        c::TmTree::SetField { t, f: n, v } => {
-            let t = go(t);
-            c::TmTree::SetField {
-                t,
-                f: n.clone(),
-                v: go(v),
-            }
-        }
-        c::TmTree::Record { s, values } => c::TmTree::Record {
-            s: shape(s, f),
-            values: values.iter().map(|v| map_now(v, f)).collect(),
-        },
-        c::TmTree::Variant { s, v, values } => c::TmTree::Variant {
-            s: shape(s, f),
-            v: v.clone(),
-            values: values.iter().map(|v| map_now(v, f)).collect(),
-        },
-        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
-            t: go(t),
-            value: *value,
-        },
-        c::TmTree::Cases { s, t, r, u, arms } => {
-            let s = shape(s, f);
-            let (t, r) = (Box::new(map_now(t, f)), Box::new(map_now(r, f)));
-            c::TmTree::Cases {
-                u: *u,
-                s,
-                t,
-                r,
-                arms: arms.iter().map(|a| map_now(a, f)).collect(),
-            }
-        }
-        c::TmTree::Model { t, r } => {
-            let t = go(t);
-            c::TmTree::Model { t, r: go(r) }
-        }
-        _ => t.clone(),
-    }
+    t.map(0, &mut |t, _| match t {
+        c::TmTree::Now { id, x } => c::tree::Part::Is(f(*id, x)),
+        _ => c::tree::Part::Within,
+    })
 }

@@ -1535,7 +1535,7 @@ pub fn load_in(
             &resolved,
             checked,
             &library.env,
-            &library.program,
+            library.base(),
             pass_threads,
             replay.as_deref_mut(),
             &mut host,

@@ -9,6 +9,7 @@ use super::{
 };
 use c::TmTree as Term;
 use proverb_core::chapter13::List;
+use std::sync::Arc;
 
 pub(super) fn name(path: &str) -> String {
     format!("$contract {path}")
@@ -492,12 +493,12 @@ pub(super) fn logical(
     let mut ty = steps.last().map_or(ret, |s| &s.call).clone();
     for d in abstract_domains.into_iter().rev() {
         ty = Term::Pi {
-            domain: Box::new(d.clone()),
-            body: Box::new(ty),
+            domain: Arc::new(d.clone()),
+            body: Arc::new(ty),
         };
         value = Term::Lam {
-            domain: Box::new(d.clone()),
-            body: Box::new(value),
+            domain: Arc::new(d.clone()),
+            body: Arc::new(value),
         };
     }
     (ty, value)

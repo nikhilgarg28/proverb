@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use super::body::{LocalSlots, Lowered, TableAt, lower, thunk_abi};
 use super::data::{self, Given};
 use super::mentions::Mentions;
-use super::ty::{RTy, RTyKind};
+use super::ty::{ClosedType, RTy, RTyKind};
 use super::{
     Cx, Entries, Instance, InstanceKey, Key, Policy, Table, runtime_members, trait_decl,
     unsupported,
@@ -28,7 +28,7 @@ pub(super) fn lower_one(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     })?;
     let slots = &mut item.slots;
     slots.receivers = (slots.tables.iter())
-        .map(|(_, t, _)| cx.rty(t))
+        .map(|(_, t, evidence)| cx.closed_type(t, evidence))
         .collect::<Result<_>>()?;
     if !matches!(&*inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
@@ -100,9 +100,9 @@ pub(super) struct Index {
     sources: FxMap<String, usize>,
     // Compare complete bounds within a receiver's bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
-    tables: FxMap<RTy, Vec<Row>>,
+    tables: FxMap<ClosedType, Vec<Row>>,
     /// Each table by its receiver and data slot.
-    tabled: Mentions<(RTy, usize)>,
+    tabled: Mentions<(ClosedType, usize)>,
     families: FxMap<Name, Family>,
 }
 
@@ -278,14 +278,16 @@ struct Drawing {
 struct Block {
     symbol: [u8; 32],
     name: String,
-    words: Vec<(TableAt, RTy)>,
+    words: Vec<(TableAt, ClosedType)>,
 }
 
 impl Block {
     fn new(cx: &Cx<'_>, members: &data::Members, given: Given) -> Result<Self> {
         let words = data::block(cx, members, given)?;
-        let words = words.into_iter().map(|at| Ok((cx.rty(&at.1)?, at)));
-        let words = words.map(|word| word.map(|(rt, at)| (at, rt)));
+        let words = words.into_iter().map(|at| {
+            let receiver = cx.closed_type(&at.1, &at.2)?;
+            Ok((at, receiver))
+        });
         Ok(Self {
             symbol: members.arguments(cx.st, given)?.symbol(),
             name: members.block_name(given),
@@ -295,14 +297,14 @@ impl Block {
 }
 
 impl Drawing {
-    fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, rt: &RTy) -> Result<Self> {
+    fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, receiver: &ClosedType) -> Result<Self> {
         let key = match table {
-            Table::Record => super::DataKey::Record(*rt),
-            Table::Members(b) => super::DataKey::members(cx.st, *rt, b)?,
+            Table::Record => super::DataKey::Record(receiver.clone()),
+            Table::Members(b) => super::DataKey::members(cx.st, receiver.clone(), b)?,
         };
         Ok(Self {
             symbol: key.symbol(),
-            recipe: data::table(cx, table, t, evidence, *rt)?,
+            recipe: data::table(cx, table, t, evidence, receiver)?,
             blocks: [None, None],
         })
     }
@@ -312,7 +314,7 @@ impl Drawing {
 /// first worker that lowers such a body. The collector is a single thread,
 /// and all it has to do then is to give them slots.
 #[derive(Default)]
-pub(super) struct Drawings(Mutex<FxMap<RTy, Vec<(Table, Slot)>>>);
+pub(super) struct Drawings(Mutex<FxMap<ClosedType, Vec<(Table, Slot)>>>);
 
 /// Locked until the table is made.
 type Slot = Arc<Mutex<Option<Result<Drawing>>>>;
@@ -324,25 +326,25 @@ impl Drawings {
     }
 
     pub fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
-        for (at, rt) in l.tables.iter().zip(&l.receivers) {
-            self.make_one(cx, at, rt);
+        for (at, receiver) in l.tables.iter().zip(&l.receivers) {
+            self.make_one(cx, at, receiver);
         }
     }
 
     /// Make a table with all that it can lead to.
-    fn make_one(&self, cx: &Cx<'_>, at: &TableAt, rt: &RTy) {
+    fn make_one(&self, cx: &Cx<'_>, at: &TableAt, receiver: &ClosedType) {
         let (table, ..) = at;
         let slot = Slot::default();
         let mut value = slot.lock().unwrap();
         {
             let mut made = self.0.lock().unwrap();
-            let made = made.entry(*rt).or_default();
+            let made = made.entry(receiver.clone()).or_default();
             if made.iter().any(|(other, _)| other == table) {
                 return;
             }
             made.push((table.clone(), slot.clone()));
         }
-        let mut drawing = Drawing::new(cx, at, rt);
+        let mut drawing = Drawing::new(cx, at, receiver);
         let mut words = vec![];
         if let Ok(drawing) = &mut drawing
             && let Some((members, _)) = &drawing.recipe.members
@@ -359,15 +361,18 @@ impl Drawings {
         *value = Some(drawing);
         // The table is there for whoever waits for it before the next one.
         drop(value);
-        for (at, rt) in &words {
-            self.make_one(cx, at, rt);
+        for (at, receiver) in &words {
+            self.make_one(cx, at, receiver);
         }
     }
 
-    fn take(&self, table: &Table, rt: &RTy) -> Option<Result<Drawing>> {
+    fn take(&self, table: &Table, receiver: &ClosedType) -> Option<Result<Drawing>> {
         let slot = {
             let made = self.0.lock().unwrap();
-            let (_, slot) = made.get(rt)?.iter().find(|(other, _)| other == table)?;
+            let (_, slot) = made
+                .get(receiver)?
+                .iter()
+                .find(|(other, _)| other == table)?;
             slot.clone()
         };
         slot.lock().unwrap().take()
@@ -583,21 +588,26 @@ impl<'a, 'p> Linker<'a, 'p> {
             }
         }
         let tables = (l.tables.iter().zip(&l.receivers))
-            .map(|(at, rt)| self.table(at, rt, pending))
+            .map(|(at, receiver)| self.table(at, receiver, pending))
             .collect::<Result<_>>()?;
         Ok(Imports { callees, tables })
     }
 
-    fn table(&mut self, at: &TableAt, rt: &RTy, pending: &mut Pending<Job>) -> Result<usize> {
+    fn table(
+        &mut self,
+        at: &TableAt,
+        receiver: &ClosedType,
+        pending: &mut Pending<Job>,
+    ) -> Result<usize> {
         let (table, _, evidence) = at;
-        if let Some(found) = self.index.tables.get(rt)
+        if let Some(found) = self.index.tables.get(receiver)
             && let Some(row) = found.iter().find(|row| row.table == *table)
         {
             return Ok(row.slot);
         }
-        let drawing = match self.drawings.and_then(|made| made.take(table, rt)) {
+        let drawing = match self.drawings.and_then(|made| made.take(table, receiver)) {
             Some(drawing) => drawing?,
-            None => Drawing::new(self.cx, at, rt)?,
+            None => Drawing::new(self.cx, at, receiver)?,
         };
         let Drawing {
             symbol,
@@ -621,8 +631,10 @@ impl<'a, 'p> Linker<'a, 'p> {
         program.generated_data.insert(slot, symbol);
         // It can lead back to itself.
         let tabled = &mut self.index.tabled;
-        tabled.add(&(*rt, slot), |each| table.names(rt, evidence, each));
-        let tables = self.index.tables.entry(*rt).or_default();
+        tabled.add(&(receiver.clone(), slot), |each| {
+            table.names(receiver, evidence, each)
+        });
+        let tables = self.index.tables.entry(receiver.clone()).or_default();
         tables.push(Row {
             table: table.clone(),
             slot,
@@ -715,13 +727,13 @@ impl<'a, 'p> Linker<'a, 'p> {
         let storage = RTy::array(super::body::byte_ptr(), block.words.len() as u64);
         let slot = self.reserve_data(Data::Table(vec![storage]));
         self.write(table, at, Operand::Address(slot));
-        let rows = self.index.tables.get_mut(&members.receiver());
+        let rows = self.index.tables.get_mut(members.receiver());
         let mut rows = rows.expect("the tables of a type").iter_mut();
         let row = rows.find(|row| row.slot == table).expect("a table");
         row.blocks.push(slot);
         let mut init = Vec::with_capacity(block.words.len());
-        for (at, rt) in &block.words {
-            init.push(Operand::Address(self.table(at, rt, pending)?));
+        for (at, receiver) in &block.words {
+            init.push(Operand::Address(self.table(at, receiver, pending)?));
         }
         let program = self.image();
         program.generated_data.insert(slot, block.symbol);

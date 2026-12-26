@@ -39,7 +39,7 @@ mod mentions;
 pub use live::{Extent, LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request, Roots};
-pub use ty::{RTy as RuntimeType, RTyKind as RuntimeTypeKind};
+pub use ty::{Chosen, ClosedType, RTy as RuntimeType, RTyKind as RuntimeTypeKind};
 mod ty;
 
 use proverb_core::chapter13 as c;
@@ -561,7 +561,8 @@ pub(crate) struct Instance {
     pub(crate) key: Key,
     /// The evidence for each bound of its type parameters at `types`
     /// (`core.check.evidence`): by it a member call picks its function and
-    /// a projection its type. Not part of the key: evidence is canonical.
+    /// a projection its type. The key names it where the types do not decide
+    /// it ([`Chosen`]).
     pub(crate) evidence: c::List<c::Ev>,
 }
 
@@ -621,6 +622,8 @@ pub enum InstanceKey {
     Function {
         name: Name,
         arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
     },
     Shared(Name),
     /// A closed receiver and the exact type arguments used in dispatch.
@@ -628,7 +631,7 @@ pub enum InstanceKey {
     Thunk {
         r#trait: Name,
         member: Name,
-        receiver: RuntimeType,
+        receiver: ClosedType,
         arguments: Arc<[u8]>,
     },
     /// The entry of a member in the tables of every type at which its shared
@@ -644,9 +647,9 @@ pub enum InstanceKey {
         r#trait: Name,
         member: Name,
     },
-    Glue(RuntimeType),
+    Glue(ClosedType),
     /// None is the common entry of records with no cleanup.
-    RecordDrop(Option<RuntimeType>),
+    RecordDrop(Option<ClosedType>),
     /// A struct or enum and its const arguments.
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
@@ -674,11 +677,14 @@ impl InstanceKey {
         Self::Function {
             name: name.into(),
             arguments: vec![],
+            chosen: vec![],
         }
     }
     /// The same identity before discovery, after linking and in packed IR.
     pub fn symbol(&self) -> [u8; 32] {
-        if let Self::Function { name, arguments } = self
+        if let Self::Function {
+            name, arguments, ..
+        } = self
             && arguments.is_empty()
         {
             return crate::ir::source_symbol(name);
@@ -688,13 +694,16 @@ impl InstanceKey {
         digest("proverb generated instance v1", self)
     }
 
-    fn displayed_arguments(&self) -> &[RuntimeType] {
+    /// The runtime types shown in its name, and the implementations.
+    fn displayed_arguments(&self) -> (&[RuntimeType], &[Chosen]) {
         match self {
-            Self::Function { arguments, .. } => arguments,
+            Self::Function {
+                arguments, chosen, ..
+            } => (arguments, chosen),
             // Trait arguments already appear in the display label.
-            Self::Thunk { receiver, .. } => std::slice::from_ref(receiver),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) => std::slice::from_ref(t),
-            _ => &[],
+            Self::Thunk { receiver: t, .. } => t.parts(),
+            Self::Glue(t) | Self::RecordDrop(Some(t)) => t.parts(),
+            _ => (&[], &[]),
         }
     }
 }
@@ -714,7 +723,7 @@ pub(crate) enum Table {
 impl Table {
     /// The names of the declarations that the one for `receiver` is made
     /// from, by this evidence for the trait.
-    fn names(&self, receiver: &ty::RTy, evidence: &[c::Ev], each: mentions::Visit<'_>) {
+    fn names(&self, receiver: &ClosedType, evidence: &[c::Ev], each: mentions::Visit<'_>) {
         receiver.names(each);
         evidence.iter().for_each(|e| ty::evidence_names(e, each));
         if let Table::Members(bound) = self {

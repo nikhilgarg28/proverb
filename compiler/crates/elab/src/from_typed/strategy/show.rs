@@ -10,7 +10,7 @@ use proverb_store::terms::Sym;
 
 use super::super::decisions;
 use super::super::search::prop;
-use super::super::term::{Tm, app, args_of, bool_value, is_const, spine};
+use super::super::term::{Tm, args_of, bool_value, is_const, spine};
 use super::term::{Context, Form, Logic, closed};
 
 /// How tightly the operators of a term bind, the loosest first.
@@ -161,7 +161,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 whole(self.local(&x))
             }
             Form::Bound(_) => whole("_".into()),
-            Form::Number(n) => whole(self.logic.st.name(n).to_string()),
+            Form::Number(n) => whole(self.logic.st.digits(n).into_owned()),
             Form::Name(t) => match (bool_value(self.logic.st, t), spine(self.logic.st, t)) {
                 (Some(value), _) => whole(value.to_string()),
                 (_, Some((name, _, args))) => {
@@ -283,7 +283,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 // `-3` is `Int.negSucc 2`
                 ("Int.negSucc", &[n]) => {
                     let literal = match self.logic.form(n) {
-                        Form::Number(n) => self.logic.st.name(n).parse::<BigUint>().ok(),
+                        Form::Number(n) => self.logic.st.digits(n).parse::<BigUint>().ok(),
                         _ => None,
                     };
                     let less = match literal {
@@ -310,7 +310,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         let (mut args, mut f) = (vec![], t);
         while let Form::Call(g, a) = self.logic.form(f) {
             // which proof it is does not matter
-            args.push(match self.logic.holds_proof(f) {
+            args.push(match self.logic.ends_in_proof(f) {
                 true => "_".into(),
                 false => self.term(a),
             });
@@ -352,7 +352,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             let args: Vec<String> = args.iter().map(|a| self.term(*a)).collect();
             return (format!("({of})({})", args.join(", ")), Tight::Whole);
         }
-        if app(st, t).is_some()
+        if !args.is_empty()
             && let View::Const { name, .. } = st.tm_view(of)
             && st.name(name).ends_with(".rec")
             && let Some(of) = self.logic.constructors(name)

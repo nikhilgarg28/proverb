@@ -7,7 +7,7 @@ fn consume(v: Vec<u32, Malloc>) {}
 
 fn main() {
     let mut v = Vec::new();
-    v.push(1);                  // a receiver takes no marker
+    let _ = v.push(1);                  // a receiver takes no marker
     let t = total(&v[..]);
     clear(&mut v[..]);
     consume(v);                 // unmarked: moved
