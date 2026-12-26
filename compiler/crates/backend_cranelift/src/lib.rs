@@ -96,20 +96,57 @@ struct Imports {
 }
 struct Shared<'a> {
     p: &'a Program,
-    type_ids: HashMap<&'a Type, TypeId>,
+    type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
-    functions: &'a [Option<Decl>],
+    functions: &'a Declared<Decl>,
     imports: Option<&'a Imports>,
     abort: Decl,
     wide_div_rem: Option<[Decl; 4]>,
     messages: &'a [(DataId, usize)],
     stderr: Option<DataId>,
-    statics: &'a [Option<(DataId, bool)>],
+    statics: &'a Declared<(DataId, bool)>,
     /// The slot stack's base and top, when the program uses it.
     slot_stack: Option<(DataId, DataId)>,
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
 }
+
+/// What one object declares, by its number in the program and in that order.
+/// An object of a large program declares a small part of it.
+struct Declared<T>(Vec<(usize, T)>);
+
+impl<T> Declared<T> {
+    fn get(&self, id: usize) -> Option<&T> {
+        // where everything is declared, each stands at its own number
+        let at = match self.0.get(id) {
+            Some((at, _)) if *at == id => id,
+            _ => self.0.binary_search_by_key(&id, |(at, _)| *at).ok()?,
+        };
+        Some(&self.0[at].1)
+    }
+}
+
+/// What every object of a program reads of its whole.
+struct Whole<'a> {
+    layouts: Vec<Layout>,
+    type_ids: HashMap<&'a Type, TypeId>,
+    /// Whether it divides integers of 128 bits.
+    wide: bool,
+    slot_stack: bool,
+}
+
+impl<'a> Whole<'a> {
+    fn new(p: &'a Program) -> Result<Self> {
+        let types = p.types.iter().enumerate();
+        Ok(Self {
+            layouts: layout::layouts(p)?,
+            type_ids: types.map(|(i, t)| (t, TypeId(i))).collect(),
+            wide: (p.types.iter()).any(|t| matches!(t, Type::Integer { bits: 128, .. })),
+            slot_stack: p.uses_slot_stack(),
+        })
+    }
+}
+
 /// Image-wide storage layout shared by independently emitted units
 /// and the AOT slot stack, in base and top order.
 pub const SLOT_STORAGE: [(&str, u64, u64); 2] = [
@@ -149,7 +186,7 @@ pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Ou
     emit_prepared(&Prepared::new(p, options)?, native)
 }
 pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
-    emit_impl(prepared, native, None, None, None)
+    emit_impl(prepared, native, None, None)
 }
 pub fn emit_executable_prepared(
     prepared: &Prepared<'_>,
@@ -157,7 +194,7 @@ pub fn emit_executable_prepared(
     entry: proverb_codegen::Entry<'_>,
 ) -> Result<Output> {
     entry.check_program(prepared.program())?;
-    emit_impl(prepared, native, Some(entry.function()), None, None)
+    emit_impl(prepared, native, Some(entry.function()), None)
 }
 
 pub fn emit_cached(
@@ -169,13 +206,7 @@ pub fn emit_cached(
     if let Some(entry) = entry {
         entry.check_program(prepared.program())?;
     }
-    emit_impl(
-        prepared,
-        native,
-        entry.map(|e| e.function()),
-        Some(cache),
-        None,
-    )
+    emit_impl(prepared, native, entry.map(|e| e.function()), Some(cache))
 }
 
 /// Functions defined in one object. Cross-object calls use hidden symbols.
@@ -185,23 +216,51 @@ pub struct ObjectPart<'a> {
     pub defines_statics: bool,
 }
 
-pub fn emit_part(
-    prepared: &Prepared<'_>,
-    native: &NativeOptions,
-    entry: Option<proverb_codegen::Entry<'_>>,
-    part: ObjectPart<'_>,
-    cache: Option<&dyn FunctionCache>,
-) -> Result<Output> {
-    if let Some(entry) = entry {
-        entry.check_program(prepared.program())?;
+/// Emits a program as several objects, each on any thread.
+pub struct ObjectParts<'a> {
+    prepared: &'a Prepared<'a>,
+    whole: Whole<'a>,
+    isa: Arc<dyn cranelift_codegen::isa::TargetIsa>,
+    retain_ir: bool,
+    entry: Option<usize>,
+}
+
+impl<'a> ObjectParts<'a> {
+    pub fn new(
+        prepared: &'a Prepared<'a>,
+        native: &NativeOptions,
+        entry: Option<proverb_codegen::Entry<'_>>,
+    ) -> Result<Self> {
+        if let Some(entry) = entry {
+            entry.check_program(prepared.program())?;
+        }
+        Ok(Self {
+            prepared,
+            whole: Whole::new(prepared.program())?,
+            isa: native_isa(native)?,
+            retain_ir: native.retain_ir,
+            entry: entry.map(|e| e.function()),
+        })
     }
-    emit_impl(
-        prepared,
-        native,
-        entry.map(|e| e.function()),
-        cache,
-        Some(part),
-    )
+
+    /// Its functions are compiled on up to `threads` threads.
+    pub fn emit(
+        &self,
+        part: ObjectPart<'_>,
+        cache: Option<&dyn FunctionCache>,
+        threads: usize,
+    ) -> Result<Output> {
+        emit_input(
+            Input::Aot(self.prepared),
+            &self.whole,
+            self.isa.clone(),
+            self.retain_ir,
+            self.entry,
+            cache,
+            Some(part),
+            threads,
+        )
+    }
 }
 /// Code bytes are reusable only when the effective ISA and settings agree.
 pub fn object_context(native: &NativeOptions) -> Result<String> {
@@ -292,10 +351,14 @@ pub fn emit_address_table(
 
 fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
     let mut flags = settings::builder();
+    // It looks for mistakes of this crate, not of the program, and takes a
+    // third of Cranelift's time. The tests are built with debug assertions,
+    // so they run it.
+    let verifier = cfg!(debug_assertions).to_string();
     for (name, value) in [
         ("opt_level", if native.optimize { "speed" } else { "none" }),
         ("is_pic", "true"),
-        ("enable_verifier", "true"),
+        ("enable_verifier", &verifier),
         ("enable_llvm_abi_extensions", "true"),
         ("preserve_frame_pointers", "true"),
         ("unwind_info", "false"),
@@ -317,15 +380,16 @@ fn emit_impl(
     native: &NativeOptions,
     entry: Option<usize>,
     cache: Option<&dyn FunctionCache>,
-    part: Option<ObjectPart<'_>>,
 ) -> Result<Output> {
     emit_input(
         Input::Aot(prepared),
+        &Whole::new(prepared.program())?,
         native_isa(native)?,
         native.retain_ir,
         entry,
         cache,
-        part,
+        None,
+        prepared.options().threads,
     )
 }
 
@@ -346,11 +410,13 @@ impl UnitBackend {
         }
         emit_input(
             Input::Unit(unit, &symbols, report),
+            &Whole::new(p)?,
             self.isa.clone(),
             self.retain_ir,
             None,
             None,
             None,
+            1,
         )
     }
 }
@@ -403,11 +469,14 @@ fn write_static<'a>(
 ) -> Result<()> {
     let layout_of = |ty| lookup(ty).ok_or("missing native static layout");
     let layout = layout_of(s.ty)?;
-    for (i, value) in s.init.iter().enumerate() {
-        let (at, ty) = match p.types[s.ty.0] {
-            Type::Array(t, _) => (i * layout_of(t)?.size as usize, t),
-            Type::Struct(id) => (layout.fields[i] as usize, p.structs[id].fields[i].ty),
-            _ => (0, s.ty),
+    layout::static_parts(p, s, &lookup, |offset, part| {
+        let at = offset as usize;
+        let (ty, value) = match part {
+            layout::StaticPart::Tag(v) => {
+                write(at, &v.to_le_bytes());
+                return Ok(());
+            }
+            layout::StaticPart::Scalar(ty, value) => (ty, value),
         };
         let size = layout_of(ty)?.size as usize;
         if at
@@ -417,11 +486,7 @@ fn write_static<'a>(
             return Err("native static word exceeds its layout".into());
         }
         if let proverb_erase::Operand::Function(callee) = value {
-            relocate(
-                u32::try_from(at).map_err(|_| "native relocation offset too large")?,
-                *callee,
-            )?;
-            continue;
+            return relocate(offset, *callee);
         }
         let bits = match value {
             proverb_erase::Operand::U32(n) => u128::from(*n),
@@ -437,8 +502,8 @@ fn write_static<'a>(
         };
         let word = bits.to_le_bytes();
         write(at, word.get(..size).ok_or("invalid static word width")?);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 enum Input<'a> {
@@ -446,22 +511,22 @@ enum Input<'a> {
     Unit(&'a proverb_codegen::Unit, &'a [String], bool),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_input(
     input: Input<'_>,
+    whole: &Whole<'_>,
     isa: Arc<dyn cranelift_codegen::isa::TargetIsa>,
     retain_ir: bool,
     entry: Option<usize>,
     cache: Option<&dyn FunctionCache>,
     part: Option<ObjectPart<'_>>,
+    threads: usize,
 ) -> Result<Output> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
     }
     let started = Instant::now();
-    let local_options = Options {
-        threads: 1,
-        ..Default::default()
-    };
+    let local_options = Options::default();
     let (p, options, prepared, lazy) = match input {
         Input::Aot(a) => (a.program(), a.options(), Some(a), None),
         Input::Unit(u, names, report) => (u.program(), &local_options, None, Some((names, report))),
@@ -471,7 +536,7 @@ fn emit_input(
     {
         return Err("core target assumptions do not match the native backend; use C emission with a matching target toolchain".into());
     }
-    let layouts = layout::layouts(p)?;
+    let layouts = &whole.layouts;
     let target = isa.triple().to_string();
     let mut module = ObjectModule::new(
         ObjectBuilder::new(isa, "proverb", cranelift_module::default_libcall_names())
@@ -488,39 +553,53 @@ fn emit_input(
                 local: linkage == NativeLinkage::Local,
             })
         };
-    let mut functions = Vec::new();
-    let mut jobs = Vec::new();
     let defines = |id| {
         prepared.map_or(id == 0, |a| a.emits(id))
             && part.as_ref().is_none_or(|p| p.functions.contains(&id))
     };
-    let mut referenced = BTreeSet::new();
-    if let Some(part) = &part {
-        // A member table static refers to the functions it holds.
-        if part.defines_statics {
-            for (id, s) in p.statics.iter().enumerate() {
-                if !prepared.is_some_and(|a| a.emits_static(id)) {
-                    continue;
-                }
-                for o in &s.init {
-                    if let proverb_erase::Operand::Function(callee) = o {
-                        referenced.insert(*callee);
+    let defines_statics = part.as_ref().is_none_or(|p| p.defines_statics);
+    // The functions and statics it declares, in order. One of several
+    // objects declares what it defines and what that refers to.
+    let every = |count| (0..count).collect::<Vec<_>>();
+    let (function_ids, static_ids) = match &part {
+        None => (every(p.functions.len()), every(p.statics.len())),
+        Some(part) => {
+            let mut functions = part.functions.clone();
+            let mut statics = BTreeSet::new();
+            for &id in part.functions {
+                proverb_codegen::references(&p.functions[id], |item| match item {
+                    proverb_codegen::Reference::Function(id) => {
+                        functions.insert(id);
                     }
+                    proverb_codegen::Reference::Static(id) => {
+                        statics.insert(id);
+                    }
+                });
+            }
+            if part.defines_statics {
+                statics.extend(0..p.statics.len());
+                // A member table refers to the functions it holds.
+                let emitted = (p.statics.iter().enumerate())
+                    .filter(|(id, _)| prepared.is_some_and(|a| a.emits_static(*id)));
+                for (_, s) in emitted {
+                    functions.extend(s.init.iter().filter_map(|o| match o {
+                        proverb_erase::Operand::Function(id) => Some(*id),
+                        _ => None,
+                    }));
                 }
             }
+            (
+                functions.into_iter().collect(),
+                statics.into_iter().collect(),
+            )
         }
-        for &id in part.functions {
-            proverb_codegen::references(&p.functions[id], |referenced_item| {
-                if let proverb_codegen::Reference::Function(callee) = referenced_item {
-                    referenced.insert(callee);
-                }
-            });
-        }
-    }
-    for (id, f) in p.functions.iter().enumerate() {
+    };
+    let mut functions = Declared(Vec::with_capacity(function_ids.len()));
+    let mut jobs = Vec::new();
+    for &id in &function_ids {
+        let f = &p.functions[id];
         let defined = defines(id);
-        if !defined && lazy.is_none() && !referenced.contains(&id) {
-            functions.push(None);
+        if !defined && lazy.is_none() && part.is_none() {
             continue;
         }
         let linkage = match (defined, part.is_some()) {
@@ -546,15 +625,16 @@ fn emit_input(
                 },
             });
         }
-        functions.push(Some(decl));
+        functions.0.push((id, decl));
     }
-    for (id, f) in p.functions.iter().enumerate() {
+    for &id in &function_ids {
+        let f = &p.functions[id];
         if lazy.is_none() && defines(id) && f.body.is_some() && !f.linkage.is_internal() {
             let (name, linkage) = match &f.linkage {
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
             };
-            let decl = declare(&mut module, &name, Abi::c(p, f, &layouts)?, linkage)?;
+            let decl = declare(&mut module, &name, Abi::c(p, f, layouts)?, linkage)?;
             jobs.push(Job {
                 decl,
                 kind: Kind::Export(id),
@@ -616,11 +696,7 @@ fn emit_input(
     } else {
         imported("jitter_abort", &[I64], None)?
     };
-    let wide_div_rem = if p
-        .types
-        .iter()
-        .any(|t| matches!(t, Type::Integer { bits: 128, .. }))
-    {
+    let wide_div_rem = if whole.wide {
         Some([
             imported("__udivti3", &[I128, I128], Some(I128))?,
             imported("__divti3", &[I128, I128], Some(I128))?,
@@ -630,7 +706,7 @@ fn emit_input(
     } else {
         None
     };
-    let (imports, stderr, messages) = if let Some(prepared) = prepared {
+    let (imports, stderr, messages) = if prepared.is_some() {
         let mut imports = Imports {
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
             malloc: imported("malloc", &[I64], Some(I64))?,
@@ -638,7 +714,7 @@ fn emit_input(
             aligned_alloc: imported("aligned_alloc", &[I64, I64], Some(I64))?,
             external: BTreeMap::new(),
         };
-        for &id in prepared.called() {
+        for &id in &function_ids {
             let f = &p.functions[id];
             if defines(id)
                 && f.body.is_none()
@@ -649,7 +725,7 @@ fn emit_input(
                     declare(
                         &mut module,
                         name,
-                        Abi::c(p, f, &layouts)?,
+                        Abi::c(p, f, layouts)?,
                         NativeLinkage::Import,
                     )?,
                 );
@@ -678,13 +754,12 @@ fn emit_input(
     } else {
         (None, None, Vec::new())
     };
-    let mut statics = Vec::new();
-    let defines_statics = part.as_ref().is_none_or(|p| p.defines_statics);
-    for (index, s) in p.statics.iter().enumerate() {
+    let mut statics = Declared(Vec::with_capacity(static_ids.len()));
+    for index in static_ids {
+        let s = &p.statics[index];
         let layout = &layouts[s.ty.0];
         // A localized unit already contains only its own immutable data.
         if prepared.is_some_and(|a| !a.emits_static(index)) || layout.size == 0 {
-            statics.push(None);
             continue;
         }
         if lazy.is_some() {
@@ -698,21 +773,22 @@ fn emit_input(
                 )
                 .map_err(|e| e.to_string())?;
             // Image storage may be outside the PC-relative addressing range.
-            statics.push(Some((id, false)));
+            statics.0.push((index, (id, false)));
             continue;
         }
+        let writable = p.writes_static(s);
         let id = if part.is_some() {
             let linkage = if defines_statics {
                 NativeLinkage::Hidden
             } else {
                 NativeLinkage::Import
             };
-            module.declare_data(&format!("pv_static{index}"), linkage, false, false)
+            module.declare_data(&format!("pv_static{index}"), linkage, writable, false)
         } else {
-            module.declare_anonymous_data(false, false)
+            module.declare_anonymous_data(writable, false)
         }
         .map_err(|e| e.to_string())?;
-        statics.push(Some((id, defines_statics)));
+        statics.0.push((index, (id, defines_statics)));
         if !defines_statics {
             continue;
         }
@@ -722,8 +798,8 @@ fn emit_input(
             s,
             |ty| layouts.get(ty.0),
             |at, callee| {
-                let decl = functions[callee]
-                    .as_ref()
+                let decl = functions
+                    .get(callee)
                     .ok_or("a static refers to a function that is not compiled")?;
                 let func = module.declare_func_in_data(decl.id, &mut data);
                 data.write_function_addr(at, func);
@@ -736,7 +812,7 @@ fn emit_input(
     }
     // The slot stack (W5 of issues/witness-table-dictionaries.md): one region
     // for the program until the language has threads, its top an offset.
-    let slot_stack = if p.uses_slot_stack() {
+    let slot_stack = if whole.slot_stack {
         let mut ids = vec![];
         for (name, bytes, align) in SLOT_STORAGE {
             let id = if prepared.is_none() {
@@ -772,13 +848,8 @@ fn emit_input(
     let shared = Shared {
         slot_stack,
         p,
-        type_ids: p
-            .types
-            .iter()
-            .enumerate()
-            .map(|(i, t)| (t, TypeId(i)))
-            .collect(),
-        layouts: &layouts,
+        type_ids: &whole.type_ids,
+        layouts,
         functions: &functions,
         imports: imports.as_ref(),
         abort,
@@ -789,7 +860,7 @@ fn emit_input(
         bindings: &options.bindings,
         target: module.target_config(),
     };
-    let results = map_items(jobs.len(), options.threads, |index| -> Result<_> {
+    let results = map_items(jobs.len(), threads, |index| -> Result<_> {
         let started = Instant::now();
         let job = &jobs[index];
         let mut context = Context::new();

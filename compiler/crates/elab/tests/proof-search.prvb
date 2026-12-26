@@ -635,3 +635,31 @@ logic fn rebuilt(
     let _named: @(m === List::Cons(x, rest)) = _;
     prove!(_) by |g: Goal| g.search(names!())
 }
+
+// `a[j]` and `a[i]` are one element where `j === i`, so their numbers are
+// equal, also where only facts mention one of them. The premises `i < a.len()`
+// and `j < a.len()` are known and take no case split.
+fn next_element(
+    a: &[u32],
+    i: usize,
+    j: usize,
+    in_a: @(i < a.len()),
+    j_in_a: @(j < a.len()),
+    before: @(forall |k: Nat| k < a.len() ==> k < i ==> a[k] !== 0),
+    last: @(a[i] !== 0),
+    here: @(j < i + 1),
+) -> @(a[j] !== 0) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// The same for a field.
+logic fn one_place(
+    places: Nat -> Place,
+    i: Nat,
+    j: Nat,
+    low: @(j <= i),
+    high: @(i <= j),
+    known: @(places(i).cell !== 0),
+) -> @(places(j).cell !== 0) {
+    prove!(_) by |g: Goal| g.search(names!())
+}

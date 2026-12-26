@@ -32,7 +32,7 @@ def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"), ("Ambient", "marker"),
+   ("Literal", "marker"), ("Phantom", "marker"), ("Ambient", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
@@ -45,7 +45,7 @@ def prelude : List (String × String) :=
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
    ("Malloc", "alloc"), ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"), ("Closed", "marker"),
+   ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
@@ -1332,7 +1332,8 @@ partial def generics (n : Nat) : M Unit := do
         ty := !(c.w.logicalType d || match d with | .member => true | _ => false)
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   -- `gen.param.default.order`: no default mentions its own parameter or a
-  -- later one, and none is missing after the first
+  -- later one, and none is missing after the first. No list of arguments
+  -- writes the type of a closure, so its hidden parameter needs none.
   let decls := params.filterMap (fun p => f.child p "Ident")
   let mut defaulted := false
   for p in f.nodes g do
@@ -1349,7 +1350,9 @@ partial def generics (n : Nat) : M Unit := do
           | _ => false
       if let some (tok, _) := later then report "P0116" tok
       defaulted := true
-    | none => if defaulted then report "P0116" p
+    | none =>
+      let closure := (f.child p "Ident").any (isClosureGeneric <| f.text ·)
+      if defaulted && !closure then report "P0116" p
 
 /-- Parameters in order: each type sees the parameters before it, and a
 name may not repeat (`P0101`). -/
@@ -1533,20 +1536,14 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
       if f.has n "For" then
         if let (some (ip, id), some (tp, td)) := (heads[0]?, heads[1]?) then
           if let Def.item i := id then interface := some i
-          -- A structural model relation belongs to the modeled type.
-          -- Only the standard crates' marked relations get this coherence rule.
+          -- A structural model belongs to the modeled type (RFC 0072).
           let mut owner := td
-          if let (.item i, .planned "logical" "ModelOf") := (c.w.canonical id, c.w.canonical td) then
-            let item := c.w.items[i]!
-            let file := c.w.files[item.file]!
-            let (af, an) := item.attributed
-            if c.w.isLibrary file.pkg &&
-                ownModelTraits.contains ((c.w.files[af]!.src.langAttr an).getD "") then
-              let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
-              if let some inner := args.back?.bind (fun a => f.child a "PathType") then
-                if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
-                  if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
-                    if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
+          if let .planned "logical" "ModelOf" := c.w.canonical td then
+            let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
+            if let some inner := args.back?.bind (fun a => f.child a "PathType") then
+              if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
+                if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
+                  if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
           -- a crate loaded from its module roots is checked whole, by the
           -- types (`mod.coherence`): the standard crates
           if let (some im, some tm) := (origin id, origin owner) then
@@ -1726,6 +1723,8 @@ partial def closure (n : Nat) : M Unit := do
   push
   for c in f.nodes n do
     if f.kind c == "Params" then params c "param"
+    -- what each call supplies (`fn.closure.needs`)
+    else if f.kind c == "Needs" then contract c "held"
     else visit c
   pop
 

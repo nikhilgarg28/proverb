@@ -1,0 +1,18 @@
+{
+  "question": "May the empty list of captures be left out before the parameters that a closure names?",
+  "spec": [
+    "fn.closure.generics"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{spawn, Current, Thread, ThreadId};\n\nfn on<t: ThreadId>() -> u32 needs(&Current<t>) { 3 }\n\nfn start() -> Thread<u32> needs(&Spawn, &Abort) {\n    spawn(<t> || on<t>()).or_abort()          // `[]<t> || on<t>()` is the closure\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected `as`",
+    "stage": "syntax"
+  }
+}

@@ -50,6 +50,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Drop", "marker"),
     ("Logical", "marker"),
     ("Phantom", "marker"),
+    ("Literal", "marker"),
     ("Closed", "marker"),
     ("PartialEq", "cmp"),
     ("Eq", "cmp"),
@@ -112,6 +113,8 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Logical", "marker", Standing::Trait),
     // the class of types with no runtime representation (`types.class.phantom`)
     ("Phantom", "marker", Standing::Trait),
+    // the class of types whose values can be written out (`types.class.literal`)
+    ("Literal", "marker", Standing::Trait),
     ("Nat", "logical", Standing::Type),
     ("Int", "logical", Standing::Type),
     ("Set", "logical", Standing::Type),
@@ -156,8 +159,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Cell", "mem", Standing::Family),
     ("range_at", "mem", Standing::Function),
     ("range_at_mut", "mem", Standing::Function),
-    ("range_slice", "mem", Standing::Function),
-    ("range_slice_mut", "mem", Standing::Function),
     ("move_range", "mem", Standing::Function),
     ("offset", "mem", Standing::Function),
     ("cast", "mem", Standing::Function),

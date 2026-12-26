@@ -26,6 +26,7 @@ import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
+import Proverb.CoreSpec.StaticMutLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
@@ -287,8 +288,7 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
 end
 
 def main : IO UInt32 := do
-  Lean.initSearchPath (← Lean.findSysroot)
-  let env ← Lean.importModules #[{ module := `Init }] {}
+  let env ← Proverb.ProofKernel.initial
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   -- for functions checked on their own, without `Program.check`
@@ -578,6 +578,7 @@ def main : IO UInt32 := do
     IO.println s!"{if ok then "ok  " else "FAIL"} statics and primitives, {t.name}: {got}"
   for (group, P, t, returned) in ConstParamLitmus.cases.map ("const parameters", P, ·) ++
       MemBlockLitmus.cases.map ("mem blocks", P, ·) ++
+      StaticMutLitmus.cases.map ("static muts", P, ·) ++
       ConstParamLitmus.narrowCases.map ("const parameters", ConstParamLitmus.narrow P, ·) do
     let Q := traitProgram P t
     let (got, rule) := match Q.check with
@@ -669,14 +670,21 @@ def main : IO UInt32 := do
       unless accepted == (arg == proj) do
         IO.println s!"FAIL projected method bound at width {width}"
         bad := bad + 1
-  -- termination by form (RFC 0044) and finite types (RFC 0045), each
-  -- check on its own: not exported, since the compiler's chapter 13
-  -- checker does not run them yet
+  -- Test termination by form (RFC 0044) and finite types (RFC 0045)
+  -- separately so subsequent program checks cannot mask their verdicts.
   let wrap (T : Ty) : Ty := .named "Wrap" [T] [] []
   let tp : Ty := .param "T"
   let src : Bound := { trait := "Src" }
   let impl0 : Impl := { ty := wrap tp, trait := "Tr", witness := .var "w" }
+  -- Mirrored in chapter13/founded.rs. Count occurrences when comparing
+  -- the whole goal after a receiver tie.
+  let boundCase (receiver headArg boundArg : Ty) : Program :=
+    { P with impls := [{ impl0 with ty := receiver, args := [headArg], typeParams := [{ name := "T", bounds := [{ trait := "Tr", args := [boundArg] }] }] }] }
   let formCases : List (String × Program × String) := [
+    ("receiver tie and smaller goal", boundCase tp (wrap tp) tp, "ok"),
+    ("smaller goal repeats a parameter", boundCase tp (wrap (.param "U")) tp, "core.check.impl.founded"),
+    ("equal goals", boundCase tp tp tp, "core.check.impl.founded"),
+    ("smaller receiver with larger arguments", boundCase (wrap tp) tp (wrap (wrap tp)), "ok"),
     ("bound on a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
     ("bound on a fresh parameter", { P with impls := [{ impl0 with typeParams := [{ name := "T" }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "core.check.impl.founded"),
     ("bound on a parameter a binding fixes", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Src", bindings := [("Item", .param "U")] }] }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
@@ -830,7 +838,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + 21
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + 21 + placeProofCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"

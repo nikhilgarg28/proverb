@@ -81,7 +81,7 @@ param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` ty
 result      = type | `(` list(name `:` type) `)`
 needs       = `needs` `(` list(contract) `)`
 gives       = `gives` `(` list(contract) `)`
-contract    = `..` | (`mut`? name `:`)? type (`if` expr)?
+contract    = `..` | (`mut`? name `:`)? type
 
 generics    = `<` list(attr* generic) `>`
 generic     = name (`:` bounds)? default? | `const` name `:` type default?
@@ -197,7 +197,8 @@ From loosest to tightest. Operators on one line hold equally.
 ```
 prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
             | `..` expr? | `..=` expr
-            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)? expr     -- a closure
+            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
+              (needs block | expr)               -- a closure; needs only outside a condition or subject
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
             | postfix
@@ -344,6 +345,11 @@ pub(crate) mod store {
 
 fn capture(n: u32) {
     apply([n] |x| x.wrapping_add(n));
+    apply(
+        [n] |x| needs(&Abort) {
+            x + n
+        },
+    );
 }
 
 spec mod api {

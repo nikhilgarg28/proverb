@@ -107,8 +107,13 @@ pub fn elaborate(
     print: bool,
 ) -> Result<()> {
     let mut timings = crate::timings::Timings::new();
-    let Loaded { core, metadata } =
-        crate::pipeline::load(options, &mut timings, &mut vec![], package)?;
+    let Loaded { core, metadata } = crate::pipeline::load(
+        options,
+        &mut timings,
+        &mut vec![],
+        package,
+        crate::pipeline::Consumer::Complete,
+    )?;
     let Chapter13 {
         mut store,
         mut program,
@@ -140,7 +145,13 @@ pub fn elaborate(
             program: program
                 .declarations_after(prefix)
                 .ok_or_else(|| invalid("the checked prefix changed"))?
-                .without_snapshots(prefix.definitions.last().map(|d| d.name.as_str())),
+                .without_snapshots(
+                    prefix
+                        .definitions
+                        .iter()
+                        .next_back()
+                        .map(|d| d.name.as_str()),
+                ),
         };
         let json = with_store(&mut store, || serde_json::to_string(&output)).map_err(invalid)?;
         println!("{json}");
@@ -148,15 +159,15 @@ pub fn elaborate(
     Ok(())
 }
 
-/// `gen.recursion` for a program that the rest of Core accepts.
+/// `gen.recursion` and `mem.block.uninit` for a program that the rest of Core accepts.
 pub(crate) fn follow_instances(program: &c::Program, library_checked: bool) -> c::check::Chk<()> {
-    use proverb_core::generics::instances::{Instances, Library, TooDeep};
+    use proverb_core::generics::instances::{Instances, Library, Rejected};
     let library = match library_checked {
         true => Library::Checked,
         false => Library::Follow,
     };
     let found = Instances::default().check(program, library);
-    found.too_deep.map_or(Ok(()), |e| Err(TooDeep::error(e)))
+    found.rejected.map_or(Ok(()), |e| Err(Rejected::error(e)))
 }
 
 pub fn erase(

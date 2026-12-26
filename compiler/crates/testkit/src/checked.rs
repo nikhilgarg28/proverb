@@ -200,7 +200,8 @@ fn declared(
         // a root taken otherwise than once by value leaves `main` itself the
         // entry, which entry validation rejects
         .and_then(|s| {
-            proverb_elab::entry::host_entry(&program, &main, s)
+            let functions = proverb_elab::entry::Functions::of(&program);
+            proverb_elab::entry::host_entry(&functions, &main, s, false)
                 .ok()
                 .flatten()
         })
@@ -210,9 +211,9 @@ fn declared(
         program.bodies.push((entry, body));
     }
     let instances = Instances::default().check(&program, Library::Checked);
-    if let Some(found) = instances.too_deep {
+    if let Some(found) = instances.rejected {
         return Err(Rejection::Instances(Box::new(
-            proverb_elab::diagnostics::too_deep(&found, &origins, resolved),
+            proverb_elab::diagnostics::rejected(&found, &origins, resolved),
         )));
     }
     Ok((store, program, origins))
@@ -230,7 +231,7 @@ fn elaborate(
         resolved,
         typed,
         &lib.env,
-        &lib.program,
+        lib.base(),
         workers.into(),
         None,
     )?;

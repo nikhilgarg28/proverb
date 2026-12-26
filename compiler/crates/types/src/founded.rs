@@ -7,6 +7,7 @@
 
 use crate::codes;
 use crate::items::{Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
+use crate::revise::Row;
 use crate::ty::{Kind, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K, Span};
@@ -81,7 +82,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
             m.size = 1;
             list(&mut m, l);
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             m.size = 1;
             m.add(&measure(store, generics, e));
         }
@@ -115,9 +116,37 @@ pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     match store.kind(t) {
         Kind::Associated(..) => true,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => names_associated(store, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            names_associated(store, e)
+        }
         Kind::Arrow(a, b) => names_associated(store, a) || names_associated(store, b),
         Kind::FnPtr(l, r, _) => list(l) || names_associated(store, r),
+        _ => false,
+    }
+}
+
+fn is_union(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    matches!(store.kind(t), Kind::Adt(id, _)
+        if sigs.adts.get(&id).is_some_and(|a| a.kind == crate::items::AdtKind::Union))
+}
+
+/// Whether a type of a head names an associated type. The structural model
+/// of a struct or enum is a type of its own there, not a projection to work
+/// out (RFC 0072), and what is inside it is held to the same rule.
+fn head_names_associated(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    let inside = |t| head_names_associated(sigs, store, t);
+    let list = |l| (0..store.len(l)).any(|i| inside(store.at(l, i)));
+    match store.kind(t) {
+        Kind::Associated(..) => {
+            // a union's model is its snapshot, not a type of its own
+            // (`types.logical.model.structural`)
+            crate::projection::structural_source(sigs, store, t)
+                .is_none_or(|s| is_union(sigs, store, s) || inside(s))
+        }
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => inside(e),
+        Kind::Arrow(a, b) => inside(a) || inside(b),
+        Kind::FnPtr(l, r, _) => list(l) || inside(r),
         _ => false,
     }
 }
@@ -258,13 +287,8 @@ fn show_goal_in(
     b: &TraitApplication,
 ) -> String {
     let show = |t| crate::show_in(reader, store, generics, t);
-    let name = &reader.resolved().world.item(b.interface).name;
     let args: Vec<String> = b.arguments.iter().map(|t| show(*t)).collect();
-    let bound = if args.is_empty() {
-        name.clone()
-    } else {
-        format!("{name}<{}>", args.join(", "))
-    };
+    let bound = crate::show_bound(reader, b.interface, &args);
     format!("{}: {bound}", show(b.receiver))
 }
 
@@ -288,7 +312,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     let mut out = Vec::new();
     let mut rejected = HashSet::new();
     let store = &sigs.interner;
-    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
+    for i in sigs.pending_impls() {
+        let imp = &sigs.impls[i];
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -300,15 +325,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             .collect();
         let shown_head = show(reader, sigs, &imp.generics, imp.self_ty);
         let at = header(reader, imp.file, imp.node);
-        // The structural model of S<P..> is a nominal logical type
-        // indexed by P.. (RFC 0044 T6). Only its representation here
-        // uses a projection. A replacement model is a real projection.
-        let structural = reader.resolved().world.is_model_relation(*interface)
-            && crate::projection::structural_source(sigs, store, imp.self_ty)
-                .is_some_and(|carrier| !names_associated(store, carrier));
-        if (!structural && names_associated(store, imp.self_ty))
-            || arguments.iter().any(|t| names_associated(store, *t))
-        {
+        if head.iter().any(|t| head_names_associated(sigs, store, *t)) {
             out.push((
                 imp.file,
                 Diagnostic::new(
@@ -368,7 +385,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
                 let implemented = if head.len() > 1 {
                     format!(
                         "the implementation of `{}` for `{shown_head}`",
-                        reader.resolved().world.item(*interface).name
+                        reader.item(*interface).name
                     )
                 } else {
                     format!("`{shown_head}`")
@@ -430,8 +447,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
     }
     let (cycles, self_requiring) = acyclic(reader, sigs);
-    // a cycle through a done file's trait is only of done files' traits
-    out.extend(cycles.into_iter().filter(|(file, _)| !sigs.done(*file)));
+    out.extend(cycles);
     Founded {
         diags: out,
         rejected,
@@ -556,7 +572,7 @@ fn definition(
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(store, l)
             .into_iter()
             .find_map(|t| definition(reader, imp, store, t, head, shown_head)),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             definition(reader, imp, store, e, head, shown_head)
         }
         Kind::Arrow(a, b) => definition(reader, imp, store, a, head, shown_head)
@@ -570,10 +586,10 @@ fn definition(
 }
 
 /// `core.check.trait.acyclic`: the traits a trait requires, through its
-/// supertraits and `where` clause, never lead back to it.
+/// supertraits and `where` clause, never lead back to it. The traits on a
+/// cycle name each other, so all of them are still to go through if one is.
 fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, HashSet<ItemId>) {
-    let mut ids: Vec<ItemId> = sigs.traits.keys().copied().collect();
-    ids.sort_by_key(|id| id.0);
+    let ids = sigs.pending_traits();
     let index: std::collections::HashMap<ItemId, usize> =
         ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let edges: Vec<Vec<usize>> = ids
@@ -599,7 +615,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         };
         cyclic.insert(*id);
         let tr = &sigs.traits[id];
-        let name = |k: usize| reader.resolved().world.item(ids[k]).name.clone();
+        let name = |k: usize| reader.item(ids[k]).name.clone();
         let decl = reader.node(tr.file, tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         let chain = path
@@ -687,10 +703,9 @@ fn bound_at(
 /// what they require, or by other implementations.
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for (i, imp) in sigs.impls.iter().enumerate() {
-        if sigs.done(imp.file) {
-            continue;
-        }
+    for i in sigs.pending_impls() {
+        let _row = sigs.report_reads.note(Row::Impl(i));
+        let imp = &sigs.impls[i];
         let Some(app) = imp.application() else {
             continue;
         };
@@ -734,7 +749,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
                 continue;
             }
-            let trait_name = &reader.resolved().world.item(app.interface).name;
+            let trait_name = &reader.item(app.interface).name;
             let gave_up = solver.endless;
             let goal = solver.normal(&mut store, &goal);
             let shown = show_goal_in(reader, &store, &imp.generics, &goal);
@@ -773,7 +788,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if is == wanted {
                 continue;
             }
-            let trait_name = &reader.resolved().world.item(app.interface).name;
+            let trait_name = &reader.item(app.interface).name;
             let show = |t| crate::show_in(reader, &store, &imp.generics, t);
             let binding = reader.node(e.file, e.node);
             let written = binding.text(reader.text(e.file));
@@ -934,7 +949,8 @@ impl<'s> Solver<'s> {
             .iter()
             .find(|a| a.token == token)?
             .name;
-        for &id in self.sigs.impls_of_trait.get(&owner)? {
+        let receiver = store.kind(*parts.first()?);
+        for id in self.sigs.impls_of_trait.get(&owner)?.for_receiver(receiver) {
             let imp = &self.sigs.impls[id.0 as usize];
             if let Some(subst) = self.instance(store, imp, parts, depth) {
                 return imp
@@ -1026,9 +1042,7 @@ impl<'s> Solver<'s> {
             return validate(store, evidence);
         }
         // Compiler-provided permissions have no source impl to select.
-        if !goal.arguments.is_empty()
-            || !reader.resolved().world.is_lang(goal.interface, "fungible")
-        {
+        if !goal.arguments.is_empty() || !reader.is_lang(goal.interface, "fungible") {
             return false;
         }
         let goal = self.normal(store, goal);
@@ -1168,11 +1182,12 @@ impl<'s> Solver<'s> {
             .chain(goal.arguments.iter().copied())
             .collect();
         let sigs = self.sigs;
-        for &id in sigs
+        let receiver = store.kind(goal.receiver);
+        for id in sigs
             .impls_of_trait
             .get(&goal.interface)
             .into_iter()
-            .flatten()
+            .flat_map(|all| all.for_receiver(receiver))
         {
             let imp = &sigs.impls[id.0 as usize];
             let Some(args) = self.instance(store, imp, &actual, 0) else {
@@ -1249,9 +1264,20 @@ pub(crate) fn contract_requirement(
     goal: &TraitApplication,
 ) -> bool {
     let mut store = crate::ty::Types::new(&sigs.interner);
+    requirement_in(reader, sigs, &mut store, scope, goal)
+}
+
+/// `contract_requirement` for a goal whose types are in `store`.
+pub(crate) fn requirement_in(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> bool {
     let mut solver = Solver::new(sigs, scope.owner);
-    solver.assume(&mut store, &scope.bounds);
-    solver.requirement(reader, &mut store, goal, &|store, root| {
+    solver.assume(store, &scope.bounds);
+    solver.requirement(reader, store, goal, &|store, root| {
         crate::queries::contract_classes(reader, sigs, store, scope, root)
     })
 }
@@ -1671,7 +1697,9 @@ pub(crate) fn matches(
             matches(store, p, a, subst) && matches(store, n, m, subst)
         }
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
-        (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
+        (Kind::Lent(p, x), Kind::Lent(a, y)) | (Kind::Entry(p, x), Kind::Entry(a, y)) if x == y => {
+            matches(store, p, a, subst)
+        }
         (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {
             lists(p, a, subst) && matches(store, r, s, subst)
         }

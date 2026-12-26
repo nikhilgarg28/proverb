@@ -20,9 +20,14 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
+pub use bodies::{Bodies, SharedBody};
+mod signatures;
 use serde::{Deserialize, Serialize};
+pub use signatures::Signatures;
+use std::sync::Arc;
 
 /// A term of the logic (`Kernel.KTm`): the id of its node in the store
 /// the program's terms are in ([`terms`]). It reads and writes as its tree
@@ -33,7 +38,9 @@ pub type Tm = terms::TmId;
 pub type Shape = terms::ShapeId;
 
 /// A term of the logic as a tree: the form terms take in JSON, for the
-/// Lean model and the corpus, and the form [`terms::intern`] reads.
+/// Lean model and the corpus, and the form [`terms::intern`] reads. A copy
+/// of a tree shares its parts, and [`TmTree::map`] keeps those it leaves as
+/// they are.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TmTree {
@@ -51,21 +58,21 @@ pub enum TmTree {
         levels: Vec<u32>,
     },
     App {
-        f: Box<TmTree>,
-        a: Box<TmTree>,
+        f: Arc<TmTree>,
+        a: Arc<TmTree>,
     },
     Lam {
-        domain: Box<TmTree>,
-        body: Box<TmTree>,
+        domain: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     Pi {
-        domain: Box<TmTree>,
-        body: Box<TmTree>,
+        domain: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     LetE {
-        ty: Box<TmTree>,
-        value: Box<TmTree>,
-        body: Box<TmTree>,
+        ty: Arc<TmTree>,
+        value: Arc<TmTree>,
+        body: Arc<TmTree>,
     },
     /// A numeral, as a string of digits.
     Nat {
@@ -73,14 +80,14 @@ pub enum TmTree {
     },
     /// `t.f`
     Field {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         f: String,
     },
     /// `t{f := v}`
     SetField {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         f: String,
-        v: Box<TmTree>,
+        v: Arc<TmTree>,
     },
     /// A struct value, its fields in declaration order.
     Record {
@@ -95,7 +102,7 @@ pub enum TmTree {
     },
     /// `@(t === V)` for a `bool`.
     IsBool {
-        t: Box<TmTree>,
+        t: Arc<TmTree>,
         value: bool,
     },
     /// A snapshot type, as a type of the kernel.
@@ -108,8 +115,8 @@ pub enum TmTree {
     /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
         s: ShapeTree,
-        t: Box<TmTree>,
-        r: Box<TmTree>,
+        t: Arc<TmTree>,
+        r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
         u: u32,
         arms: Vec<TmTree>,
@@ -121,8 +128,8 @@ pub enum TmTree {
     /// scalar itself, a struct or enum field's model at the constructor's
     /// field type.
     Model {
-        t: Box<TmTree>,
-        r: Box<TmTree>,
+        t: Arc<TmTree>,
+        r: Arc<TmTree>,
     },
     /// A term of a type that is not represented.
     Unrepresented {
@@ -147,11 +154,11 @@ pub enum TmTree {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShapeTree {
     Scalar {
-        r#type: Box<TmTree>,
+        r#type: Arc<TmTree>,
     },
     /// A proof field's snapshot: the proof of the proposition, in `Prop`.
     Proof {
-        prop: Box<TmTree>,
+        prop: Arc<TmTree>,
     },
     /// A tuple's or a variant's payload: its components' snapshots.
     Record {
@@ -458,6 +465,59 @@ pub enum Const {
     },
 }
 
+/// What a static starts with: a constant expression, evaluated
+/// (`const.expr`). It holds data only, and its type gives the types of its
+/// parts (`CoreSpec.Datum`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Datum {
+    Const {
+        c: Const,
+    },
+    /// A tuple's components or a struct's fields, in the type's order.
+    Fields {
+        xs: Vec<Datum>,
+    },
+    /// A variant of an enum or a union, with its payload.
+    Variant {
+        v: String,
+        xs: Vec<Datum>,
+    },
+    Array {
+        xs: Vec<Datum>,
+    },
+    /// An array of one value at every index.
+    Repeated {
+        x: Box<Datum>,
+    },
+    /// Data written in the module `m`, as a constant of that module is: it
+    /// builds the sealed structs of `m` (`core.check.sealed`).
+    Within {
+        m: String,
+        x: Box<Datum>,
+    },
+}
+
+impl Datum {
+    pub fn str(value: impl Into<String>) -> Datum {
+        Datum::Const {
+            c: Const::Str {
+                value: value.into(),
+            },
+        }
+    }
+
+    /// The text of a string literal's static.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Datum::Const {
+                c: Const::Str { value },
+            } => Some(value),
+            _ => None,
+        }
+    }
+}
+
 /// `p` of `core.syntax.places`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -757,14 +817,17 @@ pub enum RVal {
 }
 
 /// A place a join point or loop lists (`CoreSpec.Syntax.Listed`), `x -> v`:
-/// the variable `var` names the place's content in the join's body. Where
-/// every arrival leaves the place one value, `x -> v := t` defines the
-/// variable as that value, and each arrival's content must convert to it
-/// (`core.check.join`). It is written as the pair `[x, v]`, or `[x, v, t]`
-/// when defined.
+/// the variable `var` names the place's content in the join's body. The
+/// place is the local `place`, or with `fields` the field below it they lead
+/// to, `x.f -> v`: the rest of the local keeps what it holds at the
+/// statement. Where every arrival leaves the place one value, `x -> v := t`
+/// defines the variable as that value, and each arrival's content must
+/// convert to it (`core.check.join`). It is written as the pair `[x, v]`, or
+/// `[x, v, t]` when defined, with `[x, f..]` for `x` where there are fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub place: String,
+    pub fields: Vec<String>,
     pub var: String,
     pub value: Option<Tm>,
 }
@@ -773,9 +836,32 @@ impl From<(String, String)> for Listed {
     fn from((place, var): (String, String)) -> Listed {
         Listed {
             place,
+            fields: vec![],
             var,
             value: None,
         }
+    }
+}
+
+impl Listed {
+    /// The place that is listed.
+    pub fn at(&self) -> Place {
+        let x = self.place.clone();
+        self.fields
+            .iter()
+            .fold(Place::Loc { x }, |p, f| Place::Field {
+                p: Box::new(p),
+                f: f.clone(),
+            })
+    }
+
+    /// The place as printed, `x.f`.
+    pub fn shown(&self) -> String {
+        let steps: Vec<&str> = std::iter::once(&self.place)
+            .chain(&self.fields)
+            .map(String::as_str)
+            .collect();
+        steps.join(".")
     }
 }
 
@@ -784,49 +870,63 @@ impl Serialize for Listed {
         use serde::ser::SerializeTuple;
         if terms::as_ids() {
             // every field, in a format that is not self-describing
-            return (&self.place, &self.var, &self.value).serialize(s);
+            return (&self.place, &self.fields, &self.var, &self.value).serialize(s);
         }
-        match &self.value {
-            None => {
-                let mut t = s.serialize_tuple(2)?;
-                t.serialize_element(&self.place)?;
-                t.serialize_element(&self.var)?;
-                t.end()
-            }
-            Some(v) => {
-                let mut t = s.serialize_tuple(3)?;
-                t.serialize_element(&self.place)?;
-                t.serialize_element(&self.var)?;
-                t.serialize_element(v)?;
-                t.end()
-            }
+        let mut t = s.serialize_tuple(2 + usize::from(self.value.is_some()))?;
+        if self.fields.is_empty() {
+            t.serialize_element(&self.place)?;
+        } else {
+            let path: Vec<&String> = std::iter::once(&self.place).chain(&self.fields).collect();
+            t.serialize_element(&path)?;
         }
+        t.serialize_element(&self.var)?;
+        if let Some(v) = &self.value {
+            t.serialize_element(v)?;
+        }
+        t.end()
     }
 }
 
 impl<'de> Deserialize<'de> for Listed {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Listed, D::Error> {
         if terms::as_ids() {
-            let (place, var, value) = <(String, String, Option<Tm>)>::deserialize(d)?;
-            return Ok(Listed { place, var, value });
+            let (place, fields, var, value) = Deserialize::deserialize(d)?;
+            return Ok(Listed {
+                place,
+                fields,
+                var,
+                value,
+            });
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Path {
+            Local(String),
+            Field(Vec<String>),
         }
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Form {
-            Pair(String, String),
-            Defined(String, String, Tm),
+            Pair(Path, String),
+            Defined(Path, String, Tm),
         }
-        Ok(match Form::deserialize(d)? {
-            Form::Pair(place, var) => Listed {
-                place,
-                var,
-                value: None,
-            },
-            Form::Defined(place, var, t) => Listed {
-                place,
-                var,
-                value: Some(t),
-            },
+        let (path, var, value) = match Form::deserialize(d)? {
+            Form::Pair(path, var) => (path, var, None),
+            Form::Defined(path, var, t) => (path, var, Some(t)),
+        };
+        let mut fields = match path {
+            Path::Local(x) => vec![x],
+            Path::Field(path) => path,
+        };
+        if fields.is_empty() {
+            return Err(serde::de::Error::custom("a listed place names no local"));
+        }
+        let place = fields.remove(0);
+        Ok(Listed {
+            place,
+            fields,
+            var,
+            value,
         })
     }
 }
@@ -1353,6 +1453,27 @@ pub enum MemOp {
     /// part.
     EnterInline,
     LeaveInline,
+    /// The bytes of a mem block that a claim gives the right to, and back
+    /// (`mem.block.raw`): the block's pointer for its first byte's, and the
+    /// other way round. Neither has a run-time effect.
+    InlineBytes,
+    InlineBlock,
+    /// The storage of a `static mut` (`static.mut.handle`), whose place each
+    /// takes by `&`: mark the storage as held and tell whether it was free,
+    /// give its address, and mark it free again. A static's value does not
+    /// say what its storage holds, so a write to it through its address
+    /// contradicts no borrow.
+    StaticMark,
+    StaticStorage,
+    StaticUnmark,
+}
+
+impl MemOp {
+    /// The operation hands out the bytes of a mem block, so that a program is
+    /// not built if it does so to a block that has none (`mem.block.uninit`).
+    pub fn lends_bytes(self) -> bool {
+        matches!(self, MemOp::EnterInline | MemOp::InlineBytes)
+    }
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -1704,7 +1825,7 @@ fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::St
         std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let program = terms::with_store(&mut st, || {
+        let program: Program = terms::with_store(&mut st, || {
             serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
         })
         .expect("the exported prelude reads as a program");
@@ -1737,7 +1858,7 @@ pub struct Program {
     /// definitions.
     #[serde(default)]
     pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
-    pub definitions: LayeredVec<Definition>,
+    pub definitions: crate::proof_kernel::Definitions,
     /// The snapshot types of the structs, enums and unions that have one
     /// (`Kernel.Program.snaps`). `inductives` and `definitions` have what the
     /// proof kernel admits for each ([`snaps::SnapDecl`]). A stored library
@@ -1749,11 +1870,11 @@ pub struct Program {
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
     pub impls: LayeredVec<Impl>,
-    pub fns: LayeredVec<(String, FnSig)>,
+    pub fns: Signatures,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
-    pub bodies: LayeredVec<(String, Stmt)>,
+    pub bodies: Bodies,
     #[serde(default)]
     pub statics: LayeredVec<StaticDecl>,
     /// The standard library's declarations bound to the prelude's by
@@ -1787,14 +1908,17 @@ pub enum BoundDecl {
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
-/// initializer is a constant. A string literal is a static of type `str`
+/// initializer is data. A string literal is a static of type `str`
 /// with no name in the source (`Kernel.StaticDecl`).
+///
+/// The type of a `static mut` is the one of its place, a `StaticMut<T>`
+/// ([`kernel::Kernel::static_mut_of`]), and its initializer is of type `T`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaticDecl {
     pub name: String,
     pub ty: Ty,
-    pub init: Const,
+    pub init: Datum,
     #[serde(default)]
     pub mutable: bool,
 }
@@ -1856,12 +1980,14 @@ impl Program {
     ) -> Result<Program, String> {
         let mut out = self.without_body_terms(st);
         logic.with_store(st, |env| {
-            for d in &mut out.definitions {
-                if env.is_proposition(&d.r#type)? {
+            let mut defs = std::mem::take(&mut out.definitions).into_vec();
+            for d in &mut defs {
+                if env.is_proof(d)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }
             }
+            out.definitions = defs.into();
             Ok::<(), String>(())
         })?;
         Ok(out)
@@ -1911,18 +2037,15 @@ impl Program {
             pointer_width: self.pointer_width,
             scalar_align: self.scalar_align,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
-            definitions: self
-                .definitions
-                .into_suffix(base.definitions.len())
-                .collect(),
+            definitions: self.definitions.suffix(base.definitions.len()),
             snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
             impls: self.impls.into_suffix(base.impls.len()).collect(),
-            fns: self.fns.into_suffix(base.fns.len()).collect(),
+            fns: self.fns.suffix(base.fns.len()),
             erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
-            bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
+            bodies: self.bodies.suffix(base.bodies.len()),
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
@@ -1952,30 +2075,75 @@ impl Program {
         self.statics.freeze();
     }
 
+    /// Make a copy of the program, and a comparison with one, cost only
+    /// what differs: its own declarations move to shared pages, and the
+    /// library's stay as they are.
+    pub fn share_clients(&mut self) {
+        let Program {
+            pointer_width: _,
+            scalar_align: _,
+            inductives,
+            definitions,
+            snaps,
+            structs,
+            enums,
+            traits,
+            impls,
+            fns,
+            erased_fns,
+            bodies,
+            statics,
+            bound,
+            reserved,
+            scope_trait: _,
+            scope_trait_mut: _,
+        } = self;
+        inductives.share_clients();
+        definitions.share_clients();
+        snaps.share_clients();
+        structs.share_clients();
+        enums.share_clients();
+        traits.share_clients();
+        impls.share_clients();
+        fns.share_clients();
+        erased_fns.share_clients();
+        bodies.share_clients();
+        statics.share_clients();
+        bound.share_clients();
+        reserved.share_clients();
+    }
+
     /// Every declaration retained from a checked library, in order.
     /// Test before deriving any local declarations or skipping checks.
     pub(super) fn extends_library(&self, base: &Program) -> bool {
-        // a base that names no width, as the prelude, is for every target
-        (base.pointer_width.is_none()
-            || (self.pointer_width == base.pointer_width && self.scalar_align == base.scalar_align))
-            && self.inductives.starts_with(&base.inductives)
-            && self.definitions.starts_with(&base.definitions)
-            && self.snaps.starts_with(&base.snaps)
-            && self.structs.starts_with(&base.structs)
-            && self.enums.starts_with(&base.enums)
-            && self.traits.starts_with(&base.traits)
-            && self.impls.starts_with(&base.impls)
-            && self.fns.starts_with(&base.fns)
-            && self.erased_fns.starts_with(&base.erased_fns)
-            && self.bodies.starts_with(&base.bodies)
-            && self.statics.starts_with(&base.statics)
-            && self.bound.starts_with(&base.bound)
-            && self.reserved.starts_with(&base.reserved)
+        let keeps = |mine: &Option<String>, base: &Option<String>| base.is_none() || mine == base;
+        let extends = || {
+            // a base that names no width, as the prelude, is for every target
+            (base.pointer_width.is_none()
+                || (self.pointer_width == base.pointer_width
+                    && self.scalar_align == base.scalar_align))
+                && keeps(&self.scope_trait, &base.scope_trait)
+                && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
+                && self.inductives.starts_with(&base.inductives)
+                && self.definitions.starts_with(&base.definitions)
+                && self.snaps.starts_with(&base.snaps)
+                && self.structs.starts_with(&base.structs)
+                && self.enums.starts_with(&base.enums)
+                && self.traits.starts_with(&base.traits)
+                && self.impls.starts_with(&base.impls)
+                && self.fns.starts_with(&base.fns)
+                && self.erased_fns.starts_with(&base.erased_fns)
+                && self.bodies.starts_with(&base.bodies)
+                && self.statics.starts_with(&base.statics)
+                && self.bound.starts_with(&base.bound)
+                && self.reserved.starts_with(&base.reserved)
+        };
+        exactly(extends)
     }
 
     pub fn linked_after(mut self, library: &Program) -> Program {
         let fns: std::collections::HashSet<&str> =
-            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+            library.fns.names().map(String::as_str).collect();
         let inductives: std::collections::HashSet<&str> =
             library.inductives.iter().map(|i| i.name.as_str()).collect();
         self.fns.retain(|(n, _)| !fns.contains(n.as_str()));
@@ -2201,10 +2369,13 @@ pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
+pub mod lookup;
 pub mod lower;
 pub mod mentions;
 mod names;
+mod naming;
 pub mod print;
+mod retyped;
 pub mod snaps;
 pub mod terms;
 pub mod tree;

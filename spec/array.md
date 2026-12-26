@@ -33,8 +33,9 @@ To step by hand without an iterator, split the remaining slice:
 `s[n..]` skips `n` elements. The mutable forms restore the parent when
 their loans end. See [slice operations](slice.md).
 
-`std/array/check.py` compares both ends, the remaining length and the
-elements seen with Rust.
+The [tests of std::array](../std/array/tests.prvb) compare what the
+iterators yield, from either end and over every subrange of a small array,
+with the elements that belong there by index.
 
 ## Const lengths in implementation heads
 

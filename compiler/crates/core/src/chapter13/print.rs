@@ -12,6 +12,7 @@ use super::terms::{unfold, unfold_shape};
 use super::*;
 use crate::proof_kernel::Term;
 use proverb_store::terms::Store;
+use std::sync::Arc;
 type TTm = super::TmTree;
 type TShape = super::ShapeTree;
 
@@ -218,7 +219,7 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
 
 /// A kernel term, as a term of the logic (`Kernel.embed`).
 fn embed(t: &Term) -> TTm {
-    let b = |t: &Term| Box::new(embed(t));
+    let b = |t: &Term| Arc::new(embed(t));
     match t {
         Term::Sort { level } => TTm::Sort { u: *level },
         Term::Bound { index } => TTm::Bound { i: *index },
@@ -393,6 +394,18 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Never => "!".into(),
         Ty::Param { name } => name.clone(),
         Ty::Logical { ty: a } => logical_ty(st, a),
+    }
+}
+
+fn datum(d: &Datum) -> String {
+    let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
+    match d {
+        Datum::Const { c } => constant(c),
+        Datum::Fields { xs } => format!("({})", all(xs)),
+        Datum::Variant { v, xs } => format!("{v}({})", all(xs)),
+        Datum::Array { xs } => format!("[{}]", all(xs)),
+        Datum::Repeated { x } => format!("[{}; _]", datum(x)),
+        Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
     }
 }
 
@@ -654,8 +667,8 @@ fn listed(st: &Store, xs: &[super::Listed]) -> String {
         format!(
             "[{}]",
             commas(xs.iter().map(|l| match &l.value {
-                None => format!("{} -> {}", l.place, l.var),
-                Some(t) => format!("{} -> {} := {}", l.place, l.var, term(st, t)),
+                None => format!("{} -> {}", l.shown(), l.var),
+                Some(t) => format!("{} -> {} := {}", l.shown(), l.var, term(st, t)),
             }))
         )
     }
@@ -1058,6 +1071,11 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::ReturnSystem => "return_system",
             MemOp::EnterInline => "enter_inline",
             MemOp::LeaveInline => "leave_inline",
+            MemOp::InlineBytes => "inline_bytes",
+            MemOp::InlineBlock => "inline_block",
+            MemOp::StaticMark => "static_mark",
+            MemOp::StaticStorage => "static_storage",
+            MemOp::StaticUnmark => "static_unmark",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
@@ -1271,7 +1289,7 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
         if s.mutable { "mut " } else { "" },
         s.name,
         ty(st, &s.ty),
-        constant(&s.init)
+        datum(&s.init)
     )
 }
 

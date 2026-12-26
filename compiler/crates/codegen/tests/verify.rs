@@ -19,6 +19,7 @@ fn program() -> Program {
             discard: true,
             has_erased_fields: false,
             align: None,
+            shared_writes: false,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),
@@ -58,7 +59,8 @@ fn program() -> Program {
             ],
             body: Some(StmtId(1)),
             statements: vec![Stmt::Return(Operand::U32(42)), Stmt::Block(vec![StmtId(0)])],
-        }],
+        }]
+        .into(),
         ..Program::default()
     }
 }
@@ -91,6 +93,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 name: "method".into(),
                 ty,
                 init: vec![Operand::Function(0)],
+                variants: vec![],
             });
         },
         "parameter has unknown local",
@@ -424,6 +427,7 @@ fn revised_program() -> Program {
         name: "values".into(),
         ty: TypeId(6),
         init: vec![Operand::U32(1), Operand::U32(2)],
+        variants: vec![],
     });
     p
 }
@@ -580,6 +584,17 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
                 ),
             ),
             "reversed literal range",
+        ),
+        (
+            Stmt::Assign(
+                Place::local(LocalId(5)),
+                Value::Range(
+                    Place::local(LocalId(0)),
+                    Index::Literal(0),
+                    Index::Literal(1),
+                ),
+            ),
+            "requires an array, a slice or a pointer",
         ),
         (
             Stmt::Assign(
@@ -838,7 +853,7 @@ fn a_new_image_with_equal_table_lengths_rechecks_types_before_bodies() {
 }
 
 #[test]
-fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
+fn a_program_the_linker_did_not_patch_is_checked_whole() {
     use proverb_codegen::VerifiedProgram;
     let mut p = program();
     let mut callee = p.functions[0].clone();
@@ -853,6 +868,7 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
         name: "input".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(11)],
+        variants: vec![],
     });
     p.functions[0].statements[0] = Stmt::Assign(
         Place::local(LocalId(0)),
@@ -872,7 +888,7 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
     reject(removed);
     let mut edited = p.clone();
     edited.functions[1].statements[0] = Stmt::Return(Operand::U32(17));
-    assert_eq!(publish(edited.clone()).unwrap().1, 1);
+    assert_eq!(publish(edited.clone()).unwrap().1, 0);
     edited.functions[1].statements[0] = Stmt::Return(Operand::Bool(true));
     reject(edited);
 
@@ -883,60 +899,11 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
     changed.functions[1].params[0].local = LocalId(100);
     reject(changed);
     p.statics[0].init[0] = Operand::U32(12);
-    assert_eq!(publish(p.clone()).unwrap().1, 2);
+    assert_eq!(publish(p.clone()).unwrap().1, 0);
     p.statics[0].init[0] = Operand::Bool(false);
     reject(p.clone());
     p.statics[0].ty = TypeId(1);
     reject(p);
-}
-
-#[test]
-fn relink_retains_only_bodies_with_stable_imports() {
-    use proverb_codegen::VerifiedProgram;
-    let mut p = program();
-    let mut target = p.functions[0].clone();
-    target.name = "target".into();
-    p.functions.push(target);
-    let mut address = p.functions[0].clone();
-    address.name = "address".into();
-    address.result = TypeId(p.types.len());
-    p.types.push(p.functions[1].pointer_type());
-    address.statements[0] = Stmt::Return(Operand::Function(1));
-    p.functions.push(address);
-    p.statics.push(Static {
-        name: "data".into(),
-        ty: TypeId(0),
-        init: vec![Operand::U32(1)],
-    });
-    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
-    let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 2);
-    let reject = |p: Program| {
-        let expected = VerifiedProgram::new(p.clone(), 1).err().unwrap();
-        assert_eq!(publish(p).err().unwrap(), expected);
-    };
-    let mut extended = p.clone();
-    extended.types.push(Type::Char);
-    let mut extra = p.functions[0].clone();
-    extra.name = "extra".into();
-    extended.functions.push(extra);
-    assert_eq!(publish(extended.clone()).unwrap().1, 3);
-    extended.functions[3].statements[0] = Stmt::Return(Operand::Bool(false));
-    reject(extended);
-
-    let mut changed = p.clone();
-    changed.statics[0].ty = TypeId(1);
-    changed.statics[0].init = vec![Operand::Bool(true)];
-    assert_eq!(publish(changed.clone()).unwrap().1, 3);
-    changed.functions[1].params.push(Param {
-        mode: Mode::Value,
-        local: LocalId(0),
-        limits: None,
-    });
-    reject(changed.clone());
-    changed.functions.pop();
-    assert_eq!(publish(changed).unwrap().1, 1);
-    p.functions.pop();
-    assert_eq!(publish(p).unwrap().1, 2);
 }
 
 #[test]

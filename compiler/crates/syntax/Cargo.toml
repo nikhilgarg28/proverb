@@ -6,5 +6,6 @@ publish.workspace = true
 description = "Source text to syntax tree, and the form every diagnostic takes"
 
 [dependencies]
+bytes = "1"
 serde = { version = "1", features = ["derive"] }
 proverb-diag = { path = "../diag" }

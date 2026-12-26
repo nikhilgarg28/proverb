@@ -44,6 +44,9 @@ pub(super) enum Need {
         name: Sym,
         types: List,
     },
+    /// A call of a step that hands out the bytes of a mem block, at the
+    /// block's size and alignment.
+    Bytes(FnId, List),
     /// The end of a value of each type.
     End(List),
     /// A trait value of the type `ty` that hides `types`.
@@ -287,12 +290,14 @@ impl<'p> Follow<'p> {
         self.params(&sig.type_params, &Names::of(&sig.type_params))
     }
 
-    /// What the body of `name` asks for, whether or not it can run.
-    pub(super) fn body(&mut self, name: &str, params: &'p [TyParam], body: &'p Stmt) -> Body {
+    /// What the body number `at`, of `name`, asks for, whether or not it can
+    /// run.
+    pub(super) fn body(&mut self, name: &str, params: &'p [TyParam], at: usize) -> Body {
+        let p = self.p;
         let mut names = Names::of(params);
         let mut out = Body::default();
         let mut seen: FxSet<Need> = FxSet::default();
-        asks(body, |ask, _| match ask {
+        p.bodies.asks(at, |ask| match ask {
             Ask::Opens { ty, types } => {
                 let ty = self.ty(ty, &names);
                 let unknown = types
@@ -349,6 +354,7 @@ impl<'p> Follow<'p> {
                     Callee::Fn { g } => match self.callable(g)? {
                         Callable::Function(f) => Need::Function(f, self.list(types, names)),
                         Callable::Drop => Need::End(self.list(types, names)),
+                        Callable::Lends(f) => Need::Bytes(f, self.list(types, names)),
                     },
                     Callee::Member {
                         r#trait, args, m, ..
@@ -363,11 +369,13 @@ impl<'p> Follow<'p> {
             InstanceUse::Address(g, types) => match self.callable(g)? {
                 Callable::Function(f) => Need::Function(f, self.list(types, names)),
                 Callable::Drop => return None,
+                Callable::Lends(f) => Need::Bytes(f, self.list(types, names)),
             },
             InstanceUse::TraitValue(ty, types) => Need::TraitValue {
                 ty: self.ty(ty, names),
                 types: self.list(types, names),
             },
+            InstanceUse::Lends(..) => return None,
         })
     }
 
@@ -450,7 +458,7 @@ impl<'p> Follow<'p> {
             .map(|(m, g)| {
                 let f = match self.callable(g) {
                     Some(Callable::Function(f)) => Some(f),
-                    Some(Callable::Drop) | None => None,
+                    Some(Callable::Drop | Callable::Lends(_)) | None => None,
                 };
                 (self.kept.types.sym(m), f)
             })
@@ -574,7 +582,7 @@ impl<'p> Follow<'p> {
         }
         out.drop = drop.as_ref().and_then(|g| match self.callable(g)? {
             Callable::Function(f) => Some(f),
-            Callable::Drop => None,
+            Callable::Drop | Callable::Lends(_) => None,
         });
         out
     }
@@ -595,6 +603,8 @@ pub(super) enum Declaration<'p> {
 pub(super) enum Callable {
     Function(FnId),
     Drop,
+    /// A step that hands out the bytes of a mem block.
+    Lends(FnId),
 }
 
 impl Callable {
@@ -605,18 +615,28 @@ impl Callable {
     pub fn ends(sig: &c::FnSig) -> bool {
         !sig.erased && sig.intrinsic == Some(Intrinsic::Drop)
     }
+
+    pub fn lends(sig: &c::FnSig) -> bool {
+        matches!(sig.intrinsic, Some(Intrinsic::Mem { op }) if op.lends_bytes())
+    }
 }
 
 /// A direct or dispatched call, a function address that asks for an instance
 /// even if the resulting pointer is never invoked, or a trait value of a type
 /// with the types that it hides.
+#[derive(Debug)]
 pub enum InstanceUse<'a> {
     Call(&'a c::Target),
     Address(&'a str, &'a [Ty]),
     TraitValue(&'a Ty, &'a [Ty]),
+    /// The arguments of a call that are tuples of places
+    /// (`values.place.tuple`), by position; no target for a call through a
+    /// pointer. They need no instance.
+    Lends(Option<&'a c::Target>, Vec<usize>),
 }
 
-enum Ask<'a> {
+/// What the check reads of a body, in order.
+pub(crate) enum Ask<'a> {
     Opens { ty: &'a Ty, types: &'a [String] },
     Needs(InstanceUse<'a>),
 }
@@ -632,11 +652,27 @@ pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, 
     });
 }
 
-fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
+pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
     erase::statements(body, |s, path| {
         let mut needs = |u| visit(Ask::Needs(u), path);
         if let Some(target) = erase::target(s) {
             needs(InstanceUse::Call(target));
+        }
+        if let Stmt::HoldCall { args, .. }
+        | Stmt::Assign {
+            r: RVal::Call { args, .. } | RVal::CallPtr { args, .. },
+            ..
+        } = s
+        {
+            use c::Arg::{Group, Muts, Shrs};
+            let parts: Vec<_> = (args.iter().enumerate())
+                .filter_map(|(i, a)| {
+                    matches!(a, Shrs { .. } | Muts { .. } | Group { .. }).then_some(i)
+                })
+                .collect();
+            if !parts.is_empty() {
+                needs(InstanceUse::Lends(erase::target(s), parts));
+            }
         }
         if let Stmt::Assign {
             r: RVal::AnyMk { ty, witnesses, .. },

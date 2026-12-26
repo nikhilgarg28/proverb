@@ -13,7 +13,7 @@ fn set(n: &mut u32, mut repeat: bool) -> (r: u32)
     let old = n;
     loop {
         if repeat { n = 8; repeat = false; continue; }
-        write(&mut n);
+        let _ = write(&mut n);
         return old;
     }
 }

@@ -25,7 +25,7 @@ fn bits(a: i32, b: u8) -> (r: i32)
 }
 fn no_complement(b: u8) gives(@(!b === 0)) {}
 
-// on a value whose model is not computed yet, the operator is not checked
+// an operator on a value of unknown model needs a bound that gives it
 pub trait Sum2<Rhs> {
     fn add(self, rhs: Rhs) -> (r: u32) gives(@(r === self + rhs));
 }

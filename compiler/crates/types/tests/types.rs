@@ -71,7 +71,7 @@ fn packages_check_as_recorded() {
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
         let checked = check_with_locals(&resolved, 0);
-        for f in &checked.files {
+        for f in checked.files.iter() {
             seen.extend(f.diags.iter().map(|d| d.code));
         }
         let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
@@ -166,15 +166,17 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     // Check the merged index against resolution itself. Comparing
     // serial and parallel runs alone misses a consistent numbering bug.
     let mut functions = 0;
-    for (i, item) in resolved.world.items.iter().enumerate() {
-        // A logical constant also gets a nullary logic signature.
-        let logical_const = item.kind == proverb_resolve::ItemKind::Const
-            && checked.sigs.fns.iter().any(|f| {
-                f.logic && f.params.is_empty() && (f.file, f.node) == (item.file, item.node)
-            });
-        if item.kind == proverb_resolve::ItemKind::Fn || logical_const {
+    for (id, item) in resolved.world.items.iter() {
+        // A constant that is logical or has parts is a function too.
+        let constant = item.kind == proverb_resolve::ItemKind::Const
+            && checked
+                .sigs
+                .fns
+                .iter()
+                .any(|f| f.params.is_empty() && (f.file, f.node) == (item.file, item.node));
+        if item.kind == proverb_resolve::ItemKind::Fn || constant {
             functions += 1;
-            let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
+            let id = checked.sigs.fn_of_item[&id];
             let f = &checked.sigs.fns[id.0 as usize];
             assert_eq!((f.file, f.node), (item.file, item.node), "{}", item.name);
         }
@@ -216,7 +218,7 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
         out += &format!("typed {file}: {tree:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     for body in checked.bodies.iter().flatten() {
         bytes.extend(postcard::to_allocvec(&body.local).unwrap());
     }
@@ -342,7 +344,7 @@ fn damaged_programs_are_checked() {
     for case in sorted(&here().join("tests/ui")) {
         for dir in sorted(&case).into_iter().filter(|p| p.is_dir()) {
             let source = fixture::read(&dir).unwrap();
-            texts.extend(source.files.into_iter().map(|(_, t)| t));
+            texts.extend(source.files.into_iter().map(|(_, t)| t.to_string()));
         }
     }
     let mut damaged = Vec::new();
@@ -375,7 +377,7 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
             name: format!("p{i}"),
             standard: false,
             shown_under: String::new(),
-            files: vec![("f.prvb".to_string(), text.clone())],
+            files: vec![("f.prvb".to_string(), text.clone().into())],
         })
         .collect()
 }
@@ -664,7 +666,7 @@ fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked)
         out += &format!("{exprs:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     bytes
 }
 
@@ -848,7 +850,7 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
     let target = proverb_target::Target::host();
     let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
     let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
-    let ids = Identities::new(&resolved.world);
+    let ids = Identities::new(&resolved.world, 1);
     let key = |tree: &proverb_typed::TypedDecl| {
         ids.of(proverb_resolve::FileId(tree.file), tree.node.0)
             .unwrap()
@@ -898,11 +900,11 @@ fn direct_call_hints_follow_replay_and_retargeting() {
         let sources = PackageSource::from_example(&format!(
             "fn left() -> u32 {{ 1u32 }}
              fn next() -> u32 {{ 2u32 }}
-             fn root() -> u32 {{ {name}(); {name}() }}"
+             fn root() -> u32 {{ let _ = {name}(); {name}() }}"
         ));
         let parsed = parse_all(&sources, 1);
         let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-        let ids = Identities::new(&resolved.world);
+        let ids = Identities::new(&resolved.world, 1);
         let target = Mutex::new(None);
         let hints = Mutex::new(Vec::new());
         let stream = ExportRequests {
@@ -1329,7 +1331,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             standard: false,
             shown_under: String::new(),
             files: vec![
-                ("a.prvb".into(), first),
+                ("a.prvb".into(), first.into()),
                 (
                     "b.prvb".into(),
                     "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }".into(),
@@ -1343,8 +1345,9 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             .world
             .items
             .iter()
-            .rposition(|item| item.name == "R")
-            .unwrap();
+            .rfind(|(_, item)| item.name == "R")
+            .unwrap()
+            .0;
         if let Some((old, was_extra)) = prior.replace((id, extra)) {
             assert_eq!(id != old, extra != was_extra);
         }
@@ -1361,7 +1364,8 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
         assert_eq!(
             cache.1.as_ref().unwrap().signature_hits,
             hits,
-            "extra={extra} id={id}"
+            "extra={extra} id={}",
+            id.0
         );
     }
 }
@@ -1551,7 +1555,7 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
             "use foundation::corp::{{AllocId, Claim, Corp, Fresh, Holding}}; \
              use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
              use std::heap::Grant; use std::mem::Ptr; \
-             const POOL: AllocId = AllocId::named(1); {items} \
+             struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>(); {items} \
              use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
         )
     };
@@ -1618,14 +1622,14 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
         ),
         (
             "",
-            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::named(1)}>)",
+            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
             Some("is not a named constant".to_string()),
         ),
         // new memory, from any allocator
         ("", "() -> Option<(a: Loc, f: Fresh<a, 64, 8, POOL>)>", None),
         (
             "",
-            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::named(1)}>)",
+            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::of<Pool>()}>)",
             None,
         ),
         // back to the one it names
@@ -2185,7 +2189,7 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
     // `Fungible` is declared in `foundation` and re-exported by `std`
     for library in packages.iter_mut().filter(|p| p.standard) {
         for (_, text) in &mut library.files {
-            *text = text.replace("Fungible", "Shareable");
+            *text = text.replace("Fungible", "Shareable").into();
         }
     }
     let resolved = resolve(packages);
@@ -2400,6 +2404,78 @@ fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
         errors.contains("P0200") && errors.contains("Iterator>::Item"),
         "{errors}"
     );
+}
+
+#[test]
+fn extending_one_primitive_shares_other_receivers_and_isolates_siblings() {
+    use proverb_types::{IntTy, Kind};
+    use std::sync::Arc;
+
+    let (_, first) = after_prefix(PackageSource::from_example("fn main() -> u32 { 0 }"));
+    let (resolved, extended) = after_prefix(PackageSource::from_example(
+        "trait Read { fn read_local(self) -> u32; }
+         impl Read for u32 { fn read_local(self) -> u32 { self } }
+         fn main() -> u32 { 42u32.read_local() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(extended.errors(), 0, "{}", extended.render(&resolved));
+    let (_, sibling) = after_prefix(PackageSource::from_example("fn main() -> u32 { 1 }"));
+    let u32_key = Kind::Int(IntTy::U32);
+    let u64_key = Kind::Int(IntTy::U64);
+    let before = &first.sigs.primitive_methods;
+    let after = &extended.sigs.primitive_methods;
+    assert!(Arc::ptr_eq(&before[&u64_key], &after[&u64_key]));
+    assert!(Arc::ptr_eq(
+        &before[&u32_key],
+        &sibling.sigs.primitive_methods[&u32_key]
+    ));
+    assert!(!before[&u32_key].contains_key("read_local"));
+    assert_eq!(after[&u32_key]["read_local"].len(), 1);
+    for (name, candidates) in before[&u32_key].iter() {
+        assert_eq!(&after[&u32_key][name], candidates);
+    }
+}
+
+#[test]
+fn sibling_identity_indices_match_clean_numbering_and_reverse_lookups() {
+    use proverb_resolve::{FileId, ItemId};
+    use proverb_types::identity::Identities;
+    let (std, _) = prefix();
+    let count = std.resolved().world.items.len();
+    assert!(count > 0);
+    let mut previous = None;
+    for name in ["left", "right"] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&format!(
+            "fn {name}() -> u32 {{ 1u32 }}"
+        )));
+        let world = &resolved.world;
+        let ids = &checked.sigs.identities;
+        let clean = Identities::new(world, 1);
+        assert_eq!(ids.item_counts(), (count, world.items.len() - count));
+        for i in 0..world.files.len() {
+            let file = FileId(i as u32);
+            let root = clean.file(file);
+            assert_eq!(ids.file(file), root);
+            assert_eq!(ids.file_of(&root), clean.file_of(&root));
+        }
+        for (id, item) in world.items.iter() {
+            assert_eq!(ids.item_identity(id), clean.item_identity(id));
+            let Some(key) = clean.item_identity(id) else {
+                continue;
+            };
+            assert_eq!(ids.of(item.file, item.node), Some(key));
+            assert_eq!(ids.locate(&key), clean.locate(&key));
+            assert_eq!(ids.item_of(&key), clean.item_of(&key));
+            assert_eq!(
+                ids.module_mark(item.file, item.node),
+                clean.module_mark(item.file, item.node)
+            );
+        }
+        if let Some(old) = previous {
+            assert_eq!(ids.locate(&old), None);
+        }
+        previous = Some(ids.item_identity(ItemId(count as u32)).unwrap());
+    }
 }
 
 #[test]
@@ -2638,6 +2714,7 @@ fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
     let mut declaration = String::new();
     for (path, text) in files {
         if path.ends_with("lifetime/api.prvb") {
+            let text: &str = text;
             let start = text
                 .find("trusted \"End consumes the capability before the place")
                 .unwrap();
@@ -2645,7 +2722,7 @@ fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
             declaration = text[start..=end].to_string();
         } else if path.ends_with("lifetime/body.prvb") {
             assert!(!declaration.is_empty() && !text.contains("trusted "));
-            text.push_str(&declaration);
+            *text = format!("{}{declaration}", **text).into();
         }
     }
     let rendered = resolve(packages).render();
@@ -2727,7 +2804,7 @@ fn only_the_three_projections_build_or_change_a_reference() {
             .find(|(path, _)| path.ends_with("lifetime/api.prvb"))
             .unwrap();
         assert_eq!(text.matches(marked).count(), 1);
-        *text = text.replace(marked, mark) + &added;
+        *text = (text.replace(marked, mark) + &added).into();
         let resolved = resolve(packages);
         assert_eq!(resolved.errors(), 0, "{added}: {}", resolved.render());
         let checked = check(&resolved, 1);

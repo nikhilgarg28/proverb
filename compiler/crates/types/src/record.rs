@@ -13,6 +13,7 @@ use proverb_resolve::{FileId, ItemId};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::ops::{Index, IndexMut};
+use std::sync::Arc;
 
 /// A dependency of a body's check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -43,7 +44,7 @@ pub enum Dep {
     /// require themselves, 1 the traits with invalid associated types, 2
     /// the extern types and their layouts, 3 the implementations whose
     /// receiver is not known, 4 whether any implementation has equality
-    /// bounds
+    /// bounds, 5 the methods that the derived traits give every type
     Derived(u8),
 }
 
@@ -78,7 +79,41 @@ impl PartialOrd for Dep {
 }
 
 thread_local! {
-    static SCOPE: RefCell<Option<Vec<Dep>>> = const { RefCell::new(None) };
+    static SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
+}
+
+/// What a computation has read so far. A body asks about the same few
+/// declarations again and again, so most repeats are left out as they come:
+/// `recent` holds the last read at each of its places.
+struct Scope {
+    deps: Vec<Dep>,
+    /// the lists that are among `deps` already ([`replay`])
+    lists: Vec<Arc<[Dep]>>,
+    recent: Box<[Option<Dep>; RECENT]>,
+}
+
+const RECENT: usize = 1024;
+
+impl Scope {
+    fn new() -> Self {
+        Scope {
+            deps: Vec::new(),
+            lists: Vec::new(),
+            recent: Box::new([None; RECENT]),
+        }
+    }
+
+    fn read(&mut self, dep: Dep) {
+        let (kind, a, b) = dep.order();
+        let mixed = (u64::from(a) << 32 | u64::from(b))
+            .wrapping_add(u64::from(kind) << 56)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let last = &mut self.recent[(mixed >> 54) as usize];
+        if *last != Some(dep) {
+            *last = Some(dep);
+            self.deps.push(dep);
+        }
+    }
 }
 
 /// Record a dependency into the current scope, if there is one.
@@ -86,8 +121,8 @@ thread_local! {
 pub(crate) fn record(dep: Dep) {
     let at = std::panic::Location::caller();
     SCOPE.with(|scope| {
-        if let Some(deps) = scope.borrow_mut().as_mut() {
-            deps.push(dep);
+        if let Some(scope) = scope.borrow_mut().as_mut() {
+            scope.read(dep);
             if dep == Dep::Whole && wide_reads_wanted() {
                 *WIDE
                     .lock()
@@ -116,14 +151,27 @@ pub fn wide_reads() -> Vec<(String, usize)> {
     all
 }
 
-/// A body using cached metadata depends on the same reads as a cold
-/// check. In batch mode there is no scope, so skip even visiting them.
-pub(crate) fn replay(deps: &[Dep]) {
+/// Record what an answer worked out before depends on, for a body that uses
+/// it: it reads the same as if it had asked first. Many bodies use one
+/// answer, and one body uses it often.
+pub(crate) fn replay(deps: &Arc<[Dep]>) {
     SCOPE.with(|scope| {
-        if let Some(out) = scope.borrow_mut().as_mut() {
-            out.extend_from_slice(deps);
+        if let Some(scope) = scope.borrow_mut().as_mut()
+            && !scope.lists.iter().any(|list| Arc::ptr_eq(list, deps))
+        {
+            deps.iter().for_each(|&dep| scope.read(dep));
+            scope.lists.push(deps.clone());
         }
     })
+}
+
+/// Run `f` with no scope open: for what is worked out once, for the first
+/// that asks, and whose reads every one that asks then records.
+pub(crate) fn unrecorded<R>(f: impl FnOnce() -> R) -> R {
+    let outer = SCOPE.with(|scope| scope.borrow_mut().take());
+    let result = f();
+    SCOPE.with(|scope| *scope.borrow_mut() = outer);
+    result
 }
 
 /// Run `f` in a fresh scope, and return what it recorded, sorted and
@@ -131,10 +179,11 @@ pub(crate) fn replay(deps: &[Dep]) {
 /// receives what `f` recorded too: a memo that runs inside a body is a
 /// part of that body's check.
 pub fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
-    let outer = SCOPE.with(|scope| scope.borrow_mut().replace(Vec::new()));
+    let outer = SCOPE.with(|scope| scope.borrow_mut().replace(Scope::new()));
     let result = f();
     let mut deps = SCOPE
         .with(|scope| std::mem::replace(&mut *scope.borrow_mut(), outer))
+        .map(|scope| scope.deps)
         .unwrap_or_default();
     deps.sort_unstable();
     deps.dedup();
@@ -142,6 +191,30 @@ pub fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
         record(dep);
     }
     (result, deps)
+}
+
+/// Records what is read until it is dropped, and then tells `found` of it,
+/// as [`scoped`] does for a function.
+pub(crate) struct Recording<F: FnMut(&[Dep])> {
+    outer: Option<Scope>,
+    found: F,
+}
+
+impl<F: FnMut(&[Dep])> Recording<F> {
+    pub fn new(found: F) -> Self {
+        let outer = SCOPE.with(|scope| scope.borrow_mut().replace(Scope::new()));
+        Self { outer, found }
+    }
+}
+
+impl<F: FnMut(&[Dep])> Drop for Recording<F> {
+    fn drop(&mut self) {
+        let outer = self.outer.take();
+        let inner = SCOPE.with(|scope| std::mem::replace(&mut *scope.borrow_mut(), outer));
+        let deps = inner.map(|scope| scope.deps).unwrap_or_default();
+        deps.iter().for_each(|&dep| record(dep));
+        (self.found)(&deps);
+    }
 }
 
 /// Whether a set the checker derives from the whole program holds `id`,
@@ -326,13 +399,13 @@ impl MapKey for TraitImplsKey {
     }
 }
 
-/// The file a source position is in.
+/// The declaration that holds a node of a file.
 #[derive(Clone)]
 pub struct AtKey;
 impl MapKey for AtKey {
     type Key = (FileId, u32);
-    fn dep(&(file, _): &(FileId, u32)) -> Dep {
-        Dep::File(file)
+    fn dep(&(file, node): &(FileId, u32)) -> Dep {
+        Dep::At(file, node)
     }
 }
 
@@ -367,6 +440,16 @@ where
         entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
         serializer.collect_map(entries)
     }
+}
+
+/// A set written in order, for the same reason as [`Map`].
+pub fn sorted_set<S: serde::Serializer, K: Serialize + Ord>(
+    set: &std::collections::HashSet<K>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut keys: Vec<_> = set.iter().collect();
+    keys.sort_unstable();
+    serializer.collect_seq(keys)
 }
 
 /// The declarations of items, by item.

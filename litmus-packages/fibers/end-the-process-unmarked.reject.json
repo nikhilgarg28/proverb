@@ -1,0 +1,17 @@
+{
+  "question": "Does a function that may end the process when it is stuck say so?",
+  "spec": [
+    "cancel.abort"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::abort_after;\nuse std::time::Duration;\n\nfn ask(inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Clock, &Spawn) {\n    using abort_after(Duration::secs(10)) as w { inbox.recv() }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Abort"
+  }
+}

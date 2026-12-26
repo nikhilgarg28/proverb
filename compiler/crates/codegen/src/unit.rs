@@ -6,9 +6,14 @@ use proverb_erase::*;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::io::{BufWriter, Write as _};
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// One function in arenas of its own, with the signatures, types and data
+/// that it refers to.
+#[derive(Debug, PartialEq)]
 pub struct Unit(Program);
+
 fn symbol(p: &Program, id: usize) -> String {
     blake3::Hash::from(p.function_symbol(id))
         .to_hex()
@@ -77,10 +82,10 @@ struct Resolution {
 }
 
 impl Plans {
-    /// Called only for a verified local patch with identical publication
-    /// overrides. Types, generated symbols and data declarations are fixed.
-    /// Scalar initializers never enter plans. Changed functions must still
-    /// expose the same declarations to every unchanged caller.
+    /// Called only for a verified patch with identical publication overrides.
+    /// Every number keeps its meaning, and a function that refers to another
+    /// declaration than before is in the patch. Initializers never enter
+    /// plans.
     pub(super) fn after_patch(
         mut self: Arc<Self>,
         patch: &chapter13::LinkedPatch,
@@ -213,6 +218,7 @@ pub struct ImageDataKey {
 pub struct ImageDefinition {
     layout: native_layout::Layout,
     words: Vec<ImageWord>,
+    variants: Vec<usize>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -244,6 +250,7 @@ impl ImageData {
                     other => ImageWord::Literal(other.clone()),
                 })
                 .collect(),
+            variants: self.item().variants.clone(),
         }
     }
 
@@ -283,6 +290,11 @@ fn selected_data(
     // function addresses recursively, even through other tables.
     for id in input.emitted_statics() {
         let data = &p.statics[id];
+        // An image holds constants only: a program that writes a static is
+        // compiled as a whole.
+        if p.writes_static(data) {
+            return None;
+        }
         eligible_type(data.ty, p, &mut layouts)?;
         for word in &data.init {
             match word {
@@ -467,6 +479,13 @@ impl UnitCatalog {
         })
     }
 
+    /// Exact identity, including data, linkage overrides and selected roots.
+    /// The catalog pins both allocations so addresses cannot be recycled.
+    pub fn matches_image(&self, input: &Prepared<'_>) -> bool {
+        std::ptr::eq(self.verified.program.as_ref(), input.program())
+            && Arc::ptr_eq(&self.directory.selection, &input.selection)
+    }
+
     pub fn externals(&self) -> impl Iterator<Item = (&Linkage, String)> {
         let p = &self.verified.program;
         self.directory
@@ -478,6 +497,13 @@ impl UnitCatalog {
 
     pub fn contains(&self, name: &str) -> bool {
         self.directory.symbols.functions.contains_key(name)
+    }
+
+    /// Only a verified patch can transfer this recipe, and it removes
+    /// every replaced function. Never qualify or localize a cold symbol.
+    pub fn retained_digest(&self, name: &str) -> Option<[u8; 32]> {
+        let root = self.directory.symbols.functions.get(name)?;
+        self.verified.plans.prior.get(root)?.digest.get().copied()
     }
 
     pub fn request(&self, name: &str) -> Option<UnitRequest> {
@@ -562,15 +588,14 @@ impl UnitRequest {
         &self.source.functions[self.root]
     }
 
-    /// A native lookup and a packed hit need only the verified header
-    /// and digest. An unchanged body may inherit them from a verified
-    /// patch or another request in this arena. Release the table lock
-    /// before hashing, decoding or waiting for a localization.
-    fn with_header<T>(&self, use_header: impl FnOnce(&Program, [u8; 32]) -> T) -> Option<T> {
+    /// An unchanged body may inherit its digest from a verified patch or
+    /// another request in this arena, which need no statements. Release the
+    /// table lock before hashing or waiting for a localization.
+    pub fn fingerprint(&self) -> Option<[u8; 32]> {
         if let Some(recipe) = self.plans.prior.get(&self.root)
-            && let Some(digest) = recipe.digest.get()
+            && let Some(&digest) = recipe.digest.get()
         {
-            return Some(use_header(&recipe.header, *digest));
+            return Some(digest);
         }
         if self.reused_qualification && self.local.get().is_none() {
             let slot = self
@@ -581,24 +606,12 @@ impl UnitRequest {
                 .get(&self.root)
                 .cloned();
             if let Some(Some(plan)) = slot.as_ref().and_then(|slot| slot.get())
-                && let Some(digest) = plan.recipe.digest.get()
+                && let Some(&digest) = plan.recipe.digest.get()
             {
-                return Some(use_header(&plan.recipe.header, *digest));
+                return Some(digest);
             }
         }
-        let plan = self.plan()?;
-        Some(use_header(&plan.recipe.header, plan.fingerprint()))
-    }
-
-    pub fn fingerprint(&self) -> Option<[u8; 32]> {
-        self.with_header(|_, digest| digest)
-    }
-
-    /// Validate a cached record without binding a retained recipe to
-    /// source statements. Only a compiler miss needs those for packing.
-    pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {
-        self.with_header(|header, digest| Unit::decode(bytes, header, digest))
-            .ok_or("qualified unit failed localization")?
+        Some(self.plan()?.fingerprint())
     }
 
     pub fn plan(&self) -> Option<&UnitPlan> {
@@ -730,7 +743,8 @@ fn eligible_body(
                     | Value::Not(o)
                     | Value::ArrayRepeat(o)
                     | Value::Count(_, o)
-                    | Value::CharConversion(o) => operand(o)?,
+                    | Value::CharConversion(o)
+                    | Value::IsNull(o) => operand(o)?,
                     Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
@@ -935,7 +949,7 @@ impl UnitPlan {
     }
 
     /// Compiler-version-scoped key. This walks borrowed instructions on
-    /// first demand, without packing the record or visiting any callee body.
+    /// first demand, without copying them or visiting any callee body.
     pub fn fingerprint(&self) -> [u8; 32] {
         *self
             .recipe
@@ -943,68 +957,39 @@ impl UnitPlan {
             .get_or_init(|| fingerprint(&self.recipe.header, self.statements()))
     }
 
-    /// One versioned record per instance. The signature table precedes a
-    /// counted stream of instructions. Neither global IDs nor another
-    /// function's body occur in the record.
-    pub fn pack(&self) -> Result<Vec<u8>, String> {
-        let mut bytes =
-            postcard::to_extend(&self.recipe.header, MAGIC.to_vec()).map_err(|e| e.to_string())?;
-        let statements = self.statements();
-        bytes = postcard::to_extend(&statements.len(), bytes).map_err(|e| e.to_string())?;
-        for s in statements {
-            bytes = postcard::to_extend(s.as_ref(), bytes).map_err(|e| e.to_string())?;
-        }
-        Ok(bytes)
-    }
-
-    /// The native backend needs owned arenas. Decode just the requested
-    /// instance and bind every field to the qualified revision before use.
-    pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {
-        Unit::decode(bytes, &self.recipe.header, self.fingerprint())
+    /// The instance in arenas of its own, as the native backend needs it.
+    pub fn unit(&self) -> Unit {
+        let mut program = self.recipe.header.clone();
+        program.functions[0].statements = self.statements().map(Cow::into_owned).collect();
+        Unit(program)
     }
 }
 
-impl Unit {
-    fn decode(bytes: &[u8], expected: &Program, digest: [u8; 32]) -> Result<Self, String> {
-        let wire = bytes
-            .strip_prefix(MAGIC)
-            .ok_or("unknown packed IR format")?;
-        let ((mut header, statements), rest) =
-            postcard::take_from_bytes::<(Program, Vec<Stmt>)>(wire).map_err(|e| e.to_string())?;
-        if !rest.is_empty()
-            || &header != expected
-            || fingerprint(&header, statements.iter()) != digest
-        {
-            return Err("packed IR does not match the checked instance".into());
-        }
-        header.functions[0].statements = statements;
-        Ok(Unit(header))
-    }
-}
-
-const MAGIC: &[u8] = b"PVIR\x04";
 fn fingerprint(
     header: &Program,
     statements: impl ExactSizeIterator<Item = impl std::borrow::Borrow<Stmt>>,
 ) -> [u8; 32] {
     // Rust's Hash encoding is build-local. The enclosing cache also
     // includes the exact compiler binary, target and schema version.
-    struct Digest(blake3::Hasher);
+    // Most fields are a few bytes, which BLAKE3 takes a block at a time.
+    struct Digest(BufWriter<blake3::Hasher>);
     impl Hasher for Digest {
         fn write(&mut self, b: &[u8]) {
-            self.0.update(b);
+            self.0.write_all(b).expect("hashing does not fail");
         }
         fn finish(&self) -> u64 {
-            u64::from_le_bytes(self.0.finalize().as_bytes()[..8].try_into().unwrap())
+            unreachable!("only the whole digest is used")
         }
     }
-    let mut h = Digest(blake3::Hasher::new_derive_key("proverb native unit v1"));
+    let hasher = blake3::Hasher::new_derive_key("proverb native unit v1");
+    let mut h = Digest(BufWriter::with_capacity(4096, hasher));
     header.hash(&mut h);
     statements.len().hash(&mut h);
     for stmt in statements {
         stmt.borrow().hash(&mut h);
     }
-    h.0.finalize().into()
+    let hasher = h.0.into_inner().expect("hashing does not fail");
+    hasher.finalize().into()
 }
 
 fn local(p: &Place) -> Option<()> {
@@ -1051,6 +1036,7 @@ impl Localize<'_> {
             name: source.name.clone(),
             ty: self.ty(source.ty)?,
             init: vec![],
+            variants: vec![],
         };
         let index = self.output.statics.len();
         if let Some(&key) = self.source.generated_data.get(&id) {
@@ -1142,28 +1128,22 @@ impl Localize<'_> {
         self.types.insert(id, TypeId(i));
         match original {
             Type::Struct(k) => {
-                let mut d = self.source.structs[*k].clone();
-                self.output
-                    .types
-                    .push(Type::Struct(self.output.structs.len()));
                 let at = self.output.structs.len();
-                self.output.structs.push(d.clone());
-                for field in &mut d.fields {
-                    field.ty = self.ty(field.ty)?;
+                self.output.types.push(Type::Struct(at));
+                self.output.structs.push(self.source.structs[*k].clone());
+                for (i, field) in self.source.structs[*k].fields.iter().enumerate() {
+                    self.output.structs[at].fields[i].ty = self.ty(field.ty)?;
                 }
-                self.output.structs[at] = d;
             }
             Type::Enum(k) => {
-                let mut d = self.source.enums[*k].clone();
-                self.output.types.push(Type::Enum(self.output.enums.len()));
                 let at = self.output.enums.len();
-                self.output.enums.push(d.clone());
-                for v in &mut d.variants {
-                    for ty in &mut v.fields {
-                        *ty = self.ty(*ty)?;
+                self.output.types.push(Type::Enum(at));
+                self.output.enums.push(self.source.enums[*k].clone());
+                for (i, variant) in self.source.enums[*k].variants.iter().enumerate() {
+                    for (j, &ty) in variant.fields.iter().enumerate() {
+                        self.output.enums[at].variants[i].fields[j] = self.ty(ty)?;
                     }
                 }
-                self.output.enums[at] = d;
             }
             _ => {}
         }
@@ -1216,7 +1196,7 @@ mod tests {
         let program = VerifiedProgram::new(
             Program {
                 types: vec![Type::U32, Type::Bool, Type::Unit],
-                functions,
+                functions: functions.into(),
                 ..Default::default()
             },
             1,
@@ -1269,15 +1249,11 @@ mod tests {
             let leaf = selected.pop().unwrap();
             assert_ne!(caller.symbol(), leaf.symbol());
             let plan = caller.plan().unwrap();
-            let bytes = plan.pack().unwrap();
-            let unit = plan.unpack(&bytes).unwrap();
+            let unit = plan.unit();
             assert_eq!(unit.symbols(), [caller.symbol(), leaf.symbol()]);
             let callee = leaf.plan().unwrap();
-            assert_eq!(
-                callee.unpack(&callee.pack().unwrap()).unwrap().symbols(),
-                [leaf.symbol()]
-            );
-            (bytes, plan.fingerprint())
+            assert_eq!(callee.unit().symbols(), [leaf.symbol()]);
+            (unit, plan.fingerprint())
         };
         let original = pair(false, 2);
         assert_eq!(original, pair(true, 2));
@@ -1291,7 +1267,7 @@ mod tests {
         let (old, callee) = plans(false, 42);
         let arena = Arc::downgrade(&old.source);
         let digest = old.fingerprint().unwrap();
-        let bytes = old.plan().unwrap().pack().unwrap();
+        let unit = old.plan().unwrap().unit();
         assert!(!callee.is_materialized());
         let patch = chapter13::LinkedPatch::default();
         let next = old.plans.clone().after_patch(&patch, &old.source);
@@ -1302,38 +1278,12 @@ mod tests {
         request.plans = Arc::new(Arc::new(next).after_patch(&patch, &request.source));
         assert_eq!(request.plans.prior.len(), 1);
         assert_eq!(request.fingerprint(), Some(digest));
-        request.unpack(&bytes).unwrap().verify(1).unwrap();
         assert!(request.plans.current.lock().unwrap().is_empty());
         assert!(!request.is_materialized());
         let plan = request.plan().unwrap();
         assert!(request.reused_plan());
         assert!(Arc::ptr_eq(&plan.source, &request.source));
-        assert_eq!(plan.pack().unwrap(), bytes);
-    }
-
-    #[test]
-    fn retained_header_rejects_different_statements_without_binding_a_plan() {
-        let (_, old) = plans(false, 42);
-        let digest = old.fingerprint().unwrap();
-        let valid = old.plan().unwrap().pack().unwrap();
-        let (_, other) = plans(false, 43);
-        let stale = other.plan().unwrap().pack().unwrap();
-        assert_eq!(
-            old.plan().unwrap().recipe.header,
-            other.plan().unwrap().recipe.header
-        );
-        let (_, mut request) = plans(false, 42);
-        request.plans = Arc::new(
-            old.plans
-                .clone()
-                .after_patch(&chapter13::LinkedPatch::default(), &request.source),
-        );
-        drop(old);
-        assert!(request.unpack(&stale).is_err());
-        assert_eq!(request.fingerprint(), Some(digest));
-        request.unpack(&valid).unwrap().verify(1).unwrap();
-        assert!(!request.is_materialized());
-        assert!(request.plans.current.lock().unwrap().is_empty());
+        assert_eq!(plan.unit(), unit);
     }
 
     #[test]
@@ -1354,20 +1304,10 @@ mod tests {
         assert!(leaf.is_materialized());
         assert_eq!(next.current.lock().unwrap().len(), 1);
 
-        // A native miss and packed hit need no slot for the caller.
-        let packed = old_caller.plan().unwrap().pack().unwrap();
-        caller.unpack(&packed).unwrap().verify(1).unwrap();
-        assert!(caller.unpack(&packed[..packed.len() - 1]).is_err());
-        let stale = old_leaf.plan().unwrap().pack().unwrap();
-        assert!(caller.unpack(&stale).is_err());
-        assert!(leaf.unpack(&stale).is_err());
-        assert!(!caller.is_materialized());
-        assert_eq!(next.current.lock().unwrap().len(), 1);
-
-        // A compiler fallback must still pack from the current arena.
+        // Compiling the caller again takes its body from the current arena.
         let plan = caller.plan().unwrap();
-        assert_eq!(plan.pack().unwrap(), packed);
-        plan.unpack(&packed).unwrap().verify(1).unwrap();
+        assert_eq!(plan.unit(), old_caller.plan().unwrap().unit());
+        plan.unit().verify(1).unwrap();
         assert!(Arc::ptr_eq(&plan.source, &caller.source));
         assert_eq!(old_leaf.fingerprint(), Some(leaf_key));
     }
@@ -1451,8 +1391,6 @@ mod tests {
         let warm = select(&program);
         let digest = left.plan().unwrap().fingerprint();
         assert_eq!(warm.fingerprint(), Some(digest));
-        let bytes = left.plan().unwrap().pack().unwrap();
-        warm.unpack(&bytes).unwrap().verify(1).unwrap();
         assert!(!warm.is_materialized());
         assert!(std::ptr::eq(left.plan().unwrap(), warm.plan().unwrap()));
         assert!(warm.reused_plan());
@@ -1506,7 +1444,7 @@ mod tests {
             let verified = VerifiedProgram::new(
                 Program {
                     types,
-                    functions: vec![function],
+                    functions: vec![function].into(),
                     ..Default::default()
                 },
                 1,
@@ -1515,9 +1453,7 @@ mod tests {
             let options = Options::default();
             let prepared = Prepared::for_roots(verified.interface(), &options, &[0]).unwrap();
             let requests = UnitRequest::selected(&verified, &prepared).unwrap();
-            let plan = requests[0].plan().unwrap();
-            let bytes = plan.pack().unwrap();
-            let local = plan.unpack(&bytes).unwrap();
+            let local = requests[0].plan().unwrap().unit();
             let p = local.program();
             let Type::Array(item, n) = p.types[p.functions[0].result.0] else {
                 panic!()
@@ -1530,14 +1466,14 @@ mod tests {
                     bits: 16
                 }
             );
-            bytes
+            local
         };
         assert_eq!(array(false, 8), array(true, 8));
         assert_ne!(array(false, 8), array(false, 9));
     }
 
     #[test]
-    fn packed_shared_storage_relocates_layout_operands_and_marks_the_image() {
+    fn shared_storage_relocates_layout_operands_and_marks_the_image() {
         let word = Program::default().usize_type();
         let ty = TypeId(2);
         let ptr = TypeId(4);
@@ -1599,7 +1535,7 @@ mod tests {
                         signed: false,
                     },
                 ],
-                functions: vec![f],
+                functions: vec![f].into(),
                 ..Default::default()
             },
             1,
@@ -1626,7 +1562,7 @@ mod tests {
         assert!(requests[0].uses_slot_stack());
         assert!(!requests[0].is_materialized());
         let plan = requests[0].plan().unwrap();
-        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        let unit = plan.unit();
         assert!(unit.program().uses_slot_stack());
         unit.verify(1).unwrap();
     }
@@ -1652,7 +1588,7 @@ mod tests {
         let program = VerifiedProgram::new(
             Program {
                 types: vec![Type::Bool, Type::Unit, Type::U32, extra],
-                functions: vec![f],
+                functions: vec![f].into(),
                 ..Default::default()
             },
             1,
@@ -1662,7 +1598,7 @@ mod tests {
         let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
         let requests = UnitRequest::selected(&program, &input)?;
         let plan = requests[0].plan().unwrap();
-        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        let unit = plan.unit();
         unit.verify(1).unwrap();
         Some(unit)
     }
@@ -1759,6 +1695,7 @@ mod tests {
             name: name.to_string(),
             ty: TypeId(0),
             init: vec![Operand::U32(value)],
+            variants: vec![],
         };
         let mut statics = vec![data("left", 20), data("right", value)];
         if shift {
@@ -1797,9 +1734,9 @@ mod tests {
         let program = VerifiedProgram::new(
             Program {
                 types: vec![Type::U32, Type::Bool, Type::Unit],
-                functions: vec![f],
+                functions: vec![f].into(),
                 generated_data: [(usize::from(shift) + 1, [19; 32])].into(),
-                statics,
+                statics: statics.into(),
                 ..Default::default()
             },
             1,
@@ -1822,13 +1759,12 @@ mod tests {
     fn changed_static_is_checked_even_when_all_functions_are_retained() {
         let (request, _) = data_plan(true, 22);
         let mut p = (*request.source).clone();
-        let mut patch = chapter13::LinkedPatch::default();
+        let mut patch = chapter13::LinkedPatch::of(&p);
         patch.statics.push(2);
         p.statics[2].init = vec![Operand::Bool(true)];
         let verified = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
         let incremental =
-            crate::verify::verify_after(&p, None, Some((&patch, &verified.types.index)), 1)
-                .unwrap_err();
+            crate::verify::verify_after(&p, Some((&patch, &verified.types.index)), 1).unwrap_err();
         assert!(incremental.contains("type mismatch"));
         assert_eq!(incremental, crate::verify(&p, 2).unwrap_err());
     }
@@ -1901,19 +1837,18 @@ mod tests {
     }
 
     #[test]
-    fn packed_data_imports_follow_first_read_and_ignore_initializer_edits() {
+    fn data_imports_follow_first_read_and_ignore_initializer_edits() {
         let (original, _) = data_plan(false, 22);
         let (shifted, _) = data_plan(true, 22);
         let (changed, _) = data_plan(true, 24);
         assert!(!original.is_materialized());
         let plan = original.plan().unwrap();
-        let bytes = plan.pack().unwrap();
-        assert_eq!(shifted.plan().unwrap().pack().unwrap(), bytes);
+        let unit = plan.unit();
+        assert_eq!(shifted.plan().unwrap().unit(), unit);
         assert_eq!(plan.fingerprint(), shifted.plan().unwrap().fingerprint());
         let edited = changed.plan().unwrap();
         assert_eq!(plan.fingerprint(), edited.fingerprint());
-        edited.unpack(&bytes).unwrap();
-        let unit = plan.unpack(&bytes).unwrap();
+        assert_eq!(edited.unit(), unit);
         let p = unit.program();
         assert_eq!(p.statics.len(), 2);
         assert_eq!(p.data_symbol(0), [19; 32]);
@@ -1922,18 +1857,7 @@ mod tests {
         assert_eq!(p.statics[1].name, "left");
         assert!(p.statics.iter().all(|s| s.init.is_empty()));
         assert!(crate::verify(p, 1).is_err());
-        let updated = edited.unpack(&edited.pack().unwrap()).unwrap();
-        let names = |u: &Unit| {
-            u.program()
-                .statics
-                .iter()
-                .enumerate()
-                .map(|(i, _)| image_symbol(u.program(), i))
-                .collect::<Vec<_>>()
-        };
-        let original_names = names(&unit);
-        assert_eq!(original_names, names(&updated));
-        assert_ne!(original_names[0], original_names[1]);
+        assert_ne!(image_symbol(p, 0), image_symbol(p, 1));
         assert_eq!(p.statics[0].ty, TypeId(2));
         assert_eq!(
             p.functions[0].statements[0].operands(),
@@ -1950,7 +1874,7 @@ mod tests {
     }
 
     #[test]
-    fn packed_units_ignore_global_indices_and_callee_bodies() {
+    fn units_ignore_global_indices_and_callee_bodies() {
         let (caller, leaf) = plans(false, 19);
         let (other, edited) = plans(true, 20);
         assert!(!caller.is_materialized() && !leaf.is_materialized());
@@ -1958,9 +1882,8 @@ mod tests {
         let other = other.plan().unwrap();
         assert!(caller.recipe.digest.get().is_none());
         assert_eq!(caller.fingerprint(), other.fingerprint());
-        let packed = caller.pack().unwrap();
-        assert_eq!(packed, other.pack().unwrap());
-        let unit = other.unpack(&packed).unwrap();
+        let unit = other.unit();
+        assert_eq!(caller.unit(), unit);
         assert_eq!(unit.program().functions.len(), 2);
         assert_eq!(unit.program().functions[1].name, "leaf");
         assert!(unit.program().functions[1].statements.is_empty());
@@ -1972,15 +1895,10 @@ mod tests {
         let leaf = leaf.plan().unwrap();
         let edited = edited.plan().unwrap();
         assert_ne!(leaf.fingerprint(), edited.fingerprint());
-        assert!(edited.unpack(&leaf.pack().unwrap()).is_err());
+        assert_ne!(leaf.unit(), edited.unit());
         assert_eq!(
-            edited
-                .unpack(&edited.pack().unwrap())
-                .unwrap()
-                .program()
-                .functions[0]
-                .statements,
-            vec![Stmt::Return(Operand::U32(20))]
+            edited.unit().program().functions[0].statements,
+            [Stmt::Return(Operand::U32(20))]
         );
     }
 
@@ -2003,6 +1921,7 @@ mod tests {
                 discard: true,
                 has_erased_fields: false,
                 align: None,
+                shared_writes: false,
                 fields: (0..entries)
                     .map(|i| Field {
                         name: format!("get{i}"),
@@ -2014,6 +1933,7 @@ mod tests {
                 name: "ops".into(),
                 ty,
                 init: vec![address; entries],
+                variants: vec![],
             });
             Operand::Read(Place::static_(0).field(entries - 1))
         } else {
@@ -2068,7 +1988,7 @@ mod tests {
         assert!(request.qualification.has_implicit_types);
         assert!(!request.is_materialized());
         let plan = request.plan().unwrap();
-        let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+        let unit = plan.unit();
         unit.verify(1).unwrap();
         // Address before integer in instruction order. No signature or
         // local mentions either implicit type. Repeated literals share it.
@@ -2088,9 +2008,8 @@ mod tests {
             let caller = indirect(false, entries);
             let changed = indirect(true, entries);
             let plan = caller.plan().unwrap();
-            let bytes = plan.pack().unwrap();
-            assert_eq!(bytes, changed.plan().unwrap().pack().unwrap());
-            let unit = plan.unpack(&bytes).unwrap();
+            let unit = plan.unit();
+            assert_eq!(changed.plan().unwrap().unit(), unit);
             let p = unit.program();
             unit.verify(1).unwrap();
             if entries != 0 {
@@ -2162,10 +2081,9 @@ mod tests {
         let shifted = witness(true, 16);
         let changed = witness(false, 64);
         let plan = initial.plan().unwrap();
-        let bytes = plan.pack().unwrap();
-        assert_eq!(bytes, shifted.plan().unwrap().pack().unwrap());
+        assert_eq!(plan.unit(), shifted.plan().unwrap().unit());
         assert_eq!(plan.fingerprint(), changed.plan().unwrap().fingerprint());
-        let unit = changed.plan().unwrap().unpack(&bytes).unwrap();
+        let unit = changed.plan().unwrap().unit();
         let p = unit.program();
         unit.verify(1).unwrap();
         let data = &p.statics[0];
@@ -2204,6 +2122,7 @@ mod tests {
                 discard: true,
                 has_erased_fields: false,
                 align: None,
+                shared_writes: false,
                 fields,
             });
             // Start at the pointer so localization must reuse the nominal
@@ -2218,43 +2137,12 @@ mod tests {
             let selected = UnitRequest::selected(&program, &input);
             let selected = selected.unwrap();
             let plan = selected[0].plan().unwrap();
-            let unit = plan.unpack(&plan.pack().unwrap()).unwrap();
+            let unit = plan.unit();
             unit.verify(1).unwrap();
             assert_eq!(
                 unit.program().structs[0].fields[0].ty,
                 unit.program().functions[0].locals[0].ty
             );
-        }
-    }
-
-    #[test]
-    fn packed_units_reject_truncation_version_skew_and_trailing_data() {
-        let (plan, _) = plans(false, 42);
-        let plan = plan.plan().unwrap();
-        let mut bytes = plan.pack().unwrap();
-        for n in 0..bytes.len() {
-            assert!(plan.unpack(&bytes[..n]).is_err());
-        }
-        bytes[4] -= 1;
-        assert!(plan.unpack(&bytes).is_err());
-        bytes[4] += 1;
-        bytes.push(0);
-        assert!(plan.unpack(&bytes).is_err());
-    }
-
-    #[test]
-    fn packed_integers_preserve_extremes() {
-        for value in [
-            IntegerValue::Signed(i128::MIN),
-            IntegerValue::Unsigned(u128::MAX),
-        ] {
-            let o = Operand::Integer {
-                bits: 128,
-                signed: matches!(value, IntegerValue::Signed(_)),
-                value,
-            };
-            let bytes = postcard::to_allocvec(&o).unwrap();
-            assert_eq!(postcard::from_bytes::<Operand>(&bytes).unwrap(), o);
         }
     }
 }

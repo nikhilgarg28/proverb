@@ -1,0 +1,17 @@
+{
+  "question": "Can code print while it holds a lock?",
+  "spec": [
+    "std.io.print"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::io::println;\nuse std::sync::Mutex;\n\nfn report(users: &Mutex<Vec<u32, Malloc>>) needs(&mut Suspend, &Stdio) {\n    using users.lock() as u {\n        let n = u.len();\n        let _ = println(f\"{n} users\");\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

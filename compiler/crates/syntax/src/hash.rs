@@ -1,6 +1,5 @@
 //! The hash of the compiler's own tables, shared by its stages.
 
-use serde::{Serialize, Serializer};
 use std::collections::{HashMap, HashSet};
 
 /// A hash for the compiler's own tables: a multiply and a rotate a word,
@@ -52,40 +51,4 @@ impl FastHasher {
 }
 
 pub type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
-
-/// Writes a table in the order of its keys: std's own hash differs from run
-/// to run, and what is stored may not. For `#[serde(serialize_with)]`.
-pub fn sorted_map<K: Serialize + Ord, V: Serialize, H, S: Serializer>(
-    map: &HashMap<K, V, H>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let mut entries: Vec<_> = map.iter().collect();
-    entries.sort_unstable_by_key(|&(key, _)| key);
-    serializer.collect_map(entries)
-}
-
-/// [`sorted_map`] of sets, each in order too.
-pub fn sorted_sets<K: Serialize + Ord, V: Serialize + Ord, H, S: Serializer>(
-    map: &HashMap<K, HashSet<V>, H>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    struct Sorted<'a, V>(&'a HashSet<V>);
-    impl<V: Serialize + Ord> Serialize for Sorted<'_, V> {
-        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            sorted_set(self.0, serializer)
-        }
-    }
-    let mut entries: Vec<_> = map.iter().map(|(key, set)| (key, Sorted(set))).collect();
-    entries.sort_unstable_by_key(|&(key, _)| key);
-    serializer.collect_map(entries)
-}
-
-/// Writes a set in order, as [`sorted_map`].
-pub fn sorted_set<K: Serialize + Ord, H, S: Serializer>(
-    set: &HashSet<K, H>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    let mut keys: Vec<_> = set.iter().collect();
-    keys.sort_unstable();
-    serializer.collect_seq(keys)
-}
+pub type FastSet<T> = HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;

@@ -6,18 +6,18 @@ use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{
-    Terms, View, any_var, instantiate, is_tm, map_free, mk, shift, subst,
+    Terms, TmIds, View, any_var, instantiate, is_tm, map_free, mk, shift, subst,
 };
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store, Sym};
+use proverb_store::terms::{Id, Numeral, Store, Sym};
 
 use super::super::search::{has_type, prop, prop_of};
 use super::super::term::{
-    At, Tm, abstract_term, any, app, args_of, beta_head, bind_var, bool_const, bool_eq, head,
-    head_const, konst, lets, occurs, spine, tm, under,
+    At, Tm, abstract_term, aligned, any, args_of, arity, beta_head, bind_var, bool_const, bool_eq,
+    head, head_const, konst, lets, occurs, spine, split_last, tm, under,
 };
 use super::Equation;
-use super::fields::{Fields, projected_from};
+use super::fields::{Fields, projected_from, projection};
 use super::opening::Constructors;
 
 pub(super) type Context = Vec<(String, c::LogicalTy)>;
@@ -32,7 +32,7 @@ const HELD: &str = "$held";
 pub(super) enum Form {
     Local(Sym),
     Bound(u32),
-    Number(Sym),
+    Number(Numeral),
     /// A constant at its type arguments, which are not written.
     Name(Tm),
     Call(Tm, Tm),
@@ -81,7 +81,7 @@ pub(super) struct Logic<'a, 'p> {
     base: Rc<Context>,
     /// What stands before every context: the variables of the type
     /// parameters of a run-time fn.
-    pub outer: Context,
+    pub outer: Rc<[(String, c::LogicalTy)]>,
     params: FxMap<Tm, Rc<Params>>,
     /// Those of each type `T` asked for, by `T` or by `T.rec`.
     constructors: FxMap<Sym, Option<Rc<Constructors>>>,
@@ -142,32 +142,17 @@ pub(super) fn within(st: &mut Store, proof: Tm, defs: &[(String, Tm, Tm)]) -> Op
     lets(st, proof, &needed)
 }
 
-/// How many arguments `t` is applied to.
-pub(super) fn arity(st: &Store, mut t: Tm) -> usize {
-    let mut n = 0;
-    while let Some((f, _)) = app(st, t) {
-        t = f;
-        n += 1;
-    }
-    n
-}
-
-pub(super) fn arguments(st: &Store, t: Tm) -> Vec<Tm> {
+pub(super) fn arguments(st: &Store, t: Tm) -> TmIds {
     mk::spine(st, t).1
 }
+
+/// How many arguments [`conditional`] finds an `if` with.
+const IF_ARITY: usize = 5;
 
 /// `if c { yes } else { no }` as `logic.if` writes it, by its parts: the
 /// condition, and the branches under what the condition is there.
 pub(super) fn conditional(st: &Store, t: Tm) -> Option<(Tm, Tm, Tm)> {
-    // `Bool.rec motive no yes c same`
-    let (t, _) = app(st, t)?;
-    let (t, c) = app(st, t)?;
-    let (t, yes) = app(st, t)?;
-    let (t, no) = app(st, t)?;
-    let (rec, _) = app(st, t)?;
-    if mk::as_const(st, rec)? != "Bool.rec" {
-        return None;
-    }
+    let [_motive, no, yes, c, _same]: [Tm; IF_ARITY] = args_of(st, t, "Bool.rec")?;
     match (st.tm_view(yes), st.tm_view(no)) {
         (View::Lam { body: yes, .. }, View::Lam { body: no, .. }) => Some((c, yes, no)),
         _ => None,
@@ -219,7 +204,7 @@ impl<'a, 'p> Logic<'a, 'p> {
 
     /// Whether every variable of `t` is known in `l`.
     pub fn covers(&self, l: &Context, t: Tm) -> bool {
-        let known = |x: &str| l.iter().chain(&self.outer).any(|(y, _)| x == y);
+        let known = |x: &str| l.iter().chain(&*self.outer).any(|(y, _)| x == y);
         !any_var(self.st, t, &|x| !known(x))
     }
 
@@ -228,9 +213,11 @@ impl<'a, 'p> Logic<'a, 'p> {
         self.k.type_of(self.st, l, &t)
     }
 
-    /// The type an equation of the value `t` is at.
+    /// The type an equation of the value `t` is at. That of a field, which
+    /// its motive gives, is evaluated.
     pub fn at(&mut self, l: &Context, t: Tm) -> Option<At> {
         let (ty, level) = self.type_of(l, t)?;
+        let ty = beta_head(self.st, ty);
         (level != 0).then_some(At { ty, level })
     }
 
@@ -349,27 +336,29 @@ impl<'a, 'p> Logic<'a, 'p> {
             let [yes, no] = [yes, no].map(|b| instantiate(self.st, b, held));
             return Form::If(c, yes, no);
         }
-        let Some((f, a)) = app(self.st, t) else {
-            return Form::Unlisted;
-        };
         let (of, args) = mk::spine(self.st, t);
-        let name = match self.st.tm_view(of) {
-            View::Const { name, .. } => name,
-            View::Var { .. } | View::Bound { .. } => return Form::Call(f, a),
-            _ => return Form::Unlisted,
-        };
-        match (self.st.name(name), args.as_slice()) {
-            ("Eq", &[_, a, b]) => return Form::Same(a, b),
-            ("And", &[p, q]) => return Form::Both(p, q),
-            (name, _) if name.ends_with(".rec") || name.starts_with("PSigma") => {
-                return Form::Unlisted;
+        if args.is_empty() {
+            return Form::Unlisted;
+        }
+        match self.st.tm_view(of) {
+            View::Const { name, .. } => {
+                match (self.st.name(name), args.as_slice()) {
+                    ("Eq", &[_, a, b]) => return Form::Same(a, b),
+                    ("And", &[p, q]) => return Form::Both(p, q),
+                    (name, _) if name.ends_with(".rec") || name.starts_with("PSigma") => {
+                        return Form::Unlisted;
+                    }
+                    _ => {}
+                }
+                if args.len() <= self.params(of).hidden {
+                    return Form::Name(t);
+                }
             }
-            _ => {}
+            View::Var { .. } | View::Bound { .. } => {}
+            _ => return Form::Unlisted,
         }
-        if args.len() <= self.params(of).hidden {
-            return Form::Name(t);
-        }
-        Form::Call(f, a)
+        // a strategy takes one argument at a time
+        split_last(self.st, t).map_or(Form::Unlisted, |(f, a)| Form::Call(f, a))
     }
 
     /// The term written in this form; none where its parts have no type
@@ -458,18 +447,18 @@ impl<'a, 'p> Logic<'a, 'p> {
         if let View::Const { name, .. } = self.st.tm_view(f) {
             params = Some((self.params(f), self.st.name(name) == "Eq"));
         }
-        let mut out = self.written(f);
-        for (i, a) in args.into_iter().enumerate() {
+        let f = self.written(f);
+        let mut args = args;
+        for (i, a) in args.iter_mut().enumerate() {
             let left_out = params.as_ref().is_some_and(|(params, same)| {
                 params.proofs.get(i).is_some_and(|proof| *proof) || *same && i == 0
             });
-            let a = match left_out {
+            *a = match left_out {
                 true => konst(self.st, "$any"),
-                false => self.written(a),
+                false => self.written(*a),
             };
-            out = mk::app(self.st, out, a);
         }
-        out
+        mk::apps(self.st, f, args)
     }
 
     /// Whether the argument `i` of a call of `f` is a proof. Only a
@@ -480,9 +469,16 @@ impl<'a, 'p> Logic<'a, 'p> {
     }
 
     /// Whether the last argument of the call `t` is a proof.
+    pub fn ends_in_proof(&mut self, t: Tm) -> bool {
+        let last = arity(self.st, t).checked_sub(1);
+        last.is_some_and(|last| self.is_proof(head(self.st, t), last))
+    }
+
+    /// Whether an argument of the call `t` is a proof.
     pub fn holds_proof(&mut self, t: Tm) -> bool {
-        let n = arity(self.st, t);
-        n > 0 && self.is_proof(head(self.st, t), n - 1)
+        let given = arity(self.st, t);
+        let params = self.params_of(head(self.st, t));
+        params.is_some_and(|params| params.proofs.iter().take(given).any(|p| *p))
     }
 
     /// Whether `t` is `pattern` at values for the variables among `binders`
@@ -505,19 +501,21 @@ impl<'a, 'p> Logic<'a, 'p> {
                 }
             };
         }
-        let (Some((f, a)), Some((g, b))) = (app(self.st, pattern), app(self.st, t)) else {
+        let Some(((f, g), args)) = aligned(self.st, pattern, t) else {
             return self.alike(pattern, t);
         };
         if !self.matches(f, g, binders, loose, set) {
             return false;
         }
-        // two proofs of one proposition are the same
-        if self.holds_proof(pattern) || self.matches(a, b, binders, loose, set) {
-            return true;
-        }
-        let found = |x: Tm| set.iter().any(|(y, _)| x == *y);
-        let missing = |b: &Binder| !b.premise && !found(b.var) && occurs(self.st, b.var, a);
-        loose && !binders.iter().any(missing)
+        args.into_iter().enumerate().all(|(i, (a, b))| {
+            // two proofs of one proposition are the same
+            if self.is_proof(f, i) || self.matches(a, b, binders, loose, set) {
+                return true;
+            }
+            let found = |x: Tm| set.iter().any(|(y, _)| x == *y);
+            let missing = |b: &Binder| !b.premise && !found(b.var) && occurs(self.st, b.var, a);
+            loose && !binders.iter().any(missing)
+        })
     }
 
     /// The first part of `t`, outermost and then leftmost, that `f` gives
@@ -565,7 +563,7 @@ impl<'a, 'p> Logic<'a, 'p> {
         match self.st.tm_view(t) {
             // the calls in `g(a, b)` are `g(a, b)` and `g(a)`, and then
             // those of the arguments
-            View::App { f, a } => vec![f, a],
+            View::App { .. } => split_last(self.st, t).map_or(vec![], |(f, a)| vec![f, a]),
             View::Pi { domain, body } | View::Lam { domain, body } => vec![domain, body],
             View::IsBool { t, .. } | View::Field { t, .. } => vec![t],
             _ => vec![],
@@ -664,9 +662,9 @@ impl<'a, 'p> Logic<'a, 'p> {
 
     fn settled_call(&mut self, t: Tm) -> Tm {
         let t = beta_head(self.st, t);
-        let Some((f, a)) = app(self.st, t) else {
+        if arity(self.st, t) == 0 {
             return self.settle(t);
-        };
+        }
         if let Some(("Bool.rec", _, args)) = spine(self.st, t)
             && let [_, no, yes, value, rest @ ..] = args.as_slice()
             && let Some(value) = mk::as_const(self.st, *value)
@@ -678,16 +676,19 @@ impl<'a, 'p> Logic<'a, 'p> {
         if let Some(arm) = self.iota(t) {
             return self.settle(arm);
         }
-        let (f, a) = (self.settle(f), self.settle(a));
-        let t = mk::app(self.st, f, a);
+        let (f, args) = mk::spine(self.st, t);
+        let f = self.settle(f);
+        let args: TmIds = args.into_iter().map(|a| self.settle(a)).collect();
         for (part, i) in [("PSigma.fst", 2), ("PSigma.snd", 3)] {
-            if let Some([.., of]) = args_of::<3>(self.st, t, part)
-                && let Some(made) = args_of::<4>(self.st, of, "PSigma.mk")
+            if mk::as_const(self.st, f) == Some(part)
+                && let [_, _, of, rest @ ..] = &args[..]
+                && let Some(made) = args_of::<4>(self.st, *of, "PSigma.mk")
             {
-                return made[i];
+                // a field that is a function may be applied at once
+                return apps(self.st, made[i], rest);
             }
         }
-        t
+        mk::apps(self.st, f, args)
     }
 }
 
@@ -802,6 +803,21 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
         }
     }
 
+    /// Whether the call `t` starts with one that is replaced itself, as
+    /// `g(a, b)` does with `g(a)`.
+    fn starts_with_left(&mut self, t: Tm) -> bool {
+        let of = match self.ifs {
+            false => arity(self.logic.st, self.e.left),
+            true => IF_ARITY,
+        };
+        let (f, args) = mk::spine(self.logic.st, t);
+        if of == 0 || args.len() <= of {
+            return false;
+        }
+        let start = apps(self.logic.st, f, &args[..of]);
+        self.found(start)
+    }
+
     /// Whether something in `t` would be replaced.
     fn mentioned(&mut self, t: Tm) -> bool {
         self.mentioned_in(t.0)
@@ -813,10 +829,10 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
             return *known;
         }
         let is_term = is_tm(self.logic.st, t);
-        let mut mentions = is_term && self.found(t.into());
+        let mut mentions = is_term && (self.found(t.into()) || self.starts_with_left(t.into()));
         let mut parts = vec![];
-        match is_term.then(|| projected_from(self.logic.st, t.into())) {
-            Some(Some(of)) => parts.push(of.0),
+        match is_term.then(|| projection(self.logic.st, t.into())) {
+            Some(Some(of)) => parts.extend(of.into_iter().map(|t| t.0)),
             _ => self.logic.st.children(t, &mut |part| parts.push(part)),
         }
         for part in parts {
@@ -869,9 +885,11 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
             return Ok(Some(self.value));
         }
         // the branches, given the condition and what it is
-        let st = &*self.logic.st;
-        let given = app(st, t).and_then(|(f, _)| app(st, f));
-        let (f, _) = given.expect("an `if` is given its condition and what it is");
+        let (rec, args) = mk::spine(self.logic.st, t);
+        let [motive, no, yes, ..] = args[..] else {
+            unreachable!("an `if` has two branches");
+        };
+        let f = apps(self.logic.st, rec, &[motive, no, yes]);
         let f = self.term(l, f)?.unwrap_or(f);
         Ok(Some(apps(self.logic.st, f, &[self.value, self.equal])))
     }
@@ -882,7 +900,7 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
         let (mut f, mut new) = (t, None);
         let mut read = false;
         while new.is_none()
-            && let Some((g, a)) = app(self.logic.st, f)
+            && let Some((g, a)) = split_last(self.logic.st, f)
         {
             read = projected_from(self.logic.st, f).is_some();
             if read {

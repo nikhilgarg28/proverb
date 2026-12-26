@@ -2,7 +2,8 @@
 //! with them. Their identities do not. Reuse across revisions also requires
 //! validating the definition, target, specialization and other inputs.
 use super::{
-    Checked13, Cx, Instance, InstanceKey, Specialization, Table, body, c, link, unsupported,
+    Checked13, Cx, Instance, InstanceKey, Key, Policy, Specialization, Table, body, c, link,
+    unsupported,
 };
 use crate::{Function, Program, Result};
 use std::collections::HashSet;
@@ -12,7 +13,7 @@ use std::collections::HashSet;
 /// as they are met.
 pub struct Erasure<'p> {
     pub(super) cx: Cx<'p>,
-    policy: Specialization,
+    policy: Policy,
 }
 
 /// Only a root or an import from another lowered item can construct one.
@@ -42,12 +43,7 @@ impl Instance {
         if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
             return None;
         }
-        Some(Self {
-            name: name.into(),
-            types: vec![],
-            key: InstanceKey::root(name),
-            evidence: vec![],
-        })
+        Some(Self::new(name, vec![], vec![], InstanceKey::root(name)))
     }
 }
 
@@ -55,24 +51,26 @@ impl<'p> Erasure<'p> {
     pub fn new(
         checked: &Checked13<'p>,
         target: proverb_target::Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
     ) -> Result<Self> {
-        Self::prepare(checked, target, policy, None, true).map(|(plan, _)| plan)
+        Self::prepare(checked, target, policy.into(), None, false).map(|(plan, _)| plan)
     }
 
-    /// Live checking supplies changes only under an unchanged declaration
-    /// environment. Return names whose sharing constraints changed,
-    /// including unedited callers that depend on a shared callee. A
-    /// `projected` plan serves one revision and is not kept for the next.
+    /// Take from a library that was translated when it was made only what
+    /// the program reaches.
+    pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {
+        self.cx.prebuilt = super::link::prebuilt(self.cx.st, self.cx.p, library);
+        self
+    }
+
+    /// Live checking supplies the changes of an edit. Return names whose
+    /// sharing constraints changed, including unedited callers that depend
+    /// on a shared callee.
     pub(super) fn prepare(
         checked: &Checked13<'p>,
         target: proverb_target::Target,
-        policy: Specialization,
-        prior: Option<(
-            body::Constraints,
-            super::functions::Rows,
-            &c::check::Changes,
-        )>,
+        policy: Policy,
+        prior: Option<(body::Constraints, &c::check::Changes)>,
         projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
         if checked
@@ -89,18 +87,24 @@ impl<'p> Erasure<'p> {
                 "a program checked for a different alignment of scalars",
             ));
         }
-        let (prior, rows) = match prior {
-            Some((graph, rows, edits)) => (
-                Some((graph, edits)),
-                edits.declarations_reused.then_some(rows),
-            ),
-            None => (None, None),
-        };
-        let mut cx = Cx::new(checked.st, checked.program, target, rows)?;
+        let mut cx = Cx::new(
+            checked.st,
+            checked.program,
+            target,
+            checked.functions.clone(),
+        )?;
         let mut changed = HashSet::new();
-        if policy != Specialization::AlwaysSpecialize {
+        if policy.specialization != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
-                changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
+                let bodies = edits.bodies.iter().map(String::as_str);
+                let declared = edits.previous_signatures.iter().flat_map(|(i, old)| {
+                    let old = old.as_ref().map(|(name, _)| name.as_str());
+                    let new = checked.program.fns.get(*i).map(|(name, _)| name.as_str());
+                    old.into_iter().chain(new)
+                });
+                let reached = edits.retyped.iter().flat_map(|reached| &reached.signatures);
+                let restated = reached.filter_map(|&i| Some(&*checked.program.fns.get(i)?.0));
+                changed = graph.update(&cx, bodies, declared.chain(restated));
                 super::Sharing::Complete(graph)
             } else if projected {
                 super::Sharing::Projected(Default::default())
@@ -144,15 +148,12 @@ impl<'p> Erasure<'p> {
     }
 
     fn project(&self, roots: &[Instance], schedule: c::check::BodySchedule<'_>) -> Result<Program> {
-        link::link_with(
+        link::link_roots(
             &self.cx,
             link::Roots::Selected(roots),
+            self.policy,
             schedule,
-            |inst| link::lower_one(&self.cx, self.policy, &inst).map(body::Lowered::into_parts),
-            |slots| slots,
-            |_, _, _| {},
         )
-        .map(|(program, _)| program)
     }
 
     /// The batch consumer. This is also the full erasure validation path.
@@ -169,8 +170,8 @@ impl<'p> Erasure<'p> {
 impl<'e, 'p> Request<'e, 'p> {
     /// Canonical, structured runtime identity, independent of the order
     /// in which this instance was discovered and the spelling of IR types.
-    pub fn identity(&self) -> &InstanceKey {
-        &self.instance.key
+    pub fn identity(&self) -> Key {
+        self.instance.key
     }
     /// Link this instance at slot zero with just its transitive imports.
     /// This is a projection of a checked revision, not the batch erasure
@@ -221,9 +222,9 @@ impl<'e, 'p> LocalBody<'e, 'p> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum DataKey {
     Static(String),
-    Record(super::RuntimeType),
+    Record(super::ClosedType),
     Members {
-        receiver: super::RuntimeType,
+        receiver: super::ClosedType,
         bound: Vec<u8>,
     },
 }
@@ -241,7 +242,7 @@ impl DataKey {
 
     pub(super) fn members(
         st: &proverb_store::terms::Store,
-        receiver: super::RuntimeType,
+        receiver: super::ClosedType,
         bound: &c::Bound,
     ) -> Result<Self> {
         // Use the Core tree encoding, including terms inside types. Keep
@@ -265,6 +266,7 @@ pub struct DataRequest<'b, 'e, 'p> {
 pub struct LocalData<'e, 'p> {
     plan: &'e Erasure<'p>,
     recipe: super::data::Recipe,
+    functions: Vec<Instance>,
 }
 
 impl<'e, 'p> LocalBody<'e, 'p> {
@@ -286,22 +288,26 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         let cx = &self.plan.cx;
         match self.item {
             DataRef::Static(name) => Ok(DataKey::Static(name.into())),
-            DataRef::Record(t) => Ok(DataKey::Record(cx.rty(t)?)),
-            DataRef::Members(bound, t, _) => DataKey::members(cx.st, cx.rty(t)?, bound),
+            DataRef::Record(t) => Ok(DataKey::Record(cx.closed_type(t, &[])?)),
+            DataRef::Members(bound, t, e) => DataKey::members(cx.st, cx.closed_type(t, e)?, bound),
         }
     }
 
     pub fn lower(&self) -> Result<LocalData<'e, 'p>> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
-            DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
-            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, &[], cx.rty(t)?)?,
+            DataRef::Static(name) => super::data::source(cx, &cx.statics[cx.static_ids[name]])?,
+            DataRef::Record(t) => {
+                super::data::table(cx, &Table::Record, t, &[], &cx.closed_type(t, &[])?)?
+            }
             DataRef::Members(bound, t, e) => {
-                super::data::table(cx, &Table::Members(bound.clone()), t, e, cx.rty(t)?)?
+                let table = Table::Members(bound.clone().into());
+                super::data::table(cx, &table, t, e, &cx.closed_type(t, e)?)?
             }
         };
         Ok(LocalData {
             plan: self.plan,
+            functions: recipe.functions(cx)?,
             recipe,
         })
     }
@@ -317,7 +323,7 @@ impl<'e, 'p> LocalData<'e, 'p> {
     /// Function operands index these requests, including witness thunks
     /// and drop routines. They can be materialized in any order.
     pub fn imports(&self) -> impl ExactSizeIterator<Item = Request<'e, 'p>> + '_ {
-        self.recipe.imports.iter().map(|inst| Request {
+        self.functions.iter().map(|inst| Request {
             plan: self.plan,
             instance: inst.clone(),
         })
@@ -339,7 +345,7 @@ mod tests {
             let mut bound = c::Bound::new("Trait");
             bound.indices.push(c::terms::mk::nat(&mut st, value));
             assert_eq!(c::print::bound(&st, &bound), "Trait");
-            DataKey::members(&st, RuntimeType::Bool, &bound).unwrap()
+            DataKey::members(&st, RuntimeType::bool().into(), &bound).unwrap()
         };
         assert_eq!(key(false, 9261), key(true, 9261));
         assert_ne!(key(false, 9261), key(false, 9262));

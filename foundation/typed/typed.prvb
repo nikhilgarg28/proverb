@@ -66,7 +66,7 @@ impl Loc {
         |e: @(a === a.elem<T>(j))| {
             let eq: @(a === a.elem<T>(j)) = e;
             let known = sym(eq);
-            unreachable(prove!(_) by |g: Goal| g.search(names!()))
+            unreachable(prove!(_) by search)
         }
     }
 
@@ -258,7 +258,7 @@ pub logic fn same_blocks(a: Loc, b: Loc, d: @(a.addr().blk !== b.addr().blk)) ->
         b,
         |e: @(a === b)| {
             let k: @(a.addr().blk !== b.addr().blk) = d;
-            unreachable(prove!(_) by |g: Goal| g.search(names!()))
+            unreachable(prove!(_) by search)
         },
     )
 }
@@ -515,7 +515,7 @@ logic fn multiple_rem(n: Nat, a: Nat, p: @(0 < a), m: @(multiple(n, a))) -> @(n 
 logic fn pow2_divides(i: Nat, j: Nat, h: @(i <= j)) -> @(multiple(pow(2, j), pow(2, i))) {
     if decide!(i === j) {
         let found = multiple_of(pow(2, j), pow(2, j), 1, _);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     } else {
         let dec: @(pred(j) + 1 === j) = pred_pos(j, _);
         let less: @(multiple(pow(2, pred(j)), pow(2, i))) = pow2_divides(i, pred(j), _);
@@ -572,7 +572,7 @@ logic fn pow2_multiple_at(
 ) -> @(multiple(big, small)) {
     let order: @(i <= j) = pow2_order(i, j, _);
     let found = pow2_divides(i, j, order);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn pow2_order(i: Nat, j: Nat, h: @(pow(2, i) <= pow(2, j))) -> @(i <= j) {
@@ -646,8 +646,7 @@ logic fn common_align_miss(
     let known = common_align_is(al, off);
     let some: @(decide!(al <= 1) === false) = _;
     let miss: @(decide!(off % al === 0) === false) = _;
-    let open: @(common_align(al, off) === common_align(al / 2, off)) = prove!(_)
-        by |g: Goal| g.search(names!());
+    let open: @(common_align(al, off) === common_align(al / 2, off)) = prove!(_) by search;
     let two: @(al / 2 === half) = _;
     let same: @(common_align(al / 2, off) === common_align(half, off)) =
         foundation::logical::congr(two, |q: Nat| common_align(q, off));
@@ -774,7 +773,7 @@ logic fn common_align_over(
                     let same: @(i === e) = q;
                     let own: @(multiple(off, pow(2, e))) = {
                         let found = m;
-                        prove!(_) by |g: Goal| g.search(names!())
+                        prove!(_) by search
                     };
                     let zero: @(off % pow(2, e) === 0) = multiple_rem(off, pow(2, e), _, own);
                     unreachable(_)
@@ -789,7 +788,7 @@ logic fn common_align_over(
 
 logic fn pow2_keeps(i: Nat, j: Nat, h: @(i <= j)) -> @(pow(2, i) <= pow(2, j)) {
     if decide!(i === j) {
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     } else {
         let more: @(2 * pow(2, i) <= pow(2, j)) = pow2_grows(i, j, _);
         _
@@ -855,10 +854,10 @@ logic fn common_align_most_at(
     m: @(multiple(off, d)),
 ) -> @(d <= common_align(al, off)) {
     let order: @(i <= e) = pow2_order(i, e, _);
-    let known: @(pow(2, e) === pow(2, e)) = prove!(_) by |g: Goal| g.search(names!());
-    let known2: @(pow(2, i) === pow(2, i)) = prove!(_) by |g: Goal| g.search(names!());
-    let known3: @(pow(2, i) <= pow(2, e)) = prove!(_) by |g: Goal| g.search(names!());
-    let known4: @(multiple(off, pow(2, i))) = prove!(_) by |g: Goal| g.search(names!());
+    let known: @(pow(2, e) === pow(2, e)) = prove!(_) by search;
+    let known2: @(pow(2, i) === pow(2, i)) = prove!(_) by search;
+    let known3: @(pow(2, i) <= pow(2, e)) = prove!(_) by search;
+    let known4: @(multiple(off, pow(2, i))) = prove!(_) by search;
     let found = common_align_over(e, off, i, order, _);
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -1025,7 +1024,7 @@ pub logic fn apart_misses(
         let theirs = covers_start(b.addr(), width);
         let n: @(covers(b.addr(), width, a.addr()) === false) = no(a.addr())(mine);
         let known3 = same_eq(a, b, _);
-        unreachable(prove!(_) by |g: Goal| g.search(names!()))
+        unreachable(prove!(_) by search)
     } else {
         let known: @(store_hits(a, size, b, width) === unfold!(store_hits(a, size, b, width))) = _;
         let known2: @(same(a, b) === false) = _;
@@ -1357,7 +1356,7 @@ pub logic fn same_eq(a: Loc, b: Loc, h: @(same(a, b) === true)) -> @(a === b) {
                         e2,
                         e3,
                     );
-                prove!(_) by |g: Goal| g.search(names!())
+                prove!(_) by search
             } else {
                 let d3: @(a.cell !== b.cell) = _;
                 let f: @(same(a, b) === false) = prove!(_) by |g: Goal| g.search(names!(same));
@@ -1562,7 +1561,7 @@ impl Loc {
                 |e: @(a.step(size, j) === a.step(size, k))| {
                     let p: @(a.step(size, j).cell() === a.cell() + j) = Loc::step_cell(a, size, j);
                     let q: @(a.step(size, k).cell() === a.cell() + k) = Loc::step_cell(a, size, k);
-                    unreachable(prove!(_) by |g: Goal| g.search(names!()))
+                    unreachable(prove!(_) by search)
                 },
             );
         let gap: @(
@@ -1584,7 +1583,7 @@ pub logic fn distinct_cells(i: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k)) ->
             |e: @(cell_at(i, size, j) === cell_at(i, size, k))| {
                 let p: @(cell_at(i, size, j).cell() === j) = cell_at_cell(i, size, j);
                 let q: @(cell_at(i, size, k).cell() === k) = cell_at_cell(i, size, k);
-                unreachable(prove!(_) by |g: Goal| g.search(names!()))
+                unreachable(prove!(_) by search)
             },
         );
     let eq: @(
@@ -1624,7 +1623,7 @@ logic fn indexed_miss(
         |e: @(j === k)| {
             let yes: @(same(cell_at(i, size, k), cell_at(i, size, k)) === true) =
                 same_refl(cell_at(i, size, k));
-            unreachable(prove!(_) by |g: Goal| g.search(names!()))
+            unreachable(prove!(_) by search)
         };
     let found = distinct_cells(i, size, j, k, d);
     prove!(_) by |g: Goal| g.substitute().check()
@@ -1647,7 +1646,7 @@ pub logic fn neighbors(
             by |g: Goal| g.substitute().check();
         let found =
             indexed_miss(a, b, b.addr().blk, size, a.cell(), b.cell(), addr, next, different);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     } else {
         misses_block(a, size, b, width, _)
     }
