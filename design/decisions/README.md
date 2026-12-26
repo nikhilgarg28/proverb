@@ -54,6 +54,7 @@ when it is out of date.
 | [A register is a place of an ordinary union type, `Unset` or `Set`, with methods that read it as other types](asm-registers-are-unions.md) | 2026-12-24 18:10Z | `asm.reg`, `asm.reg.read` (proposed) | — |
 | [A register that assembly code has not given a value cannot be read until it is written](asm-registers-are-written-before-read.md) | 2026-12-24 04:09Z | `asm.reg.read` (proposed) | — |
 | [In asm code a register is a place with its bare name](asm-registers-have-bare-names.md) | 2026-12-24 19:02Z | `asm.reg` (proposed) | — |
+| [Asm code for RISC-V names registers as the calling convention does, and wide loads there prove their alignment](asm-riscv-names-and-alignment.md) | 2026-12-26 23:45Z | `asm.arch`, `asm.reg`, `asm.mem.address` | — |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
 | [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
 | [An atomic instruction in asm code promises what one call of std does, its order included](atomic-instructions-promise-one-std-call.md) | 2026-12-25 22:54Z | `asm.instr.atomic` (proposed) | — |

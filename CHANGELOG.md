@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
-### Asm code for RISC-V (RFC 0172, proposed)
+### Asm code for RISC-V (RFC 0172, accepted)
 
 - Asm code can be written for 64-bit RISC-V, `asm riscv64 [a0 = x] { .. }`, with the names of the calling convention.
   There are no flags, an address has no index, and loads and stores ask for alignment (`asm.arch`, `asm.reg`,

@@ -1,6 +1,6 @@
 # RFC 0172: Asm code for RISC-V
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/asm-riscv.md
 - **Supersedes:** none
 
