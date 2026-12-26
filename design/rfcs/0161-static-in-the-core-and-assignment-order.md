@@ -123,8 +123,18 @@ argument, and [chapter 166](../../spec/166-proposed-exact-types.md) the exact ty
 | `core.dyn.static` | `litmus/core-static/handle-in-a-static.accept.prvb`, `litmus/core-static/handle-to-itself.reject.prvb` |
 | `types.static` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/core-static/number-read-as-a-handle.reject.prvb` |
 | `types.static.read` | `litmus/types-static/value-in-logic.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
+| `core.check.static` | `litmus/core-static/place-of-a-handle.accept.prvb` |
+| `core.check.accessor-def` | `litmus/core-static/place-of-a-handle.accept.prvb` |
+| `core.ctx.own.cell` | `litmus/core-static/place-of-a-handle.accept.prvb` |
+| `core.ctx.unsized` | `litmus/core-static/place-of-a-handle.accept.prvb` |
+| `core.dyn.steps` | `litmus/core-static/place-of-a-handle.accept.prvb` |
+| `mach.value` | `litmus/core-static/size-of-a-handle.accept.prvb`, `litmus/core-static/size-of-a-handle-to-a-parameter.reject.prvb` |
+| `mach.value.size` | `litmus/core-static/size-of-a-handle.accept.prvb`, `litmus/core-static/size-of-a-handle-to-a-parameter.reject.prvb` |
 | `mach.type` | `litmus/core-static/list-of-handles.accept.prvb`, `litmus/core-static/number-read-as-a-handle.reject.prvb` |
 | `types.snapshot.recursive.held` | `litmus/core-static/list-of-handles.accept.prvb`, `litmus/core-static/handle-to-itself.reject.prvb` |
+
+Five of the core's rules get one more case that they allow, and what they refuse stays as it is. So they have only an
+accepted example here.
 
 The core's rules also have programs of their own in `litmus-chapter13/`, exported from the Lean model. The names
 begin with `statics-` and `size-a-handle-`.
