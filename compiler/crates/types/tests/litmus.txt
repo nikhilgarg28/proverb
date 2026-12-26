@@ -368,10 +368,8 @@ types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
 types-groups/logical-function-of-other.reject.prvb: P0239
-types-groups/other-arguments.reject.prvb: P0237 P0237
 types-groups/other-parameters.reject.prvb: P0239 P0239
 types-groups/runtime-and-logical.reject.prvb: P0239
-types-groups/through-associated-type.accept.prvb: P0225
 types-logical/aggregate-model-visibility.reject.prvb: P0204
 types-logical/enum-model-annotations-variant-2.reject.prvb: P0225
 types-logical/enum-model-annotations.reject.prvb: P0225

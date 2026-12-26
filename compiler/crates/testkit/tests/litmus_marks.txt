@@ -1173,7 +1173,7 @@ types-groups/calls-without-measure.reject.prvb:5 P0326: reported
 types-groups/logical-function-of-other.reject.prvb:9 P0239: reported
 types-groups/logical-proof-about-other.reject.prvb:6 P0239: reported
 types-groups/member-as-value.reject.prvb:9 P0326: reported
-types-groups/other-arguments.reject.prvb:13 P0291: stopped: P0237 on line 8
+types-groups/other-arguments.reject.prvb:13 P0291: reported
 types-groups/other-parameters.reject.prvb:6 P0239: reported
 types-groups/other-parameters.reject.prvb:9 P0239: reported
 types-groups/proof-about-other-member.reject.prvb:11 P0291: reported
@@ -1236,8 +1236,6 @@ types-logical/record-snapshot-ranges-variant-2.reject.prvb:42 P0200: reported
 types-logical/record-snapshot-ranges-variant-3.reject.prvb:28 P0312: reported
 types-logical/record-snapshot-ranges-variant-5.reject.prvb:24 P0200: reported
 types-logical/record-snapshot-visibility.reject.prvb:8 P0204: reported
-types-logical/recursive-mutual.reject.prvb:6 P0239: wrong: accepted
-types-logical/recursive-mutual.reject.prvb:9 P0239: wrong: accepted
 types-logical/recursive-negative.reject.prvb:6 P0239: reported
 types-logical/recursive-non-uniform.reject.prvb:6 P0239: reported
 types-logical/recursive-proof-about-self.reject.prvb:9 P0239: reported
