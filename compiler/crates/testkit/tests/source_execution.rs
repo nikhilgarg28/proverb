@@ -1541,6 +1541,11 @@ fn an_assignment_evaluates_its_value_then_the_indices_of_its_place() {
 }
 
 #[test]
+fn an_index_has_the_value_from_when_it_is_evaluated() {
+    assert_source_returns_42(include_str!("source-runs/index-read-in-time.prvb"));
+}
+
+#[test]
 fn parts_of_a_value_behind_a_step_are_places() {
     assert_source_returns_42(include_str!("source-runs/step-parts.prvb"));
 }
