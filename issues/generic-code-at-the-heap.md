@@ -1,8 +1,7 @@
 # Code generic over a Corp cannot be used at `Heap`
 
 - **Kind:** task
-- **Status:** closed
-- **Closed by:** [PR 864](https://github.com/nikhilgarg28/proverb/pull/864)
+- **Status:** open
 - **Rules:** `corp.trait`, `core.check.evidence`
 
 ## Goal

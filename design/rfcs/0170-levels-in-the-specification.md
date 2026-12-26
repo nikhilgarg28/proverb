@@ -1,6 +1,6 @@
-# RFC 0169: Levels in the logical layer and Core
+# RFC 0170: Levels in the logical layer and Core
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/type-levels.md
 - **Supersedes:** none
 
