@@ -1,0 +1,19 @@
+//~ question: Does a proved cast return the natural value of the signed input?
+//~ spec: core.check.prim
+//~ rfc: 0172
+
+use std::logical::to_nat;
+
+fn byte(x: i32) -> (y: u8)
+    needs(@(0 <= x), @(x < 256))
+    gives(@(y === to_nat(x)))
+{
+    x as u8
+}
+
+fn widen(x: i8) -> (y: u64)
+    needs(@(0 <= x))
+    gives(@(y === to_nat(x)))
+{
+    x as u64
+}

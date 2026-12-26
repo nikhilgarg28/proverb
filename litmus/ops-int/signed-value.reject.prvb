@@ -1,0 +1,12 @@
+//~ question: Can the same proof of fit establish an off-by-one result?
+//~ spec: core.check.prim
+//~ rfc: 0172
+
+use std::logical::to_nat;
+
+fn wrong(x: i32) -> (y: u32)
+    needs(@(0 <= x))
+    gives(@(y === to_nat(x) + 1))
+{
+    x as u32 //~ error[P0312]: no fact in scope proves
+}
