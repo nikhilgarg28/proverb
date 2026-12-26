@@ -1,0 +1,28 @@
+error[P0289]: this statement ignores a value
+  --> app/main.prvb:12:5
+   |
+12 |     store(40);
+   |     ^^^^^^^^^ nothing uses this `Result<(), u32>`
+help: `?` or `.or_abort()` handles a failure, and `let _ =` in front ignores it on purpose.
+
+error[P0289]: this statement ignores a value
+  --> app/main.prvb:16:5
+   |
+16 |     next(&mut x);
+   |     ^^^^^^^^^^^^ nothing uses this `u32`
+help: Use the value; `let _ =` in front ignores it on purpose.
+
+error[P0289]: this statement ignores a value
+  --> app/main.prvb:18:5
+   |
+18 |     if x > 3 { next(&mut x) } else { 0 };
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing uses this `u32`
+help: Use the value; `let _ =` in front ignores it on purpose.
+
+error[P0289]: this statement ignores a value
+  --> app/main.prvb:23:5
+   |
+23 |     x;
+   |     ^ nothing uses this `T`
+help: Use the value; `let _ =` in front ignores it on purpose.
+

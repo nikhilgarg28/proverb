@@ -898,7 +898,7 @@ fn direct_call_hints_follow_replay_and_retargeting() {
         let sources = PackageSource::from_example(&format!(
             "fn left() -> u32 {{ 1u32 }}
              fn next() -> u32 {{ 2u32 }}
-             fn root() -> u32 {{ {name}(); {name}() }}"
+             fn root() -> u32 {{ let _ = {name}(); {name}() }}"
         ));
         let parsed = parse_all(&sources, 1);
         let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);

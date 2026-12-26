@@ -149,7 +149,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
     let program = |item: &str| with(KEYS, &format!("{helpers}{item}"));
     for body in [
         // the same one back, another one, and one under a name
-        "relay<t>(go); read<t>(&x)",
+        "let _ = relay<t>(go); read<t>(&x)",
         "eat<t>(go); issue<t>(); read<t>(&x)",
         "eat<t>(go); let () # p = issue<t>(); x.v",
         // on each path of a join, and on each turn of a loop

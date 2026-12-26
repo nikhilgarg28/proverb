@@ -47,7 +47,10 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
     }
 
     // proved: the precondition is about the shape of the value (`ops.split`)
-    pub fn unwrap(self) -> (x: T) needs(@(matches!(self, Ok(_)))) gives(@(snap!(self) === Ok(snap!(x)))) {
+    pub fn unwrap(self) -> (x: T)
+        needs(@(matches!(self, Ok(_))))
+        gives(@(snap!(self) === Ok(snap!(x))))
+    {
         match self {
             Ok(x) => x,
             Err(_) => unreachable(_),
