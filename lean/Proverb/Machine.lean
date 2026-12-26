@@ -2,7 +2,8 @@
 The machine model of RFC 0082: memory blocks with ghost
 records, Corps and their books, the step and adequacy theorems, `Place`
 and `via`, and the Heap with its worked example. Then several threads (RFC
-0134): the race theorem, what a Corp shows for it, and their joint memory.
+0134): the race theorem, what a Corp shows for it, their joint memory, and
+a lock, `Arc` and a queue.
 -/
 import Proverb.Machine.Charter
 import Proverb.Machine.Doubled
@@ -31,3 +32,4 @@ import Proverb.Machine.Race
 import Proverb.Machine.RaceExamples
 import Proverb.Machine.Apart
 import Proverb.Machine.Threads
+import Proverb.Machine.Protocols
