@@ -16,6 +16,7 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
+#[copy]
 struct OneThread {  }
 
 #[plain]

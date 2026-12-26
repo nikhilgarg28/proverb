@@ -3006,7 +3006,7 @@ def classCases : List TraitCase :=
   let linTok : Ty := .named "LinTok" [] [] []
   let ps : List TyParam := [{ name := "T" }]
   let structs : List StructDecl :=
-    [ { name := "OneThread", fields := [], plain := true },
+    [ { name := "OneThread", fields := [], plain := true, copy := true },
       { name := "Stay", fields := [("v", .bool), ("_one", one)], plain := true },
       { name := "Hold", typeParams := ps, fields := [("v", T)], plain := true },
       { name := "Behind", typeParams := ps, fields := [("p", .ptr T)], plain := true },
@@ -3026,6 +3026,12 @@ def classCases : List TraitCase :=
   let gives (J : Ty) : Impl :=
     { name := "give_pair", ty := pair, trait := "Give", witness := star, assocTys := [("Out", J)], members := [("get", "pair_get")] }
   let outOfPair : Ty := .named "OutOf" [pair] [] [.impl "give_pair" [] [] []]
+  -- `impl<T> Give for Hold<T> { type Out = Ptr<OutOf<Hold<(T, T)>>>; }`,
+  -- whose look-up goes on without end
+  let holds (A : Ty) : Ty := .named "OutOf" [s1 "Hold" A] [] [.impl "give_grow" [A] [] []]
+  let grows : Impl :=
+    { name := "give_grow", typeParams := ps, ty := s1 "Hold" T, trait := "Give", witness := star
+      assocTys := [("Out", .ptr (holds (.tuple [T, T])))], members := [("get", "hold_get")] }
   let enums : List EnumDecl :=
     [{ name := "Maybe", typeParams := ps, variants := [("No", []), ("Yes", [T])], plain := true }]
   -- `x`, copied where its type is `Copy`
@@ -3037,16 +3043,20 @@ def classCases : List TraitCase :=
   -- `fn keep<T: ..>(x: T) -> T { x }  fn main<..>(x: A) -> A { keep(x) }`
   let at_ (name : String) (q : TyParam) (A : Ty) (expect : String) (scope : List TyParam := [])
       (oneThread : Option String := some "OneThread") (ev : List Ev := [])
-      (impls : List Impl := [flagImpl]) : TraitCase :=
-    { name, structs, enums, oneThread, impls, traits := [give]
-      fns := [("pair_get", pairGetSig), ("keep", keepSig q)]
-      bodies := [("pair_get", pairGetBody), ("keep", .ret (if q.copy then .copy (loc "x") else .move (loc "x")) [])]
+      (impls : List Impl := [flagImpl]) (marked := ["Out"]) : TraitCase :=
+    { name, structs, enums, oneThread, impls, traits := [{ give with maybeLocalAssocs := marked }]
+      fns := [("pair_get", pairGetSig), ("keep", keepSig q),
+        ("hold_get", { typeParams := ps, params := [("x", .shr, s1 "Hold" T)], ret := .owned .bool })]
+      bodies := [("pair_get", pairGetBody), ("hold_get", retBool true), ("keep", .ret (if q.copy then .copy (loc "x") else .move (loc "x")) [])]
       sig := { typeParams := scope, params := [("x", .val, A)], ret := .owned A }
       body := .var "r" A (.assign (loc "r")
         (.call { callee := .fn "keep", types := [A], evidence := ev } [.val (take A)] [] [] [])
         (.ret (match take A with | .copy _ => .copy (loc "r") | _ => .move (loc "r")) [])), expect }
   let send : TyParam := { name := "T" }
   let lent : TyParam := { name := "T", maybeLocal := true }
+  -- `T::Out` of a `T: ?Send + Give`
+  let giver : TyParam := { lent with bounds := ["Give"] }
+  let outOfT : Ty := .assoc "Give" "Out" [T] [] [.bound T 0 []]
   let no := "core.check.instance"
   -- `trait Work<P> { type Job; }  impl Work<A> for S { type Job = J; }`
   let work (name : String) (mark : TraitDecl → TraitDecl) (S A J : Ty) (expect : String)
@@ -3113,11 +3123,17 @@ def classCases : List TraitCase :=
     at_ "a type that names itself at ever larger types, without Send" send (s1 "Grow" stay) no,
     at_ "a field of an associated type with Send" send outOfPair "ok" (impls := [flagImpl, gives .bool]),
     at_ "a field of an associated type without Send" send outOfPair no (impls := [flagImpl, gives stay]),
+    at_ "an associated type whose look-up goes on without end" send (holds .bool) no (impls := [flagImpl, grows]),
+    at_ "an associated type whose look-up goes on without end, for a parameter marked ?Send" lent (holds .bool) "ok" (impls := [flagImpl, grows]),
+    at_ "an associated type of a type parameter" send outOfT "ok" [giver] (marked := []),
+    at_ "an associated type of a type parameter, marked ?Send" send outOfT no [giver],
+    at_ "an associated type of a type parameter marked ?Send, for one that is too" lent outOfT "ok" [giver],
     at_ "a type parameter in scope, unmarked" send T "ok" [send],
     at_ "a type parameter in scope, marked ?Send" send T no [lent],
     at_ "a type parameter in scope marked ?Send, for one that is too" lent T "ok" [lent],
     at_ "a Copy-bounded parameter at a type that isn't Copy" { name := "T", copy := true } tok no,
     at_ "a Copy-bounded parameter at a Copy type" { name := "T", copy := true } .bool "ok",
+    at_ "a Copy-bounded parameter at OneThread" { name := "T", copy := true } one no,
     at_ "a Copy-bounded parameter at a parameter that isn't" { name := "T", copy := true } T no [send],
     at_ "a type parameter at a linear type" send linTok no,
     at_ "a type parameter marked ?Discard at a linear type" { name := "T", maybeLinear := true } linTok "ok",
@@ -5252,10 +5268,11 @@ def unionCases : List TraitCase :=
 
 /-- The accepted programs that erasure cannot lower yet: a struct whose field
 is an associated type of its parameter, a trait value over a pointer to the
-hidden type, and a type that names itself at ever larger arguments. -/
+hidden type, and types that lead to themselves at ever larger arguments. -/
 def onlyChecked : List String :=
   ["classes, a field of an associated type with Send",
    "classes, a type that names itself at ever larger types, with Send",
+   "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send",
    "classes, a trait value's witness with Send",
    "classes, a trait value's witness without Send, for a binder marked ?Send",
    "classes, a trait value that hides a type with Send"]

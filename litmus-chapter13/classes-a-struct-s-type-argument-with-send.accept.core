@@ -16,6 +16,7 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
+#[copy]
 struct OneThread {  }
 
 #[plain]
@@ -84,6 +85,10 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 
 fn keep<T>(x: T) -> (result: val T) {
     return (move x)
+}
+
+fn hold_get<T>(x: &Hold<T>) -> (result: val bool) {
+    return (true)
 }
 
 fn main(x: Hold<bool>) -> (result: val Hold<bool>) {
