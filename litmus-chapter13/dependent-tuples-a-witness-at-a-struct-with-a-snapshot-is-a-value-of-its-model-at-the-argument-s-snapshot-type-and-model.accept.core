@@ -1,4 +1,4 @@
-def wrap_model: @371766ed := @063c6621
+def wrap_model: @7c079c77 := @a51088ca
 
 #[plain]
 struct Pair { a: bool, b: bool }
@@ -18,7 +18,7 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
-struct Wrap<T> { v: T }
+struct Wrap<T> { s: T, v: T }
 
 enum Opt { None, Some(bool) }
 
@@ -40,7 +40,7 @@ impl Flag for Pair {
 }
 
 impl Pick<Wrap<u8>> for Pair {
-    witness := WrapM.mk (PSigma.{1, 0} Nat u8.fits) Nat 0;
+    witness := @84b9ddf4;
     pick = pair_get;
 }
 
@@ -70,18 +70,17 @@ fn main(p: Pair) -> (result: val bool) {
     return (copy r)
 }
 
-@02402ba2 := (_: (_: Sort 1) -> ExactType) -> (_: (_: Sort 1) -> ExactType) -> (_: Wrap.snap #7) -> #7
-@9fa466c4 := (_: (_: Sort 1) -> ExactType) -> @02402ba2
-@e0c4f0e4 := (_: (_: Sort 1) -> ExactType) -> @9fa466c4
-@de10a983 := (_: Layout 9223372036854775807) -> @e0c4f0e4
-@a210e776 := (_: (_: #1) -> #1) -> @de10a983
-@c02ffb8c := (_: Sort 1) -> @a210e776
-@371766ed := (_: Sort 1) -> @c02ffb8c
-@d3d59a43 := fun _: (_: Sort 1) -> ExactType => fun _: Wrap.snap #7 => #6 (Wrap.snap.get#v #8 #0)
-@e43f9892 := fun _: (_: Sort 1) -> ExactType => @d3d59a43
-@ad51fbc9 := fun _: (_: Sort 1) -> ExactType => @e43f9892
-@25493ddc := fun _: (_: Sort 1) -> ExactType => @ad51fbc9
-@cbd80022 := fun _: Layout 9223372036854775807 => @25493ddc
-@d7b27ede := fun _: (_: #1) -> #1 => @cbd80022
-@e296bc67 := fun _: Sort 1 => @d7b27ede
-@063c6621 := fun _: Sort 1 => @e296bc67
+@e0a9cbfd := (_: Layout 9223372036854775807) -> (_: (_: Sort 1) -> ExactType) -> (_: Wrap.snap #4) -> #4
+@15c807a7 := (_: (_: #1) -> #1) -> @e0a9cbfd
+@93277527 := (_: Sort 1) -> @15c807a7
+@7c079c77 := (_: Sort 1) -> @93277527
+@52766b7e := fun _: (_: Sort 1) -> ExactType => fun _: Wrap.snap #4 => #3 (Wrap.snap.get#v #5 #0)
+@2c40f9dc := fun _: Layout 9223372036854775807 => @52766b7e
+@022a5248 := fun _: (_: #1) -> #1 => @2c40f9dc
+@b16143bd := fun _: Sort 1 => @022a5248
+@a51088ca := fun _: Sort 1 => @b16143bd
+@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
+@0f6ad77d := fun _: Nat => @95f59df2
+@869daa86 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 255
+@53d1f868 := PSigma.mk.{1, 0} Nat u8.fits 0 @869daa86
+@84b9ddf4 := SeenM.mk (PSigma.{1, 0} Nat u8.fits) Nat @53d1f868 0
