@@ -622,8 +622,9 @@ path that does not arrive, because it returns or aborts, does not count.
 A path has what its conditions and patterns came to and what it knew before
 the construct. It loses a fact about a place when it writes that place, in a
 loop's `else` block as anywhere else, unless it establishes the fact again
-for the new value. In the same way, a pass of a loop starts with no fact
-about a place that a pass writes, except by a kept proof (`logic.kept`).
+for the new value. A loop's pass starts with no fact about a place that a
+path back to the top of the loop writes (`elab.loop.writes`), except by a kept
+proof (`logic.kept`).
 Paths have a fact in common if each has the same
 proposition; a different one from which it would follow does not count, and
 nothing is searched for. A fact that mentions a name that is out of scope

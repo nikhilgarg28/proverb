@@ -6290,13 +6290,15 @@ impl Types<'_> {
         while let t::ExprKind::Use { place: p, .. } = &place.kind {
             place = p;
         }
-        // a constant's number or truth value is the literal it stands for
-        // (`const.use`)
-        if let t::ExprKind::Lit(l) = &place.kind {
-            return self.lit(place, l);
-        }
         if let t::ExprKind::ConstParam(_) = &place.kind {
             return self.term(place, s);
+        }
+        // a constant's number or truth value is the literal it stands for
+        // (`const.use`)
+        if let t::ExprKind::Lit(l @ (t::Lit::Int(_) | t::Lit::Bool(_) | t::Lit::Char(_))) =
+            &place.kind
+        {
+            return self.lit(place, l);
         }
         if let t::ExprKind::Local(x) = &place.kind
             && !s.is_component(*x)
@@ -7936,19 +7938,6 @@ impl Types<'_> {
         Ok(t_::int_const(value, width, signed))
     }
 
-    /// The snapshot of a run-time literal: a bounded integer with the proof
-    /// that it is in range, a truth value, a character.
-    fn lit_snapshot(&self, e: &t::Expr, l: &t::Lit) -> R<c::TmTree> {
-        Ok(match (l, self.d.ty(e.ty)) {
-            (t::Lit::Int(digits), t::Ty::Int(i)) => self.int_snapshot(e.node, *i, digits)?,
-            (t::Lit::Bool(b), t::Ty::Bool) => {
-                t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[])
-            }
-            (t::Lit::Char(scalar), t::Ty::Char) => t_::char_const(u128::from(*scalar)),
-            _ => return unsupported(e.node, "this literal in logic"),
-        })
-    }
-
     /// What the declaration of the static `x` says of it.
     pub(super) fn static_at(&self, x: t::PathId) -> Option<&super::Static> {
         self.static_decl(self.d.path_of(x))
@@ -7958,56 +7947,55 @@ impl Types<'_> {
     /// logic reads a static as that starts with it, since a static never
     /// changes.
     pub(super) fn static_value(&self, e: &t::Expr) -> R<c::TmTree> {
+        self.value(e, &mut |part| self.static_value(part))
+    }
+
+    /// The snapshot of a value written out: a literal, or a tuple, struct,
+    /// variant or array of the snapshots `part` gives for what it holds.
+    fn value(&self, e: &t::Expr, part: &mut dyn FnMut(&t::Expr) -> R<c::TmTree>) -> R<c::TmTree> {
         use t::ExprKind as K;
-        let all = |es: &[t::Expr]| {
-            es.iter()
-                .map(|e| self.static_value(e))
-                .collect::<R<Vec<_>>>()
-        };
+        let shape = || self.snapshot_shape(e.node, e.ty);
         Ok(match &e.kind {
             K::Lit(t::Lit::Int(digits)) if let t::Ty::Int(i) = self.d.ty(e.ty) => {
-                let (width, signed) = self.int(*i);
-                let Ok(value) = digits.parse() else {
-                    return unsupported(e.node, "an integer literal beyond 128 bits");
-                };
-                t_::int_const(value, width, signed)
+                self.int_snapshot(e.node, *i, digits)?
             }
             K::Lit(t::Lit::Bool(b)) => t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[]),
             K::Lit(t::Lit::Char(scalar)) => t_::char_const(u128::from(*scalar)),
             K::Lit(t::Lit::Unit) => t_::c("PUnit.unit", &[1]),
             K::Tuple(es) if es.is_empty() => t_::c("PUnit.unit", &[1]),
             K::Tuple(es) => c::TmTree::Record {
-                s: self.snapshot_shape(e.node, e.ty)?,
-                values: all(es)?,
+                s: shape()?,
+                values: es.iter().map(part).collect::<R<_>>()?,
             },
             K::Struct { fields, base: None } => {
-                let s = self.snapshot_shape(e.node, e.ty)?;
+                let s = shape()?;
                 let Some(parts) = self.env.fields_of(&s) else {
                     return unsupported(e.node, "a struct of this type");
                 };
                 let values = parts
                     .iter()
                     .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
-                        Some((_, x)) => self.static_value(x),
+                        Some((_, x)) => part(x),
                         None => unsupported(e.node, "a struct with a field left out"),
                     })
                     .collect::<R<_>>()?;
                 c::TmTree::Record { s, values }
             }
             K::Variant { variant, fields } => c::TmTree::Variant {
-                s: self.snapshot_shape(e.node, e.ty)?,
+                s: shape()?,
                 v: variant.clone(),
-                values: all(fields)?,
+                values: fields.iter().map(part).collect::<R<_>>()?,
             },
-            K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => {
-                t_::array_of(self.snapshot_type(e.node, *elem)?, all(es)?)
-            }
+            K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => t_::array_of(
+                self.snapshot_type(e.node, *elem)?,
+                es.iter().map(part).collect::<R<_>>()?,
+            ),
             K::Repeat { value, len } => t_::array_repeated(
                 self.snapshot_type(e.node, value.ty)?,
                 len_tm(len),
-                self.static_value(value)?,
+                part(value)?,
             ),
-            _ => return unsupported(e.node, "this static initializer"),
+            _ => return unsupported(e.node, "this value in logic"),
         })
     }
 
@@ -8109,27 +8097,19 @@ impl Types<'_> {
                 let base = self.snapshot(base, s)?;
                 self.element(e.node, elem, len, base, i, s)
             }
-            // a variant built where its snapshot is taken (`snap!(Slot::Uninit)`):
-            // that variant of the shape, its payload's snapshots
+            // a value built where its snapshot is taken: a constant's
+            // (`const.use`), or a variant as in `snap!(Slot::Uninit)`
             // (`types.logical.snapshot`)
-            K::Variant { variant, fields } => {
-                let shape = self.snapshot_shape(e.node, e.ty)?;
-                let values = fields
-                    .iter()
-                    .map(|f| self.snapshot(f, s))
-                    .collect::<R<Vec<_>>>()?;
-                Ok(c::TmTree::Variant {
-                    s: shape,
-                    v: variant.clone(),
-                    values,
-                })
-            }
+            K::Lit(_)
+            | K::Tuple(_)
+            | K::Struct { .. }
+            | K::Variant { .. }
+            | K::Array(_)
+            | K::Repeat { .. } => self.value(e, &mut |part| self.snapshot(part, s)),
             K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
                 Some(value) => Ok(value),
                 None => unsupported(e.node, "a static of this type in logic"),
             },
-            // a constant is the literal it stands for (`const.use`)
-            K::Lit(l) => self.lit_snapshot(e, l),
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
