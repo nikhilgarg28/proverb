@@ -243,6 +243,9 @@ struct Jump {
 #[derive(Debug, Clone)]
 struct Edge {
     hole: u32,
+    /// The proofs this jump passes for the parameters that state none
+    /// ([`Checker::unstated`]).
+    named: Vec<Tm>,
     logic: Shared<(String, LogicalTy)>,
     contents: Vec<(Tm, String)>,
 }
@@ -441,6 +444,9 @@ pub struct CommonJoin<'a> {
 /// there, with the variable that names it in the join's body.
 pub struct CommonEdge<'a> {
     pub logic: &'a [(String, LogicalTy)],
+    /// What it passes for each parameter whose proposition is left to
+    /// elaboration, in order.
+    pub named: &'a [Tm],
     pub fresh: Vec<usize>,
     pub contents: &'a [(Tm, String)],
 }
@@ -520,6 +526,9 @@ pub trait Search: Sync {
 /// value.
 #[derive(Debug, Clone, Default)]
 pub struct Common {
+    /// What each proof an arrival passes by name ([`CommonEdge::named`])
+    /// proves after the join, or `None` where the arrivals do not agree.
+    pub named: Vec<Option<Tm>>,
     pub facts: Vec<(Tm, Vec<Tm>)>,
     pub defined: Vec<(String, Tm)>,
 }
@@ -2527,7 +2536,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "a jump passes no hole for the common facts"
                     ),
                 };
-                let (args, params) = (without(args, i), without(&sig.params, i));
+                let (mut args, mut params) = (without(args, i), without(&sig.params, i));
+                let mut named = vec![];
+                for (n, _) in self.unstated(&params).into_iter().rev() {
+                    let Some(LArg::Term { t }) = args.get(n) else {
+                        fail!(
+                            Rule::CheckJoin,
+                            "a jump passes no proof for {}",
+                            params[n].0
+                        )
+                    };
+                    named.insert(0, *t);
+                    (args, params) = (without(&args, n), without(&params, n));
+                }
                 self.jump_args(s, inst, &args, &params)?;
                 let mut contents = vec![];
                 for l in &sig.listed {
@@ -2537,6 +2558,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
                 let edge = Edge {
                     hole,
+                    named,
                     logic: s.logic.clone(),
                     contents,
                 };
@@ -2582,17 +2604,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// The parameter a join point leaves for its common facts while
-    /// filling (`elab.join.common`): one whose type is a bare hole, with
-    /// that hole.
+    /// filling (`elab.join.common`): the last whose type is a bare hole,
+    /// with that hole. Those before it are proofs that every jump passes
+    /// and whose proposition elaboration finds from them
+    /// (`fn.contract.tail.branches`).
     fn placeholder(&self, ps: &[(String, LogicalTy)]) -> Option<(usize, u32)> {
         self.search?;
-        ps.iter().enumerate().find_map(|(i, (_, a))| match a {
+        self.unstated(ps).last().copied()
+    }
+
+    /// The parameters whose type is a bare hole, each with that hole.
+    fn unstated(&self, ps: &[(String, LogicalTy)]) -> Vec<(usize, u32)> {
+        let hole = |a: &LogicalTy| match a {
             LogicalTy::Ty { r#type } => match self.st.tm_view(*r#type) {
-                View::Hole { id } => Some((i, id)),
+                View::Hole { id } => Some(id),
                 _ => None,
             },
             _ => None,
-        })
+        };
+        let ps = ps.iter().enumerate();
+        ps.filter_map(|(i, (_, a))| Some((i, hole(a)?))).collect()
     }
 
     /// The join point's listed places and parameters, with what its
@@ -2663,6 +2694,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .iter()
                     .map(|e| CommonEdge {
                         logic: &e.logic,
+                        named: &e.named,
                         fresh: e
                             .logic
                             .iter()
@@ -2718,6 +2750,28 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             defined.push((v, t));
         }
         self.define(hole, defined);
+        let mut out = params.to_vec();
+        let mut unstated = self.unstated(params);
+        unstated.pop();
+        for (n, (at, id)) in unstated.into_iter().enumerate() {
+            let known = |x: &str| before.contains(x) || listed.iter().any(|l| l.var == x);
+            // with no arrival, nothing after the join runs
+            let prop = match found.named.get(n) {
+                _ if edges.is_empty() => Some(super::terms::mk::c(self.st, "True", &[])),
+                found => found.copied().flatten(),
+            };
+            let prop = prop.filter(|p| !p.any_var(self.st, &|x| !known(x)));
+            let Some(prop) = prop else {
+                let error = CoreError::new(
+                    Rule::CheckJoin,
+                    format!("the arrivals prove different things as {}", out[at].0),
+                );
+                return Err(error.because(Cause::BranchProofs));
+            };
+            self.fills.retain(|e| e.0 != id);
+            self.fills.push((id, prop));
+            out[at].1 = LogicalTy::Ty { r#type: prop };
+        }
         let mut facts = vec![];
         let mut proofs: Vec<Vec<Tm>> = vec![vec![]; edges.len()];
         for (n, (p, ps)) in found.facts.into_iter().enumerate() {
@@ -2738,7 +2792,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for (edge, ps) in edges.iter().zip(proofs) {
             self.splice(edge.hole, ps);
         }
-        let mut out = params.to_vec();
         out.splice(
             i..=i,
             facts

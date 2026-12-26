@@ -9817,6 +9817,9 @@ struct Seg {
     /// by the local (see `Body::name_values`). A path starts with its
     /// parent's: what a path binds is not bound past its end.
     values: BTreeMap<String, String>,
+    /// The proof that this path hands on under each name that a `let` after
+    /// a form with branches gives it (`fn.contract.tail.branches`).
+    given: BTreeMap<t::LocalId, String>,
 }
 
 impl Seg {
@@ -9827,6 +9830,7 @@ impl Seg {
             written: Writes::default(),
             tail: None,
             values: BTreeMap::new(),
+            given: BTreeMap::new(),
         }
     }
 
@@ -10178,6 +10182,11 @@ struct Body<'a> {
     /// the local each entry on the way goes to (`fn.contract.tail`).
     passed_on: &'a [t::PassedOn],
     passed_to: BTreeMap<t::LocalId, t::LocalId>,
+    /// The proofs that a `let` names of the form with branches at the node,
+    /// until its join point is made.
+    naming: BTreeMap<t::NodeId, Vec<t::LocalId>>,
+    /// Those of each join point, and the form's value.
+    named_at: BTreeMap<String, (Vec<t::LocalId>, Option<String>)>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
     locals: &'a [t::LocalDecl],
@@ -11049,6 +11058,8 @@ impl<'a> Body<'a> {
             passed_to: (f.passed_on.iter())
                 .flat_map(|p| p.from.iter().map(|&x| (x, p.local)))
                 .collect(),
+            naming: BTreeMap::new(),
+            named_at: BTreeMap::new(),
             at,
             locals: &f.locals,
             names,
@@ -13360,6 +13371,7 @@ impl<'a> Body<'a> {
     fn on_path<T>(&mut self, flow: Flow, f: impl FnOnce(&mut Self) -> R<T>) -> R<(T, Seg)> {
         let path = Seg {
             values: self.seg.values.clone(),
+            given: self.seg.given.clone(),
             ..Seg::new(flow)
         };
         let parent = mem::replace(&mut self.seg, path);
@@ -14780,17 +14792,71 @@ impl<'a> Body<'a> {
         let r = self
             .declare_passed_on(e.node)
             .and_then(|()| self.expr_at(e, dest));
+        self.take_named(e.node);
         self.leaving = leaving;
         self.at = outer;
         r
     }
 
-    /// Declare, where the form at `form` stands, the locals of what it hands
-    /// on: the last call of each path writes them (`fn.contract.tail`).
-    fn declare_passed_on(&mut self, form: t::NodeId) -> R<()> {
+    /// What the form at `form` hands on.
+    fn passed_by(&self, form: t::NodeId) -> impl Iterator<Item = &'a t::PassedOn> + use<'a> {
         let first = self.passed_on.partition_point(|p| p.form < form);
-        let of_form = self.passed_on[first..].iter();
-        for p in of_form.take_while(|p| p.form == form) {
+        self.passed_on[first..]
+            .iter()
+            .take_while(move |p| p.form == form)
+    }
+
+    fn is_proof_local(&self, x: t::LocalId) -> bool {
+        let ty = self.locals[x.0 as usize].ty;
+        matches!(self.tys.d.ty(ty), t::Ty::Proof(_))
+    }
+
+    /// Name the proof `x` where it stands, for the end of the form with
+    /// branches that this path takes it to.
+    fn give_proof(&mut self, x: t::LocalId) {
+        if let Some(&to) = self.passed_to.get(&x) {
+            self.seg.given.insert(to, self.local(x));
+        }
+    }
+
+    /// The proofs that a `let` names of the form at `form` are facts after it.
+    fn take_named(&mut self, form: t::NodeId) {
+        self.naming.remove(&form);
+        if self.ended() {
+            return;
+        }
+        for p in self.passed_by(form) {
+            if self.is_proof_local(p.local) {
+                if self.level > 0 {
+                    self.scoped_facts.push((self.local(p.local), self.level));
+                }
+                self.contract.push(p.local);
+                self.give_proof(p.local);
+            }
+        }
+    }
+
+    /// The join point `j` ends the form at hand, whose value goes to `dest`:
+    /// it takes the proofs that a `let` names of the form.
+    fn join_named(&mut self, j: &str, dest: &Dest) {
+        if let Some(proofs) = self.naming.remove(&self.at) {
+            let value = match dest {
+                Dest::Place(c::Place::Loc { x }, _) => Some(x.clone()),
+                _ => None,
+            };
+            self.named_at.insert(j.to_string(), (proofs, value));
+        }
+    }
+
+    /// Declare, where the form at `form` stands, the locals of what it hands
+    /// on: the last call of each path writes them (`fn.contract.tail`). A
+    /// proof is named at the form's end instead.
+    fn declare_passed_on(&mut self, form: t::NodeId) -> R<()> {
+        for p in self.passed_by(form) {
+            if self.is_proof_local(p.local) {
+                self.naming.entry(form).or_default().push(p.local);
+                continue;
+            }
             let ty = self.locals[p.local.0 as usize].ty;
             let ty = self.body_ty(form, ty)?;
             self.declare(self.local(p.local), ty);
@@ -15557,7 +15623,21 @@ impl<'a> Body<'a> {
         mut params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     ) -> R<()> {
-        let (flow, listed) = self.merge(scope, arrivals, written)?;
+        let (flow, mut listed) = self.merge(scope, arrivals, written)?;
+        if let Some((proofs, value)) = self.named_at.remove(&j) {
+            for x in proofs {
+                let id = self.next_id;
+                self.next_id += 1;
+                let r#type = self.id(&c::TmTree::Hole { id });
+                params.push((self.local(x), c::LogicalTy::Ty { r#type }));
+            }
+            // what they prove of the form's value is told by its name
+            for l in &mut listed {
+                if l.fields.is_empty() && Some(&l.place) == value.as_ref() {
+                    l.var = self.fresh(common::FORM_VALUE);
+                }
+            }
+        }
         let kept = self.join_kept(&j, &mut params)?;
         self.push(Frame::Join {
             j,
@@ -15606,7 +15686,9 @@ impl<'a> Body<'a> {
     /// finishes, where the facts of its tests still stand: it jumps to `j`,
     /// the end of the form, with the flow `arrival`.
     fn only_branch(&mut self, j: String, live: Arm, arrival: &Flow, written: &Writes) -> R<()> {
-        let alone = !self.join_proofs.contains_key(&j) && self.proved_again(&j).is_empty();
+        let alone = !self.join_proofs.contains_key(&j)
+            && !self.named_at.contains_key(&j)
+            && self.proved_again(&j).is_empty();
         // Nested guards introduce no branch locals. Keep them around
         // the continuation, so a surviving short-circuit path keeps
         // the facts for every operand it actually tested.
@@ -16378,6 +16460,7 @@ impl<'a> Body<'a> {
     /// Where `dest` is the body's result, make the join point `j` carry
     /// the `gives` at the result's value there.
     fn result_join(&mut self, j: &str, dest: &Dest) {
+        self.join_named(j, dest);
         let (Dest::Place(c::Place::Loc { x }, _), Some(r), Some(rg)) =
             (dest, &self.result_temp, &self.result_gives)
         else {
@@ -16483,6 +16566,16 @@ impl<'a> Body<'a> {
 
     /// The same, with the proofs `args` it carries.
     fn jump_with(&mut self, j: String, mut args: Vec<c::LArg>) -> c::Stmt {
+        for x in self
+            .named_at
+            .get(&j)
+            .map_or(vec![], |named| named.0.clone())
+        {
+            let given = self.seg.given.get(&x).cloned();
+            let x = given.unwrap_or_else(|| self.local(x));
+            let t = self.id(&c::TmTree::Var { x });
+            args.push(c::LArg::Term { t });
+        }
         self.leave_kept(&j, &mut args);
         c::Stmt::Jump { j, args }
     }
@@ -18267,6 +18360,7 @@ impl<'a> Body<'a> {
                 self.scoped_facts.push((x, self.level));
             }
             self.contract.push(g.local);
+            self.give_proof(g.local);
         }
         for (i, g) in values.iter().enumerate() {
             let part = c::Place::Field {
@@ -19183,6 +19277,7 @@ impl<'a> Body<'a> {
                         };
                         *name = self.local(g.local);
                         self.contract.push(g.local);
+                        self.give_proof(g.local);
                     }
                 }
                 value_slots.sort_unstable();

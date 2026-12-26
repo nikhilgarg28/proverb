@@ -1,0 +1,9 @@
+// each branch proves something of what it wrote itself, so nothing has one name
+fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }
+
+fn main() -> u32 {
+    let c = true;
+    let mut m = 1u32;
+    let r # _h = if c { m = 3; same(m) } else { m = 4; same(m) };
+    r ^ m
+}

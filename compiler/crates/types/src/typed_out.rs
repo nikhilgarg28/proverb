@@ -3038,13 +3038,23 @@ impl<'a> Emit<'a> {
         }
         // A named proof takes its proposition from the instantiated
         // signature in Core. Do not evaluate the operands a second time.
-        for &(position, token) in &call.output_names {
+        let mut names: Vec<(usize, Option<u32>)> = (call.output_names.iter())
+            .map(|&(position, token)| (position, Some(token)))
+            .collect();
+        // and so does one that a `let` around a form with branches names
+        if self.ends_a_named_form(n) {
+            names.extend(self.given_proofs(sig).map(|position| (position, None)));
+        }
+        for (position, token) in names {
             if outputs.iter().any(|(slot, _)| *slot == position) {
                 continue;
             }
-            let name = self.node(token);
+            let (name, text) = match token {
+                Some(token) => (self.node(token), self.node(token).text(self.text)),
+                None => (n, "_"),
+            };
             let ty = self.proof_from_callee(name);
-            let local = self.declare(name, name.text(self.text), ty, false);
+            let local = self.declare(name, text, ty, false);
             outputs.push((
                 position,
                 t::Give {
