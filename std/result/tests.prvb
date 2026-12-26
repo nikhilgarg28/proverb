@@ -47,3 +47,17 @@ fn flatten_and_transpose_distinguish_failure_from_absence() -> TestResult {
             && failed.transpose().unwrap_or(success(0)).err().unwrap_or(0) == 5,
     )
 }
+
+#[test]
+fn defaults_and_borrowed_errors() -> TestResult {
+    let ok: Result<i32, bool> = Ok(-3);
+    let mut bad: Result<i32, bool> = Err(true);
+    let empty = using bad.lend_mut() as r {
+        let mut it = std::result::iter_mut(r);
+        it.next().is_none()
+    };
+    let retained = using bad.lend() as r {
+        match std::result::as_ref(r).copied() { Err(e) => e.get(), Ok(_) => false }
+    };
+    expect(empty && retained && ok.unwrap_or_default() == -3 && bad.unwrap_or_default() == 0)
+}

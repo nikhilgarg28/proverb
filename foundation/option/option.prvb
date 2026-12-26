@@ -2,6 +2,7 @@
 // `foundation` (RFC 0085); `std::option` re-exports it. Its order impls
 // stay in `std`, which declares the orders.
 
+use foundation::default::Default;
 use foundation::cmp::{PartialEq, Eq};
 use foundation::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, PartialEquiv};
 
@@ -37,11 +38,6 @@ impl<T: ?Discard> Option<T> {
 }
 
 impl<T: ?Discard> Option<T> {
-    pub fn inspect(self, f: |&T|) -> (r: Self) where T: Discard gives(@(r === self)) {
-        match &self { Some(x) => f(&x), None => {} }
-        self
-    }
-
     pub fn take(&mut self) -> (old: Self) gives(@(old === self), @(final!(self) === None)) {
         let old = self;
         self = None;
@@ -78,6 +74,11 @@ impl<T: ?Discard, U: ?Discard> Option<(T, U)> {
 }
 
 impl<T> Option<T> {
+    pub fn inspect(self, f: |&T|) -> (r: Self) gives(@(r === self)) {
+        match &self { Some(x) => f(&x), None => {} }
+        self
+    }
+
     pub fn insert(&mut self, value: T) -> (r: &mut T)
         gives(@(r === value), @(final!(self) === Some(final!(r))))
     {
@@ -303,3 +304,27 @@ impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
 }
 
 impl<T: ?Discard + Eq> Eq for Option<T> {}
+
+impl<T: ?Discard> Default for Option<T> {
+    fn default() -> Self {
+        None
+    }
+}
+
+impl<T: Default> Option<T> {
+    pub fn unwrap_or_default(self) -> T {
+        match self { Some(v) => v, None => T::default() }
+    }
+
+    pub fn get_or_insert_default(&mut self) -> (r: &mut T)
+        gives(@(final!(self) === Some(final!(r))))
+    {
+        match &mut self { Some(v) => v, None => self.insert(T::default()) }
+    }
+}
+
+impl<T> Option<T> {
+    pub fn map_or_default<U: Default>(self, f: |T| -> U) -> U {
+        match self { Some(v) => f(v), None => U::default() }
+    }
+}

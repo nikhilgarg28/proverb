@@ -19,7 +19,8 @@ explicit paths in the crate root.
 
 | Module | Holds |
 |---|---|
-| `option`, `result` | `Option` and `Result`, with the methods the specification uses |
+| `option`, `result` | Value operations, defaults and scoped projections of either variant |
+| `default` | Re-exports the foundation constructor trait for unit, bool, integers and Option |
 | `marker` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, `PartialEquiv`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
@@ -242,7 +243,10 @@ Pure logical functions can carry a proof of `Dead(k)` they receive. Owned
 lending, reclaiming and returning a first-class death proof remain tracked
 in the lifetime task.
 
-The private lifetime carrier implements the checked `Charter` laws. A
+[Foundation](../foundation/lifetime/api.prvb) defines `Lifetime` and `Dead`.
+`std::lifetime` re-exports both and owns the sealed `Alive` capability,
+the lending functions and the reference handles. The private lifetime
+carrier implements the checked `Charter` laws. A
 live stake is exclusive, and ended stakes can coexist. The
 library creates a live share with `Share::create` and uses `Share::update`
 with a proof that changing live to ended preserves validity in every frame.

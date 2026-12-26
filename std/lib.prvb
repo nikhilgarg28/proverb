@@ -119,3 +119,5 @@ pub spec mod vec;
 
 #[path = "vec_impl.prvb"]
 impl mod vec;
+
+pub mod default;

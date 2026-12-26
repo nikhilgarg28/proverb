@@ -1,0 +1,147 @@
+//~ exit 42
+use foundation::lifetime::Lifetime;
+use std::lifetime::{Alive, Ref};
+use std::option;
+use std::result;
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+fn read<k: Lifetime>(r: Ref<k, Option<u32>>) -> u32 needs(&Alive<k>) {
+    option::copied(option::as_ref(r)).unwrap_or_default()
+}
+
+fn options() -> bool {
+    let mut slot: Option<u32> = None;
+    let empty = using slot.lend() as r {
+        let mut it = option::iter(r);
+        read(r) == 0 && it.next().is_none()
+    };
+    let missed = using slot.lend_mut() as r {
+        option::as_mut(r).is_none()
+    };
+    slot.get_or_insert_default() = 41;
+    using slot.lend_mut() as r {
+        let mut it = option::iter_mut(r);
+        match it.next() {
+            Some(mut x) => {
+                x.deref_mut() = 42;
+            },
+            None => {},
+        }
+    }
+    let seen = using slot.lend() as r {
+        let mut it = option::iter(r);
+        read(r) == 42 && option::copied(it.next()).unwrap_or_default() == 42 && it.next().is_none()
+    };
+    empty && missed && seen && slot.get_or_insert_default() == 42
+}
+
+fn results() -> bool {
+    let mut good: Result<u32, bool> = Ok(7);
+    let mut bad: Result<u32, bool> = Err(false);
+    using bad.lend_mut() as r {
+        match result::try_as_mut(r) {
+            Ok(Err(mut e)) => {
+                e.deref_mut() = true;
+            },
+            _ => {},
+        }
+    }
+    let failed = using bad.lend() as r {
+        let mut it = result::iter(r);
+        it.next().is_none() && match result::as_ref(r) { Ok(_) => false, Err(e) => e.get() }
+    };
+    using good.lend_mut() as r {
+        match result::try_as_mut(r) {
+            Ok(Ok(mut x)) => {
+                x.deref_mut() = 8;
+            },
+            _ => {},
+        }
+    }
+    let seen = using good.lend() as r {
+        let mut it = result::iter(r);
+        result::as_ref(r).copied().unwrap_or_default() == 8
+            && option::copied(it.next()).unwrap_or_default() == 8
+            && it.next().is_none()
+    };
+    using good.lend_mut() as r {
+        let mut it = result::iter_mut(r);
+        match it.next() {
+            Some(mut x) => {
+                x.deref_mut() = 9;
+            },
+            None => {},
+        }
+    }
+    failed && seen && good.unwrap_or_default() == 9 && bad.unwrap_or_default() == 0
+}
+
+fn defaults() -> bool {
+    let none: Option<u32> = None;
+    let bad: Result<u32, bool> = Err(false);
+    let a: u32 = none.map_or_default(|x| x);
+    let b: u32 = bad.map_or_default(|x| x);
+    let c: u32 = Some(4u32).map_or_default(|x| x);
+    let good: Result<u32, bool> = Ok(5u32);
+    let d: u32 = good.map_or_default(|x| x);
+    a == 0 && b == 0 && c == 4 && d == 5
+}
+
+fn targets() -> bool needs(Heap, Abort) {
+    let a: Box<u32, Malloc> = Box::new(1u32).or_abort();
+    let mut slot = Some(a);
+    using slot.lend_mut() as r {
+        match option::as_deref_mut(r) {
+            Some(mut x) => {
+                x.deref_mut() = 42;
+            },
+            None => {},
+        }
+    }
+    let seen = using slot.lend() as r {
+        option::copied(option::as_deref(r)).unwrap_or_default() == 42
+    };
+    let mut value: Result<Box<u32, Malloc>, bool> = match slot {
+        Some(x) => Ok(x),
+        None => Err(false),
+    };
+    using value.lend_mut() as r {
+        match result::try_as_deref_mut(r) {
+            Some(Ok(mut x)) => {
+                x.deref_mut() = 43;
+            },
+            _ => {},
+        }
+    }
+    let updated = using value.lend() as r {
+        result::as_deref(r).copied().unwrap_or_default() == 43
+    };
+    let mut bad: Result<Box<u32, Malloc>, bool> = Err(false);
+    using bad.lend_mut() as r {
+        match result::try_as_deref_mut(r) {
+            Some(Err(mut e)) => {
+                e.deref_mut() = true;
+            },
+            _ => {},
+        }
+    }
+    let retained = using bad.lend() as r {
+        match result::as_deref(r) { Err(e) => e.get(), Ok(_) => false }
+    };
+    match bad {
+        Ok(x) => {
+            let _ = x.into_inner();
+        },
+        Err(_) => {},
+    }
+    match value { Ok(x) => x.into_inner() == 43 && seen && updated && retained, Err(_) => false }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    if options() && results() && defaults() && targets() {
+        42
+    } else {
+        1
+    }
+}

@@ -41,6 +41,11 @@ pub fn replace<T: ?Discard>(dest: &mut T, value: T) -> (old: T)
     old
 }
 
+// Return the old value and leave the type's default in its place.
+pub fn take<T: std::default::Default>(dest: &mut T) -> (old: T) gives(@(old === dest)) {
+    replace(&mut dest, T::default())
+}
+
 // Exchanges the values of two places.
 pub fn swap<T: ?Discard>(a: &mut T, b: &mut T) gives(@(final!(a) === b), @(final!(b) === a)) {
     let x = a;

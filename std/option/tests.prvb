@@ -85,3 +85,43 @@ fn taking_twice_and_inserting_into_an_empty_slot() -> TestResult {
             && slot.unwrap_or(0) == 10,
     )
 }
+
+#[test]
+fn defaults_preserve_a_present_value_and_replace_an_absent_one() -> TestResult {
+    let mut slot = Some(13u32);
+    let old = std::mem::take(&mut slot);
+    let empty = slot.is_none();
+    let zero = slot.get_or_insert_default();
+    slot.get_or_insert_default() = 7;
+    let kept = slot.get_or_insert_default();
+    let mut flag = true;
+    let prior = std::mem::take(&mut flag);
+    expect(old.unwrap_or_default() == 13 && empty && zero == 0 && kept == 7 && prior && !flag)
+}
+
+struct Item {
+    n: u32,
+}
+
+impl std::clone::Clone for Item {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        Item { n: self.n }
+    }
+}
+
+#[test]
+fn clone_from_live_handles() -> TestResult {
+    let mut value = Item { n: 17 };
+    let a = using value.lend() as r {
+        match std::option::cloned(Some(r)) { Some(x) => x.n, None => 0u32 }
+    };
+    let b = using value.lend_mut() as r {
+        match std::option::cloned_mut(Some(r)) { Some(x) => x.n, None => 0u32 }
+    };
+    let good: Result<Item, bool> = Ok(Item { n: 17 });
+    let c = using good.lend() as r {
+        let ok = std::result::as_ref(r);
+        match ok.cloned() { Ok(x) => x.n, Err(_) => 0u32 }
+    };
+    expect(a == 17 && b == 17 && c == 17 && value.n == 17)
+}

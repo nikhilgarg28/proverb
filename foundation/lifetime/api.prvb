@@ -1,0 +1,67 @@
+use foundation::logical::False;
+use foundation::perm::{Asset, Charter, Share};
+
+// The key's representation is private. Freshness belongs to the rule New.
+#[attr(Lang { item: "lifetime" })]
+#[derive(Logical, Copy)]
+pub struct Lifetime {
+    asset: Asset<State>,
+}
+
+// Only the permission step End introduces this proposition.
+pub prop Dead(k: Lifetime);
+
+// The charter used to track a lifetime.
+// Empty is the identity. A live stake is exclusive. Ended
+// stakes can coexist, and incompatible combinations yield Conflict.
+#[derive(Logical, Copy)]
+enum State {
+    Empty,
+    Live,
+    Ended,
+    Conflict,
+}
+
+impl Charter for State {
+    logic fn join(a: Self, b: Self) -> Self {
+        match a {
+            State::Empty => b,
+            State::Live => match b { State::Empty => State::Live, _ => State::Conflict },
+            State::Ended => match b {
+                State::Empty => State::Ended,
+                State::Ended => State::Ended,
+                _ => State::Conflict,
+            },
+            State::Conflict => State::Conflict,
+        }
+    }
+
+    logic fn valid(a: Self) -> Prop {
+        match a { State::Conflict => False, _ => (0 === 0) }
+    }
+
+    logic fn empty() -> Self {
+        State::Empty
+    }
+
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a));
+
+    logic fn assoc(a: Self, b: Self, c: Self) -> @(
+        Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))
+    );
+
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a);
+
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a));
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty()));
+}
+
+#[attr(Erase)]
+trusted "End certifies death at the lifetime's issued resource location"
+fn certify_death<asset: Asset<State>, e: State>(
+    key: Lifetime,
+    at: @(key.asset === asset),
+    ended: Share<State, asset, e>,
+    is_ended: @(e === State::Ended),
+) -> @Dead(key);
