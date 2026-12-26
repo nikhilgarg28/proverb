@@ -12,11 +12,12 @@
 //! and a guard whose test does not itself prove what it states.
 
 use super::conditions::{lemma, not, tested};
-use super::term::{self, Along, app, args_of, beta_head, is_const};
+use super::term::{self, Along, args_of, beta_head, is_const, split_last};
 use super::{Body, R, Values, map_now, ranges};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_typed as t;
+use std::sync::Arc;
 
 /// What a path of a `match` found.
 pub(super) enum Found {
@@ -266,7 +267,7 @@ impl<'b> Body<'b> {
                 };
                 // `prop` and its proof at the variant, along the proof that the
                 // value is the variant
-                let Some((states, model)) = app(self.st, prop) else {
+                let Some((states, model)) = split_last(self.st, prop) else {
                     return Ok(None);
                 };
                 let View::Model { r, .. } = self.st.tm_view(model) else {
@@ -309,7 +310,7 @@ impl<'b> Body<'b> {
                         f: f.clone(),
                     },
                     snapshot: c::TmTree::Field {
-                        t: Box::new(snapshot.clone()),
+                        t: Arc::new(snapshot.clone()),
                         f: f.clone(),
                     },
                 };
@@ -431,7 +432,7 @@ impl<'b> Body<'b> {
         let variants = adt.ctors.iter().map(|(name, fields)| (name, fields.len()));
         let variants: Vec<(String, usize)> = variants.map(|(v, n)| (v.clone(), n)).collect();
         let (Some((states, value)), Some((_, _, args))) =
-            (app(self.st, prop), term::spine(self.st, prop))
+            (split_last(self.st, prop), term::spine(self.st, prop))
         else {
             return Ok(None);
         };

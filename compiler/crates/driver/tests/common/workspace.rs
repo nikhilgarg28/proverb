@@ -20,6 +20,8 @@ impl Workspace {
     pub fn write(&self, name: &str, contents: impl AsRef<[u8]>) {
         fs::write(self.0.join(name), contents).unwrap();
     }
+    // a test that sets up the command itself has no use for it
+    #[allow(dead_code)]
     pub fn run(&self, args: &[&str]) -> Output {
         self.command(args).output().unwrap()
     }

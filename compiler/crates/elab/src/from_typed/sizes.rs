@@ -16,6 +16,7 @@
 //!
 //! Nothing here is trusted: the proof kernel checks each definition.
 
+use super::term::split_last;
 use proverb_core::chapter13::snaps::{bounds, close, definition, domains};
 use proverb_core::chapter13::terms::{Terms, TmId as Tm, View, instantiate, map_free, mk, shift};
 use proverb_core::proof_kernel::Definition;
@@ -95,14 +96,12 @@ impl Block {
             // which motive a hypothesis or the result is of, under `depth`
             // binders of the case, and what it is applied to
             let motive = |st: &Store, t: Tm, depth: usize| {
-                let View::App { f, a } = st.tm_view(t) else {
-                    return None;
-                };
-                let View::Bound { i } = st.tm_view(f) else {
+                let (f, args) = mk::spine(st, t);
+                let ([a], View::Bound { i }) = (&args[..], st.tm_view(f)) else {
                     return None;
                 };
                 let k = (before + depth).checked_sub(1 + i as usize)?;
-                (k < types.len()).then_some((k, a))
+                (k < types.len()).then_some((k, *a))
             };
             // past the cases comes the value, which is of no motive
             let Some((of, made)) = motive(st, end, binders.len()) else {
@@ -174,7 +173,7 @@ impl Sizes<'_> {
                 }
             }
             View::Const { name, levels } if st.name(name) == "PSigma" => {
-                let levels = st.items(levels);
+                let levels = st.items(levels).to_vec();
                 if let ([a, family], View::Lam { body, .. }) =
                     (&args[..], st.tm_view(args[args.len() - 1]))
                 {
@@ -221,7 +220,7 @@ impl Sizes<'_> {
         let x = mk::bound(st, 0);
         let body = self.of(st, inner, x, depth + 1);
         // `fun x => f x` is `f`
-        if let View::App { f, a } = st.tm_view(body)
+        if let Some((f, a)) = split_last(st, body)
             && a == x
             && let Some(f) = lift(st, f, 1, 0)
         {

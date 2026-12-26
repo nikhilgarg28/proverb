@@ -1,17 +1,18 @@
 //! Dependency exposure through declarations of a library and published C APIs.
 
 use crate::{FileId, FileNames, ItemId, PackageId, Vis, World, codes};
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Span};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Owner {
     Item(ItemId),
     Impl(FileId, u32),
     ForeignMethod(FileId, u32),
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub(crate) struct SignatureUse {
     pub owner: Owner,
     pub target: ItemId,
@@ -20,7 +21,7 @@ pub(crate) struct SignatureUse {
     pub foreign: bool,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
 pub(crate) struct Implementation {
     pub owner: Owner,
     pub local_inputs: Vec<ItemId>,
@@ -32,38 +33,78 @@ fn library(world: &World, krate: PackageId) -> bool {
     world.edges(krate).is_some_and(|edge| edge.library)
 }
 
-pub(crate) fn report(world: &World, files: &mut [FileNames]) {
-    if !world.has_manifests() {
-        return;
+/// Whether anything can expose what it should not: a package depends on
+/// another, not a library of the compiler, without passing it on.
+pub(crate) fn possible(world: &World) -> bool {
+    let packages = (0..world.packages.len() as u32).map(PackageId);
+    let mut edges = packages.filter_map(|id| world.edges(id));
+    edges.any(|edges| {
+        let mut targets = edges.aliases.values();
+        targets.any(|&(target, public)| !public && !world.is_library(target))
+    })
+}
+
+impl FileNames {
+    /// Whether the declarations of two revisions of a file expose the same.
+    pub(crate) fn exposes_as(&self, other: &Self) -> bool {
+        let uses = |names: &'_ Self| -> Vec<_> {
+            let row = |u: &SignatureUse| (u.owner, u.target, u.source, u.foreign);
+            names.signature_uses.iter().map(row).collect()
+        };
+        self.public_impls == other.public_impls
+            && self.foreign_methods == other.foreign_methods
+            && uses(self) == uses(other)
     }
-    let mut by_owner = HashMap::<Owner, Vec<(FileId, SignatureUse)>>::new();
+}
+
+pub(crate) fn report(world: &World, files: &mut [FileNames]) {
+    for (file, diagnostic) in find(world, |file| &files[file.0 as usize]) {
+        files[file.0 as usize].diags.push(diagnostic);
+    }
+}
+
+/// Each place where a public declaration or a published C one mentions a
+/// package that those who use it cannot name.
+pub(crate) fn find<'n>(
+    world: &World,
+    names: impl Fn(FileId) -> &'n FileNames,
+) -> Vec<(FileId, Diagnostic)> {
+    let mut found = Vec::new();
+    if !possible(world) {
+        return found;
+    }
+    let mut reported = FastSet::default();
+    let exports = (world.imports).exports(world, |leaf, export, from, to| {
+        if library(world, from) && !world.public_path(from, to) && reported.insert((leaf, to)) {
+            let (file, span) = world.imports.leaf_span(world, leaf);
+            let message = format!("re-export of `{export}` exposes a private dependency");
+            found.push((file, exposure_error(world, from, to, span, message)));
+        }
+    });
+    let mut by_owner = FastMap::<Owner, Vec<(FileId, &SignatureUse)>>::default();
     let mut implementations = Vec::new();
     let mut foreign = VecDeque::new();
-    for (index, names) in files.iter_mut().enumerate() {
-        for reference in std::mem::take(&mut names.signature_uses) {
-            by_owner
-                .entry(reference.owner)
-                .or_default()
-                .push((FileId(index as u32), reference));
+    for file in (0..world.files.len() as u32).map(FileId) {
+        let names = names(file);
+        for reference in &names.signature_uses {
+            let uses = by_owner.entry(reference.owner).or_default();
+            uses.push((file, reference));
         }
-        implementations.append(&mut names.public_impls);
-        let file = FileId(index as u32);
+        implementations.extend(&names.public_impls);
         let krate = world.module(world.file(file).module).package;
-        for method in std::mem::take(&mut names.foreign_methods) {
+        for &method in &names.foreign_methods {
             foreign.push_back((krate, "signature", Owner::ForeignMethod(file, method)));
         }
     }
 
     let mut surface = VecDeque::new();
-    for (index, item) in world.items.iter().enumerate() {
+    for (id, item) in world.items.iter() {
         let krate = world.module(item.module).package;
         if item.vis != Vis::Public || world.edges(krate).is_none() {
             continue;
         }
-        let id = ItemId(index as u32);
         if library(world, krate)
-            && (world.imports.public_modules.contains(&item.module)
-                || world.imports.public_items.contains(&id))
+            && (exports.modules.contains(&item.module) || exports.items.contains(&id))
         {
             surface.push_back(Owner::Item(id));
         }
@@ -78,10 +119,10 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
         }
     }
 
-    let mut waiting = HashMap::<ItemId, Vec<usize>>::new();
-    let mut by_impl = HashMap::new();
+    let mut waiting = FastMap::<ItemId, Vec<usize>>::default();
+    let mut by_impl = FastMap::default();
     let mut remaining = Vec::new();
-    for (index, implementation) in implementations.iter().enumerate() {
+    for (index, &implementation) in implementations.iter().enumerate() {
         by_impl.insert(implementation.owner, implementation);
         remaining.push(implementation.local_inputs.len());
         if implementation.local_inputs.is_empty() {
@@ -92,9 +133,9 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
         }
     }
 
-    let mut authorization = HashMap::new();
-    let mut reported = HashSet::new();
-    let mut seen = HashSet::new();
+    let mut authorization = FastMap::default();
+    let mut reported = FastSet::default();
+    let mut seen = FastSet::default();
     while let Some((origin, kind, owner)) = foreign.pop_front() {
         if !seen.insert((origin, owner)) {
             continue;
@@ -111,17 +152,13 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
                 foreign.push_back((origin, kind, Owner::Item(reference.target)));
             } else if reported.insert((*file, owner, reference.target)) {
                 let name = world.crate_display_name(dependency);
-                files[file.0 as usize].diags.push(exposure_error(
-                    world,
-                    origin,
-                    dependency,
-                    reference.span,
-                    format!("published C {kind} mentions private dependency {name}"),
-                ));
+                let message = format!("published C {kind} mentions private dependency {name}");
+                let error = exposure_error(world, origin, dependency, reference.span, message);
+                found.push((*file, error));
             }
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = FastSet::default();
     while let Some(owner) = surface.pop_front() {
         if !seen.insert(owner) {
             continue;
@@ -162,19 +199,16 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
                     }
                     Owner::ForeignMethod(..) => unreachable!("foreign root in source traversal"),
                 };
-                files[file.0 as usize].diags.push(exposure_error(
-                    world,
-                    origin,
-                    dependency,
-                    reference.span,
-                    format!(
-                        "{subject} exposes `{}` from a private dependency",
-                        target.name
-                    ),
-                ));
+                let message = format!(
+                    "{subject} exposes `{}` from a private dependency",
+                    target.name
+                );
+                let error = exposure_error(world, origin, dependency, reference.span, message);
+                found.push((*file, error));
             }
         }
     }
+    found
 }
 
 pub(crate) fn is_foreign_signature(kind: Kind) -> bool {

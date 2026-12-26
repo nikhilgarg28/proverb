@@ -33,9 +33,10 @@
 //! a value that is not known to be a constructor's.
 
 use super::memo::Reach;
-use super::{Context, HashMap, Id, Kernel, Node, Result, Values};
+use super::{Context, Counts, Definition, HashMap, Id, Kernel, Node, Result, Values};
+use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
-use proverb_store::terms::Sym;
+use proverb_store::terms::{Ids, Sym};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -71,13 +72,15 @@ pub struct Inductive {
 }
 
 /// `declared` cut into what is admitted at once: a type alone, or a group.
-fn groups(declared: &[Inductive]) -> impl Iterator<Item = Result<&[Inductive]>> {
-    let mut rest = declared;
+fn groups<'i>(
+    declared: impl IntoIterator<Item = &'i Inductive>,
+) -> impl Iterator<Item = Result<Vec<&'i Inductive>>> {
+    let mut rest = declared.into_iter();
     std::iter::from_fn(move || {
-        let first = rest.first()?;
-        let (group, more) = rest.split_at(first.group.len().max(1).min(rest.len()));
-        rest = more;
-        Some(first.is_group(group).then_some(group).ok_or_else(|| {
+        let first = rest.next()?;
+        let mut group = vec![first];
+        group.extend(rest.by_ref().take(first.group.len().saturating_sub(1)));
+        Some(first.is_group(&group).then_some(group).ok_or_else(|| {
             format!(
                 "the types declared with {} are not listed together",
                 first.name
@@ -89,8 +92,8 @@ fn groups(declared: &[Inductive]) -> impl Iterator<Item = Result<&[Inductive]>> 
 impl Inductive {
     /// Whether `types`, whose first is this one, are what it is declared
     /// together with.
-    fn is_group(&self, types: &[Inductive]) -> bool {
-        let together = |i: &Inductive| {
+    fn is_group(&self, types: &[&Inductive]) -> bool {
+        let together = |i: &&Inductive| {
             (i.group == self.group) && (i.params, &i.after) == (self.params, &self.after)
         };
         let names = types.iter().map(|i| &i.name);
@@ -104,6 +107,45 @@ impl Inductive {
     /// Its type and its constructors' types.
     pub fn terms(&self) -> impl Iterator<Item = &SharedTerm> {
         std::iter::once(&self.r#type).chain(self.ctors.iter().map(|c| &c.r#type))
+    }
+
+    fn constants(&self) -> impl Iterator<Item = &str> {
+        self.terms().flat_map(SharedTerm::constants)
+    }
+}
+
+/// Where each declaration stands in the order of admission: a definition at
+/// its number, counted from one, and an inductive type at the place of the
+/// definition that it follows, or at 0 before them all. Types that share a
+/// place are in list order.
+pub(super) struct Places<'d> {
+    of: HashMap<&'d str, usize>,
+}
+
+impl<'d> Places<'d> {
+    /// Those of `definitions` and of the `inductives` declared with them.
+    pub(super) fn new(
+        definitions: &'d LayeredVec<Arc<Definition>>,
+        inductives: impl Iterator<Item = &'d Inductive>,
+    ) -> Self {
+        let definitions = definitions.iter().map(|d| d.name.as_str());
+        let mut places = Self {
+            of: definitions.zip(1..).collect(),
+        };
+        for i in inductives {
+            if let Some(at) = places.after(i) {
+                places.of.insert(&i.name, at);
+            }
+        }
+        places
+    }
+
+    /// The place of `i`, unless it follows no definition here.
+    pub(super) fn after(&self, i: &Inductive) -> Option<usize> {
+        match &i.after {
+            None => Some(0),
+            Some(d) => self.of.get(d.as_str()).copied(),
+        }
     }
 }
 
@@ -188,7 +230,7 @@ struct Recursive {
 }
 
 impl Reach for Admitted {
-    fn reach(&self) -> u32 {
+    fn reach(&self) -> Counts {
         let block = &self.block;
         let fields = |c: &AdmittedCtor| {
             let recursive = c.recursive.iter().flatten().flat_map(|r| &r.at);
@@ -199,13 +241,15 @@ impl Reach for Admitted {
         let ctors = (0..block.types()).flat_map(|b| block.ctors_of(b).iter().map(fields));
         ctors
             .chain(block.aux.iter().map(aux))
-            .fold(declared, u32::max)
+            .fold(declared, Counts::max)
     }
 }
 
-/// How many of the store's first nodes hold all of `terms`.
-fn reach<'a>(terms: impl Iterator<Item = &'a Id>) -> u32 {
-    terms.map(Reach::reach).max().unwrap_or(0)
+/// How much of a store holds all of `terms`.
+fn reach<'a>(terms: impl Iterator<Item = &'a Id>) -> Counts {
+    terms
+        .map(|t| t.reach())
+        .fold(Counts::default(), Counts::max)
 }
 
 impl Admitted {
@@ -287,7 +331,7 @@ struct Mentions {
 
 /// What a block is made from while it is checked.
 struct Making<'a> {
-    types: &'a [Inductive],
+    types: &'a [&'a Inductive],
     params: u32,
     /// Its indices' types, when it is a proposition.
     prop: Option<&'a [Id]>,
@@ -303,9 +347,10 @@ impl Kernel {
         }
         let found = match self.node(t) {
             Node::Constant(name, _) => m.names.contains(&name.sym),
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                self.mentions(m, a) || self.mentions(m, b)
+            Node::App(f, args) => {
+                self.mentions(m, f) || (self.store.args(args).iter()).any(|&a| self.mentions(m, a))
             }
+            Node::Lam(a, b) | Node::Pi(a, b) => self.mentions(m, a) || self.mentions(m, b),
             Node::Let(a, b, c) => self.mentions(m, a) || self.mentions(m, b) || self.mentions(m, c),
             Node::Local(_, ty, value) => {
                 self.mentions(m, ty) || value.is_some_and(|v| self.mentions(m, v))
@@ -326,7 +371,7 @@ impl Kernel {
         cutoff: u32,
         done: &mut HashMap<(Id, u32), Option<Id>>,
     ) -> Option<Id> {
-        if u64::from(cutoff) >= self.binders(t) {
+        if cutoff >= self.binders(t) {
             return Some(t);
         }
         if let Some(&known) = done.get(&(t, cutoff)) {
@@ -348,10 +393,12 @@ impl Kernel {
             // not below `cutoff`: `t` needs more binders than that
             Node::Bound(i) if i < cutoff + by => return None,
             Node::Bound(i) => Node::Bound(i - by),
-            Node::App(f, a) => Node::App(
-                self.lower(f, by, cutoff, done)?,
-                self.lower(a, by, cutoff, done)?,
-            ),
+            Node::App(f, args) => {
+                let f = self.lower(f, by, cutoff, done)?;
+                let args = self.store.args(args).into_iter();
+                let args: Option<Ids> = args.map(|a| self.lower(a, by, cutoff, done)).collect();
+                return Some(self.apps(f, &args?));
+            }
             Node::Lam(a, b) => Node::Lam(
                 self.lower(a, by, cutoff, done)?,
                 self.lower(b, by, cutoff + 1, done)?,
@@ -373,12 +420,11 @@ impl Kernel {
     /// The type `name` at its `params` parameters, `depth` binders below
     /// them.
     fn at_params(&mut self, name: &str, params: u32, depth: u32) -> Id {
-        let mut t = self.constant(name);
-        for p in 0..params {
-            let p = self.bound(depth + params - 1 - p);
-            t = self.app(t, p);
-        }
-        t
+        let args: Ids = (0..params)
+            .map(|p| self.bound(depth + params - 1 - p))
+            .collect();
+        let name = self.constant(name);
+        self.apps(name, &args)
     }
 
     /// `t` as a type being declared, at its parameters, `depth` binders below
@@ -388,29 +434,22 @@ impl Kernel {
     fn self_reference(
         &mut self,
         making: &mut Making<'_>,
-        mut t: Id,
+        t: Id,
         depth: u32,
     ) -> Option<(u32, Vec<Id>)> {
-        let mut at = vec![];
-        for _ in 0..making.prop.map_or(0, <[Id]>::len) {
-            let Node::App(f, arg) = self.node(t) else {
-                return None;
-            };
-            if self.mentions(&mut making.mentions, arg) {
-                return None;
-            }
-            at.push(arg);
-            t = f;
+        let indices = making.prop.map_or(0, <[Id]>::len);
+        let (head, args) = self.spine(t);
+        let (own, at) = args.split_at(args.len().checked_sub(indices)?);
+        if at.iter().any(|&arg| self.mentions(&mut making.mentions, arg)) {
+            return None;
         }
-        at.reverse();
-        let (head, _) = self.spine(t);
         let Node::Constant(name, _) = self.node(head) else {
             return None;
         };
         let names = &making.mentions.names;
         let b = names.iter().position(|n| *n == name.sym)?;
-        let own = self.at_params(&making.types[b].name, making.params, depth);
-        (t == own).then_some((b as u32, at))
+        let this = self.at_params(&making.types[b].name, making.params, depth);
+        (self.apps(head, own) == this).then(|| (b as u32, at.to_vec()))
     }
 
     /// Splits `n` Pi binders off `t`: their domains, and the body.
@@ -578,23 +617,15 @@ impl Kernel {
 
     /// Whether an admitted inductive declaration is a proposition.
     pub(super) fn is_prop(&self, t: &str) -> bool {
-        self.inductives.get(t).is_some_and(|a| a.is_prop())
+        self.inductives.get(t).is_some_and(|i| i.is_prop())
     }
 
-    /// Admit, in order, those of `inductives` that follow the definition
-    /// `after`, or precede every definition.
-    pub(super) fn admit_inductives_after(
+    /// Admit those declared, in order, each group at once.
+    pub(super) fn admit_inductives<'i>(
         &mut self,
-        inductives: &[Inductive],
-        after: Option<&str>,
+        declared: impl IntoIterator<Item = &'i Inductive>,
     ) -> Result<()> {
-        for group in groups(inductives) {
-            let group = group?;
-            if group[0].after.as_deref() == after {
-                self.admit_inductive(group)?;
-            }
-        }
-        Ok(())
+        groups(declared).try_for_each(|group| self.admit_together(&group?))
     }
 
     /// Whether `n` is an admitted definition.
@@ -605,26 +636,26 @@ impl Kernel {
     /// Whether `i` rests on an admitted definition: it follows one, or it
     /// names one.
     pub(super) fn rests_on_definition(&self, i: &Inductive) -> bool {
-        let admitted = |n: &str| self.is_definition(n);
-        let names_one = |t: &SharedTerm| t.constants().into_iter().any(admitted);
-        i.after.as_deref().is_some_and(admitted)
-            || names_one(&i.r#type)
-            || i.ctors.iter().any(|c| names_one(&c.r#type))
+        i.after.as_deref().is_some_and(|d| self.is_definition(d))
+            || i.constants().any(|n| self.is_definition(n))
     }
 
-    /// Take out an admitted inductive declaration, from a kernel that has
-    /// checked nothing with it.
-    pub(super) fn forget_inductive(&mut self, i: &Inductive) {
-        self.inductives.remove(&i.name);
-        self.inductive_types.remove(&i.name);
-        for c in &i.ctors {
-            self.ctor_of.remove(&c.name);
-        }
+    /// A constant that `i` names whose declaration comes after `place`.
+    pub(super) fn named_past<'i>(
+        &self,
+        places: &Places<'_>,
+        place: usize,
+        i: &'i Inductive,
+    ) -> Option<&'i str> {
+        i.constants().find(|&n| {
+            let declaration = self.inductive_of(n).unwrap_or(n);
+            (places.of.get(declaration)).is_some_and(|at| *at > place)
+        })
     }
 
     /// Check and add an inductive declaration (RFC 0031, RFC 0070): a type,
     /// or the types of a group (RFC 0127).
-    pub(super) fn admit_inductive(&mut self, types: &[Inductive]) -> Result<()> {
+    fn admit_together(&mut self, types: &[&Inductive]) -> Result<()> {
         // Check this entire block against itself as well as the prefix.
         // The auxiliary recursor names become known only after classification.
         let mut names = std::collections::HashSet::new();
@@ -724,7 +755,7 @@ impl Kernel {
             self.inductives.insert(
                 i.name.clone(),
                 Arc::new(Admitted {
-                    source: Arc::new(i.clone()),
+                    source: Arc::new((*i).clone()),
                     block: Arc::clone(&block),
                     at: at as u32,
                 }),
@@ -733,13 +764,24 @@ impl Kernel {
         Ok(())
     }
 
+    /// Take an admitted type away, and with it, before it is used again, the
+    /// rest of its group. Nothing that stays may name it, and no table may
+    /// hold anything worked out while it was there.
+    pub(super) fn withdraw_inductive(&mut self, i: &Inductive) {
+        self.inductive_types.remove(&i.name);
+        self.inductives.remove(&i.name);
+        for c in &i.ctors {
+            self.ctor_of.remove(&c.name);
+        }
+    }
+
     /// The declared types' constructors and the auxiliary types of their
     /// nested occurrences, each checked: a declared type's constructors are
     /// checked as written, and each nested occurrence `I Ds` adds `I`'s
     /// constructors at `Ds`, whose fields are classified the same way.
     fn admit_block(
         &mut self,
-        types: &[Inductive],
+        types: &[&Inductive],
         param_types: &[Id],
         level: u32,
         prop: Option<&[Id]>,
@@ -984,7 +1026,7 @@ impl Kernel {
             // binders
             let major = self.major(&a, x, x + ni)?;
             let major = self.apps(major, &own_indices);
-            let sort = self.intern(Node::Sort(u));
+            let sort = self.sort(u)?;
             let motive = self.pis(&[major], sort);
             let indices = self.indices_under(&a, x)?;
             binders.push(self.pis(&indices, motive));
@@ -1333,12 +1375,12 @@ mod tests {
         for name in ["List.nil", "List.rec"] {
             list.ctors[1].name = name.into();
             assert_eq!(
-                k.admit_inductive(&[list.clone()]).unwrap_err(),
+                k.admit_inductives(&[list.clone()]).unwrap_err(),
                 format!("duplicate logical definition {name}")
             );
             assert!(k.inductive_of("List").is_none());
         }
-        k.admit_inductive(&[list_inductive()]).unwrap();
+        k.admit_inductives(&[list_inductive()]).unwrap();
     }
 
     #[test]
@@ -1486,16 +1528,16 @@ mod tests {
             ],
         };
         let mut k = Kernel::default();
-        k.admit_inductive(&[list_inductive()]).unwrap();
+        k.admit_inductives(&[list_inductive()]).unwrap();
         let mut collision = rose.clone();
         collision.ctors[0].name = "Rose.rec_1".into();
         assert_eq!(
-            k.admit_inductive(&[collision]).unwrap_err(),
+            k.admit_inductives(&[collision]).unwrap_err(),
             "duplicate logical definition Rose.rec_1"
         );
         assert!(k.inductive_of("Rose").is_none());
         assert!(k.inductive_of("Rose.node").is_none());
-        k.admit_inductive(&[rose.clone()]).unwrap();
+        k.admit_inductives(&[rose.clone()]).unwrap();
         assert_eq!(k.recursor_of("Rose.rec_1"), Some(("Rose", 1)));
         assert!(k.recursor_of("Rose.rec_+1").is_none());
 
@@ -1630,7 +1672,7 @@ mod tests {
                 after: None,
                 group: vec![],
             };
-            k.admit_inductive(&[i]).unwrap();
+            k.admit_inductives(&[i]).unwrap();
         };
         container("Opt", &[&[], &["T"]]);
         container("Slot", &[&[], &["T"]]);
@@ -1806,10 +1848,10 @@ mod tests {
         .iter()
         .enumerate()
         {
-            let e = k.admit_inductives_after(wrong, None).unwrap_err();
+            let e = k.admit_inductives(wrong).unwrap_err();
             assert!(e.contains("not listed together"), "{i}: {e}");
         }
-        k.admit_inductives_after(&types, None).unwrap();
+        k.admit_inductives(&types).unwrap();
         assert_eq!(k.recursor_of("T2.rec"), Some(("T2", 2)));
         assert_eq!(k.recursor_of("T0.rec_1"), Some(("T0", 4)));
         assert_eq!(k.recursor_of("T0.rec_48"), Some(("T0", 51)));
@@ -1853,7 +1895,7 @@ mod tests {
                 eprintln!("{n} types: {what} {took:.1} ms");
             };
             timed(&mut k, "admission", &mut |k| {
-                k.admit_inductive(&types).unwrap()
+                k.admit_inductives(&types).unwrap()
             });
             let a = Arc::clone(&k.inductives["T0"].block);
             let all = |k: &mut Kernel, f: &dyn Fn(&mut Kernel, u32) -> Id| -> Vec<Id> {

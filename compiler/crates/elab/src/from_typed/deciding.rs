@@ -19,7 +19,9 @@ use super::decision::{
     After, Constructors, Decision, Into, Open, Recursor, close, close_all, has_hole, names, not,
 };
 use super::search::same_site;
-use super::term::{Tm, any, app, beta_head, head, is_const, konst, pi, replace, spine, tm};
+use super::term::{
+    Tm, any, args_of, beta_head, head, head_const, is_const, konst, pi, replace, spine, tm,
+};
 use super::trees;
 use proverb_core::chapter13::TmTree;
 use proverb_core::chapter13::snaps::Eliminator;
@@ -27,6 +29,7 @@ use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, unshift};
 use proverb_core::chapter13::tree::{self, apps, nat};
 use proverb_store::terms::Store;
 use proverb_typed as t;
+use std::sync::Arc;
 
 /// The marks. No program and no prelude has a constant of these names.
 const AT: &str = "$at";
@@ -68,10 +71,9 @@ fn marked_tree(t: &TmTree) -> Option<(&str, &TmTree)> {
 
 /// The mark at the head of `t`: its kind, what it says, and the term in it.
 fn marked(st: &Store, t: Tm) -> Option<(&'static str, Tm, Tm)> {
-    let (f, p) = app(st, t)?;
-    let (kind, what) = app(st, f)?;
-    let name = mk::as_const(st, kind)?;
+    let name = head_const(st, t)?;
     let kind = [AT, BY, NAMED].into_iter().find(|kind| *kind == name)?;
+    let [what, p] = args_of(st, t, kind)?;
     Some((kind, what, p))
 }
 
@@ -114,7 +116,7 @@ fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
     {
         return without(p, drop);
     }
-    let go = |t: &TmTree| Box::new(without(t, drop));
+    let go = |t: &TmTree| Arc::new(without(t, drop));
     match t {
         TmTree::App { f, a } => TmTree::App { f: go(f), a: go(a) },
         TmTree::Lam { domain, body } => TmTree::Lam {
@@ -296,7 +298,7 @@ impl Reader<'_, '_> {
         match marked(self.st, p) {
             Some((AT, node, p)) => {
                 let node = match self.st.tm_view(node) {
-                    View::Nat { n } => self.st.name(n).parse().ok().map(t::NodeId),
+                    View::Nat { n } => self.st.digits(n).parse().ok().map(t::NodeId),
                     _ => None,
                 };
                 return self.decide(p, open).map_err(|e| Undecided {
@@ -591,6 +593,7 @@ mod tests {
     use proverb_core::chapter13::tree::{
         app, apps, bool_ty, bound, eq, lam, nat, nat_le, nat_lt, not_prop, pi, var,
     };
+    use std::sync::Arc;
 
     /// `test::Tree`, a leaf or a node of two trees and a number.
     struct Program;
@@ -711,9 +714,9 @@ mod tests {
                 pi(not_prop(not_prop(within())), nat_le(n(), nat(4))),
             ),
             Tm::LetE {
-                ty: Box::new(konst("Nat")),
-                value: Box::new(n()),
-                body: Box::new(nat_le(bound(0), m())),
+                ty: Arc::new(konst("Nat")),
+                value: Arc::new(n()),
+                body: Arc::new(nat_le(bound(0), m())),
             },
             // `if b { n < m } else { false }`, each branch under its fact
             apps(

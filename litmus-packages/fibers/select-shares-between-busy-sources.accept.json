@@ -1,0 +1,13 @@
+{
+  "question": "Does a loop take from two receivers in turn when both always have something?",
+  "spec": [
+    "select.turns"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::{First, Turns};\n\nfn total(orders: &mut Receiver<u32>, refunds: &mut Receiver<u32>, rounds: u32) -> Result<u32, Stop> needs(&mut Suspend) {\n    let mut turns = Turns::new();                      // kept over the loop\n    let mut sum = 0u32;\n    for _ in 0u32..rounds {\n        match turns.select((&mut orders, &mut refunds))? {\n            First::A(Some(n)) => { sum = sum.wrapping_add(n); }\n            First::B(Some(n)) => { sum = sum.wrapping_sub(n); }\n            First::A(None) => return Err(Stop::Closed),\n            First::B(None) => return Err(Stop::Closed),\n        }\n    }\n    Ok(sum)\n}\n"
+  }
+}

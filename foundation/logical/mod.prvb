@@ -226,7 +226,7 @@ pub logic fn pow_next(b: Nat, e: Nat) -> @(pow(b, e + 1) === b * pow(b, e)) {
 // Twice the power, for an exponent one larger.
 pub logic fn pow2_next(e: Nat, k: Nat, next: @(k + 1 === e)) -> @(pow(2, e) === 2 * pow(2, k)) {
     let found = pow_next(2, k);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 #[decreases(e)]
@@ -248,7 +248,7 @@ pub logic fn pow2_grows(i: Nat, j: Nat, h: @(i < j)) -> @(2 * pow(2, i) <= pow(2
     let dec: @(pred(j) + 1 === j) = pred_pos(j, _);
     let last: @(pow(2, j) === 2 * pow(2, pred(j))) = pow2_next(j, pred(j), dec);
     if decide!(i === pred(j)) {
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     } else {
         let less: @(2 * pow(2, i) <= pow(2, pred(j))) = pow2_grows(i, pred(j), _);
         _
@@ -1010,7 +1010,7 @@ logic fn positions_len(n: Nat) -> @(len(positions(n)) === n) {
         let eq: @(m + 1 === n) = dec;
         let step: @(positions(n) === List::Cons(n, positions(m))) = {
             let next: @(positions(m + 1) === List::Cons(m + 1, positions(m))) = positions_step(m);
-            prove!(_) by |g: Goal| g.search(names!())
+            prove!(_) by search
         };
         let known4 = len_cons(n, positions(m));
         prove!(_) by |g: Goal| g.substitute().check()
@@ -1531,7 +1531,7 @@ pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {
 }
 
 pub logic fn trans<A: Logical, x: A, y: A, z: A>(e: @(x === y), f: @(y === z)) -> @(x === z) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B) -> @(
@@ -1541,7 +1541,7 @@ pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B)
 }
 
 pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // A proof of `false` as one of `False`, which `unreachable` takes: with a
@@ -1604,7 +1604,7 @@ pub logic fn succ_mul(k: Nat, n: Nat) -> @((k + 1) * n === k * n + n) {
 // `0 * n` is 0.
 #[decreases(n)]
 pub logic fn zero_mul(n: Nat) -> @(0 * n === 0) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Ranges count cells first. The block token records size first.
@@ -1712,7 +1712,7 @@ logic fn finish_split<A: Logical + Copy>(
         by |g: Goal| g.substitute().check();
     let back: @(skip(xs, k + 1) === tail) = {
         let found = advance_tail(left, x, tail);
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     };
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -1982,7 +1982,7 @@ pub logic fn modified_at<T: Logical + Copy>(
     let _apart = kept(xs, i, |_old: T| x, j);
     let _here = written(xs, i, |_old: T| x);
     let _same = modified_length(xs, i, |_old: T| x);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The structural map used by the models of arrays and slices.
@@ -2422,4 +2422,203 @@ pub logic fn join_at_split<X: Logical + Copy>(
             === xs,
         roundtrip(xs, i, h),
     )
+}
+
+// What follows the front of an `append`.
+pub logic fn skip_front<X: Logical + Copy>(a: List<X>, b: List<X>) -> @(
+    skip(append(a, b), len(a)) === b
+) {
+    match a {
+        List::Nil => prove!(_)
+            by |g: Goal| g.simplify(names!(len_nil, append_nil, skip_start)).check(),
+        List::Cons(_, rest) => {
+            let ih = skip_front(rest, b);
+            prove!(_)
+                by |g: Goal| g.substitute().simplify(names!(len_cons, append_cons, skip_cons_succ))
+                    .check()
+        },
+    }
+}
+
+// What `a` puts at the front of an `append`.
+pub logic fn take_front<X: Logical + Copy>(a: List<X>, b: List<X>) -> @(
+    take(append(a, b), len(a)) === a
+) {
+    match a {
+        List::Nil => {
+            let none: @(take(b, 0) === List::Nil) = match b {
+                List::Nil => take_nil<X>(0),
+                List::Cons(y, ys) => take_cons_zero(y, ys, 0, _),
+            };
+            prove!(_) by |g: Goal| g.simplify(names!(len_nil, append_nil)).check()
+        }
+        List::Cons(_, rest) => {
+            let ih = take_front(rest, b);
+            prove!(_)
+                by |g: Goal| g.substitute().simplify(names!(len_cons, append_cons, take_cons_succ))
+                    .check()
+        },
+    }
+}
+
+// Moving one element from the second list to the end of the first.
+pub logic fn append_step<X: Logical + Copy>(a: List<X>, x: X, b: List<X>) -> @(
+    append(append(a, List::Cons(x, List::Nil)), b) === append(a, List::Cons(x, b))
+) {
+    match a {
+        List::Nil => prove!(_) by |g: Goal| g.simplify(names!(append_nil, append_cons)).check(),
+        List::Cons(_, rest) => {
+            let ih = append_step(rest, x, b);
+            prove!(_) by |g: Goal| g.substitute().simplify(names!(append_cons)).check()
+        },
+    }
+}
+
+// The list from position `j` on starts with element `j`.
+pub logic fn suffix_at<X: Logical + Copy>(xs: List<X>, j: Nat, h: @(j < len(xs))) -> @(
+    skip(xs, j) === List::Cons(get(xs, j) # (h), skip(xs, j + 1))
+) {
+    let parts = indexed_parts(xs, j, h);
+    let size: @(len(take(xs, j)) === j) = len_take(xs, j, _);
+    let cut = skip_front(take(xs, j), List::Cons(get(xs, j) # (h), skip(xs, j + 1)));
+    let moved: @(
+        skip(append(take(xs, j), List::Cons(get(xs, j) # (h), skip(xs, j + 1))), j)
+            === List::Cons(get(xs, j) # (h), skip(xs, j + 1))
+    ) =
+        subst(
+            size,
+            |n: Nat| skip(append(take(xs, j), List::Cons(get(xs, j) # (h), skip(xs, j + 1))), n)
+                === List::Cons(get(xs, j) # (h), skip(xs, j + 1)),
+            cut,
+        );
+    trans(congr(parts, |l: List<X>| skip(l, j)), moved)
+}
+
+// One more element at the front is the element after them.
+pub logic fn prefix_step<X: Logical + Copy>(xs: List<X>, j: Nat, h: @(j < len(xs))) -> @(
+    take(xs, j + 1) === append(take(xs, j), List::Cons(get(xs, j) # (h), List::Nil))
+) {
+    let x = get(xs, j) # (h);
+    let front = append(take(xs, j), List::Cons(x, List::Nil));
+    let rest = skip(xs, j + 1);
+    let parts = indexed_parts(xs, j, h);
+    let joined = append_step(take(xs, j), x, rest);
+    let whole: @(xs === append(front, rest)) = trans(parts, sym(joined));
+    let size: @(len(front) === j + 1) =
+        trans(len_snoc(take(xs, j), x), congr(len_take(xs, j, _), |n: Nat| n + 1));
+    let cut: @(take(append(front, rest), j + 1) === front) =
+        subst(size, |n: Nat| take(append(front, rest), n) === front, take_front(front, rest));
+    trans(congr(whole, |l: List<X>| take(l, j + 1)), cut)
+}
+
+// All elements at the front are the whole list.
+pub logic fn take_all<X: Logical + Copy>(xs: List<X>) -> @(take(xs, len(xs)) === xs) {
+    match xs {
+        List::Nil => take_nil<X>(len<X>(List::Nil)),
+        List::Cons(x, rest) => {
+            let ih = take_all(rest);
+            let size = len_cons(x, rest);
+            let step = take_cons_succ(x, rest, len(rest));
+            let kept = congr(ih, |l: List<X>| List::Cons(x, l));
+            subst(
+                sym(size),
+                |n: Nat| take(List::Cons(x, rest), n) === List::Cons(x, rest),
+                trans(step, kept),
+            )
+        },
+    }
+}
+
+// Element `n + 1` is element `n` of what follows the first one.
+pub logic fn get_next<X: Logical + Copy>(
+    x: X,
+    rest: List<X>,
+    n: Nat,
+    b: @(n + 1 < len(List::Cons(x, rest))),
+    c: @(n < len(rest)),
+) -> @(get(List::Cons(x, rest), n + 1) # (b) === get(rest, n) # (c)) {
+    let y = get(rest, n) # (c);
+    let after = skip(rest, n + 1);
+    let suffix: @(skip(List::Cons(x, rest), n + 1) === List::Cons(y, after)) =
+        trans(skip_cons_succ(x, rest, n), suffix_at(rest, n, c));
+    get_from_suffix(List::Cons(x, rest), n + 1, y, after, b, suffix)
+}
+
+// The two counts of a list's elements agree.
+pub logic fn length_is_len<X: Logical + Copy>(xs: List<X>) -> @(length(xs) === len(xs)) {
+    match xs {
+        List::Nil => {
+            let none = len_nil<X>();
+            let zero: @(length<X>(List::Nil) === 0) = _;
+            _
+        }
+        List::Cons(x, rest) => {
+            let ih = length_is_len(rest);
+            let a = len_cons(x, rest);
+            let b: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+            _
+        },
+    }
+}
+
+// So do the two ways to read one of them.
+pub logic fn read_is_get<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    h: @(i < length(xs)),
+    b: @(i < len(xs)),
+) -> @(read_at(xs, i, h) === get(xs, i) # (b)) {
+    match xs {
+        List::Nil => {
+            let none = len_nil<X>();
+            unreachable(_)
+        }
+        List::Cons(x, rest) => {
+            let all: @(
+                forall |h: @(i < length(List::Cons(x, rest)))|
+                    forall |b: @(i < len(List::Cons(x, rest)))|
+                        read_at(List::Cons(x, rest), i, h) === get(List::Cons(x, rest), i) # (b)
+            ) =
+                index_cases(
+                    |k: Nat| forall |h: @(k < length(List::Cons(x, rest)))|
+                        forall |b: @(k < len(List::Cons(x, rest)))|
+                            read_at(List::Cons(x, rest), k, h)
+                                === get(List::Cons(x, rest), k) # (b),
+                    i,
+                    |_h, b| {
+                        let first = skip_cons_zero(x, rest, 0, _);
+                        sym(get_from_suffix(List::Cons(x, rest), 0, x, rest, b, first))
+                    },
+                    |n: Nat| |_h, b| {
+                        let size = len_cons(x, rest);
+                        let more: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                        let hr: @(n < length(rest)) = _;
+                        let br: @(n < len(rest)) = _;
+                        let ih = read_is_get(rest, n, hr, br);
+                        let same = get_next(x, rest, n, b, br);
+                        trans(ih, sym(same))
+                    },
+                );
+            all(h, b)
+        },
+    }
+}
+
+// What holds of 0, and of `n + 1` whenever it holds of `n`, holds of each `i`.
+#[decreases(i)]
+pub logic fn induction(
+    p: Nat -> Prop,
+    i: Nat,
+    z: @(p(0)),
+    s: @(forall |n: Nat| p(n) ==> p(n + 1)),
+) -> @(p(i)) {
+    if decide!(i === 0) {
+        let h: @(0 === i) = _;
+        subst(h, p, z)
+    } else {
+        let dec: @(pred(i) + 1 === i) = pred_pos(i, _);
+        let before: @(p(pred(i))) = induction(p, pred(i), z, s);
+        let next: @(p(pred(i) + 1)) = s(pred(i), before);
+        subst(dec, p, next)
+    }
 }

@@ -254,6 +254,7 @@ impl B {
             tys: b.tys,
             terms: b.terms,
             kind: t::DeclKind::Fn(t::FnDecl {
+                passed_on: vec![],
                 type_params: vec![],
                 wheres: vec![],
                 generic: vec![],
@@ -1915,6 +1916,7 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Fn(t::FnDecl {
+            passed_on: vec![],
             wheres: vec![],
             type_params: vec![t::TyParam {
                 name: "Self".into(),
@@ -2196,8 +2198,8 @@ fn a_quantifier_binds_by_position_across_an_implication() {
     let p = checks(&[d]);
     let sig = &p.fns.iter().find(|f| f.0 == "app::f").unwrap().1;
     let pi = |d: c::TmTree, b: c::TmTree| c::TmTree::Pi {
-        domain: Box::new(d),
-        body: Box::new(b),
+        domain: Arc::new(d),
+        body: Arc::new(b),
     };
     // Under the implication's own binder, `k` is one further out.
     let expected = pi(
@@ -2264,8 +2266,8 @@ fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
         k::c("Bool.true", &[]),
     );
     let pi = |d: c::TmTree, b: c::TmTree| c::TmTree::Pi {
-        domain: Box::new(d),
-        body: Box::new(b),
+        domain: Arc::new(d),
+        body: Arc::new(b),
     };
     let expected = k::and_prop(pi(le.clone(), is.clone()), pi(is, le));
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
@@ -2810,22 +2812,22 @@ fn a_logic_if_on_a_decided_proposition_tests_its_decider() {
     let decided = |i| k::nat_op("Nat.beq", x(i), k::nat(0));
     let bool_ty = || k::c("Bool", &[]);
     let motive = c::TmTree::Lam {
-        domain: Box::new(bool_ty()),
-        body: Box::new(c::TmTree::Pi {
-            domain: Box::new(k::eq(bool_ty(), decided(1), x(0))),
-            body: Box::new(k::c("Nat", &[])),
+        domain: Arc::new(bool_ty()),
+        body: Arc::new(c::TmTree::Pi {
+            domain: Arc::new(k::eq(bool_ty(), decided(1), x(0))),
+            body: Arc::new(k::c("Nat", &[])),
         }),
     };
     let arm = |value, body| c::TmTree::Lam {
-        domain: Box::new(c::TmTree::IsBool {
-            t: Box::new(decided(0)),
+        domain: Arc::new(c::TmTree::IsBool {
+            t: Arc::new(decided(0)),
             value,
         }),
-        body: Box::new(body),
+        body: Arc::new(body),
     };
     let value = c::TmTree::Lam {
-        domain: Box::new(k::c("Nat", &[])),
-        body: Box::new(k::apps(
+        domain: Arc::new(k::c("Nat", &[])),
+        body: Arc::new(k::apps(
             k::c("Bool.rec", &[1]),
             [
                 motive,
@@ -2899,8 +2901,8 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
     assert_eq!(
         d.value,
         k::lower_closed(&c::TmTree::Lam {
-            domain: Box::new(k::c("Nat", &[])),
-            body: Box::new(k::nat_op(
+            domain: Arc::new(k::c("Nat", &[])),
+            body: Arc::new(k::nat_op(
                 "Nat.add",
                 c::TmTree::Bound { i: 0 },
                 c::TmTree::Bound { i: 0 }
@@ -3322,17 +3324,17 @@ fn a_logical_field_is_its_recursors_projection() {
         .expect("defined");
     let credits = || k::c("app::Credits", &[]);
     let value = c::TmTree::Lam {
-        domain: Box::new(credits()),
-        body: Box::new(k::apps(
+        domain: Arc::new(credits()),
+        body: Arc::new(k::apps(
             k::c("app::Credits.rec", &[1]),
             [
                 c::TmTree::Lam {
-                    domain: Box::new(credits()),
-                    body: Box::new(k::c("Nat", &[])),
+                    domain: Arc::new(credits()),
+                    body: Arc::new(k::c("Nat", &[])),
                 },
                 c::TmTree::Lam {
-                    domain: Box::new(k::c("Nat", &[])),
-                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                    domain: Arc::new(k::c("Nat", &[])),
+                    body: Arc::new(c::TmTree::Bound { i: 0 }),
                 },
                 c::TmTree::Bound { i: 0 },
             ],
@@ -3399,23 +3401,23 @@ fn a_logic_match_is_the_recursor() {
     let opt = || k::app(k::c("app::Opt", &[]), nat());
     // None: `other` is `Opt.None Nat`, and the body is 0.
     let none = c::TmTree::LetE {
-        ty: Box::new(opt()),
-        value: Box::new(k::app(k::c("app::Opt.None", &[]), nat())),
-        body: Box::new(k::nat(0)),
+        ty: Arc::new(opt()),
+        value: Arc::new(k::app(k::c("app::Opt.None", &[]), nat())),
+        body: Arc::new(k::nat(0)),
     };
     let some = c::TmTree::Lam {
-        domain: Box::new(nat()),
-        body: Box::new(c::TmTree::Bound { i: 0 }),
+        domain: Arc::new(nat()),
+        body: Arc::new(c::TmTree::Bound { i: 0 }),
     };
     let value = c::TmTree::Lam {
-        domain: Box::new(opt()),
-        body: Box::new(k::apps(
+        domain: Arc::new(opt()),
+        body: Arc::new(k::apps(
             k::c("app::Opt.rec", &[1]),
             [
                 nat(),
                 c::TmTree::Lam {
-                    domain: Box::new(opt()),
-                    body: Box::new(nat()),
+                    domain: Arc::new(opt()),
+                    body: Arc::new(nat()),
                 },
                 none,
                 some,
@@ -3503,8 +3505,8 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         .expect("defined");
     let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
     let lam = |d: c::TmTree, b: c::TmTree| c::TmTree::Lam {
-        domain: Box::new(d),
-        body: Box::new(b),
+        domain: Arc::new(d),
+        body: Arc::new(b),
     };
     // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => h
     let cons = lam(nat(), lam(nats(), lam(nat(), c::TmTree::Bound { i: 2 })));
@@ -3714,8 +3716,8 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         .expect("defined");
     let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
     let lam = |d: c::TmTree, b: c::TmTree| c::TmTree::Lam {
-        domain: Box::new(d),
-        body: Box::new(b),
+        domain: Arc::new(d),
+        body: Arc::new(b),
     };
     // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => ih + 1
     let cons = lam(

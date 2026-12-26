@@ -169,6 +169,56 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .logical _ | .any _ _ (.logical _) => pure .erased
   | .any bs _ body => return .package (← rty P body) (← packageGroups P bs)
 
+/-- Whether a runtime type leaves out a type that has no value at run time,
+at any depth: then distinct core types have it. -/
+partial def RTy.hides : RTy → Bool
+  | .erased => true
+  | .ptr t | .array t _ | .slice t | .package t _ => t.hides
+  | .tuple ts .. | .named _ ts => ts.any RTy.hides
+  | .fnPtr ps r => ps.any (·.2.hides) || r.hides
+  | _ => false
+
+def instanceName (g : String) (keys : List RTy) (chosen : List String := []) : String :=
+  if keys.isEmpty then g else
+    let by' := if chosen.isEmpty then "" else "; " ++ ", ".intercalate chosen
+    g ++ "<" ++ ", ".intercalate (keys.map RTy.show) ++ by' ++ ">"
+
+mutual
+
+/-- The implementations that tell apart the instances of one definition at
+closed types `ts`, with the evidence `es` for its bounds there. The runtime
+types do, unless one of them leaves out a type: an implementation chosen for
+that type may still run. What a body does depends on such a type only
+through evidence: its own, and that which a type it names carries
+(`core.check.evidence`). -/
+partial def chosen (P : Kernel.Program) (ts : List Kernel.Ty) (es : List Kernel.Ev) :
+    Except String (List String) := do
+  if !(← ts.mapM (rty P)).any RTy.hides then return []
+  return (← ts.mapM (chosenIn P)).flatten ++ (← es.filterMapM (chosenBy P))
+
+/-- The implementations in the evidence that the type `t` carries. -/
+partial def chosenIn (P : Kernel.Program) (t : Kernel.Ty) : Except String (List String) := do
+  match t with
+  | .ptr u | .array u _ | .slice u | .any _ _ u => chosen P [u] []
+  | .tuple ts .. => chosen P ts []
+  | .fnPtr _ ps r => chosen P (ps ++ [r]) []
+  | .named _ ts _ es => chosen P ts es
+  | _ => pure []
+
+/-- The implementation `e` names, at its types. -/
+partial def chosenBy (P : Kernel.Program) (e : Kernel.Ev) : Except String (Option String) := do
+  match e with
+  | .impl name ts _ reqs =>
+    pure (some (instanceName name (← ts.mapM (rty P)) (← chosen P ts reqs)))
+  | .bound .. => pure none
+
+end
+
+/-- The name of `g` at closed types, which tells its instances apart. -/
+def closedName (P : Kernel.Program) (g : String) (ts : List Kernel.Ty) (es : List Kernel.Ev := []) :
+    Except String String := do
+  pure (instanceName g (← ts.mapM (rty P)) (← chosen P ts es))
+
 /-- The core type of a runtime type: what is needed to lay it out. -/
 partial def RTy.toTy : RTy → Kernel.Ty
   | .int b s => .int b s false
@@ -447,10 +497,20 @@ inductive Table where
   | record
   deriving BEq, Inhabited
 
-/-- The name of the static of `k` at the runtime type `rt`. -/
-def Table.staticName : Table → RTy → String
-  | .members b, rt => s!"{Print.bound b} table for {rt.show}"
-  | .record, rt => s!"record for {rt.show}"
+/-- `t`, and the implementations that tell it apart from the types of its
+runtime type (`chosen`), with the evidence `es` for a trait. -/
+def shownAt (P : Kernel.Program) (t : Kernel.Ty) (es : List Kernel.Ev) : Except String String := do
+  let by' ← chosen P [t] es
+  pure ((← rty P t).show ++ if by'.isEmpty then "" else "; " ++ ", ".intercalate by')
+
+/-- The name of the static of `k` at the closed type `t`, with the type's
+evidence for a member table's trait. -/
+def Table.staticName (P : Kernel.Program) (k : Table) (t : Kernel.Ty) (es : List Kernel.Ev) :
+    Except String String := do
+  let of ← shownAt P t es
+  pure <| match k with
+    | .members b => s!"{Print.bound b} table for {of}"
+    | .record => s!"record for {of}"
 
 /-- The name of the drop entry of the records of types with no cleanup. -/
 def recordDropNone : String := "$drop.none"
@@ -535,7 +595,8 @@ structure Instance where
   kind : Kind := .inst
   /-- The evidence for the bounds of its type parameters at `types`
   (`core.check.evidence`); for a member table's entry, the receiver's
-  evidence for the trait. Canonical, so the key leaves it out. -/
+  evidence for the trait. The key names it where the types do not decide it
+  (`chosen`). -/
   evidence : List Kernel.Ev := []
 
 /-- An enum that is one pointer and has no tag at some type arguments. -/
@@ -685,16 +746,12 @@ def newLocal (name : String) (t : RTy) : FxM Nat := do
 def temp (t : RTy) : FxM Nat := do
   newLocal s!"$t{(← get).locals.size}" t
 
-def instanceName (g : String) (keys : List RTy) : String :=
-  if keys.isEmpty then g else g ++ "<" ++ ", ".intercalate (keys.map RTy.show) ++ ">"
-
 /-- The instance of a function at type arguments. A primitive operation has
 none: its calls are machine operations (`intrinsic`). -/
 def callee (g : String) (types : List Kernel.Ty) (evidence : List Kernel.Ev := []) : FxM String := do
   if (P.fns.lookup g).any (·.intrinsic.isSome) then
     throw (EraseError.of (unsupported "a primitive operation used as a function value"))
-  let keys ← types.mapM (rtyM P)
-  let key := instanceName g keys
+  let key ← liftM (closedName P g types evidence)
   let fx ← get
   if !(fx.callees.any (·.key == key)) then
     set { fx with callees := fx.callees.push { name := g, types, key, evidence } }
@@ -767,7 +824,7 @@ def cleanup (t : Kernel.Ty) : FxM Bool := do
 
 /-- The instance of the drop glue of the closed type `t`. -/
 def glue (t : Kernel.Ty) : FxM String := do
-  let key := instanceName glueName [← rtyM P t]
+  let key ← liftM (closedName P glueName [t])
   let fx ← get
   if !(fx.callees.any (·.key == key)) then
     set { fx with callees := fx.callees.push { name := glueName, types := [t], key, kind := .glue } }
@@ -869,7 +926,11 @@ partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
 def mentionsParam : Kernel.Ty → Bool :=
   anyComponent fun | .param _ => true | _ => false
 
-/-- A key for a type, up to its indices (which do not change a layout). -/
+mutual
+
+/-- A key for a type, up to its indices (which do not change a layout). A
+logical type has one key: the evidence a type carries tells apart those at
+which it behaves differently. -/
 partial def tyKey : Kernel.Ty → String
   | .int w s _ => s!"int {w} {s}"
   | .bool => "bool"
@@ -882,7 +943,8 @@ partial def tyKey : Kernel.Ty → String
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
   | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
-  | .named n ts _ _ => s!"named {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
+  | .named n ts _ es =>
+    s!"named {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ") (" ++ ", ".intercalate (es.map evKey) ++ ")"
   | .fnPtr _ ps r => "fn (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
   | .externFn ps r => "extern (" ++ ", ".intercalate (ps.map tyKey) ++ s!") {tyKey r}"
   | .assoc I n ts _ _ => s!"assoc {I} {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
@@ -894,6 +956,13 @@ partial def tyKey : Kernel.Ty → String
       I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
     s!"any ({", ".intercalate b}) {ls.length} ({tyKey body})"
 
+/-- A key for evidence, up to indices. -/
+partial def evKey : Kernel.Ev → String
+  | .impl n ts _ rs =>
+    s!"impl {n} (" ++ ", ".intercalate (ts.map tyKey) ++ ") (" ++ ", ".intercalate (rs.map evKey) ++ ")"
+  | .bound t k via => s!"bound ({tyKey t}) {k} {via}"
+
+end
 
 def bytePtr : RTy := .ptr (.int 8 false)
 
@@ -919,6 +988,35 @@ def boundAt (b : Kernel.Bound) (params : List Kernel.TyParam) (s : List (String 
 first path of supertraits to it (`core.check.evidence`). -/
 def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (b : Kernel.Bound) : Option Kernel.Ev :=
   P.broughtEv p es fun c => c.trait == b.trait && c.args.map (normTy P) == b.args
+
+/-- Whether a place of this type, or of a part of this tuple of places, is held
+as a descriptor. -/
+partial def hasDescriptor (t : Kernel.Ty) : Bool :=
+  match t with
+  | .tuple ts .. => ts.any hasDescriptor
+  | t => match descriptor P t with
+    | .ok has => has
+    | .error _ => true
+
+/-- Whether a shared body can have `types` for `params`, whose bounds they meet
+by `evidence` (the compiler's `Cx::fits_shared`). It holds a place of its
+parameter's type, or of an associated type of one, as one address, so a type
+whose places have a descriptor is not given to one. -/
+def fitsShared (params : List Kernel.TyParam) (types : List Kernel.Ty)
+    (evidence : List Kernel.Ev) : Bool :=
+  if types.any (hasDescriptor P) then false
+  else match bindTypes' params types with
+    | .error _ => false
+    | .ok s =>
+      let evs := evidenceFor params evidence
+      (params.zip types).all fun (p, t) => (boundRefs P p).all fun b =>
+        match traitDecl P b.trait with
+        | .error _ => false
+        | .ok d =>
+          let e := broughtEv P p ((evs.lookup p.name).getD []) b
+          let b := boundAt P b params s evs
+          d.maybeLinearAssocs.all fun a =>
+            !hasDescriptor P (normTy P (.assoc b.trait a (t :: b.args) [] e.toList))
 
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
@@ -1553,7 +1651,7 @@ def sharedCallee (g : String) : FxM String := do
 function's, added when new. -/
 def addTable (k : Table) (t : Kernel.Ty) (evidence : List Kernel.Ev := []) : FxM Unit := do
   let fx ← get
-  if !(fx.tables.any fun (j, u, _) => j == k && tyKey u == tyKey t) then
+  if !(fx.tables.any fun (j, u, es) => j == k && tyKey u == tyKey t && es.map evKey == evidence.map evKey) then
     set { fx with tables := fx.tables.push (k, t, evidence) }
 
 /-- The drop entry of every record of a type with no cleanup. -/
@@ -1623,8 +1721,7 @@ def entryTable (b : Kernel.Bound) (u : Kernel.Ty) (e : Option Kernel.Ev := none)
       if (← isDyn u) || (← b.args.anyM isDyn) then
         throw (EraseError.of (unsupported "a bound at a type argument that is not a parameter"))
       addTable (.members b) u e.toList
-      let rt ← rtyM P u
-      pure (IValue.address ⟨.static ((Table.members b).staticName rt), []⟩)
+      pure (IValue.address ⟨.static (← liftM ((Table.members b).staticName P u e.toList)), []⟩)
   entryByteCast P v (.table b.trait)
 
 /-- The drop entry of the record of the dynamic type `t`, not a type
@@ -1667,8 +1764,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
   if let some o := (← sh).built.lookup (tyKey t) then return o
   let o ← if !(← isDyn t) then do
       addTable .record t
-      let rt ← rtyM P t
-      entryByteCast P (.address ⟨.static (Table.record.staticName rt), []⟩) (.record 0)
+      entryByteCast P (.address ⟨.static (← liftM (Table.record.staticName P t [])), []⟩) (.record 0)
     else do
       let (size, align) ← witness P t
       let all := match t with
@@ -1859,6 +1955,18 @@ def Bind.toPlace : Bind → PlaceL
   | .erased t => .erased t
   | .dyn l t => .dyn l t
 
+/-- The leaves of a nested borrowed tuple, each beside the part of `whole`, a
+value of the same type in one place, that belongs to it. -/
+partial def groupLeaves (bs : List Bind) (whole : IPlace) : List (IPlace × IPlace) :=
+  let runtime := bs.filter fun b => !(b matches .erased _)
+  runtime.zipIdx.flatMap fun (b, i) =>
+    let field : IPlace := { whole with path := whole.path ++ [.field i] }
+    match b with
+    | .group children _ => groupLeaves children field
+    | .place p _ => [(p.ir, field)]
+    -- `readGroup` and `lendPlaces` refuse any other leaf
+    | _ => []
+
 partial def readGroup (bs : List Bind) (t : Kernel.Ty) : LM (Option IOperand) := do
   let rt ← liftE (rty P t)
   if !rt.isRuntime then return none
@@ -1869,7 +1977,7 @@ partial def readGroup (bs : List Bind) (t : Kernel.Ty) : LM (Option IOperand) :=
     | .group children ty =>
       if let some o ← readGroup children ty then ops := ops ++ [o]
     | .erased _ => pure ()
-    | _ => throwE (unsupported "a non-concrete shared tuple leaf")
+    | _ => throwE (unsupported "a non-concrete leaf of a borrowed tuple")
   let tmp ← liftM (temp rt)
   emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
   pure (some (.read ⟨tmp, []⟩))
@@ -2150,31 +2258,35 @@ def resolve (f : Target KTm KTy) :
   let some (g, types, evs, params, ret, _) ← targetEv P f | pure none
   pure (some (← liftM (callee P g types evs), params, ret))
 
-/-- A shared group is passed as its original leaf addresses, in order. -/
-partial def sharedPlaces : PlaceL → LM (List IArg)
+def lend (mode : Mode) (p : IPlace) : IArg :=
+  if mode == .mut then .mutable p else .shared p
+
+/-- The arguments that lend a place in `mode`. A tuple is lent as its parts,
+however deep they lie: parts of one place, or places apart. -/
+partial def lendPlaces (mode : Mode) : PlaceL → LM (List IArg)
   | .erased _ => pure []
-  | .group bs _ => do return (← bs.mapM fun b => sharedPlaces b.toPlace).flatten
+  | .group bs _ => do return (← bs.mapM fun b => lendPlaces mode b.toPlace).flatten
   | .split ps (.tuple ts ..) => do
     if ts.isEmpty then
       let tmp ← liftM (temp (.tuple []))
       emit (.assign ⟨tmp, []⟩ (.use .unit))
-      return [.shared ⟨tmp, []⟩]
+      return [lend mode ⟨tmp, []⟩]
     let mut out := []
     for (op, t) in ps.zip ts do
-      if let some p := op then out := out ++ (← sharedPlaces (.whole p t))
+      if let some p := op then out := out ++ (← lendPlaces mode (.whole p t))
     return out
   | .whole path (.tuple (t :: ts) ..) => do
     let mut i := 0
     let mut out := []
     for ty in t :: ts do
       if (← liftE (rty P ty)).isRuntime then
-        out := out ++ (← sharedPlaces (.whole (path.then (.field i)) ty))
+        out := out ++ (← lendPlaces mode (.whole (path.then (.field i)) ty))
         i := i + 1
     return out
   | .whole p t => do
-    if (← liftE (rty P t)).isRuntime then return [.shared p.ir]
+    if (← liftE (rty P t)).isRuntime then return [lend mode p.ir]
     return []
-  | _ => throwE (unsupported "a non-concrete shared tuple leaf")
+  | _ => throwE (unsupported "a non-concrete leaf of a borrowed tuple")
 
 def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
   | .val o => do
@@ -2184,36 +2296,18 @@ def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
     | none => pure []
   | .group ps .. | .shrs ps => do
     if mode != .shr then throwE (unsupported "a shared group in another mode")
-    return (← ps.mapM fun p => do sharedPlaces P (← place P p)).flatten
+    return (← ps.mapM fun p => do lendPlaces P mode (← place P p)).flatten
   | .muts ps => do
-    if mode == .val then throwE (unsupported "an argument of another mode than its parameter")
-    let lend := fun p => if mode == .mut then IArg.mutable p else IArg.shared p
-    let .tuple elems .. := t | throwE (unsupported "a tuple of places for a parameter not a tuple")
-    let mut out := []
-    for (p, et) in ps.zip elems do
-      if !(← liftE (rty P et)).isRuntime then continue
-      let .whole path _ ← place P p
-        | throwE (unsupported "a part of a tuple of places that is not whole")
-      out := out ++ [lend path.ir]
-    pure out
+    if mode != .mut then throwE (unsupported "an argument of another mode than its parameter")
+    return (← ps.mapM fun p => do lendPlaces P mode (← place P p)).flatten
   | .shr p | .mut p => do
     if mode == .val then throwE (unsupported "an argument of another mode than its parameter")
-    let lend := fun p => if mode == .mut then IArg.mutable p else IArg.shared p
-    if mode == .shr then
-      if let .tuple (_ :: _) .. := t then return ← sharedPlaces P (← place P p)
     match t, ← place P p with
-    | _, .erased _ => pure []
-    | .tuple elems .., .whole path _ => do
-      let rts ← elems.mapM fun t => liftE (rty P t)
-      let mut out := []
-      for (rt, i) in rts.zipIdx do
-        if rt.isRuntime then out := out ++ [lend (path.then (.field (runtimePosition rts i))).ir]
-      pure out
-    | .tuple _ .., .split parts _ => pure ((parts.filterMap id).map fun p => lend p.ir)
-    | _, .whole path pt => do
-      if (← liftE (rty P pt)).isRuntime then pure [lend path.ir] else pure []
+    -- the empty tuple has no part to lend
+    | .tuple [] .., _ => pure []
+    | _, .payload .. | _, .dynPayload .. => throwE (unsupported "lending a payload")
     | _, .dyn .. => throwE (unsupported "lending a place of a generic type")
-    | _, _ => throwE (unsupported "lending a split place or a payload")
+    | _, place => lendPlaces P mode place
 
 def args (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy)) :
     LM (List IArg) := do
@@ -2621,9 +2715,8 @@ def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) :
 def staticTable (k : Table) (t : Kernel.Ty) (pointee : RTy) (e : Option Kernel.Ev := none) :
     LM IOperand := do
   liftM (addTable k t e.toList)
-  let rt ← liftE (rty P t)
   let tmp ← liftM (temp (.ptr pointee))
-  emit (.assign ⟨tmp, []⟩ (.address ⟨.static (k.staticName rt), []⟩))
+  emit (.assign ⟨tmp, []⟩ (.address ⟨.static (← liftE (k.staticName P t e.toList)), []⟩))
   pure (.read ⟨tmp, []⟩)
 
 def tableAddress (b : Kernel.Bound) (t : Kernel.Ty) (e : Option Kernel.Ev := none) : LM IOperand :=
@@ -3032,6 +3125,14 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
         for (part, i) in ins.zipIdx do
           emit (.assign part.ir (.use (.read ⟨tmp, [.field i]⟩)))
       pure (some (.use (.read ⟨old, []⟩)))
+    | .group bs pt => do
+      let some old ← readGroup P bs pt | pure none
+      if let some v := v then
+        let tmp ← liftM (temp (← liftE (rty P pt)))
+        emit (.assign ⟨tmp, []⟩ (.use v))
+        for (leaf, field) in groupLeaves bs ⟨tmp, []⟩ do
+          emit (.assign leaf (.use (.read field)))
+      pure (some (.use old))
     | .erased _ => pure none
     | _ => throwE (unsupported "replacing a place that is not whole")
   | .anyMk T ws _ evs o =>
@@ -3128,8 +3229,7 @@ def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do
   let dest ← place P p
   if let .dyn l t := dest then return ← assignDyn P l t r
   let t ← match dest with
-    | .group .. => throwE (unsupported "writing a shared tuple")
-    | .whole _ t | .split _ t | .erased t => pure t
+    | .group _ t | .whole _ t | .split _ t | .erased t => pure t
     | .payload .. | .dynPayload .. => throwE (unsupported "writing a whole payload")
     | .dyn .. => throwE "erasure: handled above"
   let some v ← value P r t | pure ()
@@ -3141,6 +3241,11 @@ def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do
     emit (.assign ⟨tmp, []⟩ v)
     for (part, i) in (parts.filterMap id).zipIdx do
       emit (.assign part.ir (.use (.read ⟨tmp, [.field i]⟩)))
+  | .group bs t => do
+    let tmp ← liftM (temp (← liftE (rty P t)))
+    emit (.assign ⟨tmp, []⟩ v)
+    for (leaf, field) in groupLeaves bs ⟨tmp, []⟩ do
+      emit (.assign leaf (.use (.read field)))
   | _ => do
     let tmp ← liftM (temp (.tuple []))
     emit (.assign ⟨tmp, []⟩ v)
@@ -3589,23 +3694,23 @@ structure Lowered where
   /-- Runtime types named only by a size, an alignment or a cast. -/
   used : List RTy := []
 
-partial def groupParam (x : String) (t : Kernel.Ty) : FxM (Bind × List (Nat × IMode)) := do
+partial def groupParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (Bind × List (Nat × IMode)) := do
   let rt ← rtyM P t
   if !rt.isRuntime then return (.erased t, [])
   if let .tuple (first :: rest) .. := t then
     let mut parts := []
     let mut out := []
     for (et, i) in (first :: rest).zipIdx do
-      let (b, ps) ← groupParam s!"{x}.{i}" et
+      let (b, ps) ← groupParam s!"{x}.{i}" m et
       parts := parts ++ [b]
       out := out ++ ps
     return (.group parts t, out)
   let l ← newLocal x rt
-  return (.place ⟨l, []⟩ t, [(l, IMode.ofMode .shr)])
+  return (.place ⟨l, []⟩ t, [(l, IMode.ofMode m)])
 
-partial def groupArgs : Bind → List IArg
-  | .group bs _ => bs.flatMap groupArgs
-  | .place p _ => [.shared p.ir]
+partial def groupArgs (m : Mode) : Bind → List IArg
+  | .group bs _ => bs.flatMap (groupArgs m)
+  | .place p _ => [lend m p.ir]
   | _ => []
 
 /-- The IR parameters of core parameter `x` of a concrete type, `x` bound
@@ -3618,8 +3723,8 @@ def bindParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)
     return []
   match m, t with
   | .shr, .tuple elems .. | .mut, .tuple elems .. => do
-    if m == .shr && elems.any (fun e => match e with | .tuple (_ :: _) .. => true | _ => false) then
-      let (b, args) ← groupParam P x t
+    if elems.any (fun e => match e with | .tuple (_ :: _) .. => true | _ => false) then
+      let (b, args) ← groupParam P x m t
       modify fun fx => { fx with names := (x, b) :: fx.names }
       return args
     let mut out := []
@@ -3646,7 +3751,7 @@ def paramArg (x : String) (m : Mode) : FxM (List IArg) := do
     | .mut => IArg.mutable p.ir
   match (← get).names.lookup x with
   | some (.place p _) => pure [lend p]
-  | some (b@(.group ..)) => pure (groupArgs b)
+  | some (b@(.group ..)) => pure (groupArgs m b)
   | some (.split parts _) => pure ((parts.filterMap id).map lend)
   | some (.erased _) => pure []
   | _ => throw (EraseError.of (unsupported "a parameter not bound"))
@@ -3841,7 +3946,8 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
           byteAddress P ptr
         | some (.erased _) => noBytes P
         | some (.group bs t) => do
-          let some (.read p) ← readGroup P bs t | throwE (unsupported "a shared tuple without storage")
+          let some (.read p) ← readGroup P bs t | throwE (unsupported "a borrowed tuple without storage")
+          if m == .mut then putBack := putBack ++ groupLeaves bs p
           let ptr ← addressOf p (← liftE (rty P ct))
           byteAddress P ptr
         -- A lent tuple arrives one place per component; the shared body
@@ -4030,14 +4136,11 @@ def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Exce
         | .shr => .shared q
         | .mut => .mutable q
       -- a lent tuple is lent one component at a time (`bindParam`)
-      match mode, rt, ct with
-      | .shr, _, .tuple (_ :: _) .. =>
-        args := args ++ (← sharedPlaces P (.whole ⟨p.root, p.path⟩ ct))
-      | .shr, .tuple rts .., .tuple _ .. | .mut, .tuple rts .., .tuple _ .. =>
-        for (r, i) in rts.zipIdx do
-          if r.isRuntime then
-            args := args ++ [lend { p with path := p.path ++ [.field (runtimePosition rts i)] }]
-      | _, _, _ => args := args ++ [lend p]
+      match mode, ct with
+      | .shr, .tuple elems .. | .mut, .tuple elems .. =>
+        if !elems.isEmpty then
+          args := args ++ (← lendPlaces P mode (.whole ⟨p.root, p.path⟩ ct))
+      | _, _ => args := args ++ [lend p]
     let .owned ret := sig.ret | throwE (unsupported "a trait member that returns places, through a bound")
     let value ← match intr with
       | some i => intrinsic P i (implParams.map (·.2.2)) implRet args
@@ -4098,7 +4201,9 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
-    if !inst.types.isEmpty && policy.shares P forced inst.name then lowerAdapter P word inst
+    let fits := (runtimeSig P inst.name).any fun sig =>
+      fitsShared P (sig.typeParams.take inst.types.length) inst.types inst.evidence
+    if !inst.types.isEmpty && fits && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
 
 end
@@ -4108,10 +4213,10 @@ end
 /-- The drop entry of the record of the concrete type `t`, of runtime type
 `rt`: its drop glue, or the entry that does nothing when `t` has no
 cleanup. -/
-def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Instance :=
+def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Except String Instance := do
   if rt.isRuntime && !isPlain P t then
-    { name := recordDropName, types := [t], key := instanceName recordDropName [rt], kind := .recordDrop }
-  else { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
+    pure { name := recordDropName, types := [t], key := ← closedName P recordDropName [t], kind := .recordDrop }
+  else pure { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
 
 
 /-- Every runtime function with no type parameters, and every instance
@@ -4142,19 +4247,19 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       for (k, t, evs) in l.tables do
         let rt ← rty P t
-        let name := k.staticName rt
+        let name ← k.staticName P t evs
         if tables.any (·.1 == name) then continue
         let b ← match k with
           | .members b => pure b
           | .record =>
-            let inst := recordDropInst P t rt
+            let inst ← recordDropInst P t rt
             if !(queue.any (·.key == inst.key)) then queue := queue.push inst
             tables := tables.push (name, k, t, evs, [inst.key])
             continue
         let I := b.trait
         let mut entries := []
         for ((m, _), k) in (← runtimeMembers P I).zipIdx do
-          let key := s!"{Print.bound b}.{m}<{rt.show}><thunk>"
+          let key := s!"{Print.bound b}.{m}<{← shownAt P t evs}><thunk>"
           if !(queue.any (·.key == key)) then
             queue := queue.push
               { name := s!"{Print.bound b}.{m}", types := t :: b.args, key, kind := .thunk I k, evidence := evs }
@@ -4162,7 +4267,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         -- The drop entry of each associated type's record.
         for a in (← traitDecl P I).assocs do
           let aty := normTy P (.assoc I a (t :: b.args) [] evs)
-          let inst := recordDropInst P aty (← rty P aty)
+          let inst ← recordDropInst P aty (← rty P aty)
           if !(queue.any (·.key == inst.key)) then queue := queue.push inst
           entries := entries ++ [inst.key]
         tables := tables.push (name, k, t, evs, entries)

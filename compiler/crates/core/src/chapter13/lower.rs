@@ -13,6 +13,7 @@
 //! [`Info`]: proverb_store::terms::Info
 
 use super::kernel::{is_model_fn_name, model_fn_name};
+use super::lookup::{declared, position};
 use super::snaps::{self, SnapDecl};
 use super::terms::{
     Parts, ShapeView, Terms, TmId as Tm, View, instantiate, map_free, mk, shift, unshift,
@@ -46,7 +47,7 @@ pub struct SnapAt<'a> {
 
 impl<'a> TypeDecls<'a> {
     pub fn snap(&self, name: &str) -> Option<&'a SnapDecl> {
-        self.snaps.iter().find(|d| d.name == name)
+        declared(self.snaps, name)
     }
 
     /// The declaration of the named shape `s`, with its variants there; none
@@ -569,14 +570,9 @@ impl<'a> Lo<'a> {
             }
             // Element reads carry their snapshot type explicitly. The
             // kernel still checks the list, index and bound of the read.
-            View::App { f, .. }
-                if let View::App { f, .. } = self.st.tm_view(f)
-                    && let View::App { f, .. } = self.st.tm_view(f)
-                    && let View::App { f, a } = self.st.tm_view(f)
-                    && let View::Const { name, levels } = self.st.tm_view(f)
-                    && self.st.name(name) == "List.get"
-                    && self.st.items(levels).is_empty()
-                    && let View::ShapeTy { s } = self.st.tm_view(a) =>
+            View::App { .. }
+                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[])
+                    && let View::ShapeTy { s } = self.st.tm_view(of) =>
             {
                 Ok((s, At::HERE))
             }
@@ -607,7 +603,7 @@ impl<'a> Lo<'a> {
             return None;
         };
         let name = self.st.name(name);
-        let decl = (self.scope.types.snaps.iter()).position(|d| d.name == name)?;
+        let decl = position(self.scope.types.snaps, name)?;
         let named = Named {
             decl,
             variants: Rc::new(self.scope.types.snap_at(self.st, s)?.variants),
@@ -876,10 +872,14 @@ impl<'a> Lo<'a> {
                 let i = (names.len() - 1 - at) as u32 + self.depth(ctx);
                 View::Bound { i }
             }
-            View::App { f, a } => View::App {
-                f: self.tm(ctx, f)?,
-                a: self.tm(ctx, a)?,
-            },
+            View::App { f, args } => {
+                let f = self.tm(ctx, f)?;
+                let mut args = self.st.args_items(args);
+                for a in &mut args {
+                    *a = self.tm(ctx, *a)?;
+                }
+                return Ok(mk::apps(self.st, f, args));
+            }
             View::Lam { domain, body } => {
                 let inner = self.under_domain(ctx, domain);
                 View::Lam {
@@ -1067,7 +1067,7 @@ impl Lo<'_> {
         if !self.is_const(head, name, levels) {
             return None;
         }
-        args.try_into().ok()
+        args[..].try_into().ok()
     }
 
     /// The constructors of the inductive type that `r` names.
@@ -1111,7 +1111,10 @@ impl Lo<'_> {
             }
             ctors.push((k.name.clone(), fields));
         }
-        let c = Rc::new(CtorsAt { ctors, args });
+        let c = Rc::new(CtorsAt {
+            ctors,
+            args: args.to_vec(),
+        });
         self.memo.ctors.insert(r, Rc::clone(&c));
         Ok(c)
     }
@@ -1194,7 +1197,7 @@ impl Lo<'_> {
             ShapeView::Record { fields, .. } => self.part_holds_own_model(fields),
             ShapeView::Named { name, .. } => {
                 let name = self.st.name(name);
-                let modeled = match types.structs.iter().find(|d| d.name == name) {
+                let modeled = match declared(types.structs, name) {
                     Some(d) if d.own.is_some() => Some(true),
                     // seen by its snapshot, whatever it holds
                     Some(d) => d.model.is_none().then_some(false),
@@ -1575,7 +1578,7 @@ mod tests {
         assert_eq!(alone(st, &[], both), Ok(expected));
         let head = |st: &Store, t| match st.view(t) {
             proverb_store::terms::View::Lam { body, .. } => match st.view(body) {
-                proverb_store::terms::View::App { arg, .. } => arg,
+                proverb_store::terms::View::App { args, .. } => *st.args(args).last().unwrap(),
                 _ => panic!("a projection"),
             },
             _ => panic!("a function"),

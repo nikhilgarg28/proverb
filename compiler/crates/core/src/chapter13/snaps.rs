@@ -6,21 +6,21 @@
 use super::check::Chk;
 use super::error::{CoreError, Rule};
 use super::kernel::Kernel;
+use super::lookup::declared;
 use super::lower::{Memo, Scope, TypeDecls, lower_field_types, lower_ty_id};
 use super::terms::{
     ShapeId as Shape, ShapeView, Terms, TmId as Tm, View, inst_names_shape, instantiate, map_free,
     mk, shift_at,
 };
 use super::{Definition, LogicalTy, Program};
-use crate::layered::LayeredVec;
+use crate::layered::{Keyed, LayeredVec};
 use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Term, stored};
 use crate::shared::SharedTerm;
 use proverb_store::terms::{Id, Store, Sym};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 mod complete;
-pub use complete::{complete, derive, groups, with_snapshots};
+pub use complete::{complete, derive, groups, template, with_snapshots};
 
 /// The snapshot type of a struct, enum or union: an inductive type with one
 /// constructor per variant, and one for a struct, which takes the snapshot of
@@ -70,7 +70,7 @@ pub fn field_names(snaps: &LayeredVec<SnapDecl>, st: &Store, s: Shape) -> Option
     let record = match st.shape_view(s) {
         ShapeView::Named { name, .. } => {
             let name = st.name(name);
-            let d = snaps.iter().find(|d| d.name == name)?;
+            let d = declared(snaps, name)?;
             d.is_struct.then(|| d.variants[0].1)?
         }
         _ => s,
@@ -141,6 +141,20 @@ impl SnapDecl {
             && Eliminator::read(c).is_some_and(|(ty, by)| {
                 by == Eliminator::Cases && owner(c) == Some(&self.name) && ty.ends_with(".snap")
             })
+    }
+
+    /// The names of the definitions that come with it ([`Self::cases_defs`],
+    /// [`Self::get_defs`]).
+    pub fn definition_names(&self, st: &Store) -> Vec<String> {
+        let mut out = vec![];
+        if self.recursive {
+            out.extend((0..2).map(|u| Eliminator::Cases.constant(&self.type_name(), u).0));
+        }
+        if self.is_struct {
+            let fields = self.fields_at(st, 0).into_iter();
+            out.extend(fields.map(|f| get_name(&self.name, st.name(f))));
+        }
+        out
     }
 
     /// Case analysis into `Sort u`: the recursor, and for a type that
@@ -614,48 +628,52 @@ pub fn recursor_type(
 /// declaration without a snapshot type is sound too, since a value of it is
 /// then one that proofs say nothing about.
 pub(super) fn checked(k: &Kernel<'_>, st: &mut Store, p: &Program, library: usize) -> Chk<()> {
+    (library..p.snaps.len()).try_for_each(|i| row_ok(k, st, p, i))
+}
+
+/// [`checked`] of the snapshot type at the position `i`.
+pub(super) fn row_ok(k: &Kernel<'_>, st: &mut Store, p: &Program, i: usize) -> Chk<()> {
     let types = Kernel::of_types(p);
-    let mut seen: BTreeSet<&str> = p.snaps.iter().take(library).map(|d| &*d.name).collect();
-    for d in p.snaps.iter().skip(library) {
-        let wrong = |what: &str| {
-            let why = format!("the snapshot type of `{}` {what}", d.name);
-            CoreError::new(Rule::SyntaxDecls, why).in_decl(&d.name)
-        };
-        if !seen.insert(&d.name) {
-            return Err(wrong("is declared twice"));
-        }
-        let own = types.snap_template(st, &d.name);
-        let own = own.ok_or_else(|| wrong("has a field without one"))?;
-        let same =
-            (&own.params, own.is_struct, &own.variants) == (&d.params, d.is_struct, &d.variants);
-        if !same {
-            return Err(wrong("is not the one its declaration has"));
-        }
-        let made = d.inductive(st, p.types(), None).map_err(|e| wrong(&e))?;
-        let mut declared = (p.inductives.iter()).filter(|i| i.name == made.inductive.name);
-        let is = |i: &Inductive| {
-            (i.params, &i.r#type, &i.ctors, &i.group)
-                == (
-                    made.inductive.params,
-                    &made.inductive.r#type,
-                    &made.inductive.ctors,
-                    &made.inductive.group,
-                )
-        };
-        if !declared.next().is_some_and(is) || declared.next().is_some() {
-            return Err(wrong("has another inductive type"));
-        }
-        if d.recursive != mentions_group(&made.inductive) {
-            return Err(wrong("is wrong on whether it mentions itself"));
-        }
-        let rec = format!("{}.rec", d.type_name());
-        let cases = d.cases_defs(st, &made, |st, u| k.recursor_type(st, &rec, u));
-        let mut defs = cases.map_err(|e| wrong(&e))?;
-        defs.extend(d.get_defs(st, &made));
-        for own in &defs {
-            if p.definitions.iter().find(|e| e.name == own.name) != Some(own) {
-                return Err(wrong("has another definition"));
-            }
+    let d = &p.snaps[i];
+    let wrong = |what: &str| {
+        let why = format!("the snapshot type of `{}` {what}", d.name);
+        CoreError::new(Rule::SyntaxDecls, why).in_decl(&d.name)
+    };
+    if !declared(&p.snaps, &d.name).is_some_and(|first| std::ptr::eq(first, d)) {
+        return Err(wrong("is declared twice"));
+    }
+    let own = types.snap_template(st, &d.name);
+    let own = own.ok_or_else(|| wrong("has a field without one"))?;
+    let same = (&own.params, own.is_struct, &own.variants) == (&d.params, d.is_struct, &d.variants);
+    if !same {
+        return Err(wrong("is not the one its declaration has"));
+    }
+    let made = d.inductive(st, p.types(), None).map_err(|e| wrong(&e))?;
+    let own = p.inductives.with_key(made.inductive.key());
+    let mut own = own.filter(|i| i.name == made.inductive.name);
+    let is = |i: &Inductive| {
+        (i.params, &i.r#type, &i.ctors, &i.group)
+            == (
+                made.inductive.params,
+                &made.inductive.r#type,
+                &made.inductive.ctors,
+                &made.inductive.group,
+            )
+    };
+    if !own.next().is_some_and(is) || own.next().is_some() {
+        return Err(wrong("has another inductive type"));
+    }
+    if d.recursive != mentions_group(&made.inductive) {
+        return Err(wrong("is wrong on whether it mentions itself"));
+    }
+    let rec = format!("{}.rec", d.type_name());
+    let cases = d.cases_defs(st, &made, |st, u| k.recursor_type(st, &rec, u));
+    let mut defs = cases.map_err(|e| wrong(&e))?;
+    defs.extend(d.get_defs(st, &made));
+    for own in &defs {
+        let at = p.definitions.position(&own.name);
+        if at.map(|at| &p.definitions[at]) != Some(own) {
+            return Err(wrong("has another definition"));
         }
     }
     Ok(())

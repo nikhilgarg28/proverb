@@ -15,7 +15,7 @@
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::snaps::field_names;
 use proverb_core::chapter13::terms::{
-    ShapeView, Terms, View, instantiate, map_children, mk, shape_bound_below, shift_shape,
+    ShapeView, Terms, TmIds, View, instantiate, map_children, mk, shape_bound_below, shift_shape,
     unshift_shape,
 };
 use proverb_store::fx::FxMap;
@@ -72,6 +72,8 @@ const MODELED: &str = "$modeled";
 const PAIR: &str = "PSigma.mk";
 const FIRST: &str = "PSigma.fst";
 const SECOND: &str = "PSigma.snd";
+/// The type of the first part, and that of the second as a function of it.
+const PAIR_TYPES: usize = 2;
 
 /// Whether the constant `t` is `which` of the pairs that structs are made of,
 /// each of a field and the fields after it. A number of the machine is a pair
@@ -90,13 +92,28 @@ pub(super) fn types_of_pairs(st: &Store, f: Tm) -> usize {
     let is = [PAIR, FIRST, SECOND]
         .iter()
         .any(|which| is_of_pairs(st, f, which));
-    if is { 2 } else { 0 }
+    if is { PAIR_TYPES } else { 0 }
 }
 
 /// What the projection `t` of a struct is of.
 pub(super) fn projected_from(st: &Store, t: Tm) -> Option<Tm> {
-    let [.., of] = of_pairs::<3>(st, t, FIRST).or_else(|| of_pairs(st, t, SECOND))?;
-    Some(of)
+    match projection(st, t)?[..] {
+        [of] => Some(of),
+        _ => None,
+    }
+}
+
+/// The arguments of the call `t` of a projection after those that say of
+/// which type the pair is: what it reads, and what a field that is a function
+/// is applied to.
+pub(super) fn projection(st: &Store, t: Tm) -> Option<TmIds> {
+    let (f, args) = mk::spine(st, t);
+    let is = [FIRST, SECOND]
+        .iter()
+        .any(|which| is_of_pairs(st, f, which));
+    args.get(PAIR_TYPES..)
+        .filter(|args| is && !args.is_empty())
+        .map(TmIds::from_slice)
 }
 
 fn of_pairs<const N: usize>(st: &Store, t: Tm, which: &str) -> Option<[Tm; N]> {
@@ -478,7 +495,8 @@ impl Logic<'_, '_> {
         u
     }
 
-    /// The field that the projection `t` is.
+    /// The field that the projection `t` is, at what it is applied to where
+    /// it is a function.
     fn field_read(
         &mut self,
         l: &Context,
@@ -486,8 +504,14 @@ impl Logic<'_, '_> {
         t: Tm,
         done: &mut FxMap<Tm, Tm>,
     ) -> Option<Tm> {
+        let (projection, args) = mk::spine(self.st, t);
+        let &[mut first, mut rest, mut of, ref given @ ..] = &args[..] else {
+            return None;
+        };
+        if !is_of_pairs(self.st, projection, FIRST) {
+            return None;
+        }
         // field `i` is the first of what is left after `i` others
-        let [mut first, mut rest, mut of] = of_pairs(self.st, t, FIRST)?;
         let mut i = 0;
         while let Some(outer) = of_pairs(self.st, of, SECOND) {
             [first, rest, of] = outer;
@@ -501,7 +525,11 @@ impl Logic<'_, '_> {
         let f = self.fields_of(s)?.get(i)?.0;
         let read = mk::bound(self.st, 0);
         let read = self.st.tm(View::Field { t: read, f });
-        Some(self.read_from(l, inner, s, value, read))
+        let field = self.read_from(l, inner, s, value, read);
+        let given: TmIds = (given.iter())
+            .map(|a| self.named_in(l, inner, *a, done))
+            .collect();
+        Some(mk::apps(self.st, field, given))
     }
 
     /// The value whose model the written out model `t` is.

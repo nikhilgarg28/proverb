@@ -1,0 +1,12 @@
+//~ question: Is the negated condition unknown after a loop that a `break` leaves without it?
+//~ rfc: 0155
+//~ spec: logic.facts.exits, logic.facts.loop-exit
+
+fn f(n: u32, a: bool, stop: bool) {
+    let mut i = 0;
+    while i < n && a {
+        if stop { break; }
+        i = i + 1;
+    }
+    prove!(!(i < n && a)); //~ error[P0312]: cannot prove `(!(i < n && a))`
+}

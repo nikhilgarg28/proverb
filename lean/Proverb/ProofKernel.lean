@@ -1,4 +1,5 @@
 import Lean
+import Proverb.LinearCertificate
 
 /-!
 The comparison boundary for the independent Rust proof kernel. These are
@@ -107,7 +108,15 @@ def primitives : List String := [
   "Or", "Or.inl", "Or.inr", "Or.elim", "Eq", "Eq.refl", "Eq.rec",
   "Nat.le", "Nat.le.refl", "Nat.le.step", "Nat.le.rec",
   "PSigma", "PSigma.mk", "PSigma.fst", "PSigma.snd",
-  "Prop.classical", "Prop.classical.law"]
+  "Prop.classical", "Prop.classical.law",
+  "Lin.ok", "Lin.Holds", "Lin.holds"]
+
+/-- Lean's library with the certificates of linear arithmetic
+(`Proverb.LinearCertificate`), whose compiled module is where lake puts it: a
+program that calls this runs in `lean/`, as the tests and `cargo xtask` do. -/
+def initial : IO Environment := do
+  initSearchPath (← findSysroot) [".lake/build/lib/lean"]
+  importModules #[{ module := `Init }, { module := `Proverb.LinearCertificate }] {}
 
 /-- A checked name in Lean: each dot of `n` is a component, so the recursor
 `T.rec` Lean generates for `T` is the name written `T.rec`. -/

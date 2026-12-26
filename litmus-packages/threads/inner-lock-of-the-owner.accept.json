@@ -1,0 +1,13 @@
+{
+  "question": "Can code take a lock that lies in what the first lock guards?",
+  "spec": [
+    "std.lock.order"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Arc, Mutex};\n\nstruct User { visits: u32 }\n#[derive(!Discard)]\nstruct Users { all: Vec<Arc<Mutex<User>>, Malloc> }\n\nfn visit(users: &Mutex<Users>, i: usize) needs(&mut Suspend) {\n    using users.lock() as u {\n        let all = &u.all;\n        if i < all.len() {\n            using all[i].lock_in<Users>() as mut x { x.visits = x.visits.wrapping_add(1); }\n        }\n    }\n}\n"
+  }
+}

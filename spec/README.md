@@ -76,16 +76,23 @@ predate numbered RFCs without changing their status.
 | [127-proposed-types-in-groups](127-proposed-types-in-groups.md) | Types that contain each other, and logic fns that call each other (RFC 0127, accepted, not built) |
 | [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
 | [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFCs 0121 and 0130, accepted, not built) |
+| [49-proposed-drop-contracts](49-proposed-drop-contracts.md) | What `drop` borrows and gives, `Merged` for two parts that need one permission, and the `drop` of `Vec` and `Box` (RFC 0049, accepted, not built) |
 | [128-proposed-static-mut](128-proposed-static-mut.md) | `static mut` for every type: `StaticMut`, `StaticCell`, `MemBlock::UNINIT`, a `MemBlock`'s bytes (RFC 0128, accepted, being built) |
 | [135-proposed-contracts-as-parameters](135-proposed-contracts-as-parameters.md) | `needs` and `gives` behave as parameters and results: blocks, `final!`, mixed results, function pointers (RFC 0135, accepted, being built) |
-| [132-proposed-loop-writes](132-proposed-loop-writes.md) | Which writes make a loop forget a fact (RFC 0132, accepted, not built) |
+| [132-proposed-loop-writes](132-proposed-loop-writes.md) | Which writes make a loop forget a fact (RFC 0132, accepted, built) |
+| [146-proposed-ignored-values](146-proposed-ignored-values.md) | A statement may not ignore a value (RFC 0146, accepted, not built) |
 | [140-proposed-asm-core](140-proposed-asm-core.md) | How the core writes asm blocks, labels and a union read in place (RFC 0140, accepted, not built) |
 | [142-proposed-asm-memory-operands](142-proposed-asm-memory-operands.md) | How the core writes a variable or stack data as an operand of an instruction (RFC 0142, accepted, not built) |
 | [149-proposed-asm-borrowed-memory](149-proposed-asm-borrowed-memory.md) | Addresses, and memory behind a borrow as an operand of an instruction (RFC 0149, accepted, not built) |
 | [153-proposed-asm-parts](153-proposed-asm-parts.md) | Parts of registers, and addresses as numbers, as arguments of instructions (RFC 0153, accepted, not built) |
+| [158-proposed-asm-pointers](158-proposed-asm-pointers.md) | Loading a pointer from memory, and taking one out of a register, in asm code (RFC 0158, accepted, not built) |
+| [134-proposed-threads](134-proposed-threads.md) | Threads, atomics, locks, shared statics, `Send`, and types that can't own themselves (RFC 0134, accepted, not built) |
+| [150-proposed-waiting-and-fibers](150-proposed-waiting-and-fibers.md) | Waiting, fibers, groups, cancelling and `select` (RFC 0150, accepted, not built) |
+| [151-proposed-runtimes-and-io](151-proposed-runtimes-and-io.md) | Runtimes of one's own, std's I/O, and simulation (RFC 0151, accepted, not built) |
 | [136-proposed-places-with-proofs](136-proposed-places-with-proofs.md) | Tuples of places that carry proofs (RFC 0136, accepted, not built) |
 | [138-proposed-constants](138-proposed-constants.md) | Constants in modules, functions, implementations and traits, and as text (RFC 0138, accepted, being built) |
 | [139-proposed-named-allocators](139-proposed-named-allocators.md) | Allocators named by their types, with no global one (RFC 0139, accepted, not built) |
+| [143-proposed-allocator-origins](143-proposed-allocator-origins.md) | C allocators named by types, and allocation that always returns a `Result` (RFC 0143, accepted, not built) |
 | [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
 
 ## Conventions

@@ -146,7 +146,8 @@ pub(super) fn groups(left: &[&t::TypedDecl]) -> BTreeMap<String, BTreeSet<String
 
 /// Of `left`, the run-time types that got no snapshot type, those that
 /// contain themselves in a way proofs cannot follow, and those that hold one
-/// of them, by path. `env.unnamed` has the group of each.
+/// of them, or of those that `env` has already, by path. `env.unnamed` has the
+/// group of each.
 pub(super) fn explain(env: &Env, left: &[&t::TypedDecl]) -> BTreeMap<String, NoSnapshot> {
     let mut out = BTreeMap::new();
     let holds = |d: &t::TypedDecl, is: &dyn Fn(&str) -> bool| {
@@ -163,8 +164,12 @@ pub(super) fn explain(env: &Env, left: &[&t::TypedDecl]) -> BTreeMap<String, NoS
     loop {
         let more = left.iter().find_map(|d| {
             let me = d.path_of(d.path);
-            let (_, held) = (!out.contains_key(me))
-                .then(|| out.iter().find(|(root, _)| holds(d, &|p| p == *root)))??;
+            let (_, held) = (!out.contains_key(me)).then(|| {
+                let known = out.iter().chain(&env.no_snapshot);
+                known
+                    .filter(|(held, _)| holds(d, &|p| p == *held))
+                    .min_by_key(|(held, _)| *held)
+            })??;
             Some((me.to_string(), held.clone()))
         });
         let Some((me, held)) = more else {

@@ -1,0 +1,18 @@
+{
+  "question": "May code that is generic over allocators leave out what the allocator needs?",
+  "spec": [
+    "mem.alloc.needs",
+    "mem.containers.drop"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::alloc::Allocator;\n\npub fn close<A: ?Discard + Allocator>(v: Vec<u8, A>) needs(&mut A) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "is dropped here and its `drop` needs `&A::Needs`"
+  }
+}

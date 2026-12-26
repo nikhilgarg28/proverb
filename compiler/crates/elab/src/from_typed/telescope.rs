@@ -7,6 +7,7 @@
 //! it in one pass.
 
 use std::borrow::{Borrow, Cow};
+use std::sync::Arc;
 
 use proverb_core::chapter13::TmTree;
 
@@ -79,7 +80,9 @@ impl<'t> Telescope<'t> {
         self.binder(args);
         self.rest = match self.rest.take() {
             Some(Cow::Borrowed(TmTree::Pi { body, .. })) => Some(Cow::Borrowed(&**body)),
-            Some(Cow::Owned(TmTree::Pi { body, .. })) => Some(Cow::Owned(*body)),
+            Some(Cow::Owned(TmTree::Pi { body, .. })) => {
+                Some(Cow::Owned(Arc::unwrap_or_clone(body)))
+            }
             _ => None,
         };
         self.loose += 1;
@@ -102,15 +105,15 @@ mod tests {
 
     fn pi(domain: TmTree, body: TmTree) -> TmTree {
         TmTree::Pi {
-            domain: Box::new(domain),
-            body: Box::new(body),
+            domain: Arc::new(domain),
+            body: Arc::new(body),
         }
     }
 
     fn app(f: TmTree, a: TmTree) -> TmTree {
         TmTree::App {
-            f: Box::new(f),
-            a: Box::new(a),
+            f: Arc::new(f),
+            a: Arc::new(a),
         }
     }
 

@@ -48,7 +48,8 @@ fn push_front(list: Box<Node, Malloc>, value: u32) -> (r: Box<Node, Malloc>)
 {
     let v = snap!(value);
     let old = snap!(list);
-    let r = Box::new(Node { value, next: Some(list) });
+    let r = Box::new(Node { value, next: Some(list) }).or_abort();
+    let whole: @(Box::value(snap!(r)) === Node { value: v, next: Some(old) }) = _;
     let first: @(Box::value(snap!(r)).value === v) = _;
     let rest: @(Box::value(snap!(r)).next === Some(old)) = _;
     let all = values_of(v, old, Box::value(snap!(r)), first, rest);

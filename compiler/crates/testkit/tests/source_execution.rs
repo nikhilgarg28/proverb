@@ -8,6 +8,11 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_type_with_no_runtime_value_chooses_an_implementation() {
+    assert_source_returns_42(include_str!("source-runs/erased-type-arguments.prvb"));
+}
+
+#[test]
 fn a_generic_conversion_restores_a_proof_and_returns_the_original_word() {
     assert_source_returns_42(concat!(
         include_str!("../../elab/tests/representation.prvb"),
@@ -36,6 +41,13 @@ fn two_readers_rejoin_before_the_cell_changes_type() {
 #[test]
 fn a_claim_lends_a_cell_beside_a_field_of_its_own() {
     assert_source_returns_42(include_str!("source-runs/claim-own-wrapper.prvb"));
+}
+
+#[test]
+fn a_snapshot_type_names_the_implementation_of_a_parameter_s_bound() {
+    assert_source_returns_42(include_str!(
+        "source-runs/dictionary-in-a-snapshot-type.prvb"
+    ));
 }
 
 #[test]
@@ -286,6 +298,11 @@ fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
 }
 
 #[test]
+fn a_vector_is_read_written_and_extended_through_slices() {
+    assert_source_returns_42(include_str!("source-runs/vec-slices.prvb"));
+}
+
+#[test]
 fn a_whole_empty_run_can_change_stride_and_count() {
     proverb_testkit::checked::with_program(
         include_str!("recarve-run.prvb"),
@@ -378,7 +395,8 @@ fn a_wider_value_cannot_refill_a_smaller_box() {
 use std::perm::{Heap, Abort};
 
 fn main() -> u32 needs(Heap, Abort) {
-    let (old, storage) = Box::new(42u32).into_parts();
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    let (old, storage) = b.into_parts();
     let wider = storage.fill(42u64);
     let _new = wider.into_inner();
     old
@@ -444,6 +462,11 @@ fn several_places_are_passed_as_one_argument() {
     assert_source_returns_42(include_str!("source-runs/places-as-one-argument.prvb"));
 }
 
+#[test]
+fn places_are_passed_in_nested_tuples() {
+    assert_source_returns_42(include_str!("source-runs/places-in-nested-tuples.prvb"));
+}
+
 /// What a fact fixes a run-time number to is read into products and
 /// predicates, as it is for a logical variable.
 #[test]
@@ -498,6 +521,48 @@ fn main() -> u32 {{ 42 }}"
 #[test]
 fn a_fact_on_all_elements_keeps_the_condition_they_rely_on() {
     assert_source_returns_42(include_str!("source-runs/lengths-in-conditions.prvb"));
+}
+
+/// A condition that reads elements tells each branch what it found, by name
+/// too, and is refused where an index may be out of bounds.
+#[test]
+fn conditions_state_what_they_read_of_elements() {
+    let source = include_str!("source-runs/conditions-on-elements.prvb");
+    assert_source_returns_42(source);
+    // what the branch doesn't know is still refused
+    let wrong = source.replace(
+        "prove!(v[i] <= 5);\n        v[i]",
+        "prove!(v[i] < 5);\n        v[i]",
+    );
+    assert_ne!(wrong, source);
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    let error = check(&wrong).unwrap_err();
+    assert!(error.contains("example::both"), "{error}");
+    let open = "fn main() -> u32 { 42 }
+        fn f(v: &[u32], i: usize, x: u32) -> u32 {
+            if x < 3 && v[i] < 5 { 1 } else { 2 }
+        }";
+    let error = check(open).unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+/// Proofs read `v[i][j]` as the code does, and need `j` in bounds.
+#[test]
+fn proofs_read_elements_of_elements() {
+    assert_source_returns_42(include_str!("source-runs/elements-of-elements.prvb"));
+    let f = |j: u32| {
+        format!(
+            "fn f(v: &[[u32; 3]], i: usize) needs(@(i < v.len()), @(v[i][{j}] < 5)) {{ }}
+            fn main() -> u32 {{ 42 }}"
+        )
+    };
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(&f(2)).unwrap();
+    assert!(check(&f(3)).is_err());
 }
 
 /// A contract that fixes a slice's length to a number leaves the bounds of
@@ -1542,8 +1607,8 @@ fn f(cpu: &mut Cpu, len: u64) needs(@(0 < len)) {
         if n == 0 { break; }
         e = _;
     }
-    get(&cpu.rax);
-    get(&cpu.rcx);
+    let _ = get(&cpu.rax);
+    let _ = get(&cpu.rcx);
 }
 fn main() {}
 ";
