@@ -1,7 +1,7 @@
 # A concrete charter argument in an erased method contract
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
 - **Rules:** `gen.trait.contract.restate`, `core.check.trait`, `perm.charter`
 
 ## Goal
@@ -43,3 +43,11 @@ Check how the trait parameter's bounds and evidence reach the comparison.
 In Rust, `lead_at` gives the parameters after `Self` empty bounds, while
 `type_terms` uses those bounds to substitute dictionaries. Check the same
 case in the Lean model before changing the representation.
+
+### PR #864
+
+Both kernels now carry the evidence for bounds on the trait arguments
+through contract substitution. The regression test
+`concrete_charter_contract_uses_argument_evidence` accepts the matching
+`CertifyDeed<Piece> for bool` implementation and checks that changing
+the requirement to disequality still gives P0200.

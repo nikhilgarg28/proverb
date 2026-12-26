@@ -2785,7 +2785,14 @@ impl Types<'_> {
             );
         }
         let shape = self.snapshot_shape(scrutinee.node, of)?;
-        if let Some(fields) = self.env.fields_of(&shape) {
+        if let Some(mut fields) = self.env.fields_of(&shape) {
+            let vars = self.level_binders();
+            for (_, field) in &mut fields {
+                if let c::ShapeTree::Proof { prop } | c::ShapeTree::Scalar { r#type: prop } = field
+                {
+                    self.env.field_levels(Arc::make_mut(prop), &vars);
+                }
+            }
             return self.struct_match(e, scrutinee, (&shape, &fields), arms, goal, s);
         }
         let Some(variants) = self.env.variants_of(&shape) else {
@@ -4183,7 +4190,7 @@ impl Types<'_> {
                     return unsupported(node, "an implementation without a logical member");
                 };
                 let mut at: Vec<_> = args.iter().chain(&fields).cloned().collect();
-                for (of, k, _, _) in default_vars(self.env.pointer_width, iface) {
+                for (of, k, _, _) in default_vars(self.env, iface) {
                     let ty = match of {
                         DefaultVar::Receiver => i.self_ty,
                         DefaultVar::Argument(j) => tr.args[j],
@@ -4199,7 +4206,13 @@ impl Types<'_> {
                     };
                     at.push(self.type_arg_terms(node, ty)?[k].clone());
                 }
-                let value = t_::apps(self.env.adt_const(&iface.name, default, &args, None), at);
+                let us = self
+                    .env
+                    .function_slots(default)
+                    .iter()
+                    .map(|&i| self.env.level_of(&at[i]))
+                    .collect::<Vec<_>>();
+                let value = t_::apps(t_::at_levels(default, us), at);
                 fields.push(value);
                 continue;
             };
@@ -4345,7 +4358,7 @@ impl Types<'_> {
                     for n in self.open_assocs(tr, fixed) {
                         let x = k::assoc_name(a, &k::slot_trait(tr, index), n);
                         match runtime_a {
-                            true => out.extend(type_vars(&x)),
+                            true => out.extend(self.assoc_vars(tr, n, type_vars(&x))),
                             false => out.push(k::model_name(&x)),
                         }
                     }
@@ -4364,7 +4377,7 @@ impl Types<'_> {
                         if n.starts_with('$') {
                             continue;
                         }
-                        out.extend(type_vars(&x));
+                        out.extend(self.assoc_vars(tr, n, type_vars(&x)));
                         continue;
                     }
                     out.push(k::model_name(&x));
@@ -4615,7 +4628,12 @@ impl Types<'_> {
                 }
             }
         }
-        let sub = |u: &&c::TmTree| super::holes::subst_under(u, &inst);
+        let vars = self.level_binders();
+        let sub = |u: &&c::TmTree| {
+            let mut t = super::holes::subst_under(u, &inst);
+            self.env.field_levels(&mut t, &vars);
+            t
+        };
         Ok(terms.iter().map(sub).collect())
     }
 
@@ -9321,6 +9339,19 @@ impl Types<'_> {
                 ))
     }
 
+    // An open logical output may be larger than Type. It cannot be
+    // packed as a value in ExactType.Value, and a logic fn cannot use it
+    // where a stored type is required. Keep the same telescope when
+    // constructing the definition, naming its variables and calling it.
+    fn assoc_vars<T>(&self, tr: &str, n: &str, vars: [T; 5]) -> impl Iterator<Item = T> {
+        let logical = self
+            .env
+            .type_levels
+            .get(tr)
+            .is_some_and(|s| s.assocs.contains(n));
+        vars.into_iter().take(if logical { 4 } else { 5 })
+    }
+
     pub(super) fn generic_args(
         &self,
         node: t::NodeId,
@@ -9415,7 +9446,7 @@ impl Types<'_> {
                             }
                         };
                         match runtime_name {
-                            true => out.extend(terms),
+                            true => out.extend(self.assoc_vars(tr, n, terms)),
                             false => out.push(terms[1].clone()),
                         }
                     }
@@ -9453,9 +9484,13 @@ impl Types<'_> {
                             self.witness_selected(node, p, &[*u], args, impls, interface)?;
                         if runtime_name {
                             for n in &open {
-                                out.extend(self.assoc_terms_selected(
-                                    node, p, *u, args, impls, interface, n,
-                                )?);
+                                out.extend(self.assoc_vars(
+                                    tr,
+                                    n,
+                                    self.assoc_terms_selected(
+                                        node, p, *u, args, impls, interface, n,
+                                    )?,
+                                ));
                             }
                         } else {
                             out.extend(free(assocs));
@@ -9470,7 +9505,11 @@ impl Types<'_> {
                                 if !open.contains(&n) {
                                     continue;
                                 }
-                                out.extend(self.assoc_terms_of_bound(node, u)?);
+                                out.extend(self.assoc_vars(
+                                    tr,
+                                    n,
+                                    self.assoc_terms_of_bound(node, u)?,
+                                ));
                             }
                         } else {
                             out.extend(free(assocs));
@@ -9586,7 +9625,11 @@ impl Types<'_> {
                         }
                         let x = k::assoc_name(&q.name, &k::slot_trait(tr, index), n);
                         match runtime_q {
-                            true => out.extend(type_var_binders(self.env.pointer_width, &x)),
+                            true => out.extend(self.assoc_vars(
+                                tr,
+                                n,
+                                type_var_binders(self.env.pointer_width, &x),
+                            )),
                             false => out.push((x, c::TmTree::Sort { u: 1.into() })),
                         }
                     }
@@ -9657,7 +9700,11 @@ impl Types<'_> {
                     // a run-time parameter's associated type: its five
                     // variables, as Core's scope gives them
                     if runtime_q {
-                        out.extend(type_var_binders(self.env.pointer_width, &x));
+                        out.extend(self.assoc_vars(
+                            tr,
+                            n,
+                            type_var_binders(self.env.pointer_width, &x),
+                        ));
                         args.push(var(k::model_name(&x)));
                         continue;
                     }
@@ -10679,13 +10726,8 @@ impl Types<'_> {
             let Some(at) = iface.members.iter().position(|(n, _)| *n == m.name) else {
                 return unsupported(node, "a default without a logical field");
             };
-            let mut domains = iface.param_domains();
-            for (n, slot) in self.env.adt_slots(&iface.name).into_iter().enumerate() {
-                domains[slot].1 = c::TmTree::Sort {
-                    u: proverb_core::proof_kernel::Level::param(n as u32),
-                };
-            }
-            domains
+            let domains = iface.param_domains();
+            let mut domains: Vec<_> = domains
                 .into_iter()
                 .chain(
                     iface.members[..at]
@@ -10693,11 +10735,20 @@ impl Types<'_> {
                         .map(|(n, ty)| (field_var(n), ty.clone())),
                 )
                 .chain(
-                    default_vars(self.env.pointer_width, iface)
+                    default_vars(self.env, iface)
                         .into_iter()
                         .map(|(_, _, x, ty)| (x, ty)),
                 )
-                .collect()
+                .collect();
+            for (n, (slot, _)) in default_slots(self.env, iface, &m.name)
+                .into_iter()
+                .enumerate()
+            {
+                domains[slot].1 = c::TmTree::Sort {
+                    u: proverb_core::proof_kernel::Level::param(n as u32),
+                };
+            }
+            domains
         } else if member.is_some() {
             vec![]
         } else {
@@ -11726,23 +11777,53 @@ enum DefaultVar<'a> {
     Assoc(&'a str),
 }
 
+/// The model and snapshot of an associated type can have different
+/// levels. A default takes its model from the interface, and its snapshot
+/// after the fields that the default may call.
+pub(super) fn default_slots(
+    env: &super::Env,
+    iface: &super::Interface,
+    member: &str,
+) -> Vec<(usize, String)> {
+    let positions = env.adt_slots(&iface.name);
+    let mut slots: Vec<_> = positions
+        .iter()
+        .map(|&i| (i, iface.params[i].clone()))
+        .collect();
+    let Some(at) = iface.members.iter().position(|(n, _)| n == member) else {
+        return slots;
+    };
+    for (j, (_, i, x, _)) in default_vars(env, iface).into_iter().enumerate() {
+        if i == 0
+            && positions
+                .iter()
+                .any(|&p| iface.params[p] == k::model_name(&x))
+        {
+            slots.push((iface.params.len() + at + j, x));
+        }
+    }
+    slots
+}
+
 /// The variables a trait's logical default takes after its interface's
 /// parameters and the fields before it: those of [`type_var_binders`], for
 /// `Self`, each parameter of the trait and each associated type, that the
 /// interface does not have. A default may pass `Self` to a generic logic
 /// fn, whose run-time type parameters are all of them. Each comes with the
 /// type it is of and its place in [`type_var_binders`].
-fn default_vars(
-    w: u32,
-    iface: &super::Interface,
-) -> Vec<(DefaultVar<'_>, usize, String, c::TmTree)> {
+fn default_vars<'a>(
+    env: &super::Env,
+    iface: &'a super::Interface,
+) -> Vec<(DefaultVar<'a>, usize, String, c::TmTree)> {
     let types = iface.params.len() - iface.supers.len() - iface.assocs.len();
     let assocs = iface.assocs.iter().map(|n| DefaultVar::Assoc(n));
     let of = std::iter::once(DefaultVar::Receiver)
         .chain((0..types - 1).map(DefaultVar::Argument))
         .chain(assocs);
     let mut out = vec![];
-    for (of, model) in of.zip(&iface.params) {
+    let w = env.pointer_width;
+    let marked = env.adt_slots(&iface.name);
+    for (position, (of, model)) in of.zip(&iface.params).enumerate() {
         // the interface's hidden types are not the trait's own
         if matches!(of, DefaultVar::Assoc(n) if n.starts_with('$')) {
             continue;
@@ -11751,6 +11832,9 @@ fn default_vars(
             continue;
         };
         for (i, (x, ty)) in type_var_binders(w, a).into_iter().enumerate() {
+            if i == 4 && marked.contains(&position) {
+                continue;
+            }
             if !iface.params.contains(&x) {
                 out.push((of, i, x, ty));
             }
@@ -12037,11 +12121,18 @@ impl super::Env {
             let Some(sig) = self.type_levels.get(tr) else {
                 return vec![];
             };
+            // Self also supplies the receiver of every supertrait
+            // dictionary. The built-in interfaces require ordinary models.
+            let open_self = !sig.builtin
+                && !self
+                    .supers_of(tr)
+                    .iter()
+                    .any(|s| self.type_levels.get(*s).is_some_and(|s| s.builtin));
             let mut slots: Vec<_> = sig
                 .params
                 .iter()
                 .enumerate()
-                .filter_map(|(i, (_, m))| (i > 0 && *m).then_some(i))
+                .filter_map(|(i, (_, m))| (*m && (i > 0 || open_self)).then_some(i))
                 .collect();
             for (i, n) in iface.assocs.iter().enumerate() {
                 let marked = if let Some((s, a)) = super::super_assoc(n) {

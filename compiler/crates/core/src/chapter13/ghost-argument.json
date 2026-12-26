@@ -153,6 +153,37 @@
           "level": 2
         }
       }
+    },
+    {
+      "after": null,
+      "ctors": [
+        {
+          "name": "ExactType.Name",
+          "type": {
+            "pi": {
+              "body": {
+                "constant": {
+                  "levels": [],
+                  "name": "ExactType"
+                }
+              },
+              "domain": {
+                "constant": {
+                  "levels": [],
+                  "name": "Nat"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "name": "ExactType",
+      "params": 0,
+      "type": {
+        "sort": {
+          "level": 2
+        }
+      }
     }
   ],
   "reserved": [],

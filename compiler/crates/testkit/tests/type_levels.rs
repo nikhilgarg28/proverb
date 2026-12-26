@@ -111,13 +111,13 @@ fn relay_checks_with_a_charter_parameter_on_the_trait() {
 }
 
 #[test]
-fn review_case_list_head() {
+fn list_head_returns_a_record() {
     accepted("use foundation::typed::Rec; use foundation::logical::List;
     logic fn head<A: Logical + Copy>(l: List<A>, d: A) -> A { match l { List::Nil => d, List::Cons(a, _) => a } }
     logic fn record(r: Rec) -> Rec { head<Rec>(List::Nil,r) }");
 }
 #[test]
-fn review_case_list_count() {
+fn recursive_count_accepts_a_list_of_records() {
     accepted(
         "use foundation::typed::Rec; use foundation::logical::{List,Nat};
     logic fn count<A: Logical + Copy>(l: List<A>) -> Nat {
@@ -127,7 +127,7 @@ fn review_case_list_count() {
     );
 }
 #[test]
-fn review_case_wrap() {
+fn runtime_struct_can_wrap_a_record_holder() {
     accepted(
         "use foundation::typed::Rec;
     struct Elem { r: Rec }
@@ -136,13 +136,13 @@ fn review_case_wrap() {
     );
 }
 #[test]
-fn review_case_holding() {
+fn keep_a_holding_at_the_heap() {
     accepted("use foundation::perm::Charter; use foundation::corp::{Corp,Holding}; use std::heap::{Heap,HeapStake};
     fn keep<S: Charter, K: Corp<Stake = S>, x: S>(h: Holding<S,K,x>) -> Holding<S,K,x> { h }
     fn f<x: HeapStake>(h: Holding<HeapStake,Heap,x>) -> Holding<HeapStake,Heap,x> { keep<HeapStake,Heap,x>(h) }");
 }
 #[test]
-fn review_case_ignore() {
+fn runtime_function_accepts_a_heap_stake() {
     accepted(
         "use foundation::perm::Charter; use std::heap::HeapStake;
     fn ignore<S: Charter>(a: S) {}
@@ -150,7 +150,7 @@ fn review_case_ignore() {
     );
 }
 #[test]
-fn review_case_prop() {
+fn proposition_accepts_a_record() {
     accepted(
         "use foundation::typed::Rec;
     prop Same<A>(a: A, b: A) { Is => { a === b } }
@@ -158,7 +158,7 @@ fn review_case_prop() {
     );
 }
 #[test]
-fn review_case_concrete() {
+fn concrete_charter_contract_uses_argument_evidence() {
     let source = include_str!("../../../../litmus/perm-charter/charter-relay.accept.prvb");
     let (trait_decl, rest) = source
         .split_once("impl<R: ?Discard + Charter> CertifyDeed<R> for By<R>")
@@ -185,7 +185,7 @@ fn review_case_concrete() {
 }
 
 #[test]
-fn review_case_pair() {
+fn logical_pair_projects_a_record() {
     accepted(
         "use foundation::typed::Rec;
     #[derive(Logical, Copy)] struct Pair<A: Logical + Copy, B: Logical + Copy> { a: A, b: B }
@@ -195,14 +195,14 @@ fn review_case_pair() {
 }
 
 #[test]
-fn review_case_associated() {
+fn charter_operation_accepts_an_associated_heap_stake() {
     accepted("use foundation::perm::Charter; use foundation::corp::Corp; use std::heap::{Heap, HeapStake};
     logic fn twice<K: Corp>(a: K::Stake) -> K::Stake { <K::Stake as Charter>::join(a, a) }
     logic fn duplicate(a: HeapStake) -> HeapStake { twice<Heap>(a) }");
 }
 
 #[test]
-fn review_case_default() {
+fn default_member_receives_trait_argument_evidence() {
     let laws = include_str!("../../elab/tests/charter-laws.prvb");
     let member = include_str!("../../elab/tests/deed-charter-trait.prvb");
     let (head, implementation) = member
@@ -233,4 +233,18 @@ fn record_diagnostic_traces_nested_fields() {
         .expect("ordinary parameter accepted a record");
     assert_eq!(err.code, "P0336", "{}", err.rendered);
     assert!(err.rendered.contains("note.seen"), "{}", err.rendered);
+}
+
+#[test]
+fn a_join_returns_its_proof_at_the_concrete_charter_level() {
+    accepted(include_str!(
+        "../../../../litmus/perm-charter/charter-update-validation.accept.prvb"
+    ));
+}
+
+#[test]
+fn unpacking_a_generic_record_preserves_the_asset_level() {
+    accepted(include_str!(
+        "../../../../litmus/perm-charter/generic-charter-records.accept.prvb"
+    ));
 }

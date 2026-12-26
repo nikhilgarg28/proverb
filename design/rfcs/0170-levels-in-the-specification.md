@@ -21,6 +21,7 @@ Keep the original identifiers and the link from the accepted RFC. Chapter 5
 gives the source rules, chapter 13 gives the kernel rules, and the chapters
 on inductive types and trait values use the levels that these rules specify.
 The heading after `logic.classify` changes with the insertion of the section.
+Chapter 166 now links to chapter 5 for the definition of an ordinary type and the restrictions on type parameters.
 
 ## Rules
 
@@ -34,6 +35,8 @@ None: process only.
 | `logic.level` |
 | `logic.level.param` |
 | `logic.level.arg` |
+| `mach.type.records` |
+| `mach.type.arg` |
 | `core.level` |
 | `core.level.check` |
 | `core.kernel.level` |

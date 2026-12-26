@@ -3836,6 +3836,7 @@ impl CheckedLogicEnv {
     }
 
     pub(crate) fn set_level_params(&mut self, arity: u32) {
+        self.own();
         self.telescope.level_params = arity;
     }
 
@@ -4101,9 +4102,10 @@ impl CheckedLogicEnv {
             _ => return Err(format!("`{name}` is not a definition to unfold")),
         };
         let (head, args) = k.spine(term);
-        if !matches!(k.node(head), Node::Constant(n, _) if n == name) {
-            return Err(format!("not an application of `{name}`"));
-        }
+        let value = match k.node(head) {
+            Node::Constant(n, us) if n == name => k.at_levels(value, us)?,
+            _ => return Err(format!("not an application of `{name}`")),
+        };
         let body = k.apps(value, &args);
         whnf_opaque_id(k, body)
     }

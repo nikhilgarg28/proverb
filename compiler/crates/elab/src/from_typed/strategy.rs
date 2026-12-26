@@ -757,7 +757,15 @@ impl Host<'_, '_> {
     fn check(&mut self, l: &Context, want: Tm) -> Option<Tm> {
         let want = self.logic.named(l, want);
         let (k, st) = (self.logic.k, &mut *self.logic.st);
-        self.search.check(k, st, l, &prop(want))
+        self.search.check(k, st, l, &prop(want)).or_else(|| {
+            // Substitution can make a transparent predicate an implication
+            // whose conclusion is one of its premises.
+            let body = search::unfold_predicate(k, st, l, want)?;
+            if !matches!(st.tm_view(body), View::Pi { .. }) {
+                return None;
+            }
+            self.search.check(k, st, l, &prop(body))
+        })
     }
 
     /// The value of the condition `t`, and the proof of `t = value`.

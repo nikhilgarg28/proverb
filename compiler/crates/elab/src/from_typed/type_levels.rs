@@ -24,6 +24,8 @@ pub struct Signature {
     pub record_field: Option<String>,
     #[serde(default)]
     pub typed_record: bool,
+    #[serde(default)]
+    pub builtin: bool,
     /// The built-in model projection represents the model variable
     /// already provided for every type parameter.
     pub model: bool,
@@ -47,6 +49,7 @@ fn params(d: &t::TypedDecl) -> &[t::TyParam] {
 fn initial(d: &t::TypedDecl) -> Signature {
     let mut sig = Signature {
         model: d.lang.as_deref() == Some("model"),
+        builtin: d.lang.is_some(),
         record: d.lang.as_deref() == Some("typed.record"),
         typed_record: d.lang.as_deref() == Some("typed.record"),
         ..Signature::default()
@@ -283,6 +286,7 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
                 node: d.node,
                 problem: None,
                 checking: false,
+                prelude: None,
                 ordinary: BTreeSet::new(),
                 seen: BTreeSet::new(),
             };
@@ -375,6 +379,7 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
 struct Walk<'a, 'b> {
     d: &'a t::TypedDecl,
     table: &'b Table,
+    prelude: Option<&'b LayeredMap<String, String>>,
     node: t::NodeId,
     problem: Option<(t::NodeId, String)>,
     checking: bool,
@@ -435,9 +440,14 @@ impl<'a> Walk<'a, '_> {
         self.problem = Some((self.node, description));
     }
     fn args(&mut self, path: t::PathId, start: usize, ts: &[t::TyId]) {
-        if let Some(sig) = self.table.get(self.d.path_of(path)) {
+        let path_name = self.d.path_of(path);
+        let sequence = self
+            .prelude
+            .and_then(|fs| fs.get(path_name))
+            .is_some_and(|f| matches!(f.as_str(), "List.get" | "List.modify" | "List.length"));
+        if let Some(sig) = self.table.get(path_name) {
             for (&ty, (_, marked)) in ts.iter().zip(sig.params.iter().skip(start)) {
-                if !marked {
+                if !marked || sequence {
                     let before = self.problem.is_none();
                     self.require_ordinary(ty);
                     if before && let Some((_, msg)) = &mut self.problem {
@@ -795,6 +805,7 @@ pub(super) fn check(table: &Table, d: &t::TypedDecl) -> super::R<()> {
         d,
         table,
         checking: true,
+        prelude: None,
         node: d.node,
         ordinary: BTreeSet::new(),
         problem: None,
@@ -844,10 +855,9 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
             if f.body.is_some()
                 && let Some(iface) = env.interfaces.get(&member.r#trait)
             {
-                let slots = env.adt_slots(&iface.name);
+                let slots = super::logic::default_slots(env, iface, &member.name);
                 if let Some(sig) = env.type_levels.get_mut(path) {
-                    sig.level_binders = slots.iter().map(|&i| iface.params[i].clone()).collect();
-                    sig.function_slots = slots;
+                    (sig.function_slots, sig.level_binders) = slots.into_iter().unzip();
                 }
             }
             continue;
@@ -870,7 +880,9 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
                 | Ty::Nat
                 | Ty::Arrow { .. }
                 | Ty::Snap(_) => false,
-                Ty::Adt { args, .. } => args.iter().any(|a| !matches!(d.ty(*a), Ty::Snap(_))),
+                Ty::Adt { args, .. } => args
+                    .iter()
+                    .any(|a| !matches!(d.ty(*a), Ty::Snap(_) | Ty::Param(_))),
                 _ => true,
             })
         {
@@ -885,6 +897,21 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
             .filter(|(_, m)| *m)
             .map(|(n, _)| n.clone())
             .collect();
+        // The sequence prelude still binds an ordinary element type.
+        // Check the signature for uses of those operations before choosing
+        // the level telescope, even when the list also occurs on its own.
+        let mut uses = Walk {
+            d,
+            table: &env.type_levels,
+            prelude: Some(&env.prelude_fns),
+            node: d.node,
+            problem: None,
+            checking: false,
+            ordinary: BTreeSet::new(),
+            seen: BTreeSet::new(),
+        };
+        uses.header();
+        marked.retain(|x| !uses.ordinary.contains(x));
         for q in &f.type_params {
             for (j, b) in q.bounds.iter().enumerate() {
                 let tr = d.path_of(b.r#trait);

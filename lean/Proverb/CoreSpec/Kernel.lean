@@ -2382,6 +2382,15 @@ def Program.interfaceAt (P : Program) (t : TraitDecl) (self : KTm) (args assocs 
   let levels := (params ++ associated).map (fun (_,x) => P.typeLevel x)
   apps (t.interface.atLevels levels) (self :: args ++ assocs ++ dicts)
 
+/-- Instantiate a signature's universes before inserting the caller's terms. -/
+private def substLogical (P : Program) (params : List TyParam) (σ : List (String × KTm))
+    (A : KTy) : KTy :=
+  let us := { P with scope := params }.levelVars.map fun x =>
+    ((σ.lookup x).map P.typeLevel).getD 1
+  match A with
+  | .ty a => .ty ((a.atLevels us).subst σ)
+  | _ => A.subst σ
+
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
@@ -3069,7 +3078,11 @@ declaration's field and payload types need for their shapes. A dictionary
 is a term over models too (`varTerms`). -/
 partial def typeTerms (P : Program) (image model read : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) (evs : List (String × List Ev) := []) : List (String × KTm) :=
-  typeTermsWith P (fun v T => [(v, image T), (layoutName v, layoutTerm P T), (exactName v, exactTerm P T)])
+  typeTermsWith P (fun v T =>
+    let terms := [(v, image T), (layoutName v, layoutTerm P T), (exactName v, exactTerm P T)]
+    match T with
+    | .assoc .. => terms ++ [(modelName v, model T)]
+    | _ => terms)
     (varTerms P image model read) types params evs
 
 /-- A declaration's type parameters at `types` meet their bounds
@@ -3097,7 +3110,7 @@ carries evidence, each bounded type and projection taking what meets its
 bounds at `types` from `evs` (`core.check.evidence`). -/
 partial def Program.declTyAt (P : Program) (params : List TyParam) (types : List (String × Ty))
     (evs : List (String × List Ev)) (σ : List (String × KTm)) (T : Ty) : Ty :=
-  (P.annotateEv params evs T).subst types (KTm.subst σ) (KTy.subst σ)
+  (P.annotateEv params evs T).subst types (KTm.subst σ) (substLogical P params σ)
     (fun e => (P.substEv types σ evs params e).getD e)
 
 /-- `declTyAt` at the arguments and evidence of an instance, its indices
@@ -4562,15 +4575,6 @@ def indexNumeral : KTm → KTm
 /-- `Logic.covers`: `lo` is the numeral 0 and `hi` is `n`, by their form. -/
 def rangeCovers (lo hi n : KTm) : Bool :=
   indexNumeral lo == .nat 0 && indexNumeral hi == indexNumeral n
-
-/-- Instantiate a signature's universes before inserting the caller's terms. -/
-private def substLogical (P : Program) (params : List TyParam) (σ : List (String × KTm))
-    (A : KTy) : KTy :=
-  let us := { P with scope := params }.levelVars.map fun x =>
-    ((σ.lookup x).map P.typeLevel).getD 1
-  match A with
-  | .ty a => .ty ((a.atLevels us).subst σ)
-  | _ => A.subst σ
 
 def logic (P : Program) : Logic KTm KTy where
   var := .var

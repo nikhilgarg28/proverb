@@ -1679,7 +1679,7 @@ fn opening(
 
 /// Expose one layer of a transparent predicate. Leave ordinary source
 /// definitions opaque even if their spelling matches a generated method.
-fn unfold_predicate(
+pub(super) fn unfold_predicate(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -5283,7 +5283,7 @@ fn constructor_equations_of<'p>(
 ) -> Vec<(Along, CtorValue<'p>, CtorValue<'p>)> {
     let mut out = vec![];
     for &(h, b) in known {
-        let Some((level @ (1 | 2), [ty, t, v])) = eq_at(st, b) else {
+        let Some((level @ 1.., [ty, t, v])) = eq_at(st, b) else {
             continue;
         };
         if let Some(x) = CtorValue::of(k, st, l, t)
@@ -5611,7 +5611,7 @@ fn same_constructor(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Option<Tm> {
-    let Some((level @ (1 | 2), [ty, x, y])) = eq_at(st, goal) else {
+    let Some((level @ 1.., [ty, x, y])) = eq_at(st, goal) else {
         return None;
     };
     let cx = CtorValue::of(k, st, l, x)?;
@@ -5706,9 +5706,17 @@ struct RecordField {
 fn record_fields_of(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
+    l: &[(String, c::LogicalTy)],
     s: c::Shape,
     n: usize,
 ) -> Option<Vec<RecordField>> {
+    let s = if let ShapeView::Named { name, args } = st.shape_view(s) {
+        let d = k.types().snap(st.name(name))?;
+        let args = st.tms_items(args);
+        d.record_at(k, st, l, &args)?
+    } else {
+        s
+    };
     let fields = k.types().fields_of(st, s)?;
     (fields.len() == n).then(|| {
         fields
@@ -5727,6 +5735,7 @@ fn record_fields_of(
 /// values at proof fields are not read.
 fn equals_record(
     st: &mut Store,
+    level: u32,
     [ty, x]: [Tm; 2],
     (s, fields): (c::Shape, &[RecordField]),
     values: &[Tm],
@@ -5754,7 +5763,7 @@ fn equals_record(
     let binders = domains.len() as u32;
     let (ty, x) = (shift(st, ty, binders), shift(st, x, binders));
     let made = mk::record(st, s, &at);
-    let body = tm!(st, ["Eq" @[1] ty x made]);
+    let body = tm!(st, ["Eq" @[level] ty x made]);
     domains
         .into_iter()
         .rev()
@@ -5773,16 +5782,17 @@ fn same_record(
     goal: Tm,
     known: &Facts,
 ) -> Option<Tm> {
-    let [ty, x, y] = eq_parts(st, goal)?;
+    let (level, [ty, x, y]) = eq_at(st, goal)?;
     let (s, xs) = record_value(k, st, l, x)?;
     let (sy, ys) = record_value(k, st, l, y)?;
     if s != sy || xs.len() != ys.len() || xs == ys {
         return None;
     }
-    let fields = record_fields_of(k, st, s, xs.len())?;
+    let fields = record_fields_of(k, st, l, s, xs.len())?;
     // `forall ps, x = x`, whose binders are those of the first step
-    let states = |st: &mut Store, values: &[Tm]| equals_record(st, [ty, x], (s, &fields), values);
-    let mut refl = tm!(st, ["Eq.refl" @[1] ty x]);
+    let states =
+        |st: &mut Store, values: &[Tm]| equals_record(st, level, [ty, x], (s, &fields), values);
+    let mut refl = tm!(st, ["Eq.refl" @[level] ty x]);
     let mut first = states(st, &xs);
     let mut proofs = vec![];
     while let View::Pi { domain, body } = st.tm_view(first) {
@@ -5804,12 +5814,13 @@ fn same_record(
         }
         // each field by a fact as it stands, else by the whole search: its
         // facts are often halves of the components' `<==>` gives
-        let eq = tm!(st, ["Eq" @[1] ty t v]);
+        let level = k.type_of(st, l, &t)?.1;
+        let eq = tm!(st, ["Eq" @[level] ty t v]);
         let h = match known.iter().find(|(_, fact)| *fact == eq) {
             Some(&(h, _)) => h,
             None => solve_t(k, st, l, eq)?,
         };
-        Some(Along::new(ty, t, v, h))
+        Some(Along { level, ty, t, v, h })
     })?;
     let given = fields.iter().zip(ys).filter(|(f, _)| f.proof);
     Some(mk::apps(st, same, given.map(|(_, p)| p)))
@@ -5838,7 +5849,7 @@ fn record_fields_of_equations(
         if s != sy || xs.len() != ys.len() {
             continue;
         }
-        let Some(fields) = record_fields_of(k, st, s, xs.len()) else {
+        let Some(fields) = record_fields_of(k, st, l, s, xs.len()) else {
             continue;
         };
         for (

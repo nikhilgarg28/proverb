@@ -214,6 +214,37 @@ impl SnapDecl {
             .collect()
     }
 
+    /// Specialize the declaration's levels before inserting the caller's
+    /// terms, whose own level parameters must remain untouched.
+    pub fn record_at(
+        &self,
+        k: &Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        args: &[Tm],
+    ) -> Option<Shape> {
+        if !self.is_struct || args.len() != self.params.len() {
+            return None;
+        }
+        let mut us = vec![];
+        for (i, j) in self.level_slots(st) {
+            us.resize(us.len().max(j as usize + 1), 1);
+            us[j as usize] = k.sort_of(st, l, &args[i])?;
+        }
+        let raw = mk::shape_ty(st, self.variants.first()?.1);
+        let at = super::levels::instantiate(st, raw, &us)?;
+        let View::ShapeTy { s } = st.tm_view(at) else {
+            return None;
+        };
+        let names: Vec<_> = self
+            .params
+            .iter()
+            .zip(args)
+            .map(|((x, _), a)| (st.sym(x), *a))
+            .collect();
+        Some(inst_names_shape(st, s, &names))
+    }
+
     /// The fields of variant `i`, over the parameters by name.
     fn fields(&self, st: &Store, i: usize) -> Vec<(Sym, Shape)> {
         match st.shape_view(self.variants[i].1) {

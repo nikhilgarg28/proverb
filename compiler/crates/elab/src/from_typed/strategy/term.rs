@@ -688,7 +688,15 @@ impl<'a, 'p> Logic<'a, 'p> {
                 return apps(self.st, made[i], rest);
             }
         }
-        mk::apps(self.st, f, args)
+        // Reducing the arguments can expose the constructor of a nested
+        // projection, for example the dictionary of a supertrait.
+        let call = mk::apps(self.st, f, args);
+        if call != t
+            && let Some(arm) = self.iota(call)
+        {
+            return self.settle(arm);
+        }
+        call
     }
 }
 

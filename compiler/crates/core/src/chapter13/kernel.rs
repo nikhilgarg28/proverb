@@ -977,6 +977,17 @@ impl LogicalTy {
         }
     }
 
+    fn subst_at(&self, st: &mut Store, s: &[(String, Tm)], levels: &[u32]) -> LogicalTy {
+        if let LogicalTy::Ty { r#type } = self
+            && let Some(t) = super::levels::instantiate(st, *r#type, levels)
+        {
+            return LogicalTy::Ty {
+                r#type: t.subst(st, s),
+            };
+        }
+        self.subst(st, s)
+    }
+
     pub fn subst(&self, st: &mut Store, s: &[(String, Tm)]) -> LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => LogicalTy::Ty {
@@ -1455,12 +1466,26 @@ impl Ty {
     /// substituted. A type put in for a parameter is the caller's own, so
     /// nothing in it is replaced.
     pub fn subst(&self, st: &mut Store, types: &[(String, Ty)], s: &[(String, Tm)]) -> Ty {
-        if s.is_empty() {
+        self.subst_at(st, types, s, &[])
+    }
+
+    /// Instantiate a declaration's levels inside logical components of
+    /// a result before putting the caller's types and terms in their place.
+    pub fn subst_at(
+        &self,
+        st: &mut Store,
+        types: &[(String, Ty)],
+        s: &[(String, Tm)],
+        levels: &[u32],
+    ) -> Ty {
+        if s.is_empty() && levels.is_empty() {
             return self.subst_types(types);
         }
-        let one = |st: &mut Store, t: &Ty| Box::new(t.subst(st, types, s));
+        let one = |st: &mut Store, t: &Ty| Box::new(t.subst_at(st, types, s, levels));
         let all = |st: &mut Store, ts: &[Ty]| {
-            ts.iter().map(|t| t.subst(st, types, s)).collect::<Vec<_>>()
+            ts.iter()
+                .map(|t| t.subst_at(st, types, s, levels))
+                .collect::<Vec<_>>()
         };
         let terms =
             |st: &mut Store, ts: &[Tm]| ts.iter().map(|t| t.subst(st, s)).collect::<Vec<_>>();
@@ -1519,7 +1544,7 @@ impl Ty {
                 .cloned()
                 .unwrap_or_else(|| self.clone()),
             Ty::Logical { ty } => Ty::Logical {
-                ty: ty.subst(st, s),
+                ty: ty.subst_at(st, s, levels),
             },
             Ty::Any {
                 binders,
@@ -1536,7 +1561,7 @@ impl Ty {
                         (bounds, *d)
                     })
                     .collect(),
-                logicals: logicals.iter().map(|a| a.subst(st, s)).collect(),
+                logicals: logicals.iter().map(|a| a.subst_at(st, s, levels)).collect(),
                 body: one(st, body),
             },
             _ => self.clone(),
@@ -5454,7 +5479,9 @@ impl<'p> Kernel<'p> {
             if wanted.has(&v) {
                 out.push((v, self.image_within(st, at, t)));
             }
-            if wanted.has(&m) {
+            // A proof field may project a member whose result is an
+            // associated model. Its level is independent of the snapshot.
+            if wanted.has(&m) || (!models && matches!(t, Ty::Assoc { .. })) {
                 out.push((m, self.model_image_within(st, at, t)));
             }
             if wanted.has(&f) {
@@ -5809,6 +5836,13 @@ impl<'p> Kernel<'p> {
         s: &[(String, Tm)],
         t: &Ty,
     ) -> Ty {
+        // A logical field shares the declaration's level parameters. Instantiate
+        // those before substituting terms from the enclosing scope.
+        if let Ty::Logical { ty } = t {
+            return Ty::Logical {
+                ty: self.subst_logical(st, params, s, ty),
+            };
+        }
         // most fields write no type that carries evidence
         if !carries_evidence(t) {
             return t.subst(st, types, s);
@@ -7590,17 +7624,18 @@ impl<'p> Kernel<'p> {
 
     pub fn subst(&self, st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {
         let terms = self.terms_of(st, s);
-        if let LogicalTy::Ty { r#type } = a
-            && s.params.iter().any(|p| p.any_level || !p.bounds.is_empty())
-        {
-            let us = self.argument_levels(st, &s.params, &terms);
-            if let Some(t) = super::levels::instantiate(st, *r#type, &us) {
-                return LogicalTy::Ty {
-                    r#type: t.subst(st, &terms),
-                };
-            }
-        }
-        a.subst(st, &terms)
+        self.subst_logical(st, &s.params, &terms, a)
+    }
+
+    fn subst_logical(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+        terms: &[(String, Tm)],
+        a: &LogicalTy,
+    ) -> LogicalTy {
+        let levels = self.argument_levels(st, params, terms);
+        a.subst_at(st, terms, &levels)
     }
 
     pub fn subst_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Tm {
@@ -7644,7 +7679,8 @@ impl<'p> Kernel<'p> {
                     .subst_ev(st, &s.types, &s.terms, &s.evidence, &s.params, e)
                     .unwrap_or_else(|| e.clone())
             });
-        u.subst(st, &s.types, &terms)
+        let levels = self.argument_levels(st, &s.params, &terms);
+        u.subst_at(st, &s.types, &terms, &levels)
     }
 
     pub fn mentions_final(&self, st: &mut Store, a: &LogicalTy) -> bool {

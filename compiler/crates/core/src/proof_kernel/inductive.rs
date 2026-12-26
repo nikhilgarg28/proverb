@@ -1339,14 +1339,15 @@ mod tests {
             body: Box::new(body),
         };
         let large = |ctors: Vec<Ctor>| Inductive {
+            level_params: 0,
             after: None,
             name: "Code".into(),
             params: 0,
-            r#type: Term::Sort { level: 2 }.into(),
+            r#type: Term::Sort { level: 2.into() }.into(),
             ctors,
         };
         let code = || c("Code");
-        let name = ctor("Code.Name", pi(Term::Sort { level: 1 }, code()));
+        let name = ctor("Code.Name", pi(Term::Sort { level: 1.into() }, code()));
         let join = ctor("Code.Join", pi(code(), pi(code(), code())));
         let decl = large(vec![name.clone(), join]);
         let mut env = CheckedLogicEnv::with_inductives(&[decl], vec![]).unwrap();
@@ -1356,15 +1357,15 @@ mod tests {
         let left = apps(
             constant("Code.rec", vec![2]),
             [
-                lam(code(), Term::Sort { level: 1 }),
-                lam(Term::Sort { level: 1 }, bound(0)),
+                lam(code(), Term::Sort { level: 1.into() }),
+                lam(Term::Sort { level: 1.into() }, bound(0)),
                 lam(
                     code(),
                     lam(
                         code(),
                         lam(
-                            Term::Sort { level: 1 },
-                            lam(Term::Sort { level: 1 }, bound(1)),
+                            Term::Sort { level: 1.into() },
+                            lam(Term::Sort { level: 1.into() }, bound(1)),
                         ),
                     ),
                 ),

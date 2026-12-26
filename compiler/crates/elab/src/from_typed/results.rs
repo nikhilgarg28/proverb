@@ -735,7 +735,25 @@ impl Body<'_> {
         let selected = (elems.iter())
             .map(|u| u.names_assoc() || u.any_name(self.st, &|y| !known(y)))
             .collect::<Vec<_>>();
-        let c::Ty::Tuple { mut elems, proofs } = r.whole.subst(self.st, &sigma, &values) else {
+        // A proof in this tuple can mention a trait projection at the
+        // callee's model level. Give it the same levels as the call.
+        let mut levels = vec![];
+        if let Some(sig) = self.tys.env.type_levels.get(&path) {
+            for name in &sig.level_binders {
+                let level = values
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| self.tys.scoped_level(&c::tree::tree(self.st, *v)))
+                    .unwrap_or_else(|| 1.into());
+                let Ok(level) = level.intern(self.st) else {
+                    return bug(node, "a level of a dependent result");
+                };
+                levels.push(level);
+            }
+        }
+        let c::Ty::Tuple { mut elems, proofs } =
+            r.whole.subst_at(self.st, &sigma, &values, &levels)
+        else {
             return bug(node, "a dependent result that is not a tuple");
         };
         if selected.contains(&true) {

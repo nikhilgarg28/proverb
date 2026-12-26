@@ -1831,6 +1831,22 @@ impl Env {
             }
         }
         env.read_used_params(&inputs, &implementations, &aggregates);
+        // A value index in a stored type needs an ordinary carrier (mach.type.arg).
+        for item in decls {
+            let d = item.borrow();
+            if !matches!(d.kind, t::DeclKind::Fn(_) | t::DeclKind::LogicFn(_)) {
+                continue;
+            }
+            for (i, ty) in d.tys.iter().enumerate() {
+                if let t::Ty::Param(n) = ty
+                    && Types::new(&env, d).limited(t::TyId(i as u32))
+                    && let Some(sig) = env.type_levels.get_mut(d.path_of(d.path))
+                    && let Some((_, flag)) = sig.params.iter_mut().find(|(a, _)| a == n)
+                {
+                    *flag = false;
+                }
+            }
+        }
         let mut with_args = vec![];
         for &(d, tr) in &traits {
             // where an argument does not lower, the declaration reports why
@@ -3625,7 +3641,9 @@ fn elaborate_with_reads(
                         .collect()
                 })
                 .unwrap_or_default();
-            let slots = iface.map(|i| env.adt_slots(&i.name)).unwrap_or_default();
+            let slots = iface
+                .map(|i| env.adt_slots(&i.name))
+                .unwrap_or_else(|| trivial_slots(env, &name));
             let trait_decl = c::TraitDecl {
                 param_decls: tys.ty_params(st, d.node, &tr.type_params)?,
                 marked_params: std::iter::once("Self")
@@ -3945,7 +3963,11 @@ fn elaborate_with_reads(
                         Ok((
                             x.name.clone(),
                             c::LogicalTy::Ty {
-                                r#type: c::tree::id(st, &tys.logical_type(d.node, x.ty)?),
+                                r#type: {
+                                    let mut ty = tys.logical_type(d.node, x.ty)?;
+                                    env.field_levels(&mut ty, &vars);
+                                    c::tree::id(st, &ty)
+                                },
                             },
                         ))
                     })
@@ -4729,19 +4751,34 @@ fn over_domains(domains: Vec<(String, c::TmTree)>, body: c::TmTree) -> c::TmTree
 /// receiver, the trait's arguments and its associated types, every interface
 /// is `PUnit`, and every implementation's witness is its one value
 /// (`TraitDecl.dictTy`).
+fn trivial_slots(env: &Env, path: &str) -> Vec<usize> {
+    env.type_levels
+        .get(path)
+        .into_iter()
+        .flat_map(|s| &s.params)
+        .enumerate()
+        .filter_map(|(j, (_, marked))| marked.then_some(j))
+        .collect()
+}
+
 fn trivial_interface(tys: &Types<'_>, d: &t::TypedDecl, tr: &t::TraitDecl) -> R<c::TmTree> {
     let families = assoc_families(tys, d, tr)?;
     let path = d.path_of(d.path);
     let types = std::iter::once("Self")
         .chain(tr.type_params.iter().map(|q| q.name.as_str()))
         .map(c::kernel::model_name);
-    let domains = types
+    let mut domains: Vec<_> = types
         .chain(tr.assocs.iter().map(|n| assoc_model(path, n)))
         .map(|x| {
             let family = families.get(&x).cloned();
             (x, family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
         })
         .collect();
+    for (i, slot) in trivial_slots(tys.env, path).into_iter().enumerate() {
+        domains[slot].1 = c::TmTree::Sort {
+            u: proverb_core::proof_kernel::Level::param(i as u32),
+        };
+    }
     Ok(over_domains(domains, c::tree::c("PUnit", &[1])))
 }
 
@@ -21023,11 +21060,10 @@ impl<'a> Body<'a> {
                         .enumerate()
                         .map(|(i, n)| (n, proverb_core::proof_kernel::Level::param(i as u32)))
                         .collect();
-                    let level = self.tys.env.level_under(a, &vars);
-                    c::tree::apps(
-                        c::tree::at_levels("Eq.refl", [level]),
-                        [a.clone(), t.clone()],
-                    )
+                    let mut a = a.clone();
+                    self.tys.env.field_levels(&mut a, &vars);
+                    let level = self.tys.env.level_under(&a, &vars);
+                    c::tree::apps(c::tree::at_levels("Eq.refl", [level]), [a, t.clone()])
                 }
                 _ => {
                     let id = self.next_id;
