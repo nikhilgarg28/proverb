@@ -100,6 +100,14 @@ pub const SPEC_INCOMPLETE: Code = Code(253);
 pub const TRAIT_VALUE_TYPE: Code = Code(254);
 /// `ops.reachable`: a statement after one that cannot finish
 pub const UNREACHABLE_STATEMENT: Code = Code(255);
+/// RFC 0052 `types.class.literal`: `Literal` derived for a type with a part
+/// that cannot be written out
+pub const LITERAL_FIELD: Code = Code(260);
+/// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
+/// that is not `Literal`
+pub const NOT_LITERAL: Code = Code(262);
+/// `const.expr`: an initializer that is not a constant expression
+pub const NOT_CONSTANT: Code = Code(330);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
 /// runtime part
 pub const PHANTOM_FIELD: Code = Code(264);
@@ -149,7 +157,7 @@ pub const BINDING_NAMED_AS_VARIANT: Code = Code::warning(5);
 
 /// Only the Chapter 13 path emits these. Its diagnostic examples run
 /// in xtask and the CLI suite, outside the default pipeline UI tests.
-pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR];
+pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR, NOT_LITERAL, NOT_CONSTANT];
 
 /// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
@@ -216,6 +224,7 @@ pub const ALL: &[Code] = &[
     TRAIT_VALUE_TYPE,
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
+    LITERAL_FIELD,
     NOT_ERASABLE,
     NOT_FUNGIBLE,
     LOGIC_REFERENCE,

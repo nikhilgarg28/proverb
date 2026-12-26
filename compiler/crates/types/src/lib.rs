@@ -11,6 +11,7 @@ mod births;
 mod check;
 pub mod codes;
 mod coherence;
+mod constants;
 mod count;
 mod defaults;
 mod exposure;
@@ -1557,6 +1558,99 @@ pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> 
     }
 }
 
+/// Whether the values of a type can be written out in full
+/// (`types.class.literal`). `None`: not known here, as for a type
+/// parameter.
+pub(crate) fn literal(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<bool> {
+    let all = |store: &mut _, ts: Vec<Ty>| {
+        ts.into_iter()
+            .map(|t| literal(store, sigs, t))
+            .try_fold(true, |all, c| c.map(|c| all && c))
+    };
+    match store.kind(t) {
+        Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+        Kind::Tuple(l) => {
+            let parts = (0..store.len(l)).map(|k| store.at(l, k)).collect();
+            all(store, parts)
+        }
+        Kind::Array(e, _) => literal(store, sigs, e),
+        Kind::Adt(id, args) => {
+            let adt = sigs.adts.get(&id)?;
+            if !adt.literal {
+                return Some(false);
+            }
+            let args: Vec<Ty> = (0..store.len(args)).map(|k| store.at(args, k)).collect();
+            let fields = adt.fields.iter().map(|f| f.ty);
+            let parts = fields
+                .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                .map(|t| store.subst(t, &args))
+                .collect();
+            all(store, parts)
+        }
+        Kind::Param(_) | Kind::Associated(..) => None,
+        Kind::Unknown | Kind::Error | Kind::Var(_) => None,
+        _ => Some(false),
+    }
+}
+
+/// What `#[derive(Literal)]` requires of a declaration
+/// (`types.class.literal`, P0260).
+fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    if !adt.literal {
+        return out;
+    }
+    let mut refuse = |message: String, span: Span, label: String| {
+        out.push((
+            adt.file,
+            Diagnostic::new(codes::LITERAL_FIELD, message, span, label)
+                .also(adt.class_span, "declared `Literal` here")
+                .note(
+                    "the values of a `Literal` type are written out when the program is compiled",
+                ),
+        ));
+    };
+    let whole = if adt.logical {
+        Some("is a logical type, which has no value in the compiled program")
+    } else if adt.not_discard {
+        Some("is also declared `!Discard`")
+    } else if sigs.drop_impl(adt.item).is_some() {
+        Some("also implements `Drop`, which would never run for a constant")
+    } else {
+        None
+    };
+    if let Some(why) = whole {
+        refuse(
+            format!("`{}` is declared `Literal`, and {why}", adt.name),
+            reader.item(adt.item).name_span,
+            "this type has no constants".into(),
+        );
+        return out;
+    }
+    let fields = adt
+        .fields
+        .iter()
+        .map(|f| ("field", &f.name, f.span, f.ty, f.logical));
+    let payloads = adt.variants.iter().flat_map(|v| {
+        let part = move |t: &Ty| ("variant", &v.name, v.span, *t, false);
+        v.payload.iter().map(part)
+    });
+    for (what, name, span, ty, logical) in fields.chain(payloads) {
+        if logical || literal(&mut sigs.interner.clone(), sigs, ty) == Some(false) {
+            let shown = show(reader, sigs, &adt.generics, ty);
+            refuse(
+                format!(
+                    "`{}` is declared `Literal`, and its {what} `{name}` is `{shown}`, which is not",
+                    adt.name
+                ),
+                span,
+                format!("this {what} cannot be written out"),
+            );
+        }
+    }
+    out
+}
+
 /// Whether a type has no runtime representation (`types.class.phantom`):
 /// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
 /// such types, a logical declaration or one that derives `Phantom`.
@@ -1740,6 +1834,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
         out.extend(phantom_parts(reader, sigs, adt));
+        out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and
         // discard the temporary. Even proof fields would need evidence.
         if adt.ambient
@@ -2289,9 +2384,9 @@ fn size_member(adt: &AdtSig, name: &str) -> bool {
             }))
 }
 
-/// Two own methods of a type with one name: an error at the later
-/// (`mod.method.clash`). A type's own methods are those of its `impl`
-/// blocks in the module that declares it, traits' included.
+/// Two own members of a type with one name: an error at the later
+/// (`mod.method.clash`). A type's own members are the methods and constants
+/// of its `impl` blocks in the module that declares it, traits' included.
 fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;
     let mut out = Vec::new();
@@ -2300,7 +2395,8 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     adts.sort_by_key(|(id, _)| id.0);
     for (adt, impls) in adts {
         let module = world.item(*adt).module;
-        let mut seen: Vec<&items::FnSig> = Vec::new();
+        // each member's kind, name, file and the span of its name
+        let mut seen: Vec<(&str, &str, FileId, Span)> = Vec::new();
         for imp in impls {
             let imp = &sigs.impls[imp.0 as usize];
             if imp.interface.is_some()
@@ -2309,48 +2405,59 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             {
                 continue;
             }
-            for f in &imp.methods {
+            let methods = imp.methods.iter().map(|f| {
                 let f = &sigs.fns[f.0 as usize];
-                if sigs.adts.get(adt).is_some_and(|a| size_member(a, &f.name)) {
+                ("method", f.name.as_str(), f.file, f.name_span)
+            });
+            let constants = imp.consts.iter().map(|c| {
+                let decl = reader.node(imp.file, c.node);
+                let span = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
+                ("constant", c.name.as_str(), imp.file, span)
+            });
+            for member @ (what, name, file, span) in methods.chain(constants) {
+                if sigs.adts.get(adt).is_some_and(|a| size_member(a, name)) {
                     out.push((
-                        f.file,
+                        file,
                         Diagnostic::new(
                             codes::METHOD_CLASH,
                             format!(
-                                "`{}` already has a logical size declaration named `{}`",
-                                world.item(*adt).name,
-                                f.name
+                                "`{}` already has a logical size declaration named `{name}`",
+                                world.item(*adt).name
                             ),
-                            f.name_span,
+                            span,
                             "this declaration is supplied by the compiler",
                         ),
                     ));
                     continue;
                 }
-                match seen.iter().find(|g| g.name == f.name) {
-                    Some(first) => {
+                match seen.iter().find(|(_, other, ..)| *other == name) {
+                    Some(&(first, _, first_file, first_span)) => {
+                        let second = if first == what {
+                            format!("a second {what} of this name")
+                        } else {
+                            format!("a {what} of the same name")
+                        };
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
                             format!(
-                                "`{}` already has a method named `{}`",
-                                world.item(*adt).name,
-                                f.name
+                                "`{}` already has a {first} named `{name}`",
+                                world.item(*adt).name
                             ),
-                            f.name_span,
-                            "a second method of this name",
+                            span,
+                            second,
                         );
-                        d = if first.file == f.file {
-                            d.also(first.name_span, "the first")
+                        d = if first_file == file {
+                            d.also(first_span, "the first")
                         } else {
-                            let other = world.file(first.file);
-                            d.related(&other.source(), first.name_span, "the first")
+                            let other = world.file(first_file);
+                            d.related(&other.source(), first_span, "the first")
                         };
                         d = d
-                            .note("ordinary methods in the type's own module must have distinct names; trait members retain their trait application identity")
+                            .note("ordinary methods and constants in the type's own module must have distinct names; trait members retain their trait application identity")
                             .help("rename one of them");
-                        out.push((f.file, d));
+                        out.push((file, d));
                     }
-                    None => seen.push(f),
+                    None => seen.push(member),
                 }
             }
         }

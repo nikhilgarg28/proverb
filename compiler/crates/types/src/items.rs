@@ -138,6 +138,10 @@ pub struct AdtSig {
     /// May be constructed for an omitted contract entry.
     #[serde(default)]
     pub ambient: bool,
+    /// declared `#[derive(Literal)]`: a constant may be of it
+    /// (`types.class.literal`)
+    #[serde(default)]
+    pub literal: bool,
     /// where the class is written, or the name if it is not
     pub class_span: Span,
     /// The type of each logical parameter that is not an opaque key
@@ -531,15 +535,28 @@ pub struct ImplSig {
     /// space. Derived after merging files, never given fake syntax nodes.
     #[serde(default)]
     pub inherited: Vec<(String, Ty)>,
-    /// An implementation with no trait: its associated constants, each by
-    /// its name, its declaration's node and its declared type
+    /// An implementation with no trait: its associated constants
     /// (`Type::NAME`).
     #[serde(default)]
-    pub consts: Vec<(String, u32, Ty)>,
+    pub consts: Vec<ConstSig>,
     /// `derive impl<T> Tr for T`: the one implementation of a derived
     /// trait, for every type (`gen.impl.no-blanket`)
     #[serde(default)]
     pub derived: bool,
+}
+
+/// An associated constant (`items.impl.const`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ConstSig {
+    pub name: String,
+    /// its declaration
+    pub node: u32,
+    /// the type it is declared with
+    pub ty: Ty,
+    /// The constant as a function ([`constant_fn`]): one of a logical type,
+    /// one whose value has parts, or one whose implementation has parameters,
+    /// which a use instantiates.
+    pub function: Option<FnId>,
 }
 
 impl TraitSig {
@@ -705,7 +722,25 @@ pub struct Sigs {
     pub diags: Vec<(FileId, Diagnostic)>,
 }
 
+/// The type of a `static mut`'s name, `StaticMut` (`static.mut.handle`).
+const STATIC_MUT: &str = "mem.static_mut";
+
 impl Sigs {
+    /// The type that the constant or static `id` is declared with, which is
+    /// its value's. The name of a `static mut` has another one, in `values`.
+    pub(crate) fn declared(&self, reader: &Reader<'_>, id: ItemId) -> Option<Ty> {
+        let ty = *self.values.get(&id)?;
+        let item = reader.resolved().world.item(id);
+        let mutable = item.kind == ItemKind::Static
+            && reader.node(item.file, item.node).child(K::Mut).is_some();
+        match self.interner.kind(ty) {
+            Kind::Adt(handle, args) if mutable && reader.std().is_lang(handle, STATIC_MUT) => {
+                Some(self.interner.at(args, 0))
+            }
+            _ => Some(ty),
+        }
+    }
+
     /// Whether every type meets the trait `id`, asking nothing of an
     /// implementation: only Model (types.logical.model).
     pub fn met_by_every(&self, id: ItemId) -> bool {
@@ -3425,6 +3460,8 @@ pub(crate) struct DeclaredClass {
     pub phantom: bool,
     /// May be constructed for an omitted contract entry.
     pub ambient: bool,
+    /// `#[derive(Literal)]` (`types.class.literal`)
+    pub literal: bool,
     pub span: Option<Span>,
 }
 
@@ -3461,6 +3498,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
             Some("Logical") => class.logical = true,
             Some("Phantom") => class.phantom = true,
             Some("Ambient") if !bang => class.ambient = true,
+            Some("Literal") if !bang => class.literal = true,
             _ => {}
         }
     }
@@ -4369,6 +4407,7 @@ fn collect_file(
             logical,
             phantom,
             ambient,
+            literal,
             span: class_span,
         } = declared_class(&reader, id);
         let (class_file, class_node) = world.attributed(id);
@@ -4548,6 +4587,7 @@ fn collect_file(
                 logical,
                 phantom,
                 ambient,
+                literal,
                 class_span: class_span.unwrap_or(item.name_span),
                 logical_tys,
             },
@@ -4771,46 +4811,25 @@ fn collect_file(
             equalities: Vec::new(),
         };
         let ty = lower.ty(tnode);
+        // the name of a `static mut` is its handle (`static.mut.handle`)
+        let ty = match world.lang_item(STATIC_MUT) {
+            Some(handle) if item.kind == ItemKind::Static && decl.child(K::Mut).is_some() => {
+                let stored = sigs.interner.mk_list(&[ty]);
+                sigs.interner.mk(Kind::Adt(handle, stored))
+            }
+            _ => ty,
+        };
         sigs.values.insert(id, ty);
         // a constant of a logical type is a logical constant
         // (`const.logical`): a logic fn with no parameters, whose body is
         // the initializer, so that logical code calls it and a proof
-        // unfolds it as any logic fn
-        if item.kind == ItemKind::Const && logical_type_node(&reader, item.file, tnode) {
-            let text = reader.text(item.file);
-            let name = decl.child(K::Ident);
-            sigs.fns.push(FnSig {
-                projected_copy: Vec::new(),
-                inherited_generics: 0,
-                needs: Vec::new(),
-                name: name.map_or_else(String::new, |n| n.text(text).to_string()),
-                file: item.file,
-                node: decl.index(),
-                name_span: name.map_or(decl.span(), |n| n.span()),
-                vis: reader.unrecorded().world.visibility_of(item.file, decl),
-                visibility_file: item.file,
-                generics: Vec::new(),
-                logical_tys: Vec::new(),
-                receiver: None,
-                written_receiver: None,
-                params: Vec::new(),
-                contract_tys: Vec::new(),
-                ret: ty,
-                ret_mode: Mode::Val,
-                ret_places: Vec::new(),
-                ret_span: Some(tnode.span()),
-                logic: true,
-                erase: false,
-                owner: None,
-                self_ty: None,
-                trait_owner: None,
-                bounds: Vec::new(),
-                equalities: Vec::new(),
-                filled: Vec::new(),
-                restated_by: None,
-                restates: None,
-                decidable: None,
-            });
+        // unfolds it as any logic fn. One whose value has parts is a
+        // function too: where the parts are not visible, using the constant
+        // calls it (`const.use`)
+        let logical = logical_type_node(&reader, item.file, tnode);
+        if item.kind == ItemKind::Const && (logical || in_parts(sigs.interner.kind(ty))) {
+            let constant = constant_fn(&reader, item.file, decl, ty, logical, None);
+            sigs.fns.push(constant);
         }
     }
 
@@ -5041,8 +5060,11 @@ fn merge(
             }
             while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
                 imp.self_ty = mv(imp.self_ty);
-                for (_, _, t) in &mut imp.consts {
-                    *t = mv(*t);
+                for c in &mut imp.consts {
+                    c.ty = mv(c.ty);
+                    if let Some(f) = &mut c.function {
+                        f.0 += fn_base;
+                    }
                 }
                 if let Some(args) = &mut imp.interface_args {
                     for arg in args {
@@ -5369,9 +5391,8 @@ fn implementation(
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(n, None);
     let logical_tys = logical_tys(&mut lower, file, &generics);
-    // its associated constants (`items.impl.const`), each by its name, its
-    // declaration and the type it is declared with
-    let consts: Vec<(String, u32, Ty)> = n
+    // its associated constants (`items.impl.const`)
+    let consts: Vec<ConstSig> = n
         .child(K::ItemList)
         .into_iter()
         .flat_map(|list| list.children())
@@ -5379,7 +5400,12 @@ fn implementation(
         .filter_map(|c| {
             let name = c.child(K::Ident)?.text(text).to_string();
             let tnode = c.children().find(|t| is_type_node(t.kind()))?;
-            Some((name, c.index(), lower.ty(tnode)))
+            Some(ConstSig {
+                name,
+                node: c.index(),
+                ty: lower.ty(tnode),
+                function: None,
+            })
         })
         .collect();
     // A class is derived by the compiler, never implemented
@@ -5388,7 +5414,12 @@ fn implementation(
         && let Some((class, _, _)) = interface
             .as_ref()
             .and_then(|(d, _)| std_name(Some(*d)))
-            .filter(|(name, _, _)| matches!(*name, "Copy" | "Discard" | "Logical" | "Ambient"))
+            .filter(|(name, _, _)| {
+                matches!(
+                    *name,
+                    "Copy" | "Discard" | "Logical" | "Ambient" | "Literal"
+                )
+            })
     {
         let help = if class == "Discard" {
             "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
@@ -5449,49 +5480,103 @@ fn implementation(
         }
         sigs.impls[id.0 as usize].methods.push(fid);
     }
-}
-
-/// The associated constant `name` of the type `base` names, `usize::MAX`:
-/// one an implementation with no trait for that type declares, and that
-/// implementation. Only an implementation with no parameters, for a type
-/// with no arguments, is looked in: so the constant's declared type is its
-/// type wherever it is named, and which implementation is meant does not
-/// depend on arguments.
-pub(crate) fn associated_const(
-    reader: &Reader<'_>,
-    sigs: &Sigs,
-    base: Def,
-    name: &str,
-) -> Option<(ImplId, usize)> {
-    sigs.impls.iter().enumerate().find_map(|(i, imp)| {
-        let applied = matches!(sigs.interner.global_kind(imp.self_ty),
-            Kind::Adt(_, args) if !sigs.interner.global_list(args).is_empty());
-        if imp.interface.is_some() || !imp.generics.is_empty() || applied {
-            return None;
+    for k in 0..sigs.impls[id.0 as usize].consts.len() {
+        let imp = &sigs.impls[id.0 as usize];
+        let constant = &imp.consts[k];
+        let decl = reader.node(file, constant.node);
+        let logical = decl
+            .children()
+            .find(|c| is_type_node(c.kind()))
+            .is_some_and(|t| logical_type_node(reader, file, t));
+        if logical || !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
+            let f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
+            let fid = FnId(sigs.fns.unrecorded().len() as u32);
+            sigs.fns.push(f);
+            sigs.impls[id.0 as usize].consts[k].function = Some(fid);
         }
-        let k = imp.consts.iter().position(|(n, _, _)| n == name)?;
-        // the type the implementation is written for, by what its name is
-        let head = reader
-            .node(imp.file, imp.node)
-            .children()
-            .find(|c| is_type_node(c.kind()))?;
-        let tok = head
-            .children()
-            .filter(|c| c.kind() == K::PathSeg)
-            .last()?
-            .children()
-            .find(|c| c.kind() == K::Ident)?;
-        (reader.def(imp.file, tok.index()) == Some(base)).then_some((ImplId(i as u32), k))
-    })
+    }
 }
 
-/// The associated constant a value path `Type::NAME` in `file` names
-/// ([`associated_const`]).
+/// Whether a constant of this type has a value with parts.
+fn in_parts(kind: Kind) -> bool {
+    matches!(kind, Kind::Adt(..) | Kind::Tuple(_) | Kind::Array(..))
+}
+
+/// A constant as a function with no parameters, whose body is the
+/// constant's initializer. `owner` is the implementation that declares it.
+fn constant_fn(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    ret: Ty,
+    logic: bool,
+    owner: Option<(ImplId, &ImplSig)>,
+) -> FnSig {
+    let name = decl.child(K::Ident);
+    let imp = owner.map(|(_, imp)| imp);
+    FnSig {
+        projected_copy: Vec::new(),
+        inherited_generics: imp.map_or(0, |i| i.generics.len()),
+        needs: Vec::new(),
+        name: name.map_or_else(String::new, |n| n.text(reader.text(file)).to_string()),
+        file,
+        node: decl.index(),
+        name_span: name.map_or(decl.span(), |n| n.span()),
+        vis: reader.unrecorded().world.visibility_of(file, decl),
+        visibility_file: file,
+        generics: imp.map_or_else(Vec::new, |i| i.generics.clone()),
+        logical_tys: imp.map_or_else(Vec::new, |i| i.logical_tys.clone()),
+        receiver: None,
+        written_receiver: None,
+        params: Vec::new(),
+        contract_tys: Vec::new(),
+        ret,
+        ret_mode: Mode::Val,
+        ret_places: Vec::new(),
+        ret_span: decl
+            .children()
+            .find(|c| is_type_node(c.kind()))
+            .map(|t| t.span()),
+        logic,
+        erase: false,
+        owner: owner.map(|(id, _)| id),
+        self_ty: imp.map(|i| i.self_ty),
+        trait_owner: None,
+        bounds: imp.map_or_else(Vec::new, |i| i.bounds.clone()),
+        equalities: imp.map_or_else(Vec::new, |i| i.equalities.clone()),
+        filled: Vec::new(),
+        restated_by: None,
+        restates: None,
+        decidable: None,
+    }
+}
+
+/// What the type an implementation is written for is named by: the
+/// declaration, or the primitive type.
+fn impl_head(reader: &Reader<'_>, imp: &ImplSig) -> Option<Def> {
+    let head = reader
+        .node(imp.file, imp.node)
+        .children()
+        .find(|c| is_type_node(c.kind()))?;
+    let tok = head
+        .children()
+        .filter(|c| c.kind() == K::PathSeg)
+        .last()?
+        .children()
+        .find(|c| c.kind() == K::Ident)?;
+    reader.def(imp.file, tok.index())
+}
+
+/// The associated constant a value path `Type::NAME` in `file` names,
+/// `usize::MAX`, and the implementation with no trait that declares it. A
+/// type has one of the name, whatever its arguments (`mod.method.clash`).
+/// `Self` is the type of `owner`, the implementation the path stands in.
 pub(crate) fn path_const(
     reader: &Reader<'_>,
     sigs: &Sigs,
     file: FileId,
     path: Node<'_>,
+    owner: Option<ImplId>,
 ) -> Option<(ImplId, usize)> {
     let names: Vec<Node<'_>> = path
         .children()
@@ -5504,8 +5589,19 @@ pub(crate) fn path_const(
     let [.., qualifier, last] = names.as_slice() else {
         return None;
     };
-    let base = reader.def(file, qualifier.index())?;
-    associated_const(reader, sigs, base, last.text(reader.text(file)))
+    let base = match reader.def(file, qualifier.index())? {
+        Def::SelfType => impl_head(reader, &sigs.impls[owner?.0 as usize])?,
+        base => base,
+    };
+    let name = last.text(reader.text(file));
+    let declared = |(i, imp): (usize, &ImplSig)| {
+        if imp.interface.is_some() {
+            return None;
+        }
+        let k = imp.consts.iter().position(|c| c.name == name)?;
+        (impl_head(reader, imp) == Some(base)).then_some((ImplId(i as u32), k))
+    };
+    sigs.impls.iter().enumerate().find_map(declared)
 }
 
 /// Each generic's type where it is a logical parameter that is not an

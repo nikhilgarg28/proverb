@@ -4127,6 +4127,8 @@ impl<'w> R<'w> {
                             }
                         }
                         Kind::Params => self.params(c, LocalKind::Param),
+                        // what each call supplies (`fn.closure.needs`)
+                        Kind::Needs => self.contract(c),
                         Kind::Param | Kind::ClosureParam => {
                             if n.kind() == Kind::ClosureType && entry_has_bounds(c) {
                                 self.error(

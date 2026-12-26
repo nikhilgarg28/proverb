@@ -218,7 +218,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     for slot in data {
         let recipe = match slot {
             DataSlot::Table(recipe) => recipe,
-            DataSlot::Source(i) => data::source(&cx.statics[i])?,
+            DataSlot::Source(i) => data::source(cx, &cx.statics[i])?,
         };
         let mut item = recipe.item;
         item.ty = types.runtime(&recipe.types[item.ty.0])?;
@@ -421,6 +421,7 @@ impl<'a, 'p> Types<'a, 'p> {
             foreign: false,
             fields: vec![],
             align: None,
+            shared_writes: false,
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -535,6 +536,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     foreign: false,
                     fields: vec![],
                     align: None,
+                    shared_writes: false,
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -584,6 +586,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     foreign: false,
                     fields: vec![],
                     align: None,
+                    shared_writes: false,
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -642,6 +645,7 @@ impl<'a, 'p> Types<'a, 'p> {
                         foreign,
                         fields: vec![],
                         align: self.cx.declared_align(&ty),
+                        shared_writes: self.cx.static_mut_of(&ty).is_some(),
                     });
                     if foreign {
                         let byte = self.id(&RTy::Int {
