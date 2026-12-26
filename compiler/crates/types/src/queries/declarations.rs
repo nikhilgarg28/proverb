@@ -31,8 +31,7 @@ pub fn check_trait(catalog: &Catalog, t: &TraitDecl) -> Result<()> {
     let scope = Scope {
         parameters: std::iter::once(TypeParameter {
             name: Param::Own,
-            copy: false,
-            discard: false,
+            asked: Asked::default(),
         })
         .chain(t.parameters.iter().cloned())
         .collect(),
@@ -80,14 +79,8 @@ pub fn check_implementation(catalog: &Catalog, t: &TraitDecl, d: &ImplDecl) -> R
         }
         let value = &definition.value;
         env.well_formed(value)?;
-        if a.copy || a.discard {
-            let c = env.classes(value)?;
-            if a.copy && !c.copy {
-                return Err("Copy is required of an associated type".into());
-            }
-            if a.discard && !c.discard {
-                return Err("Discard is required of an associated type".into());
-            }
+        if env.missing_class(a.asked, value)?.is_some() {
+            return Err("an associated type lacks a class that is required of it".into());
         }
         let own: Vec<_> = definition.indices.iter().copied().map(Term::Var).collect();
         let projection = Ty::Assoc(
@@ -144,6 +137,7 @@ fn replace_type(t: &Ty, old: &Ty, new: &Ty) -> Ty {
             own.clone(),
         ),
         Ty::Ptr(t) => Ty::Ptr(Box::new(f(t))),
+        Ty::Static(t) => Ty::Static(Box::new(f(t))),
         Ty::Array(t, n) => Ty::Array(Box::new(f(t)), Box::new(f(n))),
         Ty::Slice(t) => Ty::Slice(Box::new(f(t))),
         Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|(m, t)| (*m, f(t))).collect(), Box::new(f(r))),

@@ -132,7 +132,11 @@ impl Types<'_> {
     ) -> R<()> {
         let inside: Vec<t::TyId> = match self.d.ty(a) {
             t::Ty::Tuple(ts) | t::Ty::Dependent { parts: ts, .. } => ts.clone(),
-            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Ptr(u) | t::Ty::Snap(u) => {
+            t::Ty::Array { elem: u, .. }
+            | t::Ty::Slice(u)
+            | t::Ty::Ptr(u)
+            | t::Ty::Static(u)
+            | t::Ty::Snap(u) => {
                 vec![*u]
             }
             t::Ty::Arrow { param, ret } => vec![*param, *ret],

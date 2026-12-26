@@ -150,9 +150,11 @@ impl<'e> Types<'e> {
                 own.or_else(|| within(args))
             }
             t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => within(parts),
-            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Ptr(u) | t::Ty::Snap(u) => {
-                self.names_records(*u)
-            }
+            t::Ty::Array { elem: u, .. }
+            | t::Ty::Slice(u)
+            | t::Ty::Ptr(u)
+            | t::Ty::Static(u)
+            | t::Ty::Snap(u) => self.names_records(*u),
             t::Ty::Assoc { args, .. } => within(args),
             t::Ty::Arrow { param, ret } => within(&[*param, *ret]),
             t::Ty::FnPtr {

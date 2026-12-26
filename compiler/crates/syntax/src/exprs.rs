@@ -692,7 +692,11 @@ impl P<'_> {
                                 p.tok(0).span(),
                                 "touches the `.*` before it",
                             )
-                            .fix("write a space", Span::new(end, end), " ")
+                            .fix(
+                                "write a space",
+                                Span::new(end, end),
+                                " ",
+                            )
                         });
                     }
                     (m, DerefExpr)

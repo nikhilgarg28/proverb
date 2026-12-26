@@ -12,6 +12,7 @@ use crate::items::{
 };
 use crate::ty::{Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
+pub(crate) use model::{Asked, Class};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::hash::FastHasher;
 use proverb_syntax::{Kind as K, Node};
@@ -76,8 +77,11 @@ fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParame
         let counts = p.kind == GenericKind::Const;
         parameters.push(model::TypeParameter {
             name: parameter(trait_scope, index as u32),
-            copy: p.copy || counts,
-            discard: !p.maybe_linear,
+            asked: Asked {
+                copy: p.copy || counts,
+                literal: p.literal || counts,
+                ..asked(p)
+            },
         });
     }
     Ok(parameters)
@@ -261,9 +265,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     indices,
                 )
             }
-            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
-                self.encode(self.store.read_at(l, 0), trait_scope)?,
-            )),
+            Kind::Std(s @ (Std::Ptr | Std::Static), l) if self.store.read_len(l) == 1 => {
+                let target = Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?);
+                match s {
+                    Std::Static => model::Ty::Static(target),
+                    _ => model::Ty::Ptr(target),
+                }
+            }
             Kind::Array(t, n) => model::Ty::Array(
                 Box::new(self.encode(t, trait_scope)?),
                 Box::new(self.encode(n, trait_scope)?),
@@ -397,7 +405,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
             && logical_evidence();
-        if logical || matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
+        if logical || matches!(std_name(def), Some(("Copy" | "Discard" | "Literal", _, _))) {
             if path
                 .children()
                 .filter(|n| n.kind() == K::PathSeg)
@@ -568,8 +576,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 token: a.token,
                 indices,
                 // a logical value is copied and dropped freely
-                copy: a.copy || a.logical,
-                discard: a.discard || a.logical,
+                asked: Asked {
+                    copy: a.copy || a.logical,
+                    discard: a.discard || a.logical,
+                    literal: false,
+                },
                 bounds,
             });
         }
@@ -747,7 +758,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             {
                 continue;
             }
-            if !matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
+            if !matches!(std_name(def), Some(("Copy" | "Discard" | "Literal", _, _))) {
                 return Err("unrepresented data class requirement".into());
             }
         }
@@ -778,6 +789,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             fields,
             copy: a.copy,
             discard: !a.not_discard,
+            literal: a.literal,
             // Its `Drop` holds at every instance: it is written at the
             // type's own parameters and bounds.
             drops: self.sigs.drop_impl(id).is_some(),
@@ -995,10 +1007,8 @@ pub(crate) fn normalize_by_others(
         let mut b = Builder::new(reader, sigs, &*store);
         b.application(bound, trait_scope).is_ok() && b.finish().is_ok()
     };
-    let bounds: Vec<TraitApplication> = (scope.bounds.iter())
-        .filter(represented)
-        .cloned()
-        .collect();
+    let bounds: Vec<TraitApplication> =
+        (scope.bounds.iter()).filter(represented).cloned().collect();
     if bounds.len() == scope.bounds.len() {
         return Err("every bound is represented".into());
     }
@@ -1218,8 +1228,7 @@ pub(crate) fn scope_entry(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RequirementFailure {
     TypeArgument(usize),
-    Copy(usize),
-    Discard(usize),
+    Class(usize, Class),
     Bound(usize),
     /// finding what meets the bound goes on too long
     Endless(usize),
@@ -1602,14 +1611,8 @@ pub(crate) fn parameter_requirements(
             if env.well_formed(t).is_err() {
                 return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
             }
-            if p.copy || !p.maybe_linear {
-                let c = env.classes(t)?;
-                if p.copy && !c.copy {
-                    return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
-                }
-                if !p.maybe_linear && !c.discard {
-                    return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
-                }
+            if let Some(class) = env.missing_class(asked(p), t)? {
+                return Ok(CallEvidence::Missing(RequirementFailure::Class(*i, class)));
             }
         }
         if direct {
@@ -1694,31 +1697,13 @@ pub(crate) fn parameter_requirements(
     verdict
 }
 
-/// A class a type is asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Class {
-    Copy,
-    Discard,
-}
-
-/// The first of the asked classes that `t` is not known to have.
-fn missing_class(
-    env: &mut Environment<'_>,
-    t: &model::Ty,
-    copy: bool,
-    discard: bool,
-) -> Result<Option<Class>> {
-    if !copy && !discard {
-        return Ok(None);
+/// The classes that a declaration's parameter asks of its argument.
+fn asked(p: &Generic) -> Asked {
+    Asked {
+        copy: p.copy,
+        discard: !p.maybe_linear,
+        literal: p.literal,
     }
-    let c = env.classes(t)?;
-    Ok(if copy && !c.copy {
-        Some(Class::Copy)
-    } else if discard && !c.discard {
-        Some(Class::Discard)
-    } else {
-        None
-    })
 }
 
 /// The class an implementation's associated value `ty` lacks of those its
@@ -1730,8 +1715,7 @@ pub(crate) fn associated_value_classes(
     store: &impl Store,
     (file, generics, assumed): (FileId, &[Generic], &[TraitApplication]),
     ty: Ty,
-    copy: bool,
-    discard: bool,
+    asked: Asked,
 ) -> Result<Option<Class>> {
     let mut b = Builder::new(reader, sigs, store);
     b.generic_bounds(file, generics)?;
@@ -1740,8 +1724,7 @@ pub(crate) fn associated_value_classes(
         bounds: b.bounds(assumed, false)?,
     };
     let t = b.encode(ty, false)?;
-    let mut env = Environment::new(b.finish()?, &context);
-    missing_class(&mut env, &t, copy, discard)
+    Environment::new(b.finish()?, &context).missing_class(asked, &t)
 }
 
 /// Whether `ty`, the default of a declaration's parameter `index`, meets
@@ -1772,10 +1755,8 @@ pub(crate) fn default_requirements(
     if env.well_formed(&t).is_err() {
         return Ok(Some(RequirementFailure::TypeArgument(index)));
     }
-    match missing_class(&mut env, &t, p.copy, !p.maybe_linear)? {
-        Some(Class::Copy) => return Ok(Some(RequirementFailure::Copy(index))),
-        Some(Class::Discard) => return Ok(Some(RequirementFailure::Discard(index))),
-        None => {}
+    if let Some(class) = env.missing_class(asked(p), &t)? {
+        return Ok(Some(RequirementFailure::Class(index, class)));
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(goal).is_err() {

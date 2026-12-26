@@ -211,6 +211,7 @@ fn indexed_type(
         Kind::Std(std, l) => {
             let name = match std {
                 Std::Ptr => quote!("::std::mem::Ptr<"),
+                Std::Static => quote!("::std::mem::Static<"),
                 Std::Snap => quote!("::std::logical::Snap<"),
             };
             (name, l, ">")

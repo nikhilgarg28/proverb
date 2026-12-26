@@ -994,7 +994,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn copy_ty(&mut self, ty: Ty) -> bool {
         match self.kind(ty) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(crate::ty::Std::Ptr, _) | Kind::FnPtr(..) => true,
+            Kind::Std(crate::ty::Std::Ptr | crate::ty::Std::Static, _) | Kind::FnPtr(..) => true,
             Kind::Tuple(l) => {
                 let parts = self.tys.list(l).to_vec();
                 parts.into_iter().all(|t| self.copy_ty(t))

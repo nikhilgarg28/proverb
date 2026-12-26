@@ -811,7 +811,7 @@ fn logical_args_in(u: &c::Ty, f: &mut dyn FnMut(c::Tm)) {
             indices.iter().for_each(|t| f(*t));
         }
         c::Ty::Tuple { elems, .. } => elems.iter().for_each(|e| logical_args_in(e, f)),
-        c::Ty::Ptr { target } => logical_args_in(target, f),
+        c::Ty::Ptr { target } | c::Ty::Static { target } => logical_args_in(target, f),
         c::Ty::Array { elem, .. } | c::Ty::Slice { elem } => logical_args_in(elem, f),
         _ => {}
     }
@@ -1087,6 +1087,10 @@ pub const MODEL: &str = "foundation::logical::Model";
 /// The name of the drop primitive in an elaborated program
 /// (`core.ctx.drop`); `$` keeps it apart from every source name.
 pub const DROP: &str = "$drop";
+
+/// The names of the constants that handles lead to start with this
+/// ([`Types::placed`]).
+const PLACED: &str = "$data$";
 
 /// `drop<T>(x: T)`, the primitive that ends a value of a type parameter by
 /// the drop its class provides.
@@ -2354,6 +2358,16 @@ impl Env {
         // What a static is and what a call's result is, for the bodies that
         // name them. Their types name logical constants, which stand for
         // their values from here on.
+        // A handle to a static has the value of that one.
+        in_order(
+            &mut statics,
+            |&(path, ..)| path,
+            |&(_, d, _, _, init)| {
+                let mut found = Vec::new();
+                handles(d, init, &mut found);
+                found
+            },
+        );
         for (path, d, ty, mutable, init) in statics {
             let tys = Types::new(&env, d);
             let value = if mutable {
@@ -2991,7 +3005,9 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Elaborated {
     Fn(Box<ElabFn>),
-    Static(c::StaticDecl),
+    /// A static, and the constants that the handles in its initializer lead
+    /// to ([`Types::placed`]).
+    Static(c::StaticDecl, Vec<c::StaticDecl>),
     /// A struct, and the large instance of a holding that comes with it
     /// ([`Env::semantic_record`]).
     Struct(c::StructDecl, Option<Box<c::StructDecl>>),
@@ -3040,8 +3056,12 @@ impl Elaborated {
                     Arc::make_mut(b).1.ids(m);
                 }
                 f.prims.values_mut().for_each(|s| s.ids(m));
+                f.placed.iter_mut().for_each(|s| s.ids(m));
             }
-            Elaborated::Static(s) => s.ids(m),
+            Elaborated::Static(s, placed) => {
+                s.ids(m);
+                placed.iter_mut().for_each(|s| s.ids(m));
+            }
             Elaborated::Struct(s, special) => {
                 s.ids(m);
                 if let Some(special) = special {
@@ -3202,6 +3222,9 @@ pub struct ElabFn {
     pub prims: BTreeMap<String, c::FnSig>,
     /// Keep text places with their body so replay restores their initializers.
     pub strings: BTreeMap<String, String>,
+    /// The constants that the body's handles lead to
+    /// ([`Types::placed`]).
+    pub placed: Vec<c::StaticDecl>,
     /// The proofs its contract leaves to the search (`elab.hole`), found
     /// once the logic fns it may unfold are admitted.
     pub sig_holes: Vec<holes::Hole>,
@@ -3363,11 +3386,13 @@ fn elaborate_with_reads(
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
             let mut strings = BTreeMap::new();
+            let mut placed = Vec::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
                     let (s, chain) = body.run(b)?;
                     strings = body.strings;
+                    placed = body.constants;
                     let prims = body.prims;
                     (
                         Some(s),
@@ -3411,6 +3436,7 @@ fn elaborate_with_reads(
                 origins: Arc::new(origins),
                 prims,
                 strings,
+                placed,
                 sig_holes,
                 unwritten,
             })))
@@ -3483,12 +3509,16 @@ fn elaborate_with_reads(
             }
             Ok(Elaborated::Definitions(vec![definition], pending))
         }
-        t::DeclKind::Static { ty, mutable, init } => Ok(Elaborated::Static(c::StaticDecl {
-            name,
-            ty: tys.ty(st, d.node, *ty)?,
-            mutable: *mutable,
-            init: tys.datum(st, init)?,
-        })),
+        t::DeclKind::Static { ty, mutable, init } => {
+            let mut placed = Vec::new();
+            let decl = c::StaticDecl {
+                name,
+                ty: tys.ty(st, d.node, *ty)?,
+                mutable: *mutable,
+                init: tys.datum(st, init, &mut placed)?,
+            };
+            Ok(Elaborated::Static(decl, placed))
+        }
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
         // its declaration as written, for Core to check
@@ -5236,6 +5266,8 @@ pub(crate) fn elaborate_program_over<'b>(
     let mut sites: BTreeMap<String, (u32, t::NodeId)> = BTreeMap::new();
     // the logical members that restate their traits' contracts
     let mut restated = vec![];
+    // the constants that handles lead to, equal ones once
+    let mut placed = BTreeMap::new();
     live::deliver(st, env, decls, schedule, ids, cache, |i, elaborated| {
         let d = decls[i].borrow();
         let identity = ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
@@ -5279,11 +5311,14 @@ pub(crate) fn elaborate_program_over<'b>(
         candidates.extend(rows.candidates.into_iter().map(|tr| (d, tr)));
         origins.extend(rows.origins);
         prims.extend(rows.prims);
+        placed.extend(rows.placed);
         pending.extend(rows.unfilled.definitions);
         deciders.extend(rows.unfilled.decider);
         propositions.extend(rows.unfilled.proposition);
         Ok(())
     })?;
+    placed.retain(|name, _| base.statics.iter().all(|d| d.name != *name));
+    p.statics.extend(placed.into_values());
     let mut restated_sites = vec![];
     for (at, adapter) in restated {
         restated_sites.push((adapter.name.clone(), at));
@@ -5640,6 +5675,68 @@ fn late_inductives(
         }
     }
     late.into_iter().map(str::to_owned).collect()
+}
+
+/// The statics that the handles in the constant expression `e` lead to.
+fn handles<'a>(d: &'a t::TypedDecl, e: &'a t::Expr, into: &mut Vec<&'a str>) {
+    use t::ExprKind as K;
+    match &e.kind {
+        K::Handle(to) => match &to.kind {
+            K::Static(p) => into.push(d.path_of(*p)),
+            _ => handles(d, to, into),
+        },
+        K::Tuple(es) | K::Array(es) | K::Variant { fields: es, .. } => {
+            es.iter().for_each(|e| handles(d, e, into));
+        }
+        K::Struct { fields, .. } => fields.iter().for_each(|(_, e)| handles(d, e, into)),
+        K::Repeat { value, .. } => handles(d, value, into),
+        _ => {}
+    }
+}
+
+/// Put each item after those it `uses`, by their names, and otherwise keep
+/// their order. No item leads back to itself: type checking has reported
+/// the statics that would (`types.static`).
+fn in_order<T>(items: &mut Vec<T>, name: impl Fn(&T) -> &str, uses: impl Fn(&T) -> Vec<&str>) {
+    let position: BTreeMap<&str, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (name(x), i))
+        .collect();
+    let before: Vec<Vec<usize>> = (items.iter())
+        .map(|x| {
+            uses(x)
+                .iter()
+                .filter_map(|u| position.get(u).copied())
+                .collect()
+        })
+        .collect();
+    if before
+        .iter()
+        .enumerate()
+        .all(|(i, js)| js.iter().all(|&j| j < i))
+    {
+        return;
+    }
+    let mut order = Vec::with_capacity(items.len());
+    let mut seen = vec![false; items.len()];
+    for start in 0..items.len() {
+        // an item, and how many of those it uses have been put before it
+        let mut path = vec![(start, 0)];
+        while let Some((i, next)) = path.last_mut() {
+            if *next == 0 && mem::replace(&mut seen[*i], true) {
+                path.pop();
+            } else if let Some(&j) = before[*i].get(*next) {
+                *next += 1;
+                path.push((j, 0));
+            } else {
+                order.push(*i);
+                path.pop();
+            }
+        }
+    }
+    let mut left: Vec<Option<T>> = mem::take(items).into_iter().map(Some).collect();
+    items.extend(order.iter().filter_map(|&i| left[i].take()));
 }
 
 /// What `p` declares, without its definitions and executable code.
@@ -7194,6 +7291,9 @@ fn map_ty_terms(
         c::Ty::Ptr { target } => c::Ty::Ptr {
             target: one(st, target),
         },
+        c::Ty::Static { target } => c::Ty::Static {
+            target: one(st, target),
+        },
         c::Ty::Array { elem, len } => c::Ty::Array {
             elem: one(st, elem),
             len,
@@ -7613,12 +7713,18 @@ impl<'a> Types<'a> {
 impl Types<'_> {
     /// What a static starts with: the constant expression `e`, evaluated
     /// (`const.expr`).
-    fn datum(&self, st: &mut Store, e: &t::Expr) -> R<c::Datum> {
+    fn datum(&self, st: &mut Store, e: &t::Expr, placed: &mut Vec<c::StaticDecl>) -> R<c::Datum> {
         use t::ExprKind as K;
-        let all = |st: &mut Store, es: &[t::Expr]| {
-            es.iter().map(|e| self.datum(st, e)).collect::<R<Vec<_>>>()
+        let mut all = |st: &mut Store, es: &[t::Expr]| {
+            es.iter()
+                .map(|e| self.datum(st, e, placed))
+                .collect::<R<Vec<_>>>()
         };
         Ok(match &e.kind {
+            K::Handle(to) => c::Datum::Address {
+                x: self.placed(st, to, placed)?,
+            },
+            K::Lit(t::Lit::Str(text)) => c::Datum::str(text),
             K::Lit(lit) => c::Datum::Const {
                 c: self.literal(st, e, lit)?,
             },
@@ -7636,7 +7742,7 @@ impl Types<'_> {
                     .fields
                     .iter()
                     .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
-                        Some((_, x)) => self.datum(st, x),
+                        Some((_, x)) => self.datum(st, x, placed),
                         None => unsupported(e.node, "a struct with a field left out"),
                     })
                     .collect::<R<_>>()?;
@@ -7657,10 +7763,36 @@ impl Types<'_> {
             },
             K::Array(es) => c::Datum::Array { xs: all(st, es)? },
             K::Repeat { value, .. } => c::Datum::Repeated {
-                x: Box::new(self.datum(st, value)?),
+                x: Box::new(self.datum(st, value, placed)?),
             },
             _ => return unsupported(e.node, "this static initializer"),
         })
+    }
+
+    /// The static that a handle to `to` leads to (`types.static.form`): the
+    /// one `to` names, or one of its own for the constant that `to` writes
+    /// out. That is named by its type and its value, so equal constants are
+    /// placed once, and is added to `placed`.
+    fn placed(&self, st: &mut Store, to: &t::Expr, placed: &mut Vec<c::StaticDecl>) -> R<String> {
+        if let t::ExprKind::Static(p) = &to.kind {
+            return Ok(self.path(*p));
+        }
+        let ty = self.ty(st, to.node, to.ty)?;
+        let init = self.datum(st, to, placed)?;
+        let mut value = blake3::Hasher::new();
+        value.update(c::print::ty(st, &ty).as_bytes());
+        value.update(b"\n");
+        value.update(c::print::datum(&init).as_bytes());
+        let name = format!("{PLACED}{}", value.finalize());
+        if placed.iter().all(|d| d.name != name) {
+            placed.push(c::StaticDecl {
+                name: name.clone(),
+                ty,
+                mutable: false,
+                init,
+            });
+        }
+        Ok(name)
     }
 
     fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
@@ -8106,6 +8238,9 @@ impl Types<'_> {
                 elem: Box::new(self.ty_in(st, node, *e, s)?),
             },
             t::Ty::Ptr(e) => c::Ty::Ptr {
+                target: Box::new(self.ty_in(st, node, *e, s)?),
+            },
+            t::Ty::Static(e) => c::Ty::Static {
                 target: Box::new(self.ty_in(st, node, *e, s)?),
             },
             // A share's Core type comes from the binding that introduced it:
@@ -9049,6 +9184,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.static_storage" => c::MemOp::StaticStorage,
         "mem.static_unmark" => c::MemOp::StaticUnmark,
         "mem.via" | "mem.static_read" => c::MemOp::Via,
+        "mem.static_get" => c::MemOp::StaticGet,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
         "mem.take" => c::MemOp::Take,
@@ -9872,12 +10008,7 @@ impl Types<'_> {
         }
     }
 
-    fn missing_entry(
-        &self,
-        node: t::NodeId,
-        ty: t::TyId,
-        locals: &[t::LocalDecl],
-    ) -> Unsupported {
+    fn missing_entry(&self, node: t::NodeId, ty: t::TyId, locals: &[t::LocalDecl]) -> Unsupported {
         Unsupported {
             node,
             construct: "a missing entry".into(),
@@ -9888,11 +10019,12 @@ impl Types<'_> {
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
                 message: SourceMessage::MissingEntry(self.written(ty).into()),
                 help: match self.written_in_full(ty, locals) {
-                    Some(ty) => format!(
-                        "Pass `{ty}` with `# (..)`, or add it to this function's `needs`."
-                    ),
-                    None => "Pass the value with `# (..)`, or add it to this function's `needs`."
-                        .into(),
+                    Some(ty) => {
+                        format!("Pass `{ty}` with `# (..)`, or add it to this function's `needs`.")
+                    }
+                    None => {
+                        "Pass the value with `# (..)`, or add it to this function's `needs`.".into()
+                    }
                 },
             }),
         }
@@ -10379,6 +10511,8 @@ struct Body<'a> {
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
     strings: BTreeMap<String, String>,
+    /// The constants that the handles formed lead to ([`Types::placed`]).
+    constants: Vec<c::StaticDecl>,
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
     contract: Vec<t::LocalId>,
@@ -11361,6 +11495,7 @@ impl<'a> Body<'a> {
             match_depths: Vec::new(),
             prims: BTreeMap::new(),
             strings: BTreeMap::new(),
+            constants: Vec::new(),
             contract,
             stated: vec![],
             drop_self,
@@ -16483,6 +16618,9 @@ impl<'a> Body<'a> {
                     }
                 }
             }
+            K::Handle(to) => Ok(c::Operand::StaticAddr {
+                p: self.static_place(e, to)?,
+            }),
             // a call whose result has proof parts: its value, at the
             // callee's result type with the arguments for its parameters
             K::Call { .. } if self.dependent_call(e) => {
@@ -16954,6 +17092,9 @@ impl<'a> Body<'a> {
             }
             K::Static(p) => Ok(c::Place::Stat {
                 x: self.tys.path(*p),
+            }),
+            K::Constant(value) => Ok(c::Place::Stat {
+                x: self.tys.placed(self.st, value, &mut self.constants)?,
             }),
             K::Field { base, field } => Ok(c::Place::Field {
                 p: Box::new(self.place_from(base)?),
@@ -19365,6 +19506,44 @@ impl<'a> Body<'a> {
         })
     }
 
+    /// The place that the handle `e` to `to` leads to: a static, or the
+    /// slice that covers it where the handle is one to a slice
+    /// (`types.static.form`).
+    fn static_place(&mut self, e: &t::Expr, to: &t::Expr) -> R<c::Place> {
+        use c::tree as tr;
+        let x = self.tys.placed(self.st, to, &mut self.constants)?;
+        let whole = c::Place::Stat { x };
+        let (t::Ty::Static(target), t::Ty::Array { len, .. }) =
+            (self.tys.d.ty(e.ty), self.tys.d.ty(to.ty))
+        else {
+            return Ok(whole);
+        };
+        let (t::Ty::Slice(_), t::LenKey::Lit(n)) = (self.tys.d.ty(*target), len) else {
+            return Ok(whole);
+        };
+        let hi = self.index_constant(*n);
+        let Some(at) = self.integer_snapshot(&hi) else {
+            return unsupported(e.node, "a static of this length");
+        };
+        let n = tr::int_model_of(self.tys.env.pointer_width, false, at);
+        // `0 <= n <= n`
+        let proof = tr::apps(
+            tr::c("And.intro", &[]),
+            [
+                tr::nat_le(tr::nat(0), n.clone()),
+                tr::nat_le(n.clone(), n.clone()),
+                tr::app(tr::c("Nat.zero_le", &[]), n.clone()),
+                tr::app(tr::c("Nat.le.refl", &[]), n),
+            ],
+        );
+        Ok(c::Place::Range {
+            p: Box::new(whole),
+            lo: Box::new(self.index_constant(0)),
+            hi: Box::new(hi),
+            proof: self.id(&proof),
+        })
+    }
+
     /// The right-hand side that computes `e`.
     fn rval(&mut self, e: &t::Expr) -> R<c::RVal> {
         self.rval_with_result(e, None)
@@ -19373,11 +19552,14 @@ impl<'a> Body<'a> {
     fn rval_with_result(&mut self, e: &t::Expr, result: Option<results::Output>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
-            K::Lit(_) | K::ConstParam(_) | K::Use { .. } | K::FreshField { .. } | K::FnItem(_) => {
-                c::RVal::Use {
-                    o: self.operand(e)?,
-                }
-            }
+            K::Lit(_)
+            | K::ConstParam(_)
+            | K::Use { .. }
+            | K::FreshField { .. }
+            | K::FnItem(_)
+            | K::Handle(_) => c::RVal::Use {
+                o: self.operand(e)?,
+            },
             K::Tuple(es) => c::RVal::Tuple {
                 elems: self.operands(es)?,
                 ty: None,
@@ -19673,7 +19855,7 @@ impl<'a> Body<'a> {
                     self.split_value_gives(e, call, &values)?
                 }
             }
-            K::Local(_) | K::Field { .. } | K::Static(_) => {
+            K::Local(_) | K::Field { .. } | K::Static(_) | K::Constant(_) => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
@@ -20134,6 +20316,7 @@ impl<'a> Body<'a> {
             | K::Field { .. }
             | K::Deref(_)
             | K::Static(_)
+            | K::Constant(_)
             | K::Lit(t::Lit::Str(_)) => (self.place(scrutinee)?, false),
             // A slice borrow is a place. Hold evaluates both endpoints
             // when it creates the slice, before either local can change.

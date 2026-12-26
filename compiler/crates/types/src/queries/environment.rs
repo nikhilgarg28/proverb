@@ -21,6 +21,8 @@ pub struct Scope {
 pub struct Classes {
     pub copy: bool,
     pub discard: bool,
+    /// Its values can be written out in full (`types.class.literal`).
+    pub literal: bool,
     /// Dropping it runs nothing (`values.drop.union`).
     pub plain: bool,
 }
@@ -176,7 +178,9 @@ impl<'p> Environment<'p> {
                     args.iter().for_each(|t| projections(t, out));
                     projections(result, out);
                 }
-                Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => projections(t, out),
+                Ty::Ptr(t) | Ty::Static(t) | Ty::Array(t, _) | Ty::Slice(t) => {
+                    projections(t, out);
+                }
                 Ty::FnPtr(args, result) => {
                     args.iter().for_each(|(_, t)| projections(t, out));
                     projections(result, out);
@@ -222,7 +226,7 @@ impl<'p> Environment<'p> {
     fn typed_evidence(&mut self, a: &TraitApplication) -> Result<Evidence<'p>> {
         let parts: Vec<&Ty> = match &a.receiver {
             Ty::Atom(kind) if !kind.logical() => vec![],
-            Ty::Ptr(t) | Ty::Slice(t) => vec![t],
+            Ty::Ptr(t) | Ty::Static(t) | Ty::Slice(t) => vec![t],
             Ty::Array(t, n) => vec![t, n],
             Ty::Apply(Data::Tuple, types, _) => types.iter().collect(),
             Ty::Apply(Data::Item(id), types, indices)
@@ -556,6 +560,7 @@ impl<'p> Environment<'p> {
                 return self.query(Query::Projection(t.clone()), |this| this.project(t));
             }
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.normalize(u)?)),
+            Ty::Static(u) => Ty::Static(Box::new(self.normalize(u)?)),
             Ty::Array(u, n) => {
                 Ty::Array(Box::new(self.normalize(u)?), Box::new(self.normalize(n)?))
             }
@@ -587,6 +592,7 @@ impl<'p> Environment<'p> {
         const PLAIN: Classes = Classes {
             copy: true,
             discard: true,
+            literal: true,
             plain: true,
         };
         self.query(Query::Classes(t.clone()), |this| {
@@ -595,29 +601,41 @@ impl<'p> Environment<'p> {
                 Ty::Param(p) => {
                     let p = this.parameter(*p)?;
                     Classes {
-                        copy: p.copy,
-                        discard: p.discard,
-                        plain: p.copy,
+                        copy: p.asked.copy,
+                        discard: p.asked.discard,
+                        literal: p.asked.literal,
+                        plain: p.asked.copy,
                     }
                 }
                 Ty::Assoc(id, _, _, _, member, _) => {
                     let a = this.associated(*id, *member)?;
                     Classes {
-                        copy: a.copy,
-                        discard: a.discard,
-                        plain: a.copy,
+                        copy: a.asked.copy,
+                        discard: a.asked.discard,
+                        literal: a.asked.literal,
+                        plain: a.asked.copy,
                     }
                 }
-                Ty::Atom(_) | Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) => PLAIN,
+                Ty::Atom(_) | Ty::Static(_) => PLAIN,
+                Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => {
+                    Classes {
+                        literal: false,
+                        ..PLAIN
+                    }
+                }
                 Ty::Array(u, _) => this.classes(u)?,
-                Ty::Slice(_) => Classes::default(),
-                Ty::Apply(Data::Arrow, ..) => PLAIN,
+                // no value of it is copied out of its place
+                Ty::Slice(u) => Classes {
+                    copy: false,
+                    ..this.classes(u)?
+                },
                 Ty::Apply(Data::Tuple, parts, _) => {
                     let mut c = PLAIN;
                     for t in parts {
                         let part = this.classes(t)?;
                         c.copy &= part.copy;
                         c.discard &= part.discard;
+                        c.literal &= part.literal;
                         c.plain &= part.plain;
                     }
                     c
@@ -628,12 +646,14 @@ impl<'p> Environment<'p> {
                     let mut c = Classes {
                         copy: d.copy,
                         discard: d.discard,
+                        literal: d.literal,
                         plain: d.discard && !d.drops,
                     };
                     for f in &d.fields {
                         let f = this.classes(&subst.ty(f))?;
                         c.copy &= f.copy;
                         c.discard &= d.drops || f.discard;
+                        c.literal &= f.literal;
                         c.plain &= f.plain;
                     }
                     if d.union {
@@ -659,16 +679,28 @@ impl<'p> Environment<'p> {
         Ok(d)
     }
     fn meets_classes(&mut self, p: &TypeParameter, t: &Ty) -> Result<()> {
-        if p.copy || p.discard {
-            let c = self.classes(t)?;
-            if p.copy && !c.copy {
-                return Err("Copy is required".into());
-            }
-            if p.discard && !c.discard {
-                return Err("Discard is required".into());
-            }
+        match self.missing_class(p.asked, t)? {
+            None => Ok(()),
+            Some(Class::Copy) => Err("Copy is required".into()),
+            Some(Class::Discard) => Err("Discard is required".into()),
+            Some(Class::Literal) => Err("Literal is required".into()),
         }
-        Ok(())
+    }
+    /// The first of the asked classes that `t` is not known to have.
+    pub fn missing_class(&mut self, asked: Asked, t: &Ty) -> Result<Option<Class>> {
+        if asked == Asked::default() {
+            return Ok(None);
+        }
+        let has = self.classes(t)?;
+        Ok(if asked.copy && !has.copy {
+            Some(Class::Copy)
+        } else if asked.discard && !has.discard {
+            Some(Class::Discard)
+        } else if asked.literal && !has.literal {
+            Some(Class::Literal)
+        } else {
+            None
+        })
     }
     pub fn well_formed(&mut self, t: &Ty) -> Result<()> {
         match t {
@@ -705,6 +737,12 @@ impl<'p> Environment<'p> {
                 self.evidence(&a)?;
             }
             Ty::Ptr(u) | Ty::Slice(u) => self.well_formed(u)?,
+            Ty::Static(u) => {
+                self.well_formed(u)?;
+                if !self.classes(u)?.literal {
+                    return Err("Literal is required".into());
+                }
+            }
             Ty::Array(u, n) => {
                 self.well_formed(u)?;
                 self.well_formed(n)?;
@@ -754,7 +792,7 @@ fn fits(t: &Ty, left: &mut usize) -> bool {
     match t {
         Ty::Apply(_, ts, _) => ts.iter().all(|t| fits(t, left)),
         Ty::Assoc(_, s, ts, ..) => fits(s, left) && ts.iter().all(|t| fits(t, left)),
-        Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => fits(t, left),
+        Ty::Ptr(t) | Ty::Static(t) | Ty::Array(t, _) | Ty::Slice(t) => fits(t, left),
         Ty::FnPtr(ps, r) => ps.iter().all(|(_, t)| fits(t, left)) && fits(r, left),
         Ty::ExternFn(ps, r) => ps.iter().all(|t| fits(t, left)) && fits(r, left),
         Ty::Param(_) | Ty::Atom(_) => true,
@@ -781,8 +819,7 @@ mod tests {
     fn evidence_depends_on_scope_and_exact_index_identity() {
         let parameter = |i| TypeParameter {
             name: Param::At(i),
-            copy: false,
-            discard: false,
+            asked: Asked::default(),
         };
         let var = |i| Term::Var(Param::At(i));
         let wrapper = |i| Ty::Apply(WRAP, vec![Ty::Param(Param::At(i))], vec![]);

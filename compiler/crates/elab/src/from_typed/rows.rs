@@ -31,6 +31,9 @@ pub(super) struct Rows {
     pub origins: Vec<FnOrigins>,
     /// the primitive operations that its body calls
     pub prims: BTreeMap<String, c::FnSig>,
+    /// the constants that its handles lead to, by name. Other declarations
+    /// may give the same ones ([`Types::placed`]).
+    pub placed: BTreeMap<String, c::StaticDecl>,
     /// What needs the search before it is a row.
     pub unfilled: Unfilled,
 }
@@ -130,10 +133,12 @@ impl Rows {
                     origins: _,
                     prims,
                     strings,
+                    placed,
                     sig_holes,
                     unwritten: _,
                 } = *f;
                 rows.prims = prims;
+                rows.placed = by_name(placed);
                 let texts = strings.iter().map(|(name, value)| text_place(name, value));
                 rows.statics.extend(texts);
                 if let Some(pair) = adapter {
@@ -145,9 +150,10 @@ impl Rows {
                 rows.unfilled.signature = sig_holes;
                 rows.fns.push((name, sig));
             }
-            Elaborated::Static(s) => {
+            Elaborated::Static(s, placed) => {
                 rows.origins.push(FnOrigins::of_static(identity, d, &s));
                 rows.statics.push(s);
+                rows.placed = by_name(placed);
             }
             Elaborated::Struct(s, special) => {
                 rows.structs.extend(special.map(|special| *special));
@@ -186,6 +192,10 @@ impl Rows {
             || (rows.r#impl.as_ref()).is_some_and(|(_, i)| i.r#trait.starts_with("$semantic."));
         Ok(rows)
     }
+}
+
+fn by_name(placed: Vec<c::StaticDecl>) -> BTreeMap<String, c::StaticDecl> {
+    placed.into_iter().map(|d| (d.name.clone(), d)).collect()
 }
 
 impl Declared {

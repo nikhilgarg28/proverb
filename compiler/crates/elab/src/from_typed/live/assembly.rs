@@ -237,14 +237,83 @@ impl Places {
     }
 }
 
+/// How many declarations give each row that several can give alike.
+#[derive(Default)]
+struct Givers(FxMap<String, u32>);
+
+impl Givers {
+    fn count<'a>(&mut self, names: impl Iterator<Item = &'a String>) {
+        for name in names {
+            match self.0.get_mut(name) {
+                Some(givers) => *givers += 1,
+                None => {
+                    self.0.insert(name.clone(), 1);
+                }
+            }
+        }
+    }
+
+    /// Bring the numbers in line with an edit, and have `change` say which
+    /// rows the program gains and loses by it. The library's stand in its
+    /// own.
+    fn revise<Row>(
+        &mut self,
+        by: Shared<Row>,
+        library: impl Fn(&str) -> bool,
+        change: &mut Change<Row>,
+    ) {
+        for (name, (by, row)) in by.0 {
+            let givers = self.0.entry(name.clone()).or_default();
+            let now = u32::try_from(i64::from(*givers) + by).expect("givers counted before");
+            let before = std::mem::replace(givers, now);
+            match (before, now) {
+                (0, 1..) if !library(&name) => {
+                    let row = row.expect("a row that a new declaration gives");
+                    change.now.push((name, row));
+                }
+                (1.., 0) if !library(&name) => change.old.push(name),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// By how much an edit makes the number of declarations that give a row
+/// grow, and the row where one that comes gives it.
+struct Shared<Row>(BTreeMap<String, (i64, Option<Row>)>);
+
+impl<Row> Default for Shared<Row> {
+    fn default() -> Self {
+        Shared(BTreeMap::new())
+    }
+}
+
+impl<Row> Shared<Row> {
+    fn left(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            self.0.entry(name).or_default().0 -= 1;
+        }
+    }
+
+    fn come(&mut self, rows: impl IntoIterator<Item = (String, Row)>) {
+        for (name, row) in rows {
+            let (by, known) = self.0.entry(name).or_default();
+            *by += 1;
+            *known = Some(row);
+        }
+    }
+}
+
 /// Unfilled assembly only. Admission is allowed to modify its own copy.
 /// The typed parent and the store lineage are independent requirements.
 pub(super) struct Assembly {
     library: c::Program,
     program: c::Program,
     origins: LayeredVec<FnOrigins>,
-    /// how many functions call each primitive operation
-    prims: FxMap<String, u32>,
+    /// by the functions that call each primitive operation
+    prims: Givers,
+    /// by the declarations with a handle to each constant
+    placed: Givers,
     /// The name of the host's entry in place of each function that has one.
     entries: FxMap<String, String>,
     /// what the declarations say of each other, once an edit needs it
@@ -294,8 +363,10 @@ struct Changes {
     /// the names of the old definitions and inductive types
     logic: Vec<String>,
     now: Logic,
-    /// by how much the number of functions that call each primitive grows
-    prims: BTreeMap<String, (i64, Option<c::FnSig>)>,
+    /// the primitives that functions call, as rows of `fns`
+    prims: Shared<(String, c::FnSig)>,
+    /// the constants that handles lead to, as rows of `statics`
+    placed: Shared<c::StaticDecl>,
     /// what the trait members that come give their traits
     members: FxMap<String, Declared>,
     /// how many declarations are elaborated for it
@@ -318,9 +389,8 @@ impl Changes {
         self.logic.extend(rows.restated.map(|adapter| adapter.name));
         self.logic
             .extend(rows.inductives.into_iter().map(|i| i.name));
-        for name in rows.prims.into_keys() {
-            self.prims.entry(name).or_default().0 -= 1;
-        }
+        self.prims.left(rows.prims.into_keys());
+        self.placed.left(rows.placed.into_keys());
     }
 
     fn come(&mut self, rows: Rows) {
@@ -334,11 +404,10 @@ impl Changes {
         self.origins.come(rows.origins, |o| &o.name);
         self.now.definitions.extend(rows.definitions);
         self.now.inductives.extend(rows.inductives);
-        for (name, sig) in rows.prims {
-            let (by, known) = self.prims.entry(name).or_default();
-            *by += 1;
-            *known = Some(sig);
-        }
+        let prims = rows.prims.into_iter();
+        self.prims
+            .come(prims.map(|(name, sig)| (name.clone(), (name, sig))));
+        self.placed.come(rows.placed);
     }
 
     /// Leave only what differs from the program. None if a name that comes
@@ -441,19 +510,17 @@ impl ElaborationCache {
         if !self.tables.cover(library, program, origins) {
             return;
         }
-        let mut prims = FxMap::default();
+        let (mut prims, mut placed) = (Givers::default(), Givers::default());
         for entry in old.items.values() {
-            let Elaborated::Fn(f) = &entry.output else {
-                continue;
-            };
-            for name in f.prims.keys() {
-                match prims.get_mut(name) {
-                    Some(calls) => *calls += 1,
-                    None => {
-                        prims.insert(name.clone(), 1);
-                    }
+            let constants = match &entry.output {
+                Elaborated::Fn(f) => {
+                    prims.count(f.prims.keys());
+                    &f.placed
                 }
-            }
+                Elaborated::Static(_, constants) => constants,
+                _ => continue,
+            };
+            placed.count(constants.iter().map(|d| &d.name));
         }
         program.share_clients();
         origins.share_clients();
@@ -462,6 +529,7 @@ impl ElaborationCache {
             program: program.clone(),
             origins: origins.clone(),
             prims,
+            placed,
             entries,
             names: None,
             admission: None,
@@ -661,26 +729,15 @@ impl Assembly {
         let mut callable: Vec<String> = fns.old.clone();
         callable.extend(fns.now.iter().map(|(name, _)| name.clone()));
         let come: Vec<String> = fns.now.iter().map(|(name, _)| name.clone()).collect();
-        for (name, (by, sig)) in changes.prims {
-            let calls = self.prims.entry(name.clone()).or_default();
-            let before = std::mem::replace(
-                calls,
-                u32::try_from(i64::from(*calls) + by).expect("calls counted before"),
-            );
-            // The library's stand in its own rows.
-            let own = || self.library.fns.named(&name).is_none();
-            match (before, *calls) {
-                (0, 1..) if own() => {
-                    let sig = sig.expect("a primitive that a new body calls");
-                    fns.now.push((name.clone(), (name, sig)));
-                }
-                (1.., 0) if own() => fns.old.push(name),
-                _ => {}
-            }
-        }
+        let library = &self.library;
+        let known = |name: &str| library.fns.named(name).is_some();
+        self.prims.revise(changes.prims, known, &mut fns);
+        let mut statics = changes.statics;
+        let known = |name: &str| library.statics.iter().any(|d| d.name == name);
+        self.placed.revise(changes.placed, known, &mut statics);
         tables.fns.revise(&mut program.fns, fns);
         tables.bodies.revise(&mut program.bodies, changes.bodies);
-        tables.statics.revise(&mut program.statics, changes.statics);
+        tables.statics.revise(&mut program.statics, statics);
         tables.structs.revise(&mut program.structs, changes.structs);
         tables.enums.revise(&mut program.enums, changes.enums);
         tables.snaps.revise(&mut program.snaps, changes.snaps);

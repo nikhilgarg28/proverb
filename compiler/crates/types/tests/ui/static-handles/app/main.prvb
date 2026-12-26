@@ -1,0 +1,70 @@
+// What forms a `Static`, and what doesn't (`types.static.form`).
+
+#[derive(Copy, Literal)]
+struct Limits { low: u32, high: u32 }
+
+#[derive(Copy, Literal)]
+struct Named { name: Static<str>, limits: Static<Limits> }
+
+#[derive(Literal)]
+enum Label { Empty, Text(Static<str>) }
+
+struct Loose { x: u32 }
+
+const NORTH: Static<str> = "north";
+const LIMITS: Limits = Limits { low: 1, high: 2 };
+static TABLE: [u32; 3] = [1, 2, 3];
+static mut COUNT: u32 = 0;
+
+impl Limits { const BOTH: [u32; 2] = [1, 2]; }
+
+// a text, a number, a list, a repeated value, a tuple, a struct, a variant
+fn literals() {
+    let _a: Static<str> = "abc";
+    let _b: Static<u32> = 7;
+    let _c: Static<[u32]> = [1, 2, 3];
+    let _d: Static<[u8; 4]> = [0; 4];
+    let _e: Static<(u8, bool)> = (1, true);
+    let _f: Static<Limits> = Limits { low: 1, high: 2 };
+    let _g: Static<Label> = Label::Text("x");
+    let _h: Static<i32> = -7;
+    let _i: Static<u32> = 3 + 4 * 2;
+}
+
+// constants and statics, seen as an array or as a slice
+fn named() {
+    let _a: Static<Limits> = LIMITS;
+    let _b: Static<[u32; 3]> = TABLE;
+    let _c: Static<[u32]> = TABLE;
+    let _d: Static<[u32]> = Limits::BOTH;
+    // `NORTH` is a handle itself
+    let _e: Static<str> = NORTH;
+    let _f: Static<Static<str>> = NORTH;
+    let _g: Static<Static<str>> = "nested";
+}
+
+fn held() -> Named { Named { name: "a", limits: LIMITS } }
+fn listed() -> [Static<str>; 2] { ["a", NORTH] }
+fn repeated() -> [Static<str>; 2] { ["a"; 2] }
+fn passed(b: bool) -> usize { length(if b { "yes" } else { NORTH }) }
+fn length(s: Static<str>) -> usize { s.len() }
+
+// reading one
+fn read(n: Named) -> u32 {
+    let _s: usize = n.name.get().len();
+    let _t: usize = Static<str>::get(n.name).len();
+    n.limits.low + n.limits.*.high + n.limits.get().high
+}
+fn moved(n: Named) -> (Static<str>, Static<str>) { (n.name, n.name) }
+
+fn from_text(s: &str) -> usize { length(s) }
+fn from_local() -> Static<u32> { let x = 7u32; x }
+fn from_call() -> Static<u32> { three() }
+fn three() -> u32 { 3 }
+fn from_written() -> Static<u32> { COUNT }
+fn from_other() -> Static<u32> { "seven" }
+fn unknown_target<T: Literal>() -> Static<T> { 7 }
+fn not_literal(x: Static<Loose>) -> u32 { x.x }
+fn written(s: Static<Limits>) { s.get().low = 3; }
+fn no_field(n: Named) -> u32 { n.limits.middle }
+fn wrong_target(s: Static<u32>) -> Static<u8> { s }

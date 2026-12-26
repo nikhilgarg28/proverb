@@ -2291,6 +2291,12 @@ pub(crate) fn snap_reduce<S: ty::Store>(
         Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
         // a model, `ModelOf<T>`, is logical (`types.logical.model`)
         Kind::Associated(tr, ..) if Some(tr) == model_trait => Some(arg),
+        // the address of a handle is no part of its snapshot, which is that
+        // of the value it leads to (`types.static`)
+        Kind::Std(Std::Static, l) => {
+            let target = store.at(l, 0);
+            Some(snap_of(store, logical_adt, model_trait, generics, target))
+        }
         _ => None,
     }
 }
@@ -2398,7 +2404,7 @@ pub fn closure_inputs<'a>(
 pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     match i.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
-        Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
+        Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => Some(true),
         Kind::Tuple(l) => i
             .list(l)
             .iter()
@@ -2422,6 +2428,7 @@ pub(crate) fn literal(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<bool
     };
     match store.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+        Kind::Std(Std::Static, _) => Some(true),
         Kind::Tuple(l) => {
             let parts = (0..store.len(l)).map(|k| store.at(l, k)).collect();
             all(store, parts)
@@ -2598,7 +2605,7 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str => Some(false),
-        Kind::Std(Std::Ptr, _) => Some(false),
+        Kind::Std(Std::Ptr | Std::Static, _) => Some(false),
         // a tuple or an array is linear when a part is
         Kind::Tuple(l) => {
             let mut any = Some(false);
@@ -3194,8 +3201,11 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 &sigs.interner,
                 (imp.file, &imp.generics, &imp.bounds),
                 value,
-                declared.copy,
-                declared.discard,
+                queries::Asked {
+                    copy: declared.copy,
+                    discard: declared.discard,
+                    literal: false,
+                },
             );
             // what the trait solver cannot represent is left to the core
             let failure = match missing {
@@ -3205,7 +3215,7 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 Ok(Some(queries::Class::Discard)) => {
                     Some(("is linear", format!("`{name}` is not declared `?Discard`")))
                 }
-                Ok(None) | Err(_) => None,
+                Ok(None | Some(queries::Class::Literal)) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };
             let span = if let Some(node) = node {

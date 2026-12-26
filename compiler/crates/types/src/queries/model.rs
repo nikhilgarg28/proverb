@@ -67,6 +67,7 @@ pub enum Ty {
     /// a primitive type, or a const argument: a kind that holds no other type
     Atom(Kind),
     Ptr(Box<Ty>),
+    Static(Box<Ty>),
     /// its length stands as a type argument does
     Array(Box<Ty>, Box<Ty>),
     Slice(Box<Ty>),
@@ -81,6 +82,7 @@ pub enum Head {
     Data(Data, usize),
     Atom(Kind),
     Ptr,
+    Static,
     Array,
     Slice,
     FnPtr(usize),
@@ -95,6 +97,7 @@ impl Ty {
             Ty::Apply(data, args, _) => Head::Data(*data, args.len()),
             Ty::Atom(kind) => Head::Atom(*kind),
             Ty::Ptr(_) => Head::Ptr,
+            Ty::Static(_) => Head::Static,
             Ty::Array(..) => Head::Array,
             Ty::Slice(_) => Head::Slice,
             Ty::FnPtr(params, _) => Head::FnPtr(params.len()),
@@ -106,8 +109,7 @@ impl Ty {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeParameter {
     pub name: Param,
-    pub copy: bool,
-    pub discard: bool,
+    pub asked: Asked,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TraitApplication {
@@ -117,13 +119,37 @@ pub struct TraitApplication {
     pub indices: Vec<Term>,
 }
 
+/// A class a type is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Copy,
+    Discard,
+    Literal,
+}
+impl Class {
+    pub fn name(self) -> &'static str {
+        match self {
+            Class::Copy => "Copy",
+            Class::Discard => "Discard",
+            Class::Literal => "Literal",
+        }
+    }
+}
+
+/// The classes a parameter or an associated type asks for.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub copy: bool,
+    pub discard: bool,
+    pub literal: bool,
+}
+
 /// An associated type that a trait declares, with its own logical
 /// parameters.
 pub struct AssociatedDecl {
     pub token: u32,
     pub indices: Vec<Param>,
-    pub copy: bool,
-    pub discard: bool,
+    pub asked: Asked,
     pub bounds: Vec<TraitApplication>,
 }
 pub struct TraitDecl {
@@ -178,6 +204,9 @@ pub struct DataDecl {
     pub fields: Vec<Ty>,
     pub copy: bool,
     pub discard: bool,
+    /// Declared `Literal`, which each of its fields must be too
+    /// (`types.class.literal`).
+    pub literal: bool,
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,

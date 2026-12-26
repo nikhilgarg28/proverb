@@ -1162,6 +1162,8 @@ impl Types<'_> {
             t::Ty::Int(_) | t::Ty::Char => Sort::Nat,
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
+            // a handle is read as the value it leads to (`types.static`)
+            t::Ty::Static(u) => return self.sort(node, *u),
             // a raw pointer is read as itself (`mach.model`)
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } | t::Ty::Ptr(_) => {
                 Sort::Other(ty)
@@ -1256,6 +1258,7 @@ impl Types<'_> {
             }
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
+            t::Ty::Static(u) => self.type_term(node, *u),
             t::Ty::Arrow { .. } => self.arrow_component(node, ty, None),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
             // for it (`core.ty.assoc`).
@@ -3152,7 +3155,9 @@ impl Types<'_> {
                     || args.iter().any(|&a| self.needs_conversion(a))
             }
             t::Ty::Tuple(ts) => ts.iter().any(|&u| self.needs_conversion(u)),
-            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => self.needs_conversion(*elem),
+            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Static(u) => {
+                self.needs_conversion(*u)
+            }
             _ => false,
         }
     }
@@ -3700,6 +3705,7 @@ impl Types<'_> {
             t::Ty::Str => atom(6),
             t::Ty::Never => atom(7),
             t::Ty::Ptr(u) => spine(8, vec![self.type_key(node, tr, *u)?]),
+            t::Ty::Static(u) => spine(13, vec![self.type_key(node, tr, *u)?]),
             t::Ty::Slice(u) => spine(10, vec![self.type_key(node, tr, *u)?]),
             t::Ty::Tuple(ts) => spine(11, keys(ts)?),
             _ => return unsupported(node, "the key of this type"),
@@ -5569,11 +5575,15 @@ impl Types<'_> {
                 };
                 // of an element, as `xs[i].len()`, the type is its snapshot's
                 let element = self.element_snapshot(place, s)?;
-                let ty = match (&element, &place.kind) {
+                let mut ty = match (&element, &place.kind) {
                     (Some((ty, _)), _) => *ty,
                     (_, K::Final(x)) => self.final_snapshot(place, *x, s)?.0,
                     _ => place.ty,
                 };
+                // a handle is read as the value it leads to
+                while let t::Ty::Static(target) = self.d.ty(ty) {
+                    ty = *target;
+                }
                 match self.d.ty(ty) {
                     t::Ty::Array { len, .. } => Ok(len_tm(len)),
                     ty @ (t::Ty::Slice(_) | t::Ty::Str) => {
@@ -6389,6 +6399,8 @@ impl Types<'_> {
             // one type of pointers, whatever the target
             // (`core.check.snapshot.ptr`)
             t::Ty::Ptr(_) => Ok(t_::c("Ptr", &[])),
+            // the address is no part of a handle's snapshot (`types.static`)
+            t::Ty::Static(u) => self.snapshot_type(node, *u),
             // a snapshot is logical: its own snapshot (`types.logical.snapshot`)
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             // so is a model, whatever type it is the model of: a call may
@@ -6480,6 +6492,8 @@ impl Types<'_> {
                     indices.as_deref(),
                 )
             }
+            // a handle's is that of the value it leads to (`types.static`)
+            t::Ty::Static(u) => self.snapshot_shape(node, *u),
             _ => Ok(c::ShapeTree::Scalar {
                 r#type: Arc::new(self.snapshot_type(node, ty)?),
             }),
@@ -6657,7 +6671,9 @@ impl Types<'_> {
             }
         }
         match self.d.ty(ty) {
-            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => self.has_whole_model(node, *elem),
+            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Static(u) => {
+                self.has_whole_model(node, *u)
+            }
             _ => self
                 .snapshot_shape(node, ty)
                 .is_ok_and(|s| !holds_tuple(self.env, &s, false, &mut vec![])),
@@ -7010,6 +7026,7 @@ impl Types<'_> {
                 None => scalar(c::TmTree::Var { x: name.clone() }),
             },
             c::Ty::Ptr { .. } => scalar(t_::c("Ptr", &[])),
+            c::Ty::Static { target } => self.core_shape(node, owner, target, sub, terms),
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
                     .iter()
@@ -7382,7 +7399,9 @@ impl Types<'_> {
                 self.env.declares_own(name) || args.iter().any(|a| self.core_needs_conversion(a))
             }
             c::Ty::Tuple { elems, .. } => elems.iter().any(|a| self.core_needs_conversion(a)),
-            c::Ty::Array { elem, .. } | c::Ty::Slice { elem } => self.core_needs_conversion(elem),
+            c::Ty::Array { elem: u, .. }
+            | c::Ty::Slice { elem: u }
+            | c::Ty::Static { target: u } => self.core_needs_conversion(u),
             _ => false,
         }
     }
@@ -7436,6 +7455,7 @@ impl Types<'_> {
             t::Ty::Adt { path, .. } => self.env.logical_adts.contains_key(self.d.path_of(*path)),
             t::Ty::Param(a) if self.logic_generic(a) => true,
             t::Ty::Tuple(ts) => ts.iter().all(|&u| self.is_its_model(u)),
+            t::Ty::Static(u) => self.is_its_model(*u),
             _ => self.logical_value(ty),
         }
     }
@@ -7493,6 +7513,8 @@ impl Types<'_> {
             // a pointer has no model: proofs see it by its snapshot
             // (`Kernel::model_of_ty`, `mach.model`)
             t::Ty::Ptr(_) => at,
+            // a handle's is that of the value it leads to (`types.static`)
+            t::Ty::Static(u) => self.model_of(node, *u, at)?,
             // a snapshot is a logical value, its own model (`types.logical.snapshot`)
             t::Ty::Snap(_) => at,
             t::Ty::Char => t_::char_model(at),
@@ -8031,6 +8053,32 @@ impl Types<'_> {
                 len_tm(len),
                 part(value)?,
             ),
+            K::Lit(t::Lit::Str(text)) => t_::text_const(self.env.pointer_width, text),
+            // a handle is, to the logic, the value it leads to: an array as
+            // the slice that covers it (`types.static`)
+            K::Handle(to) => {
+                let value = part(to)?;
+                match (self.d.ty(to.ty), self.d.ty(e.ty)) {
+                    (
+                        t::Ty::Array {
+                            elem,
+                            len: len @ t::LenKey::Lit(n),
+                        },
+                        t::Ty::Static(target),
+                    ) if matches!(self.d.ty(*target), t::Ty::Slice(_)) => {
+                        let width = self.env.pointer_width;
+                        let elem = self.snapshot_type(e.node, *elem)?;
+                        let n = t_::int_const(u128::from(*n).into(), width, false);
+                        t_::whole_range(width, elem, len_tm(len), value, n)
+                    }
+                    _ => value,
+                }
+            }
+            K::Constant(value) => part(value)?,
+            K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
+                Some(value) => value,
+                None => return unsupported(e.node, "a static of this type in logic"),
+            },
             _ => return unsupported(e.node, "this value in logic"),
         })
     }
@@ -8139,11 +8187,10 @@ impl Types<'_> {
             | K::Struct { .. }
             | K::Variant { .. }
             | K::Array(_)
-            | K::Repeat { .. } => self.value(e, &mut |part| self.snapshot(part, s)),
-            K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
-                Some(value) => Ok(value),
-                None => unsupported(e.node, "a static of this type in logic"),
-            },
+            | K::Repeat { .. }
+            | K::Handle(_)
+            | K::Constant(_)
+            | K::Static(_) => self.value(e, &mut |part| self.snapshot(part, s)),
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
@@ -12334,6 +12381,7 @@ impl Types<'_> {
             }
             // a pointer has no model, so its snapshot type (`Kernel::model_of_ty`)
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
+            t::Ty::Static(u) => self.model_type(node, *u),
             _ => self.logical_type(node, ty),
         }
     }
@@ -12395,9 +12443,11 @@ impl Types<'_> {
                 args.iter().try_for_each(|a| self.model_made(node, *a))
             }
             t::Ty::Tuple(ts) => ts.iter().try_for_each(|a| self.model_made(node, *a)),
-            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Ptr(u) | t::Ty::Snap(u) => {
-                self.model_made(node, *u)
-            }
+            t::Ty::Array { elem: u, .. }
+            | t::Ty::Slice(u)
+            | t::Ty::Ptr(u)
+            | t::Ty::Static(u)
+            | t::Ty::Snap(u) => self.model_made(node, *u),
             _ => Ok(()),
         }
     }
@@ -12587,6 +12637,10 @@ impl Types<'_> {
             t::Ty::Slice(_) => c::Ty::Slice { elem: target() },
             // a function's address is as large as any other
             t::Ty::Ptr(_) | t::Ty::FnPtr { .. } => c::Ty::Ptr { target: target() },
+            // whether it has a length is its target's to say
+            t::Ty::Static(u) => c::Ty::Static {
+                target: Box::new(one(*u)?),
+            },
             t::Ty::Adt { path, .. }
                 if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
             {
