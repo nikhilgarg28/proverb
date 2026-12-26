@@ -38,9 +38,9 @@ program and to proofs. A type without one keeps the promise of
 array is at `i` times the element's size, whatever the element is.
 
 A field with no bytes counts for nothing here: a logical field, a proof, a
-permission, `Phantom`, and a type of size 0. A field whose type mentions a type
-parameter or a const parameter counts as one with bytes, whatever the
-arguments are.
+permission, `Phantom`, and a type of size 0. Any other field
+whose type mentions a type parameter or a const parameter counts as one with
+bytes, whatever the arguments are.
 
 r[layout.repr.c]
 `#[repr(C)]` on a struct places the fields in the order of their declaration.
@@ -663,60 +663,75 @@ logic fn takes<A, B>(a: Snap<A>) -> Prop;                      // some `B` has t
 logic fn returns<A, B>() -> Prop;                              // every `B` has the parts of some `A`
 ```
 
-What they mean depends on the two types alone, and not on who asks. The *parts* of a type are found
-from the outside in:
+What they mean depends on the two types alone, and not on who asks. Every sized type is made of
+one or more *parts*, all of one type:
 
-- `[A; N]` with `0 < N` has the parts of each of its `N` elements, one after another.
-- `[A; 0]` has one part, which holds nothing and is marked with the types of the parts of `A`.
-- A `#[repr(transparent)]` struct whose other fields are only proofs or of type `()` has the parts of
-  its field, unless it is `!Discard` by its declaration or implements `Drop`.
+- An array `[A; N]` with `0 < N` has the parts of each of its elements, one after another.
+- An array `[A; 0]` is one part that holds nothing, of a type that says only of what
+  type the parts of `A` are, and not how many there are.
+- A `#[repr(transparent)]` struct with exactly one field with bytes, whose other fields are only
+  proofs or of type `()`, has the parts of that field. This goes by its declaration, whatever the
+  arguments are. One that is `!Discard` by its declaration or implements `Drop` does not count, since
+  its values end in a way that those of the field do not.
 - Any other type is one part.
 
-`coerces<A, B>()` says that
-the parts of both have the same types in the same order, or for slices, that the elements of both are
-made of one type of part. `same_parts(a, b)` says that the parts have the same values, and that both
-have as many. `returns` speaks, for a slice, only of a `B` with as many parts as some `A` has.
+A slice has the parts of its elements, one after another, and a newtype of a slice or of `str` those
+of its field. `coerces<A, B>()` says that the parts of `A` and `B` have the same type, and for sized
+types that there are as many. `same_parts(a, b)` says that `a` and `b` have as many parts, with the
+same values. `returns` speaks, for a slice, only of a `B` with as many parts as some `A` has.
 
 No one can open the four (`logic.fn.opaque`). They are proved by the compiler, for an entry of a
 `needs` that is `coerces`, `takes` or `returns` of two types, or that ends in one of them after
-`forall` and `==>`. It compares the types with the steps below, and leaves as
-goals what the table asks for. Proof search has no part in this and gains no step. The first step
-that fits is taken:
+`forall` and `==>`. An entry that is a fact in scope as written is proved by that fact. For any other,
+the compiler compares the types with the steps below, and leaves as goals what the table asks for.
+Proof search has no part in this and gains no step. The first step that fits is taken:
 
 1. A type with itself.
-2. Two types for which `coerces<A, B>()` or `typeid<A>() === typeid<B>()` is a fact in scope as
-   written, or with the sides exchanged.
+2. Two types for which `typeid<A>() === typeid<B>()` is a fact in scope as written, or with the
+   sides exchanged.
 3. `[A; N]` with `[B; N]`, and `[A]` with `[B]`, by `A` with `B`.
-4. A `#[repr(transparent)]` struct, by its field with bytes, where the struct could be written at
-   that place in the program: all its fields are visible, and each other field is a proof or of type
-   `()`. One that is `!Discard` by its declaration or implements `Drop` is a part of its own, since
-   its values end in a way that those of the field do not. A field whose type mentions a parameter
-   counts as one with bytes. The struct is taken off the target first where its field then matches
-   the source by step 1 or 2, and otherwise off the source first.
-5. An array of arrays with an array, and `[[T; N]]` with `[T]`, by all the elements.
+4. `#[repr(transparent)]` structs. One is taken off, and leaves its field with bytes, where it could be
+   written at that place in the program: all its fields are visible, and it has the form that the
+   meaning above asks for. Taking off one after another gives a chain of types on each side. The
+   comparison goes on with the first type of the source's chain that matches one of the target's chain
+   by step 1 or 2, and with the ends of both chains if there is none.
+5. `[[T; N]; M]` with `[U; K]`, and `[[T; N]]` with `[U]`, by `T` with `U`, and the same with the sides
+   exchanged. It fits only if its conditions on `M`, `N` and `K` hold, where these are known. One level of arrays is joined or cut at a time: two calls turn `[[T; 2]; 3]` into
+   `[[T; 3]; 2]`.
+6. Two types for which `coerces<A, B>()` is a fact in scope as written, or with the sides exchanged.
 
-Where a step leaves two parts that do not match, the later steps are tried in its place, so
+Where a step leaves two types that do not match, the later steps are tried in its place, so
 `[[Meters; 3]; 2]` matches `[f64; 6]`. The steps look into no other type: a `Vec<f64, A>` and a
 `Vec<Meters, A>` do not match (`coerce.inner`). Where no step fits, the error (P0312) names the two
-parts that differ. Of the fields without bytes only proofs and `()` are ever made, so a struct with a
-permission, a token or another logical field is taken off by no step.
+types that differ.
 
-| Step | `coerces` asks | `takes(a)` asks | `same_parts(a, b)` says | `returns` asks |
+| Step | `coerces` follows from | `takes(a)`, given `coerces` | `same_parts(a, b)`, given `coerces` | `returns` follows from |
 |---|---|---|---|---|
-| 1 | nothing | nothing | `a === b` | nothing |
-| 2 | nothing | nothing, by `typeid`; else `takes(a)` as a fact | itself; and `a === b` once the types are known | nothing, by `typeid`; else `returns` as a fact |
-| 3 | of the elements | of each element | equal lengths, and of the elements at each index | of the elements |
-| 4, off the source | of the field | of the field | of the field of `a` | that the struct has no proof; of the field |
-| 4, off the target | of the field | its propositions, of the field; of the field | of the field of `b` | of the field |
-| 5 | of the elements; `0 < N` for each inner array; and for two arrays, equal numbers of elements in all | of each element, and see below | of `a[i][j]` and `b[i * N + j]`, and the lengths that go with it | of the elements |
+| 1 | nothing | true | `a === b` | nothing |
+| 2 | the fact | true | `a === b`, once the types are known to be one | nothing |
+| 3 | that of the elements | that of each element | equal lengths, and that of the elements at each index | that of the elements |
+| 4, off the source | that of the field | that of the field | that of the field of `a` | the struct has no proof, and that of the field |
+| 4, off the target | that of the field | that of the field, and the struct's propositions | that of the field of `b` | that of the field |
+| 5, joined | that of `T` and `U`, `0 < N`, and for two arrays `M * N === K` | that of each `a[i][j]`, and for slices `len(a) * N <= usize::MAX` | `len(b) === len(a) * N`, and that of `a[i][j]` and `b[i * N + j]` | that of `T` and `U` |
+| 5, cut | the same | that of each element, and for slices `len(a) % N === 0` | `len(a) === len(b) * N`, and that of `a[i * N + j]` and `b[i][j]` | that of `T` and `U` |
+| 6 | the fact | as written | as written | the fact, as written |
 
-In step 5, `takes` asks from `[T]` to `[[T; N]]` that `N` divides the length, and from `[[T; N]]` to
-`[T]` that the new length is at most `usize::MAX`. At a call of `coerce_ref` or `coerce_mut` the
-compiler proves the second from `0 < layout_size<T>()` too: the receiver is then a slice in memory,
-whose bytes are at most `isize::MAX` (`trust.layout`). It holds of no other `Snap` of a slice. Where
-a call gives `same_parts(a, b)`, it is a fact in the form that the table shows. Generic code that
-knows only `coerces<T, U>()` keeps it as written. Each row is a law about the four, proved in Lean
-from their meaning, and so are these, which code may name:
+The columns for `takes` and `same_parts` hold in both directions where the types that the row goes
+on with match. Those for `coerces` and `returns` hold in one: that `[[u8; 2]; 0]` and `[[u8; 3]; 0]`
+match says nothing of `[u8; 2]` and `[u8; 3]`.
+
+In the row that takes a struct off the target, its propositions are asked of the `Snap` that the
+constructors build from `a`: for `struct Tall { v: Meters, h: @(p(v)) }` and an `f64`, of
+`Meters { value: a }`. That is so where the comparison of the field ends by steps 1 and 4 alone. In
+any other case they are asked of every `Snap` of the field that has `same_parts` with `a`.
+
+At a call of `coerce_ref` or `coerce_mut`, the compiler proves the bound on `len(a) * N` from
+`0 < layout_size<T>()` too: the receiver is then a slice in memory, whose bytes are at most
+`isize::MAX`. This is trusted, and holds of no other `Snap` of a slice.
+
+Where a call gives `same_parts(a, b)`, it is a fact in the form that the table shows. Generic code
+that knows only `coerces<T, U>()` keeps it as written. Each row is a law about the four, proved in
+Lean from their meaning, and so are these, which code may name:
 
 ```
 logic fn coerces_layout<A, B>(h: @(coerces<A, B>()))           // sized types
@@ -789,7 +804,7 @@ impl<T: ?Discard, A> Vec<T, A> {
         needs(@(coerces<T, U>()),
               @(forall |i: Nat| i < len(Self::elems(snap!(self))) ==> takes<T, U>(Self::elems(snap!(self))[i])))
         gives(@(len(Vec::elems(snap!(v))) === len(Self::elems(snap!(self)))),
-              @(forall |i: Nat| i < len(Self::elems(snap!(self)))
+              @(forall |i: Nat| i < len(Vec::elems(snap!(v)))
                   ==> same_parts<T, U>(Self::elems(snap!(self))[i], Vec::elems(snap!(v))[i])));
 }
 impl<T: ?Discard, A> Box<T, A> {
@@ -809,7 +824,7 @@ fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T
     needs(@(coerces<T, U>()), @(p.loc() === a),
           @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(g.slots()[i])))
     gives(@(q.loc() === a), @(len(g2.slots()) === len(g.slots())),
-          @(forall |i: Nat| i < len(g.slots()) ==> slot_same<T, U>(g.slots()[i], g2.slots()[i])));
+          @(forall |i: Nat| i < len(g2.slots()) ==> slot_same<T, U>(g.slots()[i], g2.slots()[i])));
 ```
 
 `slot_takes` is `takes` of the value of a full cell, and holds of an empty one. `slot_same` says that
@@ -830,8 +845,11 @@ fn same_type<T: ?Discard + Typed, U: ?Discard + Typed>() -> (b: bool)
 It is a constant once the types are known, so the branch not taken is not in the program. In the
 branch where it is so, step 2 of `coerce.match` has its fact. Two types have one `typeid`
 only if they are one type, const arguments and the lengths of arrays included: `[u8; 4]` and
-`[u8; 8]` have different ones. A type with a logical index is not `Typed`, so a lifetime is
-never changed this way.
+`[u8; 8]` have different ones. A type is `Typed` only if, as
+written, it has no logical argument, a lifetime included, and each type argument, element, component
+and type in a function's signature is `Typed` too. The fields of its declaration do not matter. So
+`Vec<u8, Malloc>` is `Typed`, and a lifetime is never changed this way, nor one inside
+`Vec<Ref<k, u8>, A>`.
 
 ```
 fn sum<T: Typed + Copy>(xs: &[T]) -> f32 {

@@ -1,6 +1,8 @@
-//~ question: Is an array of empty arrays an empty array?
+//~ question: May a slice of empty elements grow past what a length can be?
 //~ spec: coerce.match
 //~ rfc: 0111
+
+use foundation::mem::Coerce;
 
 fn none(s: &[[[u8; 0]; 2]]) -> &[[u8; 0]] {
     s.coerce_ref() //~ error[P0312]: cannot prove

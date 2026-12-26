@@ -1,0 +1,11 @@
+//~ question: Do two empty arrays that match say that their elements do?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::coerces;
+
+fn elements(h: @(coerces<[[u8; 2]; 0], [[u8; 3]; 0]>())) -> @(coerces<[u8; 2], [u8; 3]>()) {
+    prove!(_) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

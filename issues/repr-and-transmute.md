@@ -300,3 +300,6 @@ was a value whose conditions could differ for the same two types, and an empty `
 size of its elements. `coerce` now rests on four propositions that depend on the two types alone.
 A third review of those four found 10 more points, all about their edges: arrays with no elements,
 regrouped arrays of a type with a proof, and the contracts of `coerce_inner`. All are fixed.
+A fourth, by a new reviewer, found 10 points: two laws read in both directions proved something false
+about empty arrays, and a type inside two newtypes lost its proof. The parts of a type are defined more
+simply now, and each column of the table says in which direction it holds.

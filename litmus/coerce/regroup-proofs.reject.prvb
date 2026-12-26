@@ -2,6 +2,8 @@
 //~ spec: coerce.match, coerce.value
 //~ rfc: 0111
 
+use foundation::mem::Coerce;
+
 #[repr(transparent)]
 struct NonZero {
     n: u32,
