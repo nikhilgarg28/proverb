@@ -94,6 +94,7 @@ predate numbered RFCs without changing their status.
 | [139-proposed-named-allocators](139-proposed-named-allocators.md) | Allocators named by their types, with no global one (RFC 0139, accepted, not built) |
 | [143-proposed-allocator-origins](143-proposed-allocator-origins.md) | C allocators named by types, and allocation that always returns a `Result` (RFC 0143, accepted, not built) |
 | [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
+| [159-proposed-type-levels](159-proposed-type-levels.md) | Types that hold typed memory's records, and which type parameters take them (RFC 0159, accepted, not built) |
 
 ## Conventions
 

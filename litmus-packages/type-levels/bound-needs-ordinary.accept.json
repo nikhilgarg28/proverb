@@ -1,0 +1,12 @@
+{
+  "question": "May a bound give `Logical` and also need an ordinary type?",
+  "spec": [
+    "logic.level.param"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::Nat;\nuse foundation::marker::{Copy, Logical};\n\ntrait Need {}\n\nimpl Need for Nat {}\n\nlogic fn same<A: Logical + Copy + Need>(a: A) -> A { a }\n\nlogic fn number(n: Nat) -> Nat { same<Nat>(n) }\n"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Can a lemma about the stakes of any Corp be used at the Heap's?",
+  "spec": [
+    "logic.level.param",
+    "core.kernel.level"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::Corp;\nuse foundation::logical;\nuse foundation::perm::Charter;\nuse std::heap::{Heap, HeapStake};\n\nlogic fn swapped<K: Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake, z: <K as Corp>::Stake, e: @(x === y)) -> @(\n    <<K as Corp>::Stake as Charter>::join(x, z) === <<K as Corp>::Stake as Charter>::join(z, y)\n) {\n    let c = <<K as Corp>::Stake as Charter>::comm(x, z);\n    logical::subst(\n        e,\n        |q: <K as Corp>::Stake| <<K as Corp>::Stake as Charter>::join(x, z) === <<K as Corp>::Stake as Charter>::join(z, q),\n        c,\n    )\n}\n\nlogic fn at_heap(x: HeapStake, z: HeapStake) -> @(\n    <HeapStake as Charter>::join(x, z) === <HeapStake as Charter>::join(z, x)\n) {\n    swapped<Heap>(x, x, z, _)\n}\n"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "Can `Heap` implement a trait that builds on `Corp`?",
+  "spec": [
+    "logic.level.param",
+    "core.level",
+    "core.level.check"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::Corp;\nuse foundation::perm::Charter;\nuse std::heap::{Heap, HeapStake};\n\ntrait Clean: Corp {\n    logic fn nothing() -> <Self as Corp>::Stake;\n}\n\nimpl Clean for Heap {\n    logic fn nothing() -> HeapStake { <HeapStake as Charter>::empty() }\n}\n"
+  }
+}

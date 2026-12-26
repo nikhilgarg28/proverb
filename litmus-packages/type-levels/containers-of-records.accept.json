@@ -1,0 +1,14 @@
+{
+  "question": "May lists, pairs and logic fns over any logical type hold records?",
+  "spec": [
+    "logic.level",
+    "logic.level.param",
+    "core.kernel.level"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::{List, Nat};\nuse foundation::marker::{Copy, Logical};\nuse foundation::typed::Rec;\n\n#[derive(Logical, Copy)]\nstruct Pair<A, B> { first: A, second: B }\n\nlogic fn same<A: Logical + Copy>(a: A) -> A { a }\n\nlogic fn one(r: Rec) -> List<Rec> { List::Cons(r, List::Nil) }\n\nlogic fn numbered(r: Rec, n: Nat) -> Pair<Rec, Nat> { Pair { first: r, second: n } }\n\nlogic fn again(r: Rec) -> Rec { same<Rec>(r) }\n"
+  }
+}
