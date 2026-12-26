@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\"}\n[lib]\nname=\"lib\"\npath=\"src/lib.prvb\"\n[lib.dependencies]\n",
-    "app/src/lib.prvb": "fn f() { dep::value(); }\n",
+    "app/src/lib.prvb": "fn f() { let _ = dep::value(); }\n",
     "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
     "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
     "app/scenario.txt": "Select the library. Its empty additional table does not remove shared dep; dep::value must resolve. Treating the table as a replacement would incorrectly reject this case.\n"

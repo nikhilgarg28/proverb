@@ -1,0 +1,8 @@
+//~ question: Is an `if` with a `;` behind it rejected if its branches give a value?
+//~ spec: ops.statement.value
+//~ rfc: 0146
+
+fn main() -> u32 {
+    if 1 < 2 { 3u32 } else { 4u32 }; //~ error[P0289]: `u32`
+    0
+}
