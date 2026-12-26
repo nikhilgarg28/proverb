@@ -13,7 +13,7 @@ static FIRST: Node = Node { value: 2, next: Link::Next(LAST) };
 fn main() -> u32 {
     match FIRST.next {
         Link::Next(n) => {
-            prove!(n.get().value === 1);
+            prove!(n.value === 1);
             n.get().value
         }
         Link::End => 9,

@@ -1,6 +1,6 @@
 # RFC 0161: `Static<T>` in the core, and the order of `x += e`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/static-in-the-core.md
 - **Supersedes:** none
 
@@ -192,11 +192,13 @@ No choice is open. [The issue](../../issues/static-in-the-core.md) asks whether 
 
 What has run, on branches that are not on main:
 
-- The first part, on the branch `claude/static-core`: the Lean model accepts and refuses its programs as they are
+- The first part, on the branch `claude/static-core`: the Lean model accepts and refuses its 45 programs as they are
   marked, and the compiler's checker agrees with it.
-- The second, on the branch `claude/deref-steps`, with the examples in `litmus/ops-assign-order` as marked.
-- The examples in `litmus/core-static` ran with the source form of `Static<T>`, on the branch `claude/static-type`. That
-  branch still has an earlier draft's rule for the order of statics.
+- The second, on the branch `claude/deref-steps-next`, with the examples in `litmus/ops-assign-order` as marked.
+- The examples in `litmus/core-static`, with the source form of `Static<T>`, on the branch `claude/static-source`. All
+  are as marked but two. `list-of-handles` runs without its `prove!`. The compiler doesn't yet know the value of a
+  static in proofs if its type leads back to itself. `size-of-a-handle-to-a-parameter` is refused, but as something that
+  the compiler does not support yet.
 
 The build has three steps: the core and the backends, then the order of assignments with RFC 0148's `x.*`, then the
 source form of `Static<T>` as RFC 0052 has it.
