@@ -6664,6 +6664,79 @@ partial def mayBeIgnored (tf : TFile) (s : FnSig) (t : Ty) : B Bool := do
   | .tuple ts => ts.allM (mayBeIgnored tf s)
   | _ => return false
 
+/-- Whether `t` is, or may be, an unsized type of permissions, alone or as a
+part of a tuple: a `Merged`, or an associated type `Needs` or `NeedsMut` that
+is not known here (`perm.merged`). -/
+partial def mayBeUnsized (w : World) : Ty → Bool
+  | .tuple ts => ts.any (mayBeUnsized w)
+  | .assoc _ member _ => member == "Needs" || member == "NeedsMut"
+  | .adt key _ => w.lang.get? "perm.merged" == some key
+  | _ => false
+
+/-- Reports `t` at `n` where only a type that has values may stand
+(`types.static`, `perm.merged`). -/
+def sized (n : Nat) (t : Ty) : B Unit := do
+  if mayBeUnsized (← read).w (← resolvedType t) then report "P0263" n
+
+/-- Reports each unsized type argument of the types written in `t`; `seen`
+holds the types gone through. -/
+partial def sizedArguments (n : Nat) (seen : List Ty) (t : Ty) : B (List Ty) := do
+  let parts (seen : List Ty) (ts : List Ty) := ts.foldlM (sizedArguments n) seen
+  match t with
+  | .array e _ | .slice e | .lent e _ | .entry e _ => sizedArguments n seen e
+  | .arrow a b => parts seen [a, b]
+  | .fnPtr ps r _ => parts seen (r :: ps)
+  | .tuple ts | .assoc _ _ ts => if ts.isEmpty || seen.contains t then return seen else parts (t :: seen) ts
+  | .adt key ts =>
+    if ts.isEmpty || seen.contains t then return seen
+    let before := (← get).errors.size
+    let seen ← parts (t :: seen) ts
+    let w := (← read).w
+    if (← get).errors.size == before && w.lang.get? "perm.merged" != some key then
+      for a in ts do sized n a
+    return seen
+  | _ => return seen
+
+/-- What a signature takes and gives by value has a type with values
+(`types.static`, `perm.merged`). -/
+def signatureSized (w : World) (s : FnSig) (sc : TyScope) : BSt :=
+  let f := w.files[s.file]!.src
+  let ret := f.child s.node "Ret"
+  let run : B Unit := do
+    let mut seen := []
+    for p in s.params do seen ← sizedArguments p.decl seen p.ty
+    if let some r := ret then discard <| sizedArguments r seen s.ret
+    for p in s.params do if p.mode == .val then sized p.decl p.ty
+    for clause in ["Needs", "Gives"] do
+      for item in contractItems f s.node clause do
+        if (proofAnnotation f item).isSome then continue
+        let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
+        let (mode, ty) := modeTy w sc written
+        if mode == .val then sized item ty
+    if let some r := ret then if s.retMode == .val then sized r s.ret
+  (run { w, fi := s.file, sig := s, sc }).run {} |>.2
+
+/-- The types of a struct's fields and of what an enum's variants hold have
+values (`types.static`, `perm.merged`). -/
+def partsSized (w : World) (a : Adt) : BSt :=
+  let f := w.files[a.file]!.src
+  let sc : TyScope := { file := a.file, generics := a.generics, selfTy := none }
+  let s : FnSig := {
+    vis := 0, visFile := a.file, name := a.name, file := a.file, node := a.node,
+    generics := a.generics, receiver := none, params := #[], ret := .tuple [],
+    retMode := .val, logic := true, owner := none, bounds := boundsOf w sc }
+  let nodes := fun list part =>
+    (((f.child a.node list).map f.nodes).getD #[]).filter (f.kind · == part)
+  let run : B Unit := do
+    if a.kind == "StructItem" then
+      let mut seen := []
+      for (n, field) in (nodes "FieldList" "Field" ++ nodes "TupleFieldList" "TupleField").zip a.fields do
+        seen ← sizedArguments n seen field.ty
+        sized n field.ty
+    for (n, (_, payload)) in (nodes "VariantList" "Variant").zip a.variants do
+      for t in payload do sized n t
+  (run { w, fi := a.file, sig := s, sc }).run {} |>.2
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -6771,6 +6844,9 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       let open_ := openParts t
       if open_.any (!openKnown.contains ·) then report "P0334" d
       openKnown := open_ ++ openKnown
+  -- a variable has a type with values (`perm.merged`)
+  for (d, l) in (← get).locals.toList do
+    if l.origin == .binding then sized d l.ty
   if !s.logic then
     for (n, t) in (← get).ignored do
       if !(← mayBeIgnored w.files[s.file]! s t) && !(← linearTy t) then report "P0289" n
@@ -6787,6 +6863,9 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         openKnown := open_ ++ openKnown
         continue
     closedArguments n callee actual
+    -- and so has what a call gives for a type parameter
+    for (g, t) in callee.generics.toList.zip actual.toList do
+      if g.kind == .type && g.name != "Self" then sized n t
     if let some hasEvidence ← relationEvidence w tb s callee actual then
       unless hasEvidence do
         report (if f.isToken n || f.kind n == "BinExpr" then "P0206" else "P0225") n
@@ -7210,7 +7289,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0263", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -8581,6 +8660,10 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
             invalid := true
             out := out.modify s.file fun r => {r with errors := r.errors.push ("P0225", f.line t)}
     if invalid then continue
+    let unsized := (signatureSized w s sc).errors
+    if !unsized.isEmpty then
+      out := out.modify s.file fun r => { r with errors := r.errors ++ unsized }
+      continue
     match checkFn w tb s with
     | none => pure ()
     | some (.error why) =>
@@ -8597,6 +8680,28 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     if !skipped ci then
       out := out.modify ci fun r =>
         { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) }
+  for (_, a) in w.adts.toList do
+    if skipped a.file then continue
+    out := out.modify a.file fun r => { r with errors := r.errors ++ (partsSized w a).errors }
+  -- A derived `drop` may borrow what one field says of another, as the arena
+  -- that a key names. The lists worked out here keep no logical argument, so
+  -- whether they name a value of the struct is not compared.
+  for i in w.instances do
+    let .adt owner _ := i.application.receiver | continue
+    let some a := w.adts[owner]? | continue
+    if skipped i.file || w.lang.get? "drop" != some i.application.key ||
+        !derivesDrop w a.file a.node then continue
+    let g := w.files[a.file]!.src
+    let fields := namedFields g a.node
+    let named := fun (tok : Nat) => match w.files[a.file]!.names[tok]? with
+      | some (.loc d _) => fields.any (·.1 == d)
+      | _ => false
+    if fields.any (fun (_, t) => (List.range' t (g.elems[t]!.next - t)).any named) then
+      let f := w.files[i.file]!.src
+      let stop := f.elems[i.node]!.next
+      let missed := (i.node, stop, f.line i.node, f.line (stop - 1),
+        "what a derived `drop` borrows from a field's logical arguments is not represented", false)
+      out := out.modify i.file fun r => { r with skipped := r.skipped.push missed }
   -- each field's type is an application its declarations admit, a later
   -- field taking an earlier one as a logical argument (`types.param.index`)
   for (_, a) in w.adts.toList do

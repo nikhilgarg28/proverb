@@ -1,3 +1,5 @@
+use std::arena::{Arena, ArenaKey};
+
 trait Show { fn show(&self) -> u32; }
 trait Tag { fn tag(&self) -> u32; }
 
@@ -45,6 +47,6 @@ impl<T: ?Discard + Drop<NeedsMut = ()>> Drop for Fixed<T> { type Needs = T::Need
 
 // refused: the list of a derived drop belongs to the type, not to a value
 #[derive(Drop)]
-struct Own { k: std::alloc::ArenaKey, v: Vec<u8, std::alloc::Arena<k, Malloc>> }
+struct Own { k: ArenaKey, v: Vec<u8, Arena<k, Malloc>> }
 
 fn main() { }

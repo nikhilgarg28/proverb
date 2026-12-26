@@ -9785,269 +9785,269 @@ std/range.prvb:
   34:17 self: Range<T>, held by `&`
   40:13 self: Range<usize>, held by `&`
   52:18 self: Range<u8>
-  69:19 self: Range<u8>, held by `&`
-  75:13 distance: u8
-  76:13 n: usize
-  84:19 b: <Range<u8> as Model>::M
-  84:37 item: <Option<u8> as Model>::M
-  84:64 a: <Range<u8> as Model>::M
-  92:21 o: <Range<u8> as Model>::M
-  92:39 n: <Range<u8> as Model>::M
-  96:27 o: <Range<u8> as Model>::M
-  101:9 o: <Range<u8> as Model>::M
-  102:9 b: <Range<u8> as Model>::M
-  103:9 item: <Option<u8> as Model>::M
-  104:9 a: <Range<u8> as Model>::M
-  105:9 w: @(..)
-  106:9 s: @(..)
-  115:18 self: Range<u8>, held by `&mut`
-  115:28 item: Option<u8>
-  119:12 h: @(..)
-  120:17 i: u8
-  132:23 self: Range<u8>, held by `&mut`
-  133:12 h: @(..)
-  145:18 self: Range<u16>
-  162:19 self: Range<u16>, held by `&`
-  168:13 distance: u16
-  169:13 n: usize
-  177:19 b: <Range<u16> as Model>::M
-  177:37 item: <Option<u16> as Model>::M
-  177:65 a: <Range<u16> as Model>::M
-  185:21 o: <Range<u16> as Model>::M
-  185:39 n: <Range<u16> as Model>::M
-  189:27 o: <Range<u16> as Model>::M
-  194:9 o: <Range<u16> as Model>::M
-  195:9 b: <Range<u16> as Model>::M
-  196:9 item: <Option<u16> as Model>::M
-  197:9 a: <Range<u16> as Model>::M
-  198:9 w: @(..)
-  199:9 s: @(..)
-  208:18 self: Range<u16>, held by `&mut`
-  208:28 item: Option<u16>
-  212:12 h: @(..)
-  213:17 i: u16
-  225:23 self: Range<u16>, held by `&mut`
-  226:12 h: @(..)
-  238:18 self: Range<u32>
-  255:19 self: Range<u32>, held by `&`
-  261:13 distance: u32
-  262:13 n: usize
-  270:19 b: <Range<u32> as Model>::M
-  270:37 item: <Option<u32> as Model>::M
-  270:65 a: <Range<u32> as Model>::M
-  278:21 o: <Range<u32> as Model>::M
-  278:39 n: <Range<u32> as Model>::M
-  282:27 o: <Range<u32> as Model>::M
-  287:9 o: <Range<u32> as Model>::M
-  288:9 b: <Range<u32> as Model>::M
-  289:9 item: <Option<u32> as Model>::M
-  290:9 a: <Range<u32> as Model>::M
-  291:9 w: @(..)
-  292:9 s: @(..)
-  301:18 self: Range<u32>, held by `&mut`
-  301:28 item: Option<u32>
-  305:12 h: @(..)
-  306:17 i: u32
-  318:23 self: Range<u32>, held by `&mut`
-  319:12 h: @(..)
-  331:18 self: Range<u64>
-  348:19 self: Range<u64>, held by `&`
-  354:13 distance: u64
-  355:13 n: usize
-  363:19 b: <Range<u64> as Model>::M
-  363:37 item: <Option<u64> as Model>::M
-  363:65 a: <Range<u64> as Model>::M
-  371:21 o: <Range<u64> as Model>::M
-  371:39 n: <Range<u64> as Model>::M
-  375:27 o: <Range<u64> as Model>::M
-  380:9 o: <Range<u64> as Model>::M
-  381:9 b: <Range<u64> as Model>::M
-  382:9 item: <Option<u64> as Model>::M
-  383:9 a: <Range<u64> as Model>::M
-  384:9 w: @(..)
-  385:9 s: @(..)
-  394:18 self: Range<u64>, held by `&mut`
-  394:28 item: Option<u64>
-  398:12 h: @(..)
-  399:17 i: u64
-  411:23 self: Range<u64>, held by `&mut`
-  412:12 h: @(..)
-  424:18 self: Range<u128>
-  441:19 self: Range<u128>, held by `&`
-  447:13 distance: u128
-  448:13 n: usize
-  456:19 b: <Range<u128> as Model>::M
-  456:37 item: <Option<u128> as Model>::M
-  456:66 a: <Range<u128> as Model>::M
-  464:21 o: <Range<u128> as Model>::M
-  464:39 n: <Range<u128> as Model>::M
-  468:27 o: <Range<u128> as Model>::M
-  473:9 o: <Range<u128> as Model>::M
-  474:9 b: <Range<u128> as Model>::M
-  475:9 item: <Option<u128> as Model>::M
-  476:9 a: <Range<u128> as Model>::M
-  477:9 w: @(..)
-  478:9 s: @(..)
-  487:18 self: Range<u128>, held by `&mut`
-  487:28 item: Option<u128>
-  491:12 h: @(..)
-  492:17 i: u128
-  504:23 self: Range<u128>, held by `&mut`
-  505:12 h: @(..)
-  517:18 self: Range<usize>
-  534:19 self: Range<usize>, held by `&`
-  540:13 distance: usize
-  541:13 n: usize
-  549:19 b: <Range<usize> as Model>::M
-  549:37 item: <Option<usize> as Model>::M
-  549:67 a: <Range<usize> as Model>::M
-  557:21 o: <Range<usize> as Model>::M
-  557:39 n: <Range<usize> as Model>::M
-  561:27 o: <Range<usize> as Model>::M
-  566:9 o: <Range<usize> as Model>::M
-  567:9 b: <Range<usize> as Model>::M
-  568:9 item: <Option<usize> as Model>::M
-  569:9 a: <Range<usize> as Model>::M
-  570:9 w: @(..)
-  571:9 s: @(..)
-  580:18 self: Range<usize>, held by `&mut`
-  580:28 item: Option<usize>
-  584:12 h: @(..)
-  585:17 i: usize
-  597:23 self: Range<usize>, held by `&mut`
-  598:12 h: @(..)
-  610:18 self: Range<i8>
-  627:19 self: Range<i8>, held by `&`
-  633:13 distance: u8
-  634:13 n: usize
-  642:19 b: <Range<i8> as Model>::M
-  642:37 item: <Option<i8> as Model>::M
-  642:64 a: <Range<i8> as Model>::M
-  650:21 o: <Range<i8> as Model>::M
-  650:39 n: <Range<i8> as Model>::M
-  654:27 o: <Range<i8> as Model>::M
-  659:9 o: <Range<i8> as Model>::M
-  660:9 b: <Range<i8> as Model>::M
-  661:9 item: <Option<i8> as Model>::M
-  662:9 a: <Range<i8> as Model>::M
-  663:9 w: @(..)
-  664:9 s: @(..)
-  673:18 self: Range<i8>, held by `&mut`
-  673:28 item: Option<i8>
-  677:12 h: @(..)
-  678:17 i: i8
-  690:23 self: Range<i8>, held by `&mut`
-  691:12 h: @(..)
-  703:18 self: Range<i16>
-  720:19 self: Range<i16>, held by `&`
-  726:13 distance: u16
-  727:13 n: usize
-  735:19 b: <Range<i16> as Model>::M
-  735:37 item: <Option<i16> as Model>::M
-  735:65 a: <Range<i16> as Model>::M
-  743:21 o: <Range<i16> as Model>::M
-  743:39 n: <Range<i16> as Model>::M
-  747:27 o: <Range<i16> as Model>::M
-  752:9 o: <Range<i16> as Model>::M
-  753:9 b: <Range<i16> as Model>::M
-  754:9 item: <Option<i16> as Model>::M
-  755:9 a: <Range<i16> as Model>::M
-  756:9 w: @(..)
-  757:9 s: @(..)
-  766:18 self: Range<i16>, held by `&mut`
-  766:28 item: Option<i16>
-  770:12 h: @(..)
-  771:17 i: i16
-  783:23 self: Range<i16>, held by `&mut`
-  784:12 h: @(..)
-  796:18 self: Range<i32>
-  813:19 self: Range<i32>, held by `&`
-  819:13 distance: u32
-  820:13 n: usize
-  828:19 b: <Range<i32> as Model>::M
-  828:37 item: <Option<i32> as Model>::M
-  828:65 a: <Range<i32> as Model>::M
-  836:21 o: <Range<i32> as Model>::M
-  836:39 n: <Range<i32> as Model>::M
-  840:27 o: <Range<i32> as Model>::M
-  845:9 o: <Range<i32> as Model>::M
-  846:9 b: <Range<i32> as Model>::M
-  847:9 item: <Option<i32> as Model>::M
-  848:9 a: <Range<i32> as Model>::M
-  849:9 w: @(..)
-  850:9 s: @(..)
-  859:18 self: Range<i32>, held by `&mut`
-  859:28 item: Option<i32>
-  863:12 h: @(..)
-  864:17 i: i32
-  876:23 self: Range<i32>, held by `&mut`
-  877:12 h: @(..)
-  889:18 self: Range<i64>
-  906:19 self: Range<i64>, held by `&`
-  912:13 distance: u64
-  913:13 n: usize
-  921:19 b: <Range<i64> as Model>::M
-  921:37 item: <Option<i64> as Model>::M
-  921:65 a: <Range<i64> as Model>::M
-  929:21 o: <Range<i64> as Model>::M
-  929:39 n: <Range<i64> as Model>::M
-  933:27 o: <Range<i64> as Model>::M
-  938:9 o: <Range<i64> as Model>::M
-  939:9 b: <Range<i64> as Model>::M
-  940:9 item: <Option<i64> as Model>::M
-  941:9 a: <Range<i64> as Model>::M
-  942:9 w: @(..)
-  943:9 s: @(..)
-  952:18 self: Range<i64>, held by `&mut`
-  952:28 item: Option<i64>
-  956:12 h: @(..)
-  957:17 i: i64
-  969:23 self: Range<i64>, held by `&mut`
-  970:12 h: @(..)
-  982:18 self: Range<i128>
-  999:19 self: Range<i128>, held by `&`
-  1005:13 distance: u128
-  1006:13 n: usize
-  1014:19 b: <Range<i128> as Model>::M
-  1014:37 item: <Option<i128> as Model>::M
-  1014:66 a: <Range<i128> as Model>::M
-  1022:21 o: <Range<i128> as Model>::M
-  1022:39 n: <Range<i128> as Model>::M
-  1026:27 o: <Range<i128> as Model>::M
-  1031:9 o: <Range<i128> as Model>::M
-  1032:9 b: <Range<i128> as Model>::M
-  1033:9 item: <Option<i128> as Model>::M
-  1034:9 a: <Range<i128> as Model>::M
-  1035:9 w: @(..)
-  1036:9 s: @(..)
-  1045:18 self: Range<i128>, held by `&mut`
-  1045:28 item: Option<i128>
-  1049:12 h: @(..)
-  1050:17 i: i128
-  1062:23 self: Range<i128>, held by `&mut`
-  1063:12 h: @(..)
-  1075:18 self: Range<isize>
-  1092:19 self: Range<isize>, held by `&`
-  1098:13 distance: usize
-  1099:13 n: usize
-  1107:19 b: <Range<isize> as Model>::M
-  1107:37 item: <Option<isize> as Model>::M
-  1107:67 a: <Range<isize> as Model>::M
-  1115:21 o: <Range<isize> as Model>::M
-  1115:39 n: <Range<isize> as Model>::M
-  1119:27 o: <Range<isize> as Model>::M
-  1124:9 o: <Range<isize> as Model>::M
-  1125:9 b: <Range<isize> as Model>::M
-  1126:9 item: <Option<isize> as Model>::M
-  1127:9 a: <Range<isize> as Model>::M
-  1128:9 w: @(..)
-  1129:9 s: @(..)
-  1138:18 self: Range<isize>, held by `&mut`
-  1138:28 item: Option<isize>
-  1142:12 h: @(..)
-  1143:17 i: isize
-  1155:23 self: Range<isize>, held by `&mut`
-  1156:12 h: @(..)
+  70:19 self: Range<u8>, held by `&`
+  76:13 distance: u8
+  77:13 n: usize
+  85:19 b: <Range<u8> as Model>::M
+  85:37 item: <Option<u8> as Model>::M
+  85:64 a: <Range<u8> as Model>::M
+  93:21 o: <Range<u8> as Model>::M
+  93:39 n: <Range<u8> as Model>::M
+  97:27 o: <Range<u8> as Model>::M
+  102:9 o: <Range<u8> as Model>::M
+  103:9 b: <Range<u8> as Model>::M
+  104:9 item: <Option<u8> as Model>::M
+  105:9 a: <Range<u8> as Model>::M
+  106:9 w: @(..)
+  107:9 s: @(..)
+  116:18 self: Range<u8>, held by `&mut`
+  116:28 item: Option<u8>
+  120:12 h: @(..)
+  121:17 i: u8
+  133:23 self: Range<u8>, held by `&mut`
+  134:12 h: @(..)
+  146:18 self: Range<u16>
+  164:19 self: Range<u16>, held by `&`
+  170:13 distance: u16
+  171:13 n: usize
+  179:19 b: <Range<u16> as Model>::M
+  179:37 item: <Option<u16> as Model>::M
+  179:65 a: <Range<u16> as Model>::M
+  187:21 o: <Range<u16> as Model>::M
+  187:39 n: <Range<u16> as Model>::M
+  191:27 o: <Range<u16> as Model>::M
+  196:9 o: <Range<u16> as Model>::M
+  197:9 b: <Range<u16> as Model>::M
+  198:9 item: <Option<u16> as Model>::M
+  199:9 a: <Range<u16> as Model>::M
+  200:9 w: @(..)
+  201:9 s: @(..)
+  210:18 self: Range<u16>, held by `&mut`
+  210:28 item: Option<u16>
+  214:12 h: @(..)
+  215:17 i: u16
+  227:23 self: Range<u16>, held by `&mut`
+  228:12 h: @(..)
+  240:18 self: Range<u32>
+  258:19 self: Range<u32>, held by `&`
+  264:13 distance: u32
+  265:13 n: usize
+  273:19 b: <Range<u32> as Model>::M
+  273:37 item: <Option<u32> as Model>::M
+  273:65 a: <Range<u32> as Model>::M
+  281:21 o: <Range<u32> as Model>::M
+  281:39 n: <Range<u32> as Model>::M
+  285:27 o: <Range<u32> as Model>::M
+  290:9 o: <Range<u32> as Model>::M
+  291:9 b: <Range<u32> as Model>::M
+  292:9 item: <Option<u32> as Model>::M
+  293:9 a: <Range<u32> as Model>::M
+  294:9 w: @(..)
+  295:9 s: @(..)
+  304:18 self: Range<u32>, held by `&mut`
+  304:28 item: Option<u32>
+  308:12 h: @(..)
+  309:17 i: u32
+  321:23 self: Range<u32>, held by `&mut`
+  322:12 h: @(..)
+  334:18 self: Range<u64>
+  352:19 self: Range<u64>, held by `&`
+  358:13 distance: u64
+  359:13 n: usize
+  367:19 b: <Range<u64> as Model>::M
+  367:37 item: <Option<u64> as Model>::M
+  367:65 a: <Range<u64> as Model>::M
+  375:21 o: <Range<u64> as Model>::M
+  375:39 n: <Range<u64> as Model>::M
+  379:27 o: <Range<u64> as Model>::M
+  384:9 o: <Range<u64> as Model>::M
+  385:9 b: <Range<u64> as Model>::M
+  386:9 item: <Option<u64> as Model>::M
+  387:9 a: <Range<u64> as Model>::M
+  388:9 w: @(..)
+  389:9 s: @(..)
+  398:18 self: Range<u64>, held by `&mut`
+  398:28 item: Option<u64>
+  402:12 h: @(..)
+  403:17 i: u64
+  415:23 self: Range<u64>, held by `&mut`
+  416:12 h: @(..)
+  428:18 self: Range<u128>
+  446:19 self: Range<u128>, held by `&`
+  452:13 distance: u128
+  453:13 n: usize
+  461:19 b: <Range<u128> as Model>::M
+  461:37 item: <Option<u128> as Model>::M
+  461:66 a: <Range<u128> as Model>::M
+  469:21 o: <Range<u128> as Model>::M
+  469:39 n: <Range<u128> as Model>::M
+  473:27 o: <Range<u128> as Model>::M
+  478:9 o: <Range<u128> as Model>::M
+  479:9 b: <Range<u128> as Model>::M
+  480:9 item: <Option<u128> as Model>::M
+  481:9 a: <Range<u128> as Model>::M
+  482:9 w: @(..)
+  483:9 s: @(..)
+  492:18 self: Range<u128>, held by `&mut`
+  492:28 item: Option<u128>
+  496:12 h: @(..)
+  497:17 i: u128
+  509:23 self: Range<u128>, held by `&mut`
+  510:12 h: @(..)
+  522:18 self: Range<usize>
+  540:19 self: Range<usize>, held by `&`
+  546:13 distance: usize
+  547:13 n: usize
+  555:19 b: <Range<usize> as Model>::M
+  555:37 item: <Option<usize> as Model>::M
+  555:67 a: <Range<usize> as Model>::M
+  563:21 o: <Range<usize> as Model>::M
+  563:39 n: <Range<usize> as Model>::M
+  567:27 o: <Range<usize> as Model>::M
+  572:9 o: <Range<usize> as Model>::M
+  573:9 b: <Range<usize> as Model>::M
+  574:9 item: <Option<usize> as Model>::M
+  575:9 a: <Range<usize> as Model>::M
+  576:9 w: @(..)
+  577:9 s: @(..)
+  586:18 self: Range<usize>, held by `&mut`
+  586:28 item: Option<usize>
+  590:12 h: @(..)
+  591:17 i: usize
+  603:23 self: Range<usize>, held by `&mut`
+  604:12 h: @(..)
+  616:18 self: Range<i8>
+  634:19 self: Range<i8>, held by `&`
+  640:13 distance: u8
+  641:13 n: usize
+  649:19 b: <Range<i8> as Model>::M
+  649:37 item: <Option<i8> as Model>::M
+  649:64 a: <Range<i8> as Model>::M
+  657:21 o: <Range<i8> as Model>::M
+  657:39 n: <Range<i8> as Model>::M
+  661:27 o: <Range<i8> as Model>::M
+  666:9 o: <Range<i8> as Model>::M
+  667:9 b: <Range<i8> as Model>::M
+  668:9 item: <Option<i8> as Model>::M
+  669:9 a: <Range<i8> as Model>::M
+  670:9 w: @(..)
+  671:9 s: @(..)
+  680:18 self: Range<i8>, held by `&mut`
+  680:28 item: Option<i8>
+  684:12 h: @(..)
+  685:17 i: i8
+  697:23 self: Range<i8>, held by `&mut`
+  698:12 h: @(..)
+  710:18 self: Range<i16>
+  728:19 self: Range<i16>, held by `&`
+  734:13 distance: u16
+  735:13 n: usize
+  743:19 b: <Range<i16> as Model>::M
+  743:37 item: <Option<i16> as Model>::M
+  743:65 a: <Range<i16> as Model>::M
+  751:21 o: <Range<i16> as Model>::M
+  751:39 n: <Range<i16> as Model>::M
+  755:27 o: <Range<i16> as Model>::M
+  760:9 o: <Range<i16> as Model>::M
+  761:9 b: <Range<i16> as Model>::M
+  762:9 item: <Option<i16> as Model>::M
+  763:9 a: <Range<i16> as Model>::M
+  764:9 w: @(..)
+  765:9 s: @(..)
+  774:18 self: Range<i16>, held by `&mut`
+  774:28 item: Option<i16>
+  778:12 h: @(..)
+  779:17 i: i16
+  791:23 self: Range<i16>, held by `&mut`
+  792:12 h: @(..)
+  804:18 self: Range<i32>
+  822:19 self: Range<i32>, held by `&`
+  828:13 distance: u32
+  829:13 n: usize
+  837:19 b: <Range<i32> as Model>::M
+  837:37 item: <Option<i32> as Model>::M
+  837:65 a: <Range<i32> as Model>::M
+  845:21 o: <Range<i32> as Model>::M
+  845:39 n: <Range<i32> as Model>::M
+  849:27 o: <Range<i32> as Model>::M
+  854:9 o: <Range<i32> as Model>::M
+  855:9 b: <Range<i32> as Model>::M
+  856:9 item: <Option<i32> as Model>::M
+  857:9 a: <Range<i32> as Model>::M
+  858:9 w: @(..)
+  859:9 s: @(..)
+  868:18 self: Range<i32>, held by `&mut`
+  868:28 item: Option<i32>
+  872:12 h: @(..)
+  873:17 i: i32
+  885:23 self: Range<i32>, held by `&mut`
+  886:12 h: @(..)
+  898:18 self: Range<i64>
+  916:19 self: Range<i64>, held by `&`
+  922:13 distance: u64
+  923:13 n: usize
+  931:19 b: <Range<i64> as Model>::M
+  931:37 item: <Option<i64> as Model>::M
+  931:65 a: <Range<i64> as Model>::M
+  939:21 o: <Range<i64> as Model>::M
+  939:39 n: <Range<i64> as Model>::M
+  943:27 o: <Range<i64> as Model>::M
+  948:9 o: <Range<i64> as Model>::M
+  949:9 b: <Range<i64> as Model>::M
+  950:9 item: <Option<i64> as Model>::M
+  951:9 a: <Range<i64> as Model>::M
+  952:9 w: @(..)
+  953:9 s: @(..)
+  962:18 self: Range<i64>, held by `&mut`
+  962:28 item: Option<i64>
+  966:12 h: @(..)
+  967:17 i: i64
+  979:23 self: Range<i64>, held by `&mut`
+  980:12 h: @(..)
+  992:18 self: Range<i128>
+  1010:19 self: Range<i128>, held by `&`
+  1016:13 distance: u128
+  1017:13 n: usize
+  1025:19 b: <Range<i128> as Model>::M
+  1025:37 item: <Option<i128> as Model>::M
+  1025:66 a: <Range<i128> as Model>::M
+  1033:21 o: <Range<i128> as Model>::M
+  1033:39 n: <Range<i128> as Model>::M
+  1037:27 o: <Range<i128> as Model>::M
+  1042:9 o: <Range<i128> as Model>::M
+  1043:9 b: <Range<i128> as Model>::M
+  1044:9 item: <Option<i128> as Model>::M
+  1045:9 a: <Range<i128> as Model>::M
+  1046:9 w: @(..)
+  1047:9 s: @(..)
+  1056:18 self: Range<i128>, held by `&mut`
+  1056:28 item: Option<i128>
+  1060:12 h: @(..)
+  1061:17 i: i128
+  1073:23 self: Range<i128>, held by `&mut`
+  1074:12 h: @(..)
+  1086:18 self: Range<isize>
+  1104:19 self: Range<isize>, held by `&`
+  1110:13 distance: usize
+  1111:13 n: usize
+  1119:19 b: <Range<isize> as Model>::M
+  1119:37 item: <Option<isize> as Model>::M
+  1119:67 a: <Range<isize> as Model>::M
+  1127:21 o: <Range<isize> as Model>::M
+  1127:39 n: <Range<isize> as Model>::M
+  1131:27 o: <Range<isize> as Model>::M
+  1136:9 o: <Range<isize> as Model>::M
+  1137:9 b: <Range<isize> as Model>::M
+  1138:9 item: <Option<isize> as Model>::M
+  1139:9 a: <Range<isize> as Model>::M
+  1140:9 w: @(..)
+  1141:9 s: @(..)
+  1150:18 self: Range<isize>, held by `&mut`
+  1150:28 item: Option<isize>
+  1154:12 h: @(..)
+  1155:17 i: isize
+  1167:23 self: Range<isize>, held by `&mut`
+  1168:12 h: @(..)
 std/option.prvb:
   18:19 s: <Option<T> as Model>::M
   18:37 b: <Branch<T, NoneResidual> as Model>::M
@@ -27429,10 +27429,10 @@ std/vec_impl.prvb:
   1345:25 id: Issuer
   1345:37 named: @(..)
   1345:67 p: Parts<T>
-  1355:14 self: Vec<T, A>
-  1355:20 id: Issuer
-  1355:32 named: @(..)
-  1355:62 p: Parts<T>
+  1355:17 self: Vec<T, A>
+  1355:23 id: Issuer
+  1355:35 named: @(..)
+  1355:65 p: Parts<T>
   1363:13 ptr: Ptr<T>
   1364:13 a: Loc
   1365:13 at: @(..)

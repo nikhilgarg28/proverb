@@ -1,99 +1,81 @@
-error[P0100]: nothing named `std` is in scope
-  --> app/main.prvb:48:17
-   |
-48 | struct Own { k: std::alloc::ArenaKey, v: Vec<u8, std::alloc::Arena<k, Malloc>> }
-   |                 ^^^ not found
-   |                                                  --- and here
-
 error[P0259]: this `Drop` implementation adds the bound `Show`
-  --> app/main.prvb:19:24
+  --> app/main.prvb:21:24
    |
-19 | impl<T: Show> Drop for Extra<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+21 | impl<T: Show> Drop for Extra<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
    |                        ^^^^^^^^ `Extra` is declared with other bounds
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Extra` declares them
 
 error[P0259]: this `Drop` implementation's bounds differ from those `Missing` declares
-  --> app/main.prvb:22:18
+  --> app/main.prvb:24:18
    |
-22 | impl<T> Drop for Missing<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+24 | impl<T> Drop for Missing<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
    |                  ^^^^^^^^^^ `Missing` is declared with other bounds
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Missing` declares them
 
 error[P0259]: this `Drop` implementation's bounds differ from those `Linear` declares
-  --> app/main.prvb:25:18
+  --> app/main.prvb:27:18
    |
-25 | impl<T> Drop for Linear<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+27 | impl<T> Drop for Linear<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
    |                  ^^^^^^^^^ `Linear` is declared with other bounds
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Linear` declares them
 
 error[P0259]: a `Drop` implementation is for `Concrete` at the type's own parameters
-  --> app/main.prvb:28:15
+  --> app/main.prvb:30:15
    |
-28 | impl Drop for Concrete<u32> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+30 | impl Drop for Concrete<u32> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
    |               ^^^^^^^^^^^^^ `Concrete<u32>` names other arguments
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Concrete` declares them
 
 error[P0259]: a `Drop` implementation is for `Swapped` at the type's own parameters
-  --> app/main.prvb:31:21
+  --> app/main.prvb:33:21
    |
-31 | impl<A, B> Drop for Swapped<B, A> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+33 | impl<A, B> Drop for Swapped<B, A> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
    |                     ^^^^^^^^^^^^^ `Swapped<B, A>` names other arguments
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Swapped` declares them
 
 error[P0259]: a `Drop` implementation is for `Repeated` at the type's own parameters
-  --> app/main.prvb:34:18
+  --> app/main.prvb:36:18
    |
-34 | impl<A> Drop for Repeated<A, A> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+36 | impl<A> Drop for Repeated<A, A> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
    |                  ^^^^^^^^^^^^^^ `Repeated<A, A>` names other arguments
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Repeated` declares them
 
 error[P0259]: this `Drop` implementation adds the bound `Show`
-  --> app/main.prvb:37:18
+  --> app/main.prvb:39:18
    |
-37 | impl<T> Drop for Where<T> where T: Show { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+39 | impl<T> Drop for Where<T> where T: Show { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
    |                  ^^^^^^^^ `Where` is declared with other bounds
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Where` declares them
 
 error[P0259]: this `Drop` implementation may constrain only `Gives` to `()`, not `NeedsMut`
-  --> app/main.prvb:44:50
+  --> app/main.prvb:46:50
    |
-44 | impl<T: ?Discard + Drop<NeedsMut = ()>> Drop for Fixed<T> { type Needs = T::Needs; type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+46 | impl<T: ?Discard + Drop<NeedsMut = ()>> Drop for Fixed<T> { type Needs = T::Needs; type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
    |                                                  ^^^^^^^^ `Fixed` is declared with other bounds
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Fixed` declares them
 
-error[P0225]: this implementation of `Drop` needs `<_ as Allocator>::Needs: Fungible`, which no bound or implementation gives
-  --> app/main.prvb:47:10
+error[P0259]: `Drop` cannot be derived for `Own`: its `NeedsMut` mentions the field `k`
+  --> app/main.prvb:49:10
    |
-47 | #[derive(Drop)]
-   |          ^^^^ the requirement is not met here
-   |
-   = this is in the `Drop` implementation derived for `Own`
-   = `Drop` requires `<Self as Drop>::Needs: Fungible` of every type that implements it
-help: implement that trait for the type, or bound the implementation's type parameters so that it holds
-
-error[P0225]: this implementation of `Drop` needs `(_, <_ as Allocator>::NeedsMut): Fungible`, which no bound or implementation gives
-  --> app/main.prvb:47:10
-   |
-47 | #[derive(Drop)]
-   |          ^^^^ the requirement is not met here
+49 | #[derive(Drop)]
+   |          ^^^^ what this `drop` borrows depends on a value of the struct
    |
    = this is in the `Drop` implementation derived for `Own`
-   = `Drop` requires `<Self as Drop>::NeedsMut: Fungible` of every type that implements it
-help: implement that trait for the type, or bound the implementation's type parameters so that it holds
+help: make `k` a logical parameter of `Own`, or declare the struct `!Discard`
 
