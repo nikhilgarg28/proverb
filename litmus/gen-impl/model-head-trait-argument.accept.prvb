@@ -20,3 +20,8 @@ impl Scale<Nat> for Nat { logic fn scale(a: Self, b: Nat) -> Nat { a * b } }
 
 logic fn scaled(a: Nat, b: ModelOf<Mine>) -> Nat { <Nat as Scale<ModelOf<Mine>>>::scale(a, b) }
 logic fn plain(a: Nat, b: Nat) -> Nat { <Nat as Scale<Nat>>::scale(a, b) }
+
+// a generic model there gives the implementation its type arguments
+pub struct Labelled<T> { n: u8, v: T }
+impl<T> Scale<ModelOf<Labelled<T>>> for Nat { logic fn scale(a: Self, b: ModelOf<Labelled<T>>) -> Nat { a * b.n } }
+logic fn generic(a: Nat, b: ModelOf<Labelled<u8>>) -> Nat { <Nat as Scale<ModelOf<Labelled<u8>>>>::scale(a, b) }
