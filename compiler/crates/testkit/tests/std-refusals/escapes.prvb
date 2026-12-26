@@ -1,0 +1,66 @@
+// Neither an iterator nor anything it yields may leave the block that lends.
+
+fn elements(s: &mut [u32]) {
+    let _escaped = using s.lend() as r { //~ error[P0234]
+        r.iter()
+    };
+}
+
+fn what_is_left(s: &mut [u32]) {
+    let _escaped = using s.lend() as r { //~ error[P0234]
+        let it = r.iter();
+        it.as_slice()
+    };
+}
+
+fn windows(s: &mut [u32]) {
+    let _escaped = using s.lend() as r { //~ error[P0234]
+        r.windows(1)
+    };
+}
+
+fn a_chunk(s: &mut [u32]) {
+    let _escaped = using s.lend() as r { //~ error[P0234]
+        let mut it = r.chunks(2);
+        it.next()
+    };
+}
+
+fn exclusive_elements(s: &mut [u32]) {
+    let _escaped = using s.lend_mut() as r { //~ error[P0234]
+        r.iter_mut()
+    };
+}
+
+fn the_whole_again(s: &mut [u32]) {
+    let _escaped = using s.lend_mut() as r { //~ error[P0234]
+        r.iter_mut().into_slice()
+    };
+}
+
+fn an_exclusive_chunk(s: &mut [u32]) {
+    let _escaped = using s.lend_mut() as r { //~ error[P0234]
+        let mut it = r.chunks_mut(1);
+        it.next()
+    };
+}
+
+fn a_remainder(s: &mut [u32]) {
+    let _escaped = using s.lend_mut() as r { //~ error[P0234]
+        r.chunks_exact_mut(2).into_remainder()
+    };
+}
+
+fn an_element(s: &mut [u32]) {
+    let _escaped = using s.lend() as r { //~ error[P0234]
+        let mut it = r.iter();
+        it.next()
+    };
+}
+
+fn an_exclusive_element(s: &mut [u32]) {
+    let _escaped = using s.lend_mut() as r { //~ error[P0234]
+        let mut it = r.iter_mut();
+        it.next()
+    };
+}

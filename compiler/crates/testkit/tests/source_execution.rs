@@ -405,6 +405,11 @@ fn a_member_of_a_generic_implementation_gives_a_result_with_its_proof() {
 }
 
 #[test]
+fn a_logical_argument_keeps_the_value_its_local_had_at_the_call() {
+    assert_source_returns_42(include_str!("source-runs/index-argument-of-a-local.prvb"));
+}
+
+#[test]
 fn a_field_names_what_meets_a_bound_at_the_arguments_own_arguments() {
     assert_source_returns_42(include_str!("source-runs/bounded-argument-in-field.prvb"));
 }
@@ -486,6 +491,19 @@ fn main() -> u32 {{ 42 }}"
     };
     borrowed("i !== j").unwrap();
     assert!(borrowed("i <= j").is_err());
+}
+
+/// A contract that fixes a slice's length to a number leaves the bounds of
+/// `s[k..]` provable, and still refuses one past the end.
+#[test]
+fn a_slice_of_a_length_that_a_contract_fixes_can_be_cut() {
+    assert_source_returns_42(include_str!("source-runs/slice-of-known-length.prvb"));
+    assert_eq!(
+        first_code(
+            "fn f(s: &[u32]) needs(@(s.len() === 3)) { let _t = &s[4..]; } fn main() -> u32 { 42 }"
+        ),
+        "P0312"
+    );
 }
 
 /// The length of an array of copies is its type's: nothing counts them.

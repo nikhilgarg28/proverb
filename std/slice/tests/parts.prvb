@@ -1,0 +1,147 @@
+// Splitting a slice and lending its ends, shared and exclusive. Every
+// subrange of a small array is cut at each place that fits.
+use std::test::{TestResult, expect};
+
+fn first_or(s: &[u32], other: u32) -> u32 {
+    if s.is_empty() {
+        other
+    } else {
+        s.first()
+    }
+}
+
+fn last_or(s: &[u32], other: u32) -> u32 {
+    if s.is_empty() {
+        other
+    } else {
+        s.last()
+    }
+}
+
+fn read_or(s: &[u32], i: usize, other: u32) -> u32 {
+    if i < s.len() {
+        s[i]
+    } else {
+        other
+    }
+}
+
+fn ends_agree(s: &[u32]) -> bool {
+    if s.is_empty() {
+        return true;
+    }
+    let n = s.len();
+    let (head, tail) = &s.split_first();
+    let _front: @(tail.len() + 1 === s.len()) = _;
+    let (end, init) = &s.split_last();
+    let _back: @(init.len() + 1 === s.len()) = _;
+    head == s[0] && end == s[n - 1] && s.first() == head && s.last() == end && tail.len() == n - 1
+        && init.len() == n - 1
+        && read_or(&tail, 0, 0) == read_or(&s, 1, 0)
+        && last_or(&init, 0)
+            == if 1 < n {
+                s[n - 2]
+            } else {
+                0u32
+            }
+}
+
+#[test]
+fn shared_cuts_keep_every_element() -> TestResult {
+    let data = [13u32, 29, 41];
+    let mut ok = true;
+    for lo in 0usize..4 {
+        for hi in lo..4 {
+            let s = &data[lo..hi];
+            ok = ok && s.len() == hi - lo && ends_agree(&s);
+            ok = ok
+                && first_or(&s, 0)
+                    == if lo < hi {
+                        data[lo]
+                    } else {
+                        0u32
+                    };
+            ok = ok
+                && last_or(&s, 0)
+                    == if lo < hi {
+                        data[hi - 1]
+                    } else {
+                        0u32
+                    };
+            for mid in 0usize..s.len() + 1 {
+                let (left, right) = &s.split_at(mid);
+                let _left: @(left.len() === mid) = _;
+                let _right: @(right.len() + mid === s.len()) = _;
+                ok = ok && left.len() == mid && right.len() == s.len() - mid;
+                ok = ok
+                    && last_or(&left, 0)
+                        == if 0 < mid {
+                            read_or(&s, mid - 1, 0)
+                        } else {
+                            0u32
+                        };
+                ok = ok && first_or(&right, 0) == read_or(&s, mid, 0);
+            }
+        }
+    }
+    expect(ok)
+}
+
+// Writes the last element before the cut and the first one after it.
+fn paint(s: &mut [u32], mid: usize) needs(@(mid <= s.len())) {
+    let n = s.len();
+    let (a, b) = &mut s.split_at_mut(mid);
+    let _left: @(a.len() === mid) = _;
+    let _right: @(b.len() + mid === n) = _;
+    if 0 < a.len() {
+        let x = &mut a.last_mut();
+        x = 41;
+    }
+    if 0 < b.len() {
+        let y = &mut b.first_mut();
+        y = 42;
+    }
+}
+
+#[test]
+fn exclusive_cuts_write_through_to_the_parent() -> TestResult {
+    let start = [97u32, 11, 22, 33, 99];
+    let mut ok = true;
+    for lo in 0usize..6 {
+        for hi in lo..6 {
+            for mid in 0usize..hi - lo + 1 {
+                let mut data = start;
+                paint(&mut data[lo..hi], mid);
+                for i in 0usize..5 {
+                    let want = if lo <= i && i + 1 == lo + mid {
+                        41u32
+                    } else if lo + mid == i && i < hi {
+                        42u32
+                    } else {
+                        start[i]
+                    };
+                    ok = ok && data[i] == want;
+                }
+            }
+        }
+    }
+    expect(ok)
+}
+
+#[test]
+fn split_ends_write_through_to_the_parent() -> TestResult {
+    let mut data = [97u32, 11, 22, 33, 99];
+    {
+        let s = &mut data[1..4];
+        let (head, tail) = &mut s.split_first_mut();
+        head = 51;
+        tail[0] = 52;
+    }
+    {
+        let s = &mut data[1..4];
+        let (end, rest) = &mut s.split_last_mut();
+        end = 53;
+        rest[1] = 54;
+    }
+    expect(data[0] == 97 && data[1] == 51 && data[2] == 54 && data[3] == 53 && data[4] == 99)
+}
