@@ -5,7 +5,7 @@
 is not implemented.**
 [Chapter 121](121-proposed-asm-code.md) says what `operand!(s)` means in source, and
 [chapter 140](140-proposed-asm-core.md) how the core writes asm code. This chapter says how the core
-writes the form of an operand, and how `_` proves what an instruction asks of it.
+writes the form of an operand, and how an instruction states what it asks of one.
 
 ## The form
 
@@ -17,10 +17,10 @@ entry of needs ::= .. | q : Operand = form x        the form of what a call pass
 
 The `needs` of an instruction, one that jumps included, may have such entries, at most one for each
 parameter `x`. The rest of the contract mentions the form as `q`, a logical value. `x` is a runtime
-parameter written in parentheses, of one of these types:
+parameter written in parentheses, of one of these types (`asm.instr.params`):
 
-- an unsigned integer type, by value;
-- the type of a general, vector or mask register, by `&mut`;
+- a type that a register can be read as, by value;
+- the type of a general, vector or mask register, by value or by `&mut`;
 - `Mem<T>`, by `&` or `&mut`.
 
 `Operand` is the enum that `foundation::arch` declares, known by its declaration and not by its name:
@@ -34,31 +34,53 @@ A call gives a term for `q`, and it has to be the same, by conversion, as the fo
 | Argument | Its form |
 |---|---|
 | a register of the block, `&mut` of one, a copy of what one holds, or a `part` of one | `Register(n)`, with `n` its number |
-| a place in memory without an `at` | `Memory(p.addr())`, for a pointer `p` that is named for the place |
+| a place in memory without an `at` | `Memory(q.addr())`, for a pointer `q` that is named for the place |
 | a place in memory `at t` | `Memory(t mod 2^64)` |
-| a constant `c` | `Constant(c)` |
+| a constant expression with the value `c`, which may mention `const` parameters | `Constant(c)` |
+
+For a constant of a type that is no unsigned integer, `c` is the number whose bits, from the lowest, are
+those of its bytes in the order of memory. An argument that has no form in the core yet, such as a vector
+register read as a value ([core.asm.part.code](153-proposed-asm-parts.md)), is refused as before.
 
 The number of a register is the one that the architecture gives it in the encoding of instructions. On
 x86-64 `rax`, `rcx`, `rdx`, `rbx`, `rsp`, `rbp`, `rsi` and `rdi` are 0 to 7. Every register with a number
-in its name has that number, on both architectures, and `xmm3` is 3 at every width.
+in its name has that number, on both architectures, and `xmm3` is 3 at every width. Equal numbers mean one
+register only within a class.
+
+Elaboration names a pointer for the variable first and then for the place in it, so the alignment of the
+whole and the distance between two parts of it are known (`core.place.ptr`).
 
 A function that is no instruction has no such entry. The entry is erased.
 
+r[core.asm.form.home]
+An instruction *asks for the address* of `x` if its contract, with `Memory(a)` for the form of `x`, is not
+the same by conversion as with `Memory(b)`, for two new variables `a` and `b` and the call's terms for the
+rest. At a call of one that asks for it, a place without an `at` that is passed for `x` has a home
+([core.place.home](149-proposed-asm-borrowed-memory.md)). So the instruction reaches the variable itself, and not
+a copy that a backend made of it for the block. A call that asks for no address gives no home.
+
 ## Revisions
 
-r[asm.operand.form.eval]
-To `asm.operand.form`: a condition of an instruction that names `operand!(s)` is read as a goal in this way.
-Each call in it of a logic fn of `foundation::arch` that takes an `Operand` is opened, and a `match` on a
-form is its arm for that form. This repeats until neither is left. `_` then proves what remains, as it
-does any goal (`logic.hole`). Nothing else is opened. An error names the condition as the instruction
-states it.
+r[asm.operand.form.contract]
+To `asm.operand.form`: the contract of an instruction states a condition on a form opened, with an
+`unfold!` ([logic.unfold.signature](22-logical-unfolding.md)):
 
-With the constant 4294967296 for `s`, `imm32(operand!(s))` reads as `4294967296 < 2147483648 ||
-18446744071562067968 <= 4294967296`. With a register for `s` it reads as `true`. With a place at `a` for
-`m`, `mem_aligned(operand!(m), 16)` reads as `a % 16 === 0`, which the facts in scope have to give.
+```
+#[instruction("mul {b}")]
+trusted "Intel SDM, MUL" fn mul(b: u64)
+    needs(a: &mut Rax, d: &mut Rdx, .., @(unfold!(no_constant(operand!(b)))))
+    gives(..);
+```
 
-In asm code `operand!(r)` of a register is the term `Register(n)`, and a goal of the program that names it
-is read in the same way.
+A call knows the form, so what it has to prove is the arm of the `match` for that form
+(`logic.hole.goal`): `true`, `false`, a comparison of two numbers, or a fact about an address. With the
+constant 4294967296 for `s`, `imm32(operand!(s))` is `4294967296 < 2147483648 || 18446744071562067968 <=
+4294967296`. With a place at `a` for `m`, `mem_aligned(operand!(m), 16)` is `a % 16 === 0`, which the facts
+in scope have to give. Nothing is opened that no `unfold!` names. The error names the condition without the
+`unfold!`, and the operand.
+
+In asm code `operand!(s)` is the term that the table of `core.asm.form` gives for `s`, and an ordinary
+logical value. A proof there opens a condition on it with an `unfold!` of its own.
 
 r[core.asm.form.memory]
 In `core.asm.mem`, "Until `operand!` is built, the compiler refuses every instruction that names two" no

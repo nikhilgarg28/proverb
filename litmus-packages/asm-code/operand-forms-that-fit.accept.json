@@ -2,7 +2,7 @@
   "question": "On x86-64, may one input of `add` be a register, a place in memory and each constant that its encoding has room for?",
   "spec": [
     "core.asm.form",
-    "asm.operand.form.eval",
+    "asm.operand.form.contract",
     "core.asm.form.memory"
   ],
   "rfc": "0169",

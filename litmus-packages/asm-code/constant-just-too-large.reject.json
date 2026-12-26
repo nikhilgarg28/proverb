@@ -1,7 +1,7 @@
 {
-  "question": "On x86-64, may `add` take 2147483648, which is a negative number once it is extended to 64 bits?",
+  "question": "On x86-64, may `add` take 2147483648, the first number whose 32 bits would be extended to a negative one?",
   "spec": [
-    "asm.operand.form.eval",
+    "asm.operand.form.contract",
     "asm.operand.form"
   ],
   "rfc": "0169",
