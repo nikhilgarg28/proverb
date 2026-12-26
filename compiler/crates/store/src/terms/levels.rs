@@ -25,7 +25,7 @@ impl Normal {
         } else {
             let words = st.level_parts(u).ok_or("invalid symbolic level")?;
             self.least = self.least.max(plus(words[0])?);
-            for pair in words[1..].chunks_exact(2) {
+            for pair in words[1..].as_chunks::<2>().0.iter() {
                 self.parts.push((pair[0], plus(pair[1])?));
             }
         }
@@ -81,7 +81,7 @@ impl Store {
             return None;
         }
         let mut prev = None;
-        for p in w[1..].chunks_exact(2) {
+        for p in w[1..].as_chunks::<2>().0.iter() {
             if prev.is_some_and(|n| n >= p[0])
                 || p[0] == u32::MAX
                 || (w[0] != 0 && w[0] <= p[1] + 1)
@@ -142,8 +142,8 @@ impl Store {
         };
         bound(a[0])
             && a[1..]
-                .chunks_exact(2)
-                .all(|x| b[1..].chunks_exact(2).any(|y| x[0] == y[0] && x[1] <= y[1]))
+                .as_chunks::<2>().0.iter()
+                .all(|x| b[1..].as_chunks::<2>().0.iter().any(|y| x[0] == y[0] && x[1] <= y[1]))
     }
 
     pub fn level_at(&mut self, u: u32, args: List) -> Result<u32, String> {
@@ -155,7 +155,7 @@ impl Store {
             least: w[0],
             parts: vec![],
         };
-        for pair in w[1..].chunks_exact(2) {
+        for pair in w[1..].as_chunks::<2>().0.iter() {
             let arg = *self
                 .items(args)
                 .get(pair[0] as usize)
