@@ -547,9 +547,9 @@ fn elaborate_client(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_client_cannot_identify_allocators_by_their_implementations() {
-        let text = "use std::alloc::{Allocator, Global, System};
-            logic fn same_ids() -> @(<Global as Allocator>::id() === <System as Allocator>::id()) { _ }
+    fn a_client_cannot_identify_an_allocator_by_its_implementation() {
+        let text = "use std::alloc::{Allocator, Issuer, SYS};
+            logic fn same_ids() -> @(<Malloc as Allocator>::id() === Issuer::Direct(SYS)) { _ }
             fn main() {}";
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -573,7 +573,7 @@ mod tests {
             .map(|(name, _)| *name)
             .filter(|name| name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
             .collect();
-        assert_eq!(wanted.len(), 3);
+        assert_eq!(wanted.len(), 2);
         loop {
             let before = wanted.len();
             for (name, d) in &std_part {
@@ -618,7 +618,9 @@ mod tests {
             .expect_err("the client used a hidden equation");
         assert_eq!(stop.diagnostic.unwrap().0.code, 312);
 
-        let same = text.replace("<System as", "<Global as");
+        let same = text
+            .replace("Issuer::Direct(SYS)", "<Malloc as Allocator>::id()")
+            .replace("Issuer, SYS", "Issuer");
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&same));
         let checked = proverb_types::check_with_locals(&resolved, 1);
