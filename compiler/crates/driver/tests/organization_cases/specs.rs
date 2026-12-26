@@ -520,7 +520,7 @@ fn variations() -> Vec<Variation> {
 fn empty_module() -> Value {
     json!({
         "name": "m", "specs": 1, "impls": 1, "implVisibility": false, "sameFile": false,
-        "plainChildInSpec": false, "items": [], "nestedMissing": [], "refs": [],
+        "std": false, "plainChildInSpec": false, "items": [], "nestedMissing": [], "refs": [],
         "unfolds": [], "added": [], "definitions": [], "declaredImpls": [],
     })
 }
