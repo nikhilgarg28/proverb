@@ -123,7 +123,7 @@ The last two theorems assume two things that C++20 does not give:
   one. RFC 0134 (`mach.thread`) excludes only cycles in which a value comes out of nothing.
 
 The second point is a gap between the theorem and `mach.thread`, and it was there before this RFC. The build of
-`mach.atomic.step` has to close it, or bring the choice to the owner.
+`mach.atomic.step` has to close it. [An issue](../../issues/relaxed-loads-and-later-writes.md) has the choices.
 
 ## Rules
 
