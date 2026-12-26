@@ -4,3 +4,4 @@
 /Small.lean
 __pycache__/
 /Scopes_short.lean
+/Proverb/LinearCertificate.lean

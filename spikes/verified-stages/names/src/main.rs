@@ -182,10 +182,10 @@ fn check(r: &Resolved, only: Option<usize>, mixed: Option<&HashMap<u32, Space>>,
                 None => "uses of other names",
             }).or_default() += 1;
             if !same {
-                let line = 1 + file.text[..node.span().start as usize].matches('\n').count();
+                let line = 1 + file.text.as_str()[..node.span().start as usize].matches('\n').count();
                 let shown = |d: u32| {
                     let n = tree.node(d);
-                    format!("line {}", 1 + file.text[..n.span().start as usize].matches('\n').count())
+                    format!("line {}", 1 + file.text.as_str()[..n.span().start as usize].matches('\n').count())
                 };
                 wrong.push(format!(
                     "{}:{line}: `{text}` in {:?}: compiler {}, rules {}",
@@ -262,11 +262,11 @@ fn renamed(r: &Resolved, id: usize, seed: &mut u64) -> Option<(String, HashMap<u
             continue;
         }
         *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        out.push_str(&file.text[from..n.span().start as usize]);
+        out.push_str(&file.text.as_str()[from..n.span().start as usize]);
         out.push_str((if spaces[&i] == Space::Type { ["t0", "t1", "t2"] } else { ["v0", "v1", "v2"] })[(*seed >> 33) as usize % 3]);
         from = n.span().end as usize;
     }
-    out.push_str(&file.text[from..]);
+    out.push_str(&file.text.as_str()[from..]);
     Some((out, spaces))
 }
 

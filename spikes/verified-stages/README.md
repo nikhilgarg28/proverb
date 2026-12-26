@@ -1,5 +1,8 @@
 # Spike: a compiler stage in Proverb, exported to Lean and to Rust
 
+To continue this work, read [HANDOFF.md](HANDOFF.md) first: it says what still
+runs on today's main, what comes next, and what is decided.
+
 The plan this tests: write the compiler's stages in Proverb, one at a time,
 each with a proof that its output is valid. Until every stage is ported, the
 pipeline stays in Rust and calls the ported stages as generated Rust. Lean

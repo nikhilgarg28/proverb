@@ -113,6 +113,9 @@ logic fn last(ks: List<Nat>, i: Nat, r: Nat) -> Prop {
         && (forall |k: Nat| r <= k && k < i ==> nth(ks, 0, k) === 3 ==> !within(ks, k, i))
 }
 
+logic fn last_starts(ks: List<Nat>, i: Nat, r: Nat, l: @(last(ks, i, r))) -> @(starts(ks, r)) {
+    prove!(_) by |g: Goal| g.search(names!(last))
+}
 logic fn at_same(ks: List<Nat>, a: Nat, b: Nat, e: @(a === b)) -> @(depth(ks, a) === depth(ks, b)) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -537,11 +540,12 @@ fn find(kinds: &[u32], names: &[u32], out: &[usize], i: usize, name: u32, cur: u
         let miss: @(!visible(ks, ns, name, i, j)) = missed(ks, ns, name, i, j, _);
         let none1 = none_back(ks, ns, name, i, j, r, e, _, l, miss, none);
         let w1 = back_open(ks, j, i, e, l, wj);
+        let st1: @(starts(ks, e)) = last_starts(ks, j, e, l);
         r = e;
         none = none1;
         w = w1;
         le = prove!(_) by |g: Goal| g.search(names!(last));
-        st = prove!(_) by |g: Goal| g.search(names!(last));
+        st = st1;
     }
     let a: @(answer(ks, ns, i, r)) = stored_none(ks, ns, i, r, _, name, _, none);
     r

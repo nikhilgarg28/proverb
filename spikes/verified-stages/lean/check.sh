@@ -12,6 +12,8 @@ export LEAN_PATH=$PWD/build
 python3 prelude.py $root/litmus-chapter13/prelude.json > Proverb/Prelude.lean
 lean -o build/Proverb/Prelude.olean Proverb/Prelude.lean
 lean -o build/Proverb/Run.olean Proverb/Run.lean
+cp $root/lean/Proverb/LinearCertificate.lean Proverb/
+lean -o build/Proverb/LinearCertificate.olean Proverb/LinearCertificate.lean
 for crate in scopes scopes_short small; do
   $proverb elab --core ../stage/$crate.prvb > build/$crate.json 2> build/$crate.log
   python3 export.py build/$crate.json ../stage/$crate.prvb > ${crate^}.lean
