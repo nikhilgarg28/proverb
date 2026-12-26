@@ -4943,17 +4943,18 @@ pub fn elaborate_program_after(
     after_with_workers(st, env, decls, library, 1.into(), None, None)
 }
 
-pub(crate) fn after_with_workers(
+pub(crate) fn after_with_workers<'b>(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
-    library: &c::Program,
+    library: impl Into<c::kernel::Base<'b>>,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
+    let library = library.into();
     let (p, origins, _) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
-    Ok((p.linked_after(library), origins))
+    Ok((p.linked_after(library.program), origins))
 }
 
 // Corp and Charter have proof-only members. When the stake itself
@@ -5050,15 +5051,17 @@ fn semantic_interface(
     Ok(Some((out, ind)))
 }
 
-pub(crate) fn elaborate_program_over(
+pub(crate) fn elaborate_program_over<'b>(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
-    base: &c::Program,
+    base: impl Into<c::kernel::Base<'b>>,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
+    let library = base.into();
+    let base = library.program;
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
         scalar_align: env.scalar_align,
@@ -5185,7 +5188,7 @@ pub(crate) fn elaborate_program_over(
                 propositions,
                 sigs,
             },
-            base,
+            library,
             env,
             &sources,
             &late,
@@ -5520,7 +5523,7 @@ fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
     open: Open,
-    base: &c::Program,
+    base: c::kernel::Base<'_>,
     env: &Env,
     sources: &Sources,
     late: &BTreeSet<String>,
@@ -5541,7 +5544,7 @@ fn fill_definitions(
         .filter(|i| late.contains(&i.name))
         .cloned()
         .collect();
-    let mut search = declarations_of(p).linked_after(base);
+    let mut search = declarations_of(p).linked_after(base.program);
     search.fns.clear();
     search.bodies.clear();
     // the base's definitions are checked (the prelude, or a library
@@ -5620,7 +5623,7 @@ fn fill_definitions(
     // Each declaration says which definition it is admitted after, so that
     // the checker can start from the logic admitted here.
     let mut places = Places::after(
-        base,
+        base.program,
         propositions
             .iter()
             .flat_map(|d| d.uses())
@@ -9043,9 +9046,9 @@ impl Origins {
 /// A statement with the origins of its chain.
 type Closed = (c::Stmt, Vec<Origin>);
 
-/// An unsigned `a / m` or `a % m`: the values of its operands and their
-/// type.
-struct Quotient {
+/// An unsigned `a / m`, `a % m` or `a & m`: the values of its operands and
+/// their type.
+struct Operation {
     op: c::ArithOp,
     a: c::Tm,
     m: c::Tm,
@@ -17199,7 +17202,7 @@ impl<'a> Body<'a> {
         mut operands: Vec<c::Operand>,
         proof: Option<&t::PrimProof>,
     ) -> R<c::RVal> {
-        let quotient = self.quotient(&sig, &mut operands)?;
+        let operation = self.operation(&sig, &mut operands)?;
         let proved = !sig.needs.is_empty();
         // `(e by p)` passes `p`; with no `by` the proof is a hole.
         let proof = if proved {
@@ -17224,21 +17227,21 @@ impl<'a> Body<'a> {
             binds: vec![],
             apart: vec![],
         };
-        match (quotient, proof) {
-            (Some(q), Some(nonzero)) => Ok(self.quotient_result(q, nonzero, call)),
-            _ => Ok(call),
+        match operation {
+            Some(o) => self.operation_result(o, proof, call),
+            None => Ok(call),
         }
     }
 
-    /// The operands of `a / m` or `a % m` on an unsigned type, when the
-    /// result's fact goes into scope with it. After a numeral divisor it
+    /// The operands of `a / m`, `a % m` or `a & m` on an unsigned type, when
+    /// the result's fact goes into scope with it. After a numeral divisor it
     /// does not: `linear` reads the fact off the quotient itself
     /// (`logic.hole.linear.facts`).
-    fn quotient(&mut self, sig: &c::FnSig, operands: &mut [c::Operand]) -> R<Option<Quotient>> {
+    fn operation(&mut self, sig: &c::FnSig, operands: &mut [c::Operand]) -> R<Option<Operation>> {
         use c::ArithOp as A;
         let (
             Some(c::Intrinsic::Arith {
-                op: op @ (A::Div | A::Rem),
+                op: op @ (A::Div | A::Rem | A::And),
                 ..
             }),
             [(_, (_, ty)), _],
@@ -17255,7 +17258,7 @@ impl<'a> Body<'a> {
         else {
             return Ok(None);
         };
-        if matches!(m, c::Operand::Const { .. }) {
+        if op != A::And && matches!(m, c::Operand::Const { .. }) {
             return Ok(None);
         }
         let mut value = |o: &mut c::Operand| match o {
@@ -17268,7 +17271,7 @@ impl<'a> Body<'a> {
                 Ok(c::kernel::int_model_of(self.st, *width, false, snapshot))
             }
         };
-        Ok(Some(Quotient {
+        Ok(Some(Operation {
             op,
             a: value(a)?,
             m: value(m)?,
@@ -17276,23 +17279,38 @@ impl<'a> Body<'a> {
         }))
     }
 
-    /// `call`, which is the operation `q`, and the fact of its result
-    /// (`ops.result-facts`): `a % m < m` or `a / m <= a`. The fact is of
-    /// the operands' values, so the result goes to a temporary first: its
-    /// destination may be an operand. `nonzero` is the operation's own
-    /// proof of `m != 0`, which the operation has found or checked by then.
-    fn quotient_result(&mut self, q: Quotient, nonzero: c::Tm, call: c::RVal) -> c::RVal {
-        let result = c::Place::Loc { x: self.temp(q.ty) };
+    /// `call`, which is the operation `o`, and the fact of its result
+    /// (`ops.result-facts`): `a % m < m`, `a / m <= a`, or for `r = a & m`
+    /// the one fact `r <= a && r <= m`. The fact is of the operands' values,
+    /// so the result goes to a temporary first: its destination may be an
+    /// operand. `nonzero` is a division's own proof of `m != 0`, which it has
+    /// found or checked by then.
+    fn operation_result(
+        &mut self,
+        Operation { op, a, m, ty }: Operation,
+        nonzero: Option<c::Tm>,
+        call: c::RVal,
+    ) -> R<c::RVal> {
+        let (prop, proof) = match (op, nonzero) {
+            (c::ArithOp::And, _) => quotient::of_and(self.st, a, m),
+            (_, Some(nonzero)) => quotient::of_operation(self.st, op, a, m, nonzero),
+            _ => {
+                return bug(
+                    self.at,
+                    "a division without a proof that its divisor is not 0",
+                );
+            }
+        };
+        let result = c::Place::Loc { x: self.temp(ty) };
         self.write(result.clone(), call);
-        let (prop, proof) = quotient::of_operation(self.st, q.op, q.a, q.m, nonzero);
         let x = self.fresh("given");
         self.let_known(x.clone(), prop, proof);
         if self.level > 0 {
             self.scoped_facts.push((x, self.level));
         }
-        c::RVal::Use {
+        Ok(c::RVal::Use {
             o: c::Operand::Copy { p: result },
-        }
+        })
     }
 
     /// The snapshot of the operand `o`, of the integer type `ty`. An
