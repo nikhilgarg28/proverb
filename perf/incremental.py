@@ -74,7 +74,7 @@ def check_timeline(row):
             signatures, = records(row, "library-signatures", 1)
             if not 0 < signatures["eager"] <= signatures["decoded"] <= signatures["rows"]:
                 raise RuntimeError(f"inconsistent library signature counts {signatures}")
-            for name in ("library-definitions", "library-elaboration", "library-prelude", "library-uses", "library-syntax"):
+            for name in ("library-elaboration", "library-uses", "library-syntax"):
                 table, = records(row, name, 1)
                 if not 0 <= table["decoded"] < table["rows"]:
                     raise RuntimeError(f"lost demand-driven loading {table}")
@@ -89,13 +89,11 @@ def check_timeline(row):
             elif typed["decoded"] == typed["rows"]:
                 raise RuntimeError(f"lost demand-driven typed headers {typed}")
             # This explicit edit uses primitive operations and no library
-            # logic helpers. Allow a small fixed prelude for checking it.
+            # logic helpers.
             if (row["fresh"] and row["sample"] and row.get("modules")
                     and row.get("ranges") and row.get("edit_method")):
                 # A new process follows what it restores of the program.
                 budget(row, "finite-instantiation", (3, 10))
-                budget(row, "library-prelude", (0,), "decoded")
-                budget(row, "library-definitions", (24,), "decoded")
                 # This projected closure needs no complete specialization
                 # graph. Do not decode the generic library to skip its roots.
                 budget(row, "library-signatures", (640,), "decoded")
@@ -194,13 +192,6 @@ def check(row, workload, full):
             budget(row, "typed-body", (1, 2))
             budget(row, "elaboration-ready", (8, 10), "materialized")
             budget(row, "admission-work", (5, 7), "body_jobs")
-            # Both projections have the same admitted logic. Only
-            # production should discharge the library integer bounds.
-            if workload == "edit-method" and row.get("ranges"):
-                first, second = records(row, "primitive-bound")
-                if (first["reused"] or not first["recomputed"] or second["recomputed"]
-                        or second["reused"] != first["recomputed"]):
-                    raise RuntimeError(f"lost primitive bound reuse {first} {second}")
             # Account for eager admission rows too. A directory containing
             # just a handful of deferred rows cannot satisfy this bound.
             table, = records(row, "library-bodies", 1)

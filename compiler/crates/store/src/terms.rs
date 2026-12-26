@@ -44,7 +44,10 @@
 //! unfold to.
 
 use crate::bytes::{Bytes, pad16, u32_at};
-use crate::fx::FxMap as HashMap;
+use crate::fx::{FxHasher, FxMap as HashMap};
+use hashbrown::HashTable;
+use hashbrown::hash_table::Entry;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// A term: the number of its node.
@@ -59,7 +62,7 @@ pub struct Sym(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct List(pub u32);
 
-/// The node kinds. Kernel terms take the first eight; Core terms (the
+/// The node kinds. Kernel terms take the first ten; Core terms (the
 /// kernel's eight and their own) number theirs from 32, and the snapshot
 /// shapes Core terms name from 48.
 pub mod tag {
@@ -71,6 +74,10 @@ pub mod tag {
     pub const PI: u32 = 6;
     pub const LET_E: u32 = 7;
     pub const NAT: u32 = 8;
+    /// A variable in the scope of a judgement, without and with a value.
+    /// It is never written to a file.
+    pub const LOCAL: u32 = 9;
+    pub const LOCAL_LET: u32 = 10;
     // Core terms
     pub const VAR: u32 = 32;
     pub const FIELD: u32 = 33;
@@ -87,7 +94,7 @@ pub mod tag {
     // shapes, and a shape's named part
     pub const SHAPE_SCALAR: u32 = 48;
     pub const SHAPE_RECORD: u32 = 49;
-    pub const SHAPE_ENUM: u32 = 50;
+    pub const SHAPE_NAMED: u32 = 50;
     pub const SHAPE_PART: u32 = 51;
     pub const SHAPE_PROOF: u32 = 52;
 }
@@ -103,7 +110,7 @@ pub enum Sort {
 /// The sort of a node of `tag`, if `tag` is known.
 pub fn sort(tag: u32) -> Option<Sort> {
     match tag {
-        1..=8 | 32..=43 => Some(Sort::Term),
+        1..=10 | 32..=43 => Some(Sort::Term),
         48..=50 | 52 => Some(Sort::Shape),
         51 => Some(Sort::Part),
         _ => None,
@@ -112,7 +119,7 @@ pub fn sort(tag: u32) -> Option<Sort> {
 
 /// Whether nodes of `tag` are of the kernel's own terms.
 pub fn kernel_tag(tag: u32) -> bool {
-    (1..=8).contains(&tag)
+    (1..=10).contains(&tag)
 }
 
 /// What each operand of a node of a tag is.
@@ -153,6 +160,8 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::APP | tag::LAM | tag::PI => [T, T, Unused],
         tag::LET_E => [T, T, T],
         tag::NAT => [Sym, Unused, Unused],
+        tag::LOCAL => [Num, T, Unused],
+        tag::LOCAL_LET => [Num, T, T],
         tag::VAR | tag::UNREPRESENTED => [Sym, Unused, Unused],
         tag::FIELD => [T, Sym, Unused],
         tag::SET_FIELD => [T, Sym, T],
@@ -165,7 +174,8 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::MODEL => [T, T, Unused],
         tag::HOLE => [Num, Unused, Unused],
         tag::NOW => [Num, Sym, Unused],
-        tag::SHAPE_RECORD | tag::SHAPE_ENUM => [Sym, Ids(Sort::Part), Unused],
+        tag::SHAPE_RECORD => [Sym, Ids(Sort::Part), Unused],
+        tag::SHAPE_NAMED => [Sym, Ids(Sort::Term), Unused],
         tag::SHAPE_PART => [Sym, S, Unused],
         _ => return None,
     })
@@ -176,6 +186,50 @@ fn ops(t: u32) -> Option<[Op; 3]> {
 pub struct Node {
     pub tag: u32,
     pub ops: [u32; 3],
+}
+
+/// The in-memory index of the nodes a store adds, by their ids alone: a
+/// node is hashed and compared where it stands, in the store's own array.
+/// Four bytes for each slot instead of a node's sixteen and its id keep four
+/// times as many slots in the processor's cache.
+#[derive(Clone, Default)]
+struct NodeIndex(HashTable<u32>);
+
+impl NodeIndex {
+    fn hash(n: &Node) -> u64 {
+        let mut h = FxHasher::default();
+        n.hash(&mut h);
+        h.finish()
+    }
+
+    /// The id of `n` among `nodes`, of which the first has the id `base`.
+    fn get(&self, nodes: &[Node], base: u32, n: &Node) -> Option<u32> {
+        let same = |&i: &u32| nodes[(i - base) as usize] == *n;
+        self.0.find(Self::hash(n), same).copied()
+    }
+
+    /// [`Self::get`], or `None` once `n` is indexed as the next of `nodes`,
+    /// where the caller puts it.
+    fn get_or_add(&mut self, nodes: &[Node], base: u32, n: &Node) -> Option<u32> {
+        let at = |i: u32| &nodes[(i - base) as usize];
+        let entry = (self.0).entry(Self::hash(n), |&i| at(i) == n, |&i| Self::hash(at(i)));
+        match entry {
+            Entry::Occupied(at) => Some(*at.get()),
+            Entry::Vacant(slot) => {
+                slot.insert(base + nodes.len() as u32);
+                None
+            }
+        }
+    }
+
+    /// Indexes the `nodes` from the `from`th on, none of which is in it.
+    fn extend(&mut self, nodes: &[Node], base: u32, from: usize) {
+        let hash = |&i: &u32| Self::hash(&nodes[(i - base) as usize]);
+        self.0.reserve(nodes.len() - from, hash);
+        for i in (base + from as u32)..(base + nodes.len() as u32) {
+            self.0.insert_unique(hash(&i), i, hash);
+        }
+    }
 }
 
 impl Node {
@@ -202,7 +256,8 @@ impl Node {
 }
 
 /// What a node's term holds, worked out once when the node is made: whether
-/// a Core variable, a hole or a capture occurs in it, and its loose bound
+/// a Core variable, a hole, a capture or a variable in a scope of the
+/// kernel occurs in it, and its loose bound
 /// range, one more than the greatest index of a bound variable that no
 /// binder inside the term binds (0 for a closed term). Walks that change
 /// only variables, holes, captures or loose bound variables skip a subterm
@@ -215,7 +270,8 @@ impl Info {
     const HOLE: u32 = 1 << 30;
     const NOW: u32 = 1 << 29;
     const OTHER_CORE: u32 = 1 << 28;
-    const RANGE: u32 = (1 << 28) - 1;
+    const LOCAL: u32 = 1 << 27;
+    const RANGE: u32 = (1 << 27) - 1;
 
     /// Whether a Core variable occurs.
     pub fn has_var(self) -> bool {
@@ -228,6 +284,10 @@ impl Info {
     /// Whether a capture (`now`) occurs.
     pub fn has_now(self) -> bool {
         self.0 & Info::NOW != 0
+    }
+    /// Whether a variable in a scope of the kernel occurs (`tag::LOCAL`).
+    pub fn has_local(self) -> bool {
+        self.0 & Info::LOCAL != 0
     }
     /// Whether a node of Core occurs (a tag the kernel does not have): a
     /// term with none is a kernel term as it stands.
@@ -245,7 +305,7 @@ impl Info {
     pub fn may_hold(self, part: Info) -> bool {
         part.0 & !Info::RANGE & !self.0 == 0
     }
-    /// The loose bound range, capped at 2^28 - 1.
+    /// The loose bound range, capped at 2^27 - 1.
     pub fn loose(self) -> u32 {
         self.0 & Info::RANGE
     }
@@ -283,6 +343,8 @@ impl Info {
             tag::VAR => Info(Info::VAR),
             tag::HOLE => Info(Info::HOLE),
             tag::NOW => Info(Info::NOW),
+            tag::LOCAL | tag::LOCAL_LET => Info(Info::LOCAL),
+            tag::APP => child(a).join(child(b)),
             tag::LAM | tag::PI => child(a).join(child(b).under()),
             tag::LET_E => child(a).join(child(b)).join(child(c).under()),
             // a record's field is under a binder for each field before it
@@ -318,14 +380,43 @@ impl Info {
 /// and fields are those of `proof_kernel::Term`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
-    Sort { level: u32 },
-    Bound { index: u32 },
-    Constant { name: Sym, levels: List },
-    App { r#fn: Id, arg: Id },
-    Lam { domain: Id, body: Id },
-    Pi { domain: Id, body: Id },
-    LetE { r#type: Id, value: Id, body: Id },
-    Nat { value: Sym },
+    Sort {
+        level: u32,
+    },
+    Bound {
+        index: u32,
+    },
+    Constant {
+        name: Sym,
+        levels: List,
+    },
+    App {
+        r#fn: Id,
+        arg: Id,
+    },
+    Lam {
+        domain: Id,
+        body: Id,
+    },
+    Pi {
+        domain: Id,
+        body: Id,
+    },
+    LetE {
+        r#type: Id,
+        value: Id,
+        body: Id,
+    },
+    Nat {
+        value: Sym,
+    },
+    /// A variable in scope: its level, its type, and its value when a `let`
+    /// binds it (`tag::LOCAL`).
+    Local {
+        level: u32,
+        r#type: Id,
+        value: Option<Id>,
+    },
 }
 
 impl View {
@@ -344,6 +435,16 @@ impl View {
                 body,
             } => n(tag::LET_E, [r#type.0, value.0, body.0]),
             View::Nat { value } => n(tag::NAT, [value.0, 0, 0]),
+            View::Local {
+                level,
+                r#type,
+                value: None,
+            } => n(tag::LOCAL, [level, r#type.0, 0]),
+            View::Local {
+                level,
+                r#type,
+                value: Some(value),
+            } => n(tag::LOCAL_LET, [level, r#type.0, value.0]),
         }
     }
 
@@ -374,6 +475,11 @@ impl View {
                 body: Id(c),
             },
             tag::NAT => View::Nat { value: Sym(a) },
+            tag::LOCAL | tag::LOCAL_LET => View::Local {
+                level: a,
+                r#type: Id(b),
+                value: (n.tag == tag::LOCAL_LET).then_some(Id(c)),
+            },
             _ => return None,
         })
     }
@@ -685,6 +791,9 @@ impl Frozen {
                     return Err("a node's operand is out of range".into());
                 }
             }
+            if matches!(n.tag, tag::LOCAL | tag::LOCAL_LET) {
+                return Err("a variable in scope is in the file".into());
+            }
             if n.tag == tag::NAT && !numeral(f.name(n.ops[0])) {
                 return Err("a numeral is not decimal digits".into());
             }
@@ -784,6 +893,16 @@ pub fn kept(old: &[Layer], new: &[Layer]) -> (u32, u32, u32) {
         cut = b.counts;
     }
     cut
+}
+
+/// Whether everything made under the lineage `old` keeps its meaning under
+/// `new`.
+pub fn keeps_all(old: &[Layer], new: &[Layer]) -> bool {
+    let (nodes, names, lists) = kept(old, new);
+    old.last().is_none_or(|top| {
+        let (n, s, l) = top.counts;
+        n <= nodes && s <= names && l <= lists
+    })
 }
 
 static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -894,7 +1013,7 @@ pub struct Store {
     nodes: Vec<Node>,
     /// Each added node's [`Info`].
     infos: Vec<Info>,
-    index: HashMap<Node, u32>,
+    index: NodeIndex,
     names: Vec<Box<str>>,
     name_index: HashMap<Box<str>, u32>,
     lists: Vec<Box<[u32]>>,
@@ -912,7 +1031,7 @@ impl Default for Store {
             merged: Vec::new(),
             nodes: Vec::new(),
             infos: Vec::new(),
-            index: HashMap::default(),
+            index: NodeIndex::default(),
             names: Vec::new(),
             name_index: HashMap::default(),
             lists: Vec::new(),
@@ -1025,11 +1144,12 @@ impl Store {
 
     /// Add what the store over this one holds.
     fn append(&mut self, mut above: Store) {
+        let from = self.nodes.len();
         self.nodes.append(&mut above.nodes);
         self.infos.append(&mut above.infos);
         self.names.append(&mut above.names);
         self.lists.append(&mut above.lists);
-        self.index.extend(above.index);
+        self.index.extend(&self.nodes, self.base_counts.0, from);
         self.name_index.extend(above.name_index);
         self.list_index.extend(above.list_index);
     }
@@ -1070,7 +1190,7 @@ impl Store {
         // What stands on something of this layer is not below it.
         let base = self.base.as_ref().filter(|_| n.within(self.base_counts));
         let below = base.and_then(|b| b.find_node(n));
-        below.or_else(|| self.index.get(n).copied())
+        below.or_else(|| self.index.get(&self.nodes, self.base_counts.0, n))
     }
 
     fn find_name(&self, name: &str) -> Option<u32> {
@@ -1139,16 +1259,28 @@ impl Store {
         self.mk_node(v.node())
     }
 
-    /// Whether `n`'s operands are of their kinds and in this store; for a
-    /// list of ids, whether its items are, when `items` is set.
-    fn fits(&self, n: &Node, items: bool) -> bool {
-        let (_, names, lists) = self.base_counts;
-        let len = self.len();
+    /// Whether `n`'s operands are of their kinds and in this store: what
+    /// [`Self::fits_table`] says without `items`. Nearly every node made is
+    /// one of the kernel's, and those are not worth a walk over the table.
+    fn fits(&self, n: &Node) -> bool {
+        let (len, names, lists) = self.counts();
+        let [a, b, c] = n.ops;
+        match n.tag {
+            tag::APP | tag::LAM | tag::PI => a < len && b < len && c == 0,
+            tag::LET_E => a < len && b < len && c < len,
+            tag::CONSTANT => a < names && b < lists && c == 0,
+            tag::VAR | tag::NAT => a < names && b == 0 && c == 0,
+            _ => self.fits_table(n, false),
+        }
+    }
+
+    /// Whether `n`'s operands are of the kinds that [`ops`] gives and in this
+    /// store; for a list of ids, whether its items are, when `items` is set.
+    fn fits_table(&self, n: &Node, items: bool) -> bool {
+        let (len, names, lists) = self.counts();
         let Some(kinds) = ops(n.tag) else {
             return false;
         };
-        let names = names + self.names.len() as u32;
-        let lists = lists + self.lists.len() as u32;
         if n.tag == tag::CASES && n.ops[2] < lists && self.items(List(n.ops[2])).is_empty() {
             return false;
         }
@@ -1177,17 +1309,22 @@ impl Store {
     /// # Panics
     /// When an operand is not of its kind or not in the store.
     pub fn mk_node(&mut self, n: Node) -> Id {
-        assert!(self.fits(&n, false), "a part of a term from another store");
-        debug_assert!(self.fits(&n, true), "a part of a term of the wrong sort");
+        assert!(self.fits(&n), "a part of a term from another store");
+        debug_assert!(
+            self.fits_table(&n, true),
+            "a part of a term of the wrong sort"
+        );
         let (base, _, _) = self.base_counts;
         if let Some(i) = self.find_node(&n) {
             return Id(i);
+        }
+        if let Some(own) = self.index.get_or_add(&self.nodes, base, &n) {
+            return Id(own);
         }
         let i = base + self.nodes.len() as u32;
         let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
-        self.index.insert(n, i);
         Id(i)
     }
 
@@ -1576,6 +1713,33 @@ mod tests {
         assert_eq!(s.len(), n);
     }
 
+    /// The short check of a node's operands says what the table says, on
+    /// both sides of each count.
+    #[test]
+    fn operands_are_checked_as_the_table_says() {
+        let mut below = Store::new();
+        let nat = below.constant("Nat", &[1]);
+        below.app(nat, nat);
+        let mut st = Store::over_sealed(Arc::new(below));
+        let x = st.constant("x", &[1, 2]);
+        st.lam(x, x);
+        let (nodes, names, lists) = st.counts();
+        let counts = [nodes, names, lists];
+        let mut tried: Vec<u32> = counts.iter().flat_map(|&n| [n - 1, n]).collect();
+        tried.extend([0, 1, u32::MAX]);
+        for tag in 0..=u32::from(u8::MAX) {
+            for &a in &tried {
+                for &b in &tried {
+                    for &c in &tried {
+                        let ops = [a, b, c];
+                        let n = Node { tag, ops };
+                        assert_eq!(st.fits(&n), st.fits_table(&n, false), "{n:?}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_written_store_reads_back_in_place() {
         let mut s = Store::new();
@@ -1832,10 +1996,12 @@ mod tests {
         assert_eq!(la.len(), 2);
         // two declarations over one library share the library's ids only
         assert_eq!(kept(&la, &lb), lib.counts());
+        assert!(!keeps_all(&la, &lb) && keeps_all(&lib.lineage(), &lb));
         // the same store, grown, keeps all it has
         let before = a.lineage();
         a.nat("4");
         assert_eq!(kept(&before, &a.lineage()), a.counts());
+        assert!(keeps_all(&before, &a.lineage()));
         // a library that grew after a declaration over it was let go keeps
         // only what the declaration saw of it
         let seen = vec![
@@ -1853,6 +2019,7 @@ mod tests {
             counts: (6, 6, 6),
         }];
         assert_eq!(kept(&seen, &grown), (5, 5, 5));
+        assert!(!keeps_all(&seen, &grown) && keeps_all(&[], &grown));
         assert_eq!(kept(&a.lineage(), &a.lineage()), a.counts());
         // unrelated stores share nothing
         assert_eq!(kept(&Store::new().lineage(), &la), (0, 0, 0));

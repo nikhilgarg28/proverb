@@ -6,7 +6,7 @@ use std::perm::Fungible;
 #[derive(Phantom)]
 struct Book { _seal: () }
 impl Fungible for Book {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 fn write() needs(&mut Book) {}

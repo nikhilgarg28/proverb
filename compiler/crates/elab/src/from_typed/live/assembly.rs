@@ -4,12 +4,13 @@
 //! know already.
 use super::super::rows::{self, Declared, Rows};
 use super::super::said::{Withdrawn, model_name};
-use super::super::{FnOrigins, bound_name, computes, described};
+use super::super::{FnOrigins, bound_name, computes, declarations_of, described};
 use super::admission::{Admission, Logic};
 use super::names::{Names, Reach, Trees};
 use super::*;
 use crate::entry::{self, Functions};
-use proverb_core::chapter13::lookup::declared;
+use proverb_core::chapter13::lookup::{self, declared};
+use proverb_core::chapter13::snaps::{self, SnapDecl};
 use proverb_core::layered::LayeredVec;
 use proverb_types::Replacement;
 use proverb_types::identity::Identity;
@@ -34,6 +35,7 @@ pub(super) struct Tables {
     statics: Places,
     structs: Places,
     enums: Places,
+    snaps: Places,
     traits: Places,
     impls: Places,
     origins: Places,
@@ -80,6 +82,7 @@ tables! {
     LayeredVec<c::StaticDecl> [c::StaticDecl] { (there, row) => there == row }
     LayeredVec<c::StructDecl> [c::StructDecl] { (there, row) => there == row }
     LayeredVec<c::EnumDecl> [c::EnumDecl] { (there, row) => there == row }
+    LayeredVec<SnapDecl> [SnapDecl] { (there, row) => there == row }
     LayeredVec<c::TraitDecl> [c::TraitDecl] { (there, row) => there == row }
     LayeredVec<c::Impl> [c::Impl] { (there, row) => there == row }
     LayeredVec<FnOrigins> [FnOrigins] { (there, row) => there == row }
@@ -174,6 +177,25 @@ impl Places {
         Some(table.len().checked_sub(self.names.len())? + self.at.get(name)?)
     }
 
+    /// A table with a settled change made, its rows in any order.
+    fn changed<T: Table + Clone>(&self, table: &T, change: &Change<T::Row>) -> T
+    where
+        T::Row: Clone,
+    {
+        let mut out = table.clone();
+        for (name, row) in &change.now {
+            match self.of(table, name) {
+                Some(at) => out.set(at, row.clone()),
+                None => out.push(row.clone()),
+            }
+        }
+        let gone = change.old.iter();
+        let mut gone: Vec<_> = gone.filter_map(|name| self.of(table, name)).collect();
+        gone.sort_unstable();
+        gone.into_iter().rev().for_each(|at| out.take(at));
+        out
+    }
+
     /// Put the rows that come into a table, each at the place of its name,
     /// and take the old ones away. No name does both.
     fn revise<T: Table>(&mut self, table: &mut T, change: Change<T::Row>) {
@@ -265,6 +287,7 @@ struct Changes {
     statics: Change<c::StaticDecl>,
     structs: Change<c::StructDecl>,
     enums: Change<c::EnumDecl>,
+    snaps: Change<SnapDecl>,
     traits: Change<c::TraitDecl>,
     impls: Change<c::Impl>,
     origins: Change<FnOrigins>,
@@ -292,6 +315,7 @@ impl Changes {
         self.origins.left(rows.origins.into_iter().map(|o| o.name));
         self.logic
             .extend(rows.definitions.into_iter().map(|d| d.name));
+        self.logic.extend(rows.restated.map(|adapter| adapter.name));
         self.logic
             .extend(rows.inductives.into_iter().map(|i| i.name));
         for name in rows.prims.into_keys() {
@@ -382,6 +406,7 @@ impl ElaborationCache {
             statics: program.statics.suffix_mut(), |row| row.name.as_str();
             structs: program.structs.suffix_mut(), |row| row.name.as_str();
             enums: program.enums.suffix_mut(), |row| row.name.as_str();
+            snaps: program.snaps.suffix_mut(), |row| row.name.as_str();
             traits: program.traits.suffix_mut(), |row| row.name.as_str();
             origins: origins, |row| row.name.as_str();
         }
@@ -471,6 +496,7 @@ impl ElaborationCache {
         let result = match result {
             Some(Ok(lowered)) => changes
                 .settle(&self.tables, old.assembly.as_ref()?)
+                .and_then(|()| old.snapshots(st, &reach, &before, &self.tables, &mut changes))
                 .and_then(|()| old.admit(&mut changes))
                 .map(|()| Ok(lowered)),
             failed => failed,
@@ -600,7 +626,7 @@ fn difference(whole: &c::Program, edited: &c::Program) -> String {
         )*};
     }
     tables!(
-        structs, enums, traits, impls, fns, erased_fns, bodies, statics, bound, reserved
+        structs, enums, snaps, traits, impls, fns, erased_fns, bodies, statics, bound, reserved
     );
     out
 }
@@ -618,6 +644,7 @@ impl Tables {
             && (self.statics).cover(&program.statics, library.statics.len())
             && (self.structs).cover(&program.structs, library.structs.len())
             && self.enums.cover(&program.enums, library.enums.len())
+            && self.snaps.cover(&program.snaps, library.snaps.len())
             && self.traits.cover(&program.traits, library.traits.len())
             && self.impls.cover(&program.impls, library.impls.len())
             && self.origins.cover(origins, 0)
@@ -656,6 +683,7 @@ impl Assembly {
         tables.statics.revise(&mut program.statics, changes.statics);
         tables.structs.revise(&mut program.structs, changes.structs);
         tables.enums.revise(&mut program.enums, changes.enums);
+        tables.snaps.revise(&mut program.snaps, changes.snaps);
         tables.traits.revise(&mut program.traits, changes.traits);
         tables.impls.revise(&mut program.impls, changes.impls);
         tables.origins.revise(&mut self.origins, changes.origins);
@@ -754,14 +782,14 @@ impl Snapshot {
             let old: Vec<_> = old.filter_map(|key| trees.before(key)).collect();
             let new = edits.declared.iter();
             let new = new.filter_map(|key| Some((*key, trees.get(key)?)));
-            reach = names.reach(&trees, &old, &new.collect::<Vec<_>>());
+            reach = names.reach(&self.env, &trees, &old, &new.collect::<Vec<_>>());
         }
         let again: HashSet<&Identity> = reach.again.iter().collect();
         for key in again.iter().copied().chain(&edits.gone) {
             if let Some(entry) = self.items.get(key) {
                 let rows = entry.rows(&self.env, *key);
                 rows.unfilled.is_empty().then_some(())?;
-                rows.bound.is_empty().then_some(())?;
+                (rows.bound.is_empty() && !rows.shared).then_some(())?;
                 changes.leave(rows);
             }
         }
@@ -792,7 +820,13 @@ impl Snapshot {
         // Declarations are elaborated over the terms of their environment.
         let terms = decls.iter().any(|d| match &d.kind {
             t::DeclKind::Fn(f) => described(d, f),
-            kind => matches!(kind, t::DeclKind::Struct(_) | t::DeclKind::Enum(_)),
+            kind => matches!(
+                kind,
+                t::DeclKind::Struct(_)
+                    | t::DeclKind::Enum(_)
+                    | t::DeclKind::Trait(_)
+                    | t::DeclKind::Static { .. }
+            ),
         });
         if terms {
             let sealed = std::mem::take(st).seal();
@@ -837,6 +871,7 @@ impl Snapshot {
             };
             let mut rows = entry.rows(&self.env, *key);
             if !rows.bound.is_empty()
+                || rows.shared
                 || !rows.unfilled.definitions.is_empty()
                 || rows.unfilled.decider.is_some()
                 || rows.unfilled.proposition.is_some()
@@ -875,6 +910,12 @@ impl Snapshot {
                 Ok(rows) => rows,
                 Err(e) => return Some(Err(e.in_file(tree.file))),
             };
+            if let Some(adapter) = rows.restated.take() {
+                match adapter.lowered(st, &self.env, tree.node) {
+                    Ok(definition) => rows.definitions.push(definition),
+                    Err(e) => return Some(Err(e.in_file(tree.file))),
+                }
+            }
             if let Some((fns, holes, member)) = signatures.remove(&key) {
                 let now = (&rows.fns, &rows.unfilled.signature, &rows.member);
                 if c::exactly(|| (&fns, &holes, &member) != now) {
@@ -883,7 +924,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || rows.shared {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:
@@ -918,6 +959,90 @@ impl Snapshot {
             changes.now.inductives.extend(model.cloned());
         }
         Some(Ok(all))
+    }
+
+    /// The snapshot types of the structs, enums and unions that the edits
+    /// reach, with what the kernel declares for each. None if one that
+    /// mentions itself is another one: its case analysis is written from the
+    /// type of its recursor, which a kernel gives that has admitted it.
+    fn snapshots(
+        &self,
+        st: &mut Store,
+        reach: &Reach,
+        before: &Withdrawn,
+        tables: &Tables,
+        changes: &mut Changes,
+    ) -> Option<()> {
+        let now = reach.names.iter();
+        let now: Vec<_> = now
+            .filter_map(|name| declared(&self.env.snaps, name))
+            .collect();
+        if now.is_empty() && before.snaps().next().is_none() {
+            return Some(());
+        }
+        let program = &self.assembly.as_ref()?.program;
+        let mut linked = declarations_of(program);
+        linked.structs = tables.structs.changed(&program.structs, &changes.structs);
+        linked.enums = tables.enums.changed(&program.enums, &changes.enums);
+        linked.traits = tables.traits.changed(&program.traits, &changes.traits);
+        linked.impls = tables.impls.changed(&program.impls, &changes.impls);
+        for i in &changes.now.inductives {
+            match lookup::position(&linked.inductives, &i.name) {
+                Some(at) => linked.inductives.set(at, i.clone()),
+                None => linked.inductives.push(i.clone()),
+            }
+        }
+        // Each is over the parameters that elaboration read it with. Their
+        // types are the declaration's.
+        let stays = |name: &str| now.iter().any(|d| d.name == name);
+        let gone = before.snaps().filter(|d| !stays(&d.name));
+        let known = Change {
+            old: gone.map(|d| d.name.clone()).collect(),
+            now: now.iter().map(|d| (d.name.clone(), (*d).clone())).collect(),
+        };
+        linked.snaps = tables.snaps.changed(&program.snaps, &known);
+        let declare = |linked: &mut c::Program, d: &SnapDecl| {
+            let at = lookup::position(&linked.snaps, &d.name).expect("a type declared above");
+            linked.snaps.set(at, d.clone());
+        };
+        let mut found = Vec::with_capacity(now.len());
+        for read in now {
+            let mut d = snaps::template(st, &linked, &read.name)?;
+            let params = |d: &SnapDecl| d.params.iter().map(|(x, _)| x.clone()).collect::<Vec<_>>();
+            if params(&d) != params(read) {
+                return None;
+            }
+            d.recursive = read.recursive;
+            declare(&mut linked, &d);
+            found.push(d);
+        }
+        let mut same = HashSet::new();
+        for mut d in found {
+            let made = d.inductive(st, linked.types(), None).ok()?;
+            d.recursive = snaps::mentions_itself(&made.inductive);
+            declare(&mut linked, &d);
+            let now = &made.inductive;
+            let kept = declared(&program.inductives, &now.name).is_some_and(|old| {
+                (old.params, &old.r#type, &old.ctors) == (now.params, &now.r#type, &now.ctors)
+            });
+            if kept && declared(&program.snaps, &d.name) == Some(&d) {
+                same.insert(d.name);
+                continue;
+            }
+            if d.recursive {
+                return None;
+            }
+            changes.now.definitions.extend(d.get_defs(st, &made));
+            changes.now.inductives.push(made.inductive);
+            changes.snaps.now.push((d.name.clone(), d));
+        }
+        for old in before.snaps().filter(|d| !same.contains(&d.name)) {
+            let old = declared(&program.snaps, &old.name)?;
+            changes.logic.push(old.type_name());
+            changes.logic.extend(old.definition_names(st));
+            changes.snaps.old.push(old.name.clone());
+        }
+        changes.snaps.settle(&tables.snaps, &program.snaps)
     }
 
     /// Put the definitions and inductive types that come into the program,

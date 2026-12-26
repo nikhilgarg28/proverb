@@ -8,12 +8,13 @@
 //! [`any_logical`]`(d, j)`. The bounds of a binder, the types of the
 //! logical binders and the body all stand inside the binders.
 
+use super::consts::{Written, written};
 use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Len, LogicalTy, Mode, Operand, Program, RVal, Shape, Stmt,
-    Target, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
+    AnyBinder, Bound, FnResult, FnSig, Len, LogicalTy, Mode, Program, Shape, Stmt, Tm, Ty, TyParam,
+    any_binder, any_binder_depth, any_binder_in, any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
@@ -47,6 +48,7 @@ pub fn key(st: &Store, t: Tm) -> String {
     match st.tm_view(t) {
         View::Var { x } => format!("(var {})", n(x)),
         View::Bound { i } => format!("(bound {i})"),
+        View::Local { .. } => unreachable!("a program's terms name their variables"),
         View::Sort { u } => format!("(sort {u})"),
         View::Const { name, levels } => {
             let ls: String = st.items(levels).iter().map(|l| format!(" {l}")).collect();
@@ -99,10 +101,10 @@ fn shape_key(st: &Store, s: Shape) -> String {
             key_name(st.name(name)),
             field_keys(st, &mk::parts_named(st, fields))
         ),
-        ShapeView::Enum { name, variants } => format!(
-            "(enum {}{})",
+        ShapeView::Named { name, args } => format!(
+            "(named {}{})",
             key_name(st.name(name)),
-            field_keys(st, &mk::parts_named(st, variants))
+            keys(st, &st.tms_items(args))
         ),
     }
 }
@@ -231,8 +233,8 @@ impl Ty {
         }
     }
 
-    /// The type parameter or opened name `a` occurs in the type, or the
-    /// logical variable `a` occurs in a term or logical type in it
+    /// The type parameter, const parameter or opened name `a` occurs in the
+    /// type, or the logical variable `a` occurs in a term or logical type in it
     /// (`core.any.witness`, `core.any.exit`).
     pub fn mentions(&self, st: &Store, a: &str) -> bool {
         self.any_name(st, &|x| x == a)
@@ -243,13 +245,14 @@ impl Ty {
         super::founded::names_assoc(self)
     }
 
-    /// Some type parameter of the type, or variable of a term or logical
+    /// Some type or const parameter of the type, or variable of a term or logical
     /// type in it, satisfies `p`.
     pub fn any_name(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
         let all = |ts: &[Ty]| ts.iter().any(|t| t.any_name(st, p));
         match self {
-            Ty::Array { elem, len } => len.param().is_some_and(p) || elem.any_name(st, p),
             Ty::Ptr { target: t } | Ty::Slice { elem: t } => t.any_name(st, p),
+            Ty::Array { elem, len } => len.param().is_some_and(p) || elem.any_name(st, p),
+            Ty::Const { arg } => arg.param().is_some_and(p),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(|t| t.any_var(st, p))
@@ -320,6 +323,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
         .chain(bs.iter().enumerate().map(|(i, (bounds, maybe_linear))| {
             TyParam {
                 name: any_binder(0, i),
+                r#const: false,
                 bounds: bounds
                     .iter()
                     .map(|(i, args)| Bound {
@@ -369,8 +373,15 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
 /// every largest part that mentions no binder is a hole, collected in
 /// order; the rest is written out. None where a part that mentions a
 /// binder has a form not given a kernel type yet: a logical binder, an
-/// index term, a logical type, or an array length that is a parameter.
+/// index term, a logical type, or a const parameter.
 fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
+    // a const argument is no type to abstract
+    if let Ty::Const { arg } = t {
+        return match arg {
+            Len::Lit { n } => Some(n.to_string()),
+            Len::Param { .. } => None,
+        };
+    }
     if !mentions_any_binder(k, 0, t) {
         holes.push(t.clone());
         return Some(format!("_{}", holes.len() - 1));
@@ -511,7 +522,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
     }
     Definition {
         name: any_const(skeleton),
-        r#type,
+        r#type: r#type.into(),
         value: value.into(),
         opaque_body: true,
     }
@@ -627,81 +638,13 @@ pub(super) fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec
     }
 }
 
-fn target_tys<'t>(f: &'t Target, out: &mut Vec<&'t Ty>) {
-    collect(&f.types, out);
-    if let super::Callee::Member { args, .. } = &f.callee {
-        collect(args, out);
-    }
-}
-
-fn rval_tys<'t>(r: &'t RVal, out: &mut Vec<&'t Ty>) {
-    match r {
-        RVal::Use {
-            o: Operand::FnAddr { types, .. },
-        } => collect(types, out),
-        RVal::Call { f, .. } => target_tys(f, out),
-        RVal::Struct { ty, .. } | RVal::Variant { ty, .. } | RVal::Array { elem: ty, .. } => {
-            admission_nodes(ty, out)
+/// The types of [`collect`] that a body writes.
+pub(super) fn stmt_tys<'t>(body: &'t Stmt, out: &mut Vec<&'t Ty>) {
+    written(body, &mut |w| {
+        if let Written::Ty(t) = w {
+            admission_nodes(t, out);
         }
-        RVal::AnyMk { ty, witnesses, .. } => {
-            admission_nodes(ty, out);
-            collect(witnesses, out)
-        }
-        _ => {}
-    }
-}
-
-/// The types a body writes (`stmtTys`).
-pub(super) fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
-    loop {
-        s = match s {
-            Stmt::Var { ty, rest, .. } => {
-                admission_nodes(ty, out);
-                rest
-            }
-            Stmt::Assign { r, rest, .. } => {
-                rval_tys(r, out);
-                rest
-            }
-            Stmt::LetE { rest, .. }
-            | Stmt::Unpack { rest, .. }
-            | Stmt::Destruct { rest, .. }
-            | Stmt::Pack { rest, .. }
-            | Stmt::Select { rest, .. }
-            | Stmt::SelectVal { rest, .. }
-            | Stmt::EndE { rest, .. }
-            | Stmt::Clear { rest, .. }
-            | Stmt::Bind { rest, .. }
-            | Stmt::Hold { rest, .. }
-            | Stmt::Release { rest, .. } => rest,
-            Stmt::HoldCall { f, rest, .. } | Stmt::Enter { f, rest, .. } => {
-                target_tys(f, out);
-                rest
-            }
-            Stmt::Case { arms, .. } => {
-                arms.iter().for_each(|a| stmt_tys(&a.1.1, out));
-                return;
-            }
-            Stmt::CasePlace { arms, .. } => {
-                arms.iter().for_each(|a| stmt_tys(&a.1, out));
-                return;
-            }
-            Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
-                stmt_tys(body, out);
-                rest
-            }
-            Stmt::OpenAny { ty, body, .. } => {
-                admission_nodes(ty, out);
-                body
-            }
-            Stmt::Jump { .. }
-            | Stmt::Continue { .. }
-            | Stmt::Break { .. }
-            | Stmt::Ret { .. }
-            | Stmt::RetPlaces { .. }
-            | Stmt::Absurd { .. } => return,
-        };
-    }
+    });
 }
 
 impl super::Bound {
@@ -723,7 +666,7 @@ impl FnSig {
     }
 
     /// Parameter types followed by the owned result or each place result.
-    pub(super) fn signature_types(&self) -> impl Iterator<Item = &Ty> {
+    pub fn signature_types(&self) -> impl Iterator<Item = &Ty> {
         let (owned, places): (_, &[(bool, Ty)]) = match &self.ret {
             FnResult::Owned { ty } => (Some(ty), &[]),
             FnResult::Places { components } => (None, components),
@@ -834,7 +777,7 @@ pub(super) fn prepared(k: &Kernel<'_>, st: &mut Store, nodes: &[&Ty]) -> bool {
             let skeleton = any_skeleton(&k.norm_ty(st, t));
             skeleton.is_none_or(|(skeleton, _)| {
                 let name = any_const(&skeleton);
-                k.program.definitions.0.iter().any(|d| d.name() == name)
+                k.program.definitions.0.iter().any(|d| d.name == name)
             })
         };
         proof_positions_ok(t) && (!matches!(t, Ty::Any { .. }) || known())
@@ -897,10 +840,20 @@ pub(super) fn prepare_types<'p>(
         let t = k.norm_ty(st, t);
         if let Some((skeleton, holes)) = any_skeleton(&t) {
             let name = any_const(&skeleton);
-            if !defs.iter().any(|d| d.name == name)
-                && !p.definitions.0.iter().any(|d| d.name() == name)
-            {
-                defs.push(any_definition(&skeleton, holes.len()));
+            if defs.iter().any(|d| d.name == name) {
+                continue;
+            }
+            let d = any_definition(&skeleton, holes.len());
+            // a snapshot type may name it, so the program may have it
+            match p.definitions.0.iter().find(|e| e.name == name) {
+                Some(e) if **e != d => {
+                    return Err(super::error::CoreError::new(
+                        super::error::Rule::SyntaxDecls,
+                        format!("`{name}` is not the kernel's"),
+                    ));
+                }
+                Some(_) => {}
+                None => defs.push(d),
             }
         }
     }
@@ -961,6 +914,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                     let ts: Vec<Tm> = logicals.iter().map(|x| mk::var(st, x)).collect();
                     out.extend(types.iter().zip(binders).map(|(x, b)| TyParam {
                         name: x.clone(),
+                        r#const: false,
                         bounds: bounds_at(st, &cs, &ts, &b.0),
                         maybe_linear: b.1,
                         copy: false,

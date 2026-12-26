@@ -25,7 +25,7 @@ impl Group {
             }
             let item = tree.node(stop);
             let bytes = item.span().start as usize..item.span().end as usize;
-            hash.update(&[item.kind() as u8]);
+            hash.update(&item.kind().tag());
             hash.update(&(bytes.len() as u64).to_le_bytes());
             text.visit(bytes, |part| {
                 hash.update(part.as_bytes());

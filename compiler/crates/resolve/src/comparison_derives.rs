@@ -10,7 +10,7 @@ use template::Declaration;
 /// What every name that a derive binds begins with.
 pub(super) const PREFIX: &str = "ProverbComparison";
 
-/// The language item `std::logical::DecidableEq`.
+/// The language item `foundation::logical::DecidableEq`.
 const DECIDABLE_EQ: &str = "logic.decidable_eq";
 
 fn model_relation(w: &World, name: &str) -> Option<&'static str> {
@@ -165,17 +165,20 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             suffix.splice(&item);
             generated.push((start, suffix.text_len(), at, what));
         };
-        // Std's names that a derived item uses, each under its alias.
+        // The names of `foundation::logical` that a derived item uses, each under its alias.
         let std_name = |name: &str| Tokens::ident(format!("{prefix}{name}"));
         let (model_of, refute) = (std_name("ModelOf"), std_name("refute"));
-        let use_model_of = || quote!("use std::logical::ModelOf as" [model_of] ";");
+        let use_model_of = || quote!("use foundation::logical::ModelOf as" [model_of] ";");
         if direct
             .iter()
             .map(|d| d.0)
             .chain(model.iter().map(|m| m.0))
             .any(|relation| input.refutes(relation))
         {
-            imports.insert("refute", quote!("use std::logical::refute as" [refute] ";"));
+            imports.insert(
+                "refute",
+                quote!("use foundation::logical::refute as" [refute] ";"),
+            );
         }
         // `eq` may compare numbers where the relation it decides is the
         // one derived here, which computes from the variants.
@@ -214,7 +217,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             if numbers.is_some() {
                 imports.insert(
                     "renumber",
-                    quote!("use std::logical::renumber as" [renumber] ";"),
+                    quote!("use foundation::logical::renumber as" [renumber] ";"),
                 );
                 imports.entry("model").or_insert_with(use_model_of);
             }

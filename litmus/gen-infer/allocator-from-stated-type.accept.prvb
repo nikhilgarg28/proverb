@@ -1,0 +1,11 @@
+//~ question: Does the stated type of a variable say which allocator a new `Vec` uses?
+//~ spec: gen.infer.known, mem.containers.allocator
+//~ rfc: 0139
+use std::perm::Heap;
+
+fn main() -> u32 needs(Heap) {
+    let v: Vec<u32, Malloc> = Vec::new();
+    let empty = v.len() == 0;
+    v.deinit();
+    if empty { 0 } else { 1 }
+}

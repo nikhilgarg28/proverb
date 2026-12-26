@@ -391,6 +391,7 @@ pub struct World {
     pub organized_modules: FastMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
+    #[serde(skip)]
     pub files: Vec<File>,
     pub items: crate::positions::Items,
     /// every item of every module, by name: for the help that says which
@@ -403,6 +404,11 @@ pub struct World {
     /// `mod.prelude`: what each name of the table refers to in `std`
     #[serde(skip)]
     pub prelude: FastMap<&'static str, Def>,
+    /// The `pub use` re-exports of the standard crates (RFC 0085
+    /// `mod.foundation.basics`): each module's re-exported names, and what
+    /// they name, for files that look a name up outside the import index (a
+    /// package without module roots, or `std` loaded without its own).
+    pub reexports: FastMap<(ModuleId, String), Def>,
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
     /// marked twice keeps its first declaration here.
@@ -687,6 +693,7 @@ impl World {
     ) -> World {
         let mut world = World::default();
         world.extend(sources, parsed, organization);
+        world.reexports = world.find_reexports();
         world.prelude = world.find_prelude();
         world.lang = world.find_lang_items();
         world
@@ -815,9 +822,20 @@ impl World {
             if !self.in_std(item.module) {
                 continue;
             }
-            let file = self.file(item.file);
-            let decl = file.parsed.tree.node(item.node);
-            if let Some(name) = lang_attr(decl, &file.text) {
+            // A sealed type's item points at its completed definition.
+            // Its language identity is declared on the public spec.
+            let attr = |(file, node)| {
+                let file = self.file(file);
+                lang_attr(file.parsed.tree.node(node), &file.text)
+            };
+            let key = (item.file, item.node);
+            if let Some(name) = self
+                .completions
+                .get(&key)
+                .copied()
+                .and_then(attr)
+                .or_else(|| attr(key))
+            {
                 lang.entry(name).or_insert(id);
             }
         }
@@ -884,11 +902,22 @@ impl World {
         self.module(root).children.get(name).copied()
     }
 
+    /// The module `foundation::<name>`, if the crate below `std` is loaded
+    /// and has it.
+    pub fn foundation_module(&self, name: &str) -> Option<ModuleId> {
+        let root = self.packages[self.foundation?.0 as usize].root;
+        self.module(root).children.get(name).copied()
+    }
+
     /// The item `std::<module>` declares as `name`, if the standard
-    /// library is loaded and declares it.
+    /// library is loaded and declares it, or else the item of the same
+    /// name in `foundation::<module>`, which `std` re-exports there
+    /// (RFC 0085 `mod.foundation.basics`).
     pub fn std_item(&self, module: &str, name: &str) -> Option<ItemId> {
-        let m = self.std_module(module)?;
-        self.module(m).names.get(name)?.first().copied()
+        let declared = |m: ModuleId| self.module(m).names.get(name)?.first().copied();
+        self.std_module(module)
+            .and_then(declared)
+            .or_else(|| self.foundation_module(module).and_then(declared))
     }
 
     /// The module of `std` a module of the standard library is, by name:
@@ -933,32 +962,99 @@ impl World {
     pub(crate) fn find_prelude(&self) -> FastMap<&'static str, Def> {
         let mut found = FastMap::default();
         for &(name, module) in names::PRELUDE {
-            let Some(m) = self.std_module(module) else {
-                continue;
-            };
-            let declared = self.module(m).names.get(name).and_then(|ids| ids.first());
-            let def = match declared {
-                Some(&id) => Some(Def::Item(id)),
-                None => self
-                    .module(m)
-                    .names
-                    .values()
-                    .flatten()
-                    .find_map(|&id| {
-                        let item = self.item(id);
-                        item.variants
-                            .iter()
-                            .position(|(v, _)| v == name)
-                            .filter(|_| item.kind == ItemKind::Enum)
-                            .map(|i| Def::Variant(id, i as u32))
+            // a basic `foundation` declares is found there; `std` re-exports it
+            let def = self
+                .foundation_module(module)
+                .and_then(|m| self.prelude_in(m, name, true))
+                .or_else(|| {
+                    // A prelude module can publicly forward a declaration,
+                    // e.g. std::perm::Heap from std::heap.
+                    self.std_module(module).and_then(|m| {
+                        self.prelude_in(m, name, true)
+                            .or_else(|| self.reexports.get(&(m, name.to_owned())).copied())
                     })
-                    .or_else(|| self.std_by_rule(m, name)),
-            };
+                });
             if let Some(def) = def {
                 found.insert(name, def);
             }
         }
         found
+    }
+
+    /// A prelude name declared in module `m`: an item, a variant of an enum
+    /// there, or (when `by_rule`) a built-in the module provides by rule.
+    fn prelude_in(&self, m: ModuleId, name: &str, by_rule: bool) -> Option<Def> {
+        let names = &self.module(m).names;
+        if let Some(&id) = names.get(name).and_then(|ids| ids.first()) {
+            return Some(Def::Item(id));
+        }
+        names
+            .values()
+            .flatten()
+            .find_map(|&id| {
+                let item = self.item(id);
+                item.variants
+                    .iter()
+                    .position(|(v, _)| v == name)
+                    .filter(|_| item.kind == ItemKind::Enum)
+                    .map(|i| Def::Variant(id, i as u32))
+            })
+            .or_else(|| by_rule.then(|| self.std_by_rule(m, name)).flatten())
+    }
+
+    /// The re-exports of the standard crates' modules. A target
+    /// is a path from a crate root (`foundation::option::Option`) to a
+    /// declaration, an enum's variant, or a name declared by rule, possibly
+    /// through another re-export; `{..}` groups and `as` are followed.
+    fn find_reexports(&self) -> FastMap<(ModuleId, String), Def> {
+        let mut sites = Vec::new();
+        for file in &self.files {
+            let module = file.module;
+            if !self.in_std(module) {
+                continue;
+            }
+            for item in file.parsed.tree.root().children().filter(|n| {
+                n.kind() == Kind::UseItem && !n.has_error() && n.child(Kind::Vis).is_some()
+            }) {
+                // a file read without its crate's module roots writes the
+                // path in the item itself; a manifest crate's, in a `UseTree`
+                let tree = item.child(Kind::UseTree).unwrap_or(item);
+                use_leaves(&file.text, tree, &mut Vec::new(), module, &mut sites);
+            }
+        }
+        // a target may itself be re-exported: settle in rounds, each of which
+        // resolves at least one more or stops
+        let mut found = FastMap::default();
+        loop {
+            let before = found.len();
+            for (module, path, name) in &sites {
+                if found.contains_key(&(*module, name.clone())) {
+                    continue;
+                }
+                if let Some(def) = self.reexport_target(path, &found) {
+                    found.insert((*module, name.clone()), def);
+                }
+            }
+            if found.len() == before {
+                return found;
+            }
+        }
+    }
+
+    fn reexport_target(
+        &self,
+        path: &[String],
+        found: &FastMap<(ModuleId, String), Def>,
+    ) -> Option<Def> {
+        let (last, modules) = path.split_last()?;
+        let (first, rest) = modules.split_first()?;
+        let package = self.packages.iter().find(|p| &p.name == first)?;
+        let mut m = package.root;
+        for segment in rest {
+            m = *self.module(m).children.get(segment)?;
+        }
+        self.prelude_in(m, last, true)
+            .or_else(|| found.get(&(m, last.clone())).copied())
     }
 
     /// Whether a variant of an enum holds no payload.
@@ -1096,7 +1192,7 @@ impl World {
                                 .spec_blocks
                                 .get(&item.file)
                                 .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
-                            && open_item(&spec.parsed, item.node)
+                            && open_item(&spec.parsed, item.node, self.in_std(module))
                     });
                 if open.is_none()
                     && let Some(&spec_item) = self.modules[module.0 as usize]
@@ -1224,7 +1320,10 @@ impl World {
                 .spec_blocks
                 .get(&item.file)
                 .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
-            || !open_declaration(self.files[item.file.0 as usize].parsed.tree.node(item.node))
+            || !open_declaration(
+                self.files[item.file.0 as usize].parsed.tree.node(item.node),
+                self.in_std(self.files[item.file.0 as usize].module),
+            )
         {
             return None;
         }
@@ -1401,15 +1500,19 @@ pub fn is_perm_record(item: Node<'_>) -> bool {
 /// Whether a declaration written directly in a spec is open
 /// (`mod.spec.items`): a function with no body, or a struct whose field list
 /// ends in `..`. A function of a C import block is complete.
-fn open_item(parsed: &Parsed, node: u32) -> bool {
+fn open_item(parsed: &Parsed, node: u32, in_std: bool) -> bool {
     let root = parsed.tree.root();
-    root.children().any(|c| c.index() == node) && open_declaration(parsed.tree.node(node))
+    root.children().any(|c| c.index() == node) && open_declaration(parsed.tree.node(node), in_std)
 }
 
-/// Whether a declaration of a spec is open, wherever it is written.
-pub(crate) fn open_declaration(n: Node<'_>) -> bool {
+/// Whether a declaration of a spec is open, wherever it is written. In
+/// `std`, a function marked `trusted` is complete without a body
+/// (`mod.std.trusted`).
+pub fn open_declaration(n: Node<'_>, in_std: bool) -> bool {
     match n.kind() {
-        Kind::FnItem => n.child(Kind::Block).is_none(),
+        Kind::FnItem => {
+            n.child(Kind::Block).is_none() && !(in_std && n.child(Kind::TrustedNote).is_some())
+        }
         Kind::StructItem => n
             .child(Kind::FieldList)
             .is_some_and(|list| list.child(Kind::Elided).is_some()),
@@ -1506,4 +1609,56 @@ pub fn lang_attr(
             }
             proverb_syntax::lex::string_value(toks[6].text(text))
         })
+}
+
+/// The leaves of a `use` tree: for each name it brings in, the path it
+/// follows and the name it binds (`as` included). A group's entry is a
+/// nested tree, or a name with its `as`.
+fn use_leaves(
+    text: &str,
+    tree: Node<'_>,
+    prefix: &mut Vec<String>,
+    module: ModuleId,
+    out: &mut Vec<(ModuleId, Vec<String>, String)>,
+) {
+    let depth = prefix.len();
+    let (mut group, mut alias, mut after_as) = (None, None, false);
+    for n in tree.children() {
+        match n.kind() {
+            Kind::As => after_as = true,
+            Kind::Ident if after_as => alias = Some(n.text(text).to_string()),
+            Kind::Ident => prefix.push(n.text(text).to_string()),
+            Kind::ImportList => group = Some(n),
+            _ => {}
+        }
+    }
+    if let Some(group) = group {
+        let mut entries = group.children().peekable();
+        while let Some(entry) = entries.next() {
+            match entry.kind() {
+                Kind::UseTree => use_leaves(text, entry, prefix, module, out),
+                Kind::Ident => {
+                    let name = entry.text(text).to_string();
+                    let mut bound = name.clone();
+                    if entries.peek().map(|n| n.kind()) == Some(Kind::As) {
+                        entries.next();
+                        if let Some(a) = entries.next_if(|n| n.kind() == Kind::Ident) {
+                            bound = a.text(text).to_string();
+                        }
+                    }
+                    let mut path = prefix.clone();
+                    path.push(name);
+                    out.push((module, path, bound));
+                }
+                _ => {}
+            }
+        }
+    } else if let Some(last) = prefix.last() {
+        out.push((
+            module,
+            prefix.clone(),
+            alias.unwrap_or_else(|| last.clone()),
+        ));
+    }
+    prefix.truncate(depth);
 }

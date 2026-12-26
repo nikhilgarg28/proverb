@@ -14,6 +14,14 @@ pub trait Keyed {
         std::iter::empty()
     }
 }
+impl<T: Keyed> Keyed for std::sync::Arc<T> {
+    fn key(&self) -> u64 {
+        (**self).key()
+    }
+    fn other_keys(&self) -> impl Iterator<Item = u64> {
+        (**self).other_keys()
+    }
+}
 
 /// Keys are hashes already.
 #[derive(Default)]

@@ -1,0 +1,16 @@
+{
+  "question": "Is a write to an element of a constant rejected?",
+  "spec": [
+    "const.compile"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const PRIMES: [u32; 4] = [2, 3, 5, 7];\nfn main() { PRIMES[0] = 1; }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot be written"
+  }
+}

@@ -7,9 +7,11 @@
 //! that matters to it.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::{SnapDecl, field_names};
 use proverb_core::chapter13::terms::{Terms, View, mk};
+use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store};
+use proverb_store::terms::{Id, Store, Sym};
 
 pub(super) use c::Tm;
 
@@ -74,10 +76,10 @@ pub(super) fn head(st: &Store, mut t: Tm) -> Tm {
 /// The arguments of `t` where it is the constant `name`, at any universe
 /// levels, applied to `N` terms.
 pub(super) fn args_of<const N: usize>(st: &Store, t: Tm, name: &str) -> Option<[Tm; N]> {
-    match spine(st, t) {
-        Some((f, _, args)) if f == name => args.try_into().ok(),
-        _ => None,
+    if head_const(st, t) != Some(name) {
+        return None;
     }
+    mk::spine(st, t).1.try_into().ok()
 }
 
 /// `u`, `A`, `a` and `b` of `Eq.{u} A a b`.
@@ -91,6 +93,45 @@ pub(super) fn eq_at(st: &Store, t: Tm) -> Option<(u32, [Tm; 3])> {
 /// `A`, `a` and `b` of `Eq.{1} A a b`, an equation of data.
 pub(super) fn eq_parts(st: &Store, t: Tm) -> Option<[Tm; 3]> {
     eq_at(st, t).and_then(|(u, args)| (u == 1).then_some(args))
+}
+
+/// The type `ty` that an equation is at, in the universe `level`: 1 for the
+/// data of a program, 2 for logical data that holds types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct At {
+    pub(super) ty: Tm,
+    pub(super) level: u32,
+}
+
+impl At {
+    /// A type of data.
+    pub(super) fn data(ty: Tm) -> At {
+        At { ty, level: 1 }
+    }
+
+    /// `x = y`.
+    pub(super) fn eq(self, st: &mut Store, x: Tm, y: Tm) -> Tm {
+        let At { ty, level } = self;
+        tm!(st, ["Eq" @[level] ty x y])
+    }
+
+    /// The proof of `x = x`.
+    pub(super) fn refl(self, st: &mut Store, x: Tm) -> Tm {
+        let At { ty, level } = self;
+        tm!(st, ["Eq.refl" @[level] ty x])
+    }
+
+    /// The equation `h : t = v`.
+    pub(super) fn along(self, t: Tm, v: Tm, h: Tm) -> Along {
+        let At { ty, level } = self;
+        Along { level, ty, t, v, h }
+    }
+}
+
+/// `Eq.{u} A a b`, an equation of values: `A` at `u`, `a` and `b`.
+pub(super) fn equation(st: &Store, t: Tm) -> Option<(At, Tm, Tm)> {
+    let (level, [ty, a, b]) = eq_at(st, t)?;
+    (level != 0).then_some((At { ty, level }, a, b))
 }
 
 /// `P` and `Q` of `(_: P) -> Q`, `Q` under the binder.
@@ -388,6 +429,15 @@ pub(super) fn lets(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Optio
     Some(out)
 }
 
+/// `t` with each current value written as that of its place, whichever read
+/// of the place it is.
+pub(super) fn by_place(st: &mut Store, t: Tm) -> Tm {
+    let reads: Vec<(u32, Tm)> = (t.holes(st).into_iter())
+        .filter_map(|(id, x)| Some((id, mk::now(st, 0, &x?))))
+        .collect();
+    t.fill(st, &reads)
+}
+
 /// `t` occurs in `u`, where [`abstract_term`] would replace it.
 pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     let (mut found, mut left) = (false, false);
@@ -583,6 +633,28 @@ pub(super) fn plain_parts(st: &Store, t: Tm) -> Vec<Tm> {
     }
 }
 
+/// The field `f` of the value `t`, read through the updates and record values
+/// that write it.
+pub(super) fn field(snaps: &LayeredVec<SnapDecl>, st: &mut Store, t: Tm, f: Sym) -> Tm {
+    let mut of = t;
+    loop {
+        match st.tm_view(of) {
+            View::SetField { f: g, v, .. } if g == f => return v,
+            View::SetField { t, .. } => of = t,
+            View::Record { s, values } => {
+                if let Some(fields) = field_names(snaps, st, s)
+                    && let Some(i) = fields.iter().position(|g| *g == f)
+                    && let Some(&v) = st.tms_items(values).get(i)
+                {
+                    return v;
+                }
+                return st.tm(View::Field { t: of, f });
+            }
+            _ => return st.tm(View::Field { t: of, f }),
+        }
+    }
+}
+
 /// [`plain_parts`], and those of a `let`, a field and a written value.
 pub(super) fn value_parts(st: &Store, t: Tm) -> Vec<Tm> {
     match st.tm_view(t) {
@@ -639,14 +711,9 @@ mod tests {
         let st = &mut c::new_store();
         let one = mk::nat(st, 1);
         let defs = ["scrutinee", "shape", "arm"].map(|x| (x.to_string(), one, one));
-        let shape = c::ShapeTree::Enum {
+        let shape = c::ShapeTree::Named {
             name: "E".into(),
-            variants: vec![(
-                "E::A".into(),
-                c::ShapeTree::Scalar {
-                    r#type: Box::new(var("shape")),
-                },
-            )],
+            args: vec![var("shape")],
         };
         let t = c::TmTree::Cases {
             s: shape,
@@ -696,29 +763,16 @@ mod tests {
     }
 
     #[test]
-    fn abstraction_counts_record_fields_but_not_enum_alternatives() {
+    fn abstraction_counts_record_fields_but_not_arguments() {
         use c::{ShapeTree as S, TmTree as T};
         let target = c::tree::var("P");
         let proof = |prop: T| S::Proof {
             prop: Box::new(prop),
         };
         let shape = |before: T, after: T| {
-            let x = S::Scalar {
-                r#type: Box::new(T::Bound { i: 0 }),
-            };
-            let variants = ["A", "B"].map(|name| {
-                let fields = vec![("x".into(), x.clone()), ("p".into(), proof(after.clone()))];
-                (
-                    name.into(),
-                    S::Record {
-                        name: name.into(),
-                        fields,
-                    },
-                )
-            });
-            let choice = S::Enum {
+            let choice = S::Named {
                 name: "Choice".into(),
-                variants: variants.into(),
+                args: vec![T::Bound { i: 0 }, after],
             };
             T::ShapeTy {
                 s: S::Record {
@@ -727,15 +781,15 @@ mod tests {
                 },
             }
         };
-        // Both alternatives see the outer first field and their own x.
+        // Both arguments see the outer first field.
         // The existing reference to the first field keeps its binder.
         let st = &mut c::new_store();
         let p = c::tree::id(st, &target);
         let both = c::tree::id(st, &shape(target.clone(), target.clone()));
-        let expected = c::tree::id(st, &shape(T::Bound { i: 1 }, T::Bound { i: 3 }));
+        let expected = c::tree::id(st, &shape(T::Bound { i: 1 }, T::Bound { i: 2 }));
         assert_eq!(abstract_term(st, both, p, 1), Some(expected));
         // A match already equal to its replacement is not an occurrence.
-        for (i, found) in [(2, false), (1, true)] {
+        for (i, found) in [(1, false), (2, true)] {
             let bound = mk::bound(st, i);
             let u = c::tree::id(st, &shape(target.clone(), T::Bound { i }));
             assert_eq!(occurs(st, bound, u), found);

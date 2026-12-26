@@ -1,3 +1,4 @@
+allocator/no-global-allocator.reject.prvb: std::alloc
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
@@ -21,54 +22,27 @@ life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
 logic-call-infer/nested-call.accept.prvb: std
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
-machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
-machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Asset a
-machine/birth-foreign-grant.reject.prvb: P0103 Loc Grant
+machine/assign-replace-then-drop.accept.prvb: std::heap std::heap std::heap
+machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Loc Asset a
+machine/birth-foreign-grant.reject.prvb: Loc
 machine/birth-own-permission.accept.prvb: Addr a
-machine/birth-wrapped-grant.reject.prvb: P0103 Loc Grant a
-machine/borrow-mut-without-proof.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim borrow_mut
-machine/borrow-without-proof.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim borrow
-machine/claim-assign-state.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
-machine/claim-dropped.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
-machine/claim-duplicate.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
-machine/claim-forge.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
-machine/claim-from-snapshot.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
-machine/claim-given-back-wrong.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim Holding a holding
-machine/claim-invariant.accept.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Holding a Claim claim valid
-machine/claim-other-index.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
-machine/claim-own-wrapper.accept.prvb: P0103 P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled may_read reads copyable cell_reads may_read_of writes cell_writes may_write may_write_of Claim Grant FULL a claim unclaim borrow borrow_mut Slot filled_is init take
-machine/claim-stale-after-write.reject.prvb: P0103 P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled may_read reads copyable cell_reads may_read_of writes cell_writes may_write may_write_of Claim a borrow_mut
-machine/claim-swap-states.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim std
-machine/claim-without-invariant.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Holding a Claim claim
-machine/claim-write-other-field.reject.prvb: P0103 P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled may_read reads copyable cell_reads may_read_of writes cell_writes may_write may_write_of Claim a borrow_mut
-machine/claim-wrong-stake.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Holding a Claim claim
-machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr
-machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr
-machine/free-while-init.reject.prvb: P0103 New alloc init free
-machine/grant-read-write.accept.prvb: P0103 New alloc init take free
-machine/grant-write-half.reject.prvb: P0103 New alloc init halves take whole free
-machine/halves-read.accept.prvb: P0103 New alloc init halves take whole free
-machine/heap-cell-always-claimed.accept.prvb: P0103 P0103 P0103 P0103 P0103 View HeapStake Corp Charter Loc cell_of filled exchanges exchanges_at cell_never_lost
-machine/heap-claim-exchanged.accept.prvb: P0103 P0103 P0103 P0103 HeapStake exchanges exchanges_by View Corp Charter Loc Grant FULL Slot cell_of a Holding
-machine/heap-claim-for-nothing.reject.prvb: P0103 P0103 P0103 P0103 P0103 View HeapStake Corp Charter exchanges exchanges_by trans Loc Grant FULL Slot cell_of a Holding b exchanges_equal
-machine/heap-cycle.accept.prvb: P0103 New alloc init take free
-machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant halves take whole free
-machine/offset-in-run.accept.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of within layout_size run_within Claim a valid offset
-machine/offset-past-run.reject.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of Claim a offset
-machine/read-after-take.reject.prvb: P0103 New alloc init take free
-machine/size-computed.accept.prvb: P0103 P0103 layout_size layout_align
-machine/size-of-associated.reject.prvb: P0103 layout_size
-machine/size-of-parameter.reject.prvb: P0103 layout_size
-machine/size-of-snapshot-generic.reject.prvb: P0103 P0103 layout_size
-machine/size-of-snapshot-part.reject.prvb: P0103 P0103 layout_size
-machine/size-of-snapshot.reject.prvb: P0103 P0103 layout_size
-machine/size-of-union.reject.prvb: P0103 layout_size
-machine/size-option-of-parameter.reject.prvb: P0103 layout_size
-machine/size-over-limit.reject.prvb: P0103 layout_size
-machine/size-pointer-or-nothing.accept.prvb: P0103 P0103 layout_size
-machine/size-rounded.accept.prvb: P0103 P0103 layout_size
-machine/star-on-ptr.reject.prvb: P0103 New alloc init take free
-machine/struct-roundtrip.accept.prvb: P0103 New alloc init take free
+machine/birth-wrapped-grant.reject.prvb: Loc a
+machine/claim-swap-states.reject.prvb: std
+machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr Loc
+machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr Loc
+machine/corp-own-books.accept.prvb: P0112 P0112 P0112 P0112
+machine/corp-value-unowned.reject.prvb: P0112 P0112 P0112 P0112
+machine/free-while-init.reject.prvb: std::heap std::heap std::heap
+machine/grant-read-write.accept.prvb: std::heap std::heap std::heap
+machine/grant-write-half.reject.prvb: std::heap std::heap std::heap
+machine/halves-read.accept.prvb: std::heap std::heap std::heap
+machine/heap-cycle.accept.prvb: std::heap std::heap std::heap
+machine/nested-grant-halves.accept.prvb: std::heap std::heap std::heap
+machine/read-after-take.reject.prvb: std::heap std::heap std::heap
+machine/star-on-ptr.reject.prvb: std::heap std::heap std::heap
+machine/store-with-owner.accept.prvb: foundation::corp foundation::corp
+machine/struct-roundtrip.accept.prvb: std::heap std::heap std::heap
+machine/write-with-owner.accept.prvb: foundation::corp foundation::corp
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
@@ -141,7 +115,6 @@ types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
-types-recursive/values-of-a-list.accept.prvb: std::alloc
 types-slice/array-loan-width.reject.prvb: std::slice
 types-slice/array-loan.accept.prvb: std::slice
 types-slice/empty-array-loan.accept.prvb: std::slice

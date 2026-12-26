@@ -251,11 +251,15 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
         let e = Erasure::new(&checked, target, Specialization::AlwaysShare)
             .and_then(|e| e.collect(1))
             .err()?;
+        let (code, help) = e.refusal().unwrap_or((
+            proverb_elab::codes::NOT_YET.0,
+            proverb_elab::codes::NOT_YET_HELP,
+        ));
         Some(Error {
-            code: proverb_elab::codes::NOT_YET.to_string(),
+            code: proverb_syntax::Code(code).to_string(),
             line: None,
-            prose: format!("{}\n{}", e.message, proverb_elab::codes::NOT_YET_HELP),
-            rendered: format!("{}\nhelp: {}", e.message, proverb_elab::codes::NOT_YET_HELP),
+            prose: format!("{}\n{help}", e.message),
+            rendered: format!("{}\nhelp: {help}", e.message),
             message: e.message,
         })
     };

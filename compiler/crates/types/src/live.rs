@@ -44,12 +44,27 @@ pub(crate) struct Snapshot {
 pub(crate) struct Reports {
     /// those of each job
     pub jobs: BTreeMap<usize, Vec<(FileId, Diagnostic)>>,
+    /// the calls that each job on a header found in its propositions
+    pub header_calls: HeaderCalls,
     pub imports: TraitImports,
 }
+
+/// The calls written in the propositions of types and implementations, by
+/// the job that found them, for each that has any.
+pub(crate) type HeaderCalls = BTreeMap<usize, (FileId, Vec<(u32, FnId)>)>;
 
 impl Reports {
     pub fn is_empty(&self) -> bool {
         self.jobs.is_empty() && self.imports.uses.iter().all(|import| import.used)
+    }
+
+    /// Keep the calls that a job found in the propositions of a header.
+    pub fn header_calls(&mut self, job: usize, file: FileId, calls: Vec<(u32, FnId)>) {
+        if calls.is_empty() {
+            self.header_calls.remove(&job);
+        } else {
+            self.header_calls.insert(job, (file, calls));
+        }
     }
 
     /// Follow what stands outside the functions that changed.
@@ -65,7 +80,10 @@ impl Reports {
             .map(|_| FileTypes::default())
             .collect();
         let jobs = self.jobs.values().flatten().cloned();
-        for (file, d) in jobs.chain(self.imports.unused(resolved)) {
+        for (file, d) in jobs.chain(
+            self.imports
+                .unused(resolved, |f| resolved.world.beside_std(f)),
+        ) {
             files[file.0 as usize].diags.push(d);
         }
         for file in &mut files {
@@ -123,11 +141,13 @@ fn through<'a>(sigs: &'a Sigs, calls: &'a Calls) -> impl Iterator<Item = (u32, I
 }
 
 impl TraitImports {
-    /// `callees` holds the calls of each function.
+    /// `callees` holds the calls of each function, `headers` those of the
+    /// propositions outside functions.
     pub fn new<'a>(
         resolved: &Resolved,
         sigs: &Sigs,
         callees: impl Iterator<Item = &'a Vec<(u32, FnId)>>,
+        headers: &HeaderCalls,
     ) -> Self {
         let world = &resolved.world;
         let imports = &resolved.trait_imports;
@@ -144,8 +164,11 @@ impl TraitImports {
             .filter(|import| import.within.is_some())
             .map(|import| (import.file, Vec::new()))
             .collect();
-        for (i, made) in callees.enumerate().filter(|(_, c)| !c.is_empty()) {
-            let file = sigs.fns[i].file;
+        let callees = (callees.enumerate())
+            .filter(|(_, made)| !made.is_empty())
+            .map(|(i, made)| (sigs.fns[i].file, made));
+        let headers = headers.values().map(|(file, made)| (*file, made));
+        for (file, made) in callees.chain(headers) {
             for (node, trait_id) in through(sigs, made) {
                 if let Some(calls) = calls.get_mut(&(module(file), trait_id)) {
                     *calls += 1;
@@ -178,13 +201,16 @@ impl TraitImports {
 
     /// The next revision, in which `edits` are others: each is a function
     /// that holds no other, with its calls before and now, if it was there
-    /// and still is. `callees` holds the calls that each function makes now.
+    /// and still is. `callees` holds the calls that each function makes now,
+    /// `headers` those of the propositions outside functions, which are the
+    /// same as before.
     pub fn revise(
         &self,
         resolved: &Resolved,
         sigs: &Sigs,
         edits: &[((FileId, u32), &Calls, &Calls)],
         callees: &Pages<Vec<(u32, FnId)>>,
+        headers: &HeaderCalls,
     ) -> Self {
         let world = &resolved.world;
         let counted = |import: &proverb_resolve::TraitImport| {
@@ -192,7 +218,7 @@ impl TraitImports {
             import.within.is_some() || self.calls.contains_key(&key)
         };
         if !resolved.trait_imports.iter().all(counted) {
-            return Self::new(resolved, sigs, callees.iter());
+            return Self::new(resolved, sigs, callees.iter(), headers);
         }
         let mut calls = self.calls.clone();
         if !calls.is_empty() {
@@ -235,7 +261,14 @@ impl TraitImports {
             match edit((import.file, function)) {
                 Some(&(at, _, now)) => ImportUse {
                     within: Some(at),
-                    used: calls_inside(tree, block, import.trait_id, through(sigs, now)),
+                    used: calls_inside(
+                        tree,
+                        block,
+                        import.trait_id,
+                        (headers.values().filter(|(file, _)| *file == at.0))
+                            .flat_map(|(_, made)| through(sigs, made))
+                            .chain(through(sigs, now)),
+                    ),
                 },
                 // It stands in a function that did not change.
                 None => (kept.get_mut(&(import.file, function)))
@@ -249,13 +282,15 @@ impl TraitImports {
         }
     }
 
-    /// The reports of the imports that nothing used.
+    /// The reports of the imports that nothing used. Nothing is known of a
+    /// `skipped` file, whose own check reported it.
     pub fn unused<'a>(
         &'a self,
         resolved: &'a Resolved,
+        skipped: impl Fn(FileId) -> bool + 'a,
     ) -> impl Iterator<Item = (FileId, Diagnostic)> + 'a {
         (resolved.trait_imports.iter().zip(&self.uses))
-            .filter(|(_, import)| !import.used)
+            .filter(move |(import, state)| !state.used && !skipped(import.file))
             .map(|(import, _)| (import.file, import.warning.clone()))
     }
 }

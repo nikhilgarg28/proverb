@@ -111,7 +111,7 @@ variables (the kernel's structure and unit eta need one side to be a
 constructor), but each converts to the canonical value, so `Eq.refl` of
 that value proves `a === b`: what `Fungible::same` over a Phantom struct
 is proved by (RFC 0080 D22). -/
-def tokShape : Shape := .record "Tok" (.ofList [("_seal", .scalar unitTy)])
+def tokShape : Shape := .named "Tok" .nil
 def tokCanonical : KTm := .record tokShape (.cons (c "PUnit.unit" [1]) .nil)
 def sameTokSig : Sig :=
   { params := [], ret := .owned (.tuple []),
@@ -159,9 +159,7 @@ end Shares
 
 /-- `enum Opt { None, Some(bool) }` -/
 def optTy : Ty := .named "Opt" [] [] []
-def optShape : Shape :=
-  .enum "Opt" (.ofList [("None", positional "Opt::None" []),
-    ("Some", positional "Opt::Some" [.scalar boolTy])])
+def optShape : Shape := .named "Opt" .nil
 def some_ (t : KTm) : KTm := .variant optShape "Some" (.ofList [t])
 def none_ : KTm := .variant optShape "None" .nil
 def retBool (b : Bool) : S := .ret (.const (.bool b)) []
@@ -216,7 +214,7 @@ def wrapOptBody (proof : KTm) : S :=
 /-! ## Pointers (`core.syntax.types`: `Ptr T` is `Copy` and plain) -/
 
 def ptrBool : Ty := .ptr .bool
-def ptrSnap : KTm := .app (c "Ptr" []) boolTy
+def ptrSnap : KTm := c "Ptr" []
 
 /-- `fn same(p: Ptr<bool>) -> (Ptr<bool>; pf: @(result = p))`: a pointer
 copied twice, the second copy returned. -/
@@ -231,10 +229,10 @@ def samePtrBody : S :=
 returns `p`, so nothing proves it; distinct parameters are not known equal. -/
 def addrSig : Sig :=
   { params := [("p", .val, ptrBool), ("q", .val, ptrBool)], ret := .owned ptrBool
-    gives := [("pf", .ty (eq (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "result"])
-      (apps (c "Ptr.addr" []) [boolTy, v "q"])))] }
+    gives := [("pf", .ty (eq (c "Addr" []) (.app (c "Ptr.addr" []) (v "result"))
+      (.app (c "Ptr.addr" []) (v "q"))))] }
 def addrBody : S :=
-  .ret (.copy (loc "p")) [.term (refl (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "q"]))]
+  .ret (.copy (loc "p")) [.term (refl (c "Addr" []) (.app (c "Ptr.addr" []) (v "q")))]
 
 /-! ## Trait members (`core.check.trait`) -/
 
@@ -276,7 +274,9 @@ receiver, normalized by its evidence (`core.check.evidence`). -/
 def outSig (e : Ev := flagEv pair) : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] [] [e]) }
 
 /-- `T::Out` for the bound `T: Flag`. -/
-def outOf (T : Ty) : Ty := .assoc "Flag" "Out" [T] [] []
+def outOf : Ty → Ty
+  | .param a => .assoc "Flag" "Out" [.param a] [] []
+  | T => .assoc "Flag" "Out" [T] [] [flagEv T]
 
 /-- `fn id_out<T: Flag>(x: T::Out) -> (T::Out; pf: @(result = x))`: a value
 of an associated type of a type parameter has an opaque snapshot type. -/
@@ -452,7 +452,7 @@ def shapeLiftCases : List TraitCase :=
 
 /-- `struct Owned<; a: Nat> { b: bool }`: an index outside type identity. -/
 def ownedDecl : StructDecl :=
-  { name := "Owned", indices := ["a"], fields := [("b", .bool)], plain := true }
+  { name := "Owned", indices := [("a", .ty (c "Nat"))], fields := [("b", .bool)], plain := true }
 def ownedOf (a : KTm) : Ty := .named "Owned" [] [a] []
 
 /-- `trait Tagged<; by: Nat> { fn tag(x: &Self) -> bool; }`. -/
@@ -525,54 +525,48 @@ def siblingEvidenceCases : List TraitCase :=
       "core.syntax.places" ]
 
 /-- Evidence for an implementation of arrays (`core.check.evidence`):
-`impl<T: Flag, const N: usize> Flag for [T; N] { type Out = [T; N]; .. }`,
-whose index is the length. Evidence gives the length as the `usize` it is;
-its head, and what it defines, are at that length. -/
+`impl<T: Flag, const N: usize> Flag for [T; N] { type Out = [T; N]; .. }`.
+Evidence gives the length as the const argument it is; its head, and what
+it defines, are at that length. -/
 def arrayEvidenceCases : List TraitCase :=
-  let usize : KTy := .ty (intTy 64 false)
-  let word (n : Nat) : KTm := intConst n 64 false
-  let own : Ty := .array (.param "T") (.word "N" 64)
+  let own : Ty := .array (.param "T") (.param "N")
+  let params : List TyParam := [{ name := "T", bounds := ["Flag"] }, { name := "N", const := true }]
   let flagArray : Impl :=
-    { name := "flag_array", typeParams := [{ name := "T", bounds := ["Flag"] }], indices := [("N", usize)]
+    { name := "flag_array", typeParams := params
       ty := own, trait := "Flag", witness := star, assocTys := [("Out", own)], members := [("get", "array_get")] }
-  let arrayGet : Sig :=
-    { typeParams := [{ name := "T", bounds := ["Flag"] }], generic := [("N", usize)]
-      params := [("x", .shr, own)], ret := .owned .bool }
-  let ev (T : Ty) (n : KTm) (e : Ev := flagEv pair) : Ev := .impl "flag_array" [T] [n] [e]
+  let arrayGet : Sig := { typeParams := params, params := [("x", .shr, own)], ret := .owned .bool }
+  let ev (T : Ty) (n : Len) (e : Ev := flagEv pair) : Ev := .impl "flag_array" [T, .const n] [] [e]
   let base (sig : Sig) (body : S) (name expect : String) : TraitCase :=
     { name, impls := [flagImpl, flagArray], sig, body, expect
       fns := [("pair_get", pairGetSig), ("array_get", arrayGet)]
       bodies := [("pair_get", pairGetBody), ("array_get", retBool true)] }
-  let call (T : Ty) (e : Ev) (generic : List (String × KTy) := []) :=
-    base { generic, params := [("p", .val, T)], ret := .owned .bool } (getOf T "p" e)
+  let call (T : Ty) (e : Ev) (consts : List String := []) :=
+    base { typeParams := consts.map fun x => { name := x, const := true }
+           params := [("p", .val, T)], ret := .owned .bool } (getOf T "p" e)
   let project (T : Ty) (e : Ev) :=
     base { params := [("p", .val, T)], ret := .owned (.assoc "Flag" "Out" [T] [] [e]) } (.ret (.move (loc "p")) [])
-  -- Core reads a length only where the array is the whole receiver
-  let declare (T : Ty) (name expect : String) : TraitCase :=
-    { call pair (flagEv pair) (name := name) (expect := expect) with
-        impls := [flagImpl, { flagArray with ty := T }] }
+  let declare (T : Ty) (name : String) : TraitCase :=
+    { call pair (flagEv pair) (name := name) (expect := "ok") with
+        impls := [flagImpl, { flagArray with ty := T }]
+        fns := [("pair_get", pairGetSig), ("array_get", { arrayGet with params := [("x", .shr, T)] })] }
   let two : Ty := .array pair (.lit 2)
   let grid : Ty := .array two (.lit 3)
-  let open_ (x : String) : Ty := .array pair (.word x 64)
-  [ call two (ev pair (word 2)) (name := "an array's evidence at its length") (expect := "ok"),
-    call two (ev pair (word 3)) (name := "an array's evidence at another length") (expect := "core.check.evidence"),
-    call two (ev pair (.nat 2)) (name := "an array's evidence at a length that is no usize")
+  let open_ (x : String) : Ty := .array pair (.param x)
+  [ call two (ev pair (.lit 2)) (name := "an array's evidence at its length") (expect := "ok"),
+    call two (ev pair (.lit 3)) (name := "an array's evidence at another length") (expect := "core.check.evidence"),
+    call grid (ev two (.lit 3) (ev pair (.lit 2))) (name := "the evidence of an array of arrays") (expect := "ok"),
+    call grid (ev two (.lit 3) (ev pair (.lit 3))) (name := "the evidence of an array of arrays at another inner length")
       (expect := "core.check.evidence"),
-    call grid (ev two (word 3) (ev pair (word 2))) (name := "the evidence of an array of arrays") (expect := "ok"),
-    call grid (ev two (word 3) (ev pair (word 3))) (name := "the evidence of an array of arrays at another inner length")
-      (expect := "core.check.evidence"),
-    call (open_ "M") (ev pair (v "M")) (generic := [("M", usize)])
+    call (open_ "M") (ev pair (.param "M")) (consts := ["M"])
       (name := "an array's evidence at the caller's length") (expect := "ok"),
     -- the implementation's `N` is not the caller's
-    call (open_ "N") (ev pair (v "M")) (generic := [("N", usize), ("M", usize)])
+    call (open_ "N") (ev pair (.param "M")) (consts := ["N", "M"])
       (name := "an array's evidence at another length of the caller's") (expect := "core.check.evidence"),
-    call (open_ "N") (ev pair (.app (.lam (intTy 64 false) (.bound 0)) (v "N"))) (generic := [("N", usize)])
-      (name := "an array's evidence at an index that is no length") (expect := "core.check.evidence"),
-    project two (ev pair (word 2)) (name := "an associated type at an array's length") (expect := "ok"),
-    project grid (ev two (word 3) (ev pair (word 2))) (name := "an associated type at an array of arrays")
+    project two (ev pair (.lit 2)) (name := "an associated type at an array's length") (expect := "ok"),
+    project grid (ev two (.lit 3) (ev pair (.lit 2))) (name := "an associated type at an array of arrays")
       (expect := "ok"),
-    declare (.tuple [own, .bool] []) "an implementation whose length stands inside a tuple" "core.check.trait",
-    declare (.array own (.lit 2)) "an implementation whose length stands inside another array" "core.check.trait" ]
+    declare (.tuple [own, .bool] []) "an implementation whose length stands inside a tuple",
+    declare (.array own (.lit 2)) "an implementation whose length stands inside another array" ]
 
 /-- Logical indices of traits and implementations (`core.check.trait`,
 `gen.impl.coherence`): an implementation is selected by types, its indices
@@ -622,9 +616,39 @@ def indexCases : List TraitCase :=
     case_ "an implementation index that its head does not fix" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
       (impls := [taggedImpl [.nat 0] (ownedOf (.nat 0))]),
-    case_ "an implementation whose witness uses one of its indices" concrete
+    case_ "an implementation whose witness uses an index only the trait's indices fix" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
-      (impls := [{ taggedImpl with witness := apps (c "Nat.succ" []) [v "a"] }]) ]
+      (impls := [{ taggedImpl (ty := pair) with witness := apps (c "Nat.succ" []) [v "a"] }]) ] ++
+  -- A witness may name an index its implementation's type fixes: `trait
+  -- Named { logic fn id() -> Nat; }`, `impl<; a: Nat> Named for Owned<; a>
+  -- { id = a; }` and `impl<T: Named> Named for Wrap<T> { id = T::id; }`.
+  let named : TraitDecl := { name := "Named", interface := .lam (.sort 1) (c "Nat") }
+  let ownedNamed : Impl :=
+    { name := "named_owned", indices := [("a", .ty (c "Nat"))], ty := ownedOf (v "a"), trait := "Named", witness := v "a" }
+  let wrapNamed : Impl :=
+    { name := "named_wrap", typeParams := [{ name := "T", bounds := ["Named"] }], ty := wrapOf (.param "T"), trait := "Named",
+      witness := v "T::Named" }
+  -- `fn id_of<T: Named>() -> bool gives(pf: @(T::id() === T::id()))`
+  let idOfSig : Sig :=
+    { typeParams := [{ name := "T", bounds := ["Named"] }], ret := .owned .bool
+      gives := [("pf", .ty (eq (c "Nat") (v "T::Named") (v "T::Named")))] }
+  let namedEv (a : Nat) : Ev := .impl "named_owned" [] [.nat a] []
+  let idCase (name : String) (T : Ty) (ev : Ev) (claim : KTm) (expect : String) : TraitCase :=
+    { name, impls := [ownedNamed, wrapNamed], traits := [named], structs := [ownedDecl, wrapDecl]
+      fns := [("id_of", idOfSig)]
+      bodies := [("id_of", .ret (.const (.bool true)) [.term (refl (c "Nat") (v "T::Named"))])]
+      sig := { ret := .owned .bool, gives := [("h", .ty (eq (c "Nat") claim (.nat 3)))] }
+      body := .var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "id_of", types := [T], evidence := [ev] } [] [] ["pf"] [])
+          (.ret (.copy (loc "r")) [.term (v "pf")])), expect }
+  [ idCase "a witness that names the index its implementation's type fixes, at that index"
+      (ownedOf (.nat 3)) (namedEv 3) (.nat 3) "ok",
+    idCase "a witness that names the index its implementation's type fixes, at another index"
+      (ownedOf (.nat 4)) (namedEv 4) (.nat 3) "core.check.join",
+    idCase "a generic implementation's witness from an indexed type's"
+      (wrapOf (ownedOf (.nat 3))) (.impl "named_wrap" [ownedOf (.nat 3)] [] [namedEv 3]) (.nat 3) "ok",
+    idCase "a generic implementation's witness from an indexed type's, at another index"
+      (wrapOf (ownedOf (.nat 4))) (.impl "named_wrap" [ownedOf (.nat 4)] [] [namedEv 4]) (.nat 3) "core.check.join" ]
 
 /-- `trait Strict: Flag {}`: no members of its own. -/
 def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
@@ -787,6 +811,176 @@ def bindingCases : List TraitCase :=
     { given (.int 8 false false) with
         name := "a projection at another parameter's associated type of another type", expect := "core.check.call" } ]
 
+/-- `fn own<U: Flag<Out = Snap<U>>>() -> bool { true }`: a bound that fixes
+an associated type to the receiver's snapshot type, a logical type. -/
+def ownSig (out : KTm := .var "U") : Sig :=
+  { typeParams := [{ name := "U", bounds := [{ trait := "Flag", bindings := [("Out", .logical (.ty out))] }] }]
+    params := [], ret := .owned .bool }
+
+/-- `let r = own::<T>(); r`. -/
+def ownCall (T : Ty) (ev : Ev) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "own", types := [T], evidence := [ev] } [] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- Bindings that name the receiver's snapshot type (`core.ty.assoc`,
+`core.check.trait`): `trait Strict: Flag<Out = Snap<Self>>`. Substituting
+the supertrait's `Self` also replaces its logical variables: by the
+implementation's type's snapshot type at an implementation, and by the
+bound's parameter's at a bound. -/
+def snapBindingCases : List TraitCase :=
+  let strictSnap := strictTrait [{ trait := "Flag", bindings := [("Out", .logical (.ty (.var "Self")))] }]
+  let boolFlag (out : KTm := boolTy) : Impl :=
+    { name := "flag_bool", ty := .bool, trait := "Flag", witness := star, assocTys := [("Out", .logical (.ty out))]
+      members := [("get", "bool_get")] }
+  let strictBool := strictImpl [] .bool (supers := [.impl "flag_bool" [] [] []])
+  -- `Flag` as the supertrait that the bound `Strict` brings
+  let brought : Ev := .bound (.param "T") 0 [0]
+  let boolGetSig : Sig := { params := [("x", .shr, .bool)], ret := .owned .bool }
+  let strictT : Sig :=
+    { typeParams := [{ name := "T", bounds := ["Strict"] }], params := [], ret := .owned .bool }
+  let base : TraitCase :=
+    { name := "", traits := [strictSnap], impls := [boolFlag, strictBool]
+      fns := [("bool_get", boolGetSig), ("own", ownSig)]
+      bodies := [("bool_get", retBool true), ("own", retBool true)]
+      sig := callerSig, body := retBool true, expect := "ok" }
+  [ { base with name := "an implementation whose supertrait's bound fixes the receiver's snapshot type" },
+    { base with name := "an implementation whose supertrait's bound fixes another type than the receiver's snapshot type"
+                impls := [boolFlag (c "Nat"), strictBool], expect := "core.check.evidence" },
+    { base with name := "a bound whose supertrait fixes the receiver's snapshot type, met at a type parameter"
+                sig := strictT, body := ownCall (.param "T") brought },
+    { base with name := "a bound whose supertrait fixes the receiver's snapshot type, unmet at another type"
+                fns := [("bool_get", boolGetSig), ("own", ownSig (c "Nat"))]
+                sig := strictT, body := ownCall (.param "T") brought, expect := "core.check.evidence" } ]
+
+/-- `trait Rank: Flag { logic fn rank(x: ModelOf<<Self as Flag>::Out>) ->
+Nat; }`, whose interface takes the supertrait's associated type as its own
+`Of` (`core.check.trait`). -/
+def rankTrait : TraitDecl :=
+  { name := "Rank", supers := ["Flag"], assocs := ["Of"]
+    interface := .lam (.sort 1) (.lam (.sort 1) (.pi (.bound 0) (c "Nat"))) }
+
+def rankImpl (of : Ty := .bool) (domain : KTm := boolTy) : Impl :=
+  { name := "rank_pair", ty := pair, trait := "Rank", witness := .lam domain (.nat 0), assocTys := [("Of", of)]
+    supers := [flagEv pair] }
+
+/-- A supertrait's associated type in an interface: `fn ranked<T: Rank<Of =
+<T as Flag>::Out>>() -> bool gives(pf: @(T::rank === T::rank))`. The type of
+`T`'s dictionary for `Rank` names a variable of the bound `Flag`, which
+`Rank` brings and which has its slot after it (`Kernel.scopeContext`). -/
+def superAssocCases : List TraitCase :=
+  let rank : KTy :=
+    .ty (eq (.pi (v (modelName (assocName "T" "Flag" "Out"))) (c "Nat")) (v "T::Rank") (v "T::Rank"))
+  let ranked : Sig :=
+    { typeParams := [{ name := "T", bounds := [{ trait := "Rank", bindings := [("Of", outOf (.param "T"))] }] }]
+      params := [], ret := .owned .bool, gives := [("pf", rank)] }
+  let call : S :=
+    .var "r" .bool
+      (.assign (loc "r") (.call { callee := .fn "ranked", types := [pair], evidence := [.impl "rank_pair" [] [] []] } [] [] ["pf"] [])
+        (.ret (.copy (loc "r")) []))
+  let proof : KTm := refl (.pi (v (modelName (assocName "T" "Flag" "Out"))) (c "Nat")) (v "T::Rank")
+  let base : TraitCase :=
+    { name := "", traits := [rankTrait], impls := [flagImpl, rankImpl]
+      fns := [("pair_get", pairGetSig), ("ranked", ranked)]
+      bodies := [("pair_get", pairGetBody), ("ranked", .ret (.const (.bool true)) [.term proof])]
+      sig := callerSig, body := call, expect := "ok" }
+  [ { base with name := "an interface over a supertrait's associated type, through a bound" },
+    { base with name := "an interface over a supertrait's associated type, where the implementation has another type"
+                impls := [flagImpl, rankImpl (.int 8 false false) (c "Nat")], expect := "core.check.evidence" } ]
+
+/-- `trait Above: Rank<Of = <Self as Flag>::Out>`: a trait's bound on
+`Self` fixes a type to one that `Self` has by a trait further up
+(`core.check.trait`). At an implementation that type is found by the
+implementation's own evidence. -/
+def superProjectionCases : List TraitCase :=
+  let above : TraitDecl :=
+    { name := "Above", interface := .lam (.sort 1) boolTy
+      supers := [{ trait := "Rank", bindings := [("Of", outOf (.param "Self"))] }] }
+  let aboveImpl : Impl :=
+    { name := "above_pair", ty := pair, trait := "Above", witness := star, supers := [.impl "rank_pair" [] [] []] }
+  let base : TraitCase :=
+    { name := "", traits := [rankTrait, above], impls := [flagImpl, rankImpl, aboveImpl]
+      sig := callerSig, body := retBool true, expect := "ok" }
+  [ { base with name := "an implementation whose supertrait's bound names a type from further up" },
+    { base with name := "an implementation whose supertrait's bound names a type from further up, unmet"
+                impls := [flagImpl, rankImpl (.int 8 false false) (c "Nat"), aboveImpl]
+                expect := "core.check.evidence" } ]
+
+/-- `trait Step { type Item; type Image; }`, where `Image` stands for the
+snapshot type of `Item`. -/
+def stepTrait : TraitDecl :=
+  { name := "Step", interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy))
+    assocs := ["Item", "Image"] }
+
+/-- `Step<Image = image>`, and with `Item = bool` where `known`. -/
+def stepBound (image : KTm) (known : Bool := false) : Bound :=
+  { trait := "Step"
+    bindings := (if known then [("Item", .bool)] else []) ++ [("Image", .logical (.ty image))] }
+
+/-- A binding that names the snapshot type of an associated type of an
+implementation's parameter: `impl<I: Step<Image = Snap<I::Item>>> Step for
+(I, bool) { type Item = I::Item; type Image = Snap<I::Item>; }`. Where `I`
+is a type whose `Item` a bound fixes, that snapshot type is the fixed
+type's (`core.check.trait`). -/
+def assocSnapCases : List TraitCase :=
+  let ofItem : KTm := .var "I::Step::Item"
+  let lift (T : Ty) : Ty := .tuple [T, .bool]
+  let given : Ev := .bound (.param "I") 0 []
+  let lifted (T : Ty) (ev : Ev) : Ev := .impl "step_lift" [T] [] [ev]
+  let liftImpl : Impl :=
+    { name := "step_lift", typeParams := [{ name := "I", bounds := [stepBound ofItem] }], ty := lift (.param "I")
+      trait := "Step", witness := star
+      assocTys := [("Item", .assoc "Step" "Item" [.param "I"] [] [given]), ("Image", .logical (.ty ofItem))] }
+  let own (image : KTm) : Sig :=
+    { typeParams := [{ name := "J", bounds := [stepBound image true] }], params := [], ret := .owned .bool }
+  let I : Ty := .param "I"
+  let base : TraitCase :=
+    { name := "", traits := [stepTrait], impls := [liftImpl], fns := [("own", own boolTy)]
+      bodies := [("own", retBool true)], sig := { typeParams := [{ name := "I", bounds := [stepBound boolTy true] }], params := [], ret := .owned .bool }
+      body := ownCall (lift I) (lifted I given), expect := "ok" }
+  [ { base with name := "an associated type's snapshot type, at a parameter whose bound fixes the associated type" },
+    { base with name := "an associated type's snapshot type, through two implementations"
+                body := ownCall (lift (lift I)) (lifted (lift I) (lifted I given)) },
+    { base with name := "an associated type's snapshot type, where the bound wants another"
+                fns := [("own", own (c "Nat"))], expect := "core.check.evidence" } ]
+
+/-- Bindings that name the other logical variables of an implementation's
+parameter: `impl<T, I: Flag<Out = image>> Strict for (I, T)`, where `image`
+is over the model type or the layout of `T`. Where the implementation is
+used, each is that of the type `T` stands for (`core.check.trait`), as for a
+`Ref<T>`, whose snapshot type holds `T`'s model type. -/
+def paramVarCases : List TraitCase :=
+  let at_ (T : Ty) : Ty := .tuple [.bool, T]
+  let strictPair (image : KTm) : Impl :=
+    { name := "strict_tuple", typeParams := [{ name := "T" }, { name := "I", bounds := [{ trait := "Flag", bindings := [("Out", .logical (.ty image))] }] }]
+      ty := .tuple [.param "I", .param "T"], trait := "Strict", witness := star }
+  let boolFlag (out : KTm) : Impl :=
+    { name := "flag_bool", ty := .bool, trait := "Flag", witness := star, assocTys := [("Out", .logical (.ty out))]
+      members := [("get", "bool_get")] }
+  let own : Sig :=
+    { typeParams := [{ name := "U", bounds := ["Strict"] }], params := [], ret := .owned .bool }
+  let max := 2 ^ 63 - 1
+  -- the layout of a pointer of `2 ^ n` bytes
+  let pointer (n : Nat) : KTm := apps (c "Layout.pointer") [.nat max, .nat n]
+  -- a type that names a layout
+  let size (l : KTm) : KTm := .pi (eq (layoutType max) l l) (c "Nat")
+  let base (T : Ty) (image out : KTm) : TraitCase :=
+    { name := "", traits := [strictTrait []], impls := [boolFlag out, strictPair image]
+      fns := [("bool_get", { params := [("x", .shr, .bool)], ret := .owned .bool }), ("own", own)]
+      bodies := [("bool_get", retBool true), ("own", retBool true)]
+      sig := callerSig, body := ownCall (at_ T) (.impl "strict_tuple" [T, .bool] [] [.impl "flag_bool" [] [] []]), expect := "ok" }
+  let model : KTm := .var (modelName "T")
+  let layout : KTm := size (.var (layoutName "T"))
+  [ { base (.int 8 false false) model (c "Nat") with name := "a parameter's model type, in the bound of another of an implementation" },
+    { base (.int 8 false false) model boolTy with
+        name := "a parameter's model type, in the bound of another of an implementation, where it is another type"
+        expect := "core.check.evidence" },
+    { base (.ptr .bool) layout (size (pointer 3)) with
+        name := "a parameter's layout, in the bound of another of an implementation" },
+    { base (.ptr .bool) layout (size (pointer 2)) with
+        name := "a parameter's layout, in the bound of another of an implementation, where it is another layout"
+        expect := "core.check.evidence" } ]
+
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
 default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may
 implement the trait, so the body's `Self` may be linear. -/
@@ -872,15 +1066,21 @@ def pickTuple (w : KTm) (expect : String) (name : String) : TraitCase :=
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
     impls := [flagImpl, { pickImpl tup with witness := w }] }
 
+/-- The snapshot type of `Wrap<T>`, as a definition written by hand reads
+it. -/
+def wrapSnaps : TypeDecls :=
+  { snaps := [{ name := "Wrap", isStruct := true, params := [("T", .ty (.sort 1))]
+                variants := [("mk", .ofList [("v", .scalar (.var "T"))])] }] }
+
 /-- `Wrap<T>`'s own model, `T::model`, read by `wrap_model`, a definition
-over `T`'s three logical variables and a snapshot that reads its field `v`
+over `T`'s four logical variables and a snapshot that reads its field `v`
 by `T::model_of` (`types.logical.model.replace`). -/
 def wrapModelDef : ProofKernel.Definition :=
-  let L := typeVarContext "T"
-  let (names, types) := telescope {} L
-  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.var "T"))])
-  let value := lower {} L names [] (.lam (.shapeTy shape) (.app (.var (modelFnName "T")) (.field (.bound 0) "v")))
-  let type := lower {} L names [] (.pi (.shapeTy shape) (.var (modelName "T")))
+  let L := typeVarContext (2 ^ 63 - 1) "T"
+  let (names, types) := telescope wrapSnaps L
+  let shape := Shape.named "Wrap" (.ofList [.var "T"])
+  let value := lower wrapSnaps L names [] (.lam (.shapeTy shape) (.app (.var (modelFnName "T")) (.field (.bound 0) "v")))
+  let type := lower wrapSnaps L names [] (.pi (.shapeTy shape) (.var (modelName "T")))
   match value, type with
   | .ok v, .ok t => { name := "wrap_model", type := closePi types t, value := closeLam types v }
   | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
@@ -889,12 +1089,14 @@ def wrapModelDef : ProofKernel.Definition :=
 definition: the snapshot's field type names `T` by the index it has at the
 snapshot binder, one binder outside the body that reads the field. -/
 def wrapModelBoundDef : ProofKernel.Definition :=
-  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.bound 2))])
+  let shape := Shape.named "Wrap" (.ofList [.bound 3])
   let telescope (body : KTm) (last : KTm → KTm → KTm) :=
-    KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1)) (last (.shapeTy shape) body)))
-  let value := lower {} [] [] [] (telescope (.app (.bound 1) (.field (.bound 0) "v")) .lam)
-  let type := lower {} [] [] []
-    (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.shapeTy shape) (.bound 2)))))
+    KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1))
+      (.lam (.app (c "Layout") (.nat (2 ^ 63 - 1))) (last (.shapeTy shape) body))))
+  let value := lower wrapSnaps [] [] [] (telescope (.app (.bound 2) (.field (.bound 0) "v")) .lam)
+  let type := lower wrapSnaps [] [] []
+    (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1))
+      (.pi (.app (c "Layout") (.nat (2 ^ 63 - 1))) (.pi (.shapeTy shape) (.bound 3))))))
   match value, type with
   | .ok v, .ok t => { name := "wrap_model", type := t, value := v }
   | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
@@ -911,6 +1113,144 @@ def pickOwn (w : KTm) (expect : String) (name : String) (decl : StructDecl := ow
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
     impls := [flagImpl, { pickImpl arg with witness := w }],
     structs := [decl], definitions := [defn] }
+
+/-- `fn seen<T>(x: &T) -> (bool; pf: @(x.model === x.model))` called at a
+`Wrap<u8>` with its own model, then a proof made beside what it gave. What it
+gave names `wrap_model` at all four of `u8`'s logical variables: with one
+left out it has no type, and nothing beside it checks. -/
+def ownModelGiven : TraitCase :=
+  let m := KTm.app (.var (modelFnName "T")) (v "x")
+  let zero := eq (c "Nat") (.nat 0) (.nat 0)
+  { name := "a struct's own model in what a generic call gives"
+    structs := [ownWrap], definitions := [wrapModelDef]
+    fns := [("pair_get", pairGetSig),
+      ("seen", { typeParams := [{ name := "T" }], params := [("x", .shr, .param "T")], ret := .owned .bool
+                 gives := [("pf", .ty (eq (.var (modelName "T")) m m))] })]
+    bodies := [("pair_get", pairGetBody), ("seen", .ret (.const (.bool true)) [.term (refl (.var (modelName "T")) m)])]
+    sig := { params := [("p", .shr, wrapOf u8)], ret := .owned .bool, gives := [("pf", .ty zero)] }
+    body := .var "r" .bool
+      (.assign (loc "r") (.call { callee := .fn "seen", types := [wrapOf u8] } [.shr (loc "p")] [] ["h"] [])
+        (.ret (.copy (loc "r")) [.term (refl (c "Nat") (.nat 0))]))
+    expect := "ok" }
+
+def modelInductive (name : String) (fields : List KTerm) : ProofKernel.Inductive :=
+  { name, params := 0, type := .sort 1
+    ctors := [{ name := name ++ ".mk"
+                type := fields.foldr (fun A B => .pi A (RuntimeModel.shift 1 B)) (.constant name []) }] }
+
+/-- `fn seen<T>(x: &T) -> (bool; pf: @(x.model === x.model))` called at `p:
+&arg` by a function that gives `value === value : M` from what it gave: the
+model of `p` is `value`. -/
+def seenAt (arg : Ty) (structs : List StructDecl) (M value : KTm) (name : String) : TraitCase :=
+  { ownModelGiven with
+      name := name, structs := structs
+      sig := { params := [("p", .shr, arg)], ret := .owned .bool, gives := [("pf", .ty (eq M value value))] }
+      body := .var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "seen", types := [arg] } [.shr (loc "p")] [] ["h"] [])
+          (.ret (.copy (loc "r")) [.term (v "h")])) }
+
+/-- `struct Keeps { n: Nat, same: @(n = n), w: Wrap<u8> }`, around a struct
+with its own model: its model's constructor at that model
+(`types.logical.model.structural`), its proof field left out. And `struct
+Far { k: Keeps, d: bool }` around that one. -/
+def heldOwnCases : List TraitCase :=
+  let n := v "n"
+  let keeps : StructDecl :=
+    { name := "Keeps", plain := true, proofs := ["same"], model := some "KeepsM"
+      fields := [("n", .logical (.ty (c "Nat"))), ("same", .logical (.ty (eq (c "Nat") n n))), ("w", wrapOf u8)] }
+  let far : StructDecl :=
+    { name := "Far", plain := true, model := some "FarM"
+      fields := [("k", .named "Keeps" [] [] []), ("d", .bool)] }
+  let inductives := [modelInductive "KeepsM" [.constant "Nat" [], .constant "Nat" []],
+    modelInductive "FarM" [.constant "KeepsM" [], .constant "Bool" []]]
+  let kept (x : KTm) := apps (c "KeepsM.mk") [.field x "n", .model (.field (.field x "w") "v") (c "Nat")]
+  let at_ (n : String) (value : KTm) (name : String) :=
+    { seenAt (.named n [] [] []) [ownWrap, keeps, far] (c (n ++ "M")) value name with inductives }
+  [at_ "Keeps" (kept (v "p")) "the model of a struct whose field has its own model",
+   at_ "Far" (apps (c "FarM.mk") [kept (.field (v "p") "k"), .field (v "p") "d"])
+    "the model of a struct around one whose field has its own model"]
+
+/-- The snapshot type of `struct Flip { a: A, b: A }`, as a definition
+written by hand reads it. -/
+def flipSnaps (A : KTm) : TypeDecls :=
+  { snaps := [{ name := "Flip", isStruct := true
+                variants := [("mk", .ofList [("a", .scalar A), ("b", .scalar A)])] }] }
+
+/-- `struct Flip { a: Nat, b: Nat }`, whose own model has its fields the
+other way around: the pairs `(Flip, bool)` and `((Flip, bool), bool)`, a
+struct around such a pair, and one around a value of an associated type that
+is `Flip`. Each reads that model, not the fields of `Flip` in their order
+(`types.logical.model.structural`, `types.logical.model.replace`). -/
+def flipCases : List TraitCase :=
+  let shape := Shape.named "Flip" .nil
+  let D := flipSnaps (c "Nat")
+  let swap := KTm.lam (.shapeTy shape) (apps (c "PairM.mk") [.field (.bound 0) "b", .field (.bound 0) "a"])
+  let flipModel : ProofKernel.Definition :=
+    match lower D [] [] [] swap, lower D [] [] [] (.pi (.shapeTy shape) (c "PairM")) with
+    | .ok v, .ok t => { name := "flip_model", type := t, value := v }
+    | _, _ => { name := "flip_model", type := .sort 0, value := .sort 0 }
+  let flip : StructDecl :=
+    { name := "Flip", plain := true, own := some { ty := c "PairM", fn := "flip_model" }
+      fields := [("a", .logical (.ty (c "Nat"))), ("b", .logical (.ty (c "Nat")))] }
+  let flipTy : Ty := .named "Flip" [] [] []
+  let two : Ty := .tuple [flipTy, .bool]
+  let holds : StructDecl :=
+    { name := "Holds2", plain := true, model := some "Holds2M", fields := [("p", two), ("d", .bool)] }
+  let through : StructDecl :=
+    { name := "Through", plain := true, model := some "ThroughM"
+      fields := [("w", .assoc "Flag" "Out" [pair] [] [flagEv pair]), ("d", .bool)] }
+  let pairOf (A B : KTm) := positional "()" [.scalar A, .scalar B]
+  let twoM := KTm.shapeTy (pairOf (c "PairM") boolTy)
+  let twoK := (lower {} [] [] [] twoM).toOption.getD (.sort 0)
+  let inductives := [modelInductive "PairM" [.constant "Nat" [], .constant "Nat" []],
+    modelInductive "Holds2M" [twoK, .constant "Bool" []],
+    modelInductive "ThroughM" [.constant "PairM" [], .constant "Bool" []]]
+  let swapped (x : KTm) := apps (c "PairM.mk") [.field x "b", .field x "a"]
+  let inOrder (x : KTm) := apps (c "PairM.mk") [.field x "a", .field x "b"]
+  let ofTwo (read : KTm → KTm) (x : KTm) :=
+    KTm.record (pairOf (c "PairM") boolTy) (.ofList [read (.field x "0"), .field x "1"])
+  let p := v "p"
+  let both (T : Ty) (M : KTm) (value : (KTm → KTm) → KTm) (name : String) : List TraitCase :=
+    let seen := seenAt T [flip, holds, through] M
+    [{ seen (value swapped) name with
+        inductives, definitions := [flipModel], impls := [flagImpl flipTy] },
+     { seen (value inOrder) (name ++ ", not its fields in order") with
+        inductives, definitions := [flipModel], impls := [flagImpl flipTy], expect := "core.check.join" }]
+  both two twoM (ofTwo · p) "the model of a pair of a value with its own model" ++
+  both (.tuple [two, .bool]) (.shapeTy (pairOf twoM boolTy))
+    (fun read => .record (pairOf twoM boolTy) (.ofList [ofTwo read (.field p "0"), .field p "1"]))
+    "the model of a pair of such a pair" ++
+  both (.named "Holds2" [] [] []) (c "Holds2M")
+    (fun read => apps (c "Holds2M.mk") [ofTwo read (.field p "p"), .field p "d"])
+    "the model of a struct around such a pair" ++
+  both (.named "Through" [] [] []) (c "ThroughM")
+    (fun read => apps (c "ThroughM.mk") [read (.field p "w"), .field p "d"])
+    "the model of a struct around an associated type with its own model"
+
+/-- `trait Size { logic fn size(m: ModelOf<Self>) -> Nat; }`, implemented for
+`Wrap<T>` through `T: Size` by a witness that names `T::model`, and `struct
+Uses<T: Size> { t: T, is: @(size(t) = size(t)) }`: at `Wrap<u8>` the witness
+in its proof field is the implementation's at every logical variable of
+`u8` (`core.check.trait`). -/
+def genericWitnessInField : TraitCase :=
+  let size : TraitDecl := { name := "Size", interface := .lam (.sort 1) (.pi (.bound 0) (c "Nat")) }
+  let bound : List TyParam := [{ name := "T", bounds := ["Size"] }]
+  let dict := KTm.var (dictName "T" "Size")
+  let of (x : String) := KTm.app dict (.app (.var (modelFnName "T")) (v x))
+  let uses : StructDecl :=
+    { name := "Uses", typeParams := bound, plain := true, proofs := ["is"]
+      fields := [("t", .param "T"), ("is", .logical (.ty (eq (c "Nat") (of "t") (of "t"))))] }
+  -- the snapshot type's parameters are what `is` names: `T`, its model
+  -- type, its model function and its dictionary
+  let wrap := KTm.shapeTy (.named "Wrap" (.ofList [intTy 8 false]))
+  let shape := Shape.named "Uses" (.ofList [wrap, c "Nat",
+    .lam wrap (.model (.field (.bound 0) "v") (c "Nat")), .lam (c "Nat") (.bound 0)])
+  { seenAt (.named "Uses" [wrapOf u8] [] [.impl "size_wrap" [u8] [] [.impl "size_u8" [] [] []]]) [ownWrap, uses] (.shapeTy shape) (v "p")
+      "a generic implementation's witness in a field's type" with
+    traits := [size]
+    impls := [flagImpl, { name := "size_u8", ty := u8, trait := "Size", witness := .lam (c "Nat") (.bound 0) },
+      { name := "size_wrap", typeParams := bound, ty := wrapOf (.param "T"), trait := "Size"
+        witness := .lam (.var (modelName "T")) (.app dict (.bound 0)) }] }
 
 /-- `struct Cap<T> { captured: ModelOf<T> }`: a logical field of its type
 parameter's model type (`types.logical.model`). -/
@@ -948,13 +1288,322 @@ def nestedTupleModelField : TraitCase :=
     sig := { params := [("p", .val, .tuple [.bool, .tuple [.bool, u8]])], ret := .owned .bool
              gives := [("pf", .ty (eq (c "Nat") fld fld))] } }
 
+/-- `struct Agree { a: bool, b: bool, same: @(a = b) }`, whose model
+`AgreeM` leaves the proof field out (`types.logical.model.structural`). -/
+def agreeDecl : StructDecl :=
+  { name := "Agree", fields := [("a", .bool), ("b", .bool),
+      ("same", .logical (.ty (eq boolTy (v "a") (v "b"))))], proofs := ["same"], plain := true }
+
+/-- `struct Holds { inner: Agree, d: bool }`, a plain struct around one
+with a proof field. -/
+def holdsDecl : StructDecl :=
+  { name := "Holds", fields := [("inner", .named "Agree" [] [] []), ("d", .bool)], plain := true }
+
+/-- `struct Cell2<; k: Nat> { v: bool, at: @(k = k) }` and `struct Tagged
+{ n: Nat, w: Cell2<; n> }`, whose second field's snapshot names the first
+(`types.struct.dependent`). -/
+def cell2Decl : StructDecl :=
+  { name := "Cell2", indices := [("k", .ty (c "Nat"))], plain := true, proofs := ["at"]
+    fields := [("v", .bool), ("at", .logical (.ty (eq (c "Nat") (.var "k") (.var "k"))))] }
+def taggedDecl : StructDecl :=
+  { name := "Tagged", plain := true
+    fields := [("n", .logical (.ty (c "Nat"))), ("w", .named "Cell2" [] [.var "n"] [])] }
+def cell2Model : ProofKernel.Inductive := modelInductive "Cell2M" [.constant "Bool" []]
+def taggedModel : ProofKernel.Inductive := modelInductive "TaggedM" [.constant "Nat" [], .constant "Cell2M" []]
+
+def agreeModel : ProofKernel.Inductive := modelInductive "AgreeM" [.constant "Bool" [], .constant "Bool" []]
+def holdsModel : ProofKernel.Inductive := modelInductive "HoldsM" [.constant "AgreeM" [], .constant "Bool" []]
+
+/-- `fn main(x: T) -> (bool; pf: @(model x === rhs : M))` proved by
+reflexivity: the model of a struct with a proof field is its model's
+constructor applied to the models of its other fields. -/
+def proofFieldModel (T : Ty) (M rhs : KTm) (expect name : String) : TraitCase :=
+  let m := KTm.model (v "x") M
+  { name, structs := [agreeDecl, holdsDecl, cell2Decl, taggedDecl]
+    inductives := [agreeModel, holdsModel, cell2Model, taggedModel], expect
+    body := .ret (.const (.bool true)) [.term (refl M m)]
+    sig := { params := [("x", .val, T)], ret := .owned .bool
+             gives := [("pf", .ty (eq M m rhs))] } }
+
+def agreeTy : Ty := .named "Agree" [] [] []
+def holdsTy : Ty := .named "Holds" [] [] []
+
+def proofFieldModelCases : List TraitCase := [
+  proofFieldModel agreeTy (c "AgreeM") (apps (c "AgreeM.mk") [.field (v "x") "a", .field (v "x") "b"])
+    "ok" "a struct's model leaves its proof field out",
+  proofFieldModel agreeTy (c "AgreeM") (apps (c "AgreeM.mk") [.field (v "x") "b", .field (v "x") "a"])
+    "core.check.join" "a struct's model keeps its other fields in order",
+  proofFieldModel holdsTy (c "HoldsM")
+    (apps (c "HoldsM.mk") [apps (c "AgreeM.mk") [.field (.field (v "x") "inner") "a", .field (.field (v "x") "inner") "b"],
+      .field (v "x") "d"])
+    "ok" "a field with a proof field of its own has that field's model",
+  proofFieldModel (.named "Tagged" [] [] []) (c "TaggedM") (.model (v "x") (c "TaggedM"))
+    "ok" "a field whose snapshot names a field before it has a model"]
+
+/-- Models that reach a proof field through an enum, a list or a tuple
+(`types.logical.model.structural`), where a struct also names a field
+before it: `enum Maybe<T> { None, Some(T) }` and `struct Indexed { n: Nat,
+one: Maybe<Cell2<; n>>, all: [Cell2<; n>; 2] }`. -/
+def nestedProofModelCases : List TraitCase :=
+  let maybe : EnumDecl :=
+    { name := "Maybe", typeParams := [{ name := "T" }], plain := true
+      variants := [("None", []), ("Some", [.param "T"])] }
+  let maybeModel (name held : String) : ProofKernel.Inductive :=
+    { name, params := 0, type := .sort 1
+      ctors := [{ name := name ++ ".None", type := .constant name [] },
+                { name := name ++ ".Some", type := .pi (.constant held []) (.constant name []) }] }
+  let cell : Ty := .named "Cell2" [] [v "n"] []
+  let indexed : StructDecl :=
+    { name := "Indexed", plain := true
+      fields := [("n", .logical (.ty (c "Nat"))), ("one", .named "Maybe" [cell] [] []), ("all", .array cell (.lit 2))] }
+  let indexedModel := modelInductive "IndexedM"
+    [.constant "Nat" [], .constant "MaybeCellM" [], .app (.constant "List" []) (.constant "Cell2M" [])]
+  let case (T : Ty) (M rhs : KTm) (expect name : String) : TraitCase :=
+    { proofFieldModel T M rhs expect name with
+      structs := [agreeDecl, cell2Decl, indexed], enums := [maybe]
+      inductives := [agreeModel, cell2Model, maybeModel "MaybeAgreeM" "AgreeM", maybeModel "MaybeCellM" "Cell2M", indexedModel] }
+  -- the model of `Maybe<Agree>`, with the payload's two fields in this order
+  let agree : Shape := .named "Agree" .nil
+  let shape : Shape := .named "Maybe" (.ofList [.shapeTy agree])
+  let byCases (first second : String) : KTm :=
+    .cases shape (v "x") (.lam (.shapeTy shape) (c "MaybeAgreeM")) 1 (.ofList [c "MaybeAgreeM.None",
+      .lam (.shapeTy agree) (.app (c "MaybeAgreeM.Some")
+        (apps (c "AgreeM.mk") [.field (.bound 0) first, .field (.bound 0) second]))])
+  let maybeAgree : Ty := .named "Maybe" [agreeTy] [] []
+  let whole (T : Ty) (M : KTm) := case T M (.model (v "x") M) "ok"
+  let pair : KTm := .shapeTy (positional "()" [.scalar (c "MaybeAgreeM"), .scalar (c "Bool")])
+  [case maybeAgree (c "MaybeAgreeM") (byCases "a" "b") "ok" "an enum's model leaves out a payload's proof field",
+   case maybeAgree (c "MaybeAgreeM") (byCases "b" "a") "core.check.join" "an enum's model keeps a payload's other fields in order",
+   whole (.named "Indexed" [] [] []) (c "IndexedM") "an enum and a list whose snapshots name a field before them have models",
+   whole (.tuple [maybeAgree, .bool]) pair "a tuple that holds an enum with a proof field has a model"]
+
+/-- `struct Paired { t: (u8, bool) }`, whose model `PairedM` holds the
+tuple's model, the positional record of its components' models. -/
+def pairedDecl : StructDecl :=
+  { name := "Paired", fields := [("t", .tuple [u8, .bool])], plain := true }
+def pairedTupleM : KTm := .shapeTy (positional "()" [.scalar (c "Nat"), .scalar (c "Bool")])
+
+/-- `struct Wrap<T> { v: T }` with its structural model `WrapM`, which
+takes each type argument's snapshot type and model type
+(`Kernel.modelOfTy`): `WrapM S M` holds an `M`. -/
+def wrapModelDecl : StructDecl := { wrapDecl with model := some "WrapM" }
+def wrapModelInductive : ProofKernel.Inductive :=
+  { name := "WrapM", params := 2, type := .pi (.sort 1) (.pi (.sort 1) (.sort 1))
+    ctors := [{ name := "WrapM.mk"
+                type := .pi (.sort 1) (.pi (.sort 1)
+                  (.pi (.bound 0) (.app (.app (.constant "WrapM" []) (.bound 2)) (.bound 1)))) }] }
+
+/-- The model of `Wrap<u8>` is `WrapM` at `u8`'s snapshot type and its
+model `Nat`, not at two models: a model inductive of a generic runtime
+type keeps its argument's snapshot type. -/
+def genericModelCases : List TraitCase :=
+  let case (M : KTm) (expect name : String) : TraitCase :=
+    let m := KTm.model (v "x") M
+    { name, structs := [wrapModelDecl], inductives := [wrapModelInductive], expect
+      body := .ret (.const (.bool true)) [.term (refl M m)]
+      sig := { params := [("x", .val, wrapOf u8)], ret := .owned .bool
+               gives := [("pf", .ty (eq M m m))] } }
+  -- an implementation's witness at `Wrap<u8>` has that model type
+  let pick (w : KTm) (expect name : String) : TraitCase :=
+    { pickOwn w expect name (decl := wrapModelDecl) with inductives := [wrapModelInductive] }
+  -- a pointer has no model, so `Wrap<Ptr<u8>>`'s takes its snapshot type
+  -- twice
+  let pointers : TraitCase :=
+    let M := apps (c "WrapM") [c "Ptr", c "Ptr"]
+    let m := KTm.model (v "x") M
+    { name := "a generic struct's model takes a pointer argument's snapshot type as its model"
+      structs := [wrapModelDecl], inductives := [wrapModelInductive], expect := "ok"
+      body := .ret (.const (.bool true)) [.term (refl M m)]
+      sig := { params := [("x", .val, wrapOf (.ptr u8))], ret := .owned .bool
+               gives := [("pf", .ty (eq M m m))] } }
+  -- `core.check.snapshot.ptr`: pointers to two types are of one type in the
+  -- logic, and still two types of runtime value
+  let two (target : Ty) (expect name : String) : TraitCase :=
+    { name, structs := [wrapModelDecl], inductives := [wrapModelInductive], expect
+      body := .ret (.copy (.loc "y")) [.term (.lam (eq (c "Ptr") (v "x") (v "y")) (.bound 0))]
+      sig := { params := [("x", .val, .ptr (wrapOf u8)), ("y", .val, .ptr .bool)]
+               ret := .owned (.ptr target)
+               gives := [("pf", .ty (.pi (eq (c "Ptr") (v "x") (v "y"))
+                 (eq (c "Ptr") (v "x") (v "y"))))] } }
+  [case (apps (c "WrapM") [intTy 8 false, c "Nat"]) "ok"
+     "a generic struct's model takes its argument's snapshot type and model",
+   pointers,
+   two .bool "ok" "a proposition compares pointers to two types",
+   two (wrapOf u8) "core.check.return" "a pointer is not one to another type",
+   pick (apps (c "WrapM.mk") [intTy 8 false, c "Nat", .nat 0]) "ok"
+     "a witness at a generic struct is a value of its model at the argument's snapshot type",
+   pick (apps (c "WrapM.mk") [c "Nat", c "Nat", .nat 0]) "core.check.trait"
+     "a witness at a generic struct is not a value of its model at the argument's model alone"]
+
+/-- The model of a struct (or an enum's payload) with a tuple field: the
+tuple's model is the product of its components' models
+(`Kernel.modelOfTy`). -/
+def tupleFieldModelCases : List TraitCase :=
+  let M := c "PairedM"
+  let tuple := RuntimeModel.productType [.constant "Nat" [], .constant "Bool" []]
+    (RuntimeModel.marker { name := "()" }).1
+  let ind := modelInductive "PairedM" [tuple]
+  let case (rhs : KTm) (expect name : String) : TraitCase :=
+    let m := KTm.model (v "x") M
+    { name, structs := [pairedDecl], inductives := [ind], expect
+      body := .ret (.const (.bool true)) [.term (refl M m)]
+      sig := { params := [("x", .val, .named "Paired" [] [] [])], ret := .owned .bool
+               gives := [("pf", .ty (eq M m rhs))] } }
+  [case (.model (v "x") M) "ok" "a struct with a tuple field has a model",
+   case (.app (c "PairedM.mk") (.model (.field (v "x") "t") pairedTupleM))
+     "ok" "a tuple field's model is the model of the tuple"]
+
+/-- `struct Kept { s: Snap<u8> }`, whose model `KeptM` holds a snapshot: a
+value whose model type is its own type is its own model. -/
+def keptModelCases : List TraitCase :=
+  let kept : StructDecl :=
+    { name := "Kept", fields := [("s", .logical (.ty (intTy 8 false)))], plain := true, model := some "KeptM" }
+  let snap : KTerm := .app (.app (.constant "PSigma" [1, 0]) (.constant "Nat" [])) (.constant (fitsName 8 false) [])
+  let M := c "KeptM"
+  let s := KTm.field (v "x") "s"
+  let case (part : KTm) (expect name : String) : TraitCase :=
+    let m := KTm.model (v "x") M
+    { name, structs := [kept], inductives := [{ modelInductive "KeptM" [snap] with after := some (fitsName 8 false) }], expect
+      body := .ret (.const (.bool true)) [.term (refl M m)]
+      sig := { params := [("x", .val, .named "Kept" [] [] [])], ret := .owned .bool
+               gives := [("pf", .ty (eq M m (.app (c "KeptM.mk") part)))] } }
+  [case s "ok" "a snapshot a struct keeps is its own model",
+   case (.model s (c "Nat")) "core.check.join" "a snapshot a struct keeps is not modelled by its integer"]
+
+/-- `struct Held<T> { at: Ptr<T>, value: Snap<T> }` and
+`struct Tree { v: u8, left: Held<Tree>, right: Held<Tree> }`, a struct that
+reaches itself through a pointer and through a snapshot. -/
+def heldDecl : StructDecl :=
+  { name := "Held", typeParams := [{ name := "T" }]
+    fields := [("at", .ptr (.param "T")), ("value", .logical (.ty (v "T")))] }
+def treeTy : Ty := .named "Tree" [] [] []
+def treeDecl : StructDecl :=
+  { name := "Tree", fields := [("v", u8), ("left", .named "Held" [treeTy] [] []), ("right", .named "Held" [treeTy] [] [])] }
+
+/-- `struct Grow<T> { v: u8, item: T, left: Held<Grow<(T, T)>>, right: .. }`, which
+reaches itself twice at larger arguments and never at the same ones. -/
+def growDecl : StructDecl :=
+  let grown : Ty := .named "Held" [.named "Grow" [.tuple [.param "T", .param "T"]] [] []] [] []
+  { name := "Grow", typeParams := [{ name := "T" }], fields := [("v", u8), ("item", .param "T"), ("left", grown), ("right", grown)] }
+
+/-- `struct Nest<T> { v: u8, inner: T }`, inside itself only as an
+argument. -/
+def nestDecl : StructDecl :=
+  { name := "Nest", typeParams := [{ name := "T" }], fields := [("v", u8), ("inner", .param "T")] }
+
+/-- A function that reads a value of `T`, and with `fact` one that also
+proves something about it. -/
+def recursiveCase (structs : List StructDecl) (T : Ty) (fact : Bool) (expect name : String) : TraitCase :=
+  let field := KTm.field (v "x") "v"
+  { name, structs, expect
+    body := .ret (.const (.bool true)) (if fact then [.term (refl (intTy 8 false) field)] else [])
+    sig := { params := [("x", .shr, T)], ret := .owned .bool
+             gives := if fact then [("pf", .ty (eq (intTy 8 false) field field))] else [] } }
+
+/-- A struct that holds itself has a snapshot type where an inductive type
+may stand (`types.snapshot.recursive`): `Held` stores a value of its
+parameter and an address. At larger arguments it may not, so no proof speaks
+of a value of `Grow`, which is still passed around. -/
+def recursiveCases : List TraitCase :=
+  let tree := recursiveCase [heldDecl, treeDecl] treeTy
+  [tree false "ok" "a value of a struct that holds itself through a pointer",
+   tree true "ok" "a fact about a value of a struct that holds itself",
+   recursiveCase [heldDecl, growDecl] (.named "Grow" [u8] [] []) true "core.check.join"
+     "a fact about a value of a struct that holds itself at larger arguments",
+   recursiveCase [nestDecl] (.named "Nest" [.named "Nest" [u8] [] []] [] []) true "ok" "a fact about a struct whose argument is the same struct"]
+
+/-- Facts about values of types that contain themselves
+(`core.check.snapshot.inductive`): each `(A, l, r)` of `facts` is `l = r` at
+type `A`, proved by reflexivity of `l`.
+
+`struct Chain { v: u8, next: Maybe<Held<Chain>> }` is a list, and
+`enum Bush { Leaf(u8), Fork(Held<Bush>, Held<Bush>) }` a tree. The structs and
+enums named `Bad..` have no snapshot type. -/
+def selfFactCases : List TraitCase :=
+  let held (T : Ty) : Ty := .named "Held" [T] [] []
+  let maybeDecl : EnumDecl :=
+    { name := "Maybe", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [.param "T"])] }
+  let maybe (T : Ty) : Ty := .named "Maybe" [T] [] []
+  let one (n : String) : Ty := .named n [] [] []
+  let chainDecl : StructDecl := { name := "Chain", fields := [("v", u8), ("next", maybe (held (one "Chain")))] }
+  let bushDecl : EnumDecl :=
+    { name := "Bush", variants := [("Leaf", [u8]), ("Fork", [held (one "Bush"), held (one "Bush")])] }
+  let shapeOf (n : String) (args : List KTm := []) : Shape := .named n (.ofList args)
+  let byte (n : Nat) : KTm := intConst n 8 false
+  let U8 := intTy 8 false
+  let chain := shapeOf "Chain"
+  let heldOf (A : KTm) := shapeOf "Held" [A]
+  let maybeChain := shapeOf "Maybe" [.shapeTy (heldOf (.shapeTy chain))]
+  let link (v next : KTm) : KTm := .record chain (.ofList [v, next])
+  let last : KTm := .variant maybeChain "None" .nil
+  let x := v "x"
+  let bush := shapeOf "Bush"
+  let leaf (n : Nat) : KTm := .variant bush "Leaf" (.ofList [byte n])
+  let H := KTm.shapeTy (heldOf (.shapeTy bush))
+  -- the byte of a leaf, and `fork` for a fork
+  let read (t : KTm) (fork : Nat) : KTm :=
+    .cases bush t (.lam (.shapeTy bush) U8) 1
+      (.ofList [.lam U8 (.bound 0), .lam H (.lam H (byte fork))])
+  let forkOf (h : KTm) : KTm := .variant bush "Fork" (.ofList [h, h])
+  let case (T : Ty) (facts : List (KTm × KTm × KTm)) (expect name : String)
+      (structs : List StructDecl := []) (enums : List EnumDecl := []) (more : List (String × Mode × Ty) := []) : TraitCase :=
+    { name, structs := heldDecl :: chainDecl :: structs, enums := maybeDecl :: bushDecl :: enums, expect
+      body := .ret (.const (.bool true)) (facts.map fun (A, l, _) => .term (refl A l))
+      sig := { params := ("x", .shr, T) :: more, ret := .owned .bool
+               gives := facts.mapIdx fun i (A, l, r) => (s!"p{i}", .ty (eq A l r)) } }
+  let same (T : Ty) (name : String) (structs : List StructDecl := []) (enums : List EnumDecl := []) : TraitCase :=
+    case T [(U8, .field x "v", .field x "v")] "core.check.join" name structs enums
+  let nat := c "Nat"
+  [case (one "Chain") [(U8, .field (link (byte 3) last) "v", byte 3), (.shapeTy maybeChain, .field (link (byte 3) last) "next", last),
+       (.shapeTy maybeChain, .field (link (byte 3) (.field x "next")) "next", .field x "next")]
+     "ok" "the fields of a value of a list",
+   case (one "Chain") [(U8, .field (link (byte 3) last) "v", byte 4)] "core.check.join" "a wrong field of a value of a list",
+   case (one "Chain") [(.shapeTy chain, .setField x "v" (byte 3), link (byte 3) (.field x "next"))]
+     "ok" "a list with one field changed",
+   -- an inductive type that contains itself has no eta rule
+   case (one "Chain") [(.shapeTy chain, x, link (.field x "v") (.field x "next"))]
+     "core.check.join" "a list is not its fields by computation alone",
+   case (.named "Nest" [u8] [] []) [(.shapeTy (shapeOf "Nest" [U8]), x, .record (shapeOf "Nest" [U8]) (.ofList [.field x "v", .field x "inner"]))]
+     "ok" "a struct that does not contain itself is its fields" [nestDecl],
+   case (one "Bush") [(U8, read (leaf 7) 0, byte 7)] "ok" "a match on a leaf of a tree",
+   case (one "Bush") [(U8, read (forkOf (v "h")) 9, byte 9)] "ok" "a match on a fork of a tree"
+     (more := [("h", .shr, held (one "Bush"))]),
+   case (one "Bush") [(U8, read (leaf 7) 0, byte 0)] "core.check.join" "a match on a leaf of a tree is not the fork's",
+   case (one "Bush") [(U8, read (.field (v "h") "value") 9, read (.field (v "h") "value") 9)] "ok"
+     "a match on a part of a tree" (more := [("h", .shr, held (one "Bush"))]),
+   -- only the snapshot of a type that contains itself is its model
+   { case (one "Modeled") [(c "ModeledM", .model x (c "ModeledM"), .model x (c "ModeledM"))] "core.check.join"
+       "a list with a structural model"
+       [{ name := "Modeled", model := some "ModeledM", fields := [("v", u8), ("next", maybe (held (one "Modeled")))] }] with
+     inductives := [{ name := "ModeledM", params := 0, type := .sort 1
+                      ctors := [{ name := "ModeledM.mk", type := .pi (.constant "Nat" []) (.constant "ModeledM" []) }] }] },
+   same (one "BadArray") "a fact about a struct with an array of itself"
+     [{ name := "BadArray", fields := [("v", u8), ("parts", .array (held (one "BadArray")) (.lit 2))] }],
+   same (one "BadProof") "a fact about a struct with a proof about its own parts"
+     [{ name := "BadProof", proofs := ["h"]
+        fields := [("v", u8), ("next", maybe (held (one "BadProof"))),
+          ("h", .logical (.ty (eq (.shapeTy (shapeOf "Maybe" [.shapeTy (heldOf (.shapeTy (shapeOf "BadProof")))])) (v "next") (v "next"))))] }],
+   same (one "BadFn") "a fact about a struct with a function that takes it"
+     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)))] }],
+   same (one "BadLeft") "a fact about structs that contain each other"
+     [{ name := "BadLeft", fields := [("v", u8), ("right", maybe (held (one "BadRight")))] },
+      { name := "BadRight", fields := [("v", u8), ("left", maybe (held (one "BadLeft")))] }]]
+
+/-- Core accepts a value of a struct that holds itself at larger arguments
+and erasure does not (`Erase.tooLarge`), so it is no program of the corpus,
+whose accepted programs all erase. -/
+def growingValue : TraitCase :=
+  recursiveCase [heldDecl, growDecl] (.named "Grow" [u8] [] []) false "ok"
+    "a value of a struct that holds itself at larger arguments"
+
 /-- `struct Flip { a: bool, b: bool }` whose own model is `Pair { x: b, y: a }`,
 an inductive type with as many fields (`types.logical.model.replace`), or
 its own snapshot with the fields swapped (`swapped`). -/
 def flipCase (ps : List (String × Ty)) (facts : List (KTm × KTm)) (expect : String)
     (name : String) (own swapped : Bool := false) (structs : List StructDecl := [])
     (enums : List EnumDecl := []) : TraitCase :=
-  let shape := Shape.record "Flip" (.ofList [("a", .scalar boolTy), ("b", .scalar boolTy)])
+  let shape := Shape.named "Flip" .nil
+  let D := flipSnaps boolTy
   let swap (mk : KTm → KTm → KTm) := mk (.field (.bound 0) "b") (.field (.bound 0) "a")
   let (M, value) := if swapped
     then (KTm.shapeTy shape, swap fun x y => .record shape (.ofList [x, y]))
@@ -964,7 +1613,7 @@ def flipCase (ps : List (String × Ty)) (facts : List (KTm × KTm)) (expect : St
     { name := "Pair", params := 0, type := .sort 1
       ctors := [{ name := "Pair.mk", type := .pi bool (.pi bool (.constant "Pair" [])) }] }
   let model : ProofKernel.Definition :=
-    match lower {} [] [] [] (.lam (.shapeTy shape) value), lower {} [] [] [] (.pi (.shapeTy shape) M) with
+    match lower D [] [] [] (.lam (.shapeTy shape) value), lower D [] [] [] (.pi (.shapeTy shape) M) with
     | .ok value, .ok type => { name := "flip_model", type, value }
     | _, _ => { name := "flip_model", type := .sort 0, value := .sort 0 }
   let flip : StructDecl :=
@@ -979,7 +1628,7 @@ def flipCase (ps : List (String × Ty)) (facts : List (KTm × KTm)) (expect : St
 is modeled through a struct with its own model, wherever that struct is. -/
 def ownModelCases : List TraitCase :=
   let flip : Ty := .named "Flip" [] [] []
-  let bools := Shape.record "Flip" (.ofList [("a", .scalar boolTy), ("b", .scalar boolTy)])
+  let bools := Shape.named "Flip" .nil
   let tup (Ms : List KTm) := KTm.shapeTy (positional "()" (Ms.map .scalar))
   let at_ (T : Ty) (M : KTm) (name : String) (swapped : Bool := false)
       (structs : List StructDecl := []) (enums : List EnumDecl := []) : List TraitCase :=
@@ -1010,7 +1659,7 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := ownModelCases ++ [
+def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"
@@ -1027,6 +1676,8 @@ def traitCases : List TraitCase := ownModelCases ++ [
   pickOwn (c "Bool.true") "core.check.trait"
     (decl := { wrapDecl with own := some { ty := boolTy, fn := "wrap_model" } })
     "a struct's own model read by a definition of another type",
+  ownModelGiven,
+  genericWitnessInField,
   pickTuple (tupleModel (.nat 0)) "ok"
     "an implementation's witness at a tuple argument is a tuple of its components' models",
   pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"
@@ -1117,7 +1768,7 @@ def traitCases : List TraitCase := ownModelCases ++ [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -2275,9 +2926,9 @@ type depends on its index, and `fn main<; a: Nat, b: Nat>(x: S<; from>;
 h: ha = hb) -> S<; to> { r := move x by (proofs) as S<; to>; return move r }`. -/
 def transportCases : List TraitCase :=
   let nat := c "Nat"
-  let tag : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
+  let tag : StructDecl := { name := "Tag", indices := [("i", .ty (c "Nat"))], fields := [("b", .bool)], plain := true }
   let dep : StructDecl :=
-    { name := "Dep", indices := ["i"], plain := true,
+    { name := "Dep", indices := [("i", .ty (c "Nat"))], plain := true,
       fields := [("b", .bool), ("f", .logical (.ty (.pi (eq nat (.var "i") (.var "i")) nat)))] }
   let at_ (s x : String) : Ty := .named s [] [.var x] []
   let case_ (s : String) (fromTo hab : String × String) (proofs : List KTm) (expect : String) : TraitCase :=
@@ -2342,7 +2993,7 @@ gives (k: Nat) { r := Tag<; a> { b: true }; return move r gives (given) }`. -/
 def returnedResultCases : List TraitCase :=
   let nat := c "Nat"
   let tag (i : String) : Ty := .named "Tag" [] [.var i] []
-  let decl : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
+  let decl : StructDecl := { name := "Tag", indices := [("i", .ty (c "Nat"))], fields := [("b", .bool)], plain := true }
   let case_ (given : String) (expect : String) : TraitCase :=
     { name := s!"the result names the logical result, given {given}", structs := [decl], expect
       sig := { generic := [("a", .ty nat), ("c", .ty nat)], ret := .owned (tag "k"),
@@ -2362,7 +3013,7 @@ bind k := p.0; t := move p.1 by (refl k) as Moved<; k>; clear t; return
 () }` opens one. -/
 def depTupleCasesAt (positions : List Nat) : List TraitCase :=
   let nat := c "Nat"
-  let tag : StructDecl := { name := "Tag", indices := ["i"], fields := [("b", .bool)], plain := true }
+  let tag : StructDecl := { name := "Tag", indices := [("i", .ty (c "Nat"))], fields := [("b", .bool)], plain := true }
   let other : StructDecl := { tag with name := "Other" }
   let tup (proof : Bool) : Ty :=
     .tuple ([.logical (.ty nat), .named "Tag" [] [.bound 0] []] ++
@@ -2395,7 +3046,29 @@ def depTupleCasesAt (positions : List Nat) : List TraitCase :=
     -- an opened component keeps its type
     take "an opened component moved to another type" false "Other" "logic.transport" ]
 
-def depTupleCases : List TraitCase := depTupleCasesAt [2]
+/-- A field of a dependent component read in logic (`types.tuple.dependent`):
+`struct Pf<; i> { b: bool, h: @(i = i) }` and `p: (k: Nat, Pf<; k>)`, whose
+second component's snapshot names the first. `fn main(p) { let v: A :=
+p.1.f; return () }` reads field `f` of it, at the first component of `p`. -/
+def depFieldCases : List TraitCase :=
+  let nat := c "Nat"
+  let pf : StructDecl :=
+    { name := "Pf", indices := [("i", .ty (c "Nat"))], proofs := ["h"], plain := true
+      fields := [("b", .bool), ("h", .logical (.ty (eq nat (.var "i") (.var "i"))))] }
+  let tup : Ty := .tuple [.logical (.ty nat), .named "Pf" [] [.bound 0] []] []
+  let p1 := KTm.field (.var "p") "1"
+  let read (name f : String) (A : KTm) (expect : String) : TraitCase :=
+    { name, structs := [pf], expect
+      sig := { params := [("p", .val, tup)] }
+      body := .letE "v" (.ty A) (.field p1 f) (.ret (.const .unit) []) }
+  let first := KTm.field (.var "p") "0"
+  [ read "a field of a component whose snapshot names the one before it" "b" boolTy "ok",
+    read "its proof field, at the component before it" "h" (eq nat first first) "ok",
+    -- the proof is about the first component, not any number
+    read "its proof field, at another number" "h" (eq nat (.nat 0) (.nat 0)) "core.syntax.terms" ]
+
+def depTupleCases : List TraitCase :=
+  depTupleCasesAt [2] ++ depFieldCases ++ tupleFieldModelCases ++ genericModelCases
 
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
@@ -2481,7 +3154,7 @@ def fieldNameCases : List TraitCase :=
   let nat := c "Nat"
   let refl (t : KTm) : KTm := apps (c "Eq.refl" [1]) [nat, t]
   let fixed : StructDecl :=
-    { name := "Fixed", indices := ["n"], plain := true, proofs := ["p"]
+    { name := "Fixed", indices := [("n", .ty (c "Nat"))], plain := true, proofs := ["p"]
       fields := [("a", .logical (.ty nat)), ("p", .logical (.ty (eq nat (v "a") (v "n")))), ("v", .bool)] }
   let at_ (x : String) : Ty := .named "Fixed" [] [.var x] []
   let build (name x : String) (t : KTm) (expect : String) : TraitCase :=
@@ -2768,7 +3441,7 @@ def placeProofCases : List TraitCase :=
 
 /-- `struct Tag<; a: Nat> { b: bool }`. -/
 def tagStruct : StructDecl :=
-  { name := "Tag", indices := ["a"], fields := [("b", .bool)], plain := true }
+  { name := "Tag", indices := [("a", .ty (c "Nat"))], fields := [("b", .bool)], plain := true }
 
 /-- `fn fresh_tag() -> (k: Nat; Tag<; k>)`, trusted: its logical result `k`
 is bound before the result, whose type names it. -/
@@ -3407,6 +4080,13 @@ def listCases : List TraitCase :=
    { case "a definition that builds an asset" 2 "core.syntax.decls" with
        definitions := [{ name := "forged", type := .app (.constant "Asset" []) (.constant "Nat" [])
                          value := .app (.app (.constant "Asset.mk" []) (.constant "Nat" [])) (.nat "0") }] },
+   -- each proof of `0 = 1` is only the other: a definition names those
+   -- before it alone
+   { case "two definitions that prove each other" 2 "core.syntax.decls" with
+       definitions :=
+         let false_ : ProofKernel.Term := .app (.app (.app (.constant "Eq" [1]) (.constant "Nat" [])) (.nat "0")) (.nat "1")
+         [{ name := "one", type := false_, value := .constant "two" [] },
+          { name := "two", type := false_, value := .constant "one" [] }] },
    { case "a definition that names the asset recursor" 2 "core.syntax.decls" with
        definitions := [{ name := "key", type := .pi (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])
                          value := .lam (.app (.constant "Asset" []) (.constant "Nat" []))
@@ -3414,12 +4094,12 @@ def listCases : List TraitCase :=
                              (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
                              (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
-/-- An array length is replaced at any depth in a type, and an index put in
-for one is itself a length (`core.syntax.types`). `carriers` are types that
-hold an array: `fn pass<; N: Nat>(x: C<[bool; N]>) -> C<[bool; N]> { x }` is
-called at each. -/
-def lengthCases : List TraitCase :=
-  let nat := c "Nat"
+/-- An array length is replaced at any depth in a type (`core.syntax.types`).
+`carriers` are types that hold an array:
+`fn relay<const N: usize>(x: C<[bool; N]>) -> C<[bool; N]> { x }` is called
+at each. -/
+def arrayLengthCases : List TraitCase :=
+  let const_ (x : String) : TyParam := { name := x, const := true }
   let gopt (T : Ty) : Ty := .named "GOpt" [T] [] []
   let goptDecl : EnumDecl :=
     { name := "GOpt", typeParams := [{ name := "T" }], plain := true,
@@ -3430,67 +4110,112 @@ def lengthCases : List TraitCase :=
      ("an array in a tuple", fun T => .tuple [.bool, T], true),
      ("an array in an array", fun T => .array T (.lit 2), true)]
   let arr (n : Len) : Ty := .array .bool n
-  -- `main` has length parameters `N` and `M`; `relay` binds its own `N`
-  let case_ (C : Ty → Ty) (copy : Bool) (name : String) (len : Len) (index : KTm)
+  -- `main` has const parameters `N` and `M`; `relay` binds its own `N`
+  let case_ (C : Ty → Ty) (copy : Bool) (name : String) (len arg : Len)
       (expect : String) : TraitCase :=
     let use (x : String) := if copy then .copy (loc x) else .move (loc x)
     let T := C (arr len)
     let P := C (arr (.param "N"))
     { name, structs := [wrapDecl], enums := [goptDecl], expect
       fns := [("pair_get", pairGetSig),
-              ("relay", { generic := [("N", .ty nat)], params := [("x", .val, P)], ret := .owned P })]
+              ("relay", { typeParams := [const_ "N"], params := [("x", .val, P)], ret := .owned P })]
       bodies := [("pair_get", pairGetBody), ("relay", .ret (use "x") [])]
-      sig := { generic := [("N", .ty nat), ("M", .ty nat)], params := [("o", .val, T)], ret := .owned T }
+      sig := { typeParams := [const_ "N", const_ "M"], params := [("o", .val, T)], ret := .owned T }
       body := .var "r" T (.assign (loc "r")
-        (.call { callee := .fn "relay", indices := [index] } [.val (use "o")] [] [] [])
+        (.call { callee := .fn "relay", types := [.const arg] } [.val (use "o")] [] [] [])
         (.ret (use "r") [])) }
-  let sum := apps (c "Nat.add") [.nat 1, .nat 1]
-  -- Generic, as erasure lays out no struct with a length of its own.
-  -- `struct Held<; N> { p: (bool, [bool; N]) }` and
-  -- `fn main(x: Held<; index>) -> (bool, [bool; len]) { x.p }`
-  let held (name : String) (index : KTm) (len : Len) (expect : String) : TraitCase :=
+  -- `struct Held<const N: usize> { p: (bool, [bool; N]) }` and
+  -- `fn main(x: Held<arg>) -> (bool, [bool; len]) { x.p }`
+  let held (name : String) (arg len : Len) (expect : String) : TraitCase :=
     let field (n : Len) : Ty := .tuple [.bool, arr n]
     { name, expect
-      structs := [{ name := "Held", indices := ["N"], plain := true, fields := [("p", field (.param "N"))] }]
-      sig := { generic := [("N", .ty nat), ("M", .ty nat)],
-               params := [("x", .val, .named "Held" [] [index] [])], ret := .owned (field len) }
+      structs := [{ name := "Held", typeParams := [const_ "N"], plain := true, fields := [("p", field (.param "N"))] }]
+      sig := { typeParams := [const_ "N", const_ "M"],
+               params := [("x", .val, .named "Held" [.const arg] [] [])], ret := .owned (field len) }
       body := .unpack (loc "x") (.ret (.copy (.field (loc "x") "p")) []) }
   carriers.flatMap (fun (what, C, copy) =>
     let case_ := case_ C copy
-    [ case_ s!"{what} at a literal" (.lit 2) (.nat 2) "ok",
-      case_ s!"{what} at the caller's parameter" (.param "M") (.var "M") "ok",
-      case_ s!"{what} at another literal" (.lit 2) (.nat 3) "core.check.call",
+    [ case_ s!"{what} at a literal" (.lit 2) (.lit 2) "ok",
+      case_ s!"{what} at the caller's parameter" (.param "M") (.param "M") "ok",
+      case_ s!"{what} at another literal" (.lit 2) (.lit 3) "core.check.call",
       -- the caller's `N` is not the callee's
-      case_ s!"{what} of the caller's own length of the same name" (.param "N") (.var "M") "core.check.call",
-      case_ s!"{what} at an index that is no length" (.lit 2) sum "core.check.call" ]) ++
-  [ held "an array in a field's tuple at a parameter" (.var "M") (.param "M") "ok",
-    held "an array in a field's tuple at another literal" (.nat 2) (.lit 3) "core.check.return",
-    held "an array in a field's tuple keeping the struct's own length" (.var "M") (.param "N")
-      "core.check.return",
-    held "an array in a field's tuple at an index that is no length" sum (.lit 2) "core.check.unpack" ]
+      case_ s!"{what} of the caller's own length of the same name" (.param "N") (.param "M") "core.check.call" ]) ++
+  [ held "an array in a field's tuple at a parameter" (.param "M") (.param "M") "ok",
+    held "an array in a field's tuple at another literal" (.lit 2) (.lit 3) "core.check.return",
+    held "an array in a field's tuple keeping the struct's own length" (.param "M") (.param "N")
+      "core.check.return" ]
 
 /-! ## Layout (RFC 0082 `mach.value`, D167) -/
 
-/-- `fn main() -> bool gives(@(fact)) { true # proof }` about the layout of
-`u64`'s snapshot type: the alignment is a power of two and divides the
-size by unfolding `Layout.align` and `Layout.size`; nothing else is known,
-as `Layout.of` is opaque. -/
+/-- `fn main<T>() -> bool gives(@(fact)) { true # proof }` about the layout
+of `T` at a 64-bit target (`max = 2^63 - 1`): the alignment is a power of
+two and divides the size by unfolding `Layout.align` and `Layout.size`, and
+both fit the target by `Layout.fits`; nothing else is known. A concrete
+type's are computed (`sizeCases`). -/
 def layoutCases : List TraitCase :=
-  let A := intTy 64 false
-  let parts := apps (c "Layout.of") [A]
-  let part (p : String) := apps (c p [1, 1]) [c "Nat", .lam (c "Nat") (c "Nat"), parts]
+  let max : KTm := .nat (2 ^ 63 - 1)
+  let A : KTm := .var (layoutName "T")
   let eqN (a b : KTm) := apps (c "Eq" [1]) [c "Nat", a, b]
+  let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
+    { name, sig := { typeParams := [{ name := "T" }], params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
+      body := .ret (.const (.bool true)) [.term proof], expect }
+  let align := apps (c "Layout.align") [max, A]
+  let size := apps (c "Layout.size") [max, A]
+  let fits := apps (c "Layout.fits") [max, A]
+  let sizeFits := natLe size max
+  let alignFits := natLe align (.app (c "Nat.succ") max)
+  -- one byte more than the largest value
+  let over := apps (c "Layout.make") [max, .nat 0, .nat (2 ^ 63)]
+  [case "the alignment is a power of two" (eqN align (.app (c "pow2") (apps (c "Layout.log") [max, A]))) (refl (c "Nat") align) "ok",
+   case "the size fits the target" sizeFits (apps (c "And.left") [sizeFits, alignFits, fits]) "ok",
+   case "the alignment fits the target" alignFits (apps (c "And.right") [sizeFits, alignFits, fits]) "ok",
+   case "a type parameter's size is not known" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
+   case "a type parameter's alignment is not known" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join",
+   case "a trait value's size is not seen"
+     (eqN (apps (c "Layout.size") [max, apps (c "Layout.package") [max, ktmKeys.atom 0, A]]) (.nat 0))
+     (refl (c "Nat") (.nat 0)) "core.check.join",
+   case "no layout is over the largest size" (eqN (apps (c "Layout.size") [max, over]) (.nat 0)) (refl (c "Nat") (.nat 0)) "ok"]
+
+/-- Admission order (`core.syntax.decls`): an inductive type whose
+constructor names a definition is admitted after it, and a definition
+names only what is admitted before it. -/
+def orderCases : List TraitCase :=
+  let alias : ProofKernel.Definition := { name := "Alias", type := .sort 1, value := .constant "Nat" [] }
+  let holder (after : Option String) : ProofKernel.Inductive :=
+    { name := "Holder", params := 0, type := .sort 1, after
+      ctors := [{ name := "Holder.mk", type := .pi (.constant "Alias" []) (.constant "Holder" []) }] }
+  let useHolder : ProofKernel.Definition := { name := "UseHolder", type := .sort 1, value := .constant "Holder" [] }
+  let case (name : String) (definitions : List ProofKernel.Definition)
+      (inductives : List ProofKernel.Inductive) (expect : String) : TraitCase :=
+    { name, sig := { params := [], ret := .owned .bool }, body := retBool true, expect
+      definitions, inductives }
+  [case "a type admitted after the definition its constructor names" [alias] [holder "Alias"] "ok",
+   case "a type admitted before the definition its constructor names" [alias] [holder none] "core.syntax.decls",
+   case "a definition after the type it names" [alias, useHolder] [holder "Alias"] "ok",
+   case "a definition before the type it names" [alias, useHolder] [holder "UseHolder"] "core.syntax.decls",
+   case "types listed in another order than they are admitted" [alias, useHolder]
+     [holder "Alias", { holder none with name := "Other", ctors := [] }] "ok",
+   case "a type after a definition that is not there" [alias] [holder "Missing"] "core.syntax.decls"]
+
+def extCases : List TraitCase :=
+  let nat := c "Nat"
   let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
     { name, sig := { params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
       body := .ret (.const (.bool true)) [.term proof], expect }
-  let align := apps (c "Layout.align") [A]
-  let size := apps (c "Layout.size") [A]
-  [case "the alignment is a power of two" (eqN align (apps (c "pow2") [part "PSigma.fst"]))
-     (refl (c "Nat") align) "ok",
-   case "the size is a multiple of the alignment" (eqN size (apps (c "Nat.mul") [part "PSigma.snd", align]))
-     (refl (c "Nat") size) "ok",
-   case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
-   case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
+  let eq (ty x y : KTm) := apps (c "Eq" [1]) [ty, x, y]
+  [case "functions equal everywhere are equal"
+     (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
+       (.pi (.pi (.bound 3) (eq (.bound 3) (apps (.bound 2) [.bound 0]) (apps (.bound 1) [.bound 0])))
+         (eq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1)))))))
+     (c "funext") "ok",
+   -- `fun x => x` and itself, pointwise by `Eq.refl`
+   case "funext applies to a pointwise proof" (eq (.pi nat nat) (.lam nat (.bound 0)) (.lam nat (.bound 0)))
+     (apps (c "funext") [nat, nat, .lam nat (.bound 0), .lam nat (.bound 0),
+       .lam nat (apps (c "Eq.refl" [1]) [nat, .bound 0])]) "ok",
+   case "funext is for functions between types, not between universes"
+     (eq (.pi (.sort 1) (.sort 1)) (.lam (.sort 1) (.bound 0)) (.lam (.sort 1) (.bound 0)))
+     (apps (c "funext") [.sort 1, .sort 1, .lam (.sort 1) (.bound 0), .lam (.sort 1) (.bound 0),
+       .lam (.sort 1) (apps (c "Eq.refl" [2]) [.sort 1, .bound 0])]) "core.check.join"]
 
 /-! ## Declared propositions (RFC 0070, `core.decl.prop`) -/
 
@@ -3702,7 +4427,7 @@ def coverCases : List TraitCase :=
   let gridE := seqTy E (arrayRange E (.nat 3))
   let row (t : KTm) (i : Nat) (h : KTm) : KTm :=
     apps (c "List.get") [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
-  let n : Len := .word "n" 64
+  let n : Len := .param "n"
   let wide := arr n
   [ case "an array lent whole as a slice holds what the callee left" left
       (call "take" [.mut (part (loc "a") 0 3), .shr (loc "s")] "h" [] (done (v "h"))) "ok",
@@ -3725,15 +4450,15 @@ def coverCases : List TraitCase :=
       (main read (listOf sl (fin "b"))
         (apps (c "List.drop") [E, .nat 0, apps (c "List.take") [E, .nat 2, listOf three (v "a")]]))
       (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "ok",
-    -- erasure does not translate an array of a const length, so this one is
-    -- rejected, for `old`: were the array not covered, the message would
-    -- name `new`, and the compiler's checker is compared on the message
+    -- `new` holds and `old` does not: were the array not covered, the
+    -- message would name `new`, and the compiler's checker is compared on
+    -- the message
     case "an array of a const length lent whole, said to keep its old elements"
-      { params := [("n", .val, .int 64 false false), ("a", .mut, wide), ("s", .shr, sl)]
+      { typeParams := [{ name := "n", const := true }], params := [("a", .mut, wide), ("s", .shr, sl)]
         ret := .owned (.tuple [])
         gives := [("new", same (listOf wide (fin "a")) (listOf sl (v "s"))),
           ("old", same (listOf wide (fin "a")) (listOf wide (v "a")))] }
-      (call "take" [.mut (.range (loc "a") (ixc 0) (.copy (loc "n"))
+      (call "take" [.mut (.range (loc "a") (.const (.int 0 64 false true)) (.param "n")
           (apps (c "And.intro") [natLe (.nat 0) (lenTm n), natLe (lenTm n) (lenTm n),
             apps (c "Nat.zero_le'") [lenTm n], .app (c "Nat.le.refl") (lenTm n)])),
         .shr (loc "s")] "h" [] (.ret (.const .unit) [.term (v "h"), .term (v "h")])) "core.check.join",
@@ -3832,7 +4557,7 @@ def seqCases : List TraitCase :=
    case "another element of an array literal" (u32Main 3)
      (withArray 3 lit (readAt 1 (refl E32 (intConst 3 32 false)))) "core.check.join",
    case "an element of a repeated value" (u32Main 7)
-     (withArray 3 (.repeated (u32c 7) 3) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
+     (withArray 3 (.repeated (u32c 7) (.lit 3)) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
    case "the len of a range of an array, computed"
      { params := [], ret := .owned usz, gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat 2)))] }
      (.var "a" (.array u32 (.lit 4)) (.assign (loc "a") (.array u32 [u32c 1, u32c 2, u32c 3, u32c 4])
@@ -3911,12 +4636,272 @@ def slot (t : Ty) : Ty := .named "Slot" [t] [] []
 /-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
 `cases` into `Bool` is `true` (`isVariant`). -/
 def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
-  let shape : Shape := .enum "Slot" (.ofList
-    [("Empty", positional "Slot::Empty" []), ("Full", positional "Slot::Full" [.scalar A])])
+  let shape : Shape := .named "Slot" (.ofList [A])
   let arm (w : String) (fields : List KTm) : KTm :=
     fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
   .ty (eq (c "Bool") (.cases shape s (.lam (.shapeTy shape) (c "Bool")) 1 (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
     (c "Bool.true"))
+
+/-- `fn main() -> bool { let a = size_of<A>(); let b = size_of<B>();
+equal(a, b) # refl }`, where `equal` needs `@(a === b)`: accepted where the
+two sizes compute to one (`Kernel.layoutTerm`, `mach.value`). -/
+def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyParam := []) : TraitCase :=
+  let usize : Ty := .int 64 false true
+  let sizeOf : Sig :=
+    { typeParams := [{ name := "T", maybeLinear := true }], params := [], ret := .owned usize
+      intrinsic := some (.mem .sizeOf) }
+  let equal : Sig :=
+    { params := [("x", .val, usize), ("y", .val, usize)], ret := .owned .bool
+      needs := [{ name := "h", ty := .ty (eq (intTy 64 false) (v "x") (v "y")) }] }
+  let size (x : String) (T : Ty) (rest : S) : S :=
+    .var x usize (.assign (loc x) (.call { callee := .fn "size_of", types := [T] } [] [] [] []) rest)
+  let padded : StructDecl :=
+    { name := "Padded", fields := [("a", .int 8 false false), ("b", .int 32 false false), ("c", .int 8 false false)] }
+  -- `struct Link { v: u64, next: Ptr<Link> }`
+  let link : StructDecl :=
+    { name := "Link", fields := [("v", .int 64 false false), ("next", .ptr (.named "Link" [] [] []))] }
+  { name, expect, structs := [wrapDecl, padded, link]
+    enums := [slotDecl true, { slotDecl true with name := "Tagged", union := false }]
+    fns := [("pair_get", pairGetSig), ("size_of", sizeOf), ("equal", equal)]
+    bodies := [("pair_get", pairGetBody), ("equal", retBool true)]
+    sig := { typeParams, params := [], ret := .owned .bool }
+    body := size "a" A <| size "b" B <|
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "equal" }
+        [.val (.copy (loc "a")), .val (.copy (loc "b"))] [.term (refl (intTy 64 false) (v "%0"))] [] [])
+        (.ret (.copy (loc "r")) [])) }
+
+/-- A concrete type's size is computed, so two types have provably equal
+sizes where they are equal, whatever their snapshot types. -/
+def sizeCases : List TraitCase :=
+  let int (w : Nat) (s : Bool := false) (z : Bool := false) : Ty := .int w s z
+  let (u8, u32, u64) := (int 8, int 32, int 64)
+  let bytes (n : Nat) : Ty := .array u8 (.lit n)
+  let snap (T : Ty) : Ty := .logical (.ty (match T with | .int w s _ => intTy w s | _ => boolTy))
+  let tagged (T : Ty) : Ty := .named "Tagged" [T] [] []
+  let padded : Ty := .named "Padded" [] [] []
+  let T : Ty := .param "T"
+  let params : List TyParam := [{ name := "T" }, { name := "U" }]
+  let rejected := "core.check.call"
+  [sizeCase "usize has the size of the integer of the target's width" (int 64 false true) u64 "ok",
+   sizeCase "integers of one width have one size" u32 (int 32 true) "ok",
+   sizeCase "a float has the size of the integer of its width" (.float 32) u32 "ok",
+   sizeCase "integers of two widths have not one size" u32 u64 rejected,
+   sizeCase "four bytes have the size of one integer" (bytes 4) u32 "ok",
+   sizeCase "three bytes have not the size of one integer" (bytes 3) u32 rejected,
+   sizeCase "a pointer has the size of usize" (.ptr T) (int 64 false true) "ok" params,
+   sizeCase "a struct is laid out with padding" padded (bytes 12) "ok",
+   sizeCase "a struct is not the sum of its fields" padded (bytes 6) rejected,
+   sizeCase "a struct holding itself through a pointer has a size" (.named "Link" [] [] []) (bytes 16) "ok",
+   sizeCase "a generic struct at a known type has a size" (wrapOf u32) u32 "ok",
+   sizeCase "a tuple is laid out as a struct" (.tuple [u8, u32]) (bytes 8) "ok",
+   sizeCase "a union has the size of its largest variant" (slot u32) u32 "ok",
+   sizeCase "an enum has its tag's bytes too" (tagged u32) (bytes 8) "ok",
+   sizeCase "an enum's payload is at its own alignment" (tagged u64) (bytes 16) "ok",
+   sizeCase "a union has not the size of an enum with its variants" (slot u32) (tagged u32) rejected,
+   -- `Tagged` has a variant with nothing and one with `T`
+   sizeCase "a pointer or nothing is one pointer" (tagged (.ptr u8)) (.ptr u8) "ok",
+   sizeCase "a pointer at a type parameter or nothing is one pointer" (tagged (.ptr T)) (.ptr T) "ok" params,
+   sizeCase "a struct around one pointer or nothing is one pointer"
+     (tagged (.tuple [.tuple [], wrapOf (.ptr u8), snap u32])) (.ptr u8) "ok",
+   sizeCase "an integer as wide as a pointer keeps its enum's tag" (tagged u64) (.ptr u8) rejected,
+   sizeCase "two pointers keep their enum's tag" (tagged (.tuple [.ptr u8, .ptr u8])) (.array u64 (.lit 3)) "ok",
+   sizeCase "an enum stored as a pointer has no null left" (tagged (tagged (.ptr u8))) (.array u64 (.lit 2)) "ok",
+   sizeCase "a union's pointer keeps the tag of an enum around it" (tagged (slot (.ptr u8))) (.array u64 (.lit 2)) "ok",
+   -- a pointer would be stored with no tag, and a `u64` with one
+   sizeCase "an enum at a type parameter has no known size" (tagged T) (.tuple [u64, T]) rejected params,
+   sizeCase "an enum at a type parameter has one size" (tagged T) (tagged T) "ok" params,
+   sizeCase "logical parts have no size" (snap u32) (bytes 0) "ok",
+   sizeCase "a snapshot has not the size of its value" (snap u32) u32 rejected,
+   sizeCase "a tuple with a snapshot has the size of its other part" (.tuple [u32, snap u32]) u32 "ok",
+   sizeCase "a struct at a snapshot has not the size of one at its value" (wrapOf (snap u32)) (wrapOf u32) rejected,
+   sizeCase "a type parameter has one size" T T "ok" params,
+   sizeCase "a struct at a type parameter has one size" (wrapOf T) (wrapOf T) "ok" params,
+   sizeCase "two type parameters have not one size" T (.param "U") rejected params]
+
+/-- Lengths and sizes in `fn main<const n: usize>(p: [u8; n])`: a length that
+`main`'s type names is `main`'s, and one of a declaration or an implementation
+is the argument given for it, even where both are called `n`.
+`struct Hold<const n: usize> { x: F }` for a field `F` that is `[u8; n]` in
+the end. -/
+def lengthCases : List TraitCase :=
+  let bytes : Ty := .array u8 (.param "n")
+  let (n, five) : Ty × Ty := (.const (.param "n"), .const (.lit 5))
+  let params : List TyParam := [{ name := "n", const := true }]
+  let tag (n : Ty) : Ty := .named "Tag" [n] [] []
+  let hold (n : Ty) : Ty := .named "Hold" [n] [] []
+  let has : TraitDecl := { name := "Has", interface := flagTrait.interface, assocs := ["Out"] }
+  -- `impl<const n: usize> Has for Tag<n> { type Out = [u8; n]; }`
+  let hasImpl : Impl :=
+    { name := "has_tag", typeParams := params, ty := tag n, trait := "Has"
+      witness := star, assocTys := [("Out", bytes)] }
+  let out (n : Ty) : Ty := .assoc "Has" "Out" [tag n] [] [.impl "has_tag" [n] [] []]
+  let case (name : String) (field A B : Ty) (expect : String) : TraitCase :=
+    let t := sizeCase name A B expect
+    { t with
+      traits := [has], impls := [flagImpl, hasImpl]
+      structs := t.structs ++ [{ name := "Hold", typeParams := params, fields := [("x", field)] },
+        { name := "Tag", typeParams := params, fields := [], phantom := true }]
+      sig := { t.sig with typeParams := params, params := [("p", .val, bytes)] } }
+  -- `Any<|S: Has| ([u8; n], Ptr<S>)>`
+  let hidden : Ty := .any [([("Has", [])], false)] [] (.tuple [bytes, .ptr (.param (anyBinder 0 0))])
+  let rejected := "core.check.call"
+  [case "a struct at the caller's array has one size" bytes (wrapOf bytes) (wrapOf bytes) "ok",
+   case "a field's length is not the caller's" bytes (hold five) (wrapOf bytes) rejected,
+   case "a field's length is the argument" bytes (hold five) (.array u8 (.lit 5)) "ok",
+   case "a field's length is the caller's where it is the argument" bytes (hold n) (wrapOf bytes) "ok",
+   case "a field's length behind an associated type is not the caller's" (out n) (hold five) (wrapOf bytes) rejected,
+   case "a field's length in a trait value is not the caller's" hidden (hold five) (hold n) rejected,
+   case "an implementation's length is not the caller's" bytes (out five) (wrapOf bytes) rejected,
+   case "an implementation's length is the argument" bytes (out five) (.array u8 (.lit 5)) "ok"]
+
+/-- What a target fixes of layouts: the width of its pointers and how it
+aligns scalars. -/
+structure Machine where
+  word : Nat
+  align : ScalarAlign := {}
+
+/-- `fn main() -> usize gives(@(layout_size::<A>() === n)) { size_of::<A>() }`
+on `machine`, or the same of the alignment: `n` is what the proof is told and
+what a run gives, where it is accepted. One that is not `built` has a run-time
+type that is declared with a number that is no alignment. -/
+structure MachineCase where
+  name : String
+  machine : Machine
+  A : Ty
+  op : MemOp
+  n : Nat
+  structs : List StructDecl := []
+  expect : String := "ok"
+  built : Bool := true
+
+/-- `struct After<T> { a: u8, b: T }`: `b` starts at `T`'s alignment. -/
+def afterDecl : StructDecl :=
+  { name := "After", typeParams := [{ name := "T" }], fields := [("a", .int 8 false false), ("b", .param "T")] }
+
+def machineProgram (P : Program) (t : MachineCase) : Program :=
+  let usize : Ty := .int t.machine.word false true
+  let query : Sig :=
+    { typeParams := [{ name := "T", maybeLinear := true }], params := [], ret := .owned usize
+      intrinsic := some (.mem t.op) }
+  let at_ (gives : List (String × KTy)) (proofs : List (LArg KTm KTy)) : Program :=
+    traitProgram { P with pointerWidth? := some t.machine.word, scalarAlign := t.machine.align }
+      -- `struct Word { a: u8, b: usize }`
+      { name := t.name
+        structs := [afterDecl, { name := "Word", fields := [("a", .int 8 false false), ("b", usize)] }] ++ t.structs
+        enums := [{ slotDecl true with name := "Tagged", union := false }]
+        fns := [("pair_get", pairGetSig), ("query", query)], sig := { params := [], ret := .owned usize, gives }
+        body := .var "n" usize (.assign (loc "n") (.call { callee := .fn "query", types := [t.A] } [] [] [] [])
+          (.ret (.copy (loc "n")) proofs))
+        expect := t.expect }
+  let Q := at_ [] []
+  let of := if t.op == .sizeOf then "Layout.size" else "Layout.align"
+  let known := apps (c "Eq" [1]) [c "Nat", apps (c of) [.nat Q.maxSize, layoutTerm Q t.A], .nat t.n]
+  at_ [("pf", .ty known)] [.term (refl (c "Nat") (.nat t.n))]
+
+/-- Proofs and runs know each target's own layouts (`mach.value`): an
+integer or a float of 64 bits is aligned to 4 bytes by i686's C compiler,
+one of 128 bits to 8 by s390x's. The two have opposite pointer widths. -/
+def machineCases : List MachineCase :=
+  let i686 : Machine := { word := 32, align := { u64 := 4, f64 := 4 } }
+  let armv7 : Machine := { word := 32 }
+  let s390x : Machine := { word := 64, align := { u128 := 8 } }
+  let x86_64 : Machine := { word := 64 }
+  let int (w : Nat) (s : Bool := false) : Ty := .int w s false
+  let after (T : Ty) : Ty := .named "After" [T] [] []
+  let tagged (T : Ty) : Ty := .named "Tagged" [T] [] []
+  -- a type's size and alignment on a target
+  let both (target : String) (machine : Machine) (type : String) (A : Ty) (size align : Nat) : List MachineCase :=
+    [{ name := s!"on {target}, the size of {type}", machine, A, op := .sizeOf, n := size },
+     { name := s!"on {target}, the alignment of {type}", machine, A, op := .alignOf, n := align }]
+  let wrong (target : String) (machine : Machine) (type : String) (A : Ty) (op : MemOp) (n : Nat) : MachineCase :=
+    { name := s!"on {target}, {if op == .sizeOf then "the size" else "the alignment"} of {type} is not {n}"
+      machine, A, op, n, expect := "core.check.join" }
+  let refused (name : String) (machine : Machine) : MachineCase :=
+    { name, machine, A := int 32, op := .sizeOf, n := 4, expect := "core.syntax.decls" }
+  both "i686" i686 "a u64" (int 64) 8 4 ++
+  both "i686" i686 "a u64 after a byte" (after (int 64)) 12 4 ++
+  both "i686" i686 "an f64 after a byte" (after (.float 64)) 12 4 ++
+  both "i686" i686 "an i128 after a byte" (after (int 128 true)) 32 16 ++
+  both "i686" i686 "an enum with a u64" (tagged (int 64)) 12 4 ++
+  both "i686" i686 "three u64s" (.array (int 64) (.lit 3)) 24 4 ++
+  both "i686" i686 "a usize after a byte" (.named "Word" [] [] []) 8 4 ++
+  both "armv7" armv7 "a u64 after a byte" (after (int 64)) 16 8 ++
+  both "armv7" armv7 "an enum with an f64" (tagged (.float 64)) 16 8 ++
+  both "s390x" s390x "a u128" (int 128) 16 8 ++
+  both "s390x" s390x "a u128 after a byte" (after (int 128)) 24 8 ++
+  both "s390x" s390x "a u64 after a byte" (after (int 64)) 16 8 ++
+  both "s390x" s390x "a usize after a byte" (.named "Word" [] [] []) 16 8 ++
+  both "x86-64" x86_64 "a u128 after a byte" (after (int 128)) 32 16 ++
+  [wrong "i686" i686 "a u64 after a byte" (after (int 64)) .sizeOf 16,
+   wrong "i686" i686 "a u64" (int 64) .alignOf 8,
+   wrong "s390x" s390x "a u128 after a byte" (after (int 128)) .sizeOf 32,
+   wrong "armv7" armv7 "a u64 after a byte" (after (int 64)) .sizeOf 12,
+   refused "a u64 is aligned as a usize of its width" { word := 64, align := { u64 := 4 } },
+   refused "an alignment is a power of two" { word := 32, align := { u64 := 6 } },
+   refused "an alignment is not over the size" { word := 32, align := { u128 := 32 } },
+   refused "an alignment is not 0" { word := 32, align := { f64 := 0 } }]
+
+/-- `#[repr(align(A))] struct At<T, const A: usize> { v: T }` and
+`#[repr(align(64))] struct Line { n: u32 }` (`layout.repr.align`). -/
+def atDecl : StructDecl :=
+  { name := "At", typeParams := [{ name := "T" }, { name := "A", const := true }], fields := [("v", .param "T")]
+    align := some (.param "A") }
+def lineDecl : StructDecl := { name := "Line", fields := [("n", .int 32 false false)], align := some (.lit 64) }
+
+/-- A declared alignment raises a struct's and rounds its size up, where it is
+a power of two over what its fields ask for and the struct has bytes. A number
+that is no alignment changes nothing in a proof, and is not built. -/
+def alignCases : List MachineCase :=
+  let u8 : Ty := .int 8 false false
+  let ptr : Ty := .ptr u8
+  let bytes (n : Nat) : Ty := .array u8 (.lit n)
+  let at_ (T : Ty) (n : Nat) : Ty := .named "At" [T, .const (.lit n)] [] []
+  let line : Ty := .named "Line" [] [] []
+  let tagged (T : Ty) : Ty := .named "Tagged" [T] [] []
+  let structs := [atDecl, lineDecl]
+  let i686 : Machine := { word := 32, align := { u64 := 4, f64 := 4 } }
+  let both (type : String) (A : Ty) (size align : Nat) (machine : Machine := { word := 64 }) : List MachineCase :=
+    [{ name := s!"the size of {type}", machine, A, op := .sizeOf, n := size, structs },
+     { name := s!"the alignment of {type}", machine, A, op := .alignOf, n := align, structs }]
+  let unbuilt (type : String) (n : Nat) : List MachineCase :=
+    (both type (at_ u8 n) 1 1).map ({ · with built := false })
+  let wrong (type : String) (A : Ty) (op : MemOp) (n : Nat) : MachineCase :=
+    { name := s!"{if op == .sizeOf then "the size" else "the alignment"} of {type} is not {n}"
+      machine := { word := 64 }, A, op, n, structs, expect := "core.check.join" }
+  both "a byte aligned to 16" (at_ u8 16) 16 16 ++
+  both "17 bytes aligned to 16" (at_ (bytes 17) 16) 32 16 ++
+  both "a u32 aligned to 64" line 64 64 ++
+  both "a pointer aligned to 4" (at_ ptr 4) 8 8 ++
+  unbuilt "a byte aligned to 3" 3 ++
+  unbuilt "a byte aligned to 0" 0 ++
+  both "a byte aligned to the most there is" (at_ u8 (2 ^ 28)) (2 ^ 28) (2 ^ 28) ++
+  unbuilt "a byte aligned to more than there is" (2 ^ 29) ++
+  both "no bytes aligned to 16" (at_ (bytes 0) 16) 0 1 ++
+  both "an aligned struct after a byte" (.named "After" [at_ u8 16] [] []) 32 16 ++
+  both "three aligned structs" (.array line (.lit 3)) 192 64 ++
+  both "an aligned struct in one aligned to less" (at_ line 16) 64 64 ++
+  -- nothing is left of a pointer's bytes for null to be told by
+  both "an enum with a pointer aligned to 64" (tagged (at_ ptr 64)) 128 64 ++
+  both "an enum with a pointer aligned to 8" (tagged (at_ ptr 8)) 8 8 ++
+  both "a u64 aligned to 8 on i686" (at_ (.int 64 false false) 8) 8 8 i686 ++
+  [wrong "a byte aligned to 16" (at_ u8 16) .sizeOf 1,
+   wrong "a byte aligned to 16" (at_ u8 16) .alignOf 1,
+   wrong "a byte aligned to 3" (at_ u8 3) .alignOf 3]
+
+/-- The same of `At<T, A>` in `fn main<T, const A: usize>`: its layout is a
+function of the two and nothing else is known of it. -/
+def openAlignCases : List TraitCase :=
+  let at_ (T : Ty) (A : Len) : Ty := .named "At" [T, .const A] [] []
+  let u8 : Ty := .int 8 false false
+  let case (name : String) (A B : Ty) (expect : String) (decl : StructDecl := atDecl) : TraitCase :=
+    let t := sizeCase name A B expect [{ name := "T" }, { name := "A", const := true }]
+    { t with structs := t.structs ++ [decl] }
+  [case "a struct aligned to a const parameter has one size" (at_ u8 (.param "A")) (at_ u8 (.param "A")) "ok",
+   case "one aligned to a const parameter has not the size of its field" (at_ u8 (.param "A")) u8 "core.check.call",
+   case "one at a type parameter has not the size of its field" (at_ (.param "T") (.lit 16)) (.param "T")
+     "core.check.call",
+   case "an alignment names no parameter" u8 u8 "core.check.const" { atDecl with align := some (.param "B") },
+   case "an alignment names a type parameter" u8 u8 "core.check.const" { atDecl with align := some (.param "T") }]
 
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
@@ -3986,8 +4971,15 @@ def programs (base : Program) : List (String × Program) :=
   placeProofCases.map (fun t => (s!"tuples of places, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
-  lengthCases.map (fun t => (s!"array lengths, {t.name}", traitProgram P t)) ++
+  arrayLengthCases.map (fun t => (s!"array lengths, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
+  sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
+  lengthCases.map (fun t => (s!"size at a length, {t.name}", traitProgram P t)) ++
+  machineCases.map (fun t => (s!"layout of a target, {t.name}", machineProgram P t)) ++
+  alignCases.map (fun t => (s!"declared alignment, {t.name}", machineProgram P t)) ++
+  openAlignCases.map (fun t => (s!"declared alignment, {t.name}", traitProgram P t)) ++
+  extCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
+  orderCases.map (fun t => (s!"admission order, {t.name}", traitProgram P t)) ++
   propCases.map (fun t => (s!"declared propositions, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++

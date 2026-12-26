@@ -8,9 +8,11 @@
 
 mod advance;
 mod associated;
+mod births;
 mod check;
 pub mod codes;
 mod coherence;
+mod count;
 mod defaults;
 mod exposure;
 mod finite;
@@ -20,7 +22,6 @@ mod function_table;
 mod growth;
 pub mod identity;
 mod image;
-pub use image::LibrarySignatures;
 pub mod items;
 pub mod keys;
 mod live;
@@ -39,17 +40,16 @@ pub mod ty;
 pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp};
+pub use image::LibrarySignatures;
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use select::{Selected, check_selected, provisional_body};
-pub use ty::{
-    ArrayLen, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
-};
+pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
-use crate::ty::FastMap;
+use crate::ty::{FastMap, Store};
 use items::Reader;
 use live::Snapshot;
 use proverb_layered::Pages;
@@ -96,9 +96,13 @@ pub struct Checked {
     /// the types found in the logical code of its value, if they were kept
     /// and it has any (`type Bound<p: Prop> = @p;`)
     pub associated: Vec<Vec<Option<Body>>>,
-    /// for each struct whose field types hold logical code, the types found
-    /// in it (`small: @(n < 100)`), if they were kept
-    pub structs: FastMap<ItemId, Body>,
+    /// for each struct whose field types hold logical code, and each static
+    /// whose type does, the types found in it (`small: @(n < 100)`), if they
+    /// were kept
+    pub written_types: FastMap<ItemId, Body>,
+    /// for each implementation whose header holds logical code, the types
+    /// found in it (`for Grant<T, a, {full()}>`), if they were kept
+    pub impl_headers: FastMap<usize, Body>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Pages<Option<replay::Revision>>,
     /// The identities stored results are filed under, when checked with
@@ -620,7 +624,8 @@ enum Job {
     Header(typed_out::Header),
     Function(usize),
     Associated(usize, usize),
-    Struct(ItemId),
+    Types(ItemId),
+    ImplHeader(usize),
 }
 
 /// What a job finds.
@@ -777,8 +782,8 @@ fn run(
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
-    // Export jobs are sorted by construction. The two remaining variants
-    // only occur in batch mode, which never does a reverse lookup.
+    // Export jobs are sorted by construction. The other variants only occur
+    // in batch mode, which never does a reverse lookup.
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
@@ -807,17 +812,16 @@ fn run(
                 for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
                     if !skipped(bound.file) {
                         jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+                        jobs.push(Job::ImplHeader(i));
                     }
                 }
-                let mut struct_items: Vec<ItemId> = sigs
-                    .adts
-                    .iter()
-                    .filter(|(_, s)| !skipped(s.file))
-                    .map(|(&id, _)| id)
+                let mut items: Vec<ItemId> = (sigs.adts.iter().map(|(&id, _)| id))
+                    .chain(sigs.values.iter().map(|(&id, _)| id))
+                    .filter(|&id| !skipped(resolved.world.item(id).file))
                     .chain(declared_props(resolved, &sigs, |file| !skipped(file)))
                     .collect();
-                struct_items.sort_by_key(|id| id.0);
-                jobs.extend(struct_items.into_iter().map(Job::Struct));
+                items.sort_by_key(|id| id.0);
+                jobs.extend(items.into_iter().map(Job::Types));
             }
             Arc::new(jobs)
         },
@@ -827,8 +831,8 @@ fn run(
         let (file, node) = match jobs[index] {
             Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
             Job::Header(h) => h.source(resolved, &sigs),
-            Job::Associated(i, _) => (sigs.impls[i].file, sigs.impls[i].node),
-            Job::Struct(id) => {
+            Job::Associated(i, _) | Job::ImplHeader(i) => (sigs.impls[i].file, sigs.impls[i].node),
+            Job::Types(id) => {
                 return identities
                     .item_identity(id)
                     .unwrap_or_else(|| identities.file(resolved.world.item(id).file));
@@ -968,9 +972,10 @@ fn run(
                 let mut tree = None;
                 let reads = noted(header.source(resolved, &sigs), &mut || {
                     match header {
-                        typed_out::Header::Adt(id) => result = check::check_struct(&cx, id),
-                        typed_out::Header::Prop(id) => {
-                            result = check::props::check_prop(&cx, id);
+                        typed_out::Header::Adt(id)
+                        | typed_out::Header::Static(id)
+                        | typed_out::Header::Prop(id) => {
+                            result = check::check_written_types(&cx, id);
                         }
                         typed_out::Header::Impl(i) => {
                             for k in 0..sigs.impls[i].associated.len() {
@@ -1004,10 +1009,12 @@ fn run(
             Job::Associated(i, k) => {
                 return Found::of(check::check_associated(&cx, ImplId(i as u32), k));
             }
-            Job::Struct(id) if sigs.props.contains_key(&id) => {
-                return Found::of(check::props::check_prop(&cx, id));
+            Job::Types(id) => {
+                return Found::of(check::check_written_types(&cx, id));
             }
-            Job::Struct(id) => return Found::of(check::check_struct(&cx, id)),
+            Job::ImplHeader(i) => {
+                return Found::of(check::check_impl_header(&cx, ImplId(i as u32)));
+            }
         };
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
@@ -1311,7 +1318,7 @@ fn run(
             let at = match job {
                 Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
                 Job::Header(header) => header.source(resolved, &sigs),
-                Job::Associated(..) | Job::Struct(_) => return None,
+                Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => return None,
             };
             base.positions.get(&at).copied()
         };
@@ -1338,6 +1345,10 @@ fn run(
             if !given.is_empty() {
                 next.reports.jobs.insert(index, given);
             }
+            if let Job::Header(_) = jobs[index] {
+                let made = std::mem::take(&mut found.result.callees);
+                next.reports.header_calls(index, base.sites[index].0, made);
+            }
             if let Job::Function(i) = jobs[index] {
                 let at = (sigs.fns[i].file, sigs.fns[i].node);
                 calls.push((at, i));
@@ -1352,7 +1363,12 @@ fn run(
             .chain(gone.map(|(at, calls)| (*at, &calls[..], &[][..])))
             .collect();
         let imports = &base.reports.imports;
-        next.reports.imports = imports.revise(resolved, &sigs, &edited, &next.calls);
+        let headers = &next.reports.header_calls;
+        next.reports.imports = if *headers == base.reports.header_calls {
+            imports.revise(resolved, &sigs, &edited, &next.calls, headers)
+        } else {
+            live::TraitImports::new(resolved, &sigs, next.calls.iter(), headers)
+        };
         let changed: Vec<_> = calls.iter().map(|&(_, i)| FnId(i as u32)).collect();
         failed |= !next.exposures.allows(resolved, &sigs, &changed);
         if failed {
@@ -1377,7 +1393,8 @@ fn run(
                 exported_calls: Some(next.calls),
                 logical: vec![],
                 associated: vec![],
-                structs: FastMap::default(),
+                written_types: FastMap::default(),
+                impl_headers: FastMap::default(),
                 revisions: next.revisions,
                 identities: Some(identities.clone()),
                 incremental: Some(next.incremental),
@@ -1501,7 +1518,8 @@ fn run(
                 exported_calls: Some(next.calls),
                 logical: vec![],
                 associated: vec![],
-                structs: FastMap::default(),
+                written_types: FastMap::default(),
+                impl_headers: FastMap::default(),
                 revisions: next.revisions,
                 identities: Some(identities.clone()),
                 incremental: Some(next.incremental),
@@ -1627,7 +1645,9 @@ fn run(
     let site = |job: Job| match job {
         Job::Header(header) => header.source(resolved, &sigs),
         Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
-        Job::Associated(..) | Job::Struct(_) => unreachable!("a job of an export"),
+        Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => {
+            unreachable!("a job of an export")
+        }
     };
     let only_jobs_report = files.iter().all(|f| f.diags.is_empty());
     let mut body_keys: Vec<_> = (0..count).map(|_| None).collect();
@@ -1640,7 +1660,8 @@ fn run(
             .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
             .collect()
     };
-    let mut structs = FastMap::default();
+    let mut written_types = FastMap::default();
+    let mut impl_headers = FastMap::default();
     let mut exported = export.then(|| Vec::with_capacity(jobs.len()));
     let mut exported_functions = 0;
     let mut reused_exports = 0;
@@ -1719,15 +1740,23 @@ fn run(
                 }
                 match jobs[index] {
                     Job::Header(h) => {
+                        let (file, _) = h.source(resolved, &sigs);
+                        reports.header_calls(index, file, r.callees);
                         if let Some(tree) = tree {
-                            let (file, _) = h.source(resolved, &sigs);
                             exported.as_mut().unwrap().push((file.0, tree));
                         }
                     }
                     Job::Associated(i, k) => associated[i][k] = r.logical,
-                    Job::Struct(item) => {
+                    Job::Types(item) => {
+                        reports.header_calls(index, resolved.world.item(item).file, r.callees);
                         if let Some(body) = r.logical {
-                            structs.insert(item, body);
+                            written_types.insert(item, body);
+                        }
+                    }
+                    Job::ImplHeader(i) => {
+                        reports.header_calls(index, sigs.impls[i].file, r.callees);
+                        if let Some(body) = r.logical {
+                            impl_headers.insert(i, body);
                         }
                     }
                     Job::Function(i) => {
@@ -1802,8 +1831,9 @@ fn run(
     }
     let exposing = exposures.check(resolved, &sigs, &mut files);
     failed.extend(exposing.into_iter().map(|id| Job::Function(id.0 as usize)));
-    reports.imports = live::TraitImports::new(resolved, &sigs, callees.iter());
-    for (file, d) in reports.imports.unused(resolved) {
+    reports.imports =
+        live::TraitImports::new(resolved, &sigs, callees.iter(), &reports.header_calls);
+    for (file, d) in reports.imports.unused(resolved, skipped) {
         files[file.0 as usize].diags.push(d);
     }
     files.iter_mut().for_each(FileTypes::order);
@@ -1837,7 +1867,8 @@ fn run(
         exported_calls: export.then(|| callees.into()),
         logical,
         associated,
-        structs,
+        written_types,
+        impl_headers,
         revisions: revisions.into(),
         identities: table.as_ref().map(|table| table.identities.clone()),
         incremental: table.map(|revisions| Incremental {
@@ -2140,16 +2171,18 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 10] = [
+    const PASSES: [Pass; 12] = [
         classes,
         growth::check,
         own_clashes,
         coherence::check,
         drop_heads,
+        const_heads,
         members::check,
         founded::requirements,
         defaults::check,
         foreign::trusted_roots,
+        births::check,
         contract_permissions,
     ];
     proverb_resolve::in_parallel(PASSES.len(), threads, |i| PASSES[i](reader, sigs)).concat()
@@ -2387,7 +2420,7 @@ pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> 
 /// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
 /// such types, a logical declaration or one that derives `Phantom`.
 /// `None`: not known here.
-fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
+pub fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         k if k.logical() => Some(true),
@@ -2573,6 +2606,23 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
         out.extend(phantom_parts(reader, sigs, adt));
+        // The caller must be able to write the empty constructor and
+        // discard the temporary. Even proof fields would need evidence.
+        if adt.ambient
+            && (adt.kind != AdtKind::Struct
+                || adt.foreign
+                || !matches!(reader.item(adt.item).vis, proverb_resolve::Vis::Public)
+                || !adt.fields.is_empty()
+                || !adt.indices.is_empty()
+                || adt.logical
+                || adt.not_discard
+                || sigs.drop_impl(adt.item).is_some())
+        {
+            out.push((adt.file, Diagnostic::new(codes::INVALID_AMBIENT,
+                format!("cannot derive `Ambient` for `{}`", adt.name), adt.class_span,
+                "expected a public, fieldless runtime struct without indices, `!Discard` or `Drop`")
+                .help("pass the permission through the caller's `needs` instead")));
+        }
         if adt.logical || adt.kind == AdtKind::Union {
             continue;
         }
@@ -2823,6 +2873,98 @@ fn class_bounds(
 
 fn same_set<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     a.iter().all(|x| b.contains(x)) && b.iter().all(|x| a.contains(x))
+}
+
+/// The const arguments a type gives to structs and enums.
+fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
+    let mut each = |l| {
+        for i in 0..store.len(l) {
+            const_arguments(store, sigs, store.at(l, i), out);
+        }
+    };
+    match store.kind(ty) {
+        Kind::Adt(id, l) => {
+            let generics = sigs.adts.get(&id).map_or(&[][..], |a| &a.generics);
+            for i in 0..store.len(l) {
+                match generics.get(i) {
+                    Some(g) if g.counts => out.push(store.at(l, i)),
+                    _ => const_arguments(store, sigs, store.at(l, i), out),
+                }
+            }
+        }
+        Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => each(l),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+            const_arguments(store, sigs, e, out);
+        }
+        Kind::Arrow(a, b) => {
+            const_arguments(store, sigs, a, out);
+            const_arguments(store, sigs, b, out);
+        }
+        Kind::FnPtr(l, r, _) => {
+            each(l);
+            const_arguments(store, sigs, r, out);
+        }
+        _ => {}
+    }
+}
+
+/// In the head of an implementation each const argument of a struct or
+/// enum is a const parameter, written once (`gen.impl.const`): a type's
+/// methods and implementations are the same whatever its numbers are.
+fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for imp in sigs.pending_impls().into_iter().map(|i| &sigs.impls[i]) {
+        let node = reader.node(imp.file, imp.node);
+        let written: Vec<_> = node
+            .children()
+            .filter(|c| items::is_type_node(c.kind()))
+            .collect();
+        let mut seen = Vec::new();
+        let arguments = imp.interface_args.as_deref().unwrap_or_default();
+        let heads = [
+            (written.last(), std::slice::from_ref(&imp.self_ty)),
+            (written.first(), arguments),
+        ];
+        for (at, types) in heads {
+            let Some(at) = at else { continue };
+            let mut consts = Vec::new();
+            for &ty in types {
+                const_arguments(&sigs.interner, sigs, ty, &mut consts);
+            }
+            // the first wrong one of each type is reported
+            for a in consts {
+                let (message, label) = match sigs.interner.kind(a) {
+                    Kind::Numeral(n) => (
+                        "a const argument in the head of an implementation is a const parameter"
+                            .to_string(),
+                        format!("this names the number {n}"),
+                    ),
+                    Kind::Param(i) if seen.contains(&a) => {
+                        let name = imp.generics.get(i as usize).map_or("_", |g| &g.name);
+                        (
+                            format!(
+                                "the const parameter `{name}` is written twice in the head of an implementation"
+                            ),
+                            format!("`{name}` stands for two const arguments"),
+                        )
+                    }
+                    Kind::Param(_) => {
+                        seen.push(a);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                out.push((
+                    imp.file,
+                    Diagnostic::new(codes::CONST_ARGUMENT_IN_HEAD, message, at.span(), label)
+                        .note("an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number")
+                        .help("give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`"),
+                ));
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// A `Drop` implementation is for its type at the type's own parameters,
@@ -3162,15 +3304,11 @@ pub(crate) fn show_in(
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(ArrayLen::Lit(n))) => {
-            format!("[{}; {n}]", show_in(reader, i, generics, e))
-        }
-        Kind::Array(e, Some(ArrayLen::Param(k))) => format!(
+        Kind::Array(e, n) => format!(
             "[{}; {}]",
             show_in(reader, i, generics, e),
-            generics.get(k as usize).map_or("_", |g| g.name.as_str())
+            show_in(reader, i, generics, n)
         ),
-        Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {
             let name = &reader.resolved().world.item(id).name;
@@ -3207,6 +3345,8 @@ pub(crate) fn show_in(
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+        Kind::Numeral(n) => n.to_string(),
+        Kind::Constant(id) => reader.item(id).name.clone(),
         // `<X as Tr<B..>>::N`
         Kind::Associated(tr, member, l, own) => {
             let parts = list(l);

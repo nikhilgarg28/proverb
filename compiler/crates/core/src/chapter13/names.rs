@@ -42,7 +42,7 @@ pub(super) fn body(name: &str, body: &Stmt) -> Chk<()> {
 pub(super) fn structure(d: &StructDecl) -> Chk<()> {
     check(&d.name, |f| {
         type_params(&d.type_params, f);
-        d.indices.iter().for_each(|x| f(x));
+        typed(&d.indices, f);
     })
 }
 

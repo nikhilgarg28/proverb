@@ -48,6 +48,22 @@ impl<'a> From<&'a SavedUse> for InstanceUse<'a> {
     }
 }
 
+/// Whether a type is built from a declared type or an associated one.
+fn names_a_type(t: &Ty) -> bool {
+    match t {
+        Ty::Named { .. } | Ty::Assoc { .. } => true,
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+            names_a_type(t)
+        }
+        Ty::Any { body, .. } => names_a_type(body),
+        Ty::Tuple { elems, .. } => elems.iter().any(names_a_type),
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            names_a_type(ret) || params.iter().any(names_a_type)
+        }
+        _ => false,
+    }
+}
+
 /// A body with its name. Elaboration, the program and what a check knows of
 /// the program before it hold the same ones.
 pub type SharedBody = Arc<Named>;
@@ -58,6 +74,8 @@ pub(crate) struct Mapped {
     range: Range<usize>,
     store: Arc<Frozen>,
     imports: Vec<SavedUse>,
+    /// The types it writes that name a declared type.
+    types: Vec<Ty>,
     value: OnceLock<Box<Named>>,
 }
 
@@ -256,6 +274,18 @@ impl Bodies {
             Row::Image(v) => v.imports.iter().for_each(|u| visit(Ask::Needs(u.into()))),
         }
     }
+    /// The types a body writes that name a declared type or an associated
+    /// one, in any order.
+    pub fn written_types<'a>(&'a self, i: usize, mut visit: impl FnMut(&'a Ty)) {
+        match &self.0[i] {
+            Row::Local(v) => v.1.written_types(&mut |t| {
+                if names_a_type(t) {
+                    visit(t)
+                }
+            }),
+            Row::Image(v) => v.types.iter().for_each(visit),
+        }
+    }
     /// This table with no more than the library's rows.
     pub(crate) fn library(&self) -> Self {
         Self(self.0.frozen_prefix())
@@ -325,7 +355,7 @@ impl Ids for References {
 #[derive(Serialize, Deserialize)]
 struct Record<'a> {
     name: String,
-    projection: Option<(References, Vec<SavedUse>)>,
+    projection: Option<(References, Vec<SavedUse>, Vec<Ty>)>,
     // Always last. Its end is the start of the next record.
     #[serde(borrow)]
     bytes: &'a [u8],
@@ -350,7 +380,13 @@ impl Bodies {
             let projection = (!whole).then(|| {
                 let mut ids = References::default();
                 stmt.clone().ids(&mut ids);
-                (ids, imports)
+                let mut types: Vec<Ty> = vec![];
+                stmt.written_types(&mut |t| {
+                    if names_a_type(t) && !exactly(|| types.contains(t)) {
+                        types.push(t.clone());
+                    }
+                });
+                (ids, imports, types)
             });
             let bytes = postcard::to_allocvec(stmt)?;
             out = postcard::to_extend(
@@ -382,7 +418,7 @@ impl Bodies {
                     record.name,
                     postcard::from_bytes(record.bytes).ok()?,
                 ))),
-                Some((_, imports)) => {
+                Some((_, imports, types)) => {
                     let stop = end - tail.len();
                     let start = stop.checked_sub(record.bytes.len())?;
                     Row::Image(Arc::new(Mapped {
@@ -391,6 +427,7 @@ impl Bodies {
                         range: start..stop,
                         store: store.clone(),
                         imports,
+                        types,
                         value: OnceLock::new(),
                     }))
                 }

@@ -2,14 +2,16 @@
 //! prefix instead resumes its own numbering and has already run the
 //! declaration passes. Keep those outputs together with its signatures.
 use super::{
-    DeclStart, Diagnostic, FastMap, FileId, GenericKind, ItemId, List, Sigs, Ty, TypesPrefix,
-    associated, finite, identity, items, record, replay,
+    DeclStart, Diagnostic, FastMap, FileId, GenericKind, ItemId, Sigs, Ty, TypesPrefix, associated,
+    finite, identity, items, record, replay, ty,
 };
 use proverb_resolve::StdPrefix;
 use std::sync::Arc;
 
+/// What [`Sigs`] leaves out where it is written: all but the indices by
+/// implementation, which are made again.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Tables {
+struct Rest {
     held_inline: finite::HeldInline,
     invalid_associated_traits: std::collections::HashSet<ItemId>,
     short_heads: associated::HeadIndex,
@@ -23,33 +25,82 @@ struct Tables {
     aliases: record::ItemTable<(FileId, u32)>,
     defaults: record::Map<record::AtKey, Ty>,
     diags: Vec<(FileId, Diagnostic)>,
-    lists: Vec<List>,
+    arena: ty::Resume,
+}
+
+impl Rest {
+    fn of(sigs: &Sigs) -> Rest {
+        // Every field is named, so that a new one has to say where it goes.
+        let Sigs {
+            held_inline,
+            invalid_associated_traits,
+            short_heads,
+            identities,
+            foreign_aliases,
+            interner,
+            model_trait,
+            list_adt,
+            drop_trait,
+            unreachable,
+            coherence_parameters,
+            aliases,
+            defaults,
+            diags,
+            // written with `Sigs`, the functions as rows of their own
+            self_requiring_traits: _,
+            target: _,
+            typed_trait: _,
+            adts: _,
+            fns: _,
+            traits: _,
+            fn_of_item: _,
+            local_fns: _,
+            impls: _,
+            values: _,
+            props: _,
+            interface_fns: _,
+            // set by `items::Merged::done`
+            solver: _,
+            done_files: _,
+            done_fns: _,
+            // of a session's program, never of a library
+            pending: _,
+            report_reads: _,
+            // made by `items::index_impls`
+            impls_of: _,
+            adt_methods: _,
+            impls_of_trait: _,
+            primitive_methods: _,
+            derived_methods: _,
+        } = sigs;
+        Rest {
+            held_inline: held_inline.clone(),
+            invalid_associated_traits: invalid_associated_traits.clone(),
+            short_heads: (**short_heads).clone(),
+            identities: identities.library().clone(),
+            foreign_aliases: foreign_aliases.clone(),
+            model_trait: *model_trait,
+            list_adt: *list_adt,
+            drop_trait: *drop_trait,
+            unreachable: *unreachable,
+            coherence_parameters: coherence_parameters.clone(),
+            aliases: aliases.clone(),
+            defaults: defaults.clone(),
+            diags: diags.clone(),
+            arena: interner.to_resume(),
+        }
+    }
 }
 
 impl TypesPrefix {
     /// Written once when building the toolchain image. The secondary
     /// method indices are cheap to derive from the stored impls.
     pub fn encode_library(&self) -> Result<Vec<u8>, postcard::Error> {
-        let s = self.merged.signatures();
-        let tables = Tables {
-            held_inline: s.held_inline.clone(),
-            invalid_associated_traits: s.invalid_associated_traits.clone(),
-            short_heads: (*s.short_heads).clone(),
-            identities: s.identities.library().clone(),
-            foreign_aliases: s.foreign_aliases.clone(),
-            model_trait: s.model_trait,
-            list_adt: s.list_adt,
-            drop_trait: s.drop_trait,
-            unreachable: s.unreachable,
-            coherence_parameters: s.coherence_parameters.clone(),
-            aliases: s.aliases.clone(),
-            defaults: s.defaults.clone(),
-            diags: s.diags.clone(),
-            lists: s.interner.frozen_lists(),
-        };
-        let mut header = s.clone();
+        let sigs = self.merged.signatures();
+        let rest = Rest::of(sigs);
+        let mut header = sigs.clone();
         let functions = std::mem::take(&mut header.fns);
-        let mut bytes = postcard::to_allocvec(&(header, &self.reports, tables))?;
+        let mut bytes = postcard::to_allocvec(&(header, &self.reports, rest))?;
         functions.write_image(&mut bytes)?;
         Ok(bytes)
     }
@@ -68,13 +119,13 @@ pub struct LibrarySignatures {
 
 impl LibrarySignatures {
     pub fn decode(bytes: bytes::Bytes) -> Option<Self> {
-        let ((mut sigs, reports, t), tail): ((Sigs, _, Tables), _) =
+        let ((mut sigs, reports, t), tail): ((Sigs, _, Rest), _) =
             postcard::take_from_bytes(&bytes).ok()?;
         if !sigs.fns.is_empty() {
             return None;
         }
         sigs.fns = crate::function_table::Functions::open(bytes.slice_ref(tail))?;
-        sigs.interner.resume(t.lists)?;
+        sigs.interner.resume(t.arena)?;
         sigs.held_inline = t.held_inline;
         sigs.invalid_associated_traits = t.invalid_associated_traits;
         sigs.short_heads = Arc::new(t.short_heads);

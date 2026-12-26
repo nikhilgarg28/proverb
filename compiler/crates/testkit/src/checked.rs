@@ -36,18 +36,26 @@ pub fn with_script<I, R>(
     interface: impl FnOnce(&proverb_resolve::Resolved, &proverb_types::Sigs) -> I,
     inspect: impl FnOnce(Checked13<'_>, String, I) -> R,
 ) -> Result<R, String> {
+    let resolved = resolve_script(source, target, workers)?;
+    with_resolved(resolved, target, workers, interface, inspect)
+}
+
+fn resolve_script(
+    source: &str,
+    target: Target,
+    workers: usize,
+) -> Result<proverb_resolve::Resolved, String> {
     let script =
         proverb_resolve::organization::read_embedded_script("example", source, &Default::default())
             .map_err(|e| e.to_string())?;
-    let resolved = proverb_resolve::resolve_organized_beside(
+    Ok(proverb_resolve::resolve_organized_beside(
         &proverb_sysroot::prefix(target).resolved,
         vec![script.source],
         script.parsed,
         script.modules.into_iter().map(Some).collect(),
         vec![Default::default()],
         workers,
-    );
-    with_resolved(resolved, target, workers, interface, inspect)
+    ))
 }
 
 fn with_resolved<I, R>(
@@ -71,14 +79,7 @@ fn with_resolved<I, R>(
     verify(&resolved, typed, target, workers, |checked| {
         inspect(checked, main, info)
     })
-    .map_err(|e| match e {
-        Rejection::Instances(d) => match *d {
-            Ok((_, d)) => d.message,
-            Err(e) => e.message,
-        },
-        Rejection::Elaboration(stop) => stop.why,
-        Rejection::Core(error, _) => error.to_string(),
-    })
+    .map_err(Rejection::message)
 }
 
 /// The Core program of a single-file source program, std before it, in its
@@ -100,6 +101,28 @@ pub fn elaborated(source: &str, target: Target) -> Result<(Store, Program), Stri
     Ok((store, program))
 }
 
+/// A checked single-file program with every proof in place, std before it,
+/// in its store. `library` is the std it is checked after.
+pub fn finished(
+    source: &str,
+    target: Target,
+    library: &proverb_sysroot::Library,
+) -> Result<(Store, Program), String> {
+    let prefix = proverb_sysroot::prefix(target);
+    let resolved = resolve_script(source, target, 1)?;
+    if resolved.errors() != 0 {
+        return Err(resolved.render());
+    }
+    let typed = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
+    if typed.errors() != 0 {
+        return Err(typed.render(&resolved));
+    }
+    let mut elaborated = declared(library, &resolved, typed, 1).map_err(Rejection::message)?;
+    checked(library, &mut elaborated, 1).map_err(Rejection::message)?;
+    let (store, program, _) = elaborated;
+    Ok((store, program))
+}
+
 pub(crate) enum Rejection {
     Instances(Box<Result<(u32, proverb_syntax::Diagnostic), proverb_elab::diagnostics::Failure>>),
     Elaboration(Box<proverb_elab::from_source::Stop>),
@@ -109,6 +132,19 @@ pub(crate) enum Rejection {
     ),
 }
 
+impl Rejection {
+    fn message(self) -> String {
+        match self {
+            Rejection::Instances(d) => match *d {
+                Ok((_, d)) => d.message,
+                Err(e) => e.message,
+            },
+            Rejection::Elaboration(stop) => stop.why,
+            Rejection::Core(error, _) => error.to_string(),
+        }
+    }
+}
+
 pub(crate) fn verify<R>(
     resolved: &proverb_resolve::Resolved,
     typed: proverb_types::Checked,
@@ -116,6 +152,35 @@ pub(crate) fn verify<R>(
     workers: usize,
     inspect: impl FnOnce(Checked13<'_>) -> R,
 ) -> Result<R, Rejection> {
+    let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}")).unwrap();
+    let mut elaborated = declared(&lib, resolved, typed, workers)?;
+    checked(&lib, &mut elaborated, workers).map(inspect)
+}
+
+fn checked<'p>(
+    lib: &proverb_sysroot::Library,
+    (store, program, origins): &'p mut Elaborated,
+    workers: usize,
+) -> Result<Checked13<'p>, Rejection> {
+    Checked13::filling_parallel(
+        store,
+        program,
+        &proverb_elab::from_typed::FactSearch,
+        lib.kernel.as_deref(),
+        workers,
+    )
+    .map_err(|e| Rejection::Core(Box::new(e), std::mem::take(origins)))
+}
+
+type Elaborated = (Store, Program, Vec<proverb_elab::from_typed::FnOrigins>);
+
+/// The elaborated program with its host entry, its instances checked.
+fn declared(
+    lib: &proverb_sysroot::Library,
+    resolved: &proverb_resolve::Resolved,
+    typed: proverb_types::Checked,
+    workers: usize,
+) -> Result<Elaborated, Rejection> {
     // `main` and std's grant of the roots (`fn.entry.roots`), as the
     // driver finds them, for the host entry below.
     let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
@@ -125,8 +190,7 @@ pub(crate) fn verify<R>(
         .lang_item("start")
         .and_then(|item| typed.sigs.fn_of_item.get(&item))
         .map(|&id| proverb_types::typed_out::fn_path(resolved, &typed.sigs, id));
-    let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}")).unwrap();
-    let (mut store, mut program, origins) = elaborate(&lib, resolved, typed, workers)
+    let (store, mut program, origins) = elaborate(lib, resolved, typed, workers)
         .map_err(|e| Rejection::Elaboration(Box::new(e)))?;
     // When `main` takes roots, the host calls an entry that has `start`
     // grant them (RFC 0080 D7), as the driver adds it; it is checked with
@@ -152,15 +216,7 @@ pub(crate) fn verify<R>(
             proverb_elab::diagnostics::too_deep(&found, &origins, resolved),
         )));
     }
-    let checked = Checked13::filling_parallel(
-        &mut store,
-        &mut program,
-        &proverb_elab::from_typed::FactSearch,
-        lib.kernel.as_deref(),
-        workers,
-    )
-    .map_err(|e| Rejection::Core(Box::new(e), origins))?;
-    Ok(inspect(checked))
+    Ok((store, program, origins))
 }
 
 fn elaborate(
@@ -168,10 +224,7 @@ fn elaborate(
     resolved: &proverb_resolve::Resolved,
     typed: proverb_types::Checked,
     workers: usize,
-) -> Result<
-    (Store, Program, Vec<proverb_elab::from_typed::FnOrigins>),
-    proverb_elab::from_source::Stop,
-> {
+) -> Result<Elaborated, proverb_elab::from_source::Stop> {
     let mut store = lib.new_store();
     let (program, origins) = proverb_elab::from_source::chapter13_program_parallel(
         &mut store,
