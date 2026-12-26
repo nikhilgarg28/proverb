@@ -67,7 +67,9 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
         logical_tuples(root)?,
     ));
     generated.push((root.join("foundation/cmp/int.prvb"), integer_equality()));
-    generated.push(instructions(root, "x86_64")?);
+    for arch in ["aarch64", "x86_64"] {
+        generated.push(instructions(root, arch)?);
+    }
     // Format only finished files, after all template substitutions. The
     // compiler's target-specific expansion stays independent of the printer.
     for (path, source) in &mut generated {

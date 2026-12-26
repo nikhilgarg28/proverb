@@ -11956,6 +11956,147 @@ fn main() -> u32 {
     }
 }
 
+/// A loop, a division, compares of numbers with a sign, shifts and a rotation.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_blocks_use_the_integer_instructions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{and, cmovl, cmp, dec, div, imul, jne, ror, shl, shr, Rax, Rcx};
+
+fn power(b: u64, n: u64) -> u64 needs(@(0 < n)) {
+    asm x86_64 [rax = 1, rcx = n, rdx = b] {
+        'next: needs(@(matches!(rax, Rax::Set(_))), @(matches!(rcx, Rcx::Set(_))));
+        imul(&mut rax, rdx);
+        dec(&mut rcx);
+        jne('next);
+        rax.get()
+    }
+}
+
+fn less(a: u64, b: u64) -> u64 {
+    asm x86_64 [rax = a, rcx = b, rdx = 0, rsi = 1] {
+        cmp(rax, rcx);
+        cmovl(&mut rdx, rsi);
+        rdx.get()
+    }
+}
+
+fn halve(a: u64, b: u64) -> (q: u64) needs(@(0 < b)) gives(@(q * b <= a)) {
+    asm x86_64 [rax = a, rdx = 0, rcx = b] {
+        div(rcx);
+        rax.get()
+    }
+}
+
+fn mix(a: u64) -> u64 {
+    asm x86_64 [rax = a] {
+        ror(&mut rax, 8);
+        shr(&mut rax, 3);
+        shl(&mut rax, 1);
+        and(&mut rax, 255);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    let ok = power(3, 5) == 243 && less(18446744073709551615, 1) == 1 && less(1, 18446744073709551615) == 0
+        && halve(100, 7) == 14 && mix(1024) == 0 ;
+    if ok { 42 } else { 1 }
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        let out = w.run(&["run", "main.prvb", &format!("--backend={backend}")]);
+        assert_eq!(out.status.code(), Some(42), "{backend}: {}", text(&out));
+    }
+}
+
+/// Asm code for ARM64, as C for a compiler that has that target: the registers,
+/// the lines, and places in memory by an address and by name.
+#[test]
+fn asm_blocks_for_arm64_are_built_as_c() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use foundation::arch::aarch64::{
+    add_lsl, b_ne, cmp, csel_lt, ldr, msub, mul, ror, str, subs, udiv, X0, X1,
+};
+
+fn power(b: u64, n: u64) -> u64 needs(@(0 < n)) {
+    asm aarch64 [x0 = 1, x1 = n, x2 = b] {
+        'next: needs(@(matches!(x0, X0::Set(_))), @(matches!(x1, X1::Set(_))));
+        mul(&mut x0, x0, x2);
+        subs(&mut x1, x1, 1);
+        b_ne('next);
+        x0.get()
+    }
+}
+
+fn less(a: u64, b: u64) -> u64 {
+    asm aarch64 [x0 = a, x1 = b, x2 = 0, x3 = 1] {
+        cmp(x0, x1);
+        csel_lt(&mut x0, x3, x2);
+        x0.get()
+    }
+}
+
+fn remainder(a: u64, b: u64) -> (r: u64) {
+    asm aarch64 [x0 = a, x1 = b] {
+        udiv(&mut x2, x0, x1);
+        msub(&mut x0, x2, x1, x0);
+        x0.get()
+    }
+}
+
+fn mix(a: u64, b: u64) -> u64 {
+    asm aarch64 [x0 = a, x1 = b] {
+        add_lsl(&mut x0, x0, x1, 3);
+        ror(&mut x0, x0, 4);
+        x0.get()
+    }
+}
+
+fn second(xs: &[u64; 2]) -> (r: u64) gives(@(r === xs[1])) {
+    asm aarch64 [x0 = xs.ptr()] {
+        ldr(&mut x1, x0.at(8).mem(&xs[1]));
+        x1.get()
+    }
+}
+
+fn kept(a: u64) -> u64 {
+    asm aarch64 [x0 = a] {
+        let mut s: u64;
+        str(&mut s, x0);
+        ldr(&mut x19, s);
+        x19.get()
+    }
+}
+
+fn main() -> u32 {
+    let xs: [u64; 2] = [7, 9];
+    let ok = power(3, 5) == 243 && less(18446744073709551615, 1) == 1 && less(1, 18446744073709551615) == 0
+        && remainder(100, 7) == 2 && mix(16, 2) == 2 && second(&xs) == 9 && kept(77) == 77;
+    if ok { 42 } else { 1 }
+}
+"#,
+    );
+    let target = "--target=aarch64-unknown-linux-gnu";
+    let out = w.run(&["build", "main.prvb", target, "--emit=c", "--output=main.c"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let c = fs::read_to_string(w.0.join("main.c")).unwrap();
+    for line in [
+        r#""mul x0, x0, x2\n" "subs x1, x1, 1\n" "b.ne 20001b\n""#,
+        r#""cmp x0, x1\n" "csel x0, x3, x2, lt\n""#,
+        r#""add x0, x0, x1, lsl 3\n" "ror x0, x0, 4\n""#,
+        r#""ldr x1, [x0, #8]\n" : "=r"(pv_x1) : "r"(pv_x0) : "cc", "memory""#,
+        r#""str x0, [x17]\n" "ldr x19, [x17]\n""#,
+    ] {
+        assert!(c.contains(line), "{line}");
+    }
+}
+
 /// Instructions that not every CPU has, with the proof that this one does
 /// passed on by the caller (`asm.arch.has`).
 #[test]

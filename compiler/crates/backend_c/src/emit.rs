@@ -12,9 +12,20 @@ struct Emit<'p> {
 /// The registers that can hold the address of a place in memory of an asm
 /// block, in the order they are taken: first those that a function doesn't
 /// have to preserve.
-const ADDRESS_REGISTERS: [&str; 14] = [
-    "r11", "r10", "r9", "r8", "rdi", "rsi", "rcx", "rdx", "rax", "rbx", "r12", "r13", "r14", "r15",
-];
+fn address_registers(arch: &str) -> &'static [&'static str] {
+    match arch {
+        "x86_64" => &[
+            "r11", "r10", "r9", "r8", "rdi", "rsi", "rcx", "rdx", "rax", "rbx", "r12", "r13",
+            "r14", "r15",
+        ],
+        "aarch64" => &[
+            "x17", "x16", "x15", "x14", "x13", "x12", "x11", "x10", "x9", "x8", "x7", "x6", "x5",
+            "x4", "x3", "x2", "x1", "x0", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26",
+            "x27", "x28",
+        ],
+        _ => &[],
+    }
+}
 
 impl Emit<'_> {
     /// An asm block: a local in each register, by the extension of GCC and
@@ -47,7 +58,7 @@ impl Emit<'_> {
         // GCC and Clang write a place in memory in the other syntax than the
         // lines have. So its address is in a register that the block leaves
         // alone, and the lines name that one.
-        let mut free = ADDRESS_REGISTERS
+        let mut free = address_registers(&asm.arch)
             .iter()
             .filter(|n| asm.registers.iter().all(|r| r.name != **n));
         let mut operands = vec![];
@@ -81,7 +92,7 @@ impl Emit<'_> {
                 false => inputs.push(format!("\"m\"({place})")),
             }
             let size = layouts[self.p.place_ty(self.f, p).0].size;
-            operands.push(format!("{} [{register}]", operand_size(size)));
+            operands.push(address_operand(&asm.arch, &format!("[{register}]"), size));
         }
         let x86 = asm.arch == "x86_64";
         let before = x86.then_some(".intel_syntax noprefix");

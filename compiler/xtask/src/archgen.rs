@@ -11,7 +11,9 @@
 //! | `#if x = y` .. `#end` | the lines between, if the two texts are equal; `#if x != y` if not |
 //! | `//# ..` | a note that is not copied |
 //!
-//! `$A` stands for the cell of the row, also in a `#use`, in the name after it
+//! A cell that is `''` is empty, and one may hold `$B` of the row around it.
+//!
+//! `$A`, or `${A}` before a letter, stands for the cell of the row, also in a `#use`, in the name after it
 //! and in an `#if`. A column `W` is a width in bits, and gives these too:
 //!
 //! | | |
@@ -149,7 +151,9 @@ fn table<'a>(head: &'a str, lines: &[&str]) -> Result<(&'a str, Vec<Row>), Strin
         if cells.len() != columns.len() {
             return Err(format!("`{line}` has not {} cells", columns.len()));
         }
-        let cells = cells.iter().map(|c| c.to_string());
+        let cells = cells
+            .iter()
+            .map(|c| if *c == "''" { "" } else { c }.to_string());
         let mut row: Row = columns.iter().map(|c| c.to_string()).zip(cells).collect();
         if let Some(width) = row.get("W") {
             let width: u32 = width
@@ -189,15 +193,23 @@ fn of_width(w: u32) -> [(String, String); 5] {
     .map(|(k, v)| (k.to_string(), v))
 }
 
-/// `line` with each `$NAME` replaced by its cell in `row`.
+/// `line` with each `$NAME` replaced by its cell in `row`, and those in the
+/// cell too.
 fn fill(line: &str, row: &Row) -> Result<String, String> {
     let mut parts = line.split('$');
     let mut out = parts.next().unwrap_or_default().to_string();
     for part in parts {
-        let end = part.find(|c: char| !c.is_ascii_alphanumeric());
-        let (name, rest) = part.split_at(end.unwrap_or(part.len()));
+        let braced = part.strip_prefix('{').and_then(|p| p.split_once('}'));
+        let (name, rest) = braced.unwrap_or_else(|| {
+            let end = part.find(|c: char| !c.is_ascii_alphanumeric());
+            part.split_at(end.unwrap_or(part.len()))
+        });
         let cell = row.get(name);
-        out.push_str(cell.ok_or_else(|| format!("no column `{name}` for `{}`", line.trim()))?);
+        let cell = cell.ok_or_else(|| format!("no column `{name}` for `{}`", line.trim()))?;
+        if cell.contains(&format!("${name}")) {
+            return Err(format!("the cell `{cell}` names itself"));
+        }
+        out.push_str(&fill(cell, row)?);
         out.push_str(rest);
     }
     Ok(out)

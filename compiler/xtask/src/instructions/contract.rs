@@ -180,7 +180,9 @@ impl<'a> Contracts<'a> {
             known.ok_or_else(|| format!("nothing is known of `{name}` here"))
         };
         match e.kind() {
-            Kind::ParenExpr | Kind::UnfoldExpr | Kind::ExprStmt => value(part(text, e, 0)?),
+            Kind::ParenExpr | Kind::UnfoldExpr | Kind::DecideExpr | Kind::ExprStmt => {
+                value(part(text, e, 0)?)
+            }
             Kind::Block => value(part(text, e, 0)?),
             Kind::Lit => match e.text(text) {
                 "true" => Ok(Value::Bool(true)),
@@ -281,6 +283,11 @@ impl<'a> Contracts<'a> {
         let numbers = numbers.collect::<Result<Vec<_>, String>>()?;
         let n = match (name, &numbers[..]) {
             ("pow", &[a, n]) => a.checked_pow(u32::try_from(n).map_err(|e| e.to_string())?),
+            ("pred", &[a]) => Some(a.saturating_sub(1)),
+            ("bit_and", &[a, b]) => Some(a & b),
+            ("bit_or", &[a, b]) => Some(a | b),
+            ("bit_xor", &[a, b]) => Some(a ^ b),
+            ("bit", &[a, n]) if n < 128 => return Ok(Value::Bool(a >> n & 1 == 1)),
             ("bit_not", &[a, w]) if w < 128 => Some(!a & ((1 << w) - 1)),
             _ => return Err(format!("nothing is known of `{name}`")),
         };
@@ -348,7 +355,7 @@ fn method(of: Value, name: &str) -> Option<Result<Value, String>> {
         )
     };
     match name {
-        "get" => Some(Ok(held)),
+        "get" | "u64" => Some(Ok(held)),
         "u32" => low(32),
         "u16" => low(16),
         "u8" => low(8),

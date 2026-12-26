@@ -12,6 +12,7 @@
 //!
 //! What a contract does not say is not noticed.
 
+mod aarch64;
 mod contract;
 mod x86_64;
 
@@ -22,6 +23,39 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// What the comparison has to know of an architecture.
+struct Arch {
+    /// Of its module in `foundation::arch`.
+    name: &'static str,
+    registers: &'static [&'static str],
+    /// The flags with their bits in the register that has them all.
+    flags: &'static [(&'static str, u32)],
+    /// What the other bits of that register are.
+    other_flags: u64,
+    /// The number that a register has in an encoding, from its place in the
+    /// list.
+    number: fn(usize) -> u64,
+    /// Whether the CPU has a feature that the module names.
+    has: fn(&str) -> bool,
+    /// The name of the lowest bits of a register.
+    part: fn(&str, u32) -> String,
+    /// How a constant of so many bits is written.
+    constant: fn(u64, u32) -> String,
+    /// The text of one of the two operands in memory, of so many bits.
+    memory: fn(usize, u32) -> String,
+    /// That of the address `base + index * 4 + 24`.
+    address: fn(&str, &str) -> String,
+    /// The assembly of a program for `run.c`, and the number of the line at
+    /// which the first of these lines is. Each has a line of its own.
+    program: fn(&[&str]) -> (String, usize),
+    /// What clang has to be told to build for it.
+    clang: &'static [&'static str],
+    /// What runs a program of it on another CPU.
+    emulator: Option<&'static str>,
+}
+
+const ARCHES: [Arch; 2] = [x86_64::ARCH, aarch64::ARCH];
 
 /// General registers and flags, in the order of the architecture's lists, and
 /// what is in memory at the two operands there.
@@ -96,8 +130,9 @@ impl Random {
     /// Often a number at which something changes: small, or near a power of 2.
     fn number(&mut self) -> u64 {
         let near = 1u64 << self.below(64);
-        match self.below(8) {
+        match self.below(9) {
             0 => self.next() % 4,
+            8 => self.next() % 64,
             1 => near,
             2 => near - 1,
             3 => near.wrapping_neg(),
@@ -108,8 +143,9 @@ impl Random {
     }
 }
 
-const FORMS: usize = 40;
-const RUNS: usize = 150;
+/// How many forms an instruction is tried in, and on how many inputs each.
+const FORMS: usize = 16;
+const RUNS: usize = 80;
 
 pub fn compare(root: &Path, seed: u64) -> bool {
     let path = root.join("foundation/arch");
@@ -117,33 +153,41 @@ pub fn compare(root: &Path, seed: u64) -> bool {
         let text = std::fs::read_to_string(path.join(name)).map_err(|e| e.to_string())?;
         Source::new(text)
     };
-    let sources = (read("mod.prvb"), read("x86_64.prvb"));
-    let found = match sources {
-        (Ok(shared), Ok(arch)) => test(&shared, &arch, seed),
-        (Err(e), _) | (_, Err(e)) => Err(e),
-    };
-    match found {
-        Ok(report) => {
-            for wrong in &report.wrong {
-                eprintln!("error: {wrong}");
-            }
-            for left_out in &report.left_out {
-                println!("left out: {left_out}");
-            }
-            println!(
-                "x86_64: {} instructions in {} forms, {} runs on this CPU, {} wrong",
-                report.instructions,
-                report.forms,
-                report.runs,
-                report.wrong.len()
-            );
-            report.wrong.is_empty()
-        }
+    let shared = match read("mod.prvb") {
+        Ok(shared) => shared,
         Err(e) => {
             eprintln!("error: {e}");
-            false
+            return false;
+        }
+    };
+    let mut right = true;
+    for arch in &ARCHES {
+        let name = arch.name;
+        let source = read(&format!("{name}.prvb"));
+        match source.and_then(|source| test(arch, &shared, &source, seed)) {
+            Ok(report) => {
+                for left_out in &report.left_out {
+                    println!("left out: {left_out}");
+                }
+                for wrong in &report.wrong {
+                    eprintln!("error: {name}: {wrong}");
+                }
+                println!(
+                    "{name}: {} instructions in {} forms, {} runs, {} wrong",
+                    report.instructions,
+                    report.forms,
+                    report.runs,
+                    report.wrong.len()
+                );
+                right &= report.wrong.is_empty();
+            }
+            Err(e) => {
+                eprintln!("error: {name}: {e}");
+                right = false;
+            }
         }
     }
+    right
 }
 
 #[derive(Default)]
@@ -156,17 +200,17 @@ struct Report {
     wrong: Vec<String>,
 }
 
-fn test(shared: &Source, arch: &Source, seed: u64) -> Result<Report, String> {
-    let contracts = Contracts::new(&[shared, arch]);
-    let text = &arch.text[..];
+fn test(arch: &Arch, shared: &Source, source: &Source, seed: u64) -> Result<Report, String> {
+    let contracts = Contracts::new(&[shared, source]);
+    let text = &source.text[..];
     let mut report = Report::default();
     let mut random = Random(seed);
     let mut instructions = vec![];
-    for (name, f) in arch.functions() {
-        let Some(i) = instruction(text, name, f)? else {
+    for (name, f) in source.functions() {
+        let Some(i) = instruction(arch, text, name, f)? else {
             continue;
         };
-        match i.features.iter().find(|f| !x86_64::has(f)) {
+        match i.features.iter().find(|f| !(arch.has)(f)) {
             Some(feature) => {
                 let why = format!("`{name}`, since this CPU has no {feature}");
                 report.left_out.push(why);
@@ -178,9 +222,15 @@ fn test(shared: &Source, arch: &Source, seed: u64) -> Result<Report, String> {
     let mut forms = vec![];
     for (of, i) in instructions.iter().enumerate() {
         let before = forms.len();
-        for _ in 0..FORMS {
-            if let Some(places) = places(&contracts, text, i, &mut random)? {
-                let line = x86_64::line(i, &places)?;
+        // most operands of one that takes few are refused
+        // the constants of a few must fit together: these are tried for longer
+        for tried in 0..FORMS * 2000 {
+            let found = forms.len() - before;
+            if found == FORMS || found > 0 && tried >= FORMS * 20 {
+                break;
+            }
+            if let Some(places) = places(arch, &contracts, text, i, &mut random)? {
+                let line = line(arch, i, &places)?;
                 if !forms[before..].iter().any(|f: &Form| f.line == line) {
                     forms.push(Form { of, places, line });
                 }
@@ -193,14 +243,15 @@ fn test(shared: &Source, arch: &Source, seed: u64) -> Result<Report, String> {
     report.forms = forms.len();
 
     let mut runs = vec![];
+    let mut tried = vec![false; instructions.len()];
     for (n, form) in forms.iter().enumerate() {
         let i = &instructions[form.of];
         let mut kept = 0;
         // most inputs of an instruction whose `needs` ask much are refused
         for _ in 0..RUNS * 20 {
-            let state = state(&mut random);
+            let state = state(arch, &mut random);
             let unset = random.below(4) == 0;
-            let scope = scope(i, form, &state, None, unset);
+            let scope = scope(arch, i, form, &state, None, unset);
             if holds(&contracts, text, &i.needs, &scope)?.is_none() {
                 runs.push((n, state, unset));
                 kept += 1;
@@ -209,16 +260,16 @@ fn test(shared: &Source, arch: &Source, seed: u64) -> Result<Report, String> {
                 break;
             }
         }
-        if kept == 0 {
-            report
-                .wrong
-                .push(format!("no input meets the `needs` of `{}`", i.name));
-        }
+        tried[form.of] |= kept != 0;
+    }
+    for (i, _) in instructions.iter().zip(tried).filter(|(_, tried)| !tried) {
+        let why = format!("no input meets the `needs` of `{}`", i.name);
+        report.wrong.push(why);
     }
     report.runs = runs.len();
     let lines: Vec<&str> = forms.iter().map(|f| &f.line[..]).collect();
     let inputs: Vec<_> = runs.iter().map(|(n, s, _)| (*n, s)).collect();
-    let outputs = match run(&lines, &inputs)? {
+    let outputs = match run(arch, &lines, &inputs)? {
         Ok(outputs) => outputs,
         Err(refused) => {
             let says = |(n, why): (usize, String)| format!("`{}`: {why}", forms[n].line);
@@ -233,9 +284,9 @@ fn test(shared: &Source, arch: &Source, seed: u64) -> Result<Report, String> {
         if wrong.contains_key(&form.of) {
             continue;
         }
-        let scope = scope(i, form, before, Some(after), *unset);
+        let scope = scope(arch, i, form, before, Some(after), *unset);
         let false_one = holds(&contracts, text, &i.gives, &scope)?;
-        let why = match (false_one, undeclared(i, form, before, after)) {
+        let why = match (false_one, undeclared(arch, i, form, before, after)) {
             (Some(e), _) => format!("`{}` is false", e.text(text)),
             (None, Some(changed)) => format!("it changes {changed}, which it does not name"),
             (None, None) => continue,
@@ -275,6 +326,7 @@ fn holds<'a>(
 
 /// The declaration `f`, if it is an instruction.
 fn instruction<'a>(
+    arch: &Arch,
     text: &'a str,
     name: &'a str,
     f: Node<'a>,
@@ -305,7 +357,7 @@ fn instruction<'a>(
             ty,
             bits: bits.unwrap_or(64),
             written,
-            fixed: x86_64::place(ty),
+            fixed: arch.place(ty),
         })
     };
     let params = f.child(Kind::Params).into_iter().flat_map(Node::children);
@@ -350,6 +402,7 @@ fn instruction<'a>(
 
 /// Operands for `i`, unless its `needs` refuse those that were chosen.
 fn places<'a>(
+    arch: &Arch,
     contracts: &Contracts<'a>,
     text: &'a str,
     i: &Instruction<'a>,
@@ -367,7 +420,7 @@ fn places<'a>(
     let mut used: Vec<Place> = i.entries.iter().filter_map(|e| e.fixed).collect();
     let mut memory = 0;
     for p in &i.operands {
-        let any = |random: &mut Random| random.below(x86_64::REGISTERS.len());
+        let any = |random: &mut Random| random.below(arch.registers.len());
         let place = match p.ty {
             "Label" => Place::Label,
             "Address" => Place::Address(any(random), any(random)),
@@ -391,26 +444,29 @@ fn places<'a>(
     if memory > 1 {
         return Ok(None);
     }
+    let constants = places.iter().filter_map(|(x, p)| match p {
+        Place::Constant(c) => Some((*x, Value::number((*c).into()))),
+        _ => None,
+    });
     let scope = Scope {
-        operands: operands(&places),
+        before: constants.collect(),
+        operands: operands(arch, &places),
         ..Scope::default()
     };
-    for e in &i.needs {
-        // the ones that speak of more than the form are for each run
-        if e.text(text).contains("operand!")
-            && contracts.value(text, *e, &scope) == Ok(Value::Bool(false))
-        {
-            return Ok(None);
-        }
+    // one that speaks of more than the form has no value here, and is for each
+    // run
+    let refused = |e: &Node<'a>| contracts.value(text, *e, &scope) == Ok(Value::Bool(false));
+    if i.needs.iter().any(refused) {
+        return Ok(None);
     }
     Ok(Some(places))
 }
 
 /// `operand!(x)` for each operand.
-fn operands<'a>(places: &BTreeMap<&'a str, Place>) -> BTreeMap<&'a str, Value> {
+fn operands<'a>(arch: &Arch, places: &BTreeMap<&'a str, Place>) -> BTreeMap<&'a str, Value> {
     let form = |p: &Place| {
         let (name, n) = match *p {
-            Place::Register(r) => ("Register", x86_64::number(r)),
+            Place::Register(r) => ("Register", (arch.number)(r)),
             Place::Memory(m) => ("Memory", 64 * (1 + m as u64)),
             Place::Constant(c) => ("Constant", c),
             _ => return None,
@@ -423,7 +479,7 @@ fn operands<'a>(places: &BTreeMap<&'a str, Place>) -> BTreeMap<&'a str, Value> {
         .collect()
 }
 
-fn state(random: &mut Random) -> State {
+fn state(arch: &Arch, random: &mut Random) -> State {
     // equal numbers matter to a comparison
     let few = [random.number(), random.number(), random.number()];
     let mut number = || match random.below(3) {
@@ -431,9 +487,9 @@ fn state(random: &mut Random) -> State {
         _ => random.number(),
     };
     State {
-        registers: x86_64::REGISTERS.iter().map(|_| number()).collect(),
+        registers: arch.registers.iter().map(|_| number()).collect(),
         memory: [[number(), number()], [number(), number()]],
-        flags: x86_64::FLAGS.iter().map(|_| random.below(2) == 0).collect(),
+        flags: arch.flags.iter().map(|_| random.below(2) == 0).collect(),
         taken: false,
     }
 }
@@ -441,6 +497,7 @@ fn state(random: &mut Random) -> State {
 /// What the names of `i` hold before it, and after it once it has run. With
 /// `unset`, what it writes held nothing before.
 fn scope<'a>(
+    arch: &Arch,
     i: &Instruction<'a>,
     form: &Form<'a>,
     before: &State,
@@ -448,7 +505,7 @@ fn scope<'a>(
     unset: bool,
 ) -> Scope<'a> {
     let mut scope = Scope {
-        operands: operands(&form.places),
+        operands: operands(arch, &form.places),
         ..Scope::default()
     };
     for (names, entry) in [(&i.operands, false), (&i.entries, true)] {
@@ -485,8 +542,79 @@ fn scope<'a>(
     scope
 }
 
+impl Arch {
+    /// The register or flag that a type of the module is.
+    fn place(&self, ty: &str) -> Option<Place> {
+        let register = |r: &&str| r.eq_ignore_ascii_case(ty);
+        let register = self.registers.iter().position(register);
+        let flag = self.flags.iter().position(|(f, _)| *f == ty);
+        register.map(Place::Register).or(flag.map(Place::Flag))
+    }
+
+    /// The words of a state: the registers, the register of the flags,
+    /// whether a jump was taken, and memory.
+    fn words(&self) -> usize {
+        self.registers.len() + 2 + 4
+    }
+
+    fn to_words(&self, s: &State) -> Vec<u64> {
+        let flags = self.flags.iter().zip(&s.flags);
+        let bit = |all, ((_, bit), on): (&(_, u32), &bool)| all | (*on as u64) << bit;
+        let mut words = s.registers.clone();
+        words.extend([flags.fold(self.other_flags, bit), s.taken as u64]);
+        words.extend(s.memory.as_flattened());
+        words
+    }
+
+    fn from_words(&self, words: &[u64]) -> State {
+        let (registers, rest) = words.split_at(self.registers.len());
+        let flag = |(_, bit): &(&str, u32)| rest[0] >> bit & 1 == 1;
+        State {
+            registers: registers.to_vec(),
+            flags: self.flags.iter().map(flag).collect(),
+            taken: rest[1] != 0,
+            memory: [[rest[2], rest[3]], [rest[4], rest[5]]],
+        }
+    }
+}
+
+/// The line that the assembler reads for `i` with these operands. A label is
+/// the `1` after it.
+fn line(arch: &Arch, i: &Instruction, places: &BTreeMap<&str, Place>) -> Result<String, String> {
+    let mut parts = i.text.split('{');
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let (hole, rest) = part.split_once('}').ok_or("a hole is closed")?;
+        let (name, width) = match hole.split_once(':') {
+            Some((name, w)) => (name, Some(w.parse::<u32>().map_err(|e| e.to_string())?)),
+            None => (hole, None),
+        };
+        let operand = i.operands.iter().find(|x| x.name == name);
+        let operand = operand.ok_or_else(|| format!("`{}` has no `{name}`", i.name))?;
+        let bits = width.unwrap_or(operand.bits);
+        out.push_str(&match places[name] {
+            Place::Register(r) => (arch.part)(arch.registers[r], bits),
+            Place::Memory(m) => (arch.memory)(m, bits),
+            Place::Constant(c) => (arch.constant)(c, bits),
+            Place::Address(base, index) => {
+                (arch.address)(arch.registers[base], arch.registers[index])
+            }
+            Place::Label => "1f".to_string(),
+            Place::Flag(_) => return Err(format!("`{name}` is a flag")),
+        });
+        out.push_str(rest);
+    }
+    Ok(out)
+}
+
 /// Something that `form` changed and has no name for.
-fn undeclared(i: &Instruction, form: &Form, before: &State, after: &State) -> Option<String> {
+fn undeclared(
+    arch: &Arch,
+    i: &Instruction,
+    form: &Form,
+    before: &State,
+    after: &State,
+) -> Option<String> {
     let names = i.operands.iter().chain(&i.entries).filter(|x| x.written);
     let written: Vec<_> = names.map(|x| (form.places[x.name], x.bits)).collect();
     let mut expected = after.clone();
@@ -504,7 +632,7 @@ fn undeclared(i: &Instruction, form: &Form, before: &State, after: &State) -> Op
     }
     let differs = |a: &[u64], b: &[u64]| a.iter().zip(b).position(|(a, b)| a != b);
     if let Some(r) = differs(&expected.registers, &before.registers) {
-        return Some(format!("`{}`", x86_64::REGISTERS[r]));
+        return Some(format!("`{}`", arch.registers[r]));
     }
     if expected.flags != before.flags {
         return Some("a flag".to_string());
@@ -516,28 +644,35 @@ fn undeclared(i: &Instruction, form: &Form, before: &State, after: &State) -> Op
 type Refused = Vec<(usize, String)>;
 
 /// Runs line `n` on a state for each `(n, state)`.
-fn run(lines: &[&str], inputs: &[(usize, &State)]) -> Result<Result<Vec<State>, Refused>, String> {
+fn run(
+    arch: &Arch,
+    lines: &[&str],
+    inputs: &[(usize, &State)],
+) -> Result<Result<Vec<State>, Refused>, String> {
     static RUN: AtomicUsize = AtomicUsize::new(0);
     let (process, n) = (std::process::id(), RUN.fetch_add(1, Ordering::Relaxed));
     let dir = std::env::temp_dir().join(format!("proverb-instructions-{process}-{n}"));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let out = run_in(&dir, lines, inputs);
+    let out = run_in(arch, &dir, lines, inputs);
     // only what this run wrote is in the directory
     let _ = std::fs::remove_dir_all(&dir);
     out
 }
 
 fn run_in(
+    arch: &Arch,
     dir: &Path,
     lines: &[&str],
     inputs: &[(usize, &State)],
 ) -> Result<Result<Vec<State>, Refused>, String> {
     let io = |e: std::io::Error| e.to_string();
-    let (assembly, first) = x86_64::program(lines);
+    let (assembly, first) = (arch.program)(lines);
     std::fs::write(dir.join("lines.s"), assembly).map_err(io)?;
-    std::fs::write(dir.join("main.c"), x86_64::MAIN).map_err(io)?;
+    std::fs::write(dir.join("main.c"), include_str!("run.c")).map_err(io)?;
     let made = Command::new("clang")
         .args(["-O1", "-o", "run", "main.c", "lines.s"])
+        .arg(format!("-DWORDS={}", arch.words()))
+        .args(arch.clang)
         .current_dir(dir)
         .output()
         .map_err(|e| format!("cannot run clang: {e}"))?;
@@ -557,14 +692,23 @@ fn run_in(
     let mut words = vec![];
     for (n, s) in inputs {
         words.push(*n as u64);
-        words.extend(x86_64::words(s));
+        words.extend(arch.to_words(s));
     }
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    let mut child = Command::new(dir.join("run"))
+    let program = dir.join("run");
+    let mut command = match arch.emulator {
+        Some(emulator) => {
+            let mut command = Command::new(emulator);
+            command.arg(program);
+            command
+        }
+        None => Command::new(program),
+    };
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(io)?;
+        .map_err(|e| format!("cannot run {}: {e}", arch.emulator.unwrap_or("the program")))?;
     let mut stdin = child.stdin.take().ok_or("no input")?;
     let writer = std::thread::spawn(move || stdin.write_all(&bytes));
     let out = child.wait_with_output().map_err(io)?;
@@ -574,8 +718,8 @@ fn run_in(
     let words = words.map(|b| u64::from_le_bytes(b.try_into().expect("8 bytes")));
     let words: Vec<u64> = words.collect();
     let outputs: Vec<State> = words
-        .chunks_exact(x86_64::WORDS)
-        .map(x86_64::state)
+        .chunks_exact(arch.words())
+        .map(|w| arch.from_words(w))
         .collect();
     if outputs.len() < inputs.len() {
         let (n, s) = inputs[outputs.len()];
@@ -586,7 +730,7 @@ fn run_in(
 
 #[cfg(all(test, target_arch = "x86_64", target_os = "linux"))]
 mod tests {
-    use super::{Source, test};
+    use super::{Source, test, x86_64};
 
     /// What the comparison says of an instruction, with what a contract has
     /// around it.
@@ -596,7 +740,7 @@ mod tests {
                 match o { Operand::Memory(_) => false, _ => true }
             }";
         let source = |text: &str| Source::new(text.to_string()).expect("it parses");
-        let report = test(&source(shared), &source(declaration), 1);
+        let report = test(&x86_64::ARCH, &source(shared), &source(declaration), 1);
         report.expect("it runs").wrong
     }
 

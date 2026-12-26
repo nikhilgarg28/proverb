@@ -999,10 +999,10 @@ impl Verify<'_> {
                             if r.output.is_some() && !r.changed {
                                 return Err("an asm block stores a register it leaves alone".into());
                             }
-                            // It is the frame pointer of both backends'
-                            // functions, and neither can give it up.
-                            if r.name == "rbp" {
-                                return Err("asm code can't use rbp yet".into());
+                            // The frame pointer: LLVM and Cranelift can't give
+                            // it up, and C compilers crash on it.
+                            if ["rbp", "x29"].contains(&r.name.as_str()) {
+                                return Err(format!("asm code can't use {} yet", r.name));
                             }
                             for p in r.input.iter().chain(&r.output) {
                                 let ty = self.place(p)?;

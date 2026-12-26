@@ -92,6 +92,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// The instruction that stores a register, for a message.
+    fn store_name(&self) -> &'static str {
+        match self.asm_arch {
+            Some("aarch64") => "str",
+            _ => "mov_mem",
+        }
+    }
+
     /// `rax = e` in the brackets: a `u64` for a general register.
     fn asm_input(&mut self, arch: &Arch, input: Node<'r>) {
         let (Some(name), Some(value)) = (input.child(K::Ident), first_expr(input)) else {
@@ -422,7 +430,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "asm code writes a register by an instruction: `mov(&mut {target}, {value})` copies one"
             )
         } else {
-            format!("a store is an instruction: write `mov_mem(&mut {target}, {value})`")
+            let store = self.store_name();
+            format!("a store is an instruction: write `{store}(&mut {target}, {value})`")
         };
         self.report(Diagnostic::new(
             codes::ASM_CODE,
@@ -485,9 +494,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "`{name}` would name memory, and asm code names only registers: name the place before the block"
             )
         } else {
-            let ty = self.show(ty);
+            let (ty, store) = (self.show(ty), self.store_name());
             format!(
-                "a store is an instruction: declare `let mut {name}: {ty};` and write `mov_mem(&mut {name}, {value})`"
+                "a store is an instruction: declare `let mut {name}: {ty};` and write `{store}(&mut {name}, {value})`"
             )
         };
         self.report(Diagnostic::new(

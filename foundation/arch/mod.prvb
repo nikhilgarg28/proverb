@@ -2,6 +2,8 @@
 // architecture, with its registers and its instructions, and here what does
 // not depend on the architecture.
 
+use foundation::logical::pow;
+
 // 1 for `true` and 0 for `false`, for contracts that count with a flag.
 pub logic fn num(b: bool) -> Nat {
     if b {
@@ -18,6 +20,73 @@ pub logic fn num(b: bool) -> Nat {
 pub union Mem<T: Copy> {
     Unset,
     Set(T),
+}
+
+// The number that a place in memory holds in logical code, one method for each
+// width. Of one that is `Unset` nothing is known.
+impl Mem<u64> {
+    pub logic fn u64(self) -> Nat {
+        match self {
+            Mem::Set(v) => v,
+            Mem::Unset => unset_memory(),
+        }
+    }
+}
+
+impl Mem<u32> {
+    pub logic fn u32(self) -> Nat {
+        match self {
+            Mem::Set(v) => v,
+            Mem::Unset => unset_memory(),
+        }
+    }
+}
+
+impl Mem<u16> {
+    pub logic fn u16(self) -> Nat {
+        match self {
+            Mem::Set(v) => v,
+            Mem::Unset => unset_memory(),
+        }
+    }
+}
+
+impl Mem<u8> {
+    pub logic fn u8(self) -> Nat {
+        match self {
+            Mem::Set(v) => v,
+            Mem::Unset => unset_memory(),
+        }
+    }
+}
+
+// No program can look into it.
+logic fn unset_memory() -> Nat {
+    0
+}
+
+// The number that `bits`, `w` of them, stand for with a sign: 2^w less where the
+// highest is 1.
+pub logic fn signed(bits: Nat, w: Nat) -> Int {
+    bits
+        - if decide!(2 * bits < pow(2, w)) {
+            0
+        } else {
+            pow(2, w)
+        }
+}
+
+// The bytes of a number of 2, 4 and 8 bytes in the opposite order.
+pub logic fn swap16(x: Nat) -> Nat {
+    x % 256 * 256 + x / 256
+}
+
+pub logic fn swap32(x: Nat) -> Nat {
+    swap16(x % 65536) * 65536 + swap16(x / 65536)
+}
+
+pub logic fn swap64(x: Nat) -> Nat {
+    swap32(x % 4294967296) * 4294967296 + swap32(x / 4294967296)
 }
 
 // An address as a number, for an instruction that computes one and reads no
@@ -61,6 +130,27 @@ pub logic fn no_memory(o: Operand) -> Prop {
     }
 }
 
+pub logic fn only_register(o: Operand) -> Prop {
+    match o {
+        Operand::Register(_) => true,
+        _ => false,
+    }
+}
+
+pub logic fn only_memory(o: Operand) -> Prop {
+    match o {
+        Operand::Memory(_) => true,
+        _ => false,
+    }
+}
+
+pub logic fn only_constant(o: Operand) -> Prop {
+    match o {
+        Operand::Constant(_) => true,
+        _ => false,
+    }
+}
+
 // In memory, the address is a multiple of `n`.
 pub logic fn mem_aligned(o: Operand, n: Nat) -> Prop {
     match o {
@@ -90,5 +180,7 @@ pub logic fn adjacent(a: Operand, b: Operand, n: Nat) -> Prop {
         _ => false,
     }
 }
+
+pub mod aarch64;
 
 pub mod x86_64;

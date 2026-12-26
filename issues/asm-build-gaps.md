@@ -152,3 +152,21 @@ known to arithmetic proofs.
 error that names the feature. `has_popcnt()` isn't built: it keeps the CPU's answer in an atomic, which
 `foundation` doesn't have yet. Where the program's target has the feature it is to be the constant `true`,
 which code generation fills in, since `foundation` is checked once for every target (RFC 0171, proposed).
+
+### 2026-12-26, the instruction table
+`foundation/arch/x86_64.template` is a table of the integer instructions, and `cargo xtask std` writes the
+285 declarations from it. `cargo xtask diff-instructions` runs each on this CPU with random operands and
+numbers and compares the result with the contract (`trusted.instructions`). Not declared yet: what works
+on the stack (`push`, `pop`), on a whole range of memory (`rep movs`), on memory at a bit offset, and
+signed `mul`. The parity flag's value and that of the overflow flag, except after `cmp`, are not stated.
+For each program the 250 new declarations cost about 7 ms in a check with a developer build of the
+compiler. Reading only the module of the architecture that is built for would keep vectors and the other
+architectures from adding to it.
+
+### 2026-12-26, the instruction table for aarch64
+`foundation/arch/aarch64.template` gives 235 declarations. `cargo xtask diff-instructions` runs them in an
+emulator, `qemu-aarch64`, which needs an ARM64 C library to link the program that it runs. Whole programs
+with asm code for aarch64 build with the C backend; the other two backends only make x86-64 code. Not
+declared yet: `ldp` and `stp`, loads and stores that also change the address, the bitwise constants whose
+pattern repeats, and all vectors. `x18` is left out, since platforms reserve it, and
+`x29` is refused as `rbp` is: Clang 18 crashes on a block that has it, at `-O0`.
