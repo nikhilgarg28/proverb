@@ -66,6 +66,7 @@ mod entries;
 mod evidence;
 mod found;
 mod logic;
+mod model_params;
 mod no_snapshot;
 mod opening;
 mod order;
@@ -583,14 +584,17 @@ impl Env {
 
     // Mirror the closed semantic dictionary instance in the erased
     // permission. Its private seal, issuer and linearity are unchanged.
-    fn semantic_record(&self, s: &c::StructDecl) -> Option<c::StructDecl> {
-        let model = self.lifted_models.get(s.model.as_ref()?)?;
+    fn semantic_record(&self, st: &mut Store, s: &c::StructDecl) -> Option<c::StructDecl> {
+        let model = c::tree::tree(st, s.model?);
+        let (name, _, args) = trees::spine(&model)?;
+        let lifted = c::tree::c(self.lifted_models.get(name)?, &[]);
+        let model = c::tree::apps(lifted, args.into_iter().cloned());
         if !self.memory_record(&s.name) || self.large_types.is_empty() {
             return None;
         }
         let mut out = s.clone();
         out.name = format!("$semantic.{}", s.name);
-        out.model = Some(model.clone());
+        out.model = Some(c::tree::id(st, &model));
         for p in &mut out.type_params {
             for b in &mut p.bounds {
                 if b.r#trait == "Charter" || self.memory_interface() == Some(&b.r#trait) {
@@ -1039,6 +1043,10 @@ pub struct LogicalAdt {
     /// Those of `params` that are const parameters, each a `Nat`; any other
     /// is a type.
     pub numbers: BTreeSet<String>,
+    /// The positions of the type arguments whose snapshot types the model
+    /// of a runtime struct or enum takes, each before the argument's model
+    /// type. Empty for a logical one.
+    pub snapshots: BTreeSet<usize>,
     pub ctors: Vec<LogicalCtor>,
 }
 
@@ -1541,6 +1549,7 @@ impl Env {
         // runtime functions without proof parameters leave no work here
         // after their header has been recorded.
         let mut aggregates = Vec::new();
+        let snapshots = env.model_snapshots(decls);
         let mut implementations = Vec::new();
         let mut traits = Vec::new();
         let mut contracts = Vec::new();
@@ -1774,7 +1783,11 @@ impl Env {
                         // values, takes none of them (`types.param.index`)
                         env.models.insert(
                             path.to_string(),
-                            LogicalAdt::model_of(&format!("{path}.model"), &s.type_params),
+                            LogicalAdt::model_of(
+                                &format!("{path}.model"),
+                                &s.type_params,
+                                &snapshots[path],
+                            ),
                         );
                     }
                 }
@@ -1788,7 +1801,11 @@ impl Env {
                     } else {
                         env.models.insert(
                             path.to_string(),
-                            LogicalAdt::model_of(&format!("{path}.model"), &e.type_params),
+                            LogicalAdt::model_of(
+                                &format!("{path}.model"),
+                                &e.type_params,
+                                &snapshots[path],
+                            ),
                         );
                     }
                 }
@@ -2432,10 +2449,10 @@ impl Env {
                 self.env.scalar_align
             }
             fn r#struct(&self, name: &str) -> Option<&'a c::StructDecl> {
-                self.env.adts.0.iter().find(|d| d.name == name)
+                declared(&self.env.adts.0, name)
             }
             fn r#enum(&self, name: &str) -> Option<&'a c::EnumDecl> {
-                self.env.adts.1.iter().find(|d| d.name == name)
+                declared(&self.env.adts.1, name)
             }
             fn normal(&mut self, t: c::Ty) -> c::Ty {
                 t
@@ -2918,7 +2935,9 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
 pub enum Elaborated {
     Fn(Box<ElabFn>),
     Static(c::StaticDecl),
-    Struct(c::StructDecl),
+    /// A struct, and the large instance of a holding that comes with it
+    /// ([`Env::semantic_record`]).
+    Struct(c::StructDecl, Option<Box<c::StructDecl>>),
     Enum(c::EnumDecl),
     /// A trait, its members' signatures still to be filled from their
     /// declarations (`core.syntax.decls`).
@@ -2966,7 +2985,12 @@ impl Elaborated {
                 f.prims.values_mut().for_each(|s| s.ids(m));
             }
             Elaborated::Static(s) => s.ids(m),
-            Elaborated::Struct(s) => s.ids(m),
+            Elaborated::Struct(s, special) => {
+                s.ids(m);
+                if let Some(special) = special {
+                    special.ids(m);
+                }
+            }
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, ..) => t.ids(m),
             Elaborated::Impl(i) => i.ids(m),
@@ -3480,12 +3504,12 @@ fn elaborate_with_reads(
                     ))
                 })
                 .collect::<R<Vec<_>>>()?;
-            let model = env.models.get(&name).map(|m| m.name.clone());
+            let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole()));
             let own = env.own_models.get(&name).map(|o| c::OwnModel {
                 ty: c::tree::id(st, &o.ty),
                 r#fn: o.r#fn.clone(),
             });
-            Ok(Elaborated::Struct(c::StructDecl {
+            let s = c::StructDecl {
                 c_abi: s.c_abi,
                 model,
                 own,
@@ -3512,7 +3536,9 @@ fn elaborate_with_reads(
                 phantom: s.phantom,
                 sealed: s.sealed.clone(),
                 align: s.align.as_ref().map(logic::core_len),
-            }))
+            };
+            let special = env.semantic_record(st, &s).map(Box::new);
+            Ok(Elaborated::Struct(s, special))
         }
         t::DeclKind::Enum(e) => {
             let variants = e
@@ -3526,7 +3552,7 @@ fn elaborate_with_reads(
                     Ok((v.clone(), us))
                 })
                 .collect::<R<Vec<_>>>()?;
-            let model = env.models.get(&name).map(|m| m.name.clone());
+            let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole()));
             Ok(Elaborated::Enum(c::EnumDecl {
                 model,
                 name,
@@ -4079,7 +4105,7 @@ impl Layouts<'_, '_> {
             let mut rest = vec![];
             for d in std::mem::take(&mut self.pending) {
                 match elaborate(st, env, d) {
-                    Ok(Elaborated::Struct(s)) => {
+                    Ok(Elaborated::Struct(s, special)) => {
                         let mut args = Vec::new();
                         for (_, u) in &s.fields {
                             logical_args_in(u, &mut |t| {
@@ -4092,14 +4118,14 @@ impl Layouts<'_, '_> {
                             env.logical_args.insert(s.name.clone(), args);
                         }
                         env.note_holder(&mut self.holders, &s.name, s.fields.iter().map(|f| &f.1));
-                        if let Some(special) = env.semantic_record(&s) {
+                        if let Some(special) = special {
                             let fields = special.fields.iter().map(|f| &f.1);
                             env.note_holder(&mut self.holders, &special.name, fields);
                             self.unnamed.push((special.name.clone(), d));
                             if let Some(args) = env.logical_args.get(&s.name).cloned() {
                                 env.logical_args.insert(special.name.clone(), args);
                             }
-                            env.adts.0.push(special);
+                            env.adts.0.push(*special);
                         }
                         self.unnamed.push((s.name.clone(), d));
                         env.adts.0.push(s);
@@ -5645,7 +5671,7 @@ fn fill_definitions(
     }
     for i in &waiting {
         // a term names a snapshot type by its struct, enum or union
-        let of = p.snaps.iter().find(|d| d.type_name() == i.name);
+        let of = c::snaps::declared_as(&p.snaps, &i.name);
         let names = [i.name.as_str()].into_iter();
         let names = names.chain(of.map(|d| d.name.as_str()));
         items.push(order::Item::new(names, inductive_uses(i)));
@@ -5703,7 +5729,7 @@ fn fill_definitions(
         }
         if i >= first_declared {
             let i = i - first_declared;
-            for d in p.definitions.iter().skip(placed) {
+            for d in p.definitions.iter_after(placed) {
                 places.define(&d.name);
             }
             placed = p.definitions.len();
@@ -5712,7 +5738,7 @@ fn fill_definitions(
                 places.declare(&mut ind);
                 k.admit_inductive(st, ind.clone())
                     .map_err(|error| sources.not_admitted(&ind.name, error, None))?;
-                if let Some(d) = p.snaps.iter().find(|d| d.type_name() == ind.name) {
+                if let Some(d) = c::snaps::declared_as(&p.snaps, &ind.name) {
                     let made = snaps::definitions(st, k.view(), d, search.types());
                     let made = made.map_err(|why| {
                         sources.not_admitted(
@@ -8519,6 +8545,7 @@ impl Types<'_> {
                 if matches!(
                     item.as_str(),
                     "ref.deref"
+                        | "ref_mut.deref"
                         | "ref_mut.deref_mut"
                         | "ref_mut.freeze"
                         | "mem.range_slice"
@@ -11803,7 +11830,7 @@ impl<'a> Body<'a> {
         let c::Ty::Named { name, .. } = &of else {
             return Ok(None);
         };
-        let Some(decl) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
+        let Some(decl) = declared(&self.tys.env.adts.0, name) else {
             return Ok(None);
         };
         let written = decl.fields.iter().find(|(f, _)| f == field);
@@ -11871,7 +11898,7 @@ impl<'a> Body<'a> {
             return Ok(None);
         };
         let name = self.tys.path(path);
-        let Some(decl) = self.tys.env.adts.0.iter().find(|d| d.name == name).cloned() else {
+        let Some(decl) = declared(&self.tys.env.adts.0, &name).cloned() else {
             return Ok(None);
         };
         if decl.indices.len() != indices.len() {
