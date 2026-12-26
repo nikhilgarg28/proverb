@@ -643,6 +643,11 @@ fn check(root: &Path) -> bool {
         r.error("spec/16-modules.md", e);
     }
 
+    // The declarations the specification quotes are the library's.
+    for (chapter, e) in stdgen::quotes_differ(root) {
+        r.error(chapter, e);
+    }
+
     // The decision register.
     decisions::check(root, &mut r);
 

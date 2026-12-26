@@ -1,7 +1,8 @@
 {
   "question": "Is an array whose length may be 0 known to be aligned for its elements?",
   "spec": [
-    "asm.mem.address"
+    "asm.mem.address",
+    "core.place.ptr.param"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

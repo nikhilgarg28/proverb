@@ -1,0 +1,14 @@
+{
+  "question": "Is the address of an array's element still known after the element was lent and written?",
+  "spec": [
+    "core.place.ptr",
+    "asm.mem.address"
+  ],
+  "rfc": "0149",
+  "issue": "issues/asm-memory-behind-a-borrow.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn set(x: &mut u64) { x = 5; }\nfn f() {\n    let mut a: [u64; 2] = [1, 2];\n    set(&mut a[1]);\n    prove!(a[1].ptr().addr() === a.ptr().addr() + 8);\n}\n"
+  }
+}
