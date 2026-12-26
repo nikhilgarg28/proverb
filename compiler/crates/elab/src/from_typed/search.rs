@@ -315,12 +315,50 @@ fn check(
         return Some(p);
     }
     if let Some(goal) = prop_of(a)
+        && let Some(p) = comparison(plans, k, st, l, goal, failure)
+    {
+        return Some(p);
+    }
+    if let Some(goal) = prop_of(a)
         && let Some(known) = Measured::of(k, st, l, goal)
     {
         let p = check_aside(plans, k, st, &known.scope, &prop(known.goal), failure)?;
         return known.restore(st, p);
     }
     check_aside(plans, k, st, l, a, failure)
+}
+
+/// The comparison `goal` by reflexivity or by [`super::linear`], which prove
+/// nearly all that hold. So they come before the steps for goals of every
+/// kind, each of which reads the whole scope to find that it proves no
+/// comparison.
+fn comparison(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
+    let compares = match head_const(st, goal) {
+        Some("Nat.le" | "Int.le" | "Int.lt") => true,
+        Some("Eq") => eq_parts(st, goal)
+            .is_some_and(|[ty, ..]| is_const(st, ty, "Nat") || is_const(st, ty, "Int")),
+        _ => false,
+    };
+    if !compares {
+        return None;
+    }
+    if let Some(p) = reflexivity(k, st, l, goal) {
+        return Some(p);
+    }
+    match super::linear::prove_id(k, st, l, goal, plans) {
+        Ok(p) => Some(p),
+        Err(why) => {
+            *failure = Some(why);
+            None
+        }
+    }
 }
 
 /// [`check`], once the lengths of the arrays written out are known.
@@ -3270,7 +3308,11 @@ fn derive_with(
     {
         return found;
     }
-    let found = derive_reporting(k, st, l, a, plans, &mut None);
+    let found = goal
+        .and_then(|goal| {
+            by_a_fact(st, l, goal).or_else(|| comparison(plans, k, st, l, goal, &mut None))
+        })
+        .or_else(|| derive_reporting(k, st, l, a, plans, &mut None));
     if let Some(goal) = goal {
         k.keep_found(l, goal, found);
     }
