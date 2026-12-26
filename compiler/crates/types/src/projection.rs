@@ -54,7 +54,7 @@ fn exact<'a>(
                 && imp.generics.iter().zip(&owner.generics).all(|(p, q)| {
                     matches!(p.kind, crate::items::GenericKind::Type | crate::items::GenericKind::Const) && q.kind == p.kind
                         && p.maybe_linear == q.maybe_linear && p.maybe_local == q.maybe_local && p.copy == q.copy
-                        && p.logical == q.logical && !p.closed && (p.bound_nodes.is_empty() || (p.maybe_linear && p.bound_nodes.len() == 1))
+                        && p.logical == q.logical && !p.closed && p.bound_nodes.len() == usize::from(p.maybe_linear) + usize::from(p.maybe_local)
                 })
                 && owner.application().and_then(|a| sigs.traits.get(&a.interface))
                     .is_some_and(|tr| tr.bounds.iter().any(|b| {

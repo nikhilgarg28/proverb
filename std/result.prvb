@@ -6,12 +6,12 @@ use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 #[derive(Literal, Model(derive(DecidableEq)))]
-pub enum Result<T: ?Discard, E: ?Discard> {
+pub enum Result<T: ?Discard + ?Send, E: ?Discard + ?Send> {
     Ok(T),
     Err(E),
 }
 
-impl<T: ?Discard, E: ?Discard> Result<T, E> {
+impl<T: ?Discard + ?Send, E: ?Discard + ?Send> Result<T, E> {
     pub fn is_ok(&self) -> (r: bool)
         gives(
             @(
@@ -67,7 +67,9 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
     }
 }
 
-impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<Result<T, E>> {
+impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEquiv for ModelOf<
+    Result<T, E>,
+> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         match a {
             Ok(x) => match b {
@@ -150,7 +152,7 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
     }
 }
 
-impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
+impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq for Result<T, E> {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         match &self {
             Ok(a) => match &other {
@@ -165,7 +167,7 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E
     }
 }
 
-impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> Equiv for ModelOf<Result<T, E>> {
     logic fn refl(a: Self) -> @(a == a) {
         match a {
             Ok(x) => {
@@ -181,7 +183,7 @@ impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
 }
 
 // Two results are the same when what they hold is (`gen.std.exact-equiv`).
-impl<T: ?Discard + Eq, E: ?Discard + Eq> ExactEquiv for ModelOf<Result<T, E>>
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> ExactEquiv for ModelOf<Result<T, E>>
 where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
 {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
@@ -212,9 +214,12 @@ where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
     }
 }
 
-impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {}
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> Eq for Result<T, E> {}
 
-impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrd for Result<T, E> {
+impl<T: ?Discard + ?Send + PartialOrd, E: ?Discard + ?Send + PartialOrd> PartialOrd for Result<
+    T,
+    E,
+> {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         match &self {
             Ok(a) => match &other {
@@ -229,7 +234,7 @@ impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrd for Result<T
     }
 }
 
-impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
+impl<T: ?Discard + ?Send + Ord, E: ?Discard + ?Send + Ord> Ord for Result<T, E> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
@@ -261,7 +266,7 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
 }
 
 // Ok precedes Err. Matching variants compare their own payloads.
-impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> {
+impl<T: ?Discard + ?Send + Ord, E: ?Discard + ?Send + Ord> TotalOrder for ModelOf<Result<T, E>> {
     logic fn le(a: Self, b: Self) -> Prop {
         match a {
             Err(x) => match b {
@@ -395,11 +400,11 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> 
 
 // What `?` on an `Err(e)` passes on: `e`, wrapped so that only a carrier
 // of the same family takes it (`ops.try.standard`).
-pub struct ResultResidual<E: ?Discard> {
+pub struct ResultResidual<E: ?Discard + ?Send> {
     pub error: E,
 }
 
-impl<T: ?Discard, E: ?Discard> Try for Result<T, E> {
+impl<T: ?Discard + ?Send, E: ?Discard + ?Send> Try for Result<T, E> {
     type Output = T;
 
     type Residual = ResultResidual<E>;
