@@ -355,7 +355,20 @@ impl Lower<'_> {
     /// The address and the length by which C knows a slice.
     fn foreign_parts(&mut self, slice: &Val) -> [String; 2] {
         let elements = self.expr(format!("load ptr, ptr {}, align 1", slice.v));
+        let elements = self.not_null(slice.ty, &elements);
         [elements, self.length(&slice.v, slice.ty)]
+    }
+    /// The elements of a slice that is empty where they are null: neither side
+    /// of a foreign call sees null (`foreign.borrow.empty`).
+    fn not_null(&mut self, slice: TypeId, elements: &str) -> String {
+        let Type::Slice(element) = self.p.types[slice.0] else {
+            unreachable!()
+        };
+        let null = self.expr(format!("icmp eq ptr {elements}, null"));
+        self.expr(format!(
+            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr {elements}",
+            self.layouts[element.0].align
+        ))
     }
     /// The words of a small value, each read whole. Every byte that means
     /// nothing is zero or left unwritten, never part of a `poison` number,
@@ -1253,18 +1266,11 @@ impl Lower<'_> {
     /// pointer is null. The code after this relies on [`length_end`], so a
     /// longer one stops here.
     fn foreign_slice(&mut self, slice: &str, ty: TypeId, elements: &str, len: &str) {
-        let Type::Slice(element) = self.p.types[ty.0] else {
-            unreachable!()
-        };
         if let Some(end) = length_end(self.p, self.layouts, ty) {
             let fits = self.expr(format!("icmp ult i64 {len}, {end}"));
             self.require(&fits, 15);
         }
-        let null = self.expr(format!("icmp eq ptr {elements}, null"));
-        let elements = self.expr(format!(
-            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr {elements}",
-            self.layouts[element.0].align
-        ));
+        let elements = self.not_null(ty, elements);
         self.ins(format!("store ptr {elements}, ptr {slice}, align 8"));
         let place = self.offset(slice, 8);
         self.ins(format!("store i64 {len}, ptr {place}, align 8"));

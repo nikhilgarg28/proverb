@@ -864,7 +864,18 @@ impl Lower<'_, '_> {
     fn foreign_parts(&mut self, slice: Value) -> [ir::Value; 2] {
         let (flags, ptr) = (MemFlagsData::new(), slice.value);
         let elements = self.b.ins().load(types::I64, flags, ptr, 0);
+        let elements = self.not_null(slice.ty, elements);
         [elements, self.b.ins().load(types::I64, flags, ptr, 8)]
+    }
+    /// The elements of a slice that is empty where they are null: neither side
+    /// of a foreign call sees null (`foreign.borrow.empty`).
+    fn not_null(&mut self, slice: TypeId, elements: ir::Value) -> ir::Value {
+        let Type::Slice(element) = self.shared.p.types[slice.0] else {
+            unreachable!()
+        };
+        let align = i64::from(self.shared.layouts[element.0].align);
+        let aligned = self.b.ins().iconst(types::I64, align);
+        self.b.ins().select(elements, elements, aligned)
     }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
@@ -885,17 +896,12 @@ impl Lower<'_, '_> {
     /// an empty one (`foreign.borrow.empty`), and no Proverb pointer is null.
     /// One with more bytes than an object can have stops here.
     fn foreign_slice(&mut self, slice: ir::Value, ty: TypeId, elements: ir::Value, len: ir::Value) {
-        let Type::Slice(element) = self.shared.p.types[ty.0] else {
-            unreachable!()
-        };
         if let Some(most) = most_elements(self.shared.p, self.shared.layouts, ty) {
             let most = self.b.ins().iconst(types::I64, most);
             let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
             self.require(fits, 15);
         }
-        let align = i64::from(self.shared.layouts[element.0].align);
-        let aligned = self.b.ins().iconst(types::I64, align);
-        let elements = self.b.ins().select(elements, elements, aligned);
+        let elements = self.not_null(ty, elements);
         self.b.ins().store(MemFlagsData::new(), elements, slice, 0);
         self.b.ins().store(MemFlagsData::new(), len, slice, 8);
     }

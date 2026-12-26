@@ -568,6 +568,43 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
     errors
 }
 
+/// A declaration has no body that shows where a `&mut` result comes from, so
+/// its signature must lend something with `&mut` (`foreign.borrow.result`).
+pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut errors = vec![];
+    for f in &sigs.fns {
+        if sigs.done(f.file) || f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
+            continue;
+        }
+        let decl = reader.node(f.file, f.node);
+        if decl.child(K::TrustedNote).is_none() || decl.child(K::Block).is_some() {
+            continue;
+        }
+        let lent = f.receiver.is_some_and(|(mode, _)| mode == Mode::Mut)
+            || f.params.iter().any(|p| p.mode == Mode::Mut)
+            || f.needs
+                .iter()
+                .filter_map(|q| q.permission)
+                .any(|i| f.contract_tys[i].mode == Mode::Mut);
+        if !lent {
+            errors.push((
+                f.file,
+                Diagnostic::new(
+                    codes::FOREIGN_LOAN,
+                    format!(
+                        "a `&mut` result needs something that `{}` borrows with `&mut`",
+                        f.name
+                    ),
+                    f.ret_span.unwrap_or(f.name_span),
+                    "nothing says that no other borrow has this",
+                )
+                .help("borrow what the result is a part of with `&mut`, or return `&`"),
+            ));
+        }
+    }
+    errors
+}
+
 /// Only inline fields carry authority. Follow the actual field types,
 /// including enum payloads, without expanding generic types recursively.
 /// One bit per argument suffices for each root, so even ill-founded source

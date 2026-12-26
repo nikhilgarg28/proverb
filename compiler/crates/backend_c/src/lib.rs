@@ -229,25 +229,10 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         // Declared under a name of its own: the C library headers of the
         // runtime may declare the symbol with C types that this unit's own
         // names are not compatible with.
-        let params = f
-            .params
-            .iter()
-            .map(|a| (a.mode, f.locals[a.local.0].ty))
-            .filter(|&(_, t)| !p.zero_sized(t))
-            .map(|(mode, t)| match mode {
-                Mode::Value => c_type(p.c_value(t).1),
-                _ => format!("{} *", c_type(t)),
-            })
-            .collect::<Vec<_>>();
         writeln!(
             out,
-            "extern {} pv_x{id}({}) PV_SYMBOL({symbol});",
-            c_type(p.c_value(f.result).1),
-            if params.is_empty() {
-                "void".into()
-            } else {
-                params.join(", ")
-            }
+            "extern {} PV_SYMBOL({symbol});",
+            foreign::imported(p, f, &format!("pv_x{id}"))
         )
         .unwrap();
     }
@@ -269,19 +254,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         .unwrap(),
         Binding::External(_) => {
             // C takes and gives the part of a value that it sees.
-            let seen = |value: String, ty: TypeId| within(p, value, ty, &p.c_value(ty).0);
-            let args = f
-                .params
-                .iter()
-                .enumerate()
-                .map(|(i, a)| (i, a.mode, f.locals[a.local.0].ty))
-                .filter(|&(_, _, t)| !p.zero_sized(t))
-                .map(|(i, mode, t)| match mode {
-                    Mode::Value => seen(arg(i), t),
-                    _ => arg(i),
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+            let args = foreign::passed(p, f);
             if p.zero_sized(f.result) {
                 writeln!(out, "  pv_x{id}({args});\n  return;").unwrap();
             } else {
@@ -289,7 +262,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
                     out,
                     "  {} r;\n  {} = pv_x{id}({args});\n  return r;",
                     c_type(f.result),
-                    seen("r".into(), f.result)
+                    within(p, "r".into(), f.result, &p.c_value(f.result).0)
                 )
                 .unwrap();
             }

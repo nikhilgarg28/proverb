@@ -4730,6 +4730,216 @@ pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
     );
 }
 
+/// A borrow reaches a C function as an address, and a slice as an address and a
+/// length (`foreign.borrow`). C never sees a null for an empty one
+/// (`foreign.borrow.empty`), and a borrowed result is a pointer.
+#[test]
+fn borrows_reach_c_functions() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct pair { int32_t a, b; };
+int32_t first(const struct pair *p);
+int32_t *second(struct pair *p);
+int64_t sum(int32_t *xs, size_t n);
+void fill(void *p, size_t n);
+size_t zeros(const char *p, size_t n);
+size_t text(const char *p, size_t n, size_t *nulls);
+size_t wide(const uint64_t *p, size_t n);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "c.h"
+int32_t first(const struct pair *p) { return p->a; }
+int32_t *second(struct pair *p) { return &p->b; }
+int64_t sum(int32_t *xs, size_t n) { int64_t s = 0; while (n--) s += *xs++; return s; }
+void fill(void *p, size_t n) { for (char *c = p; n--; c++) *c = 7; }
+size_t zeros(const char *p, size_t n) { size_t s = 0; while (n--) s += !*p++; return s; }
+size_t text(const char *p, size_t n, size_t *nulls) { *nulls += !p; return n; }
+size_t wide(const uint64_t *p, size_t n) { return p && (uintptr_t)p % 8 == 0 ? n : 99; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"
+import c "c.h" {
+    #[derive(Copy)]
+    pub struct pair { a: i32, b: i32 }
+    trusted "reads a" fn first(p: &pair) -> i32;
+    trusted "b, a part of p" fn second(p: &mut pair) -> &mut i32;
+    trusted "adds, and writes to none" fn sum(xs: &[i32]) -> i64;
+    trusted "writes sevens" fn fill(xs: &mut [u8]);
+    trusted "counts zeros" fn zeros(xs: &[u8]) -> usize;
+    trusted "the length, and counts null" fn text(s: &str, nulls: &mut usize) -> usize;
+    trusted "the length, or 99 for an address no u64 has" fn wide(xs: &[u64]) -> usize;
+}
+fn main() -> u32 {
+    let mut p = pair { a: 1, b: 2 };
+    second(&mut p) = 40;
+    if first(&p) != 1 || p.b != 40 { return 1; }
+    let xs = [1i32, 2, 3];
+    if sum(&xs[..]) != 6 || sum(&xs[1..]) != 5 { return 2; }
+    let mut bytes = [0u8; 4];
+    fill(&mut bytes[1..3]);
+    if zeros(&bytes[..]) != 2 || bytes[1] != 7 { return 3; }
+    let mut nulls = 0usize;
+    if text(&"abc", &mut nulls) != 3 || text(&"", &mut nulls) != 0 || nulls != 0 { return 4; }
+    let none: [u64; 0] = [];
+    if wide(&none[..]) != 0 { return 5; }
+    42
+}
+"#,
+    );
+    success(
+        Command::new("cc")
+            .args(["-c", "c.c", "-o", "c.o"])
+            .current_dir(&w.0)
+            .output()
+            .unwrap(),
+    );
+    // the C compiler, with the object added where it links
+    let object = w.0.join("c.o");
+    w.write(
+        "cc",
+        format!(
+            "#!/bin/sh\nfor a; do case \"$a\" in -c|-fsyntax-only) exec cc \"$@\";; esac; done\nexec cc \"$@\" '{}'\n",
+            object.display()
+        ),
+    );
+    fs::set_permissions(w.0.join("cc"), fs::Permissions::from_mode(0o755)).unwrap();
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let run = w
+                .command(&[
+                    "run",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ])
+                .env("CC", w.0.join("cc"))
+                .output()
+                .unwrap();
+            assert_eq!(
+                run.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&run)
+            );
+        }
+    }
+}
+
+/// What a borrow may differ in from its header, and what an error says about
+/// the rest (`foreign.borrow.header`).
+#[test]
+fn a_borrow_is_checked_against_its_header() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stddef.h>\n#include <stdint.h>\nstruct pair { int32_t a, b; };\n\
+         int32_t one(int32_t *p);\nconst void *any(void *p);\nint32_t *lend(struct pair *p);\n\
+         void bytes(const signed char *p, size_t n, void *q, size_t m);\n\
+         void items(int32_t *p, size_t n);\nvoid ints(const int32_t *p, int n);\n\
+         size_t find(const char *p, size_t n, int (*test)(int, int));\n",
+    );
+    let check = |declarations: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "import c \"c.h\" {{\n#[derive(Copy)] pub struct pair {{ a: i32, b: i32 }}\n{declarations}\n}}\nfn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    success(check(
+        "trusted \"t\" fn one(p: &i32) -> i32;\n\
+         trusted \"t\" fn any(p: &pair) -> &pair;\n\
+         trusted \"t\" fn lend(p: &mut pair) -> &mut i32;\n\
+         trusted \"t\" fn bytes(p: &[u8], q: &mut [u8]);\n\
+         trusted \"t\" fn items(p: &[i32]);",
+    ));
+    // a C object is no struct without bytes (`foreign.object`)
+    w.write("o.h", "struct list;\nvoid list_sort(struct list *v);\n");
+    w.write(
+        "main.prvb",
+        "import c \"o.h\" {\nstruct list;\ntrusted \"t\" fn list_sort(v: &mut list);\n}\nfn main() -> u32 { 42 }\n",
+    );
+    let object = w.run(&["check", "main.prvb"]);
+    assert!(
+        !object.status.success() && text(&object).contains("P0300"),
+        "{}",
+        text(&object)
+    );
+    for (declaration, expected) in [
+        (
+            "one(p: &u32) -> i32",
+            vec!["`&u32` does not match `int32_t *`"],
+        ),
+        // a parameter that is no borrow has the header's type and no other
+        (
+            "one(p: &i32) -> i64",
+            vec![
+                "`one` does not have this prototype",
+                "`c.h` has `int32_t one(int32_t *)`",
+            ],
+        ),
+        (
+            "lend(p: &mut pair) -> &mut u32",
+            vec!["`&mut u32` does not match `int32_t *`"],
+        ),
+        (
+            "any(p: &mut pair) -> &mut pair",
+            vec!["`&mut pair` does not match `const void *`"],
+        ),
+        (
+            "bytes(p: &mut [u8], q: &[u8])",
+            vec!["`&mut [u8]` does not match `const signed char *`"],
+        ),
+        ("items(p: &str)", vec!["`&str` does not match `int32_t *`"]),
+        (
+            "items(p: &i32)",
+            vec![
+                "`items` does not have this prototype",
+                "`c.h` has `void items(int32_t *, size_t)`",
+            ],
+        ),
+        (
+            "ints(p: &[i32])",
+            vec!["the length of a slice is a `size_t`, and `ints` takes `int`"],
+        ),
+        (
+            "find(p: &str, n: usize) -> usize",
+            vec![
+                "`find` does not have this prototype",
+                "`c.h` has `size_t find(",
+            ],
+        ),
+        (
+            "absent(p: &str) -> usize",
+            vec!["`absent` does not have this prototype"],
+        ),
+        (
+            "lend(p: &mut pair) -> &[i32]",
+            vec!["a C function cannot return a borrowed slice or text yet"],
+        ),
+    ] {
+        let out = check(&format!("trusted \"t\" fn {declaration};"));
+        assert!(!out.status.success(), "{declaration}");
+        for e in expected {
+            assert!(text(&out).contains(e), "{declaration}\n{}", text(&out));
+        }
+        assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
+    }
+}
+
 /// `_` knows that equal structs have equal fields, where a goal or a fact
 /// reads a field of one of them, and follows a chain of such equations.
 #[test]
@@ -11657,14 +11867,6 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // slices in an `import`, checked against the C header
-    let imports = [
-        "header-bytes-as-void.accept.json",
-        "header-items-as-void.reject.json",
-        "header-length-as-int.reject.json",
-        "header-without-const.accept.json",
-        "header-write-through-const.reject.json",
-    ];
     // `Box` in a signature, foreign objects in `Foreign`, and a root by value
     let objects = [
         "box-after-it-was-given.reject.json",
@@ -11746,18 +11948,10 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "native-two-providers.reject.json",
         "native-without-link.reject.json",
     ];
-    let pending = [
-        &imports[..],
-        &objects,
-        &results,
-        &callbacks,
-        &threads,
-        &declarations,
-    ]
-    .concat();
+    let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        33
+        38
     );
 }
 

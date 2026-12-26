@@ -1393,6 +1393,7 @@ fn reports(
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))
         .chain(foreign::trusted_roots(reader, sigs))
+        .chain(foreign::exclusive_results(reader, sigs))
         .chain(births::check(reader, sigs))
         .chain(contract_permissions(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))

@@ -1,0 +1,12 @@
+import c "list.h" {
+    #[derive(Copy)]
+    struct pair { a: i32, b: i32 }
+
+    trusted "a part of the pair" fn second(p: &mut pair) -> &mut i32;
+    trusted "a part of either" fn either(p: &pair, q: &mut pair) -> &mut i32;
+    trusted "a part of the pair" fn read(p: &mut pair) -> &i32;
+    trusted "always there" fn constant() -> &i32;
+
+    trusted "out of a shared loan" fn shared(p: &pair) -> &mut i32;
+    trusted "out of nothing" fn nothing() -> (r: &mut i32);
+}

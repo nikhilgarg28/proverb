@@ -10,18 +10,26 @@
 //! without generating code, and each error it reports on a probe line is
 //! the declaration written there.
 //!
+//! A borrow may differ from the header in a few ways (`foreign.borrow.header`),
+//! such as a missing `const`. C has no way to ask for the type of one
+//! parameter, so where a function that borrows is not declared as the block
+//! says, the compiler's error gives the type that it has. A second probe states
+//! what the block allows for each parameter of that type, and the whole type
+//! once more: the text of the error is a hint, and never evidence.
+//!
 //! A quoted header is found next to the importing file first, then on the
 //! compiler's own include path (`-iquote`, then the system directories).
 
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Code, Diagnostic, Kind as K, Node, Span};
 use proverb_types::items::Generic;
-use proverb_types::{IntTy, Kind, Std, Ty};
+use proverb_types::{IntTy, Kind, Mode, Std, Ty};
 use std::{
     collections::HashMap,
     fmt::Write as _,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
 };
 
 /// A header that cannot be read, does not compile, or cannot be checked
@@ -31,15 +39,54 @@ pub const HEADER_UNAVAILABLE: Code = Code(908);
 pub const HEADER_MISMATCH: Code = Code(909);
 
 /// What a probe line asserts about one declaration.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Claim {
     Prototype,
+    /// The whole type of a function that borrows, which the header has so.
+    Whole(String),
+    /// The prototype of a function that borrows, with what each of its C
+    /// parameters, and then its result, may be in the header.
+    Borrows(Arc<Vec<Slot>>),
+    /// One of these does not match: what the error says, and its label.
+    Slot(String, String),
     Macro,
     Size,
     Field,
     Value,
     /// The C compiler's `char` and `long` are those of the target.
     Model,
+}
+
+/// A C parameter, or the result, of a function that borrows.
+#[derive(Clone, Debug)]
+struct Slot {
+    /// The C type that the declaration stands for.
+    c: String,
+    /// Where it is written, and how.
+    span: Span,
+    written: String,
+    role: Role,
+}
+
+#[derive(Clone, Debug)]
+enum Role {
+    /// It has this C type and no other.
+    Exact,
+    /// The C types that the borrow matches.
+    Borrow(Vec<String>),
+    /// The length of the slice before it.
+    Length,
+}
+
+/// A function that borrows and is not declared as its header has it.
+struct Borrowing {
+    /// Its name, and where the block writes it.
+    name: String,
+    span: Span,
+    /// What the block allows for each parameter and the result, and what the
+    /// header has there.
+    slots: Arc<Vec<Slot>>,
+    types: Vec<String>,
 }
 
 /// One header and the assertions that check a block against it.
@@ -53,8 +100,9 @@ pub struct Probe {
     /// Where the header's name is written.
     span: Span,
     text: String,
-    /// The line of the `#include`.
+    /// The line of the `#include`, and the length of the text up to its end.
     include: u32,
+    prelude: usize,
     /// Probe lines, each with the declaration it states and its name.
     claims: Vec<(u32, Span, String, Claim)>,
 }
@@ -137,6 +185,7 @@ pub fn probes(
             );
             let include = writer.line;
             writer.line_out(&format!("#include \"{header}\""));
+            let prelude = writer.text.len();
             for item in list.children() {
                 match item.kind() {
                     K::FnItem => writer.function(item),
@@ -153,6 +202,7 @@ pub fn probes(
                 span: name.span(),
                 text: writer.text,
                 include,
+                prelude,
                 claims: writer.claims,
             });
         }
@@ -365,21 +415,17 @@ impl Writer<'_> {
                 .then(|| type_node(written[i]).map(unreferenced))
                 .flatten()
         };
-        let mut params = Vec::new();
+        let mut slots = Vec::new();
         for (i, p) in f.params.iter().enumerate() {
-            let c = match self.part(&f.generics, written(i), p.ty) {
+            let slotted = match self.part(&f.generics, written(i), p.ty) {
                 Part::Nothing => continue,
-                Part::One(at, ty) => self.spelled(&f.generics, at, ty),
-                Part::Several => None,
+                Part::One(at, ty) => self.slots(&f.generics, at, p.mode, ty, p.span, &mut slots),
+                Part::Several => false,
             };
-            let Some(c) = c else {
+            if !slotted {
                 self.no_c_type(p.span);
                 return;
-            };
-            params.push(match p.mode {
-                proverb_types::Mode::Val => c,
-                _ => format!("{c} *"),
-            });
+            }
         }
         let ret = node.child(K::Ret).and_then(|r| {
             let Some(named) = r.child(K::NamedRet) else {
@@ -392,20 +438,34 @@ impl Writer<'_> {
                 _ => Some(named),
             }
         });
-        let result = match self.part(&f.generics, ret, f.ret) {
-            Part::Nothing => Some("void".to_string()),
-            Part::One(at, ty) => self.spelled(&f.generics, at, ty),
-            Part::Several => None,
+        let at = f.ret_span.unwrap_or(f.name_span);
+        let params = slots.len();
+        let slotted = match self.part(&f.generics, ret.map(unreferenced), f.ret) {
+            Part::Nothing => {
+                slots.push(Slot {
+                    c: "void".into(),
+                    span: at,
+                    written: String::new(),
+                    role: Role::Exact,
+                });
+                true
+            }
+            Part::One(ret, ty) => self.slots(&f.generics, ret, f.ret_mode, ty, at, &mut slots),
+            Part::Several => false,
         };
-        let Some(result) = result else {
-            self.no_c_type(f.ret_span.unwrap_or(f.name_span));
+        if !slotted {
+            self.no_c_type(at);
             return;
-        };
-        let params = if params.is_empty() {
-            "void".to_string()
-        } else {
-            params.join(", ")
-        };
+        }
+        if slots.len() > params + 1 {
+            self.errors.push(Diagnostic::new(
+                proverb_elab::codes::NOT_YET,
+                "a C function cannot return a borrowed slice or text yet",
+                at,
+                "C has one result, and this is a pointer and a length",
+            ));
+            return;
+        }
         let name = f.name.clone();
         self.line_out(&format!("#ifdef {name}"));
         self.claim(
@@ -415,15 +475,108 @@ impl Writer<'_> {
             Claim::Macro,
         );
         self.line_out("#else");
+        let (declaration, claim) = if slots.iter().all(|s| matches!(s.role, Role::Exact)) {
+            let types: Vec<_> = slots.iter().map(|s| s.c.as_str()).collect();
+            (prototype(&types, &name), Claim::Prototype)
+        } else {
+            let types: Vec<_> = slots.iter().map(|s| s.c.as_str()).collect();
+            // an error in an initializer gives the type that the header has
+            let text = pointer_to_function(&types, &name, id.0);
+            (text, Claim::Borrows(Arc::new(slots)))
+        };
         self.claim(
-            &format!(
-                "_Static_assert(sizeof(&{name}) > 0, \"declared\"); extern {result} {name}({params});"
-            ),
+            &format!("_Static_assert(sizeof(&{name}) > 0, \"declared\"); {declaration}"),
             f.name_span,
             &name,
-            Claim::Prototype,
+            claim,
         );
         self.line_out("#endif");
+    }
+
+    /// A struct that an import declares without fields. The compiler still
+    /// takes it for a struct of no bytes, which Proverb code can build
+    /// (`issues/imported-opaque-struct-by-value.md`), so no borrow of one
+    /// may reach C yet.
+    fn opaque(&self, kind: Kind) -> bool {
+        matches!(kind, Kind::Adt(id, _) if self.imported_struct(id).is_some()
+            && self.sigs.adts.get(&id).is_some_and(|d| d.fields.is_empty()))
+    }
+
+    /// The C parameters that one parameter stands for, or the result
+    /// (`foreign.borrow`), added to `out`; false if it has no C type.
+    fn slots(
+        &self,
+        generics: &[Generic],
+        at: Option<Node<'_>>,
+        mode: Mode,
+        ty: Ty,
+        span: Span,
+        out: &mut Vec<Slot>,
+    ) -> bool {
+        let interner = &self.sigs.interner;
+        let kind = interner.global_kind(ty);
+        let written = {
+            let source = &self.resolved.world.file(self.file).text;
+            let ty = at.map_or("", |n| n.text(source));
+            match mode {
+                Mode::Val => ty.to_string(),
+                Mode::Shr => format!("&{ty}"),
+                Mode::Mut => format!("&mut {ty}"),
+            }
+        };
+        let slot = |c, role| Slot {
+            c,
+            span,
+            written: written.clone(),
+            role,
+        };
+        if mode == Mode::Val {
+            let Some(c) = self.spelled(generics, at, ty) else {
+                return false;
+            };
+            out.push(slot(c, Role::Exact));
+            return true;
+        }
+        if self.opaque(kind) {
+            return false;
+        }
+        // what the pointer points to, the first one as it is declared
+        let bytes = ["void", "char", "signed char", "unsigned char"].map(String::from);
+        let (targets, slice) = match kind {
+            Kind::Str if mode == Mode::Shr => {
+                let mut targets = vec!["char".to_string()];
+                targets.extend(bytes);
+                (targets, true)
+            }
+            Kind::Slice(element) => {
+                let Some(c) = self.spelled(generics, at.and_then(type_node), element) else {
+                    return false;
+                };
+                let mut targets = vec![c];
+                if matches!(interner.global_kind(element), Kind::Int(IntTy::U8)) {
+                    targets.extend(bytes);
+                }
+                (targets, true)
+            }
+            _ => {
+                let Some(c) = self.spelled(generics, at, ty) else {
+                    return false;
+                };
+                (vec![c, "void".into()], false)
+            }
+        };
+        let mut matching = Vec::new();
+        for target in targets {
+            if mode == Mode::Shr {
+                matching.push(format!("{target} const *"));
+            }
+            matching.push(format!("{target} *"));
+        }
+        out.push(slot(matching[0].clone(), Role::Borrow(matching)));
+        if slice {
+            out.push(slot("size_t".into(), Role::Length));
+        }
+        true
     }
 
     fn structure(&mut self, node: Node<'_>) {
@@ -506,6 +659,158 @@ impl Writer<'_> {
                 value.map_or(name.span(), |v| v.span()),
                 "write the constant's value as a literal",
             )),
+        }
+    }
+}
+
+/// The declaration of a function with these types of its parameters and, last,
+/// its result.
+fn prototype(types: &[&str], name: &str) -> String {
+    let (result, params) = types.split_last().expect("a function has a result");
+    format!("extern {result} {name}({});", parameters(params))
+}
+
+/// A pointer of this type that points to the function: C rejects it unless the
+/// two types are compatible.
+fn pointer_to_function(types: &[&str], name: &str, id: u32) -> String {
+    let (result, params) = types.split_last().expect("a function has a result");
+    format!(
+        "static {result} (*const pv_check_{id})({}) = {name};",
+        parameters(params)
+    )
+}
+
+fn parameters(types: &[&str]) -> String {
+    if types.is_empty() {
+        "void".into()
+    } else {
+        types.join(", ")
+    }
+}
+
+/// The types of a function's parameters and, last, its result, from the C
+/// compiler's error about a pointer to a function of another type.
+fn header_types(message: &str) -> Option<Vec<String>> {
+    // GCC, then Clang; each gives the type as written and may add the type
+    // behind its names
+    let (_, actual) = message
+        .split_once("from incompatible pointer type ")
+        .or_else(|| message.split_once("with an expression of type "))?;
+    actual
+        .split('\'')
+        .skip(1)
+        .step_by(2)
+        .take(2)
+        .find_map(function_type)
+}
+
+/// How the header may declare a function of these types.
+fn c_declaration(types: &[String], name: &str) -> String {
+    let (result, params) = types.split_last().expect("a function has a result");
+    let params: Vec<_> = params.iter().map(String::as_str).collect();
+    let space = if result.ends_with('*') { "" } else { " " };
+    format!("{result}{space}{name}({})", parameters(&params))
+}
+
+/// Splits `R (*)(A, B)` or `R (A, B)`.
+fn function_type(text: &str) -> Option<Vec<String>> {
+    let inner = text.trim().strip_suffix(')')?;
+    let mut depth = 0;
+    let open = inner.char_indices().rev().find_map(|(i, c)| {
+        match c {
+            ')' => depth += 1,
+            '(' if depth == 0 => return Some(i),
+            '(' => depth -= 1,
+            _ => {}
+        }
+        None
+    })?;
+    let result = inner[..open].trim_end();
+    let result = result.strip_suffix("(*)").unwrap_or(result).trim();
+    if result.is_empty() || result.contains('(') {
+        return None;
+    }
+    let mut types = Vec::new();
+    let mut from = 0;
+    let list = &inner[open + 1..];
+    for (i, c) in list.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                types.push(list[from..i].trim().to_string());
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    types.push(list[from..].trim().to_string());
+    if types == ["void"] {
+        types.clear();
+    }
+    types.push(result.into());
+    Some(types)
+}
+
+impl Probe {
+    /// The probe that checks functions that borrow against the types that the
+    /// header gave them (`foreign.borrow.header`).
+    fn second(&self, functions: &[Borrowing]) -> Probe {
+        let mut text = self.text[..self.prelude].to_string();
+        let mut line = self.include + 1;
+        let mut claims = Vec::new();
+        let mut claim = |c: String, span: Span, name: &str, claim: Claim| {
+            claims.push((line, span, name.to_string(), claim));
+            text.push_str(&c);
+            text.push('\n');
+            line += 1;
+        };
+        for (i, function) in functions.iter().enumerate() {
+            let Borrowing {
+                name,
+                span,
+                slots,
+                types,
+            } = function;
+            let mut whole = Vec::new();
+            for (slot, ty) in slots.iter().zip(types) {
+                let (matching, why) = match &slot.role {
+                    Role::Exact => {
+                        whole.push(slot.c.as_str());
+                        continue;
+                    }
+                    Role::Borrow(matching) => (
+                        matching.clone(),
+                        format!("`{}` does not match `{ty}`", slot.written),
+                    ),
+                    Role::Length => (
+                        vec![slot.c.clone()],
+                        format!("the length of a slice is a `size_t`, and `{name}` takes `{ty}`"),
+                    ),
+                };
+                whole.push(ty);
+                let any: Vec<_> = matching
+                    .iter()
+                    .map(|c| format!("__builtin_types_compatible_p({ty}, {c})"))
+                    .collect();
+                claim(
+                    format!("_Static_assert({}, \"borrowed\");", any.join(" || ")),
+                    slot.span,
+                    name,
+                    Claim::Slot(why, format!("`{ty}` in `{}`", self.header)),
+                );
+            }
+            claim(
+                pointer_to_function(&whole, name, i as u32),
+                *span,
+                name,
+                Claim::Whole(c_declaration(types, name)),
+            );
+        }
+        Probe {
+            text,
+            claims,
+            ..self.clone()
         }
     }
 }
@@ -657,15 +962,18 @@ where
         )
     };
     std::fs::create_dir_all(&scratch).map_err(io)?;
-    let result = (|| {
+    let attempt = |probe: &Probe, borrowing: &mut Vec<_>| {
         std::fs::write(scratch.join("probe.c"), &probe.text).map_err(io)?;
         let mut command = compiler(&scratch, probe.dir.as_deref())?;
         command.args([
             "-std=c11",
             "-fsyntax-only",
-            "-fdiagnostics-plain-output",
+            "-fdiagnostics-color=never",
+            "-Werror=incompatible-pointer-types",
             "probe.c",
         ]);
+        // the text of an error is read below
+        command.env("LC_ALL", "C");
         let output = match command.output() {
             Ok(output) => output,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -688,16 +996,28 @@ where
         if output.status.success() {
             return Ok(vec![]);
         }
-        Ok(diagnostics(probe, &String::from_utf8_lossy(&output.stderr)))
-    })();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Ok(diagnostics(probe, &stderr, borrowing))
+    };
+    let mut borrowing = Vec::new();
+    let result = attempt(probe, &mut borrowing).and_then(|mut found: Vec<Diagnostic>| {
+        if !borrowing.is_empty() {
+            found.extend(attempt(&probe.second(&borrowing), &mut Vec::new())?);
+            found.sort_by_key(|d| d.primary.span.start);
+        }
+        Ok(found)
+    });
     let _ = std::fs::remove_dir_all(&scratch);
     result
 }
 
 /// The compiler's errors, each at the declaration its probe line states.
-fn diagnostics(probe: &Probe, stderr: &str) -> Vec<Diagnostic> {
+/// Functions that borrow and have another type in the header go to `borrowing`
+/// with that type: only `Probe::second` tells whether it matches.
+fn diagnostics(probe: &Probe, stderr: &str, borrowing: &mut Vec<Borrowing>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut wrong = std::collections::HashSet::new();
     let mut elsewhere = None;
     for line in stderr.lines() {
         let Some((_, message)) = line
@@ -735,8 +1055,33 @@ fn diagnostics(probe: &Probe, stderr: &str) -> Vec<Diagnostic> {
             continue;
         }
         let header = &probe.header;
+        let mut help = format!("the C compiler reports: {message}");
+        match claim {
+            Claim::Whole(actual) => help = format!("`{header}` has `{actual}`"),
+            Claim::Borrows(slots) => {
+                if let Some(types) = header_types(message) {
+                    if types.len() == slots.len() {
+                        borrowing.push(Borrowing {
+                            name: name.clone(),
+                            span: *span,
+                            slots: slots.clone(),
+                            types,
+                        });
+                        continue;
+                    }
+                    help = format!("`{header}` has `{}`", c_declaration(&types, name));
+                }
+            }
+            _ => {}
+        }
         let (code, text, label) = match claim {
-            Claim::Prototype => (
+            Claim::Slot(why, label) => {
+                wrong.insert(name);
+                (HEADER_MISMATCH, why.clone(), label.as_str())
+            }
+            // said about one of its parameters already
+            Claim::Whole(_) if wrong.contains(name) => continue,
+            Claim::Prototype | Claim::Whole(_) | Claim::Borrows(_) => (
                 HEADER_MISMATCH,
                 format!("`{name}` does not have this prototype in `{header}`"),
                 "declared here",
@@ -771,10 +1116,10 @@ fn diagnostics(probe: &Probe, stderr: &str) -> Vec<Diagnostic> {
         out.push(match claim {
             Claim::Macro => d,
             _ if message.contains("static assert") => d,
-            _ => d.help(format!("the C compiler reports: {message}")),
+            _ => d.help(help),
         });
     }
-    if out.is_empty() {
+    if out.is_empty() && borrowing.is_empty() {
         let detail = elsewhere.unwrap_or_else(|| stderr.trim().to_string());
         out.push(
             Diagnostic::new(
