@@ -7,13 +7,10 @@
 // the caller can omit the allocator. Heap still comes from the caller.
 
 use std::alloc::Allocator;
-use std::perm::Heap;
+use std::perm::{Heap, Merged};
 use std::mem::representation::{Encode, Decode};
 use foundation::mem::{layout_align, layout_size};
 
-// Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
-// block back to `A`, and a box is dropped as any value is.
-#[derive(!Discard)]
 pub struct Box<T: ?Discard, A: ?Discard + Allocator> {
     ..,
 }
@@ -52,6 +49,15 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     // Take the value, keeping the allocation for reuse or release.
     pub fn into_parts(self) -> (x: T, storage: VacantBox<T, A>)
         gives(@(snap!(x) === Self::value(snap!(self))));
+}
+
+// Drops the value and gives the block back to `A` (`mem.containers.drop`).
+impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Drop for Box<T, A> {
+    type Needs = (A::Needs, T::Needs);
+    type NeedsMut = Merged<(A, A::NeedsMut), T::NeedsMut>;
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives);
 }
 
 // An exclusive allocation between taking its old value and putting a

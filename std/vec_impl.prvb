@@ -776,6 +776,76 @@ logic fn prefix_len<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
+// Extending in place takes the vector apart, which a `Vec` that has a `drop`
+// does not allow (`values.open.owned`).
+impl<T: Copy> Parts<T> {
+    fn append_copies(self, end: usize, xs: &[T], id: Issuer) -> (out: Self)
+        needs(
+            total: @(end === len(Self::elems(snap!(self))) + xs.len()),
+            room: @(end <= snap!(self).c),
+            from: @(Self::is_from(snap!(self), id)),
+        )
+        gives(
+            @(
+                Self::elems(snap!(out))
+                    === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs)))
+            ),
+            @(Self::is_from(snap!(out), id)),
+        )
+    {
+        let from = carried(Self::from_is(snap!(self), id), from);
+        let measured = self.elems_len();
+        let Parts {
+            ptr,
+            a,
+            at,
+            len,
+            cap,
+            l: _k,
+            counted: old_counted,
+            c,
+            capped,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            level,
+            ..,
+        } = self;
+        let l: Nat = as_count(end);
+        let counted: @(l === end) = count_eq(end);
+        let spare: Nat = logical::to_nat(c - l);
+        let run = extend_run(ptr, run, len, end, &xs, at, old_counted, _, l, counted, room);
+        let out = Parts {
+            ptr,
+            a,
+            at,
+            len: end,
+            cap,
+            fits: _,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split: _,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            level,
+        };
+        let from = Parts::from_is(snap!(out), id);
+        out
+    }
+}
+
 impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         LiveRun::elems(self.run)
@@ -1278,6 +1348,17 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             @(Parts::is_from(snap!(p), id)),
         )
     {
+        self.erase(id, named)
+    }
+
+    // `into_parts`, which also says that the cells stay.
+    fn erase(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
+        gives(
+            @(Parts::elems(snap!(p)) === Self::elems(snap!(self))),
+            @(Parts::is_from(snap!(p), id)),
+            @(snap!(p).c === snap!(self).c),
+        )
+    {
         let Vec {
             ptr,
             a,
@@ -1643,8 +1724,11 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 }
 
-impl<T, A: ?Discard + Allocator> Vec<T, A> {
-    fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil)) {
+impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Vec<T, A> {
+    fn clear(&mut self)
+        needs(&T::Needs, &mut T::NeedsMut)
+        gives(@(Self::elems(snap!(final!(self))) === List::Nil))
+    {
         while self.len > 0 {
             let _ = self.pop();
         }
@@ -3921,6 +4005,13 @@ logic fn copied_all<T: ?Discard>(
 }
 
 // Elements that can be copied.
+impl<T: ?Discard + Drop<Gives = ()>, A: ?Discard + Allocator> Drop for Vec<T, A> {
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        self.clear();
+        self.deinit()
+    }
+}
+
 impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
     fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
         needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
@@ -3947,87 +4038,41 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
         }
         let ready = snap!(self);
         let kept: @(Self::elems(ready) === Self::elems(before)) = _;
-        let total: @(end === len(Self::elems(ready)) + xs.len()) =
+        let room: @(end <= ready.c) = _;
+        let parts = self.erase(A::id(), _);
+        let bare = snap!(parts);
+        let same: @(Parts::elems(bare) === Self::elems(ready)) = _;
+        let same = logical::trans(same, kept);
+        let cells: @(bare.c === ready.c) = _;
+        let room = logical::subst(logical::sym(cells), |c: Nat| end <= c, room);
+        let from: @(Parts::is_from(bare, A::id())) = _;
+        let total: @(end === len(Parts::elems(bare)) + xs.len()) =
             logical::trans(
                 sum,
                 logical::congr(
                     logical::trans(
                         counted,
-                        logical::congr(logical::sym(kept), |l: List<Snap<T>>| len(l)),
+                        logical::congr(logical::sym(same), |l: List<Snap<T>>| len(l)),
                     ),
                     |n: Nat| n + xs.len(),
                 ),
             );
-        let next = self.append_copies(end, &xs) # (total, _);
+        let longer = parts.append_copies(end, &xs, A::id()) # (total, room, from);
+        let long = snap!(longer);
+        let appended: @(
+            Parts::elems(long) === append(Parts::elems(bare), snapshots<T>(snap!(xs)))
+        ) = _;
+        let from: @(Parts::is_from(long, A::id())) = _;
+        let next = Self::from_parts(longer, A::id(), from, _);
+        let whole: @(Self::elems(snap!(next)) === Parts::elems(long)) = _;
         let done: @(
             Self::elems(snap!(next)) === append(Self::elems(before), snapshots<T>(snap!(xs)))
         ) =
             logical::trans(
-                _,
-                logical::congr(kept, |l: List<Snap<T>>| append(l, snapshots<T>(snap!(xs)))),
+                logical::trans(whole, appended),
+                logical::congr(same, |l: List<Snap<T>>| append(l, snapshots<T>(snap!(xs)))),
             );
         self = next;
         Ok(())
-    }
-
-    fn append_copies(self, end: usize, xs: &[T]) -> (out: Self)
-        needs(
-            total: @(end === len(Self::elems(snap!(self))) + xs.len()),
-            room: @(end <= snap!(self).c),
-        )
-        gives(
-            @(
-                Self::elems(snap!(out))
-                    === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs)))
-            ),
-        )
-    {
-        let measured = self.elems_len();
-        let Vec {
-            ptr,
-            a,
-            at,
-            len,
-            cap,
-            l: _k,
-            counted: old_counted,
-            c,
-            capped,
-            run,
-            n,
-            sized,
-            rest,
-            carved,
-            aligned,
-            ticket,
-            from,
-            ..,
-        } = self;
-        let l: Nat = as_count(end);
-        let counted: @(l === end) = count_eq(end);
-        let spare: Nat = logical::to_nat(c - l);
-        let run = extend_run(ptr, run, len, end, &xs, at, old_counted, _, l, counted, room);
-        Vec {
-            ptr,
-            a,
-            at,
-            len: end,
-            cap,
-            fits: _,
-            l,
-            counted,
-            c,
-            capped,
-            spare,
-            split: _,
-            run,
-            n,
-            sized,
-            rest,
-            carved,
-            aligned,
-            ticket,
-            from,
-        }
     }
 }
