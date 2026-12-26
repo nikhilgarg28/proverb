@@ -443,6 +443,49 @@ or as its snapshot. -/
 inductive View | model | snap
   deriving BEq
 
+/-- What the compiler declares for the measure of a type's values: `measure`,
+`measure_by`, and the equation of a struct (`none`) or of a variant. -/
+inductive MeasureMember | measure | by | equation (variant : Option Nat)
+  deriving BEq, Inhabited
+
+def measureMember (a : Adt) (logical : Bool) (name : String) : Option MeasureMember :=
+  if !["StructItem", "EnumItem", "UnionItem"].contains a.kind then none
+  else if name == "measure_by" then some .by
+  else if name == "measure" then
+    if a.generics.any (·.kind == .type) then none else some .measure
+  else if name == "measure_eq" then
+    if a.kind == "StructItem" && !logical then some (.equation none) else none
+  else if name.startsWith "measure_eq_" then
+    let v := name.drop 11
+    if a.kind == "StructItem" then
+      if logical && v == a.name then some (.equation none) else none
+    else (a.variants.findIdx? (·.1 == v)).map fun i => .equation (some i)
+  else none
+
+mutual
+/-- Whether a value of the type `key` holds one of its type parameter `i`,
+which its measure then counts. A type in `asked` holds nothing only because
+it holds itself. -/
+partial def holdsParam (w : World) (key : String) (i : Nat) (asked : List (String × Nat)) : Bool :=
+  match w.adts[key]? with
+  | none => false
+  | some a =>
+    if (a.generics[i]?).map (·.kind) != some .type || asked.contains (key, i) then false
+    else
+      let asked := (key, i) :: asked
+      a.fields.any (fun f => holdsValue w f.ty i asked) ||
+        a.variants.any (fun v => v.2.any (holdsValue w · i asked))
+
+partial def holdsValue (w : World) (t : Ty) (i : Nat) (asked : List (String × Nat)) : Bool :=
+  match t with
+  | .param j => i == j
+  | .tuple ts => ts.any (holdsValue w · i asked)
+  | .snap t | .array t _ | .slice t => holdsValue w t i asked
+  | .adt key args =>
+    args.zipIdx.any fun (a, j) => holdsValue w a i asked && holdsParam w key j asked
+  | _ => false
+end
+
 mutual
 /-- A type with its projections resolved, and a snapshot at its head
 reduced where it is not a type of its own (`types.logical.snapshot`). -/
@@ -3233,8 +3276,11 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     let base := match own with
       | some (.adt key _) => .item key
       | _ => named
-    let some c := w.inherentConsts.find? (fun c => c.base == base && c.name == f.text last)
-      | return .unknown
+    let some c := w.inherentConsts.find? (fun c => c.base == base && c.name == f.text last) | do
+      let .item key := base | return .unknown
+      if ((w.methods[key]?).getD #[]).any (w.fns[·]!.name == f.text last) then return .unknown
+      let some (params, ret) ← measureOf key own last | return .unknown
+      return params.foldr .arrow ret
     checkVisibility c.vis c.file last
     let segment := ((f.nodes n).filter (f.kind · == "PathSeg")).pop.back?
     let written ← match own, segment.bind (f.child · "GenericArgs"), base with
@@ -4501,6 +4547,43 @@ partial def illegalRuntimeCall (n : Nat) (s : FnSig) : B Bool := do
   uncheckedArgs n
   return true
 
+/-- The parameters and the result of a measure of the type `t`
+(`types.logical.size`, `types.snapshot.size`): of its values, or of what
+one is made of for an equation, and a function to `Nat` for each type
+parameter whose values it holds. A run-time type's are of snapshots. -/
+partial def measureSignature (a : Adt) (t : Ty) (m : MeasureMember) : B (Array Ty × Ty) := do
+  let w := (← read).w
+  let .adt key args := t | return (#[], .unknown)
+  let logical := hasClass w a.file a.node "Logical"
+  let value := fun (t : Ty) => if logical then pure t else snapTy t
+  let mut params ← match m with
+    | .equation (some v) =>
+      let payload := ((a.variants[v]?).map (·.2)).getD []
+      payload.toArray.mapM fun t => value (t.subst args.toArray)
+    | .equation none =>
+      if logical then pure (a.fields.map (·.ty.subst args.toArray)) else pure #[← value t]
+    | _ => pure #[← value t]
+  for (arg, i) in args.zipIdx do
+    if holdsParam w key i [] then
+      params := params.push (.arrow (← value arg) .nat)
+  return (params, match m with | .equation _ => .proof | _ => .nat)
+
+/-- The measure `name` of the type `key`, unless a member of its own has the
+name; an equation about a struct is visible where its fields are. -/
+partial def measureOf (key : String) (written : Option Ty) (last : Nat) :
+    B (Option (Array Ty × Ty)) := do
+  let cx ← read
+  let some a := cx.w.adts[key]? | return none
+  let logical := hasClass cx.w a.file a.node "Logical"
+  let some m := measureMember a logical ((← file).text last) | return none
+  if m == .equation none then
+    if let some fl := a.fields.find? (fun fl => !visibleFrom cx.w fl.vis a.file cx.fi) then
+      checkVisibility fl.vis a.file last
+  let t ← match written with
+    | some t => pure t
+    | none => pure (Ty.adt key (← a.generics.toList.mapM fun _ => fresh))
+  return some (← measureSignature a t m)
+
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
   rememberCallMode n s.retMode
@@ -4846,6 +4929,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
             return ← callSig n w.fns[i]! true exp #[receiver]
+          if candidates.isEmpty then
+            if let .adt key _ := receiver then
+              if let some (params, ret) ← measureOf key (some receiver) last then
+                args n (params.map fun t => (.val, t))
+                expect n ret exp
+                return ret
           if candidates.isEmpty && unknownTraitMaySupply w receiver then
             unknownArgs n
             return .unknown
@@ -4917,17 +5006,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               if let some i := modelTraitMember w name then
                 checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
                 return ← callSig n w.fns[i]! true exp #[receiver]
-              -- no function of the type, of a trait it implements, or of
-              -- `Model` has the name; a logical type's size and its
-              -- equations are not declared to this stage (`types.logical.size`)
-              let sizeMember := ["StructItem", "EnumItem"].contains a.kind &&
-                hasClass w a.file a.node "Logical" &&
-                (name == "size_by" || (name == "size" && a.generics.isEmpty) ||
-                  (if name.startsWith "size_eq_" then
-                    let v := name.drop 8
-                    a.variants.any (·.1 == v) || (a.kind == "StructItem" && v == a.name)
-                  else false))
-              if !sizeMember && !unknownTraitMaySupply w receiver &&
+              -- the measure of its values (`types.logical.size`)
+              if let some (params, ret) ← measureOf key (some receiver) last then
+                args n (params.map fun t => (.val, t))
+                expect n ret exp
+                return ret
+              if !unknownTraitMaySupply w receiver &&
                   !["lend", "lend_mut", "acquire", "release"].contains name then
                 report "P0203" last
                 unknownArgs n
@@ -8038,14 +8122,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   -- Trait members retain their own application identity.
   for (key, adt) in w.adts.toList do
     let declared := w.files[adt.file]!
-    -- A logical type owns its size functions and exactly one equation
-    -- per constructor (`types.logical.size`).
     let mut seen : List String := []
-    if ["StructItem", "EnumItem"].contains adt.kind && hasClass w adt.file adt.node "Logical" then
-      seen := ["size_by"]
-      if adt.generics.isEmpty then seen := "size" :: seen
-      if adt.kind == "StructItem" then seen := ("size_eq_" ++ adt.name) :: seen
-      for (name, _) in adt.variants do seen := ("size_eq_" ++ name) :: seen
     -- methods and constants share it, an implementation's methods first
     let methods := ((w.methods[key]?).getD #[]).map fun id =>
       let sig := w.fns[id]!
