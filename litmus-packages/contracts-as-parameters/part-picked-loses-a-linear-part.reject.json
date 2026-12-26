@@ -1,0 +1,16 @@
+{
+  "question": "May one part of a mixed result be used when another part is linear?",
+  "spec": [
+    "fn.accessor.mixed"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nuse std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }\nfn open(p: &mut Pair, t: Ticket) -> (x: &mut u32, t: Ticket) { (p.x, t) }\nfn f(p: &mut Pair, t: Ticket) { open(&mut p, t).0 = 1; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a linear value would be discarded here"
+  }
+}
