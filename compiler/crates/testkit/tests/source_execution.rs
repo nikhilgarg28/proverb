@@ -1225,6 +1225,11 @@ fn linear_solves_the_equations_of_many_steps() {
     assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
 }
 
+#[test]
+fn linear_counts_the_facts_that_can_help() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-masks.prvb"));
+}
+
 /// A loop unrolled by hand names every step, and each is one more unknown for
 /// `linear`, up to its limit of 64.
 #[test]
