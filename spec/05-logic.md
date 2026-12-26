@@ -477,7 +477,8 @@ whose divisor `m` is a positive numeral, or such a power, has the facts
 `a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
 `Nat.div_mod_eq`), so a right shift by a constant count gives
 `r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
-computed. At most 64 facts and
+computed. A sum written with more than 1,024 numerals, atoms and operations
+is itself an atom. At most 64 facts and
 64 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]
@@ -506,14 +507,20 @@ test's shadows) is not found: `27 <= 11 * x + 13 * y <= 45` and
 `linear` does not show it.
 
 r[logic.hole.linear.certificate]
-The proof `linear` writes is a certificate that the kernel checks; the
-procedure itself is not trusted. Each fact is restated over `Nat` as
-`c0 * x0 + .. + a <= d0 * x0 + .. + b` with numeral coefficients by the
-prelude's normal-form lemmas; numeral multipliers combine the restated
-facts; a tightening gives the divided coefficients, which the kernel checks
-against the divided inequality; and the last inequality has every `ci` at
-least `di` and `a` greater than `b`, which the prelude lemma `Lin.farkas`
-refutes since every atom is at least `0`.
+The proof `linear` writes ends in a certificate that the kernel checks; the
+procedure itself is not trusted. A certificate is two numerals. The first
+writes a statement: for all naturals `x0 .. xk`, some comparisons `l <= r` of
+sums imply one more, or `False`. The second lists the steps that show it: add
+a multiple of a comparison, of the denied goal or of `0 <= xi` to a running
+sum; divide the sum by a number that divides each of its coefficients, its
+constant rounded toward the bound; keep the sum as one more comparison. The
+steps show the statement when they end in a sum that no naturals satisfy: no
+coefficient is negative, and the constant is above the bound. The kernel then
+takes the statement as true, and the proof applies it to the atoms and to the
+proofs of the facts. The kernel's prelude has the statement, the check and the
+theorem that a statement whose steps check is true (`Lin.Holds`, `Lin.ok`,
+`Lin.holds`). The theorem is proved in Lean of Lean's definitions of the other
+two, and the kernel must compute both as Lean does on every numeral.
 
 r[logic.hole.linear.never]
 `linear` never opens a definition, applies a library lemma, instantiates a
@@ -525,8 +532,8 @@ When `linear` does not prove a goal, the error names the goal, lists the
 facts it considered, says why it stopped, and suggests stating the step
 with `by` or a named fact. The reason is one of these, the first that
 applies:
-- a cap was reached, naming it (facts, atoms, splits or rows) and its
-  value;
+- a cap was reached, naming it (facts, atoms, splits, rows, the terms of one
+  sum, or the size of a coefficient) and its value;
 - the goal or a fact has a product, quotient or remainder of non-numeral
   terms, naming each such term `linear` read as an atom;
 - an elimination was inexact, so refuting the case would need the omega
