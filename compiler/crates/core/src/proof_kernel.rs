@@ -180,6 +180,9 @@ impl Definition {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Request {
+    /// Level parameters of the final judgement, independent of the declarations.
+    #[serde(default, rename = "levelParams", skip_serializing_if = "omit_zero")]
+    pub level_params: u32,
     /// Admitted in order, before the definitions (RFC 0031).
     #[serde(default)]
     pub inductives: Vec<Inductive>,
@@ -742,7 +745,7 @@ impl Kernel {
         }
         Ok(self.intern(Node::Sort(level)))
     }
-    #[inline]
+    #[inline(always)]
     fn needs(&self, id: Id) -> Needs {
         match id.place() {
             Some(place) => (self.needs.get(place as usize).copied().flatten())
@@ -771,6 +774,7 @@ impl Kernel {
     }
     fn params_of(&self, l: List) -> u32 {
         (self.store.items(l).iter())
+            .filter(|&&u| u >= proverb_store::terms::levels::OPEN)
             .map(|&l| self.store.level_arity(l))
             .max()
             .unwrap_or(0)
@@ -828,11 +832,18 @@ impl Kernel {
         Ok(self.store.list(&levels))
     }
     fn binders(&self, id: Id) -> u32 {
-        self.needs(id).binders
+        match id.place() {
+            Some(_) => self.needs(id).binders,
+            None => id.bound().map_or(0, |i| i + 1),
+        }
     }
     /// The first level above every variable in scope that `id` names.
     fn level(&self, id: Id) -> u32 {
-        self.needs(id).level
+        if id.place().is_none() {
+            0
+        } else {
+            self.needs(id).level
+        }
     }
     /// Whether the tables have what they keep of `id`, if they keep any.
     fn taken(&self, id: Id) -> bool {
@@ -2920,6 +2931,7 @@ impl CheckedTerm {
         Request {
             inductives: self.inductives.to_vec(),
             definitions: self.definitions.iter().map(|d| (**d).clone()).collect(),
+            level_params: 0,
             reserved: self.reserved.to_vec(),
             term: self.term.clone(),
             r#type: self.ty.clone(),
@@ -3839,6 +3851,10 @@ impl CheckedLogicEnv {
         self.extend_telescope(keep, more, |k, context, id| k.take(context, *id))
     }
 
+    pub(crate) fn set_level_params(&mut self, arity: u32) {
+        self.telescope.level_params = arity;
+    }
+
     fn extend_telescope<T>(
         &mut self,
         keep: usize,
@@ -3958,7 +3974,10 @@ impl CheckedLogicEnv {
     /// telescope: it may have changed since.
     fn here<const N: usize>(&mut self, ids: [Id; N]) -> Result<()> {
         self.own();
-        (ids.into_iter()).try_for_each(|id| self.kernel.stands_under(&self.telescope, id))
+        (ids.into_iter()).try_for_each(|id| {
+            self.kernel.check_scope(id, self.telescope.level_params)?;
+            self.kernel.stands_under(&self.telescope, id)
+        })
     }
 
     /// `id`, which came from here, under binders for the last `n` variables
@@ -4304,8 +4323,13 @@ pub fn check(request: &Request) -> Result<()> {
         env.admit(d.clone())?;
     }
     env.all_inductives_admitted()?;
-    env.check(request.term.clone(), request.r#type.clone())
-        .map(|_| ())
+    let context = Context {
+        level_params: request.level_params,
+        ..Context::default()
+    };
+    let term = env.kernel.input_under(&context, &request.term)?;
+    let ty = env.kernel.input_under(&context, &request.r#type)?;
+    env.kernel.check(term, ty)
 }
 
 #[cfg(test)]

@@ -190,6 +190,7 @@ mod tests {
             check(&Request {
                 inductives: vec![],
                 definitions: definitions.clone(),
+                level_params: 0,
                 reserved: vec![],
                 term: term.clone(),
                 r#type: ty.clone()
@@ -204,6 +205,7 @@ mod tests {
                 check(&Request {
                     inductives: vec![],
                     definitions: definitions.clone(),
+                    level_params: 0,
                     reserved: vec![],
                     term,
                     r#type: ty
@@ -216,6 +218,7 @@ mod tests {
             check(&Request {
                 inductives: vec![],
                 definitions: bad,
+                level_params: 0,
                 reserved: vec![],
                 term: c("True.intro", vec![]),
                 r#type: c("True", vec![])

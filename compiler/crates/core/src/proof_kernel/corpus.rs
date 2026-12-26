@@ -57,6 +57,7 @@ fn r(term: Term, r#type: Term) -> Request {
     Request {
         inductives: vec![],
         definitions: vec![],
+        level_params: 0,
         reserved: vec![],
         term,
         r#type,
@@ -75,6 +76,16 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         name: name.into(),
         levels,
     };
+    for arity in [1, 2] {
+        let u = Level::param(1);
+        let mut request = r(sort(u.clone()), sort(Level::Succ { u: Box::new(u) }));
+        request.level_params = arity;
+        add(
+            &format!("open judgement with {arity} levels"),
+            request,
+            arity == 2,
+        );
+    }
     let generic_id = Definition {
         level_params: 1,
         name: "genericId".into(),
@@ -1718,6 +1729,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             Request {
                 inductives: vec![],
                 definitions,
+                level_params: 0,
                 reserved: vec![],
                 term,
                 r#type: ty,
@@ -1783,6 +1795,7 @@ fn with(inductives: Vec<Inductive>, term: Term, r#type: Term) -> Request {
     Request {
         inductives,
         definitions: vec![],
+        level_params: 0,
         reserved: vec![],
         term,
         r#type,
