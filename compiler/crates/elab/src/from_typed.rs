@@ -2490,12 +2490,13 @@ impl Env {
 }
 
 impl deciding::Declarations for Env {
-    fn constructors(&self, name: &str) -> Option<decision::Constructors> {
+    fn constructors(&self, name: &str, hypotheses: bool) -> Option<decision::Constructors> {
         if name == "Bool" {
             return Some(decision::Constructors::bool());
         }
         let adt = opening::adt(self, name)?;
         let own = |ty: &c::TmTree| match opening::spine(ty) {
+            _ if !hypotheses => Some(false),
             Some((head, _, _)) if head == name => Some(true),
             // a type inside another type of its own fields has more than one
             // motive

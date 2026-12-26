@@ -448,8 +448,8 @@ pub fn cases_name(name: &str, u: u32) -> String {
 /// The inductive type that the constant `c` is case analysis on by a
 /// definition, and into which `Sort` ([`cases_name`]).
 pub fn cases_of(c: &str) -> Option<(&str, u32)> {
-    let (name, u) = c.rsplit_once(".cases#")?;
-    Some((name, u.parse().ok()?))
+    let into = |suffix, u| c.strip_suffix(suffix).map(|name| (name, u));
+    into(".cases#1", 1).or_else(|| into(".cases#0", 0))
 }
 
 /// The inductive type that the constant `c` takes a value of apart: its
@@ -457,6 +457,16 @@ pub fn cases_of(c: &str) -> Option<(&str, u32)> {
 pub fn eliminates(c: &str) -> Option<&str> {
     c.strip_suffix(".rec")
         .or_else(|| cases_of(c).map(|(name, _)| name))
+}
+
+/// What takes a value of the inductive type `i` apart into `Sort u`, and
+/// whether it gives an induction hypothesis for each field of the type itself.
+pub fn eliminator(st: &mut Store, types: TypeDecls<'_>, i: &Inductive, u: u32) -> (Tm, bool) {
+    let snap = owner(&i.name).and_then(|name| types.snap(name));
+    if snap.map_or_else(|| has_more_motives(i), |d| d.recursive) {
+        return (mk::c(st, &cases_name(&i.name, u), &[]), false);
+    }
+    (mk::c(st, &format!("{}.rec", i.name), &[u]), true)
 }
 
 /// Whether the recursor of `i` has a motive for more than this type: it is

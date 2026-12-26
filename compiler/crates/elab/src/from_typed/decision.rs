@@ -11,7 +11,11 @@
 //! ([`Open`]), and the form that is built closes over the name. So no term
 //! here has an index of a binder outside it, and none is ever shifted.
 
-use super::term::{Tm, any, bool_const, bool_eq, head, is_const, konst, replace, spine, tm};
+use super::term::{
+    Tm, any, bool_const, bool_eq, elimination, head, head_const, is_const, konst, replace, spine,
+    tm,
+};
+use proverb_core::chapter13::snaps::{cases_name, cases_of};
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
 use proverb_store::terms::Store;
 
@@ -430,6 +434,8 @@ impl Constructors {
 pub(super) struct Recursor {
     /// The type matched, by its name.
     name: String,
+    /// Whether it is by a definition, which gives no induction hypotheses.
+    cases: bool,
     params: Vec<Tm>,
     /// The type matched, and the binders of the motive after the value, each
     /// over the value and those before it.
@@ -463,14 +469,14 @@ impl Recursor {
         st: &Store,
         t: Tm,
         into: Into,
-        constructors: impl Fn(&str) -> Option<Constructors>,
+        constructors: impl Fn(&str, bool) -> Option<Constructors>,
     ) -> Option<Recursor> {
-        let (name, levels, args) = spine(st, t)?;
-        let name = name.strip_suffix(".rec")?;
-        if levels != [1] {
+        let (name, level, args) = elimination(st, t)?;
+        let cases = head_const(st, t).and_then(cases_of).is_some();
+        if level != 1 {
             return None;
         }
-        let Constructors { params, fields } = constructors(name)?;
+        let Constructors { params, fields } = constructors(name, !cases)?;
         if args.len() < params + fields.len() + 2 {
             return None;
         }
@@ -492,6 +498,7 @@ impl Recursor {
         let rest: Vec<_> = args.collect();
         (rest.len() == taken.len()).then(|| Recursor {
             name: name.to_owned(),
+            cases,
             params,
             of,
             taken,
@@ -540,7 +547,10 @@ impl Recursor {
     /// The recursor at `level` with its motive and minor premises, before the
     /// value.
     fn with(&self, st: &mut Store, level: u32, motive: Tm, minors: Vec<Tm>) -> Tm {
-        let rec = mk::c(st, &format!("{}.rec", self.name), &[level]);
+        let rec = match self.cases {
+            true => mk::c(st, &cases_name(&self.name, level), &[]),
+            false => mk::c(st, &format!("{}.rec", self.name), &[level]),
+        };
         let params = self.params.iter().copied();
         mk::apps(st, rec, params.chain([motive]).chain(minors))
     }

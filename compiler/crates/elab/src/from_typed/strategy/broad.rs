@@ -15,6 +15,7 @@
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::eliminates;
 use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
@@ -26,8 +27,8 @@ use super::super::linear::prove_id as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
     Along, At, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_eq, bool_value, each,
-    eq_at, equation, head, head_const, is_const, konst, negation, occurs, pi, plain_parts, spine,
-    tm,
+    eq_at, equation, head, head_const, is_const, is_elimination, konst, negation, occurs, pi,
+    plain_parts, spine, tm,
 };
 use super::fields::types_of_pairs;
 use super::run::{Machine, R};
@@ -2003,7 +2004,7 @@ fn is_call(st: &Store, t: Tm) -> bool {
         View::Const { name, .. } => match st.name(name) {
             "PSigma.fst" => of_field(st, t),
             "List.get" => arity(st, t) == 4,
-            name if name.ends_with(".rec") => of_field(st, t),
+            name if eliminates(name).is_some() => of_field(st, t),
             _ => is_value(st, of),
         },
         View::Var { .. } => true,
@@ -2014,7 +2015,7 @@ fn is_call(st: &Store, t: Tm) -> bool {
 /// Whether `t` is a name of the program, such as `fn empty() -> T`.
 fn is_value(st: &Store, t: Tm) -> bool {
     mk::as_const(st, t).is_some_and(|name| {
-        name.contains("::") && !name.ends_with(".rec") && !name.starts_with('$')
+        name.contains("::") && eliminates(name).is_none() && !name.starts_with('$')
     })
 }
 
@@ -2035,7 +2036,7 @@ fn is_literal(st: &Store, t: Tm, ty: Tm) -> bool {
         return false;
     };
     let member = name.strip_prefix(ty);
-    member.is_some_and(|m| m.starts_with('.') && m != ".rec")
+    member.is_some_and(|m| m.starts_with('.')) && eliminates(name).is_none()
 }
 
 /// Whether `t`, of the type `ty`, is a name or a call that is no literal, and
@@ -2067,7 +2068,7 @@ fn is_field(st: &Store, t: Tm) -> bool {
     let View::Lam { domain, .. } = st.tm_view(motive) else {
         return false;
     };
-    let ty = head_const(st, f).and_then(|name| name.strip_suffix(".rec"));
+    let ty = head_const(st, f).and_then(eliminates);
     matches!(st.tm_view(arm), View::Bound { i } if i < fields)
         && ty.is_some()
         && ty == head_const(st, domain)
@@ -2137,10 +2138,7 @@ fn matched(st: &Store, t: Tm) -> Vec<Tm> {
 
 /// Whether `t` is a `match` that no arm is taken of yet.
 fn waits(st: &Store, t: Tm) -> bool {
-    head_const(st, t).is_some_and(|name| name.ends_with(".rec"))
-        && conditional(st, t).is_none()
-        && !is_field(st, t)
-        && !of_field(st, t)
+    is_elimination(st, t) && conditional(st, t).is_none() && !is_field(st, t) && !of_field(st, t)
 }
 
 /// Whether `p` says that something is not itself.

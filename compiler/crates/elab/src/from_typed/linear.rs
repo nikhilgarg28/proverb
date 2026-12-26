@@ -1309,9 +1309,7 @@ impl<'a, 'k> Scope<'a, 'k> {
     /// for an enum.
     fn model_field(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
         let (f, a) = term::app(st, t)?;
-        if !matches!(st.tm_view(a), View::Model { .. })
-            || !term::head_const(st, f)?.ends_with(".rec")
-        {
+        if !matches!(st.tm_view(a), View::Model { .. }) || !term::is_elimination(st, f) {
             return None;
         }
         let model = self.read(st, a);
@@ -1344,7 +1342,7 @@ impl<'a, 'k> Scope<'a, 'k> {
             return Some(self.normal(st, value));
         }
         let (head, args) = spine(st, t)?;
-        let (number, field) = (head == "PSigma.fst", head.ends_with(".rec"));
+        let (number, field) = (head == "PSigma.fst", c::snaps::eliminates(head).is_some());
         if !number && !field {
             return None;
         }
@@ -1470,8 +1468,7 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
 /// conversion confirms). So is a field read from a struct's snapshot written
-/// out, and case analysis on a snapshot type that mentions itself, each by its
-/// definition.
+/// out, and case analysis that is a definition ([`c::snaps::cases_name`]).
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
@@ -1489,17 +1486,13 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
         let whole = args.len() == params + 1 && inner == d.ctor("mk");
         return whole.then(|| inner_args.get(params + i).copied()).flatten();
     }
-    let cases = decl.filter(|d| d.cases_by(head)).map(|d| d.type_name());
-    let name = match &cases {
-        Some(name) => name,
-        None => head.strip_suffix(".rec")?,
-    };
+    let name = c::snaps::eliminates(head)?;
     let ind = k.inductives().find(|i| i.name == name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
     if args.len() != params + 1 + ind.ctors.len() + 1
         || inner_args.len() < params
-        || cases.is_none() && recursive(ind, j)
+        || c::snaps::cases_of(head).is_none() && recursive(ind, j)
     {
         return None;
     }

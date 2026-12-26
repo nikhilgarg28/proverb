@@ -4,7 +4,7 @@
 
 use num_bigint::BigUint;
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::snaps::{field_names, owner};
+use proverb_core::chapter13::snaps::{eliminates, field_names, owner};
 use proverb_core::chapter13::terms::{ShapeId, ShapeView, Terms, Tms, View, instantiate, mk};
 use proverb_store::terms::Sym;
 
@@ -354,7 +354,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         }
         if app(st, t).is_some()
             && let View::Const { name, .. } = st.tm_view(of)
-            && st.name(name).ends_with(".rec")
+            && eliminates(st.name(name)).is_some()
             && let Some(of) = self.logic.constructors(name)
             && let Some([on, to @ ..]) = args.get(of.params + 1 + of.each.len()..)
         {

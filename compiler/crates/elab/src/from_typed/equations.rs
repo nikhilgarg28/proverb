@@ -11,10 +11,11 @@
 
 use super::search::{Facts, derive_t, has_type, known_fact, prop, same};
 use super::term::{
-    Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_parts, equation, is_const, tm,
+    Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_parts, equation, is_const,
+    is_elimination, tm,
 };
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View, mk, shift};
+use proverb_core::chapter13::terms::{mk, shift};
 use proverb_store::terms::Store;
 
 /// `a = b` from a fact `b = a`, one that an implication in scope
@@ -101,7 +102,7 @@ pub(super) fn arguments(
     if f != g || xs.is_empty() || xs.len() != ys.len() {
         return None;
     }
-    if matches!(st.tm_view(f), View::Const { name, .. } if st.name(name).ends_with(".rec")) {
+    if is_elimination(st, f) {
         return None;
     }
     // `x = f(now)`, where `now` starts as `xs` and ends as `ys`

@@ -6711,21 +6711,20 @@ impl<'p> Kernel<'p> {
 
     /// `t` with its head reduced by beta, let, iota and primitive steps,
     /// unfolding no named definition; `None` when the kernel does not
-    /// represent it or it is already in that form. The case analysis of a
-    /// snapshot on a known variant is its arm also for a type whose case
-    /// analysis is a definition ([`SnapDecl::cases`]). A proof-search
+    /// represent it or it is already in that form. Case analysis on a known
+    /// variant is its arm also where it is a definition
+    /// ([`super::snaps::cases_name`]). A proof-search
     /// convenience: a proof of the result is checked against `t`.
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         self.under(st, l, |scope, ids, env| {
             let lowered = interned(ids, env, scope, *t)?;
             let mut w = env.whnf_opaque_id_here(lowered)?;
             while let Some(head) = env.head_constant(w)
-                && let Some(d) = super::snaps::owner(&head).and_then(|n| self.types().snap(n))
-                && d.cases_by(&head)
+                && let Some((ty, _)) = super::snaps::cases_of(&head)
             {
                 let arm = env.whnf_unfolding_id_here(w, &head)?;
                 // on no known variant, its recursor is left
-                let left = format!("{}.rec", d.type_name());
+                let left = format!("{ty}.rec");
                 if env.head_constant(arm).is_some_and(|h| h == left) {
                     break;
                 }

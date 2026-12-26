@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use num_bigint::BigUint;
 use num_traits::Zero;
+use proverb_core::chapter13::snaps::eliminates;
 use proverb_core::proof_kernel::Term;
 
 use super::opening::Constructors;
@@ -399,12 +400,16 @@ impl Machine {
         if let Some((ty, last)) = name.rsplit_once('.')
             && let Some(of) = built_in(ty).map(Rc::new).or_else(|| host.constructors(ty))
         {
-            if last == "rec" {
+            let recursor = last == "rec";
+            if recursor || eliminates(name).is_some() {
                 let before = of.params + 1;
                 let arms: Vec<_> = of
                     .each
                     .iter()
-                    .map(|(name, fields)| (self.global(name), fields.clone()))
+                    .map(|(name, fields)| {
+                        let own = fields.iter().map(|own| recursor && *own);
+                        (self.global(name), own.collect())
+                    })
                     .collect();
                 let arity = before + arms.len() + 1;
                 let arms = arms.into();

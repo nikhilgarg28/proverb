@@ -11,6 +11,7 @@
 //! the same term; when no arm is taken nothing is folded.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::{cases_of, eliminates};
 use proverb_core::chapter13::tree::apps;
 
 use super::holes::{instantiate, unshift};
@@ -103,7 +104,7 @@ pub(super) fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
 /// value of a type whose recursive fields are the type itself.
 fn iota(env: &Env, t: &c::TmTree) -> Option<c::TmTree> {
     let (name, levels, args) = spine(t)?;
-    let a = adt(env, name.strip_suffix(".rec")?)?;
+    let a = adt(env, eliminates(name)?)?;
     let (n, m) = (a.params.len(), a.ctors.len());
     let major = n + 1 + m;
     let (ctor, _, values) = spine(args.get(major)?)?;
@@ -127,7 +128,7 @@ fn iota(env: &Env, t: &c::TmTree) -> Option<c::TmTree> {
         values[n..].iter().map(|x| (*x).clone()),
     );
     for ((_, ty), v) in fields.iter().zip(&values[n..]) {
-        if spine(ty).is_some_and(|(h, _, _)| h == a.name) {
+        if cases_of(name).is_none() && spine(ty).is_some_and(|(h, _, _)| h == a.name) {
             out = apps(out, [apps(rec.clone(), [(*v).clone()])]);
         }
     }

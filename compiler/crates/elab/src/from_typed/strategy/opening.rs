@@ -1,6 +1,7 @@
 //! One layer of a call, for the steps that open definitions: what
 //! [`super::super::opening`] does on trees for `unfold!`.
 
+use proverb_core::chapter13::snaps::eliminates;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, shift, subst, unshift};
 use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
@@ -18,8 +19,9 @@ pub(super) struct Constructors {
 }
 
 impl Constructors {
-    /// Those of an inductive type of the kernel.
-    pub fn of_inductive(ty: &Inductive) -> Constructors {
+    /// Those of an inductive type of the kernel, for case analysis with or
+    /// without induction `hypotheses`.
+    pub fn of_inductive(ty: &Inductive, hypotheses: bool) -> Constructors {
         fn recursive(mut t: &Term, ty: &str) -> bool {
             while let Term::App { r#fn, .. } = t {
                 t = r#fn;
@@ -29,7 +31,7 @@ impl Constructors {
         let each = ty.ctors.iter().map(|ctor| {
             let (mut t, mut fields): (&Term, _) = (&ctor.r#type, vec![]);
             while let Term::Pi { domain, body } = t {
-                fields.push(recursive(domain, &ty.name));
+                fields.push(hypotheses && recursive(domain, &ty.name));
                 t = body;
             }
             (
@@ -95,9 +97,7 @@ impl Logic<'_, '_> {
         let View::Const { name, .. } = self.st.tm_view(rec) else {
             return None;
         };
-        if !self.st.name(name).ends_with(".rec") {
-            return None;
-        }
+        eliminates(self.st.name(name))?;
         let of = self.constructors(name)?;
         let (n, m) = (of.params, of.each.len());
         let major = n + 1 + m;

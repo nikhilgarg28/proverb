@@ -791,7 +791,7 @@ impl Cong<'_> {
             }
             View::Const { name, .. } => {
                 let name = self.st.name(name).to_string();
-                if let Some(ind) = name.strip_suffix(".rec")
+                if let Some(ind) = c::snaps::eliminates(&name)
                     && let Some(p) = self.split(head, ind, &args)?
                 {
                     return Ok(Some(p));
@@ -939,7 +939,8 @@ impl Cong<'_> {
         Ok(pf)
     }
 
-    /// An elimination of the inductive type `ind` by its recursor `head`,
+    /// An elimination of the inductive type `ind` by `head`, its recursor or a
+    /// definition by it,
     /// whose arms make recursive calls: the equation by the same
     /// elimination, arm by arm. `None` when the recursive calls are
     /// elsewhere than in the arms.
@@ -998,11 +999,11 @@ impl Cong<'_> {
         let motive = bind_lams(self.st, &[(z, major_ty)], motive);
         // The minors' types at motive', each a telescope of the arm's
         // fields (and recursive results) before `motive' (ctor ..)`.
-        let mut elim = self.call(
-            &format!("{ind}.rec"),
-            &[0],
-            args[..params].iter().copied().chain([motive]),
-        );
+        let known = args[..params].iter().copied().chain([motive]);
+        let mut elim = match mk::as_const(self.st, head).and_then(c::snaps::cases_of) {
+            Some(_) => self.call(&c::snaps::cases_name(ind, 0), &[], known),
+            None => self.call(&format!("{ind}.rec"), &[0], known),
+        };
         let mut ety = self.infer_whnf(elim)?;
         self.splitting.push(rec);
         for &m in &args[params + 1..major_at] {

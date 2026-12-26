@@ -423,9 +423,13 @@ impl<'b> Body<'b> {
     ) -> R<Verdict> {
         let (path, adt, _) = self.tys.adt_at(pat.node, pat.ty)?;
         let of = adt.params.len();
+        let Some(rec) = adt.eliminator(path, 0) else {
+            return Ok(None);
+        };
+        // whether each case has a hypothesis for a field of the same type
+        let hypotheses = !adt.nested;
         let variants = adt.ctors.iter().map(|(name, fields)| (name, fields.len()));
         let variants: Vec<(String, usize)> = variants.map(|(v, n)| (v.clone(), n)).collect();
-        let rec = format!("{path}.rec");
         let (Some((states, value)), Some((_, _, args))) =
             (app(self.st, prop), term::spine(self.st, prop))
         else {
@@ -466,7 +470,7 @@ impl<'b> Body<'b> {
                 .iter()
                 .zip(&domains)
                 .rev()
-                .filter(|(_, d)| **d == whole)
+                .filter(|(_, d)| hypotheses && **d == whole)
             {
                 let field = mk::app(self.st, states, *x);
                 let field = not(self.st, field);
@@ -483,7 +487,7 @@ impl<'b> Body<'b> {
         let any = mk::app(self.st, states, any);
         let any = not(self.st, any);
         let motive = mk::lam(self.st, whole, any);
-        let rec = mk::c(self.st, &rec, &[0]);
+        let rec = c::tree::id(self.st, &rec);
         let args = args[..of].iter().copied().chain([motive]);
         let args: Vec<c::Tm> = args.chain(never).chain([value]).collect();
         Ok(Some((false, mk::apps(self.st, rec, args))))

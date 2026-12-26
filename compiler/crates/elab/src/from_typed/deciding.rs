@@ -218,8 +218,10 @@ type R = Result<Decision, Undecided>;
 
 /// What the declarations tell a reader.
 pub(super) trait Declarations {
-    /// The constructors of the inductive type `name`.
-    fn constructors(&self, name: &str) -> Option<Constructors>;
+    /// The constructors of the inductive type `name`, as case analysis on it
+    /// takes them: with `hypotheses` for the fields of the type itself, or
+    /// with none.
+    fn constructors(&self, name: &str, hypotheses: bool) -> Option<Constructors>;
     /// Whether `name` is a logic fn whose decider is written from its body.
     fn decidable(&self, name: &str) -> bool;
     /// The proof that states the decider of the logic fn `name`.
@@ -409,7 +411,9 @@ impl Reader<'_, '_> {
             return Ok(self.leaf(by, p));
         }
         let env = self.env;
-        if let Some(rec) = Recursor::read(self.st, p, Into::Prop, |name| env.constructors(name)) {
+        if let Some(rec) = Recursor::read(self.st, p, Into::Prop, |name, own| {
+            env.constructors(name, own)
+        }) {
             let decided = rec.decision(self.st, open, |st, open, body| {
                 Reader { env, st }.decide(body, open)
             })?;
@@ -592,7 +596,7 @@ mod tests {
     struct Program;
 
     impl Declarations for Program {
-        fn constructors(&self, name: &str) -> Option<Constructors> {
+        fn constructors(&self, name: &str, _: bool) -> Option<Constructors> {
             match name {
                 "Bool" => Some(Constructors::bool()),
                 "test::Tree" => Some(Constructors {

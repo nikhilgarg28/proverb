@@ -7,7 +7,7 @@
 //! that matters to it.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::snaps::{SnapDecl, field_names};
+use proverb_core::chapter13::snaps::{SnapDecl, cases_of, eliminates, field_names};
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
@@ -58,6 +58,24 @@ pub(super) fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<u32>, Vec<Tm>)> {
         View::Const { name, levels } => Some((st.name(name), st.items(levels), args)),
         _ => None,
     }
+}
+
+/// Case analysis on a value of an inductive type, by its recursor or by a
+/// definition: the type, the `Sort` it is into and the arguments.
+pub(super) fn elimination(st: &Store, t: Tm) -> Option<(&str, u32, Vec<Tm>)> {
+    let (name, levels, args) = spine(st, t)?;
+    if let Some((ty, u)) = cases_of(name) {
+        return Some((ty, u, args));
+    }
+    match levels[..] {
+        [u] => Some((name.strip_suffix(".rec")?, u, args)),
+        _ => None,
+    }
+}
+
+/// Whether `t` is case analysis on a value of an inductive type.
+pub(super) fn is_elimination(st: &Store, t: Tm) -> bool {
+    head_const(st, t).and_then(eliminates).is_some()
 }
 
 /// The name of the head constant of `t`.
