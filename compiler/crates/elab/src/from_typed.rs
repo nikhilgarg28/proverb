@@ -5855,14 +5855,17 @@ fn fill_value(
     // the marks go with the proofs found, for the fn's decider
     let decided = env.decidable.contains(name).then_some(());
     let marked = decided.and(def.marked.as_deref());
+    let levels = env.function_slots(name).len() as u32;
+    let scoped = (levels != 0).then(|| k.view().under_definition(levels));
+    let view = scoped.as_ref().unwrap_or(k.view());
     let filled = match marked {
         Some(marked) => {
             let value = c::tree::id(st, marked);
-            holes::fill_marked(k.view(), st, value, &def.parameters)
+            holes::fill_marked(view, st, value, &def.parameters)
         }
         None => {
             let value = (def.value.intern(st)).expect("a built term fits the store");
-            holes::fill(k.view(), st, c::terms::TmId(value), &def.parameters)
+            holes::fill(view, st, c::terms::TmId(value), &def.parameters)
         }
     };
     let value = filled.map_err(|e| {

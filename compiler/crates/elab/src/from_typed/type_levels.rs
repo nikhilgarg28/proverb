@@ -234,11 +234,14 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
         }
     }
     // A parametric function has one type binder for each formal and
-    // no additional snapshot, evidence, or proof binders. This depends
+    // no additional snapshot, evidence, or dictionary binders. This depends
     // on the signature alone, even for a mutually recursive group.
     fn parametric(d: &t::TypedDecl, ty: t::TyId) -> bool {
         match d.ty(ty) {
             Ty::Param(_) => true,
+            Ty::Proof(p) => matches!(&d.term(*p).kind, t::ExprKind::LogicOp {
+                op: t::LogicOp::StrictEq, args
+            } if args.iter().all(|a| matches!(d.ty(a.ty), Ty::Param(_)))),
             Ty::Arrow { param, ret } => parametric(d, *param) && parametric(d, *ret),
             _ => false,
         }
@@ -250,7 +253,10 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
             || d.lang.is_some()
             || f.type_params.is_empty()
             || !f.wheres.is_empty()
-            || !f.generic.is_empty()
+            || !f
+                .generic
+                .iter()
+                .all(|(id, _)| parametric(d, f.locals[id.0 as usize].ty))
             || !f.needs.is_empty()
             || !f.gives.is_empty()
             || !f

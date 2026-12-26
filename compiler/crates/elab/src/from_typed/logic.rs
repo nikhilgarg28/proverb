@@ -5900,6 +5900,10 @@ impl Types<'_> {
                 ((**ty).clone(), spine)
             }
             (_, Some(at_bound)) => at_bound,
+            (c::TmTree::Const { levels, .. }, _) if !self.env.function_slots(path).is_empty() => (
+                Self::signature_at(self.env.logic_types.get(path)?.at(symbolic), levels),
+                spine,
+            ),
             _ => (self.env.logic_types.get(path)?.at(symbolic).clone(), spine),
         };
         let mut ty = Telescope::new(Some(&ty));
@@ -6227,7 +6231,10 @@ impl Types<'_> {
         for f in names {
             let path = self.d.path_of(f.path);
             if f.lemma {
-                s.given.push(name(path, None));
+                // A named lemma enters the strategy without type arguments.
+                // Its ordinary instance has one level for each marked binder.
+                let levels = vec![1; self.env.function_slots(path).len()];
+                s.given.push(t_::c(path, &levels));
                 continue;
             }
             let Some(def) = self.definition(path) else {
@@ -8748,6 +8755,24 @@ impl Types<'_> {
         if fuel == 0 {
             return Ok(());
         }
+        // Opening a wrapper may replace a type argument by a record.
+        // Recompute the inner call's levels from that new prefix.
+        if let Some((name, levels, args)) = spine(term) {
+            let slots = self.env.function_slots(name);
+            if !slots.is_empty()
+                && slots
+                    .iter()
+                    .any(|&i| args.get(i).is_some_and(|a| self.env.large(a)))
+            {
+                let mut raised = levels.to_vec();
+                for (u, &i) in raised.iter_mut().zip(slots) {
+                    if args.get(i).is_some_and(|a| self.env.large(a)) {
+                        *u = 2.into();
+                    }
+                }
+                *term = t_::apps(t_::at_levels(name, raised), args.into_iter().cloned());
+            }
+        }
         if let Some((name, _, args)) = spine(term) {
             if let Some(base) = name.strip_suffix(".interface.rec")
                 && let Some(iface) = self
@@ -8804,7 +8829,9 @@ impl Types<'_> {
                 rename_interface(term, &iface.name);
                 return Ok(());
             }
-            if args.iter().any(|a| self.env.large(a)) && self.env.logic_generics.contains_key(name)
+            if self.env.function_slots(name).is_empty()
+                && args.iter().any(|a| self.env.large(a))
+                && self.env.logic_generics.contains_key(name)
             {
                 let n = self.own_generic_vars(name).len();
                 if n > 0
@@ -8868,23 +8895,51 @@ impl Types<'_> {
         Ok(())
     }
 
+    /// Substitute the callee's universe arguments before substituting
+    /// terms. Levels in the actual terms belong to the caller.
+    fn signature_at(ty: &c::TmTree, args: &[proverb_core::proof_kernel::Level]) -> c::TmTree {
+        use c::tree::Part;
+        use proverb_core::proof_kernel::Level;
+        fn at(u: &Level, args: &[Level]) -> Level {
+            match u {
+                Level::Param { index } => args.get(*index as usize).unwrap_or(u).clone(),
+                Level::Num(_) => u.clone(),
+                Level::Succ { u } => Level::Succ {
+                    u: Box::new(at(u, args)),
+                },
+                Level::Max { a, b } => at(a, args).join(at(b, args)),
+            }
+        }
+        ty.map(0, &mut |t, _| match t {
+            c::TmTree::Sort { u } => Part::Is(Some(c::TmTree::Sort { u: at(u, args) })),
+            c::TmTree::Const { name, levels } if !levels.is_empty() => Part::Is(Some(
+                t_::at_levels(name, levels.iter().map(|u| at(u, args)).collect::<Vec<_>>()),
+            )),
+            _ => Part::Within,
+        })
+    }
+
+    fn scoped_level(&self, ty: &c::TmTree) -> proverb_core::proof_kernel::Level {
+        let own = self.d.path_of(self.d.path);
+        let mut vars = vec![];
+        if let Some(sig) = self.env.type_levels.get(own) {
+            for (j, &i) in sig.function_slots.iter().enumerate() {
+                vars.push((
+                    sig.params[i].0.clone(),
+                    proverb_core::proof_kernel::Level::param(j as u32),
+                ));
+            }
+        }
+        self.env.level_under(ty, &vars)
+    }
+
     fn logical_constant(&self, path: &str, args: &[c::TmTree]) -> c::TmTree {
         let slots = self.env.function_slots(path);
         if !slots.is_empty() {
-            let own = self.d.path_of(self.d.path);
-            let mut vars = vec![];
-            if let Some(sig) = self.env.type_levels.get(own) {
-                for (j, &i) in sig.function_slots.iter().enumerate() {
-                    vars.push((
-                        sig.params[i].0.clone(),
-                        proverb_core::proof_kernel::Level::param(j as u32),
-                    ));
-                }
-            }
             let levels = slots
                 .iter()
                 .filter_map(|&i| args.get(i))
-                .map(|a| self.env.level_under(a, &vars))
+                .map(|a| self.scoped_level(a))
                 .collect::<Vec<_>>();
             return t_::at_levels(path, levels);
         }
@@ -9123,7 +9178,17 @@ impl Types<'_> {
             .logic_types
             .get(path)
             .map(|ty| ty.at(s.width_predecessor.is_some()));
-        let (args, result) = self.logical_args(e, ty, &generic, callee, args, s)?;
+        let slots = self.env.function_slots(path);
+        let instantiated = ty.filter(|_| !slots.is_empty()).map(|ty| {
+            let levels = slots
+                .iter()
+                .filter_map(|&i| generic.get(i))
+                .map(|a| self.scoped_level(a))
+                .collect::<Vec<_>>();
+            Self::signature_at(ty, &levels)
+        });
+        let (args, result) =
+            self.logical_args(e, instantiated.as_ref().or(ty), &generic, callee, args, s)?;
         let f = if self.env.funext_fn.as_deref() == Some(path)
             && let [a, b, ..] = args.as_slice()
         {
@@ -11586,7 +11651,7 @@ impl Types<'_> {
                     Sort::Other(ty) => self.logical_type(node, ty)?,
                     s => sort_type(s),
                 };
-                let p = self.env.eq(ty, a, b);
+                let p = t_::apps(t_::at_levels("Eq", [self.scoped_level(&ty)]), [ty, a, b]);
                 if matches!(op, O::Ne | O::StrictNe) {
                     t_::not_prop(p)
                 } else {

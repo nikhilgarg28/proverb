@@ -4536,3 +4536,37 @@ fn a_parametric_logical_function_binds_its_level() {
         }
     );
 }
+
+#[test]
+fn a_proof_hole_can_use_the_carriers_open_level() {
+    let mut b = B::default();
+    let a = b.ty(t::Ty::Param("A".into()));
+    let x = b.local("x", a);
+    let prop = b.prop();
+    let args = vec![b.lvar(x), b.lvar(x)];
+    let eq = b.op(prop, t::LogicOp::StrictEq, args);
+    let goal = b.proof_of(eq);
+    let proof = b.logic(goal, Role::Proof, K::Hole);
+    let body = b.block(goal, vec![], Some(proof));
+    let mut d = b.func("app::reflexive", vec![(x, t::Mode::Val)], goal, body);
+    let t::DeclKind::Fn(mut f) = d.kind else {
+        unreachable!()
+    };
+    f.type_params.push(t::TyParam {
+        name: "A".into(),
+        r#const: false,
+        logical: true,
+        maybe_linear: false,
+        copy: true,
+        bounds: vec![],
+        default: None,
+    });
+    d.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[d]);
+    let def = p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::reflexive")
+        .unwrap();
+    assert_eq!(def.level_params, 1);
+}

@@ -2166,6 +2166,8 @@ pub struct Kernel<'p> {
     kept: RefCell<Kept>,
     /// What the types met so far are in the logic.
     types: Known,
+    /// Universe parameters of the pending definition during proof search.
+    definition_levels: u32,
     /// The type and const parameters this kernel is under.
     scope: Vec<TyParam>,
     /// [`Self::scope_context`] of `scope`, once asked for.
@@ -2384,6 +2386,7 @@ impl<'p> Shared<'_, 'p> {
             kept: RefCell::default(),
             types: Known::default(),
             context: RefCell::default(),
+            definition_levels: 0,
             scope: vec![],
         }
     }
@@ -4699,6 +4702,7 @@ impl<'p> Kernel<'p> {
             kept: RefCell::default(),
             types: Known::default(),
             context: RefCell::default(),
+            definition_levels: 0,
             scope: vec![],
         }
     }
@@ -4771,6 +4775,14 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Search under the universe telescope of a pending logical definition.
+    /// Its term parameters are supplied separately by the elaborator.
+    pub fn under_definition(&self, levels: u32) -> Kernel<'p> {
+        let mut view = self.scoped(vec![]);
+        view.definition_levels = levels;
+        view
+    }
+
     /// This kernel under the type parameters `scope`: the same admitted
     /// environment, not admitted again.
     pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
@@ -4789,12 +4801,14 @@ impl<'p> Kernel<'p> {
             kept: RefCell::default(),
             types: self.types.rescoped(),
             context: RefCell::default(),
+            definition_levels: 0,
             scope,
         }
     }
 
     /// Go on under the type parameters `scope`.
     pub fn rescope(&mut self, scope: Vec<TyParam>) {
+        self.definition_levels = 0;
         self.scope = scope;
         self.types.scoped = RefCell::default();
         self.context.take();
@@ -6868,7 +6882,7 @@ impl<'p> Kernel<'p> {
         f: impl FnOnce(&Scope, &mut Ids, &mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
         let program = self.program;
-        let arity = 2 * self.level_vars(st).len() as u32;
+        let arity = self.definition_levels + 2 * self.level_vars(st).len() as u32;
         let scope = self.scope_context(st);
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
