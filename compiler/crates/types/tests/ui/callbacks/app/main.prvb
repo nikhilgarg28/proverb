@@ -32,7 +32,7 @@ fn of_ordinary(s: &mut Seen) { each(&mut s, ordinary); }
 fn of_a_parameter<T>(t: &mut T) { each(&mut t, any); }
 
 pub extern fn exported<T>(t: &mut T) { }
-pub extern fn given(f: extern fn(i32)) { }
+pub extern fn given(f: extern fn(i32), g: extern fn((i32, i32))) { }
 extern fn length<const N: usize>(t: &mut u8) { }
 extern fn value<T: Copy + Discard>(t: T) { }
 

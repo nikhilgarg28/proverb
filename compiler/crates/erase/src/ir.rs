@@ -60,6 +60,9 @@ pub enum Linkage {
     Internal,
     C,
     Export(String),
+    /// A call with the C ABI through a pointer: the function has no body, and is
+    /// what the address in its first parameter is of, given the others.
+    Through,
 }
 impl Linkage {
     pub fn is_internal(&self) -> bool {
@@ -213,6 +216,17 @@ impl Function {
             self.result,
         )
     }
+    /// The address that a call through a pointer goes to.
+    pub fn through(&self) -> Option<&Param> {
+        match self.linkage {
+            Linkage::Through => self.params.first(),
+            _ => None,
+        }
+    }
+    /// The parameters of the C function that this one is or calls.
+    pub fn c_params(&self) -> &[Param] {
+        &self.params[usize::from(self.through().is_some())..]
+    }
 }
 /// What C calls a type in the header, where the type here does not say
 /// (`foreign.value`, `foreign.borrow`, `foreign.object`). For a slice it is
@@ -234,6 +248,8 @@ pub enum CType {
     Object(String),
     /// A struct of a tag and a union (`foreign.result`).
     Result(Box<CResult>),
+    /// A pointer to a function, as C writes the type (`foreign.callback.type`).
+    Function(String),
 }
 impl CType {
     /// The objects that it names, itself, behind pointers or in a union.
@@ -242,7 +258,7 @@ impl CType {
             CType::Object(name) => vec![name],
             CType::Pointer(of) => of.objects(),
             CType::Result(of) => of.members.iter().flat_map(|(_, m)| m.objects()).collect(),
-            CType::Plain | CType::Size | CType::Text | CType::Tag(_) => vec![],
+            CType::Plain | CType::Size | CType::Text | CType::Tag(_) | CType::Function(_) => vec![],
         }
     }
 }

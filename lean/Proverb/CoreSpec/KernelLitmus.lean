@@ -3750,6 +3750,13 @@ def foreignCases : List TraitCase :=
     { name, sig := freshMainSig, body := retBool true, structs := record :: rights,
       fns := [("pair_get", pairGetSig), ("external", sig)],
       bodies := [("pair_get", pairGetBody), ("external", ends)], expect }
+  -- `fn external(x: u8, y: u8, f: extern fn(&mut u8, &u8) -> bool) -> bool { f(..) }`
+  let calls (name : String) (args : List (Arg KTm KTy)) (expect : String) : TraitCase :=
+    case_ name
+      { params := [("x", .val, u8), ("y", .val, u8), ("f", .val, .externFn [.mut, .shr] [u8, u8] .bool)]
+        ret := .owned .bool }
+      pair expect
+      (.var "r" .bool (.assign (loc "r") (.callPtr (.copy (loc "f")) args) (.ret (.copy (loc "r")) [])))
   -- a Proverb object, and one with a type parameter
   let table : Ty := named "Table"
   let field (x : String) : List (Place KTm KTy) := [.field (loc x) "first"]
@@ -3844,6 +3851,13 @@ def foreignCases : List TraitCase :=
     case_ "a callback" (taking [(.val, .externFn [.mut, .shr] [table, u8] .bool), (.shr, .externFn [] [] u8)])
       pair "ok",
     case_ "an ordinary function pointer" (taking [(.val, .fnPtr [.val] [u8] .bool)]),
+    -- `core.check.call-pointer`
+    calls "a call through a callback" [.mut (loc "x"), .shr (loc "y")] "ok",
+    calls "a call through a callback that lends one place twice" [.mut (loc "x"), .shr (loc "x")]
+      "core.check.apart",
+    calls "a call through a callback with too few arguments" [.mut (loc "x")] "core.check.call",
+    calls "a call through a callback with a value where it borrows"
+      [.mut (loc "x"), .val (.copy (loc "y"))] "core.check.call",
     case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) },
     case_ "borrowed objects" (taking [(.shr, table), (.mut, table), (.shr, named "Opt")]) pair "ok",
     case_ "an object by value" (taking [(.val, table)]),

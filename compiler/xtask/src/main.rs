@@ -547,7 +547,7 @@ fn check(root: &Path) -> bool {
             let all = {
                 use proverb_testkit::litmus;
                 let mut errors: Vec<_> = if number >= 300
-                    || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 262 | 267)
+                    || matches!(number, 224 | 227 | 230 | 231 | 237 | 239 | 256 | 262 | 267)
                 {
                     litmus::report(code).all().map(|e| e.code.clone()).collect()
                 } else {

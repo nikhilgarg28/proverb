@@ -3064,7 +3064,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
             RVal::CallPtr { o, args } => {
                 let (t, _, s1) = self.operand(s, o)?;
-                let Ty::FnPtr { modes, params, ret } = t else {
+                let (Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret }) = t
+                else {
                     fail!(
                         Rule::CheckCallPointer,
                         "the operand is not a function pointer"

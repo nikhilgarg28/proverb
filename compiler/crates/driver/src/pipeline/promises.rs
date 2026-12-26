@@ -52,6 +52,9 @@ impl Promises<'_> {
         }
         match self.sigs.interner.global_kind(ty) {
             Kind::Char => Some("is a Unicode scalar value".into()),
+            Kind::FnPtr(..) => Some(
+                "is a function of this C type, which changes only what it is lent to change, keeps no pointer to it, waits for nothing, and returns".into(),
+            ),
             Kind::Adt(id, _) => {
                 let d = self.sigs.adts.get(&id)?;
                 if d.tag.is_some() {

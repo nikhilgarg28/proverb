@@ -214,10 +214,11 @@ impl Abi {
             Mode::Value if foreign => p.c_value(t).1,
             _ => t,
         };
+        let params = if foreign { f.c_params() } else { &f.params };
         let mut abi = Self::new(
             p,
             layouts,
-            &f.params
+            &params
                 .iter()
                 .map(|a| (a.mode, passed(a.mode, f.locals[a.local.0].ty)))
                 .collect::<Vec<_>>(),

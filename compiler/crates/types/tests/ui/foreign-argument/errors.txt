@@ -63,7 +63,7 @@ error[P0221]: `text_to_change` cannot have an extern interface
    |                                  ^^^^^^^^^ parameter `_x`: a `CStr` crosses only behind `&`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, `extern fn` pointers, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `text_to_end` cannot have an extern interface
   --> app/main.prvb:70:32
@@ -73,5 +73,5 @@ error[P0221]: `text_to_end` cannot have an extern interface
    |                                ^^^^^^^^^^^^^ result: a `CStr` crosses only behind `&`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, `extern fn` pointers, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 

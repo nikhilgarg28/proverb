@@ -653,6 +653,28 @@ impl Fx<'_, '_> {
         Ok((out, back))
     }
 
+    /// The function that calls through a pointer of the closed `extern fn` type
+    /// `t`.
+    fn foreign_call(&mut self, t: &Ty) -> Result<usize> {
+        let key = InstanceKey::ForeignCall(self.rty(t)?);
+        Ok(self.instance(crate::chapter13::FOREIGN_CALL, t, key))
+    }
+
+    /// The value of a call that gives a `t`, after which each place of `back`
+    /// gets what the call left in the tuple that stood for it
+    /// ([`Fx::joined`]).
+    fn written_back(&mut self, call: Value, t: RTy, back: Copied) -> Value {
+        if back.is_empty() {
+            return call;
+        }
+        let value = Place::local(self.temp(t));
+        self.emit(Stmt::Assign(value.clone(), call));
+        for (to, p) in back {
+            self.emit(Stmt::Assign(to, Value::Use(Operand::Read(p))));
+        }
+        Value::Use(Operand::Read(value))
+    }
+
     /// Lend one place by the one address that a C function takes for it
     /// ([`one_address`]). A tuple whose parts lie apart is copied for the call.
     fn address_arg(
@@ -985,17 +1007,22 @@ impl Fx<'_, '_> {
     /// The instance of the drop glue of the closed type `t`.
     fn glue(&mut self, t: &Ty) -> Result<usize> {
         let key = InstanceKey::Glue(self.rty(t)?);
+        Ok(self.instance(crate::chapter13::GLUE, t, key))
+    }
+
+    /// The instance `key` of what the compiler makes for the closed type `t`.
+    fn instance(&mut self, name: &str, t: &Ty, key: InstanceKey) -> usize {
         if let Some(id) = self.callee_ids.get(&key) {
-            return Ok(*id);
+            return *id;
         }
         self.callees.push(Instance {
-            name: crate::chapter13::GLUE.to_string(),
+            name: name.to_string(),
             types: vec![t.clone()],
             key: key.clone(),
             evidence: vec![],
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
-        Ok(self.callees.len() - 1)
+        self.callees.len() - 1
     }
 
     /// The glue's work on the value at `p`, of the closed type `t` that has
@@ -1722,6 +1749,23 @@ impl Fx<'_, '_> {
                     },
                     _ => return Err(unsupported("a call through a constant")),
                 };
+                if let Ty::ExternFn { modes, params, ret } = &pt {
+                    if params.len() != args.len() {
+                        return Err(unsupported("a call with the wrong number of arguments"));
+                    }
+                    let mut out = vec![Arg::Value(fp)];
+                    let mut back = vec![];
+                    for ((mode, t), a) in modes.iter().zip(params).zip(args) {
+                        if address_behind(self.cx, *mode, t)? {
+                            self.address_arg(*mode, t, a, &mut out, &mut back)?;
+                        } else {
+                            self.arg(*mode, t, a, &mut out)?;
+                        }
+                    }
+                    let call = Value::Call(self.foreign_call(&pt)?, out);
+                    let ret = self.rty(ret)?;
+                    return Ok(Some(self.written_back(call, ret, back)));
+                }
                 let Ty::FnPtr { modes, params, .. } = &pt else {
                     return Err(unsupported("a call through a value not a function pointer"));
                 };
@@ -2829,6 +2873,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         } => return shared::lower_thunk(cx, inst, r#trait, member),
         InstanceKey::Glue(_) => return lower_glue(cx, inst),
         InstanceKey::CResult { .. } => return result::lower(cx, inst),
+        InstanceKey::ForeignCall(_) => return lower_foreign_call(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
         InstanceKey::SharedNamedGlue(..) | InstanceKey::SharedTupleGlue(_) => {
             return shared::lower_shared_glue(cx, inst);
@@ -2884,6 +2929,45 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         crate::Linkage::Internal
     };
     Ok(fx.finish(instance_name(inst), linkage, params, result, body))
+}
+
+/// The function that calls through a pointer of an `extern fn` type: it takes
+/// the address, then what the pointer's type takes.
+fn lower_foreign_call(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let [t @ Ty::ExternFn { modes, params, ret }] = &inst.types[..] else {
+        return Err(unsupported("a call through a value not a function pointer"));
+    };
+    let mut by_value = modes.iter().zip(params).filter(|(m, _)| **m == CMode::Val);
+    if by_value.any(|(_, t)| matches!(t, Ty::Float { .. })) || matches!(**ret, Ty::Float { .. }) {
+        return Err(unsupported("a call that passes a float with the C ABI"));
+    }
+    let mut fx = Fx::new(cx, vec![]);
+    let mut taken = vec![];
+    fx.param("$function", CMode::Val, t, &mut taken)?;
+    for (i, (mode, t)) in modes.iter().zip(params).enumerate() {
+        let x = format!("${i}");
+        if address_behind(cx, *mode, t)? {
+            fx.address_param(&x, *mode, t, &mut taken)?;
+        } else {
+            fx.param(&x, *mode, t, &mut taken)?;
+        }
+    }
+    let result = cx.rty(ret)?;
+    let result = fx.type_id(result);
+    Ok(fx.finish(
+        instance_name(inst),
+        crate::Linkage::Through,
+        taken,
+        result,
+        None,
+    ))
+}
+
+/// Whether a pointer of an `extern fn` type passes a parameter of the type `t`
+/// as one address (`foreign.callback.type`): it does for whatever lies behind
+/// `&` and `&mut`, but not for a slice or a text, which has a length too.
+fn address_behind(cx: &Cx<'_>, mode: CMode, t: &Ty) -> Result<bool> {
+    Ok(mode != CMode::Val && !cx.descriptor(t)?)
 }
 
 /// Whether a C function takes one address for a parameter of the declared type

@@ -77,17 +77,17 @@ error[P0221]: `exported` cannot have an extern interface
    |     ^^^^^^ an exported function has no type parameters
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, `extern fn` pointers, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `given` cannot have an extern interface
-  --> app/main.prvb:35:24
+  --> app/main.prvb:35:43
    |
-35 | pub extern fn given(f: extern fn(i32)) { }
+35 | pub extern fn given(f: extern fn(i32), g: extern fn((i32, i32))) { }
    |     ------ C ABI requested here
-   |                        ^^^^^^^^^^^^^^ parameter `f`: the generated header has no type for a function pointer yet
+   |                                           ^^^^^^^^^^^^^^^^^^^^^ parameter `g`: `(i32, i32)` cannot cross to foreign code
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, `extern fn` pointers, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `length` cannot have an extern interface
   --> app/main.prvb:36:1
@@ -96,7 +96,7 @@ error[P0221]: `length` cannot have an extern interface
    | ^^^^^^ an extern function has no const parameters
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, `extern fn` pointers, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `value` cannot have an extern interface
   --> app/main.prvb:37:39
@@ -106,7 +106,7 @@ error[P0221]: `value` cannot have an extern interface
    |                                       ^ parameter `t`: a type parameter crosses only behind a pointer
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, `extern fn` pointers, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function
 
 error[P0221]: `both` cannot be a C function
   --> app/main.prvb:42:38

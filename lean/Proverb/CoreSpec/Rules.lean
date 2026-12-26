@@ -481,9 +481,11 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.call f [arg, .val o] [] binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
-  nothing is given; no two arguments overlap unless both are `&`. -/
-  | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used held r} :
-      OperandOk K D S o (.fnPtr ms Ts R) c S1 → ms.length = Ts.length →
+  nothing is given; no two arguments overlap unless both are `&`. A pointer to
+  a function of the C ABI is called as any other. -/
+  | callPtr {S S1 S2 S3 o args T ms Ts R c σ ws used held r} :
+      (T = .fnPtr ms Ts R ∨ T = .externFn ms Ts R) →
+      OperandOk K D S o T c S1 → ms.length = Ts.length →
       ArgsOk K D S1 args (pointerParams ms Ts) {} S2 σ ws used held →
       ApartAll K S1.logic used [] → WritesAll K D S2 ws S3 → S3.fresh r →
       RValOk S (.callPtr o args) R (K.var r) (S3.addLogic [(r, K.snap R)])

@@ -25,6 +25,28 @@ pub enum ForeignDecl<'a> {
     Alias(String, c::Ty, proverb_types::Ty),
 }
 
+/// Whether C may pass a float somewhere in what it knows a `ty` as. A pointer to
+/// a function counts too, since each `extern fn` pointer that Proverb code calls
+/// comes from such a declaration.
+fn has_float(resolved: &Resolved, sigs: &proverb_types::Sigs, ty: proverb_types::Ty) -> bool {
+    use proverb_types::Kind;
+    let float = |ty| has_float(resolved, sigs, ty);
+    let list = |l| sigs.interner.global_list(l).iter().any(|ty| float(*ty));
+    match sigs.interner.global_kind(ty) {
+        Kind::Float(_) => true,
+        Kind::Slice(ty) | Kind::Lent(ty, _) => float(ty),
+        Kind::Array(ty, _) => float(ty),
+        Kind::FnPtr(params, ret, _) => list(params) || float(ret),
+        Kind::Adt(id, args) => {
+            ["option", "result"]
+                .iter()
+                .any(|lang| resolved.world.is_lang(id, lang))
+                && list(args)
+        }
+        _ => false,
+    }
+}
+
 /// Keep publication outside Core. Type checking already establishes the
 /// permitted C value shapes. Diagnose backend limitations at the declaring
 /// source, including unused layouts and transparent aliases.
@@ -38,6 +60,7 @@ pub fn foreign_declarations<'a>(
     use proverb_syntax::Diagnostic;
     use proverb_types::{IntTy, Kind, typed_out::item_path};
     let kind = |ty| sigs.interner.global_kind(ty);
+    let float = |ty| has_float(resolved, sigs, ty);
     for (n, item) in resolved.world.items.iter().enumerate() {
         if resolved.world.in_std(item.module) {
             continue;
@@ -63,10 +86,6 @@ pub fn foreign_declarations<'a>(
                     continue;
                 };
                 let f = &sigs.fns[fid.0 as usize];
-                let float = |ty| match kind(ty) {
-                    Kind::Slice(element) => matches!(kind(element), Kind::Float(_)),
-                    other => matches!(other, Kind::Float(_)),
-                };
                 if std::iter::once(f.ret)
                     .chain(f.params.iter().map(|p| p.ty))
                     .any(float)
@@ -85,7 +104,6 @@ pub fn foreign_declarations<'a>(
                 let Some(adt) = sigs.adts.get(&id).filter(|a| a.foreign) else {
                     continue;
                 };
-                let float = |ty| matches!(kind(ty), Kind::Float(_));
                 if let Some(f) = adt.fields.iter().find(|f| float(f.ty)) {
                     return Err(unsupported(
                         f.span,
@@ -121,6 +139,13 @@ pub fn foreign_declarations<'a>(
                         width: i.bits(sigs.target),
                         signed: i.signed(),
                         size: matches!(i, IntTy::Isize | IntTy::Usize),
+                    },
+                    // one representation for each: an address. The header gets the
+                    // signature from the target.
+                    Kind::FnPtr(_, _, true) => Ty::ExternFn {
+                        modes: Default::default(),
+                        params: Default::default(),
+                        ret: Box::new(Ty::unit()),
                     },
                     Kind::Adt(a, _) => Ty::Named {
                         name: item_path(resolved, sigs, a),

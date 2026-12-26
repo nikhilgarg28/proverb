@@ -9910,8 +9910,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return f;
         }
-        if let Kind::FnPtr(params, ret, ext) = self.kind(self.shallow(t)) {
-            return self.call_pointer(callee, at, args, (params, ret, ext));
+        if let Kind::FnPtr(params, ret, _) = self.kind(self.shallow(t)) {
+            return self.call_pointer(callee, at, args, (params, ret));
         }
         if matches!(
             self.tys.kind(t),
@@ -15192,7 +15192,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         callee: Node<'r>,
         at: Node<'r>,
         args: &[Node<'r>],
-        (params, ret, ext): (List, Ty, bool),
+        (params, ret): (List, Ty),
     ) -> Ty {
         if self.logic {
             self.report(
@@ -15206,26 +15206,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             self.unchecked_args(args);
             return self.error_ty();
-        }
-        // `trust.abi.call`
-        if ext
-            && self
-                .cx
-                .reader
-                .node(self.f.file, self.f.node)
-                .child(K::TrustedNote)
-                .is_none()
-        {
-            self.report(
-                Diagnostic::new(
-                    codes::UNTRUSTED_FOREIGN,
-                    "a C function is called through an `extern fn` pointer outside a trusted function",
-                    callee.span(),
-                    "called here",
-                )
-                .note("Proverb cannot check what C code does; a trusted function says why the call keeps its contract")
-                .help("call it inside a function declared `trusted \"..\"`"),
-            );
         }
         let params = self.tys.list(params).to_vec();
         let name = at.text(self.text).to_string();

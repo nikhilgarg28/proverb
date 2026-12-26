@@ -377,6 +377,8 @@ inductive IStmt where
 structure IFunction where
   name : String
   cAbi : Bool
+  /-- It has no body and is what the address in its first parameter is of. -/
+  through : Bool := false
   params : List (Nat × IMode)
   /-- The least and the greatest value that `needs` allows a parameter, by
   its local, where they are fewer than all of its type's. -/
@@ -462,6 +464,10 @@ inductive Kind where
   /-- What foreign code calls for an exported function whose result C sees as
   a struct (`foreign.result`). -/
   | cResult
+  /-- The call through a pointer of the `extern fn` type `types[0]`: a function
+  without a body that takes the address and then the arguments, and calls what is
+  there with the C ABI. -/
+  | foreignCall
   deriving BEq, Inhabited
 
 /-- A static a lowered function refers to by the key the linker makes it
@@ -815,6 +821,11 @@ def convertsResult (sig : FnSig KTm KTy) : Except String Bool := do
 of the function that it calls (`Kind.cResult`). -/
 def cResultSuffix : String := "<result>"
 
+/-- The name of every call through a pointer to foreign code
+(`Kind.foreignCall`); `$` keeps it apart from source names, and its type
+argument tells the instances apart. -/
+def foreignCallName : String := "$call"
+
 def runtimePosition (rts : List RTy) (i : Nat) : Nat :=
   (rts.take i).countP RTy.isRuntime
 
@@ -1158,12 +1169,46 @@ def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
     | .ok members => members.any fun m => (m.2.ret matches .places _)
     | .error _ => false
 
+/-- The statements of a body, each with all that follow it. -/
+partial def statements (s : Stmt KTm KTy) : List (Stmt KTm KTy) :=
+  s :: match s with
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s
+  | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
+  | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .openAny _ _ _ _ s => statements s
+  | .case _ _ arms => arms.flatMap fun a => statements a.2.2
+  | .casePlace _ _ _ arms => arms.flatMap fun a => statements a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => statements b ++ statements s
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
+
+/-- The local that a place is in, if it is in one. -/
+def placeLocal : Place KTm KTy → Option String
+  | .loc x => some x
+  | .stat _ => none
+  | .field p _ | .elem p _ _ | .range p _ _ _ | .payload p _ | .anyPayload p => placeLocal p
+
+/-- Whether the body calls a pointer that is, or lies in, a local whose type
+mentions a type parameter. What the pointer points to takes its arguments as
+their own types say, and a shared body knows only an address for them. -/
+def callsDynamicPointer (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Bool :=
+  let ss := statements body
+  let types := sig.params.map (fun (x, _, t) => (x, t)) ++
+    ss.filterMap fun | .var x t _ => some (x, t) | _ => none
+  ss.any fun
+    | .assign _ (.callPtr (.copy p) _) _ | .assign _ (.callPtr (.move p) _) _ =>
+      (placeLocal p).any fun x =>
+        let types := types.filter (·.1 == x)
+        -- the type of a borrowed place is not written
+        types.isEmpty || types.any (mentionsParam ·.2)
+    | _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
 given its value. A C-ABI function is specialized always. A declaration without a body has only its declared
 ABI, so there is no shared definition to call. A body that writes a type
 which is refused (`rty`) is specialized too, since a shared one need not
-lay it out. Intrinsics lower directly.
+lay it out, and so is one that calls a pointer of a type it does not know
+(`callsDynamicPointer`). Intrinsics lower directly.
 Propagate these constraints and missing member tables to a fixed point
 along calls that would need the callee's shared body, those that ending a
 value of a type the function writes makes included. -/
@@ -1183,7 +1228,9 @@ partial def forcedSpecialize : List String :=
         sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
     else match P.bodies.lookup n with
       | none => some n
-      | some b => if (sigTys sig ++ stmtTys b).any (misaligned P) then some n else none
+      | some b =>
+        if (sigTys sig ++ stmtTys b).any (misaligned P) || callsDynamicPointer sig b then some n
+        else none
   go required
 
 /-- The structs and enums of the program, as they are first met. -/
@@ -1658,6 +1705,16 @@ def cResultCallee (key g : String) (types : List Kernel.Ty) (evidence : List Ker
   let fx ← get
   if !(fx.callees.any (·.key == key)) then
     let inst : Instance := { name := g, types, key, kind := .cResult, evidence }
+    set { fx with callees := fx.callees.push inst }
+  pure key
+
+/-- The function that calls through a pointer of the concrete type `t`, as a
+callee. -/
+def foreignCallee (t : Kernel.Ty) : FxM String := do
+  let key := instanceName foreignCallName [← rtyM P t]
+  let fx ← get
+  if !(fx.callees.any (·.key == key)) then
+    let inst : Instance := { name := foreignCallName, types := [t], key, kind := .foreignCall }
     set { fx with callees := fx.callees.push inst }
   pure key
 
@@ -2339,6 +2396,12 @@ Proverb takes the address of each part. -/
 def oneAddress (m : Mode) (t : Kernel.Ty) : Bool :=
   m != .val && (t matches .param _ | .tuple ..)
 
+/-- Whether a pointer of an `extern fn` type passes a parameter of the type `t`
+as one address (`foreign.callback.type`): it does for whatever lies behind `&`
+and `&mut`, but not for a slice or a text, which has a length too. -/
+def addressBehind (m : Mode) (t : Kernel.Ty) : Except String Bool := do
+  pure (m != .val && !(← descriptor P t))
+
 /-- A place of no bytes, for a value that does not exist at run time. -/
 def emptyPlace : LM IPlace := do
   let tmp ← liftM (temp (.tuple []))
@@ -2401,6 +2464,32 @@ def callArgs (g : String) (params : List (String × Mode × Kernel.Ty)) (as : Li
   let mut back := []
   for (((_, m, t), _, _, d), a) in (params.zip sig.params).zip as do
     if oneAddress m d then
+      let (a, b) ← addressArg P m t a
+      out := out ++ [a]
+      back := back ++ b
+    else out := out ++ (← arg P m t a)
+  pure (out, back)
+
+/-- The value of a call that gives a `t`, after which each place of `back` gets
+what the call left in the tuple that stood for it (`joined`). -/
+def writtenBack (call : IValue) (t : RTy) (back : List (IPlace × IPlace)) : LM IValue := do
+  if back.isEmpty then return call
+  let value ← liftM (temp t)
+  emit (.assign ⟨value, []⟩ call)
+  for (to, p) in back do emit (.assign to (.use (.read p)))
+  pure (.use (.read ⟨value, []⟩))
+
+/-- The arguments of a call through a pointer of an `extern fn` type, and what to
+write back after it. Whatever lies behind `&` and `&mut` crosses as one address,
+but for a slice or a text. -/
+def pointerArgs (params : List (Mode × Kernel.Ty)) (as : List (Arg KTm KTy)) :
+    LM (List IArg × List (IPlace × IPlace)) := do
+  if params.length != as.length then
+    throwE (unsupported "a call with the wrong number of arguments")
+  let mut out := []
+  let mut back := []
+  for ((m, t), a) in params.zip as do
+    if ← liftE (addressBehind P m t) then
       let (a, b) ← addressArg P m t a
       out := out ++ [a]
       back := back ++ b
@@ -3112,11 +3201,7 @@ def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := 
   let (as, back) ← callArgs P g params as
   if let some i := i then return some (← intrinsic P i (params.map (·.2.2)) ret as)
   let result := IValue.call (← liftM (callee P g types evs)) as
-  if back.isEmpty then return some result
-  let value ← liftM (temp (← liftE (resultRty P ret)))
-  emit (.assign ⟨value, []⟩ result)
-  for (to, p) in back do emit (.assign to (.use (.read p)))
-  pure (some (.use (.read ⟨value, []⟩)))
+  pure (some (← writtenBack result (← liftE (resultRty P ret)) back))
 
 /-- The one value of a type whose values exist only in checking. -/
 def zero (t : Kernel.Ty) : LM (Option IValue) := do
@@ -3152,10 +3237,15 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
         | .whole _ t => pure t
         | _ => throwE (unsupported "a call through a split place")
       | _ => throwE (unsupported "a call through a constant")
-    let .fnPtr modes params _ := pt
-      | throwE (unsupported "a call through a value not a function pointer")
-    let ps := (modes.zip params).map fun (m, t) => ("", m, t)
-    pure (some (.callPtr fp (← args P ps as)))
+    match pt with
+    | .fnPtr modes params _ =>
+      let ps := (modes.zip params).map fun (m, t) => ("", m, t)
+      pure (some (.callPtr fp (← args P ps as)))
+    | .externFn modes params ret => do
+      let (as, back) ← pointerArgs P (modes.zip params) as
+      let call := IValue.call (← liftM (foreignCallee P pt)) (.value fp :: as)
+      pure (some (← writtenBack call (← liftE (rty P ret)) back))
+    | _ => throwE (unsupported "a call through a value not a function pointer")
   | .struct ty fields _ => do
     let ty ← liftM (closeTy P ty)
     let decl ← liftE (structFields P ty)
@@ -3766,6 +3856,9 @@ end
 structure Lowered where
   name : String
   cAbi : Bool
+  /-- It has no body and is what the address in its first parameter is of
+  (`Kind.foreignCall`). -/
+  through : Bool := false
   params : List (Nat × IMode)
   limits : List (Nat × Nat × Nat) := []
   result : RTy
@@ -3827,17 +3920,20 @@ def bindParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)
     modify fun fx => { fx with names := (x, .place ⟨l, []⟩ t) :: fx.names }
     pure [(l, IMode.ofMode m)]
 
-/-- [`bindParam`] of a function whose declaration gives the parameter the type
-`declared`. One that foreign code calls gets one address for a parameter for
-which `oneAddress` says so. -/
-def bindDeclared (cAbi : Bool) (declared : Kernel.Ty) (x : String) (m : Mode) (t : Kernel.Ty) :
-    FxM (List (Nat × IMode)) := do
-  if !(cAbi && oneAddress m declared) then return ← bindParam P x m t
+/-- A parameter that crosses as one address. -/
+def bindAddress (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)) := do
   let rt ← rtyM P t
   let l ← newLocal x (if rt.isRuntime then rt else .tuple [])
   let bound := if rt.isRuntime then Bind.place ⟨l, []⟩ t else .erased t
   modify fun fx => { fx with names := (x, bound) :: fx.names }
   pure [(l, IMode.ofMode m)]
+
+/-- [`bindParam`] of a function whose declaration gives the parameter the type
+`declared`. One that foreign code calls gets one address for a parameter for
+which `oneAddress` says so. -/
+def bindDeclared (cAbi : Bool) (declared : Kernel.Ty) (x : String) (m : Mode) (t : Kernel.Ty) :
+    FxM (List (Nat × IMode)) := do
+  if cAbi && oneAddress m declared then bindAddress P x m t else bindParam P x m t
 
 /-- The arguments that pass on parameter `x` of a concrete type as it came. -/
 def paramArg (x : String) (m : Mode) : FxM (List IArg) := do
@@ -3971,6 +4067,20 @@ def lowerCResult (word : Nat) (inst : Instance) : Except EraseError Lowered := d
   let ((ps, result, body), fx) ← go.run { types := s, word, params := sig.typeParams, evidence := evs }
   let name := if inst.types.isEmpty then inst.name ++ cResultSuffix else inst.key
   pure (finish fx name true ps result (some body))
+
+/-- The function that calls through a pointer of an `extern fn` type: it takes
+the address, then what the pointer's type takes. -/
+def lowerForeignCall (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+  let [t@(.externFn modes params ret)] := inst.types
+    | .error (EraseError.of (unsupported "a call through a value not a function pointer"))
+  let go : FxM (List (Nat × IMode) × RTy) := do
+    let mut out ← bindParam P "$function" .val t
+    for ((m, t), i) in (modes.zip params).zipIdx do
+      let x := s!"${i}"
+      out := out ++ (← if ← liftM (addressBehind P m t) then bindAddress P x m t else bindParam P x m t)
+    pure (out, ← rtyM P ret)
+  let ((ps, result), fx) ← go.run { types := [], word }
+  pure { finish fx inst.key true ps result none with through := true }
 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
@@ -4353,6 +4463,7 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .cResult => lowerCResult P word inst
+  | .foreignCall => lowerForeignCall P word inst
   | .inst =>
     if !inst.types.isEmpty && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
@@ -4434,7 +4545,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       let result ← needed (← itype P l.result)
       let locals ← l.locals.mapM fun (n, t) => do pure (n, ← needed (← itype P t))
       for t in l.used do let _ ← itype P t
-      pure { name := l.name, cAbi := l.cAbi, params := l.params, limits := l.limits, result, locals, body := l.body }
+      pure { name := l.name, cAbi := l.cAbi, through := l.through, params := l.params, limits := l.limits, result, locals, body := l.body }
     let (f, r) ← conv.run reg
     reg := r
     functions := functions ++ [f]
@@ -4611,7 +4722,7 @@ def IProgram.json (p : IProgram) : Json :=
     ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
     ("shared", arr (p.shared.map toJson)),
     ("functions", arr (p.functions.map fun f => Json.mkObj [
-      ("name", toJson f.name), ("cAbi", toJson f.cAbi),
+      ("name", toJson f.name), ("cAbi", toJson f.cAbi), ("through", toJson f.through),
       ("params", arr (f.params.map fun (l, m) => arr ([toJson l, toJson m.name] ++
         match f.limits.lookup l with
         | some (least, most) => [toJson (toString least), toJson (toString most)]

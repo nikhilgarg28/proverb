@@ -84,7 +84,8 @@ fn declaration(
                 if let Some(n) = align.take() {
                     write!(out, "  _Alignas({ty}) _Alignas({n})").unwrap();
                 }
-                writeln!(out, "  {ty} {};", field_name(p, id, i)).unwrap();
+                let field = proverb_codegen::c_beside(&ty, &field_name(p, id, i));
+                writeln!(out, "  {field};").unwrap();
             }
             out.push_str("};\n");
         }
@@ -221,6 +222,31 @@ fn signature_uses_wide_integer(p: &Program, f: &Function) -> bool {
     false
 }
 
+/// The body of a function that calls the C function `callee` with its own
+/// arguments. C takes and gives the part of a value that it sees.
+fn foreign_call(p: &Program, f: &Function, callee: &str) -> String {
+    let args = foreign::passed(p, f);
+    if p.zero_sized(f.result) {
+        return format!("  {callee}({args});\n  return;\n");
+    }
+    format!(
+        "  {} r;\n  {} = {callee}({args});\n  return r;\n",
+        c_type(f.result),
+        within(p, "r".into(), f.result, &p.c_value(f.result).0)
+    )
+}
+
+/// A function that calls the address in its first parameter with the others.
+fn through(p: &Program, id: usize, address: &Param) -> String {
+    let f = &p.functions[id];
+    let ty = foreign::imported(p, f, "(*)");
+    format!(
+        "static inline {} {{\n{}}}\n",
+        prototype(p, f, &c_function(id)),
+        foreign_call(p, f, &format!("(({ty})pv_l{})", address.local.0))
+    )
+}
+
 fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) -> Result<String> {
     let f = &p.functions[id];
     let mut out = String::new();
@@ -257,21 +283,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
             arg(1)
         )
         .unwrap(),
-        Binding::External(_) => {
-            // C takes and gives the part of a value that it sees.
-            let args = foreign::passed(p, f);
-            if p.zero_sized(f.result) {
-                writeln!(out, "  pv_x{id}({args});\n  return;").unwrap();
-            } else {
-                writeln!(
-                    out,
-                    "  {} r;\n  {} = pv_x{id}({args});\n  return r;",
-                    c_type(f.result),
-                    within(p, "r".into(), f.result, &p.c_value(f.result).0)
-                )
-                .unwrap();
-            }
-        }
+        Binding::External(_) => out.push_str(&foreign_call(p, f, &format!("pv_x{id}"))),
     }
     out.push_str("}\n");
     Ok(out)
@@ -434,6 +446,14 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             Ok(String::new())
         } else if f.body.is_some() {
             Ok(emit::function(p, id))
+        } else if let Some(address) = f.through() {
+            if has_wide_integer && signature_uses_wide_integer(p, f) {
+                return Err(format!(
+                    "{}: a C function cannot use a private 128-bit integer representation",
+                    f.name
+                ));
+            }
+            Ok(through(p, id, address))
         } else {
             let binding = options
                 .bindings

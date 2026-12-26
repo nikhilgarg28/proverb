@@ -269,6 +269,10 @@ or as the argument of `Box`, in the function's parameters and in those of its
 object. It crosses as an address also when the type is `Phantom`; that address is
 not null, and nothing may be read or written through it.
 
+C sees nothing of a permission or a logical type. A type parameter that only such
+types name, as in `fn pool_put<S: Charter, l: Asset<S>, x: S>(s: Share<S, l, x>)`,
+may stand anywhere in them and have any bound.
+
 ```proverb
 import c "sort.h" {
     trusted "calls less with ctx and two items of the array, and only during the call"
@@ -846,6 +850,14 @@ export" becomes "satisfies `trust.abi.definition`", and "Calling a callback requ
 no permission or proof from C" becomes "What C promises when it calls one is in
 `foreign.caller`".
 
+`trust.abi.call` becomes: "A value of an `extern fn` type is called as one of an `fn`
+type is ([fn.pointer.call](04-functions.md)), in any function. That it behaves as its
+type says is promised where Proverb code got it: by the caller of an exported function
+(`foreign.caller`), or by the trusted declaration of an import (`foreign.frame`). The
+address of a defined `extern fn` needs no promise". `core.check.call-pointer`: "There is
+no call through a value of an `extern fn` type" becomes "A value of an
+`extern fn(M1 T1, .., Mn Tn) -> R` is called in the same way".
+
 `trust.abi.foreign`: "Generic functions, traits and contracts do not cross the
 boundary" gains ", except as `foreign.callback` says for type parameters".
 
@@ -878,7 +890,8 @@ it ran alone is what `foreign.thread` and `foreign.caller` promise".
 
 `env.birth` gains: "A trusted declaration in any module may give a `Foreign<T>`
 (`foreign.own`) in its results or `gives`, since only foreign code knows that it made an
-object. The result of an imported function may be a `Box`, or an `Option` of one, since the
+object. It may lend a `CStr`, which claims that text is there (`foreign.borrow.text`). The
+result of an imported function may be a `Box`, or an `Option` of one, since the
 function gives back one that it was given (`foreign.frame`)".
 
 `static.mut.globals` gains: "`acquire` and `release` are each one atomic step. If several

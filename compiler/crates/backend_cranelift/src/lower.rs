@@ -831,8 +831,31 @@ impl Lower<'_, '_> {
             .collect())
     }
     fn call(&mut self, decl: &Decl, result: TypeId, values: &[Value]) -> Result<Value> {
+        self.call_with(&decl.abi, result, values, |l, args| l.raw_call(decl, args))
+    }
+    /// The function at an address.
+    fn call_address(
+        &mut self,
+        address: ir::Value,
+        abi: Abi,
+        result: TypeId,
+        values: &[Value],
+    ) -> Result<Value> {
+        let sig = self.b.func.import_signature(abi.sig.clone());
+        self.call_with(&abi, result, values, |l, args| {
+            let call = l.b.ins().call_indirect(sig, address, args);
+            l.b.inst_results(call).to_vec()
+        })
+    }
+    fn call_with(
+        &mut self,
+        abi: &Abi,
+        result: TypeId,
+        values: &[Value],
+        call: impl FnOnce(&mut Self, &[ir::Value]) -> Vec<ir::Value>,
+    ) -> Result<Value> {
         let mut args = Vec::new();
-        let out = if decl.abi.sret {
+        let out = if abi.sret {
             Some(self.stack(result)?)
         } else {
             None
@@ -840,7 +863,7 @@ impl Lower<'_, '_> {
         if let Some(ptr) = out {
             args.push(ptr);
         }
-        for (value, pass) in values.iter().zip(&decl.abi.args) {
+        for (value, pass) in values.iter().zip(&abi.args) {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
                 Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
@@ -849,8 +872,8 @@ impl Lower<'_, '_> {
                 Pass::Void => (),
             }
         }
-        let returned = self.raw_call(decl, &args);
-        let value = match decl.abi.result {
+        let returned = call(self, &args);
+        let value = match abi.result {
             Pass::Pointer => self.load(out.unwrap(), result),
             Pass::Scalar(_) => Value {
                 ty: result,
@@ -1573,8 +1596,40 @@ impl Lower<'_, '_> {
         }
         Ok(true)
     }
+    /// What C gives for these parameters, as a value of the result's type. C
+    /// takes and gives the part of a value that it sees.
+    fn foreign_call(
+        &mut self,
+        args: &[Value],
+        call: impl FnOnce(&mut Self, TypeId, &[Value]) -> Result<Value>,
+    ) -> Result<Value> {
+        let p = self.shared.p;
+        let args = args
+            .iter()
+            .zip(self.f.c_params())
+            .map(|(&arg, param)| match param.mode {
+                Mode::Value => self.as_c(arg),
+                _ => arg,
+            })
+            .collect::<Vec<_>>();
+        let (path, seen) = p.c_value(self.f.result);
+        let value = call(self, seen, &args)?;
+        if path.is_empty() {
+            return Ok(value);
+        }
+        let ptr = self.stack(self.f.result)?;
+        self.store(ptr, value);
+        Ok(self.load(ptr, self.f.result))
+    }
     fn trusted(&mut self, id: usize) -> Result<()> {
         let args = self.arguments();
+        if self.f.through().is_some() {
+            let abi = Abi::c(self.shared.p, self.f, self.shared.layouts)?;
+            let value = self.foreign_call(&args[1..], |l, result, values| {
+                l.call_address(args[0].value, abi, result, values)
+            })?;
+            return self.return_(value);
+        }
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
@@ -1624,25 +1679,9 @@ impl Lower<'_, '_> {
                 self.operand(&Operand::Unit)
             }
             Binding::External(_) => {
-                let p = self.shared.p;
-                let args = args
-                    .iter()
-                    .zip(&self.f.params)
-                    .map(|(&arg, param)| match param.mode {
-                        Mode::Value => self.as_c(arg),
-                        _ => arg,
-                    })
-                    .collect::<Vec<_>>();
-                let decl = &self.shared.imports.expect("AOT runtime").external[&id];
-                let (path, seen) = p.c_value(self.f.result);
-                let value = self.call(decl, seen, &args)?;
-                if path.is_empty() {
-                    value
-                } else {
-                    let ptr = self.stack(self.f.result)?;
-                    self.store(ptr, value);
-                    self.load(ptr, self.f.result)
-                }
+                let shared = self.shared;
+                let decl = &shared.imports.expect("AOT runtime").external[&id];
+                self.foreign_call(&args, |l, result, values| l.call(decl, result, values))?
             }
         };
         self.return_(value)

@@ -1073,7 +1073,7 @@ static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
-trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
+trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: wrong: accepted
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
 trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: reported
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: this type

@@ -139,7 +139,7 @@ impl Abi {
             }
         }
         let mut args = Vec::new();
-        for a in &f.params {
+        for a in f.c_params() {
             let t = f.locals[a.local.0].ty;
             let t = match a.mode {
                 Mode::Value => p.c_value(t).1,

@@ -3304,6 +3304,49 @@ fn lends_dynamic_parts(cx: &Cx<'_>, body: &c::Stmt) -> bool {
     found
 }
 
+/// The local that a place is in, if it is in one.
+fn local_of(p: &c::Place) -> Option<&str> {
+    use c::Place as P;
+    match p {
+        P::Loc { x } => Some(x),
+        P::Stat { .. } => None,
+        P::Field { p, .. }
+        | P::Elem { p, .. }
+        | P::Range { p, .. }
+        | P::Payload { p, .. }
+        | P::AnyPayload { p } => local_of(p),
+    }
+}
+
+/// Whether the body calls a pointer that is, or lies in, a local whose type
+/// mentions a type parameter. What the pointer points to takes its arguments as
+/// their own types say, and a shared body knows only an address for them.
+fn calls_dynamic_pointer(sig: &c::FnSig, body: &c::Stmt) -> bool {
+    let mut called = vec![];
+    let mut declared = vec![];
+    c::erase::statements(body, |s, _| match s {
+        c::Stmt::Var { x, ty, .. } => declared.push((x, ty)),
+        c::Stmt::Assign {
+            r:
+                c::RVal::CallPtr {
+                    o: c::Operand::Copy { p } | c::Operand::Move { p },
+                    ..
+                },
+            ..
+        } => called.extend(local_of(p)),
+        _ => {}
+    });
+    let params = sig.params.iter().map(|(x, (_, t))| (x, t));
+    called.into_iter().any(|x| {
+        let mut types = (params.clone().chain(declared.iter().copied()))
+            .filter(|(y, _)| *y == x)
+            .map(|(_, t)| mentions_param(t))
+            .peekable();
+        // the type of a borrowed place is not written
+        types.peek().is_none() || types.any(|dynamic| dynamic)
+    })
+}
+
 /// The calls of `Drop` functions that ending a value of type `t` makes in a
 /// shared body: of its type's own, or else of those of its parts
 /// (`Erase.dropTargets`). A value whose type mentions no type parameter is
@@ -3420,6 +3463,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if concrete
         || sig.signature_types().any(|t| cx.is_misaligned(t))
         || lends_dynamic_parts(cx, &body)
+        || calls_dynamic_pointer(&sig, &body)
     {
         return Some(Requirement::Concrete);
     }

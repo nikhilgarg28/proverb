@@ -7408,11 +7408,8 @@ impl<'a> Emit<'a> {
         // through a function pointer (`fn.pointer.call`)
         if let Some(f) = n.children().find(|c| !c.is_token())
             && let Some(&ty) = self.body.exprs.get(&f.index())
-            && let Kind::FnPtr(params, _, ext) = self.view.kind(ty)
+            && let Kind::FnPtr(params, ..) = self.view.kind(ty)
         {
-            if ext {
-                return unsupported(n, "a call through an `extern fn` pointer");
-            }
             let modes: Vec<Mode> = self
                 .view
                 .list(params)

@@ -1,7 +1,6 @@
 allocator/box-new-in.accept.prvb P0300
 allocator/global-is-ambient.accept.prvb P0300
 allocator/origin-alias-of-named.accept.prvb P0908
-conservative-extern/private-callback.accept.prvb P0300
 const-item/const-static-text.accept.prvb P0100
 core-semantics/charter-empty.accept.prvb P0312
 core-semantics/permission-struct.accept.prvb P0300

@@ -625,9 +625,56 @@ def scopeProgram (P : Program) (tuple := false) : Program :=
   else
     program P u32 <| .var "x" u8 <| .assign (loc "x") (.use (int 3 8 false)) <| calls u8
 
+/-- Functions called through their addresses, of the C ABI or of Proverb's. In
+that of C, one takes a tuple by one address, though its parts may lie apart at the call:
+
+    extern fn keep(ctx: &mut (u32, u32), n: &u32) -> u32 { ctx.1 = *n; ctx.0 }
+    extern fn same(ctx: &mut T, n: &u32) -> u32 { *n }      // `T` is u64, then ()
+    fn through<T>(ctx: &mut T, n: &u32, f: extern fn(&mut T, &u32) -> u32) -> u32 { f(ctx, n) }
+-/
+def pointerCallProgram (base : Program) (cAbi : Bool) : Program :=
+  let pair : Ty := .tuple [u32, u32]
+  let params (t : Ty) : List (String × Mode × Ty) := [("ctx", .mut, t), ("n", .shr, u32)]
+  let f (t : Ty) : Ty := if cAbi then .externFn [.mut, .shr] [t, u32] u32 else .fnPtr [.mut, .shr] [t, u32] u32
+  let address (g : String) (t : Ty) (rest : S) : S :=
+    .var g (f t) <| .assign (loc g) (.use (.fnAddr g [] [])) rest
+  let into (x : String) (v : RVal KTm KTy) (rest : S) : S := .var x u32 <| .assign (loc x) v rest
+  let through (r g : String) (t : Ty) (ctx : String) : S → S :=
+    into r (call "through" [t] [.mut (loc ctx), .shr (loc "n"), .val (.copy (loc g))])
+  let sum (r a b : String) : S → S :=
+    into r (call "add" [] [.val (.copy (loc a)), .val (.copy (loc b))])
+  let P := program base u32 <|
+    into "n" (.use (int 7 32 false)) <|
+    .var "whole" pair <| .assign (loc "whole") (.tuple [int 100 32 false, int 0 32 false]) <|
+    into "x" (.use (int 1000 32 false)) <| into "y" (.use (int 0 32 false)) <|
+    .var "wide" u64 <| .assign (loc "wide") (.use (int 5 64 false)) <|
+    .var "none" (.tuple []) <| .assign (loc "none") (.use (.const .unit)) <|
+    address "keep" pair <| address "same" u64 <| address "same_unit" (.tuple []) <|
+    -- 100, and then 1000, which leaves 7 in `y`
+    into "a" (.callPtr (.copy (loc "keep")) [.mut (loc "whole"), .shr (loc "n")]) <|
+    into "b" (.callPtr (.copy (loc "keep")) [.muts [loc "x", loc "y"], .shr (loc "n")]) <|
+    through "c" "keep" pair "whole" <| through "d" "same" u64 "wide" <|
+    through "e" "same_unit" (.tuple []) "none" <|
+    sum "s1" "a" "b" <| sum "s2" "s1" "c" <| sum "s3" "s2" "d" <| sum "s4" "s3" "e" <|
+    into "left" (.use (.copy (.field (loc "whole") "1"))) <|
+    sum "s5" "s4" "left" <| sum "s6" "s5" "y" <| .ret (.copy (loc "s6")) []
+  let c (t : Ty) : Sg := { params := params t, ret := .owned u32, cAbi }
+  { P with
+    fns := [("keep", c pair), ("same", c u64), ("same_unit", c (.tuple [])),
+      ("through", { typeParams := [{ name := "T" }], params := params T ++ [("f", .val, f T)], ret := .owned u32 })]
+      ++ P.fns
+    bodies := [("keep", .unpack (loc "ctx") <| .clear (.field (loc "ctx") "1") <|
+        .assign (.field (loc "ctx") "1") (.use (.copy (loc "n"))) <| .pack (loc "ctx") [] <|
+        .ret (.copy (.field (loc "ctx") "0")) []),
+      ("same", .ret (.copy (loc "n")) []), ("same_unit", .ret (.copy (loc "n")) []),
+      ("through", into "r" (.callPtr (.copy (loc "f")) [.mut (loc "ctx"), .shr (loc "n")]) <|
+        .ret (.copy (loc "r")) [])] ++ P.bodies }
+
 def programs (base : Program) : List (String × Program) :=
   (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
     ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
+      ("generic runs, calls through the addresses of functions of the C ABI", pointerCallProgram base true),
+      ("generic runs, calls through the addresses of functions", pointerCallProgram base false),
       ("generic runs, a scope entered through a bound", scopeProgram base),
       ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true)]
 

@@ -327,7 +327,8 @@ impl Canon<'_> {
                 f.name.as_str(),
                 json!({
                     "name": f.name,
-                    "cAbi": matches!(f.linkage, proverb_erase::Linkage::C),
+                    "cAbi": matches!(f.linkage, proverb_erase::Linkage::C | proverb_erase::Linkage::Through),
+                    "through": f.linkage == proverb_erase::Linkage::Through,
                     "params": f.params.iter().map(param).collect::<Vec<_>>(),
                     "result": self.ty(f.result),
                     "locals": f.locals.iter().map(|l| json!([l.name, self.ty(l.ty)])).collect::<Vec<_>>(),

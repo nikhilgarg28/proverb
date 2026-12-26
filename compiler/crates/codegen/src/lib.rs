@@ -1,7 +1,9 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
 mod entry;
 mod foreign;
-pub use foreign::{identifier as c_identifier, member as c_member};
+pub use foreign::{
+    beside as c_beside, identifier as c_identifier, member as c_member, pointer as c_pointer,
+};
 pub mod native_layout;
 pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
 mod unit;
@@ -508,6 +510,8 @@ impl Selection {
                 .iter()
                 .copied()
                 .filter(|&id| program.functions[id].body.is_none())
+                // a call through a pointer needs no binding
+                .filter(|&id| program.functions[id].through().is_none())
                 .collect(),
             called,
             selected,
