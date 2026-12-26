@@ -18,7 +18,7 @@ struct LinTok { _seal: () }
 struct Wire { left: bool, right: bool }
 
 #[linear]
-struct Own<T: ?Foreign> { pointer: Ptr<T>, now: Nat }
+struct Foreign<T: ?Foreign> { pointer: Ptr<T>, now: Nat }
 
 #[linear]
 struct Box<T> { pointer: Ptr<T>, at: Nat, grant: Claim }
@@ -78,9 +78,9 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[c_abi]
-fn external(a: bool) -> (result: val Either<Maybe<Own<list>>, bool>) {
-    var o: Either<Maybe<Own<list>>, bool>;
-    o := Either<Maybe<Own<list>>, bool>::Err(copy a);
+fn external(a: bool) -> (result: val Either<Maybe<Foreign<list>>, bool>) {
+    var o: Either<Maybe<Foreign<list>>, bool>;
+    o := Either<Maybe<Foreign<list>>, bool>::Err(copy a);
     return (move o)
 }
 
