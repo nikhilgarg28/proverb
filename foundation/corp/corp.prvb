@@ -597,10 +597,25 @@ impl<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S> Holding<S, K, x> {
     fn exchange(h: Holding<S, K, x>, y: S, ok: @(exchanges<K>(x, y))) -> Holding<S, K, y>;
 }
 
+// An exchange of two claims together, one of which is only lent and stays as
+// it is: whoever lent it has the same claim afterwards.
+#[attr(Erase)]
+pub trusted "Exchange keeps the Corp's books for every rest of its stakes"
+fn exchange_beside<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, b: S, x: S>(
+    by: &Holding<S, K, b>,
+    h: Holding<S, K, x>,
+    y: S,
+    ok: @(exchanges<K>(S::join(b, x), S::join(b, y))),
+) -> Holding<S, K, y>;
+
 // The claim to nothing, which anybody has.
 #[attr(Erase)]
 pub trusted "A claim to nothing leaves every join of stakes as it is"
-fn no_claim<S: ?Send + Charter, K: ?Send + Corp<Stake = S>>() -> (x: S, xt: @(x === S::empty()), h: Holding<S, K, x>);
+fn no_claim<S: ?Send + Charter, K: ?Send + Corp<Stake = S>>() -> (
+    x: S,
+    xt: @(x === S::empty()),
+    h: Holding<S, K, x>,
+);
 
 // A claim to nothing covers no cell, so nothing is lost with it.
 #[attr(Erase)]
@@ -1536,6 +1551,19 @@ fn holding<
     x: S,
     i: I,
 >(c: Claim<K, I, G, i>) -> (h: Holding<S, K, x>)
+    needs(@(G::stake(c.state, i) === x));
+
+// The same for a claim that is only lent.
+#[attr(Erase)]
+pub trusted "A claim to a state is the claim to its stake"
+fn holding_of<
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    I: ?Send + Logical + Copy,
+    G: ?Discard + ?Send + State<S, I>,
+    x: S,
+    i: I,
+>(c: &Claim<K, I, G, i>) -> (h: &Holding<S, K, x>)
     needs(@(G::stake(c.state, i) === x));
 
 // Every claim was made, and is only ever changed, with its invariant proved.
