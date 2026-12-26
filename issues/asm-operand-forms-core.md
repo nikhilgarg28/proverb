@@ -1,7 +1,8 @@
 # Forms of operands in the core
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0169 on a decision card, 2026-12-26
 - **Blocks:** the build of `asm.operand.form`, and of every instruction that lacks a form for a constant or for memory, such as `popcnt` and `mulx`
 - **Rules:** `core.asm.form`, `core.asm.form.home`, `asm.operand.form.contract`, `core.asm.form.memory`, `asm.operand.form`
 
@@ -19,3 +20,4 @@ opened with `unfold!`, so that search needs nothing new. The recommendation is t
 - 2026-12-26: opened, with RFC 0169 as a draft.
 - 2026-12-26: a first adversarial review found one unsoundness, an address that need not be the one the
   instruction uses, and gaps in the wording and the examples, which are repaired.
+- 2026-12-26: the owner accepted the RFC on a decision card.

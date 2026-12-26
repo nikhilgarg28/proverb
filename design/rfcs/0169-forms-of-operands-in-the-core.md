@@ -1,6 +1,6 @@
 # RFC 0169: Forms of operands in the core
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/asm-operand-forms-core.md
 - **Supersedes:** none
 
@@ -121,7 +121,7 @@ instruction needs no change of the compiler.
 
 ## Unresolved questions
 
-[The issue](../../issues/asm-operand-forms-core.md) asks whether these rules are what the owner wants. Nothing here is
+[The issue](../../issues/asm-operand-forms-core.md) asked whether these rules are what the owner wants. Nothing here is
 built, and the examples have not been run. One adversarial review, by reading and with small assembler files, found
 the missing home of a variable, inputs that the first draft left without a form, and a rule that let search open
 definitions. All are repaired in this text.

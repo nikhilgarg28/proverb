@@ -1,8 +1,8 @@
 # 169. Proposed: forms of operands in the core (RFC 0169)
 
 **Every rule in this chapter is from
-[RFC 0169](../design/rfcs/0169-forms-of-operands-in-the-core.md), which the owner has not accepted yet. It
-is not implemented.**
+[RFC 0169](../design/rfcs/0169-forms-of-operands-in-the-core.md), which the owner accepted on
+2026-12-26. It is not implemented on main yet.**
 [Chapter 121](121-proposed-asm-code.md) says what `operand!(s)` means in source, and
 [chapter 140](140-proposed-asm-core.md) how the core writes asm code. This chapter says how the core
 writes the form of an operand, and how an instruction states what it asks of one.
