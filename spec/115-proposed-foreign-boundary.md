@@ -611,14 +611,16 @@ whatever its signature is. The function:
   the object is one that can be used there;
 - waits for nothing, such as a lock, a time or input, unless its `needs` block lists
   `&mut Suspend`, and holds a lock while it waits only if that lists `&Deadlock` too.
-  RFC 0134 defines both, and this promise applies once it does. A lock that a function holds briefly, and never while it
-  waits, is not waiting: `malloc` may take its own;
+  RFC 0134 defines both, and this promise applies once it does. A lock that a function
+  holds briefly, and never while it waits, is not waiting: `malloc` may take its own;
 - keeps no pointer into what it is lent after it returns, except in a borrowed
   result or as `foreign.frame.kept` allows. What a borrowed result covers is live,
   and nothing changes it while the result is in use;
 - keeps to `foreign.thread`: unless it borrows a `Current`, it may be called on any thread,
   and at the same time as any other call that has nothing which one of the two must have
-  alone;
+  alone. So a function borrows the `Current` if its result or effect depends on which
+  thread calls it: it reads what an earlier call left in `errno`, uses a handle that
+  its library keeps for each thread, or belongs to the thread of a window;
 - calls Proverb functions as `foreign.caller` says, and on another thread as
   `foreign.thread.other` says;
 - returns, on the thread that called it, or ends the process and borrows `&Abort`. It does
