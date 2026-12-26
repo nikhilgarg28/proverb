@@ -4,5 +4,5 @@ error[P0224]: no local of type `Alive` is in scope for this call
   |
 6 |     r.get()
   |     ^^^^^^^ here
-help: Pass the value with `# (..)`, or add it to this function's `needs`.
+help: Pass `Alive<k>` with `# (..)`, or add it to this function's `needs`.
 

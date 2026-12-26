@@ -55,6 +55,8 @@ fn by_index(b: &Box<Box<[u32; 2], Malloc>, Malloc>, p: &Box<Point, Malloc>) -> u
     let _not = p[0];
     one
 }
+// `get` is the handle's own and needs `Point: Copy`; `Point` has no `get`.
+fn not_copied(p: Point) -> Point { using p.lend() as r { r.get() } }
 fn mistyped(b: &mut Box<u32, Malloc>) -> bool {
     b.* = true;
     b.* += 1u8;

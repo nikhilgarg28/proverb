@@ -10517,6 +10517,23 @@ struct Ahead {
     indices: Vec<(t::NodeId, c::Operand)>,
 }
 
+/// Whether the evaluation of `e`, a value, an argument or a place, may write
+/// a local.
+fn may_write(e: &t::Expr) -> bool {
+    use t::ExprKind as K;
+    match &e.kind {
+        K::Lit(_) | K::ConstParam(_) | K::FnItem(_) | K::Local(_) | K::Static(_) => false,
+        K::Use { place, .. } | K::Borrow { place, .. } => may_write(place),
+        K::PlaceTuple { places, .. } => places.iter().any(may_write),
+        K::Field { base, .. } => may_write(base),
+        K::Index { base, index, .. } => may_write(base) || may_write(index),
+        K::IndexRange {
+            base, start, end, ..
+        } => may_write(base) || [start, end].into_iter().flatten().any(|e| may_write(e)),
+        _ => true,
+    }
+}
+
 /// How a place is reached.
 struct Reached<'e> {
     from: &'e t::Expr,
@@ -12887,12 +12904,13 @@ impl<'a> Body<'a> {
             return self.assign_replace(e, place, p, value, dest);
         };
         let fs: Vec<String> = fs.into_iter().map(str::to_string).collect();
-        if !self.seg.flow.whole.contains(&x) && !self.seg.flow.open.contains_key(&x) {
-            return unsupported(e.node, "an assignment to a field of a moved value");
-        }
         let mut o = self.operand(value)?;
         if self.ended() {
             return Ok(());
+        }
+        // The right side runs first, so it may be what moved the value.
+        if !self.seg.flow.whole.contains(&x) && !self.seg.flow.open.contains_key(&x) {
+            return unsupported(e.node, "an assignment to a field of a moved value");
         }
         if let c::Operand::Copy { p: q } | c::Operand::Move { p: q } = &o
             && root(q) == Some(x.as_str())
@@ -14981,10 +14999,7 @@ impl<'a> Body<'a> {
                 && parts.len() == self.places
             {
                 let held = self.holds.len();
-                let mut ps = vec![];
-                for part in parts {
-                    ps.push(self.place(part)?);
-                }
+                let ps = self.places(parts, false)?;
                 self.yield_places(ps)?;
                 self.holds.truncate(held);
                 return Ok(());
@@ -16617,26 +16632,40 @@ impl<'a> Body<'a> {
     /// temporary first. The indices on the way to it are evaluated before
     /// the first step is made (`ops.deref`).
     fn place(&mut self, e: &t::Expr) -> R<c::Place> {
-        self.before_steps(e)?;
+        self.place_before(e, false)
+    }
+
+    /// [`Self::place`], where something evaluated `later` and before the
+    /// place is used may write a local that an index is read from: the index
+    /// has the value from before (`ops.deref`).
+    fn place_before(&mut self, e: &t::Expr, later: bool) -> R<c::Place> {
+        self.before_steps(e, later)?;
         self.place_from(e)
     }
 
     /// Evaluate what a place with a step on the way is reached by, from left
     /// to right, before any step is made: a step holds the place it is made
-    /// from, which an index may read, as in `v.*[v.len() - 1]`.
-    fn before_steps(&mut self, e: &t::Expr) -> R<()> {
+    /// from, which an index may read, as in `v.*[v.len() - 1]`. The same
+    /// where an index is read from a local that is written after it, as in
+    /// `a[i][{ i = 1; i }]`.
+    fn before_steps(&mut self, e: &t::Expr, later: bool) -> R<()> {
         let Reached {
             from: at,
             stepped,
             mut indices,
         } = Reached::by(e)?;
         indices.retain(|i| !self.ahead.indices.iter().any(|(n, _)| *n == i.node));
-        if !stepped || indices.is_empty() {
+        let last = indices.iter().rposition(|i| may_write(i));
+        let mut indices: Vec<(&t::Expr, bool)> = indices.into_iter().map(|i| (i, false)).collect();
+        for (i, (index, early)) in indices.iter_mut().enumerate() {
+            *early = (later || last.is_some_and(|last| i < last)) && self.may_change(index);
+        }
+        if indices.is_empty() || !(stepped || indices.iter().any(|(_, early)| *early)) {
             return Ok(());
         }
         let from = self.place(at)?;
-        for index in indices {
-            let mut o = self.operand(index)?;
+        for (index, early) in indices {
+            let mut o = self.operand_before(index, early)?;
             // the step holds what this would be read from
             if let c::Operand::Copy { p } = &o
                 && root(p) == root(&from)
@@ -16650,6 +16679,17 @@ impl<'a> Body<'a> {
         }
         self.ahead.from.push((at.node, from));
         Ok(())
+    }
+
+    /// Whether `e` is read from a place that can be written after it.
+    fn may_change(&self, e: &t::Expr) -> bool {
+        match &e.kind {
+            t::ExprKind::Use { place, .. } => match &place.kind {
+                t::ExprKind::Local(x) => self.locals[x.0 as usize].mutable || self.mut_param(*x),
+                _ => true,
+            },
+            _ => false,
+        }
     }
 
     /// An index of a place, unless [`Self::before_steps`] evaluated it.
@@ -16667,6 +16707,16 @@ impl<'a> Body<'a> {
             signed: false,
             size: true,
         }
+    }
+
+    /// The places `es` name, evaluated from left to right
+    /// ([`Self::place_before`]).
+    fn places(&mut self, es: &[t::Expr], later: bool) -> R<Vec<c::Place>> {
+        let last = es.iter().rposition(may_write);
+        es.iter()
+            .enumerate()
+            .map(|(i, e)| self.place_before(e, later || last.is_some_and(|last| i < last)))
+            .collect()
     }
 
     fn place_from(&mut self, e: &t::Expr) -> R<c::Place> {
@@ -18772,6 +18822,8 @@ impl<'a> Body<'a> {
         before: &mut dyn FnMut(&mut Self, usize) -> R<()>,
     ) -> R<Vec<c::Arg>> {
         let last = es.iter().rposition(|e| e.borrow().may_emit()).unwrap_or(0);
+        let last_write = es.iter().rposition(|e| may_write(e.borrow()));
+        let written_after = |i| last_write.is_some_and(|last| i < last);
         // A trailing sequence of direct field reads only opens their
         // parents. Moving an indexed field to a temporary here would
         // re-evaluate its sibling indices on an already opened parent.
@@ -18794,7 +18846,7 @@ impl<'a> Body<'a> {
             before(self, i)?;
             args.push(match &e.kind {
                 t::ExprKind::Borrow { mode, place } => {
-                    let p = self.place(place)?;
+                    let p = self.place_before(place, written_after(i))?;
                     match mode {
                         t::Mode::Shr => c::Arg::Shr { p },
                         t::Mode::Mut => {
@@ -18805,10 +18857,7 @@ impl<'a> Body<'a> {
                     }
                 }
                 t::ExprKind::PlaceTuple { mode, places } => {
-                    let ps = places
-                        .iter()
-                        .map(|p| self.place(p))
-                        .collect::<R<Vec<_>>>()?;
+                    let ps = self.places(places, written_after(i))?;
                     match mode {
                         t::Mode::Shr => c::Arg::Shrs { ps },
                         t::Mode::Mut => {

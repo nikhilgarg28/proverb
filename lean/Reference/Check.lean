@@ -4413,6 +4413,14 @@ partial def indexedType (n : Nat) (base : Ty) (range : Bool) : B Ty := do
     return .error
   | _ => return base
 
+/-- Whether a type has a field of this name, visible here or not. A type
+that is not known yet may have one. -/
+partial def namesField (w : World) (t : Ty) (name : String) : Bool :=
+  match t with
+  | .tuple _ | .var _ => true
+  | .adt k _ => ((w.adts[k]?).map fun a => a.fields.any (·.name == name)).getD true
+  | _ => false
+
 /-- Whether a type has a field that is visible here. -/
 partial def hasField (t : Ty) (name : String) : B Bool := do
   let c ← read
@@ -5891,7 +5899,12 @@ partial def fieldOf (n : Nat) : B Ty := do
   -- the type's own field, else that of what it leads to (`ops.deref.dot`)
   if !(← get).logic && !(← hasField rt name) then
     match ← leadOf rt with
-    | .to member application => return ← fieldAt (← stepTo n rt member application) name tok
+    | .to member application =>
+      -- one that is not visible here is the one meant, where the target has none
+      let w := (← read).w
+      let target := (← leadsTo rt).getD .error
+      if !(namesField w rt name && !namesField w target name) then
+        return ← fieldAt (← stepTo n rt member application) name tok
     | .undetermined =>
       report "P0334" recv
       return .error

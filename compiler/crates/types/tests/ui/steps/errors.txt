@@ -159,57 +159,78 @@ error[P0225]: `Point` does not satisfy `Index<usize>` required by `index`
     |        ----- the signature requires `Point: Index<usize>`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
-error[P0200]: expected `u32`, found `bool`
-  --> app/main.prvb:59:11
+error[P0225]: `Point` does not satisfy `Copy` required by `get`
+  --> app/main.prvb:59:58
    |
-59 |     b.* = true;
+59 | fn not_copied(p: Point) -> Point { using p.lend() as r { r.get() } }
+   |                                                          ^^^^^^^ `Point` is not known to satisfy `Copy`
+  ::: std/lifetime/body.prvb:10:19
+   |
+10 | impl<k: Lifetime, T: Copy> Ref<k, T> {
+   |                   - `T` requires `Copy`
+help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:61:11
+   |
+61 |     b.* = true;
    |     --- the place assigned
    |           ^^^^ this is `bool`
 
 error[P0200]: expected `u32`, found `u8`
-  --> app/main.prvb:60:12
+  --> app/main.prvb:62:12
    |
-60 |     b.* += 1u8;
+62 |     b.* += 1u8;
    |     --- the place assigned
    |            ^^^ this is `u8`
 help: write it as a `u32`
    |
-60 |     b.* += 1u32;
+62 |     b.* += 1u32;
 
 error[P0200]: expected `bool`, found `u32`
-  --> app/main.prvb:61:5
+  --> app/main.prvb:63:5
    |
-58 | fn mistyped(b: &mut Box<u32, Malloc>) -> bool {
+60 | fn mistyped(b: &mut Box<u32, Malloc>) -> bool {
    |                                          ---- the function returns `bool`
 ...
-61 |     b.*
+63 |     b.*
    |     ^^^ this is `u32`
 
 error[P0200]: expected `Box<Point, Malloc>`, found `Point`
-  --> app/main.prvb:65:14
+  --> app/main.prvb:67:14
    |
  9 |     fn kept(self: Box<Self, Malloc>) -> Box<Self, Malloc> { self }
    |             ---- the parameter `self` is `Box<Point, Malloc>`
 ...
-65 |     let _p = p.kept();
+67 |     let _p = p.kept();
    |              ^ this is `Point`
 
 error[P0230]: logical code cannot follow a value with `.*`
-  --> app/main.prvb:67:55
+  --> app/main.prvb:69:55
    |
-67 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
+69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
    |                                                       ^^^ this step runs `Deref::deref`
+help: write `Box::value(b)`
 
 error[P0230]: logical code cannot follow a value with `.*`
-  --> app/main.prvb:67:63
+  --> app/main.prvb:69:63
    |
-67 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
+69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
    |                                                               ^^^ this step runs `Deref::deref`
+help: write `Box::value(b)`
 
 error[P0230]: logical code cannot follow a value with `.*`
-  --> app/main.prvb:68:46
+  --> app/main.prvb:70:46
    |
-68 | fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
+70 | fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
    |                                              ^^^ this step runs `Deref::deref`
 help: write `Box::value(snap!(b))`
+
+error[P0203]: `Point` has no method `nope`
+  --> app/main.prvb:73:13
+   |
+73 |     match p.nope() { None => {}, Some(b) => { let _c = b.x; let _d = b.get(); } }
+   |             ^^^^ not found
+   |
+   = the functions of `Point` are `len`, `kept`, `other`, `none`
 

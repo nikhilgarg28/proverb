@@ -325,7 +325,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     // ---- the dot and the index -------------------------------------------
 
     /// `x.f` (`ops.deref.dot`): the type that has the field, `ty` of `x`
-    /// or the one it leads to. None if an error is reported.
+    /// or the one it leads to. Where that has no such field either, one of
+    /// `ty` that is not visible here is the one meant, and its use says so.
+    /// None if an error is reported.
     pub(super) fn field_of_step(
         &mut self,
         n: Node<'r>,
@@ -337,12 +339,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Some(ty);
         }
         match self.lead(ty, DEREF) {
-            Lead::To(member, application) => Some(self.step(n, base, ty, member, &application)),
+            Lead::To(member, application) => {
+                let target = self.target(member, &application);
+                if self.names_field(ty, name) && !self.names_field(target, name) {
+                    return Some(ty);
+                }
+                Some(self.step(n, base, ty, member, &application))
+            }
             Lead::Undetermined => {
                 self.type_not_known(base);
                 None
             }
             Lead::None | Lead::Unknown => Some(ty),
+        }
+    }
+
+    /// Whether a type has a field of this name, visible here or not. A type
+    /// that is not known yet may have one.
+    fn names_field(&mut self, ty: Ty, name: &str) -> bool {
+        match self.kind(ty) {
+            Kind::Adt(id, _) => self.cx.sigs.adts[&id].fields.iter().any(|f| f.name == name),
+            Kind::Tuple(..) | Kind::Var(_) => true,
+            _ => false,
         }
     }
 
