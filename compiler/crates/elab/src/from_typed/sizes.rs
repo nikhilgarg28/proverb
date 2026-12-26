@@ -3,14 +3,14 @@
 //! from the type's recursor.
 //!
 //! A value's size is one more than the sizes of its fields. For a type `T`
-//! the definitions are `T.size_by`, over the type's parameters, a function
+//! the definitions are `T.measure_by`, over the type's parameters, a function
 //! to `Nat` for each type it stores, and the value, and for each constructor
-//! `C` the equation `C.size_eq`, over the parameters, the functions and the
-//! fields. A run-time struct has `T.size_eq` too, which takes the value and
+//! `C` the equation `C.measure_eq`, over the parameters, the functions and the
+//! fields. A run-time struct has `T.measure_eq` too, which takes the value and
 //! reads the fields from it.
 //!
 //! The recursor of a type that is nested in others gives a size to those
-//! too, by hypotheses, and the equation is to speak of their own `size_by`.
+//! too, by hypotheses, and the equation is to speak of their own `measure_by`.
 //! So for each nested type there is `T.size#k`, what the recursor gives, and
 //! `T.size_same#k`, which proves it is that type's own size.
 //!
@@ -27,12 +27,12 @@ pub(super) type Stored<'a> = &'a dyn Fn(&str) -> Option<Vec<bool>>;
 
 /// The kernel's name of the size of the type `t`.
 pub(super) fn by_name(t: &str) -> String {
-    format!("{t}.size_by")
+    format!("{t}.measure_by")
 }
 
 /// The kernel's name of the equation at the constructor `c`.
 pub(super) fn equation_name(c: &str) -> String {
-    format!("{c}.size_eq")
+    format!("{c}.measure_eq")
 }
 
 /// What the recursor gives a nested type, by its number in the block.
@@ -468,7 +468,7 @@ impl<'a> Made<'a> {
         mk::apps(st, rec, args)
     }
 
-    /// `T.size_by`, and for a nested type what the recursor gives it.
+    /// `T.measure_by`, and for a nested type what the recursor gives it.
     fn size(&self, st: &mut Store, k: usize) -> Definition {
         let value = self.recursor(st, k, 1, &|st, _, _, _| nat(st), &|st, case, at, given| {
             if !self.sized[case.of] {
@@ -586,7 +586,7 @@ impl<'a> Made<'a> {
         (by_block, self.whole(st, case, &own), p)
     }
 
-    /// `C.size_eq` for a constructor of the type itself.
+    /// `C.measure_eq` for a constructor of the type itself.
     fn equation(&self, st: &mut Store, case: &Case) -> Definition {
         let at = self.within(st, case, 0, 0);
         let (_, own, p) = self.rewritten(st, case, &at, &|st, r| {
@@ -607,7 +607,7 @@ impl<'a> Made<'a> {
         definition(st, equation_name(&ctor), r#type, value)
     }
 
-    /// `T.size_eq` for a struct whose fields the definitions `get` read: the
+    /// `T.measure_eq` for a struct whose fields the definitions `get` read: the
     /// equation of its constructor, for a value by case analysis.
     fn by_value(&self, st: &mut Store, get: &[String]) -> Result<Definition, String> {
         let mut own = self.block.cases.iter().filter(|c| c.of == 0);
@@ -627,12 +627,15 @@ impl<'a> Made<'a> {
             for (r, &t) in case.fields.iter().enumerate() {
                 // the field's type at the value's fields before it
                 let t = self.sizes.under(st, t, depth, r as u32);
-                let t = map_free(st, t, 0, &mut |st, j, d| {
-                    match (r as u32).checked_sub(1 + j) {
+                let t = map_free(
+                    st,
+                    t,
+                    0,
+                    &mut |st, j, d| match (r as u32).checked_sub(1 + j) {
                         Some(before) => read(st, before as usize, d),
                         None => mk::bound(st, j - r as u32 + d),
-                    }
-                });
+                    },
+                );
                 let field = read(st, r, 0);
                 parts.push(self.sizes.of(st, t, field, depth));
             }

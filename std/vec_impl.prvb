@@ -619,6 +619,117 @@ logic fn values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
     }
 }
 
+// One more cell: `after` are the values with it and `before` those without.
+logic fn cell_measure<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    more: List<Snap<Slot<T>>>,
+    f: Snap<T> -> Nat,
+    before: List<Snap<T>>,
+    after: List<Snap<T>>,
+    less: @(List::measure_by(before, f) <= List::measure_by(more, |s| Slot::measure_by(s, f))),
+    grown: @(
+        List::measure_by(after, f) <= List::measure_by(before, f) + Slot::measure_by(s, f) + 1
+    ),
+) -> @(
+    List::measure_by(after, f) <= List::measure_by(List::Cons(s, more), |s| Slot::measure_by(s, f))
+) {
+    let cells = List::measure_eq_Cons(s, more, |s| Slot::measure_by(s, f));
+    _
+}
+
+logic fn values_init<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    more: List<Snap<Slot<T>>>,
+    v: Snap<T>,
+    is: @(s === Slot::Init(v)),
+) -> @(values(List::Cons(s, more)) === List::Cons(v, values(more))) {
+    let slot: Snap<Slot<T>> = Slot::Init(v);
+    let open: @(values(List::Cons(slot, more)) === List::Cons(v, values(more))) = _;
+    _
+}
+
+logic fn values_uninit<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    more: List<Snap<Slot<T>>>,
+    is: @(s === Slot::Uninit),
+) -> @(values(List::Cons(s, more)) === values(more)) {
+    let slot: Snap<Slot<T>> = Slot::Uninit;
+    let open: @(values(List::Cons(slot, more)) === values(more)) = _;
+    _
+}
+
+logic fn full_measure<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    v: Snap<T>,
+    before: List<Snap<T>>,
+    after: List<Snap<T>>,
+    f: Snap<T> -> Nat,
+    is: @(s === Slot::Init(v)),
+    step: @(after === List::Cons(v, before)),
+) -> @(List::measure_by(after, f) <= List::measure_by(before, f) + Slot::measure_by(s, f) + 1) {
+    let cell = Slot::measure_eq_Init(v, f);
+    let full: @(Slot::measure_by(s, f) === Slot::measure_by(Slot::Init(v), f)) = _;
+    let kept = List::measure_eq_Cons(v, before, f);
+    let same: @(List::measure_by(after, f) === List::measure_by(List::Cons(v, before), f)) = _;
+    _
+}
+
+logic fn empty_measure<T: ?Discard>(
+    s: Snap<Slot<T>>,
+    before: List<Snap<T>>,
+    after: List<Snap<T>>,
+    f: Snap<T> -> Nat,
+    step: @(after === before),
+) -> @(List::measure_by(after, f) <= List::measure_by(before, f) + Slot::measure_by(s, f) + 1) {
+    let same: @(List::measure_by(after, f) === List::measure_by(before, f)) = _;
+    _
+}
+
+// The values are no larger than the cells that hold them.
+logic fn values_measure<T: ?Discard>(l: List<Snap<Slot<T>>>, f: Snap<T> -> Nat) -> @(
+    List::measure_by(values(l), f) <= List::measure_by(l, |s| Slot::measure_by(s, f))
+) {
+    match l {
+        List::Nil => {
+            let none = List::measure_eq_Nil(f);
+            _
+        }
+        List::Cons(s, more) => {
+            let less = values_measure(more, f);
+            let rest = values(more);
+            let after = values(List::Cons(s, more));
+            match s {
+                Slot::Init(v) => {
+                    let is: @(s === Slot::Init(v)) = _;
+                    let step = values_init(s, more, v, is);
+                    cell_measure(
+                        s,
+                        more,
+                        f,
+                        rest,
+                        after,
+                        less,
+                        full_measure(s, v, rest, after, f, is, step),
+                    )
+                }
+                Slot::Uninit => {
+                    let is: @(s === Slot::Uninit) = _;
+                    let step = values_uninit(s, more, is);
+                    cell_measure(
+                        s,
+                        more,
+                        f,
+                        rest,
+                        after,
+                        less,
+                        empty_measure(s, rest, after, f, step),
+                    )
+                },
+            }
+        },
+    }
+}
+
 logic fn prepend_eq<X: Logical + Copy>(
     x: X,
     after: List<X>,
@@ -777,6 +888,20 @@ logic fn prefix_len<T: ?Discard>(
 impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         LiveRun::elems(self.run)
+    }
+
+    logic fn smaller(v: Snap<Self>, i: Nat, f: Snap<T> -> Nat, h: @(i < len(Self::elems(v)))) -> @(
+        f(get(Self::elems(v), i) # (h)) < Self::measure_by(v, f)
+    ) {
+        let whole = Self::measure_eq(v, f);
+        let cells = LiveRun::smaller(v.run, f);
+        let one = logical::get_smaller(Self::elems(v), i, f, h);
+        let elems: @(Self::elems(v) === LiveRun::elems(v.run)) = prove!(_)
+            by |g: Goal| g.open(names!(Vec::elems)).check();
+        let same: @(
+            List::measure_by(Self::elems(v), f) === List::measure_by(LiveRun::elems(v.run), f)
+        ) = _;
+        _
     }
 
     fn elems_len(&self) -> @(len(Self::elems(snap!(self))) === self.l) {
@@ -2399,6 +2524,33 @@ impl<T: ?Discard, a: Loc, n: Nat, l: Nat> LiveRun<T, a, n, l> {
 
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         live_elems<T>(self.claim.state, l)
+    }
+
+    // The elements are no larger than the run that holds them.
+    logic fn smaller(r: Snap<Self>, f: Snap<T> -> Nat) -> @(
+        List::measure_by(Self::elems(r), f) < Self::measure_by(r, f)
+    ) {
+        let whole = Self::measure_eq(r, f);
+        let state =
+            corp::Claim<
+                Heap,
+                (Loc, Nat, Nat),
+                Live<T>,
+                {
+                    (a, n, l)
+                },
+            >::smaller(r.claim, |s| Live::measure_by(s, f));
+        let live = Live::measure_eq(r.claim.state, f);
+        let cells = logical::take_measure(r.claim.state.slots, l, |s| Slot::measure_by(s, f));
+        let held = values_measure(logical::take(r.claim.state.slots, l), f);
+        let elems: @(Self::elems(r) === values(logical::take(r.claim.state.slots, l))) = prove!(_)
+            by |g: Goal| g.open(names!(LiveRun::elems, live_elems)).check();
+        let same: @(
+            List::measure_by(Self::elems(r), f)
+                === List::measure_by(values(logical::take(r.claim.state.slots, l)), f)
+        ) = _;
+        let chain: @(List::measure_by(Self::elems(r), f) < Live::measure_by(r.claim.state, f)) = _;
+        _
     }
 
     logic fn slots_are(self: Snap<Self>) -> @(Self::slots(self) === Self::state(self).slots) {

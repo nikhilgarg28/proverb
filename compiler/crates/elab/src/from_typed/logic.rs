@@ -3152,7 +3152,9 @@ impl Types<'_> {
                     let types = params.iter().zip(&stored).filter(|(_, s)| **s);
                     let body = (types.enumerate().collect::<Vec<_>>().into_iter().rev()).fold(
                         body,
-                        |body, (i, (t, _))| t_::lam(super::holes::shift(&to_nat(t), i as u32 + 1), body),
+                        |body, (i, (t, _))| {
+                            t_::lam(super::holes::shift(&to_nat(t), i as u32 + 1), body)
+                        },
                     );
                     Ok((t_::lam(ty, body), None))
                 }
@@ -8230,7 +8232,7 @@ impl Types<'_> {
         // a parameter's type is reported at the parameter
         let at = self.d_fn_local(body.node, *x).map_or(body.node, |l| l.node);
         let domain = self.logical_type(at, *ty)?;
-        // `|b| Box::size_by(b, f)` is that function of `b`, as the equations of
+        // `|b| Box::measure_by(b, f)` is that function of `b`, as the equations of
         // sizes write it
         let sizes = matches!(body.kind, t::ExprKind::Size { .. });
         let body = s.under(Some(*x), |s| self.lambda(rest, body, s))?;

@@ -182,7 +182,7 @@ fn the_kernel_admits_the_size_of_nested_types_and_its_equations() {
     let two = c("Node.mk", &[n(2), c("Opt.none", &[bx.clone()])]);
     let next = c("Bx.mk", &[node, n(7), two]);
     let one = c("Node.mk", &[n(1), c("Opt.some", &[bx, next])]);
-    let size = c("Node.size_by", &[one]);
+    let size = c("Node.measure_by", &[one]);
     env.with_store(&mut st, |env| {
         assert!(env.equal_here(&size, &n(5)).unwrap());
         assert!(!env.equal_here(&size, &n(4)).unwrap());

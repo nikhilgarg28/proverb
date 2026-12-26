@@ -2373,17 +2373,18 @@ pub(crate) use proverb_typed::SizeMember;
 /// The declaration `name` that the compiler gives the type `adt`
 /// (`types.logical.size`, `types.snapshot.size`): exactly the equations it
 /// has, so unrelated prefixes stay usable. A run-time struct's equation is
-/// of a value, and is `size_eq`.
+/// of a value, and is `measure_eq`. A method of the program with one
+/// of these names takes its place.
 fn size_member(adt: &AdtSig, name: &str) -> Option<SizeMember> {
     let stores = |g: &items::Generic| g.kind == items::GenericKind::Type;
     match name {
-        "size_by" => Some(SizeMember::By),
-        "size" => (!adt.generics.iter().any(stores)).then_some(SizeMember::Size),
-        "size_eq" => {
+        "measure_by" => Some(SizeMember::By),
+        "measure" => (!adt.generics.iter().any(stores)).then_some(SizeMember::Size),
+        "measure_eq" => {
             (adt.kind == AdtKind::Struct && !adt.logical).then_some(SizeMember::Equation(0))
         }
         _ => {
-            let variant = name.strip_prefix("size_eq_")?;
+            let variant = name.strip_prefix("measure_eq_")?;
             if adt.kind == AdtKind::Struct {
                 return (adt.logical && variant == adt.name).then_some(SizeMember::Equation(0));
             }
@@ -2424,24 +2425,6 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
-                // a run-time type's own declaration takes the place of the
-                // compiler's
-                let given = |a: &AdtSig| a.logical && size_member(a, name).is_some();
-                if sigs.adts.get(adt).is_some_and(given) {
-                    out.push((
-                        file,
-                        Diagnostic::new(
-                            codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a logical size declaration named `{name}`",
-                                world.item(*adt).name
-                            ),
-                            span,
-                            "this declaration is supplied by the compiler",
-                        ),
-                    ));
-                    continue;
-                }
                 match seen.iter().find(|(_, other, ..)| *other == name) {
                     Some(&(first, _, first_file, first_span)) => {
                         let second = if first == what {

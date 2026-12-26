@@ -25,7 +25,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     // The value is smaller than its box, by any size `f` of it: a logic fn
     // that goes on with the value of a box gets a smaller one.
     pub logic fn smaller(b: Snap<Self>, f: Snap<T> -> Nat) -> @(
-        f(Self::value(b)) < Self::size_by(b, f)
+        f(Self::value(b)) < Self::measure_by(b, f)
     );
 
     // `x` in a new box, or `x` back if the allocator has no room.

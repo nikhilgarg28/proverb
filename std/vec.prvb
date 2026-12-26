@@ -23,6 +23,15 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // The elements, in order.
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
 
+    // An element is smaller than its vector, by any size `f` of it: a logic
+    // fn that goes on with an element of a vector gets a smaller value.
+    pub logic fn smaller(
+        v: Snap<Self>,
+        i: Nat,
+        f: Snap<T> -> Nat,
+        h: @(i < len(Self::elems(v))),
+    ) -> @(f(get(Self::elems(v), i) # (h)) < Self::measure_by(v, f));
+
     // An empty vector, which holds no memory.
     pub fn new() -> (v: Self)
         gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0));

@@ -1352,6 +1352,110 @@ logic fn get_split<T: Logical + Copy>(xs: List<T>, i: Nat, h: @(i < len(xs))) ->
     first_split(skip(xs, i), room_after(xs, i, h))
 }
 
+logic fn same_measure<T: Logical + Copy>(a: List<T>, b: List<T>, f: T -> Nat, h: @(a === b)) -> @(
+    List::measure_by(a, f) === List::measure_by(b, f)
+) {
+    _
+}
+
+logic fn rest_measure<T: Logical + Copy>(
+    x: T,
+    rest: List<T>,
+    a: List<T>,
+    b: List<T>,
+    f: T -> Nat,
+    same: @(List::measure_by(a, f) === List::measure_by(b, f)),
+    less: @(List::measure_by(b, f) <= List::measure_by(rest, f)),
+) -> @(List::measure_by(a, f) <= List::measure_by(List::Cons(x, rest), f)) {
+    let whole = List::measure_eq_Cons(x, rest, f);
+    _
+}
+
+// What is left after `i` elements is no larger than the list.
+logic fn skip_measure<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> Nat) -> @(
+    List::measure_by(skip(xs, i), f) <= List::measure_by(xs, f)
+) {
+    match xs {
+        List::Nil => {
+            let same = same_measure(skip<T>(List::Nil, i), List::Nil, f, skip_nil<T>(i));
+            _
+        }
+        List::Cons(x, rest) => {
+            let all: List<T> = List::Cons(x, rest);
+            if decide!(i === 0) {
+                let same = same_measure(skip(all, i), all, f, skip_cons_zero(x, rest, i, _));
+                _
+            } else {
+                let step = skip_cons_pos(x, rest, i, _);
+                let same = same_measure(skip(all, i), skip(rest, pred(i)), f, step);
+                let less = skip_measure(rest, pred(i), f);
+                rest_measure(x, rest, skip(all, i), skip(rest, pred(i)), f, same, less)
+            }
+        },
+    }
+}
+
+logic fn same_start<T: Logical + Copy>(
+    x: T,
+    a: List<T>,
+    b: List<T>,
+    whole: List<T>,
+    f: T -> Nat,
+    start: @(whole === List::Cons(x, a)),
+    less: @(List::measure_by(a, f) <= List::measure_by(b, f)),
+) -> @(List::measure_by(whole, f) <= List::measure_by(List::Cons(x, b), f)) {
+    let same = same_measure(whole, List::Cons(x, a), f, start);
+    let first = List::measure_eq_Cons(x, a, f);
+    let second = List::measure_eq_Cons(x, b, f);
+    _
+}
+
+// The first `k` elements are no larger than the list.
+pub logic fn take_measure<T: Logical + Copy>(xs: List<T>, k: Nat, f: T -> Nat) -> @(
+    List::measure_by(take(xs, k), f) <= List::measure_by(xs, f)
+) {
+    match xs {
+        List::Nil => {
+            let same = same_measure(take<T>(List::Nil, k), List::Nil, f, take_nil<T>(k));
+            _
+        }
+        List::Cons(x, rest) => {
+            let whole = List::measure_eq_Cons(x, rest, f);
+            if decide!(k === 0) {
+                let none = List::measure_eq_Nil(f);
+                let same = same_measure(take(List::Cons(x, rest), k), List::Nil, f, _);
+                _
+            } else {
+                let start = take_cons_pos(x, rest, k, _);
+                same_start(
+                    x,
+                    take(rest, pred(k)),
+                    rest,
+                    take(List::Cons(x, rest), k),
+                    f,
+                    start,
+                    take_measure(rest, pred(k), f),
+                )
+            }
+        },
+    }
+}
+
+// An element is smaller than the list that holds it.
+pub logic fn get_smaller<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    f: T -> Nat,
+    h: @(i < len(xs)),
+) -> @(f(get(xs, i) # (h)) < List::measure_by(xs, f)) {
+    let split = get_split(xs, i, h);
+    let same =
+        same_measure(skip(xs, i), List::Cons(get(xs, i) # (h), skip(skip(xs, i), 1)), f, split);
+    let whole = List::measure_eq_Cons(get(xs, i) # (h), skip(skip(xs, i), 1), f);
+    let less = skip_measure(xs, i, f);
+    _
+}
+
 // Read an in-bounds element from a known suffix.
 pub logic fn get_from_suffix<X: Logical + Copy>(
     xs: List<X>,

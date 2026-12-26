@@ -156,7 +156,11 @@ impl Env {
             // a type of the prelude is no declaration of either
             let ctors = declared.find(|i| i.name == name).map(|i| &i.ctors);
             let mut uses = vec![name.clone()];
-            for c in ctors.into_iter().flatten().flat_map(|c| c.r#type.constants()) {
+            for c in ctors
+                .into_iter()
+                .flatten()
+                .flat_map(|c| c.r#type.constants())
+            {
                 if c != name && self.sized(c).is_some() {
                     uses.push(by_name(c));
                     left.push(c.to_string());
@@ -175,7 +179,12 @@ impl Env {
             if fields.is_some() {
                 names.push(equation_name(&name));
             }
-            let made = Sized { name: name.clone(), fields, names, uses };
+            let made = Sized {
+                name: name.clone(),
+                fields,
+                names,
+                uses,
+            };
             out.insert(name, made);
         }
         out.into_values().collect()
@@ -236,9 +245,7 @@ impl Env {
             let of = ShapeTree::Scalar {
                 r#type: Box::new((*a).clone()),
             };
-            a.any_var(&|y| x == y)
-                && self.holds_value(&of, x, asked)
-                && self.stores(name, i, asked)
+            a.any_var(&|y| x == y) && self.holds_value(&of, x, asked) && self.stores(name, i, asked)
         })
     }
 

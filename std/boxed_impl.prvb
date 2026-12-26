@@ -180,11 +180,11 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     }
 
     logic fn smaller(b: Snap<Self>, f: Snap<T> -> Nat) -> @(
-        f(Self::value(b)) < Self::size_by(b, f)
+        f(Self::value(b)) < Self::measure_by(b, f)
     ) {
-        let whole = Self::size_eq(b, f);
-        let state = Claim::smaller(b.cell, |s| Full::size_by(s, f));
-        let full = Full::size_eq(b.cell.state, f);
+        let whole = Self::measure_eq(b, f);
+        let state = Claim::smaller(b.cell, |s| Full::measure_by(s, f));
+        let full = Full::measure_eq(b.cell.state, f);
         prove!(_) by |g: Goal| g.open(names!(Box::value)).linear()
     }
 

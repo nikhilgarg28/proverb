@@ -692,9 +692,9 @@ pub enum ImplRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SizeMember {
-    /// `T::size(s)`, of a type with no type parameters.
+    /// `T::measure(s)`, of a type with no type parameters.
     Size,
-    /// `T::size_by(s, f1, ..)`, given the size of each type argument.
+    /// `T::measure_by(s, f1, ..)`, given the size of each type argument.
     By,
     /// The equation at a variant, by its position, or at the fields of a
     /// struct.

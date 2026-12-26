@@ -8526,7 +8526,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `T::size` where a value is needed: the function itself.
+    /// `T::measure` where a value is needed: the function itself.
     fn size_value(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
         let names = segments(path);
         let [.., qualifier, _] = names.as_slice() else {
@@ -9496,8 +9496,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 list(ts).into_iter().any(|t| self.holds_value(t, i, asked))
             }
             Kind::Array(t, _) | Kind::Slice(t) => self.holds_value(t, i, asked),
-            Kind::Adt(id, args) => (list(args).into_iter().enumerate())
-                .any(|(j, a)| self.holds_value(a, i, asked) && self.holds_param(id, j as u32, asked)),
+            Kind::Adt(id, args) => (list(args).into_iter().enumerate()).any(|(j, a)| {
+                self.holds_value(a, i, asked) && self.holds_param(id, j as u32, asked)
+            }),
             _ => false,
         }
     }
