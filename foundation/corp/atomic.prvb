@@ -28,23 +28,28 @@ pub mod seen;
 // ---------------------------------------------------------------------
 
 // No promise about other places.
+#[attr(Lang { item: "order.relaxed" })]
 #[derive(Copy)]
 pub struct Relaxed {}
 
 // What the step takes can be used after it.
+#[attr(Lang { item: "order.acquire" })]
 #[derive(Copy)]
 pub struct Acquire {}
 
 // What the step leaves was finished before it.
+#[attr(Lang { item: "order.release" })]
 #[derive(Copy)]
 pub struct Release {}
 
 // Both.
+#[attr(Lang { item: "order.acq_rel" })]
 #[derive(Copy)]
 pub struct AcqRel {}
 
 // Both, and in one order with all other `SeqCst` steps. A proof gets no more
 // from it than from `AcqRel`.
+#[attr(Lang { item: "order.seq_cst" })]
 #[derive(Copy)]
 pub struct SeqCst {}
 
@@ -414,6 +419,7 @@ fn acquired<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, x: S>(
     needs(@(O::acquires() === true || x === S::empty()));
 
 // A fence after the step.
+#[attr(Lang { item: "atomic.fence" })]
 pub trusted "A backend makes a fence of it that has this order"
 fn fence_acquiring<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, F: StepOrder, x: S>(
     order: F,
@@ -438,6 +444,7 @@ impl Counter for usize {
     }
 }
 
+#[attr(Lang { item: "atomic.fetch_add" })]
 pub trusted "A backend makes one instruction of it, which adds `n` and has this order"
 fn fetch_add<
     T: Counter + Copy + Typed,
@@ -478,6 +485,7 @@ fn fetch_add<
         seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
     );
 
+#[attr(Lang { item: "atomic.fetch_sub" })]
 pub trusted "A backend makes one instruction of it, which subtracts `n` and has this order"
 fn fetch_sub<
     T: Counter + Copy + Typed,
@@ -840,6 +848,7 @@ pub logic fn overwrites<K: ?Send + Corp>(
         && exchanges<K>(s, <<K as Corp>::Stake as Charter>::join(free, left))
 }
 
+#[attr(Lang { item: "atomic.load" })]
 pub trusted "A backend makes one instruction of it that has this order"
 fn load<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: LoadOrder, x: S>(
     p: Ptr<T>,
@@ -850,6 +859,7 @@ fn load<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, 
     needs(here: @(steps_at<K, T>(x, p.loc())), ok: @(forall |v: Snap<T>| loads<K>(p.loc(), x, copied, T::word(v))))
     gives(came: @(c === copied(T::word(snap!(v)))(d)), seen: @(K::brings(p.loc(), T::word(snap!(v)), d)));
 
+#[attr(Lang { item: "atomic.store" })]
 pub trusted "A backend makes one instruction of it that has this order"
 fn store<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StoreOrder, x: S, s: S>(
     p: Ptr<T>,
@@ -866,6 +876,7 @@ fn store<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>,
         ok: @(overwrites<K>(p.loc(), s, free, left, T::word(snap!(v)))),
     );
 
+#[attr(Lang { item: "atomic.swap" })]
 pub trusted "A backend makes one instruction of it that has this order"
 fn swap<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, x: S, s: S>(
     p: Ptr<T>,
@@ -887,6 +898,7 @@ fn swap<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, 
 
 // Writes `v` if the place holds `expected`, and only loads if it doesn't.
 // Then `give` comes back, and what is taken has the order `F`.
+#[attr(Lang { item: "atomic.compare_exchange" })]
 pub trusted "A backend makes one step of it that has these orders"
 fn compare_exchange<
     T: Atom + Copy + Typed,

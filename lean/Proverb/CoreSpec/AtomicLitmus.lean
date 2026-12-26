@@ -186,15 +186,15 @@ def cases : List (TraitCase × Option Int) := [
       let_ "older" u8 (.call { callee := .fn "bump", types := [u8, orderTy .seqCst] }
         [p_ "pa", .val (byte 6), .val (.copy (loc "SeqCst"))] [] [] []) <|
       fetch "now" "load" u8 [] .relaxed rest), some 18),
-  (case_ "a step on a pointer" (t := usize) (init := .int 0 64 false true) (ret := u8)
-    (acquire "a" "CELL" (.ret (byte 99) []) (t := usize) <|
-      let_ "cell" (.ptr (.ptr usize)) (.call { callee := .fn "cast", types := [usize, .ptr usize] } [p_ "pa"] [] [] []) <|
-      op "s" "plain_store" (.ptr usize) [p_ "cell", p_ "pa"] <|
-      let_ "r" (.tuple [.bool, .ptr usize, permission])
-        (.call { callee := .fn "compare_exchange", types := [.ptr usize, orderTy .acqRel, orderTy .acquire] }
+  (case_ "a step on a pointer" (t := u64) (init := .int 0 64 false false) (ret := u8)
+    (acquire "a" "CELL" (.ret (byte 99) []) (t := u64) <|
+      let_ "cell" (.ptr (.ptr u64)) (.call { callee := .fn "cast", types := [u64, .ptr u64] } [p_ "pa"] [] [] []) <|
+      op "s" "plain_store" (.ptr u64) [p_ "cell", p_ "pa"] <|
+      let_ "r" (.tuple [.bool, .ptr u64, permission])
+        (.call { callee := .fn "compare_exchange", types := [.ptr u64, orderTy .acqRel, orderTy .acquire] }
           [p_ "cell", p_ "pa", p_ "pa", .val (.copy (loc "AcqRel")), .val (.copy (loc "Acquire")), .shr (loc "by")] [] [] []) <|
       let_ "done" .bool (.use (.copy (.field (loc "r") "0"))) <|
-      release "a" "CELL" (t := usize) <|
+      release "a" "CELL" (t := u64) <|
       .case (.copy (loc "done")) "h" [("true", none, .ret (byte 1) []), ("false", none, .ret (byte 0) [])]), some 1),
   refused "a load that takes no order" "load" { loadSig with params := [("p", .val, .ptr T), ("by", .shr, permission)] },
   refused "a load whose order is the value's type" "load"

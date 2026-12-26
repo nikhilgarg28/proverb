@@ -6230,6 +6230,57 @@ fn mem_op_ok(
     }
 }
 
+/// The signature has the run-time shape of the atomic step
+/// (`Exec.atomicOk`, `mach.atomic`): the pointer, the values, the orders, and
+/// then only parameters with no run-time part. An order is a value of a type
+/// parameter of its own. What the step gives is the only part of the result
+/// with bytes.
+fn atomic_ok(
+    op: super::AtomicOp,
+    sig: &FnSig,
+    phantom: &mut dyn FnMut(&Ty) -> bool,
+) -> bool {
+    use super::AtomicOp as A;
+    let FnResult::Owned { ty: ret } = &sig.ret else {
+        return false;
+    };
+    let ps: Vec<(Mode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
+    let param = |t: &Ty| match t {
+        Ty::Param { name } if sig.type_params.iter().any(|p| p.name == *name) => Some(name.clone()),
+        _ => None,
+    };
+    let place = match ps.first() {
+        Some((Mode::Val, Ty::Ptr { target })) => param(target),
+        _ => None,
+    };
+    let is_value = |t: &Ty| place.is_some() && param(t) == place;
+    let is_order = |t: &Ty| param(t).is_some_and(|t| Some(t) != place);
+    let (values, orders) = (op.places(), op.places() + op.values());
+    let rest = orders + op.orders();
+    if sig.erased
+        || sig.c_abi
+        || (op != A::Fence && place.is_none())
+        || ps.len() < rest
+        || !(ps[values..orders].iter()).all(|(m, t)| *m == Mode::Val && is_value(t))
+        || !(ps[orders..rest].iter()).all(|(m, t)| *m == Mode::Val && is_order(t))
+        || !(ps[rest..].iter()).all(|(m, t)| *m != Mode::Mut && phantom(t))
+    {
+        return false;
+    }
+    let parts = match ret {
+        Ty::Tuple { elems, .. } => elems.as_slice(),
+        t => std::slice::from_ref(t),
+    };
+    let gives: Vec<&Ty> = parts.iter().filter(|t| !phantom(t)).collect();
+    match (op, gives.as_slice()) {
+        (A::Store | A::Fence, gives) => gives.is_empty(),
+        (A::CompareExchange, [Ty::Bool, t]) => is_value(t),
+        (A::CompareExchange, _) => false,
+        (_, [t]) => is_value(t),
+        _ => false,
+    }
+}
+
 /// `phantom` says whether a type has no run-time part (`types.class.phantom`),
 /// and `static_mut` is `T` if the first parameter is a `StaticMut<T>`.
 pub fn intrinsic_ok(
@@ -6242,6 +6293,9 @@ pub fn intrinsic_ok(
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
         return mem_op_ok(op, sig, phantom, static_mut);
+    }
+    if let I::Atomic { op } = i {
+        return atomic_ok(op, sig, phantom);
     }
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     if i == I::Abort {
@@ -7660,6 +7714,18 @@ fn struct_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> C
     Ok(())
 }
 
+/// `core.check.prim`: an order of atomic steps (`mach.atomic`) is known by
+/// its type alone.
+fn struct_order_ok(d: &super::StructDecl) -> Chk<()> {
+    if d.order.is_some()
+        && !(d.type_params.is_empty() && d.indices.is_empty() && d.fields.is_empty())
+    {
+        let detail = "an order of atomic steps is a struct with no parameters or fields";
+        return Err(CoreError::new(Rule::CheckPrim, detail).in_decl(&d.name));
+    }
+    Ok(())
+}
+
 /// `types.class.phantom`: an enum declared `Phantom` has at most one variant
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
@@ -8604,6 +8670,7 @@ fn declaration_checks(
     p.structs
         .iter()
         .try_for_each(|d| struct_phantom_ok(k, st, d))?;
+    p.structs.iter().try_for_each(struct_order_ok)?;
     p.enums.iter().try_for_each(|d| enum_phantom_ok(k, st, d))?;
     let mut proved = 0;
     for (index, row) in k.functions().admission() {
@@ -8685,6 +8752,7 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     drop_ok(k.functions(), dropped_struct(d))?;
     params_ok(&d.name, &d.type_params)?;
     struct_phantom_ok(k, st, d)?;
+    struct_order_ok(d)?;
     own_model_ok(k, st, d)
 }
 

@@ -2422,7 +2422,12 @@ def atomicStep (op : AtomicOp) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as
     if order != .relaxed then emit (.fence order)
     return ← result []
   let some (.ptr T) := ins.head? | throwE (unsupported "an atomic step without its place")
-  unless T matches .int .. | .bool | .ptr _ do throwE (unsupported "an atomic step on a value of this type")
+  let known := match T with
+    | .int w .. => w ≤ 64
+    | .bool => !(op matches .add | .sub | .min | .max)
+    | .ptr _ => (op matches .load | .store | .swap | .compareExchange)
+    | _ => false
+  if !known then throwE (unsupported "an atomic step on a value of this type")
   -- a load neither leaves anything nor does a store take anything
   let loads (o : Order) := !(o matches .release | .acqRel)
   let fits := match op with

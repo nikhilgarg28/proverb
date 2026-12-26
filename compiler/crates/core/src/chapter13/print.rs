@@ -1085,6 +1085,21 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::AlignOf => "align_of",
         }
         .into(),
+        Intrinsic::Atomic { op } => match op {
+            AtomicOp::Load => "atomic load",
+            AtomicOp::Store => "atomic store",
+            AtomicOp::Swap => "atomic swap",
+            AtomicOp::CompareExchange => "atomic compare_exchange",
+            AtomicOp::Add => "atomic add",
+            AtomicOp::Sub => "atomic sub",
+            AtomicOp::And => "atomic and",
+            AtomicOp::Or => "atomic or",
+            AtomicOp::Xor => "atomic xor",
+            AtomicOp::Min => "atomic min",
+            AtomicOp::Max => "atomic max",
+            AtomicOp::Fence => "atomic fence",
+        }
+        .into(),
     }
 }
 

@@ -265,6 +265,43 @@ impl Canon<'_> {
                 "setBytes",
                 json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),
             ),
+            Stmt::Atomic {
+                op,
+                order,
+                old,
+                at,
+                value,
+            } => tagged(
+                "atomic",
+                json!([
+                    op,
+                    order,
+                    old.as_ref().map(|p| self.place(p)).transpose()?,
+                    self.place(at)?,
+                    value.as_ref().map(|o| self.operand(o)).transpose()?
+                ]),
+            ),
+            Stmt::CompareExchange {
+                order,
+                failed,
+                done,
+                old,
+                at,
+                expected,
+                new,
+            } => tagged(
+                "compareExchange",
+                json!([
+                    order,
+                    failed,
+                    self.place(done)?,
+                    self.place(old)?,
+                    self.place(at)?,
+                    self.operand(expected)?,
+                    self.operand(new)?
+                ]),
+            ),
+            Stmt::Fence(order) => tagged("fence", json!(order)),
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }

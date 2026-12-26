@@ -1185,6 +1185,128 @@ impl Fx<'_, '_> {
         Ok(Value::Struct(self.type_id(rt).0, vec![Operand::Read(x)]))
     }
 
+    /// The order that a type is (`Erase.orderOf`, `mach.atomic`).
+    fn order_of(&self, t: &Ty) -> Result<c::Order> {
+        let Ty::Named { name, .. } = t else {
+            return Err(unsupported("an atomic step whose order is not known"));
+        };
+        declared(&self.cx.p.structs, name)
+            .and_then(|d| d.order)
+            .ok_or_else(|| unsupported("an atomic step whose order is not one"))
+    }
+
+    /// An atomic step (`Erase.atomicStep`, `mach.atomic`) at the types `ins`
+    /// of its parameters. The first arguments are the pointer and the values;
+    /// its orders are types, and nothing after them has a run-time part. A
+    /// `relaxed` fence does nothing.
+    fn atomic_step(
+        &mut self,
+        op: c::AtomicOp,
+        ins: &[Ty],
+        ret: &FnResult,
+        args: Vec<Arg>,
+    ) -> Result<Value> {
+        use c::{AtomicOp as A, Order as O};
+        let first = op.places() + op.values();
+        let orders = (ins.iter().skip(first).take(op.orders()))
+            .map(|t| self.order_of(t))
+            .collect::<Result<Vec<_>>>()?;
+        let Some(&order) = orders.first() else {
+            return Err(unsupported("an atomic step without its order"));
+        };
+        if op == A::Fence {
+            if order != O::Relaxed {
+                self.emit(Stmt::Fence(order));
+            }
+            return self.atomic_result(ret, vec![]);
+        }
+        let Some(Ty::Ptr { target }) = ins.first() else {
+            return Err(unsupported("an atomic step without its place"));
+        };
+        let known = match &**target {
+            Ty::Int { width, .. } => *width <= 64,
+            Ty::Bool => !matches!(op, A::Add | A::Sub | A::Min | A::Max),
+            Ty::Ptr { .. } => matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange),
+            _ => false,
+        };
+        if !known {
+            return Err(unsupported("an atomic step on a value of this type"));
+        }
+        // a load leaves nothing, and a store takes nothing
+        let loads = |o: &O| !matches!(o, O::Release | O::AcqRel);
+        let fits = match op {
+            A::Load => loads(&order),
+            A::Store => !matches!(order, O::Acquire | O::AcqRel),
+            A::CompareExchange => orders[1..].iter().all(loads),
+            _ => true,
+        };
+        if !fits {
+            return Err(unsupported("an atomic step that has no such order"));
+        }
+        let mut operands = (args.into_iter().take(first))
+            .map(|a| match a {
+                Arg::Value(o) => Ok(o),
+                _ => Err(unsupported("an atomic step on a borrowed place")),
+            })
+            .collect::<Result<Vec<_>>>()?
+            .into_iter();
+        let Some(Operand::Read(p)) = operands.next() else {
+            return Err(unsupported(
+                "an atomic step on a pointer that is not read from a place",
+            ));
+        };
+        let at = p.then(Proj::Deref);
+        let value = operands.next();
+        if op == A::Store {
+            self.emit(Stmt::Atomic {
+                op,
+                order,
+                old: None,
+                at,
+                value,
+            });
+            return self.atomic_result(ret, vec![]);
+        }
+        let old = Place::local(self.temp(self.rty(target)?));
+        if let (A::CompareExchange, [_, failed], Some(expected), Some(new)) =
+            (op, orders.as_slice(), value.clone(), operands.next())
+        {
+            let done = Place::local(self.temp(RTy::bool()));
+            self.emit(Stmt::CompareExchange {
+                order,
+                failed: *failed,
+                done: done.clone(),
+                old: old.clone(),
+                at,
+                expected,
+                new,
+            });
+            return self.atomic_result(ret, vec![Operand::Read(done), Operand::Read(old)]);
+        }
+        self.emit(Stmt::Atomic {
+            op,
+            order,
+            old: Some(old.clone()),
+            at,
+            value,
+        });
+        self.atomic_result(ret, vec![Operand::Read(old)])
+    }
+
+    /// What an atomic step gives: `parts` are the parts of `ret` that have a
+    /// run-time form.
+    fn atomic_result(&mut self, ret: &FnResult, parts: Vec<Operand>) -> Result<Value> {
+        if parts.is_empty() {
+            return Ok(Value::Use(Operand::Unit));
+        }
+        let rt = result_rty(self.cx, ret)?;
+        match (&*rt, parts.as_slice()) {
+            (RTyKind::Tuple(_), _) => Ok(Value::Struct(self.type_id(rt).0, parts)),
+            (_, [o]) => Ok(Value::Use(o.clone())),
+            _ => Err(unsupported("an atomic step with the wrong result")),
+        }
+    }
+
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
     /// Mark the storage of a `static mut` as held, giving whether it was
@@ -1212,6 +1334,9 @@ impl Fx<'_, '_> {
         ret: &FnResult,
         args: Vec<Arg>,
     ) -> Result<Value> {
+        if let c::Intrinsic::Atomic { op } = i {
+            return self.atomic_step(op, ins, ret, args);
+        }
         if let c::Intrinsic::Mem {
             op: c::MemOp::LeaveInline,
         } = i

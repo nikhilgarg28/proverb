@@ -4025,6 +4025,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         phantom: true,
         sealed: Some("lib".into()),
         align: None,
+        order: None,
     };
     // Merely spelling a type Holding cannot opt in.
     assert!(env.semantic_record(&source).is_none());

@@ -328,6 +328,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         out.push_str(WIDE_UNARY);
         wide_conversions(p, &mut out);
     }
+    if p.uses_atomics() {
+        out.push_str(ATOMICS);
+    }
     if p.uses_slot_stack() {
         slot_stack(&mut out);
     }
@@ -579,6 +582,31 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
   if (r > UINT32_MAX) pv_abort("integer multiplication overflow");
   return (uint32_t)r;
 }
+"#;
+
+/// Atomic steps (`mach.atomic`) are the compiler's builtins. No step may see a
+/// write that comes later (`mach.thread`), which C allows a step that reads
+/// and is no acquire. After each of those stands `PV_READ_FIRST` with the
+/// value read: the compiler moves no store across it, and where the CPU could
+/// do a later store first, it branches on the value. A target without such a
+/// form reads with an acquire instead.
+const ATOMICS: &str = r#"#if !defined(__clang__) && !defined(__GNUC__)
+# error Proverb atomics need a compiler with the __atomic builtins
+#elif defined(__x86_64__) || defined(__i386__)
+# define PV_READ_FIRST(v) __asm__ __volatile__("" : : "r"(v) : "memory")
+#elif defined(__aarch64__)
+# define PV_READ_FIRST(v) __asm__ __volatile__("cbnz %x0, 1f\n1:" : : "r"((uint64_t)(v)) : "memory")
+#elif defined(__riscv) && __riscv_xlen == 64
+# define PV_READ_FIRST(v) __asm__ __volatile__("bnez %0, 1f\n1:" : : "r"((uint64_t)(v)) : "memory")
+#endif
+#ifdef PV_READ_FIRST
+# define PV_RELAXED __ATOMIC_RELAXED
+# define PV_RELEASE __ATOMIC_RELEASE
+#else
+# define PV_READ_FIRST(v) ((void)0)
+# define PV_RELAXED __ATOMIC_ACQUIRE
+# define PV_RELEASE __ATOMIC_ACQ_REL
+#endif
 "#;
 
 /// Shifts of 128-bit integers by a count clamped to at most 255, on top of

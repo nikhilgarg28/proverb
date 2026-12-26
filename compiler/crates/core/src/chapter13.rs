@@ -1536,6 +1536,72 @@ impl MemOp {
     }
 }
 
+/// The orders of an atomic step (`mach.atomic`), those of C++20.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Order {
+    Relaxed,
+    Acquire,
+    Release,
+    AcqRel,
+    SeqCst,
+}
+
+/// An atomic step (`mach.atomic`). All but `Fence` are at the pointer that is
+/// their first argument, on an integer, a `bool` or a pointer:
+///
+/// - `load(p) -> T`, `store(p, v)`, and `swap(p, v) -> T`, which gives the
+///   old value;
+/// - `compare_exchange(p, expected, v) -> (bool, T)` writes `v` if the place
+///   holds `expected`, and tells whether it did and what the place held;
+/// - the others leave the old value combined with `v` and give the old
+///   value. `Add` and `Sub` wrap.
+///
+/// Each takes its order after these, as a value of a type parameter: a struct
+/// declared to be that order ([`StructDecl::order`]). `CompareExchange` takes
+/// a second one, for when it only loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AtomicOp {
+    Load,
+    Store,
+    Swap,
+    CompareExchange,
+    Add,
+    Sub,
+    And,
+    Or,
+    Xor,
+    Min,
+    Max,
+    Fence,
+}
+
+impl AtomicOp {
+    /// How many pointers the step takes.
+    pub fn places(self) -> usize {
+        usize::from(self != AtomicOp::Fence)
+    }
+
+    /// How many values of the place's type the step takes.
+    pub fn values(self) -> usize {
+        match self {
+            AtomicOp::Load | AtomicOp::Fence => 0,
+            AtomicOp::CompareExchange => 2,
+            _ => 1,
+        }
+    }
+
+    /// How many orders the step takes.
+    pub fn orders(self) -> usize {
+        if self == AtomicOp::CompareExchange {
+            2
+        } else {
+            1
+        }
+    }
+}
+
 /// The primitive operation a bodyless function is (`core.check.prim`).
 /// Elaboration sets it from the standard library item's language
 /// attribute, and erasure maps it to the machine operation; nothing reads a
@@ -1580,6 +1646,10 @@ pub enum Intrinsic {
     /// A memory operation (`mach.model`).
     Mem {
         op: MemOp,
+    },
+    /// An atomic step (`mach.atomic`).
+    Atomic {
+        op: AtomicOp,
     },
 }
 
@@ -1725,6 +1795,10 @@ pub struct StructDecl {
     /// aligned to less. A const parameter may stand for `n`.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub align: Option<Len>,
+    /// The order of atomic steps that the struct is (`mach.atomic`), which
+    /// has no type parameters, indices or fields.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub order: Option<Order>,
 }
 
 impl StructDecl {
