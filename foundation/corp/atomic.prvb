@@ -6,14 +6,18 @@
 // Where a Corp allows it, a claim lies with the value there, its deposit.
 // A step takes the deposit and leaves another one, all at once.
 
-use foundation::corp::{Corp, Holding, View, exchanges, view};
-use foundation::logical::{Exists, Model, Nat, Snap, pow, to_nat};
-use foundation::marker::{Copy, Logical, Phantom, Typed, typeid};
+use foundation::bytes::Block;
+use foundation::corp::{Corp, Holding, View, exchanges, view, view_recs_at};
+use foundation::logical::{Exists, Model, Nat, Snap, congr, funext, pow, subst, to_nat, trans};
+use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, id_eq, id_eq_of, typeid};
 use foundation::mem::{Ptr, layout_size};
 use foundation::option::Option;
 use foundation::perm::Charter;
 use foundation::proof::Goal;
-use foundation::typed::{Loc, Mem, Rec, Word, after_store, atomic_rec, clearable, fits, rec_of, with_rec};
+use foundation::typed::{
+    Loc, Mem, Rec, Word, after_store, after_store_at, atomic_rec, clearable, fits,
+    keep_record, rec_of, same, same_other, with_rec,
+};
 
 // ---------------------------------------------------------------------
 // Orders
@@ -268,6 +272,27 @@ pub logic fn steps_of<K: ?Send + Corp>(
     ),
 ) -> @(steps<K>(a, x, s, free, late, left, e, next)) {
     h
+}
+
+pub logic fn steps_at_value<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    next: Nat -> Nat,
+    all: @(steps<K>(a, x, s, free, late, left, e, next)),
+    v: Nat,
+    d: <K as Corp>::Stake,
+    m: View,
+    rest: <K as Corp>::Stake,
+    lies: @(K::brings(a, Word::Bits(v), d)),
+    kept: @(K::books(m, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d), rest))),
+) -> @(step<K>(a, x, s, d, free, late(v)(d), left(v)(d), Word::Bits(next(v)), e(v)(d))) {
+    let opened: @(unfold!(steps<K>(a, x, s, free, late, left, e, next))) = all;
+    opened(v)(d)(m)(rest)(lies)(kept)
 }
 
 // What a step took from other threads. It can be used once the step's order,
@@ -537,6 +562,33 @@ pub logic fn begins<K: ?Send + Corp, T: Typed>(
         )
 }
 
+pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    w: Word,
+    d: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    lies: @(K::brings(a, w, d)),
+    owns: @(bare<K>(d)),
+    h: @(
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            (m.tags)(a.addr().blk) === typeid<K>()
+                                && fits<T>(m, a)
+                                && clearable(m, a, layout_size<T>())
+                                && K::books(
+                                    view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
+                                    <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(y, d), rest),
+                                )
+                        )
+    ),
+) -> @(begins<K, T>(x, a, w, d, y)) {
+    let opened: @(unfold!(begins<K, T>(x, a, w, d, y))) = _;
+    opened
+}
+
 // Reading the place plainly through `x`, as nobody else can use it any more,
 // ends that. The deposit comes back, and the place is empty.
 pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
@@ -612,6 +664,28 @@ pub logic fn step_from<K: ?Send + Corp>(
                     ==> step<K>(a, x, s, d, free, late(u)(d), left(u)(d), w, e(u)(d))
 }
 
+pub logic fn step_from_of<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    u: Word,
+    w: Word,
+    h: @(
+        forall |d: <K as Corp>::Stake|
+            forall |m: View|
+                forall |rest: <K as Corp>::Stake|
+                    K::brings(a, u, d)
+                        ==> K::books(m, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d), rest))
+                        ==> step<K>(a, x, s, d, free, late(u)(d), left(u)(d), w, e(u)(d))
+    ),
+) -> @(step_from<K>(a, x, s, free, late, left, e, u, w)) {
+    h
+}
+
 // The rule for a step that only loads: `copied` is a part of the deposit
 // that can be had twice, so a copy of it can be taken. The step may see an
 // older write, so nothing else of the deposit is known to fit `x`.
@@ -633,6 +707,26 @@ pub logic fn loads<K: ?Send + Corp>(
                         <<K as Corp>::Stake as Charter>::join(d, copied(u)(d)) === d
                             && <<K as Corp>::Stake as Charter>::join(copied(u)(d), copied(u)(d)) === copied(u)(d)
                     )
+}
+
+pub logic fn loads_of<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    copied: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    u: Word,
+    h: @(
+        forall |d: <K as Corp>::Stake|
+            forall |m: View|
+                forall |rest: <K as Corp>::Stake|
+                    K::brings(a, u, d)
+                        ==> K::books(m, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, copied(u)(d)), rest))
+                        ==> (
+                            <<K as Corp>::Stake as Charter>::join(d, copied(u)(d)) === d
+                                && <<K as Corp>::Stake as Charter>::join(copied(u)(d), copied(u)(d)) === copied(u)(d)
+                        )
+    ),
+) -> @(loads<K>(a, x, copied, u)) {
+    h
 }
 
 // The rule for a `store` of `w`, which learns nothing of what lay there. What
