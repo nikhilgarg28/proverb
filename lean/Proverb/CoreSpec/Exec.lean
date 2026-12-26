@@ -902,6 +902,12 @@ def ordinaryArgs (as : List (Arg Tm LT)) : M Tm LT Unit :=
   | some a => throw (err a.instructionRule "an argument that only an instruction takes")
   | none => pure ()
 
+/-- `MemType`. -/
+def memType (S : State Tm LT) (T U : CTy Tm LT) : Bool :=
+  O.convTy S.logic [] T U || match T, U with
+    | .int b false _, .int b' false _ => b == b'
+    | _, _ => false
+
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
     M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
@@ -953,10 +959,10 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let M := K.substTy σ P
     if m == .val then
       let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
-      need (O.convTy S.logic [] T M) (err "core.check.call" s!"the argument for {x} has another type")
+      need (memType O S T M) (err "core.check.call" s!"the argument for {x} has another type")
       return ← args S as ps (σ.bind x t)
     let some (U, V) := D.memory M | throw (err "core.asm.mem" s!"the parameter {x} takes no place in memory")
-    need (O.convTy S.logic [] T U) (err "core.check.call" s!"the argument for {x} has another type")
+    need (memType O S T U) (err "core.check.call" s!"the argument for {x} has another type")
     if m == .shr then
       let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
       let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.variant M V [t]))

@@ -2071,9 +2071,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         })?),
                     };
                     let held_type = memory.as_ref().map_or(&w, |(u, _)| u);
-                    self.require_type(&s.logic, &t, held_type, Rule::CheckCall, || {
-                        format!("the argument for {x} has another type")
-                    })?;
+                    // `MemType`
+                    let number = matches!(operand, Arg::MemAt { .. })
+                        && unsigned_width(&t).is_some_and(|w| unsigned_width(held_type) == Some(w));
+                    if !number {
+                        self.require_type(&s.logic, &t, held_type, Rule::CheckCall, || {
+                            format!("the argument for {x} has another type")
+                        })?;
+                    }
                     let Some((_, v)) = memory else {
                         // The instruction reads the place, which is no use of
                         // it that outlasts the read.

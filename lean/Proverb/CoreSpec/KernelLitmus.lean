@@ -5142,6 +5142,10 @@ def asmCases : List TraitCase :=
   let inBlock (use : S → S) : S := .asm "x86_64" ["rax"] ["rcx", "cf"]
     (.select (loc "rax") "Full" isFull "is" (use (.endAsm ["rax", "rcx", "cf"] done)))
   let named (rest : S) : S := .address "q" "a" (.loc "p") (setAddr "q" rest)
+  let u32 : Ty := .int 32 false false
+  let ofType (T : Ty) (body : S) (name expect : String) : TraitCase :=
+    { case_ name (start body) expect with
+      sig := { lentSig .mut with params := [("p", .mut, T), ("s", .mut, word)] } }
   let direct (q : String) : MemAddr KTm KTy :=
     { base := .copy (payload "rax"), proof := apps (v "small") [v q, v "is.0", v "is"] }
   let read (x q _h : String) : S := inBlock fun s =>
@@ -5161,7 +5165,6 @@ def asmCases : List TraitCase :=
     call "read" [] [.memAt .shr (el i) at_] [] [] s)
   -- parts of registers and addresses (`core.asm.part`, `core.asm.addr`):
   -- `rax` holds `is.0` and `rcx` holds `js.0`
-  let u32 : Ty := .int 32 false false
   let held (use : S → S) : S := block fun s => set "rax" "Rax" "h" (set "rcx" "Rcx" "g"
     (.select (loc "rax") "Full" (v "h") "is" (.select (loc "rcx") "Full" (v "g") "js" (use s))))
   let whole (x : String) : Arg KTm KTy := .val (.copy (payload x))
@@ -5277,6 +5280,12 @@ def asmCases : List TraitCase :=
     behind (named (store_ "p" "q" "a")) "a borrowed place written by its address" "ok",
     { behind (named (store_ "p" "q" "a")) "a place behind & written by its address" "core.check.hold" with
       sig := lentSig .shr },
+    ofType (.int 64 false true) (named (read "p" "q" "a")) "a borrowed `usize` read as a `u64`" "ok",
+    ofType (.int 64 false true) (named (store_ "p" "q" "a")) "a borrowed `usize` written as a `u64`" "ok",
+    ofType (.int 64 true false) (named (read "p" "q" "a")) "a borrowed `i64` read as a `u64`" "core.check.call",
+    ofType (.int 64 true false) (named (store_ "p" "q" "a")) "a borrowed `i64` written as a `u64`" "core.check.call",
+    ofType u32 (named (read "p" "q" "a")) "a borrowed `u32` read as a `u64`" "core.check.call",
+    ofType .bool (named (read "p" "q" "a")) "a borrowed `bool` read as a `u64`" "core.check.call",
     behind (named (.address "r" "b" (.loc "s") (read "s" "q" "a")))
       "the address of one place for another" "core.asm.mem.at",
     behind (setAddr "p" (read "p" "q" "a")) "an address of a place with no pointer" "core.rval.addr",

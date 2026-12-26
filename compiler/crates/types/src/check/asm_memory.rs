@@ -312,10 +312,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return;
         }
-        if self.unify(holds, actual) {
+        let target = self.cx.sigs.target;
+        // unsigned integers of one width have the same numbers
+        // (`core.asm.mem.at`)
+        let number = |kind| match kind {
+            Kind::Int(int) if !int.signed() => Some(int.bits(target)),
+            _ => None,
+        };
+        let has = self.resolved_type(actual);
+        let width = number(self.kind(has));
+        if (width.is_some() && width == number(self.kind(holds))) || self.unify(holds, actual) {
             return;
         }
-        let target = self.cx.sigs.target;
         let bytes = |kind| match kind {
             Kind::Int(int) => Some(int.bits(target) / 8),
             Kind::Bool => Some(1),

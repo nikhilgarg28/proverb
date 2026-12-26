@@ -11864,6 +11864,15 @@ fn put(xs: &mut [u64], i: u64, v: u64) needs(@(i < xs.len())) {
     }
 }
 
+// a `usize` in memory is the number of a `u64`
+fn count(ns: &[usize]) -> (r: u64) needs(@(1 < ns.len()), @(ns[1] < 100)) gives(@(r + 1 === ns[1] + 1)) {
+    asm x86_64 [rdi = ns.ptr()] { mov(&mut rax, rdi.at(8).mem(&ns[1])); rax.get() }
+}
+
+fn put_count(n: &mut usize, v: u64) gives(@(final!(n) + 1 === v + 1)) {
+    asm x86_64 [rdi = n.ptr(), rdx = v] { mov_mem(rdi.mem(&mut n), rdx); }
+}
+
 fn main() -> u32 {
     let p = Pair { a: 3, b: 9 };
     if field(&p) != 9 { return 1; }
@@ -11877,6 +11886,10 @@ fn main() -> u32 {
     if xs[2] != 40 { return 5; }
     if xs[1] != 2 { return 6; }
     if p.a != 3 { return 7; }
+    let mut ns: [usize; 3] = [1, 20, 3];
+    if count(&ns[..]) != 20 { return 8; }
+    put_count(&mut ns[1], 6);
+    if ns[1] != 6 || ns[0] != 1 || ns[2] != 3 { return 9; }
     42
 }
 ",

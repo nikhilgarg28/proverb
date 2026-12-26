@@ -8,7 +8,7 @@
 ## Goal
 
 Blocks with general registers, labels and jumps run from source, with proofs, through every
-backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 51 are. Most
+backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 54 are. Most
 others need what is not built: vectors, `flags` in source, `if cfg!`, label tables and more instructions. This issue is about what is built
 and falls short of a rule or an example.
 
@@ -57,15 +57,17 @@ and falls short of a rule or an example.
    - `p.ptr()` stands only in a block's inputs. `.ptr()` and `.addr()` in contracts and other logical
      code, a pointer value as an input (`[rdi = p]`), a parameter `ptr x.w` and a grant's memory are not
      built. The first two wait for the heap's pair to be renamed to `block_addr()`.
-   - An operand holds a `u64` where the instruction does. A `usize`, a pointer or eight bytes of a slice
-     is refused with P0200.
+   - An operand holds an unsigned integer of the instruction's width, so a `usize` is a `u64` there. A
+     `bool`, a `char`, a pointer or eight bytes of a slice is refused with P0200. All but the pointer
+     wait for `transmute` (RFC 0111), whose conversions they would repeat. RFC 0111 never turns a
+     pointer into a number, so a pointer in memory gets a rule of its own: the register gets its
+     `addr()`.
    - Cranelift builds refuse a block that names a variable and also reaches it by its address, with
      P0901. They copy a named variable into the block, so the two would not be one place.
 9. **Parts of registers and addresses as inputs** (`asm.reg.read`, `core.asm.part`, `core.asm.addr`, the
    build of RFC 0153). `u32()`, `u16()`, `u8()` and `usize()` read a register where its value leaves a
    block, and as an input of an instruction; the first three also in logical code. `lea` takes an address.
-   - Reads as a signed number, a `bool` or a `char` are not built, and neither are operands in memory of
-     those types, of a `usize` or of a pointer.
+   - Reads of a register as a signed number, a `bool` or a `char` are not built.
    - `movzx8` and the other instructions without a form for a constant accept one, and the assembler
      refuses the line. That goes with `operand!`, as in 1.
 
@@ -105,3 +107,7 @@ missing is in 9.
 ### 2026-12-26, names of registers
 `let acc = &mut rax;` names a register, also after a jump and for an instruction that takes it by its
 `needs`.
+
+### 2026-12-26, a `usize` in memory
+It is read and written as a `u64`. The owner decided that a `bool` and a `char` in memory wait for
+`transmute`, and that a pointer in memory gets one rule, built with `.addr()` in logical code.

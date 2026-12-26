@@ -26,4 +26,14 @@ fn stores(y: &mut u64, xs: &mut [u64], owner: &Owner)
     }
 }
 
+// a `usize` in memory has the numbers of a `u64`
+fn sizes(ns: &mut [usize], n: &usize)
+    needs(@(0 < ns.len()))
+{
+    asm x86_64 [rdi = ns.ptr(), rsi = n.ptr()] {
+        mov(&mut rax, rsi.mem(&n));
+        mov_mem(rdi.mem(&mut ns[0]), rax);
+    }
+}
+
 fn main() {}

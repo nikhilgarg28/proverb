@@ -35,25 +35,37 @@ error[P0200]: `small` has 4 bytes, and `mov` reads 8
 15 |         mov(&mut rax, rdi.mem(&small));
    |                                ^^^^^ this is `u32`
 
-error[P0299]: an index counts in steps of 1, 2, 4 or 8 bytes, not `3`
-  --> app/main.prvb:17:38
+error[P0200]: `mov` reads a `u64`, and `signed` is a `i64`
+  --> app/main.prvb:17:32
    |
-17 |         mov(&mut rax, rdi.index(rcx, 3).mem(&xs[0]));
+17 |         mov(&mut rax, rdi.mem(&signed));
+   |                                ^^^^^^ this is `i64`
+
+error[P0200]: `mov_mem` writes a `u64`, and `signed` is a `i64`
+  --> app/main.prvb:18:30
+   |
+18 |         mov_mem(rdi.mem(&mut signed), 1);
+   |                              ^^^^^^ this is `i64`
+
+error[P0299]: an index counts in steps of 1, 2, 4 or 8 bytes, not `3`
+  --> app/main.prvb:20:38
+   |
+20 |         mov(&mut rax, rdi.index(rcx, 3).mem(&xs[0]));
    |                                      ^ no part of an address
 
 error[P0299]: 4294967304 does not fit in an address
-  --> app/main.prvb:18:30
+  --> app/main.prvb:21:30
    |
-18 |         mov(&mut rax, rdi.at(4294967304).mem(&xs[0]));
+21 |         mov(&mut rax, rdi.at(4294967304).mem(&xs[0]));
    |                              ^^^^^^^^^^ no part of an address
 
 error[P0210]: `xs` is held by `&`, so `xs[0]` cannot be borrowed by `&mut`
-  --> app/main.prvb:20:30
+  --> app/main.prvb:23:30
    |
- 5 | fn loads(xs: &[u64], small: &u32, none: &Empty, out: &mut u64) -> u64 needs(@(0 < xs.len())) {
+ 5 | fn loads(xs: &[u64], small: &u32, none: &Empty, out: &mut u64, signed: &mut i64) -> u64 needs(@(0 < xs.len())) {
    |          -- taken by `&`
 ...
-20 |         mov_mem(rdi.mem(&mut xs[0]), 1);
+23 |         mov_mem(rdi.mem(&mut xs[0]), 1);
    |                              ^^^^^ borrowed by `&mut` here
 help: take `xs` by `&mut` to change it
 

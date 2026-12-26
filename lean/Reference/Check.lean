@@ -4009,7 +4009,16 @@ partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
   modify fun st => { st with asmPlace := true }
   let actual ← expr place none
   modify fun st => { st with asmPlace := outside }
-  if !(← isPlaceExpr place) || (← namesRegister place) || !(← unify holds actual) then
+  -- unsigned integers of one width have the same numbers
+  -- (`core.asm.mem.at`)
+  let number : Ty → Option Nat
+    | .int "usize" => some 64
+    | .int name => if isSignedInt name then none else intBits name
+    | _ => none
+  let width := number (← zonk actual)
+  let fits ← if width.isSome && width == number (← zonk holds) then pure true
+    else unify holds actual
+  if !(← isPlaceExpr place) || (← namesRegister place) || !fits then
     report "P0200" place
   if mutable then changeable place place
   return if m == .val then formal else actual

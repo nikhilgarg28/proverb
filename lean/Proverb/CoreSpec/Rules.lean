@@ -237,6 +237,13 @@ knows where it is (`core.asm.mem`). -/
 def OnFrame (S : State Tm LT) (rp : RPlace Tm) : Prop :=
   ∃ x l, rp.root = .loc x ∧ S.lookup x = some l ∧ l.access = .owned
 
+/-- A place of type `T` at an address may be the operand for a `U`: they are
+one type, or unsigned integers of one width, whose numbers are the same
+(`core.asm.mem.at`). -/
+inductive MemType (S : State Tm LT) (T U : CTy Tm LT) : Prop
+  | same : K.convTy S.logic [] T U → MemType S T U
+  | width {b s s'} : T = .int b false s → U = .int b false s' → MemType S T U
+
 /-- What an operand in memory of type `M` holds before an instruction writes
 it, `d`, for a place with the content `c`: the variant `V` of the place's
 value, or, where it has none, a fresh `M` (`core.asm.mem`). `L` is the
@@ -336,20 +343,20 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
   | memAtRead {S S2 p a rp x T P t as ps σ σ2 ws used held} :
       PlaceAt K D S p rp T (.whole t) → AddressOk K D S rp a → D.copy T → T.unsized = false →
       D.register T = none →
-      S.canRead K rp → K.convTy S.logic [] T (K.substTy σ P) →
+      S.canRead K rp → MemType K S T (K.substTy σ P) →
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
       ArgsOk S (.memAt .val p a :: as) ((x, .val, P) :: ps) σ S2 σ2 ws used held
   | memAtShr {S S2 p a rp x T P U V t as ps σ σ2 ws used held} :
       PlaceAt K D S p rp T (.whole t) → AddressOk K D S rp a → D.copy T → T.unsized = false →
       D.register T = none →
-      S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
+      S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) → MemType K S T U →
       ArgsOk S as ps (σ.bind x (K.variant (K.substTy σ P) V [t])) S2 σ2 ws used held →
       ArgsOk S (.memAt .shr p a :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
         ((rp, .shr) :: held)
   | memAtMut {S S2 p a rp x T P U V c d L v as ps σ σ2 ws used held} :
       PlaceAt K D S p rp T c → AddressOk K D S rp a → D.copy T → T.unsized = false →
       D.register T = none →
-      S.canWrite K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
+      S.canWrite K rp → D.memory (K.substTy σ P) = some (U, V) → MemType K S T U →
       MemBefore K S (K.substTy σ P) V c d L → (S.addLogic L).fresh v →
       ArgsOk ((S.addLogic L).addLogic [(v, K.snap T)]) as ps
         ((σ.bind x d).bind (finalName x) (K.variant (K.substTy σ P) V [K.var v])) S2 σ2 ws used held →
