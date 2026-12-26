@@ -498,21 +498,21 @@ use std::perm::{Abort, Heap};
 pub struct Parser { depth: u32, seen: usize }
 pub enum Mode { Fast, Slow(u64) }
 #[derive(Copy)] pub extern struct Point { pub x: u32, pub y: u32 }
-pub extern fn parser_new(depth: u32) -> Box<Parser> needs(&Heap, &Abort) {
+pub extern fn parser_new(depth: u32) -> Box<Parser, Malloc> needs(&Heap, &Abort) {
     Box::new(Parser { depth, seen: 0 })
 }
 pub extern fn parser_feed(p: &mut Parser, text: &[u8]) -> usize { p.seen = text.len(); p.seen }
-pub extern fn parser_free(p: Box<Parser>) -> u32 { p.into_inner().depth }
-pub extern fn parser_try(ok: bool) -> Option<Box<Parser>> needs(&Heap, &Abort) {
+pub extern fn parser_free(p: Box<Parser, Malloc>) -> u32 { p.into_inner().depth }
+pub extern fn parser_try(ok: bool) -> Option<Box<Parser, Malloc>> needs(&Heap, &Abort) {
     if ok { Some(Box::new(Parser { depth: 7, seen: 0 })) } else { None }
 }
-pub extern fn parser_drop(p: Option<Box<Parser>>) -> u32 {
+pub extern fn parser_drop(p: Option<Box<Parser, Malloc>>) -> u32 {
     match p { Some(b) => { b.into_inner().depth } None => { 0 } }
 }
-pub extern fn point_new(x: u32) -> Box<Point> needs(&Heap, &Abort) { Box::new(Point { x, y: 1 }) }
-pub extern fn point_free(p: Box<Point>) -> u32 { p.into_inner().x }
-pub extern fn mode_new() -> Box<Mode> needs(&Heap, &Abort) { Box::new(Mode::Slow(3)) }
-pub extern fn mode_free(m: Box<Mode>) -> u64 {
+pub extern fn point_new(x: u32) -> Box<Point, Malloc> needs(&Heap, &Abort) { Box::new(Point { x, y: 1 }) }
+pub extern fn point_free(p: Box<Point, Malloc>) -> u32 { p.into_inner().x }
+pub extern fn mode_new() -> Box<Mode, Malloc> needs(&Heap, &Abort) { Box::new(Mode::Slow(3)) }
+pub extern fn mode_free(m: Box<Mode, Malloc>) -> u64 {
     match m.into_inner() { Mode::Fast => { 0 } Mode::Slow(n) => { n } }
 }
 pub extern fn same_address(p: Option<Ptr<Point>>) -> Option<Ptr<Point>> { p }

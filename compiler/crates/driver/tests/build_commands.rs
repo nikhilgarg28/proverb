@@ -5300,9 +5300,9 @@ pub struct Parser { depth: i32 }
 
 import c "keep.h" {
     pub struct list;
-    trusted "keeps it until it is asked for" fn keep(p: Box<Parser>);
-    trusted "gives what it kept, once" fn give_back() -> Option<Box<Parser>>;
-    trusted "gives back what it takes" fn any(p: Option<Box<Parser>>) -> Option<Box<Parser>>;
+    trusted "keeps it until it is asked for" fn keep(p: Box<Parser, Malloc>);
+    trusted "gives what it kept, once" fn give_back() -> Option<Box<Parser, Malloc>>;
+    trusted "gives back what it takes" fn any(p: Option<Box<Parser, Malloc>>) -> Option<Box<Parser, Malloc>>;
     trusted "a new list, or none" fn list_try(ok: bool) -> Option<Own<list>>;
     trusted "ends the list, if there is one" fn list_end(v: Option<Own<list>>) -> i32;
     trusted "gives back what it takes" fn address(p: Option<Ptr<i32>>) -> Option<Ptr<i32>>;
@@ -5313,13 +5313,13 @@ import c "keep.h" {
         "main.prvb",
         format!(
             r#"{declarations}
-pub extern fn parser_new(depth: i32) -> Box<Parser> needs(&Heap, &Abort) {{
+pub extern fn parser_new(depth: i32) -> Box<Parser, Malloc> needs(&Heap, &Abort) {{
     Box::new(Parser {{ depth }})
 }}
-pub extern fn parser_free(p: Option<Box<Parser>>) -> i32 {{ depth(p) }}
+pub extern fn parser_free(p: Option<Box<Parser, Malloc>>) -> i32 {{ depth(p) }}
 pub extern fn passed(v: Option<Own<list>>) -> Option<Own<list>> {{ v }}
 
-fn depth(p: Option<Box<Parser>>) -> i32 {{
+fn depth(p: Option<Box<Parser, Malloc>>) -> i32 {{
     match p {{ Some(b) => {{ b.into_inner().depth }} None => {{ 0 }} }}
 }}
 fn main() -> u32 needs(Heap, Abort) {{
@@ -5336,7 +5336,7 @@ fn main() -> u32 needs(Heap, Abort) {{
     runs_with_c(&w);
     for (code, expected) in [
         (
-            "fn f(p: Box<Parser>) -> i32 { keep(p); p.get().depth }",
+            "fn f(p: Box<Parser, Malloc>) -> i32 { keep(p); p.get().depth }",
             "P0310]: this value is no longer available",
         ),
         (
@@ -5345,7 +5345,7 @@ fn main() -> u32 needs(Heap, Abort) {{
         ),
         // a `Box` comes back alone
         (
-            "import c \"keep.h\" { trusted \"t\" fn other() -> (p: Box<Parser>, n: Nat); }",
+            "import c \"keep.h\" { trusted \"t\" fn other() -> (p: Box<Parser, Malloc>, n: Nat); }",
             "P0290]: a trusted declaration outside `std::boxed` cannot give `Box`",
         ),
         (
@@ -5357,16 +5357,16 @@ fn main() -> u32 needs(Heap, Abort) {{
             "parameter `p`: `Option<Option<Ptr<u32>>>` is not one pointer in C",
         ),
         (
-            "pub extern fn f(p: Box<(u32, u32)>) {}",
+            "pub extern fn f(p: Box<(u32, u32), Malloc>) {}",
             "parameter `p`: `(u32, u32)` cannot cross to foreign code",
         ),
         (
-            "pub struct Pair<T> { a: T } pub extern fn f(p: Box<Pair<u32>>) {}",
+            "pub struct Pair<T> { a: T } pub extern fn f(p: Box<Pair<u32>, Malloc>) {}",
             "parameter `p`: `Pair<u32>` has no name in C",
         ),
         (
-            "import c \"keep.h\" { trusted \"t\" fn list_close(v: Box<Parser>); }",
-            "`Box<Parser>` does not match `struct list *`",
+            "import c \"keep.h\" { trusted \"t\" fn list_close(v: Box<Parser, Malloc>); }",
+            "`Box<Parser, Malloc>` does not match `struct list *`",
         ),
     ] {
         w.write(
