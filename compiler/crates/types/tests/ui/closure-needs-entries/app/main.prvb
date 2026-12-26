@@ -1,0 +1,30 @@
+// What a closure that runs may list in its `needs` (`fn.closure.needs`,
+// `fn.closure.needs.about`).
+use std::lifetime::Alive;
+use std::perm::Fungible;
+
+fn call(f: |u32| -> u32) -> u32 { f(1) }
+
+fn accepted(n: u32) -> u32 needs(&Abort) {
+    using<k> n.lend() as r {
+        r.get() + call(|x| needs(&Alive<k>, mut a: &mut Abort) { x })
+    }
+}
+
+fn generic<T: Fungible>(x: u32) -> u32 needs(&T) { call(|y| needs(t: &T) { y }) }
+
+// not interchangeable
+fn number() -> u32 { call(|x| needs(n: &u32) { x }) }
+fn unbounded<T: ?Discard>() -> u32 { call(|x| needs(&T) { x }) }
+
+// no such type
+fn missing() -> u32 { call(|x| needs(&Absent) { x }) }
+
+// a fact, and a type about the parameter and a local
+fn fact(i: usize) -> u32 { call(|x| needs(@(i < 4)) { x }) }
+fn about() -> u32 {
+    let i = 3u32;
+    call(|x| needs(&(@(x < 4),)) { x }) + call(|x| needs(&(@(i < 4),)) { x })
+}
+
+fn main() {}

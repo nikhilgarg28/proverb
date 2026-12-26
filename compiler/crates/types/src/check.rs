@@ -2031,6 +2031,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(interface) = self.cx.reader.std().lang_item("fungible") else {
             return false;
         };
+        // reported where the type is read
+        if self.kind(ty) == Kind::Error {
+            return false;
+        }
         let goal = TraitApplication {
             interface,
             receiver: ty,
@@ -7232,7 +7236,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if n.kind() == K::ClosureExpr && !self.logic {
             self.captured_types(n);
-            self.closure_needs(n);
+            // a closure of the logic has none (`no_needs`)
+            let logical = exp.is_some_and(|e| {
+                matches!(self.kind(self.shallow(e.ty)), Kind::Proof | Kind::Arrow(..))
+            });
+            if !logical {
+                self.closure_needs(n);
+            }
         }
         match n.kind() {
             K::WithPerms
