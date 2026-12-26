@@ -3,7 +3,7 @@
   "paths": [
     "bound_member::Proved"
   ],
-  "file": 62,
+  "file": 65,
   "module": "bound_member",
   "node": 39,
   "tys": [],
@@ -29,7 +29,7 @@
     "bound_member::Assurance",
     "bound_member::Assurance::bound"
   ],
-  "file": 62,
+  "file": 65,
   "module": "bound_member",
   "node": 1,
   "tys": [],
@@ -67,7 +67,7 @@
     "bound_member::Proved",
     "bound_member::impl#944372218f84281edbacc1be96bc16f8fa96cac207d19443b6276d7d701fddb1::bound"
   ],
-  "file": 62,
+  "file": 65,
   "module": "bound_member",
   "node": 47,
   "tys": [
@@ -112,7 +112,7 @@
     "bound_member::Assurance::bound",
     "bound_member::Assurance"
   ],
-  "file": 62,
+  "file": 65,
   "module": "bound_member",
   "node": 19,
   "tys": [
@@ -170,7 +170,7 @@
   "paths": [
     "bound_member::impl#944372218f84281edbacc1be96bc16f8fa96cac207d19443b6276d7d701fddb1::bound"
   ],
-  "file": 62,
+  "file": 65,
   "module": "bound_member",
   "node": 66,
   "tys": [
@@ -229,7 +229,7 @@
     "bound_member::Assurance",
     "bound_member::Assurance::bound"
   ],
-  "file": 62,
+  "file": 65,
   "module": "bound_member",
   "node": 92,
   "tys": [
@@ -416,7 +416,7 @@
     "bound_member::Proved",
     "bound_member::impl#944372218f84281edbacc1be96bc16f8fa96cac207d19443b6276d7d701fddb1"
   ],
-  "file": 62,
+  "file": 65,
   "module": "bound_member",
   "node": 163,
   "tys": [
@@ -598,7 +598,7 @@
     "bound_member::Proved",
     "bound_member::impl#944372218f84281edbacc1be96bc16f8fa96cac207d19443b6276d7d701fddb1"
   ],
-  "file": 62,
+  "file": 65,
   "module": "bound_member",
   "node": 230,
   "tys": [
