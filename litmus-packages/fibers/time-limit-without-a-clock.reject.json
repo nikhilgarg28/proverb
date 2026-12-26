@@ -1,0 +1,17 @@
+{
+  "question": "Does a function with a time limit say that it reads the clock?",
+  "spec": [
+    "cancel.scopes"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::timeout;\nuse std::time::Duration;\n\nfn ask(inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend) {\n    using timeout(Duration::secs(5)) as t { inbox.recv() }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Clock"
+  }
+}

@@ -72,6 +72,6 @@ same way each place that a path back writes, and the end of the loop each
 place that a path back or a way to one of its exits writes
 (`elab.loop.writes`)".
 
-`logic.facts.loop-exit`, as chapter 40 revises it: "After a loop, what is known
-is what its kept bindings carry and what its `gives` states" gains ", and
-the facts from before the loop that `elab.loop.writes` keeps".
+`logic.facts.exits`: "It loses a fact about a place when it writes that place"
+reads, for a loop, as `elab.loop.writes` says: the facts from before the loop
+that it keeps are known on each exit.

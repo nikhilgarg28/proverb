@@ -1,0 +1,13 @@
+{
+  "question": "Can a lock hold callbacks that say what they may own?",
+  "spec": [
+    "types.owner.hidden"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Invoke;\nuse std::sync::{Arc, Keeps, Mutex};\n\nstruct Log { lines: u32 }\nfn touch(log: &Arc<Mutex<Log>>) {}\n\ntype Plain = Any<|F: Invoke<()>| -> Box<F, Malloc>>;                        // owns nothing shared\ntype Logging = Any<|F: Invoke<()> + Keeps<Mutex<Log>>| -> Box<F, Malloc>>;\n\n#[derive(!Discard)]\nstruct Button { on_click: Mutex<Vec<Plain, Malloc>>, on_error: Mutex<Vec<Logging, Malloc>> }\n\nfn make(log: Arc<Mutex<Log>>) -> Logging needs(&Heap, &Abort) {\n    Logging(Box::new([log] || touch(&log)).or_abort())\n}\n"
+  }
+}

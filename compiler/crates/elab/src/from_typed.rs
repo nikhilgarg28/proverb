@@ -89,7 +89,6 @@ mod used_params;
 mod visit;
 mod writes;
 
-use conditions::Knows;
 use found::{Found, Matched};
 use ranges::Values;
 use rows::Rows;
@@ -10212,6 +10211,9 @@ struct Body<'a> {
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
     alias_temps: BTreeSet<String>,
+    /// The types of the temporaries that hold operands: the type of a call's
+    /// result may name one's value ([`Self::captured_now`]).
+    operand_temps: BTreeMap<String, t::TyId>,
     /// Each element place an alias was bound to, by its sequence's place
     /// and its frozen index: what logic reads the alias as.
     elements: Vec<(c::Place, c::Operand, Element)>,
@@ -11044,6 +11046,7 @@ impl<'a> Body<'a> {
             guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
+            operand_temps: BTreeMap::new(),
             elements: vec![],
             covering: vec![],
             gives: &f.gives,
@@ -11946,7 +11949,7 @@ impl<'a> Body<'a> {
         };
         let id = self.next_id;
         self.next_id += 1;
-        let v = self.capture(id, t::LocalId(l as u32), node)?;
+        let v = self.capture(id, x, self.locals[l].ty, node)?;
         let term = c::terms::mk::var(self.st, &v);
         self.seg.values.insert(x.to_string(), v);
         Ok(Some(term))
@@ -16053,9 +16056,7 @@ impl<'a> Body<'a> {
         else_entries: &[t::Entry],
     ) -> R<()> {
         let depth = self.loops[i].depth;
-        // The code after a loop knows nothing of a compound condition: its
-        // exit has the facts of a `break`, and those are what goes on.
-        self.branches(cond, name, Knows::Nothing, false, &mut |fx, value, _| {
+        self.branches(cond, name, false, &mut |fx, value, _| {
             if !value {
                 return fx.false_exit(i, els, else_entries);
             }
@@ -16159,6 +16160,7 @@ impl<'a> Body<'a> {
                 }
                 let copy = self.copy(&ty);
                 let x = self.temp(ty);
+                self.operand_temps.insert(x.clone(), e.ty);
                 let p = c::Place::Loc { x: x.clone() };
                 self.expr_into(e, Dest::Place(p.clone(), e.node))?;
                 Ok(if copy {
@@ -18681,6 +18683,7 @@ impl<'a> Body<'a> {
             let e = es[i].borrow();
             let ty = self.ty(e)?;
             let x = self.temp(ty);
+            self.operand_temps.insert(x.clone(), e.ty);
             let p = c::Place::Loc { x: x.clone() };
             self.write_at(e.node, p.clone(), c::RVal::Use { o });
             args[i] = c::Arg::Val {
@@ -21261,41 +21264,35 @@ impl<'a> Body<'a> {
         };
         // a named arm, and a `matches!`, know what the guard came to
         let proved = arms.iter().any(|a| a.fact.is_some());
-        let result = self.branches(
-            guard,
-            None,
-            Knows::Outcome,
-            proved,
-            &mut |fx, value, proof| {
-                // one by reference is read through its hold
-                let bound = row.binds.iter().map(|(x, ..)| match fx.aliases.get(x) {
-                    Some(c::Place::Loc { x: hold }) => (*x, hold.clone()),
-                    _ => (*x, fx.local(*x)),
-                });
-                let found = Found::Guard {
-                    arm: row.arm,
-                    holds: value,
-                    proof,
-                    bound: bound.collect(),
-                };
-                if value {
-                    return fx.having_found(found, |fx| go(fx, arrivals));
-                }
-                let (holds, level) = (fx.alias_holds.clone(), fx.level);
-                if arm_scope {
-                    fx.leave_scope(level)?;
-                }
-                leave_arm(fx);
-                let rest = rows[1..].to_vec();
-                let result = fx.end_to(bound_from).and_then(|()| {
-                    fx.having_found(found, |fx| {
-                        fx.tree(rest, arms, exits, end, depth, dest, arrivals)
-                    })
-                });
-                (fx.alias_holds, fx.level) = (holds, level);
-                result
-            },
-        );
+        let result = self.branches(guard, None, proved, &mut |fx, value, proof| {
+            // one by reference is read through its hold
+            let bound = row.binds.iter().map(|(x, ..)| match fx.aliases.get(x) {
+                Some(c::Place::Loc { x: hold }) => (*x, hold.clone()),
+                _ => (*x, fx.local(*x)),
+            });
+            let found = Found::Guard {
+                arm: row.arm,
+                holds: value,
+                proof,
+                bound: bound.collect(),
+            };
+            if value {
+                return fx.having_found(found, |fx| go(fx, arrivals));
+            }
+            let (holds, level) = (fx.alias_holds.clone(), fx.level);
+            if arm_scope {
+                fx.leave_scope(level)?;
+            }
+            leave_arm(fx);
+            let rest = rows[1..].to_vec();
+            let result = fx.end_to(bound_from).and_then(|()| {
+                fx.having_found(found, |fx| {
+                    fx.tree(rest, arms, exits, end, depth, dest, arrivals)
+                })
+            });
+            (fx.alias_holds, fx.level) = (holds, level);
+            result
+        });
         leave_arm(self);
         result
     }
@@ -21461,7 +21458,8 @@ impl<'a> Body<'a> {
     }
 
     /// The names [`Self::capture_now`] gives the current values that `t`
-    /// reads, by number: none where one is of no local of the body.
+    /// reads, by number: none where one is of no local of the body and of no
+    /// operand held in a temporary.
     fn captured_now(&mut self, t: &c::TmTree, at: t::NodeId) -> R<Option<Vec<(u32, String)>>> {
         let mut nows = vec![];
         collect_now(t, &mut nows);
@@ -21470,25 +21468,29 @@ impl<'a> Body<'a> {
             if bound.iter().any(|(i, _)| *i == id) {
                 continue;
             }
-            let Some(l) = self.names.iter().position(|n| *n == x) else {
+            let local = self.names.iter().position(|n| *n == x);
+            let Some(ty) = local
+                .map(|l| self.locals[l].ty)
+                .or_else(|| self.operand_temps.get(&x).copied())
+            else {
                 return Ok(None);
             };
-            bound.push((id, self.capture(id, t::LocalId(l as u32), at)?));
+            bound.push((id, self.capture(id, &x, ty, at)?));
         }
         Ok(Some(bound))
     }
 
-    /// Bind the current value of the local `l`, numbered `id`, as a logical
-    /// value of the body, and give its name.
-    fn capture(&mut self, id: u32, l: t::LocalId, at: t::NodeId) -> R<String> {
+    /// Bind the current value of the local `x` of type `ty`, numbered `id`,
+    /// as a logical value of the body, and give its name.
+    fn capture(&mut self, id: u32, x: &str, ty: t::TyId, at: t::NodeId) -> R<String> {
         // the snapshot of the local's type, a shape's as a shape
-        let snap = self.tys.snapshot_type(at, self.f_local_ty(l))?;
+        let snap = self.tys.snapshot_type(at, ty)?;
         let snap = self.id(&snap);
         let ty = search::entry(self.st, snap);
         let v = self.fresh("captured");
         let value = self.id(&c::TmTree::Now {
             id,
-            x: self.local(l),
+            x: x.to_string(),
         });
         self.push(Frame::LetE {
             x: v.clone(),

@@ -1,0 +1,20 @@
+{
+  "question": "Can a simulation run while a block has a lock?",
+  "spec": [
+    "sim.check"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sim;\nuse std::sync::Mutex;\nuse std::test::TestResult;\n\nfn wrong(count: &Mutex<u32>) -> TestResult needs(&mut Suspend) {\n    using count.lock() as mut n {\n        n.* = 1;\n        sim::check(10, |world| sim::expect(true))\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

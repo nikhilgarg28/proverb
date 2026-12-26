@@ -1,0 +1,17 @@
+{
+  "question": "Does a function that lets other fibers run say so?",
+  "spec": [
+    "fiber.yield"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::task::yield_now;\n\nfn spin(rounds: u32) { for _ in 0u32..rounds { yield_now(); } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}
