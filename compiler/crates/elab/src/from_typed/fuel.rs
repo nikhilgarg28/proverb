@@ -663,6 +663,7 @@ pub fn equations(
                 (x.clone(), c::LogicalTy::Ty { r#type })
             })
             .collect();
+        let firsts = vars(&r1);
         let mut var = |x: &String| mk::var(st, x);
         let [r1, r2] = [&r1, &r2].map(|r| r.iter().map(&mut var).collect());
         let same = same.iter().map(|h| h.as_ref().map(&mut var)).collect();
@@ -678,9 +679,10 @@ pub fn equations(
         };
         let proof = match cx.cong(b)? {
             Some(p) => c::tree::tree(st, p),
+            // a body that calls no fn of the group is the same at both
             None => apps(
                 k("Eq.refl", &[1]),
-                [s.ret_at(&xs), group.body(i, &xs, vars(&recs))],
+                [s.ret_at(&xs), group.body(i, &xs, firsts)],
             ),
         };
         out.push(Def {

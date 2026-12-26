@@ -1,3 +1,4 @@
+//~ exit 42
 // A proof field may quantify, over logical values and over run-time ones, and
 // name the fields before it.
 struct Low { n: u32, pos: @(forall |k: Nat| k + 1 > 0), top: @(forall |k: u32| k >= 5 ==> k + n >= 5) }

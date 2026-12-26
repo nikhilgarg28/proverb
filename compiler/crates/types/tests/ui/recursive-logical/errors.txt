@@ -2,7 +2,7 @@ error[P0239]: `Bad` cannot appear inside a function type
   --> app/main.prvb:13:12
    |
 13 | enum Bad { B(Bad -> Prop) }
-   |            ^ this field mentions the declaration
+   |            ^ this field leads back to the declaration
    |
    = a logical type that contains itself anywhere else could describe a value that does not exist, and the logic could prove anything from it
 help: put the recursive part in a field of its own, applied to the declaration's own parameters
@@ -11,7 +11,7 @@ error[P0239]: `Worse` cannot appear as an argument of `Pred`
   --> app/main.prvb:19:14
    |
 19 | enum Worse { W(Pred<Worse>) }
-   |              ^ this field mentions the declaration
+   |              ^ this field leads back to the declaration
    |
    = a logical type that contains itself anywhere else could describe a value that does not exist, and the logic could prove anything from it
 help: put the recursive part in a field of its own, applied to the declaration's own parameters
@@ -20,26 +20,8 @@ error[P0239]: `Nest` must be applied to its own parameters
   --> app/main.prvb:23:34
    |
 23 | enum Nest<A: Logical> { Leaf(A), Deep(Nest<(A, A)>) }
-   |                                  ^^^^ this field mentions the declaration
+   |                                  ^^^^ this field leads back to the declaration
    |
    = a logical type that contains itself anywhere else could describe a value that does not exist, and the logic could prove anything from it
 help: put the recursive part in a field of its own, applied to the declaration's own parameters
-
-error[P0239]: `Even` and `Odd` mention each other
-  --> app/main.prvb:27:19
-   |
-27 | enum Even { Zero, Succ(Odd) }
-   |                   ^^^^ this field leads back to the declaration
-   |
-   = a logical type may contain itself only directly, never through another declaration
-help: declare the types as one, with a variant for each
-
-error[P0239]: `Odd` and `Even` mention each other
-  --> app/main.prvb:29:12
-   |
-29 | enum Odd { Succ(Even) }
-   |            ^^^^ this field leads back to the declaration
-   |
-   = a logical type may contain itself only directly, never through another declaration
-help: declare the types as one, with a variant for each
 

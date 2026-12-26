@@ -20,7 +20,7 @@ pub struct NoSnapshot {
     why: String,
 }
 
-/// The fields of a run-time struct, enum or union, a payload's by its
+/// The fields of a struct, enum or union, a payload's by its
 /// variant's name.
 fn fields(d: &t::TypedDecl) -> Vec<(&str, t::TyId)> {
     match &d.kind {
@@ -86,6 +86,19 @@ fn locals(d: &t::TypedDecl, e: &t::Expr) -> BTreeSet<u32> {
     walk.1
 }
 
+/// Whether the proposition `prop` of a field of the struct `d` names another
+/// field, one that holds the declaration `about`.
+fn names_field_of(d: &t::TypedDecl, prop: &t::Expr, about: &str) -> bool {
+    let t::DeclKind::Struct(s) = &d.kind else {
+        return false;
+    };
+    let named = locals(d, prop);
+    // the variables of the fields come after those of the indices
+    (s.indices.len() as u32..)
+        .zip(&s.fields)
+        .any(|(x, f)| named.contains(&x) && mentions(d, f.ty, &|q| q == about))
+}
+
 struct About<'a, 'f> {
     d: &'a t::TypedDecl,
     is: &'f dyn Fn(&str) -> bool,
@@ -118,7 +131,7 @@ impl<'a> Visit<'a> for About<'a, '_> {
     fn unread(&mut self) {}
 }
 
-/// Each of `left`, the run-time types that got no snapshot type, with those
+/// Each of `left`, the types that got no snapshot type, with those
 /// that it contains, or has a proof about, and that do the same to it, itself
 /// among them.
 pub(super) fn groups(left: &[&t::TypedDecl]) -> BTreeMap<String, BTreeSet<String>> {
@@ -375,12 +388,18 @@ fn in_term(
 }
 
 fn error(d: &t::TypedDecl, node: t::NodeId, message: String, help: String) -> Unsupported {
+    let code = match &d.kind {
+        // `types.logical.recursive.contents`, where the type declared is one
+        t::DeclKind::Struct(t::StructDecl { logical: true, .. })
+        | t::DeclKind::Enum(t::EnumDecl { logical: true, .. }) => crate::codes::RECURSIVE_PROP,
+        _ => crate::codes::NO_SNAPSHOT,
+    };
     Unsupported {
         node,
         construct: "a fact about a type that proofs cannot follow".into(),
         diagnostic: Some(SourceError {
             file: d.file,
-            code: crate::codes::NO_SNAPSHOT.0,
+            code: code.0,
             message: SourceMessage::Text(message.into()),
             help,
         }),
@@ -449,27 +468,21 @@ impl Env {
                 let entries = entries.chain(f.gives.iter().map(|g| g.ty));
                 (types.into_iter().chain(entries)).try_for_each(|ty| self.sees(d, ty))
             }
-            t::DeclKind::Struct(s) => {
+            t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => {
                 let me = d.path_of(d.path);
-                for f in &s.fields {
-                    let t::Ty::Proof(p) = d.ty(f.ty) else {
+                for (f, ty) in fields(d) {
+                    let t::Ty::Proof(p) = d.ty(ty) else {
                         continue;
                     };
                     let prop = d.term(*p);
-                    // `types.snapshot.recursive.proof`
+                    // `types.snapshot.recursive.proof`,
+                    // `types.logical.recursive.contents`
                     let group = self.unnamed.get(me);
                     let about = (group.into_iter().flatten())
                         .find(|m| is_about(d, prop, &|q| q == m.as_str()));
                     if let Some(about) = about {
-                        let (f, me) = (&f.name, short(me));
-                        // a field that the proposition names is a variable
-                        // after those of the indices
-                        let named = locals(d, prop);
-                        let mut fields = (s.indices.len() as u32..).zip(&s.fields);
-                        let own = about == d.path_of(d.path)
-                            || fields.any(|(x, g)| {
-                                named.contains(&x) && mentions(d, g.ty, &|q| q == about.as_str())
-                            });
+                        let own = about == me || names_field_of(d, prop, about);
+                        let me = short(me);
                         return Err(error(
                             d,
                             prop.node,
@@ -485,7 +498,7 @@ impl Env {
                             ),
                         ));
                     }
-                    self.sees(d, f.ty)?;
+                    self.sees(d, ty)?;
                 }
                 Ok(())
             }

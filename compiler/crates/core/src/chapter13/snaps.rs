@@ -38,7 +38,7 @@ pub struct SnapDecl {
     /// The declarations that contain each other, this one among them, in the
     /// order of their names (`types.group`); none for one that is alone.
     /// Their snapshot types are declared together.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "super::terms::omit_empty")]
     pub group: Vec<String>,
     /// Whether a field's type mentions the type itself or one of its group.
     pub recursive: bool,

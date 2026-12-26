@@ -478,7 +478,7 @@ def requiresItself (p : Proverb.Program) : Bool := Id.run do
 
 /-- Validate the complete reachable query component before any recursive query. -/
 def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
-    (required : Array TraitApplication := #[]) (omitDeclared := false) :
+    (required : Array TraitApplication := #[]) (omitDeclared := false) (definedClasses := true) :
     Except String (Proverb.Program × Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
@@ -504,7 +504,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   let some rejected := w.invalidAssociated | throw "implementation forms have not been checked"
   if state.program.traits.any (fun t => rejected.any (traitName · == t.name)) then
     throw "an associated type defined against its rule"
-  Proverb.Generics.checkDeclarations state.program
+  Proverb.Generics.checkDeclarations state.program definedClasses
   return (state.program,s,args,goals)
 
 partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
@@ -714,8 +714,8 @@ inductive RequirementFailure where
 /-- A missing requirement is distinct from unsupported query metadata.
 Only a completely validated component can return a negative requirement verdict. -/
 def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
-    (arguments : List (Ty × Bool × Bool)) (required : Array TraitApplication) :
-    Except String (Option RequirementFailure) := do
+    (arguments : List (Ty × Bool × Bool)) (required : Array TraitApplication)
+    (definedClasses := true) : Except String (Option RequirementFailure) := do
   if arguments.isEmpty && required.isEmpty then return none
   let inputs := arguments.map (·.1)
   -- A class query with no assumptions has no trait environment to import.
@@ -724,7 +724,7 @@ def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitAppli
     | .param _ | .int _ | .float _ | .char | .bool => true
     | _ => false)
   let check (omitDeclared : Bool) : Except String (Option RequirementFailure) := do
-    let (program,s,types,goals) ← build w inputs scope declared required omitDeclared
+    let (program,s,types,goals) ← build w inputs scope declared required omitDeclared definedClasses
     for ((t,(_,copy,discard)),i) in (types.zip arguments).zipIdx do
       if !(Proverb.Generics.wellFormed program s t).isOk then return some (.typeArgument i)
       if copy || discard then

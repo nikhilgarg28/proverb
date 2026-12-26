@@ -8596,7 +8596,11 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
           "logical type-index identity is not represented by the runtime reference", true)
         out := out.modify i.file fun r => { r with skipped := r.skipped.push skipped }
         continue
-      match Queries.checkRequirements w sc (boundsOf w sc) [(ty, copy, discard)] #[] with
+      let missing := Queries.checkRequirements w sc (boundsOf w sc) [(ty, copy, discard)] #[]
+      -- the value may lead back to this implementation, which is valid only
+      -- if the value has its classes
+      match missing <|> Queries.checkRequirements w sc (boundsOf w sc)
+          [(ty, copy, discard)] #[] (definedClasses := false) with
       | .ok (some (.copy _)) | .ok (some (.discard _)) =>
         out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
       | _ => pure ()

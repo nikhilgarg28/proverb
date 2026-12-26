@@ -108,8 +108,11 @@ partial def checkTargetWidth : Ty → Except String Unit
 
 /-- This pass validates all declarations, including unused implementations.
 Bodies and logical totality are separate passes; none is accepted merely
-because this pass establishes a dictionary's shape. -/
-def checkDeclarations (p : Program) : Except String Unit := do
+because this pass establishes a dictionary's shape. Without `definedClasses`
+it leaves out whether an implementation's types have the classes their trait
+asks for: a type may lead back to the implementation that defines it, and the
+question is then asked with the rest of the declarations in place. -/
+def checkDeclarations (p : Program) (definedClasses := true) : Except String Unit := do
   for f in p.fns do
     for t in f.ret :: ((f.params ++ f.needs).map (·.ty) ++ f.gives.map (·.2)) do checkTargetWidth t
   for d in p.structs do
@@ -194,7 +197,7 @@ def checkDeclarations (p : Program) : Except String Unit := do
         throw s!"{d.name}::{a.name}: wrong logical parameter count"
       unique "associated logical parameter" (d.indices ++ value.indices)
       wellFormed p (implScope d) value.value
-      if a.copy || a.discard then
+      if definedClasses && (a.copy || a.discard) then
         let c ← classes p (implScope d) [] value.value
         if a.copy && !c.copy then throw s!"{d.name}::{a.name}: Copy is required"
         if a.discard && !c.discard then throw s!"{d.name}::{a.name}: Discard is required"

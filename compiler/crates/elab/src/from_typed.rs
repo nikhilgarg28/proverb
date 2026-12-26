@@ -333,7 +333,8 @@ pub struct Env {
     /// not use all of them: it takes no more of their variables
     /// ([`used_params`]).
     pub used_params: LayeredMap<String, used_params::UsedParams>,
-    /// The run-time types that have no snapshot type, by path, each with the
+    /// The run-time types that have no snapshot type, and the logical ones
+    /// whose fields do not lower, by path, each with the
     /// group it is declared in, itself among them, and, of those that contain
     /// themselves in a way proofs cannot follow, what keeps them from having
     /// one ([`no_snapshot`]).
@@ -1017,7 +1018,7 @@ pub struct LogicalAdt {
     /// Whether a field has the type inside another, or one that contains it:
     /// its recursor then has a motive for more than one type, and a `match`
     /// is written with a definition by it (`core.decl.inductive.cases`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub nested: bool,
 }
 
@@ -2244,6 +2245,14 @@ impl Env {
         let unnamed = layouts.unnamed.iter().map(|(_, d)| *d);
         let unnamed: Vec<&t::TypedDecl> = unnamed.chain(layouts.pending.iter().copied()).collect();
         env.unnamed.extend(no_snapshot::groups(&unnamed));
+        // a logical one may be left because its proof is about itself
+        // (`types.logical.recursive.contents`), and what contains it need not
+        // be left
+        if !layouts.unshaped.is_empty() {
+            let groups = no_snapshot::groups(&aggregates);
+            let left = layouts.unshaped.iter().map(|d| d.path_of(d.path));
+            (env.unnamed).extend(left.map(|path| (path.to_string(), groups[path].clone())));
+        }
         let explained = no_snapshot::explain(&env, &unnamed);
         env.no_snapshot.extend(explained);
         // Only unresolved witnesses can depend on the receiver's field
@@ -6973,13 +6982,14 @@ fn logical_cycles(
             }
         }
     }
-    if let Some(error) = cycles::lacks_measure(env, p, st, &path, &defs) {
-        return Err(error);
-    }
     let declared = path.iter().any(|&i| i >= first_proposition);
     let by_strategy = path
         .iter()
         .any(|&i| asked(i).iter().any(|i| path.contains(i)));
+    // a measure allows calls, not a proof by a fact that is being proved
+    if !by_strategy && let Some(error) = cycles::lacks_measure(env, p, st, &path, &defs) {
+        return Err(error);
+    }
     // a fn, its equation and the proofs in its signature are written at one
     // place: one step of the chain
     let place = |i: usize| defs[i].1.ok_or(defs[i].0);

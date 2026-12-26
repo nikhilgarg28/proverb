@@ -3521,15 +3521,14 @@ fn a_name_inside_a_type_argument_orders_the_definitions() {
     }
 }
 
-/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
-/// and not built yet: a match on one says so, and is not a program that
-/// Core rejects.
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`),
+/// and a match gives its parts.
 #[test]
-fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
-    expect_source_error(
+fn a_match_on_a_type_recursive_in_a_tuple_takes_its_parts() {
+    expect_accepted(
         "#[derive(Logical)] enum T { N, C((Nat, T)) } \
-         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
-        "P0300",
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(p) => p.0 } } \
+         logic fn first() -> @(g(T::C((3, T::N))) === 3) { prove!(g(T::C((3, T::N))) === 3) by compute }",
     );
 }
 

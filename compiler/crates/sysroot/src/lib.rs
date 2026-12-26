@@ -820,6 +820,7 @@ mod tests {
             };
             for (name, after) in [("First", None), ("Second", Some("first"))] {
                 p.inductives.push(Inductive {
+                    group: vec![],
                     name: name.into(),
                     params: 0,
                     r#type: Term::Sort { level: 1 }.into(),

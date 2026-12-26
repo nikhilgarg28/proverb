@@ -367,12 +367,11 @@ types-class/structural-written-eq.accept.prvb: P0206
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
-types-groups/logical-function-of-other.reject.prvb: P0239 P0239
-types-groups/logical-group.accept.prvb: P0239 P0239
-types-groups/logical-proof-about-other.reject.prvb: P0239 P0239
-types-groups/logical-through-list.accept.prvb: P0239 P0239
+types-groups/logical-function-of-other.reject.prvb: P0239
 types-groups/other-arguments.reject.prvb: P0237 P0237
 types-groups/other-parameters.reject.prvb: P0239 P0239
+types-groups/runtime-and-logical.reject.prvb: P0239
+types-groups/through-associated-type.accept.prvb: P0225
 types-logical/aggregate-model-visibility.reject.prvb: P0204
 types-logical/enum-model-annotations-variant-2.reject.prvb: P0225
 types-logical/enum-model-annotations.reject.prvb: P0225
@@ -403,7 +402,6 @@ types-logical/pointer-snapshots-target-width-variant-2.reject.prvb: P0200
 types-logical/pointer-snapshots-target-width-variant-3.reject.prvb: P0200
 types-logical/record-snapshot-ranges-variant-5.reject.prvb: P0200
 types-logical/record-snapshot-visibility.reject.prvb: P0204
-types-logical/recursive-mutual.reject.prvb: P0239 P0239
 types-logical/recursive-negative.reject.prvb: P0239
 types-logical/recursive-non-uniform.reject.prvb: P0239
 types-logical/snapshot-annotations.reject.prvb: P0225
