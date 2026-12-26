@@ -3693,17 +3693,17 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
         let Some(path) = bound.child(K::PathType) else {
             continue;
         };
-        match last_segment(path)
-            .and_then(|n| reader.def(file, n.index()))
-            .and_then(|d| std_name(Some(d)))
-            .map(|(name, _, _)| name)
-        {
+        let def = last_segment(path).and_then(|n| reader.def(file, n.index()));
+        if let Some(Def::Item(id)) = def {
+            class.derives_drop |= !bang && reader.is_lang(id, "drop");
+            continue;
+        }
+        match def.and_then(|d| std_name(Some(d))).map(|(name, _, _)| name) {
             Some("Copy") => class.copy = true,
             Some("Discard") if bang => class.not_discard = true,
             Some("Logical") => class.logical = true,
             Some("Phantom") => class.phantom = true,
             Some("Ambient") if !bang => class.ambient = true,
-            Some("Drop") if !bang => class.derives_drop = true,
             Some("Literal") if !bang => class.literal = true,
             _ => {}
         }

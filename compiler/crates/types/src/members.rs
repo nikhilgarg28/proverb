@@ -81,7 +81,8 @@ fn required(
     for a in &tr.associated {
         let provided = match imp.associated.iter().find(|own| own.name == a.name) {
             Some(own) => own.value.is_some(),
-            None => a.value.is_some(),
+            // by the trait's default, or worked out (`values.drop.derive`)
+            None => a.value.is_some() || imp.associated_value(&a.name).is_some(),
         };
         if !provided {
             missing.push((

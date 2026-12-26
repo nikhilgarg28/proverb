@@ -953,7 +953,7 @@ impl<'s> Solver<'s> {
         Some(interface) == self.sigs.drop_trait
             && (parts.first()).is_some_and(|&t| match store.kind(t) {
                 Kind::Param(_) | Kind::Associated(..) => false,
-                _ => ending(store, self.sigs, t) == Some(Ending::Free),
+                _ => ending(store, self.sigs, &self.assumed, t) == Some(Ending::Free),
             })
     }
 
@@ -1581,7 +1581,7 @@ pub(crate) fn drops_called(
         }
         let open = matches!(store.kind(ty), Kind::Param(_) | Kind::Associated(..));
         if !open {
-            if ending(store, sigs, ty) != Some(Ending::Called) {
+            if ending(store, sigs, assumed, ty) != Some(Ending::Called) {
                 continue;
             }
             if !matches!(store.kind(ty), Kind::Adt(item, _) if sigs.drop_impl(item).is_some()) {

@@ -205,7 +205,7 @@ pub struct Env {
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (LayeredVec<c::StructDecl>, LayeredVec<c::EnumDecl>),
-    /// The `drop` function of each `Drop` implementation, by path
+    /// The `drop` of the trait `Drop` and of each implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: LayeredSet<String>,
     /// Proof-only aggregates containing a typed snapshot record, transitively.
@@ -1674,6 +1674,10 @@ impl Env {
                         Some("fungible") => env.fungible = Some(path.to_string()),
                         Some("scope") => env.scope_trait = Some(path.to_string()),
                         Some("scope_mut") => env.scope_trait_mut = Some(path.to_string()),
+                        Some("drop") => {
+                            let own = tr.members.iter().map(|(_, m)| d.path_of(*m).to_string());
+                            env.drop_fns.extend(own);
+                        }
                         _ => {}
                     }
                     traits.push((d, tr));
@@ -3458,7 +3462,7 @@ fn elaborate_with_reads(
                         Ok((x.name.clone(), c::LogicalTy::Ty { r#type }))
                     })
                     .collect::<R<_>>()?,
-                plain: !s.linear && !s.drops,
+                plain: !s.linear && (!s.drops || s.derived_drop),
                 linear: s.linear,
                 copy: s.copy,
                 fields,
@@ -3493,7 +3497,7 @@ fn elaborate_with_reads(
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
                 variants,
-                plain: !e.linear && !e.drops,
+                plain: !e.linear && (!e.drops || e.derived_drop),
                 linear: e.linear,
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
@@ -12481,16 +12485,18 @@ impl<'a> Body<'a> {
     }
 
     /// The end of a drop's whole `self` (`core.check.drop-def`): the drops
-    /// of its fields, in declaration order, after opening it, and nothing
-    /// when every field is plain.
+    /// of its fields, in declaration order, after opening it, or of the
+    /// payload of an enum, and nothing when every one is plain.
     fn drop_fields(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
-        if let c::Ty::Named { name, .. } = ty
+        if let c::Ty::Named { name, args, .. } = ty
             && declared(&self.tys.env.adts.1, name).is_some()
         {
-            // Core ends a drop's `self` only whole or open, never moved
-            // apart by a `case`, so an enum's payloads cannot be dropped
-            // here.
-            return unsupported(self.at, "a `Drop` implementation for an enum");
+            // a `case` moves the payload out, and with it all of `self`
+            return if self.plain(ty) {
+                Ok(())
+            } else {
+                self.consume_enum(p, name, args)
+            };
         }
         let fields = self.fields_of(ty)?;
         if fields.iter().all(|(_, u)| self.plain(u)) {
@@ -12633,13 +12639,40 @@ impl<'a> Body<'a> {
         s.or(e)?.as_deref()
     }
 
-    /// Drop every owned local in scope, latest first, before a return.
+    /// Whether the `Drop` of the type was derived: it does what dropping the
+    /// parts would, so that a value may be taken apart
+    /// (`values.drop.derive`).
+    fn derives_drop(&self, ty: &c::Ty) -> bool {
+        let c::Ty::Named { name, .. } = ty else {
+            return false;
+        };
+        let env = self.tys.env;
+        declared(&env.adts.0, name).is_some_and(|d| d.derived_drop)
+            || declared(&env.adts.1, name).is_some_and(|d| d.derived_drop)
+    }
+
+    /// Drop every owned local in scope before a return.
     fn drop_all(&mut self) -> R<()> {
-        let xs: Vec<String> = self.seg.flow.scope.clone();
-        for x in xs.iter().rev() {
-            self.drop_local(x)?;
+        for x in self.ends_from(0) {
+            self.drop_local(&x)?;
         }
         Ok(())
+    }
+
+    /// The locals declared after the first `depth` in the order they end
+    /// (`values.drop.order`): latest first, but for the permissions, which
+    /// a `drop` may borrow until the others are gone.
+    fn ends_from(&self, depth: usize) -> Vec<String> {
+        let mut classes = self.tys.env.classes(&self.scope);
+        let (last, mut order): (Vec<String>, Vec<String>) = (self.seg.flow.scope[depth..].iter())
+            .rev()
+            .cloned()
+            .partition(|x| {
+                (self.owned.get(x))
+                    .is_none_or(|ty| self.drop_impl(ty).is_none() && classes.phantom(ty))
+            });
+        order.extend(last);
+        order
     }
 
     /// The drop of the whole value in `p` (`elab.table`): nothing for a
@@ -12777,7 +12810,7 @@ impl<'a> Body<'a> {
     /// moved nothing out leaves the value whole; a missing field is an
     /// error. Whether `p` was closed.
     fn close_to_end(&mut self, p: &c::Place, ty: &c::Ty, open: &Opened) -> R<bool> {
-        if self.drop_impl(ty).is_none() {
+        if self.drop_impl(ty).is_none() || self.derives_drop(ty) {
             return Ok(false);
         }
         if all_there(open) {
@@ -13403,11 +13436,10 @@ impl<'a> Body<'a> {
         self.join(j, &base.scope, &arrivals, rest)
     }
 
-    /// End every local declared after the first `depth`, latest first.
+    /// End every local declared after the first `depth`.
     fn end_to(&mut self, depth: usize) -> R<()> {
-        let xs: Vec<String> = self.seg.flow.scope[depth..].to_vec();
-        for x in xs.iter().rev() {
-            self.end(x)?;
+        for x in self.ends_from(depth) {
+            self.end(&x)?;
         }
         Ok(())
     }

@@ -1247,7 +1247,8 @@ structure EnumDecl where
   name : String
   typeParams : List TyParam := []
   variants : List (String × List Ty)
-  /-- Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+  /-- Declared with no cleanup of its own: not `!Discard`, and no `Drop` but
+  a derived one. The enum is
   plain when this holds and its payloads' types are plain. -/
   plain : Bool := false
   /-- The enum itself is declared `!Discard`, independently of its payloads. -/
@@ -1296,7 +1297,8 @@ structure StructDecl where
   from the source: a proof field's snapshot is the proof
   (`types.logical.snapshot`). -/
   proofs : List String := []
-  /-- Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+  /-- Declared with no cleanup of its own: not `!Discard`, and no `Drop` but
+  a derived one. The struct is
   plain when this holds and its fields' types are plain. -/
   plain : Bool := false
   /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
@@ -5904,16 +5906,17 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
   -- A `Drop` implementation's `drop` (`core.check.drop-def`): a function
   -- written `fn drop(self: &mut T, ..)` for the type at its own parameters,
-  -- with the same bounds, of a type declared with cleanup. It borrows what it
+  -- with the same bounds, of a type declared with cleanup unless the
+  -- implementation is derived. It borrows what it
   -- needs, and may ask `Drop` of a parameter marked `?Discard`
   -- (`values.drop.param`).
-  let drops := P.structs.map (fun d => (d.name, d.typeParams, d.drop, d.plain))
-    ++ P.enums.map (fun d => (d.name, d.typeParams, d.drop, d.plain))
-  for (name, ps, drop, plain) in drops do
+  let drops := P.structs.map (fun d => (d.name, d.typeParams, d.drop, d.plain, d.derivedDrop))
+    ++ P.enums.map (fun d => (d.name, d.typeParams, d.drop, d.plain, d.derivedDrop))
+  for (name, ps, drop, plain, derived) in drops do
     let some f := drop | continue
     let bad := fun (detail : String) =>
       (throw { decl := name, rule := "core.check.drop-def", detail } : Chk Unit)
-    if plain then bad "a type with a Drop implementation is declared with no cleanup"
+    if plain != derived then bad "a type is declared with cleanup of its own where its Drop implementation is not derived"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (·.arg)) [] (boundsEv ps)
     let binder := fun (q : TyParam) => (q.name, q.const, q.maybeLinear, q.copy)

@@ -2468,7 +2468,7 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
         Some("is a logical type, which has no value in the compiled program")
     } else if adt.not_discard {
         Some("is also declared `!Discard`")
-    } else if sigs.drop_impl(adt.item).is_some() {
+    } else if !adt.derives_drop && sigs.drop_impl(adt.item).is_some() {
         Some("also implements `Drop`, which would never run for a constant")
     } else {
         None
@@ -2597,7 +2597,7 @@ fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
 /// (`values.drop.discard`). `None`: not known here.
 fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
     let mut store = ty::Types::new(&sigs.interner);
-    dropping::ending(&mut store, sigs, t).map(|e| e != dropping::Ending::Free)
+    dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
 }
 
 /// What the class a struct or enum declares requires of its fields

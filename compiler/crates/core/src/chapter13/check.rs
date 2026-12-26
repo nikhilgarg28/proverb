@@ -7901,26 +7901,29 @@ type Dropped<'p> = (
     &'p Vec<super::TyParam>,
     &'p Option<String>,
     bool,
+    bool,
 );
 
 fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
-    (&d.name, &d.type_params, &d.drop, d.plain)
+    (&d.name, &d.type_params, &d.drop, d.plain, d.derived_drop)
 }
 
 fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
-    (&d.name, &d.type_params, &d.drop, d.plain)
+    (&d.name, &d.type_params, &d.drop, d.plain, d.derived_drop)
 }
 
 /// A `Drop` implementation's `drop` (`core.check.drop-def`): a function
 /// written `fn drop(self: &mut T, ..)` for the type at its own parameters,
-/// with the same bounds, of a type declared with cleanup. It borrows what it
-/// needs, and may ask `Drop` of a parameter marked `?Discard`
+/// with the same bounds, of a type declared with cleanup unless the
+/// implementation is derived. It borrows what it needs, and may ask `Drop` of a parameter marked `?Discard`
 /// (`values.drop.param`, `Kernel.Program.check`).
-fn drop_ok(p: &Program, functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<()> {
+fn drop_ok(p: &Program, functions: &Functions, (name, ps, drop, plain, derived): Dropped<'_>) -> Chk<()> {
     let Some(f) = drop else { return Ok(()) };
     let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
-    if plain {
-        return bad("a type with a Drop implementation is declared with no cleanup");
+    if plain != derived {
+        return bad(
+            "a type is declared with cleanup of its own where its Drop implementation is not derived",
+        );
     }
     let Some(sig) = functions.ordinary_by_name(f).map(|r| r.sig) else {
         return bad("its drop is not a function of the program");

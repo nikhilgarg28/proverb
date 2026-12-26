@@ -969,7 +969,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// go (`values.drop.discard`).
     pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
         let ty = self.final_type(ty);
-        ending(&mut self.tys, self.cx.sigs, ty) == Some(Ending::Linear)
+        ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
     }
 
     /// Whether values of `ty` are copied rather than moved.

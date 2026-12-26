@@ -22,15 +22,27 @@ pub(crate) enum Ending {
 /// passes.
 const DEPTH: usize = 64;
 
-/// How values of `t` end. `None`: not known here. A type parameter counts
-/// as `Discard`, since one marked `?Discard` does not count
+/// The bounds in scope where a type is read.
+type Bounds<'a> = &'a [TraitApplication];
+
+/// How values of `t` end where `bounds` are in scope. `None`: not known
+/// here. A type parameter ends as its bound by `Drop` says, and without one
+/// counts as `Discard`, since one marked `?Discard` does not count
 /// (`types.class.discard.param`).
-pub(crate) fn ending(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<Ending> {
-    walk(store, sigs, t, DEPTH)
+pub(crate) fn ending(
+    store: &mut impl Store,
+    sigs: &Sigs,
+    bounds: Bounds<'_>,
+    t: Ty,
+) -> Option<Ending> {
+    walk(store, sigs, bounds, t, DEPTH)
 }
 
-fn walk<S: Store>(store: &mut S, sigs: &Sigs, t: Ty, depth: usize) -> Option<Ending> {
+fn walk<S: Store>(store: &mut S, sigs: &Sigs, bounds: Bounds<'_>, t: Ty, depth: usize) -> Option<Ending> {
     let depth = depth.checked_sub(1)?;
+    if asks(sigs, bounds, t) {
+        return Some(Ending::Called);
+    }
     match store.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str | Kind::Never => {
             Some(Ending::Free)
@@ -41,8 +53,8 @@ fn walk<S: Store>(store: &mut S, sigs: &Sigs, t: Ty, depth: usize) -> Option<End
         Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => {
             Some(Ending::Free)
         }
-        Kind::Tuple(l) => worst(store, sigs, types(store, l), depth),
-        Kind::Array(e, _) | Kind::Slice(e) => walk(store, sigs, e, depth),
+        Kind::Tuple(l) => worst(store, sigs, bounds, types(store, l), depth),
+        Kind::Array(e, _) | Kind::Slice(e) => walk(store, sigs, bounds, e, depth),
         Kind::Adt(id, l) => {
             let adt = sigs.adts.get(&id)?;
             if adt.not_discard {
@@ -55,13 +67,13 @@ fn walk<S: Store>(store: &mut S, sigs: &Sigs, t: Ty, depth: usize) -> Option<End
                     .filter(|b| Some(b.interface) == sigs.drop_trait)
                     .map(|b| store.subst(b.receiver, &args))
                     .collect();
-                if worst(store, sigs, bounded, depth)? == Ending::Linear {
+                if worst(store, sigs, bounds, bounded, depth)? == Ending::Linear {
                     return Some(Ending::Linear);
                 }
                 let free = ["Needs", "NeedsMut", "Gives"].into_iter().all(|name| {
                     imp.associated_value(name).is_none_or(|value| {
                         let value = store.subst(value, &args);
-                        partless(store, sigs, value, depth)
+                        partless(store, sigs, bounds, value, depth)
                     })
                 });
                 return Some(if free { Ending::Free } else { Ending::Called });
@@ -74,7 +86,7 @@ fn walk<S: Store>(store: &mut S, sigs: &Sigs, t: Ty, depth: usize) -> Option<End
                 .collect();
             // no `drop` is supplied for it, so one with a part that needs
             // something to end is taken apart (`values.drop.discard`)
-            worst(store, sigs, open, depth).map(|end| match end {
+            worst(store, sigs, bounds, open, depth).map(|end| match end {
                 Ending::Free => Ending::Free,
                 Ending::Called | Ending::Linear => Ending::Linear,
             })
@@ -110,11 +122,17 @@ fn types(store: &impl Store, l: List) -> Vec<Ty> {
     (0..store.len(l)).map(|i| store.at(l, i)).collect()
 }
 
+/// Whether only a bound by `Drop` says how a value of `t` ends
+/// (`values.drop.param`).
+fn asks(sigs: &Sigs, bounds: Bounds<'_>, t: Ty) -> bool {
+    (bounds.iter()).any(|b| Some(b.interface) == sigs.drop_trait && b.receiver == t)
+}
+
 /// How a value ends that has a part of each of these types.
-fn worst<S: Store>(store: &mut S, sigs: &Sigs, parts: Vec<Ty>, depth: usize) -> Option<Ending> {
+fn worst<S: Store>(store: &mut S, sigs: &Sigs, bounds: Bounds<'_>, parts: Vec<Ty>, depth: usize) -> Option<Ending> {
     let mut all = Some(Ending::Free);
     for t in parts {
-        match walk(store, sigs, t, depth) {
+        match walk(store, sigs, bounds, t, depth) {
             Some(Ending::Linear) => return Some(Ending::Linear),
             found => all = all.zip(found).map(|(x, y)| x.max(y)),
         }
@@ -125,22 +143,20 @@ fn worst<S: Store>(store: &mut S, sigs: &Sigs, parts: Vec<Ty>, depth: usize) -> 
 /// Whether a list of permissions has no parts (`perm.tuple.parts`), so that
 /// nothing has to be in scope for it. What a type that is let go freely has
 /// no `drop` of its own for is such a list.
-fn partless<S: Store>(store: &mut S, sigs: &Sigs, t: Ty, depth: usize) -> bool {
+fn partless<S: Store>(store: &mut S, sigs: &Sigs, bounds: Bounds<'_>, t: Ty, depth: usize) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
         return false;
     };
     let kind = store.kind(t);
     match kind {
-        Kind::Tuple(l) => (types(store, l).into_iter()).all(|t| partless(store, sigs, t, depth)),
+        Kind::Tuple(l) => (types(store, l).into_iter()).all(|t| partless(store, sigs, bounds, t, depth)),
         Kind::Adt(_, l) if sigs.merged(kind) => {
-            (types(store, l).into_iter()).all(|t| partless(store, sigs, t, depth))
+            (types(store, l).into_iter()).all(|t| partless(store, sigs, bounds, t, depth))
         }
         Kind::Associated(id, _, l, _) if Some(id) == sigs.drop_trait => {
             // what a parameter needs depends on the type it is given
-            types(store, l).first().is_some_and(|&t| {
-                !matches!(store.kind(t), Kind::Param(_) | Kind::Associated(..))
-                    && walk(store, sigs, t, depth) == Some(Ending::Free)
-            })
+            (types(store, l).first())
+                .is_some_and(|&t| walk(store, sigs, bounds, t, depth) == Some(Ending::Free))
         }
         _ => false,
     }

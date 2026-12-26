@@ -1773,7 +1773,8 @@ pub struct EnumDecl {
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,
-    /// Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+    /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
+    /// but a derived one. The enum is
     /// plain when this holds and every payload is plain.
     #[serde(default)]
     pub plain: bool,
@@ -1822,7 +1823,8 @@ pub struct StructDecl {
     /// (`types.logical.snapshot`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub proofs: Vec<String>,
-    /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+    /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
+    /// but a derived one. The struct is
     /// plain when this holds and every field is plain.
     pub plain: bool,
     /// Declared `!Discard`: an open place of it keeps an enclosing
