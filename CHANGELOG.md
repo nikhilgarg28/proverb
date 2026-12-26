@@ -144,6 +144,14 @@ only the current rules; the history lives here.
 
 ## 2026-12-24
 
+### A loop keeps what is known of the fields it does not write (RFC 0125, accepted, being built)
+
+- A join point and a loop list the fields written, such as `p.x`, instead of
+  the whole struct (`core.check.join`, `core.check.loop`, `elab.join`). What is
+  known of `p.y` stays known after a loop that writes only `p.x`
+  (`logic.version`). Before, the loop forgot it, and an `if` carried one fact
+  for each field it had not written.
+
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
 
 - Before, the limit was 32 of each (`logic.hole.linear.facts`). A loop unrolled
