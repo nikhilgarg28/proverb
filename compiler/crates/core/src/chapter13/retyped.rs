@@ -53,7 +53,6 @@ impl<'a> Retyped<'a> {
             }};
         }
         if !same!(
-            has_marks,
             pointer_width,
             scalar_align,
             erased_fns,

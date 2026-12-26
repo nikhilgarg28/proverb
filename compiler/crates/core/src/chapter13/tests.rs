@@ -659,7 +659,11 @@ fn models_of_struct_and_enum_values_reduce() {
         r#type: s1().into(),
         ctors: vec![Ctor {
             name: "Grid.model.mk".into(),
-            r#type: pi(kapp(kc("List"), kc("Pair.model")), kc("Grid.model")).into(),
+            r#type: pi(
+                kapp(super::kernel::kc("List", &[1]), kc("Pair.model")),
+                kc("Grid.model"),
+            )
+            .into(),
         }],
         after: None,
     });

@@ -1580,7 +1580,6 @@ def SnapDecl.variantsAt (d : SnapDecl) (args : List KTm) : List (String × Field
 
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
-  hasMarks : Bool := false
   env : Lean.Environment
   /-- A missing header denotes the original 64-bit corpus. -/
   pointerWidth? : Option Nat := none
@@ -1908,11 +1907,11 @@ def anyConst (skeleton : String) : String := "Any#" ++ skeleton
 (`core.any.kernel`): a definition whose body the kernel does not unfold,
 so nothing is known of its values but equality. It is a definition, not an
 axiom: its body is `PUnit`. -/
-def anyDefinition (skeleton : String) (n : Nat) (marked : Bool := false) : ProofKernel.Definition :=
+def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
   let tele (mk : KTerm → KTerm → KTerm) (body : KTerm) :=
-    (List.range n).foldr (fun i b => mk (.sort (if marked then .param i else 1)) b) body
+    (List.range n).foldr (fun i b => mk (.sort (.param i)) b) body
   { name := anyConst skeleton
-    levelParams? := if marked then some n else none
+    levelParams? := some n
     type := tele .pi (.sort 1)
     value := tele .lam (.constant "PUnit" [1])
     opaqueBody := true }
@@ -2162,7 +2161,6 @@ partial def slotOrder (P : Program) (slots : List (String × Bound)) : List (Str
 /-- Two independent universe parameters per mark. Fixed associated
 types use their binding and introduce no parameters (core.level). -/
 def Program.levelVars (P : Program) : List String := Id.run do
-  unless P.hasMarks do return []
   let mut vars := (P.scope.filter (·.anyLevel)).map (·.name)
   for q in P.scope do
     for (key, b) in slotOrder P (boundSlots P q) do
@@ -3103,7 +3101,7 @@ partial def shapeWithin (P : Program) : Nat → Ty → Option Shape
   | fuel + 1, T@(.any ..) => do
     let (skeleton, holes) ← anySkeleton (normTy P T)
     let args := holes.map fun H => Shape.asType (shapeWithin P fuel H)
-    let us := if P.hasMarks then args.map P.typeLevel else []
+    let us := args.map P.typeLevel
     some (.scalar (apps (c (anyConst skeleton) us) args))
   | _, _ => none
 
@@ -4023,7 +4021,7 @@ def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KT
 /-- Check both images even for unused arguments. A proof type (Sort 0)
 counts as ordinary. Lowering and inference must succeed at either mark. -/
 def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : List Ty) : Bool :=
-  !P.hasMarks || Id.run do
+  Id.run do
     let L := scopeContext P ++ L
     let (names, types) := telescope P.types L
     for (q, T) in ps.zip ts do
@@ -4038,6 +4036,14 @@ def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : 
         if let some tr := P.traits.find? (·.name == n) then
           if tr.assocs.contains a && !tr.markedAssocs.contains a &&
               implementsTy P receiver n args then continue
+      -- A runtime type with no snapshot or model has no logical
+      -- argument. Any image supplied must still lower and type-check.
+      if (shapeOfTy P fuel T).isNone && (modelOfTy P fuel T).isNone then
+        match T with
+        | .fnPtr .. | .externFn .. => continue
+        | .named n .. =>
+          if P.structs.any (·.name == n) || P.enums.any (·.name == n) then continue
+        | _ => return false
       for A in [image P T, modelImage P T] do
         let .ok a := lower P.types L names [] A | return false
         let .ok (.sort u) := inferUnder P types a | return false
@@ -4049,7 +4055,7 @@ def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : 
 partial def evidenceLevelsOk (P : Program) : Ev → Bool
   | .bound .. => true
   | .impl n ts _ es =>
-    !P.hasMarks || ((P.implNamed n).any fun i => levelsOk P i.indices i.typeParams ts) &&
+    ((P.implNamed n).all fun i => levelsOk P i.indices i.typeParams ts) &&
       es.all (evidenceLevelsOk P)
 
 /-- Two terms under the telescope are equal for the kernel: `a` is given
@@ -5041,7 +5047,8 @@ partial def typeLevelsOk (P : Program) (L : List (String × KTy)) : Ty → Bool
   | .tuple ts .. => ts.all (typeLevelsOk P L)
   | .fnPtr _ ts r | .externFn ts r => (r :: ts).all (typeLevelsOk P L)
   | .any bs _ body =>
-    (bs.all fun b => b.1.all fun e => e.2.all (typeLevelsOk P L)) && typeLevelsOk P L body
+    let under := P.inAny bs
+    (bs.all fun b => b.1.all fun e => e.2.all (typeLevelsOk under L)) && typeLevelsOk under L body
   | _ => true
 
 
@@ -5055,7 +5062,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   convTy L _ T U := convTyIn P L T U
   levelsOk := levelsOk P
   writtenLevelsOk L stmt :=
-    !P.hasMarks || (match stmt with
+    (match stmt with
       | .var _ t _ | .openAny _ t .. => [t]
       | .assign _ r _ => rvalTys r
       | .holdCall _ f args .. => targetTys f ++ argsTys args
@@ -5728,7 +5735,7 @@ def Program.prepareTypes (P : Program) : Chk Program := do
     match anySkeleton (normTy P T) with
     | some (skeleton, holes) =>
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
-      else acc ++ [anyDefinition skeleton holes.length P.hasMarks]
+      else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
   let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
   let keys := keys.filter fun k => !P.definitions.any fun d =>
@@ -5786,34 +5793,41 @@ where
 no bounds and no marks, and a trait's member takes none. -/
 def Program.constsOk (P : Program) : Chk Unit := do
   let ok (decl : String) (scope : List TyParam) (tys : List Ty) (args : List Ty := [])
-      (signature : Option (FnSig KTm KTy) := none) (inBody := false) : Chk Unit := do
+      (signature : Option (FnSig KTm KTy) := none) (inBody := false)
+      (record? : Option StructDecl := none) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
     if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.copy || q.phantom || q.anyLevel) then
       bad "a const parameter with a bound or a mark"
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
-    if P.hasMarks then
-      let under := { P with scope }
-      let fits := match signature with
+    let under := { P with scope }
+    let fits := match signature with
+      | none => match record? with
         | none => tys.all (typeLevelsOk under [])
-        | some sig =>
-          let L := (CoreSpec.entryState (logic under) sig).logic
-          tys.zipIdx.all fun (t,i) =>
-            let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
-                       else L ++ sig.gives.take sig.results
-            typeLevelsOk under ctx t
-      unless fits && (bounds ++ if inBody then [] else args).all (typeLevelsOk under []) do
-        throw { decl, rule := "core.level.check", detail := "an argument of a type has the wrong level" }
-      for q in scope do
-        for b in q.bounds do
-          if let some t := P.traits.find? (·.name == b.trait) then
-            unless levelsOk under [] t.lead (.param q.name :: b.args) do
-              throw { decl, rule := "core.level.check", detail := "a trait argument has the wrong level" }
-            for (n, U) in b.bindings do
-              unless levelsOk under [] [{ name := n, anyLevel := t.markedAssocs.contains n }] [U] do
-                throw { decl, rule := "core.level.check", detail := "a fixed associated type has the wrong level" }
+        | some d => Id.run do
+          let mut L := d.indices
+          for (x, t) in d.fields do
+            unless typeLevelsOk under L t do return false
+            L := L ++ [(x, (logic under).snap t)]
+          return true
+      | some sig =>
+        let L := (CoreSpec.entryState (logic under) sig).logic
+        tys.zipIdx.all fun (t,i) =>
+          let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
+                     else L ++ sig.gives.take sig.results
+          typeLevelsOk under ctx t
+    unless fits && (bounds ++ if inBody then [] else args).all (typeLevelsOk under []) do
+      throw { decl, rule := "core.level.check", detail := "an argument of a type has the wrong level" }
+    for q in scope do
+      for b in q.bounds do
+        if let some t := P.traits.find? (·.name == b.trait) then
+          unless levelsOk under [] t.lead (.param q.name :: b.args) do
+            throw { decl, rule := "core.level.check", detail := "a trait argument has the wrong level" }
+          for (n, U) in b.bindings do
+            unless levelsOk under [] [{ name := n, anyLevel := t.markedAssocs.contains n }] [U] do
+              throw { decl, rule := "core.level.check", detail := "a fixed associated type has the wrong level" }
     unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
       bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
-  for d in P.structs do ok d.name d.typeParams (d.fields.map (·.2)) (d.align.map .const).toList
+  for d in P.structs do ok d.name d.typeParams (d.fields.map (·.2)) (d.align.map .const).toList (record? := some d)
   for d in P.enums do ok d.name d.typeParams (d.variants.flatMap (·.2))
   for d in P.statics do ok d.name [] [d.ty]
   for t in P.traits do
@@ -5953,9 +5967,8 @@ def Program.check (P : Program) : Chk Unit := do
   for t in P.traits do
     for (m, sig) in t.members do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
-  if !P.hasMarks then P.constsOk
   let P ← P.prepareTypes
-  if P.hasMarks then P.constsOk
+  P.constsOk
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
     throw { decl, rule := "core.syntax.decls", detail }

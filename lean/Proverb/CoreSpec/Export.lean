@@ -383,7 +383,6 @@ deriving instance ToJson, FromJson for ScalarAlign
 
 /-- A program without the kernel's environment. -/
 structure Exported where
-  hasMarks? : Option Bool := none
   pointerWidth? : Option Nat := none
   /-- Written where some scalar is not aligned to its size. -/
   scalarAlign? : Option ScalarAlign := none
@@ -404,14 +403,14 @@ structure Exported where
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
-  { hasMarks? := if P.hasMarks then some true else none, pointerWidth? := P.pointerWidth?, scalarAlign? := if P.scalarAlign == {} then none else some P.scalarAlign
+  { pointerWidth? := P.pointerWidth?, scalarAlign? := if P.scalarAlign == {} then none else some P.scalarAlign
     inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
     scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, hasMarks := E.hasMarks?.getD false, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
+  { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
     inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
@@ -427,7 +426,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     then pure (xs.drop ys.length)
     else throw s!"the program's {kind} do not begin with the prelude's"
   return {
-    hasMarks? := E.hasMarks?, pointerWidth? := E.pointerWidth?
+    pointerWidth? := E.pointerWidth?
     scalarAlign? := E.scalarAlign?
     inductives := ← rest "inductives" E.inductives prelude.inductives
     definitions := ← rest "definitions" E.definitions prelude.definitions
@@ -446,7 +445,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
-  { hasMarks? := E.hasMarks?, pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?
+  { pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?
     inductives := prelude.inductives ++ E.inductives
     definitions := prelude.definitions ++ E.definitions
     structs := prelude.structs ++ E.structs

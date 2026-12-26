@@ -359,7 +359,7 @@ fn u8_other() -> (result: val u32) {
     return (30u32)
 }
 
-fn same(v: Any<|%any0.0: Named| u32>) -> (result: val Any<|%any0.0: Named| u32>; pf: Eq.{1} (Any#Any<|Named<>| _0> (PSigma.{1, 0} Nat u32.fits)) result PUnit.unit.{1}) {
+fn same(v: Any<|%any0.0: Named| u32>) -> (result: val Any<|%any0.0: Named| u32>; pf: Eq.{1} (Any#Any<|Named<>| _0>.{1} (PSigma.{1, 0} Nat u32.fits)) result PUnit.unit.{1}) {
     return (copy v; Eq.refl.{1} PUnit.{1} PUnit.unit.{1})
 }
 

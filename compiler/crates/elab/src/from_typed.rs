@@ -5004,7 +5004,6 @@ pub(crate) fn elaborate_program_over<'b>(
     let library = base.into();
     let base = library.program;
     let mut p = c::Program {
-        has_marks: true,
         pointer_width: Some(env.pointer_width),
         scalar_align: env.scalar_align,
         scope_trait: env.scope_trait.clone(),
@@ -5250,7 +5249,6 @@ fn late_inductives(
 /// What `p` declares, without its definitions and executable code.
 fn declarations_of(p: &c::Program) -> c::Program {
     c::Program {
-        has_marks: p.has_marks,
         pointer_width: p.pointer_width,
         scalar_align: p.scalar_align,
         inductives: p.inductives.clone(),

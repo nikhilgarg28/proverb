@@ -506,7 +506,7 @@ pub fn any_const(skeleton: &str) -> String {
 /// (`core.any.kernel`): a definition whose body the kernel does not unfold,
 /// so nothing is known of its values but equality. It is a definition, not
 /// an axiom: its body is `PUnit`.
-fn any_definition(skeleton: &str, n: usize, marked: bool) -> Definition {
+fn any_definition(skeleton: &str, n: usize) -> Definition {
     let mut r#type = Term::Sort { level: 1.into() };
     let mut value = Term::Constant {
         name: "PUnit".into(),
@@ -515,11 +515,7 @@ fn any_definition(skeleton: &str, n: usize, marked: bool) -> Definition {
     for i in (0..n).rev() {
         let sort = || {
             Box::new(Term::Sort {
-                level: if marked {
-                    crate::proof_kernel::Level::param(i as u32)
-                } else {
-                    1.into()
-                },
+                level: crate::proof_kernel::Level::param(i as u32),
             })
         };
         r#type = Term::Pi {
@@ -532,7 +528,7 @@ fn any_definition(skeleton: &str, n: usize, marked: bool) -> Definition {
         };
     }
     Definition {
-        level_params: if marked { n as u32 } else { 0 },
+        level_params: n as u32,
         name: any_const(skeleton),
         r#type: r#type.into(),
         value: value.into(),
@@ -558,7 +554,7 @@ impl Kernel<'_> {
         let (skeleton, holes) = any_skeleton(&self.norm_ty(st, t))?;
         let args: Vec<Tm> = holes.iter().map(|h| image(st, h)).collect();
         let mut levels = vec![];
-        if self.program.has_marks {
+        {
             for a in &args {
                 levels.push(self.sort_of(st, &[], a)?);
             }
@@ -878,7 +874,7 @@ pub(super) fn prepare_types<'p>(
             if defs.iter().any(|d| d.name == name) {
                 continue;
             }
-            defs.push(any_definition(&skeleton, holes.len(), p.has_marks));
+            defs.push(any_definition(&skeleton, holes.len()));
         }
     }
     defs.extend(keys);

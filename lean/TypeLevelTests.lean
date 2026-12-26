@@ -58,7 +58,7 @@ private def coreTests (env : Lean.Environment) : IO Unit := do
     name := "Rec", params := 0, type := .sort 2
     ctors := [{ name := "Rec.mk", type := .pi (.sort 1) (.constant "Rec" []) }] }
   let record : Ty := .logical (.ty (c "Rec"))
-  let p : Program := { env, hasMarks := true, inductives := [recTy] }
+  let p : Program := { env, inductives := [recTy] }
   let q : TyParam := { name := "T", anyLevel := true }
   let small := { q with anyLevel := false }
   -- A parameter also brings a Layout at the target maximum size.
@@ -85,17 +85,16 @@ private def coreTests (env : Lean.Environment) : IO Unit := do
   requireOk "fixed associated type" (vars true == direct)
   let wrap : StructDecl := { name := "Wrap", typeParams := [small], fields := [] }
   let arg : Ty := .named "Wrap" [record] [] []
-  requireOk "unused field parameter" (!typeLevelsOk { p with structs := [wrap] } arg)
+  requireOk "unused field parameter" (!typeLevelsOk { p with structs := [wrap] } [] arg)
   requireOk "marked field parameter"
-    (typeLevelsOk { p with structs := [{ wrap with typeParams := [q] }] } arg)
+    (typeLevelsOk { p with structs := [{ wrap with typeParams := [q] }] } [] arg)
   let caller : Proverb.CoreSpec.FnSig KTm KTy := { params := [], ret := .owned .bool }
   let call : Proverb.CoreSpec.Stmt KTm KTy :=
     .var "r" .bool (.assign (.loc "r")
       (.call { callee := .fn "ignore", types := [record] } [] [] [] [])
       (.ret (.copy (.loc "r")) []))
-  for (marks, param, expected) in [(true, q, true), (true, small, false), (false, small, true)] do
+  for (param, expected) in [(q, true), (small, false)] do
     let program := { p with
-                     hasMarks := marks
                      fns := [("ignore", { caller with typeParams := [param] }), ("caller", caller)]
                      bodies := [("caller", call)] }
     let .ok read := program.reread {} | throw (IO.userError "core JSON")

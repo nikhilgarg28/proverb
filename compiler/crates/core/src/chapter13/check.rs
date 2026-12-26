@@ -1362,10 +1362,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         );
         need!(
             self.k.levels_ok(self.st, l, type_params, &f.types)
-                && (!self.k.program.has_marks
-                    || f.evidence
-                        .iter()
-                        .all(|e| self.k.evidence_levels_ok(self.st, e))),
+                && f.evidence
+                    .iter()
+                    .all(|e| self.k.evidence_levels_ok(self.st, e)),
             Rule::LevelCheck,
             "a type argument has the wrong level"
         );
@@ -4028,7 +4027,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     pub fn check_stmt(&mut self, sig: &FnSig, j: Joins<'_>, s: State, st: &Stmt) -> Chk<()> {
         let (mut s, mut st, mut n) = (s, st, 0u32);
         loop {
-            if self.k.program.has_marks {
+            {
                 let mut ok = true;
                 super::consts::written_here(st, &mut |w| {
                     if let super::consts::Written::Ty(t) = w {
@@ -5424,7 +5423,7 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
 /// A default body is a function over `Self: I` and the trait's parameters,
 /// then the member's own, with the member's signature.
 fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<()> {
-    if k.program.has_marks {
+    {
         need!(
             t.marked_params
                 .iter()
@@ -5595,7 +5594,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         let Some(t) = declared(&p.traits, &i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
-        if p.has_marks {
+        {
             let under=k.scoped(i.type_params.clone());
             k.declaration_levels(st,&i.name,&i.type_params,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
             let lead=super::kernel::lead(st,t);
@@ -8396,7 +8395,6 @@ impl Snapshot {
         // the admitted environment. Keep only the frozen layer's identity
         // to skip comparisons of a shared prefix.
         let environment = Program {
-            has_marks: p.has_marks,
             pointer_width: p.pointer_width,
             scalar_align: p.scalar_align,
             inductives: p.inductives.clone(),
@@ -8461,7 +8459,6 @@ impl Snapshot {
         }
         let same = exactly(|| {
             same_environment!(
-                has_marks,
                 pointer_width,
                 scalar_align,
                 snaps,
@@ -8589,9 +8586,6 @@ fn signature_levels(
     params: &[TyParam],
     sig: &FnSig,
 ) -> Chk<()> {
-    if !k.program.has_marks {
-        return Ok(());
-    }
     k.declaration_levels(st, name, params, [])?;
     let under = k.scoped(params.to_vec());
     let mut l = sig.generic.clone();
@@ -8669,9 +8663,21 @@ fn declaration_checks(
         None => super::founded::founded_ok(st, p)?,
     }
     super::founded::finite_ok(p)?;
-    if p.has_marks {
+    {
         for d in &p.structs {
-            k.declaration_levels(st, &d.name, &d.type_params, d.fields.iter().map(|f| &f.1))?;
+            k.declaration_levels(st, &d.name, &d.type_params, [])?;
+            let under = k.scoped(d.type_params.clone());
+            let mut l = d.indices.clone();
+            for (x, t) in &d.fields {
+                if !under.type_levels_in(st, t, &l) {
+                    return Err(CoreError::new(
+                        Rule::LevelCheck,
+                        "an argument of a type has the wrong level",
+                    )
+                    .in_decl(&d.name));
+                }
+                l.push((x.clone(), under.snap(st, t)));
+            }
         }
         for d in &p.enums {
             k.declaration_levels(

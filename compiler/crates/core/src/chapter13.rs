@@ -1858,8 +1858,6 @@ pub fn new_store() -> proverb_store::terms::Store {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Program {
-    #[serde(default, skip_serializing_if = "terms::omit_false")]
-    pub has_marks: bool,
     /// Width in bits. Headerless legacy inputs use the 64-bit model.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub pointer_width: Option<u32>,
@@ -2046,7 +2044,6 @@ impl Program {
             return None;
         }
         Some(Program {
-            has_marks: self.has_marks,
             pointer_width: self.pointer_width,
             scalar_align: self.scalar_align,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
@@ -2093,7 +2090,6 @@ impl Program {
     /// library's stay as they are.
     pub fn share_clients(&mut self) {
         let Program {
-            has_marks: _,
             pointer_width: _,
             scalar_align: _,
             inductives,
@@ -2133,10 +2129,9 @@ impl Program {
         let keeps = |mine: &Option<String>, base: &Option<String>| base.is_none() || mine == base;
         let extends = || {
             // a base that names no width, as the prelude, is for every target
-            self.has_marks == base.has_marks
-                && (base.pointer_width.is_none()
-                    || (self.pointer_width == base.pointer_width
-                        && self.scalar_align == base.scalar_align))
+            (base.pointer_width.is_none()
+                || (self.pointer_width == base.pointer_width
+                    && self.scalar_align == base.scalar_align))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
                 && self.inductives.starts_with(&base.inductives)
@@ -2172,7 +2167,6 @@ impl Program {
     /// ([`Program::freeze`]).
     pub fn after(self, prelude: &Program) -> Program {
         Program {
-            has_marks: self.has_marks || prelude.has_marks,
             pointer_width: self.pointer_width.or(prelude.pointer_width),
             scalar_align: self.scalar_align,
             inductives: self.inductives.after(&prelude.inductives),

@@ -16,7 +16,9 @@ impl Kernel<'_> {
             return true;
         };
         let Some(i) = self.impls().impl_named(st, name) else {
-            return false;
+            // No such declaration has a level telescope. The evidence
+            // check diagnoses the missing implementation.
+            return true;
         };
         self.levels_ok(st, &i.indices, &i.type_params, types)
             && reqs.iter().all(|r| self.evidence_levels_ok(st, r))
@@ -68,10 +70,11 @@ impl Kernel<'_> {
                 .chain([&**ret])
                 .all(|a| self.type_levels_in(st, a, l)),
             Ty::Any { binders, body, .. } => {
+                let under = self.under_any(binders);
                 binders.iter().all(|b| {
                     b.0.iter()
-                        .all(|e| e.1.iter().all(|a| self.type_levels_in(st, a, l)))
-                }) && self.type_levels_in(st, body, l)
+                        .all(|e| e.1.iter().all(|a| under.type_levels_in(st, a, l)))
+                }) && under.type_levels_in(st, body, l)
             }
             _ => true,
         }
@@ -84,9 +87,6 @@ impl Kernel<'_> {
         ps: &'a [TyParam],
         ts: impl IntoIterator<Item = &'a Ty>,
     ) -> Chk<()> {
-        if !self.program.has_marks {
-            return Ok(());
-        }
         let under = self.scoped(ps.to_vec());
         let bad = |detail: &str| CoreError::new(Rule::LevelCheck, detail).in_decl(name);
         let bounds = ps

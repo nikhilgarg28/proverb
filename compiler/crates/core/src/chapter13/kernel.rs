@@ -5326,7 +5326,7 @@ impl<'p> Kernel<'p> {
                     self.type_terms(st, walk, &sigma, &m.type_params, Wanted::All, &evs);
                 terms.extend(iota);
                 let mut witness = m.witness;
-                if self.program.has_marks {
+                {
                     let names = self.scoped(m.type_params.clone()).level_vars(st);
                     let mut us = vec![];
                     for name in names {
@@ -6733,9 +6733,6 @@ impl<'p> Kernel<'p> {
     /// Each free marked type introduces independent snapshot and model
     /// universes. Fixed associations are supplied by their bindings.
     fn level_vars(&self, st: &mut Store) -> Vec<String> {
-        if !self.program.has_marks {
-            return vec![];
-        }
         let mut vars: Vec<_> = self
             .scope
             .iter()
@@ -6764,11 +6761,14 @@ impl<'p> Kernel<'p> {
         params: &[TyParam],
         args: &[Ty],
     ) -> bool {
-        !self.program.has_marks
-            || params
-                .iter()
-                .zip(args)
-                .all(|(q, t)| q.r#const || self.type_level_ok(st, l, t, q.any_level))
+        params
+            .iter()
+            .zip(args)
+            .all(|(q, t)| q.r#const || self.type_level_ok(st, l, t, q.any_level))
+    }
+
+    pub(super) fn under_any(&self, binders: &[super::AnyBinder]) -> Kernel<'p> {
+        self.scoped(super::any::in_any(&self.scope, binders))
     }
 
     pub(super) fn type_level_ok(
@@ -6778,9 +6778,6 @@ impl<'p> Kernel<'p> {
         t: &Ty,
         marked: bool,
     ) -> bool {
-        if !self.program.has_marks {
-            return true;
-        }
         // Both images of a parameter have the levels given by its
         // declaration. This also covers a trait's own receiver, before
         // all of its supertrait dictionaries have been constructed.
@@ -6808,12 +6805,25 @@ impl<'p> Kernel<'p> {
         {
             return true;
         }
-        let snap = self.image(st, t);
-        let model = self.model_image(st, t);
-        let ok = [snap, model]
-            .iter()
-            .all(|a| self.sort_of(st, l, a).is_some_and(|u| marked || u <= 1));
-        ok
+        // A function pointer or an opaque runtime declaration may
+        // have no logical representation. It has no universe argument
+        // to supply. Never discard a supplied image that fails to type.
+        let shape = self.shape_of_ty(st, t);
+        let model = self.model_of_ty(st, t);
+        if shape.is_none() && model.is_none() {
+            return match t {
+                Ty::FnPtr { .. } | Ty::ExternFn { .. } => true,
+                Ty::Named { name, .. } => {
+                    declared(&self.program.structs, name).is_some()
+                        || declared(&self.program.enums, name).is_some()
+                }
+                _ => false,
+            };
+        }
+        let snap = Shape::as_type(st, shape);
+        std::iter::once(snap)
+            .chain(model)
+            .all(|a| self.sort_of(st, l, &a).is_some_and(|u| marked || u <= 1))
     }
 
     // An interface abstracts the model variables, in receiver, argument
