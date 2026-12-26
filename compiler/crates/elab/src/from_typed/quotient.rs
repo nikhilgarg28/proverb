@@ -107,6 +107,16 @@ pub(super) fn of_operation(st: &mut Store, op: c::ArithOp, a: Tm, m: Tm, nonzero
     (k::nat_lt(st, rest, m), mk::app(st, proof, positive))
 }
 
+/// What the run-time `a & b` gives: the one fact `a & b <= a && a & b <= b`,
+/// as its proposition and proof.
+pub(super) fn of_and(st: &mut Store, a: Tm, b: Tm) -> (Tm, Tm) {
+    let both = k::nat_op(st, "Nat.land", a, b);
+    let [left, right] = [a, b].map(|side| k::nat_le(st, both, side));
+    let proof =
+        tm!(st, ["And.intro" left right ["Nat.land_le_left" a b] ["Nat.land_le_right" a b]]);
+    (tm!(st, ["And" left right]), proof)
+}
+
 fn facts(st: &mut Store, a: Tm, m: Tm, positive: bool) -> [(Tm, Tm); 2] {
     let one = c::terms::mk::nat(st, 1);
     let r = tm!(st, ["Nat.mod" a m]);
