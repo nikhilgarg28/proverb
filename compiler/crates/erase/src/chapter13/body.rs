@@ -2122,7 +2122,8 @@ impl Fx<'_, '_> {
             c::Operand::Copy { p } | c::Operand::Move { p } => p,
             _ => return Err(unsupported("a select of a constant")),
         };
-        let PlaceL::Whole(_, t) = self.place(p)? else {
+        // a dynamic place, in a shared body, gives each field by its address
+        let (PlaceL::Whole(_, t) | PlaceL::Dyn(_, t)) = self.place(p)? else {
             return Err(unsupported("a select of a place that is not whole"));
         };
         let variants = self.cx.enum_variants(&t)?;
