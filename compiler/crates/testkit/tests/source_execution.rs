@@ -457,6 +457,11 @@ fn several_places_are_passed_as_one_argument() {
     assert_source_returns_42(include_str!("source-runs/places-as-one-argument.prvb"));
 }
 
+#[test]
+fn places_are_passed_in_nested_tuples() {
+    assert_source_returns_42(include_str!("source-runs/places-in-nested-tuples.prvb"));
+}
+
 /// What a fact fixes a run-time number to is read into products and
 /// predicates, as it is for a logical variable.
 #[test]

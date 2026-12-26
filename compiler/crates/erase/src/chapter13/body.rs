@@ -60,13 +60,37 @@ enum Bind {
     Place(Place, Ty),
     /// A borrowed tuple: one place per component, none for a logical one.
     Split(Vec<Option<Place>>, Ty),
-    /// A nested shared tuple. Its leaves remain separate addresses.
+    /// A nested borrowed tuple. Its leaves remain separate addresses.
     Group(Vec<Bind>, Ty),
     /// Something of a logical type.
     Erased(Ty),
     /// In a shared body, a place of a type that mentions a type parameter:
     /// the local holding its address (`shared`).
     Dyn(LocalId, Ty),
+}
+
+/// The leaves of a nested borrowed tuple, each beside the part of `whole`, a
+/// value of the same type in one place, that belongs to it.
+fn group_leaves(parts: &[Bind], whole: &Place) -> Vec<(Place, Place)> {
+    let mut leaves = vec![];
+    let runtime = parts.iter().filter(|b| !matches!(b, Bind::Erased(_)));
+    for (i, b) in runtime.enumerate() {
+        let from = whole.clone().then(Proj::Field(i));
+        match b {
+            Bind::Group(bs, _) => leaves.extend(group_leaves(bs, &from)),
+            Bind::Place(p, _) => leaves.push((p.clone(), from)),
+            // `read_group` and `lend_places` refuse any other leaf
+            _ => {}
+        }
+    }
+    leaves
+}
+
+fn lend(mode: CMode, p: Place) -> Arg {
+    match mode {
+        CMode::Mut => Arg::Mutable(p),
+        _ => Arg::Shared(p),
+    }
 }
 
 impl Bind {
@@ -91,7 +115,7 @@ const FULL: Proj = Proj::Payload {
 enum PlaceL {
     Whole(Place, Ty),
     Split(Vec<Option<Place>>, Ty),
-    /// A nested shared tuple. Its leaves remain separate addresses.
+    /// A nested borrowed tuple. Its leaves remain separate addresses.
     Group(Vec<Bind>, Ty),
     /// The payload of a variant: the enum's place, the variant, its payload.
     Payload(Place, usize, Vec<Ty>),
@@ -596,7 +620,7 @@ impl Fx<'_, '_> {
         Ok(out)
     }
 
-    // A by-value read of a shared tuple reconstructs its nested value.
+    // A by-value read of a borrowed tuple reconstructs its nested value.
     // Forwarding a loan instead passes the original leaf addresses.
     fn read_group(&mut self, parts: &[Bind], t: &Ty) -> Result<Option<Operand>> {
         let rt = self.rty(t)?;
@@ -609,7 +633,7 @@ impl Fx<'_, '_> {
                 Bind::Place(p, _) => ops.push(Operand::Read(p.clone())),
                 Bind::Group(bs, ty) => ops.extend(self.read_group(bs, ty)?),
                 Bind::Erased(_) => {}
-                _ => return Err(unsupported("a non-concrete shared tuple leaf")),
+                _ => return Err(unsupported("a non-concrete leaf of a borrowed tuple")),
             }
         }
         let tmp = self.temp(rt.clone());
@@ -618,12 +642,14 @@ impl Fx<'_, '_> {
         Ok(Some(Operand::Read(Place::local(tmp))))
     }
 
-    fn shared_places(&mut self, place: PlaceL, out: &mut Vec<Arg>) -> Result<()> {
+    /// The arguments that lend `place` in `mode`. A tuple is lent as its
+    /// parts, however deep they lie: parts of one place, or places apart.
+    fn lend_places(&mut self, mode: CMode, place: PlaceL, out: &mut Vec<Arg>) -> Result<()> {
         match place {
             PlaceL::Erased(_) => {}
             PlaceL::Group(bs, _) => {
                 for b in bs {
-                    self.shared_places(b.as_place(), out)?;
+                    self.lend_places(mode, b.as_place(), out)?;
                 }
             }
             PlaceL::Split(ps, Ty::Tuple { elems, .. }) => {
@@ -631,11 +657,11 @@ impl Fx<'_, '_> {
                     // A forwarded unit parameter has no incoming slot.
                     let place = Place::local(self.temp(RTy::Tuple(vec![])));
                     self.emit(Stmt::Assign(place.clone(), Value::Use(Operand::Unit)));
-                    out.push(Arg::Shared(place));
+                    out.push(lend(mode, place));
                 }
                 for (p, t) in ps.into_iter().zip(elems) {
                     if let Some(p) = p {
-                        self.shared_places(PlaceL::Whole(p, t), out)?;
+                        self.lend_places(mode, PlaceL::Whole(p, t), out)?;
                     }
                 }
             }
@@ -643,7 +669,8 @@ impl Fx<'_, '_> {
                 let mut i = 0;
                 for t in elems {
                     if self.rty(&t)?.is_runtime() {
-                        self.shared_places(
+                        self.lend_places(
+                            mode,
                             PlaceL::Whole(path.clone().then(Proj::Field(i)), t),
                             out,
                         )?;
@@ -653,88 +680,39 @@ impl Fx<'_, '_> {
             }
             PlaceL::Whole(p, t) => {
                 if self.rty(&t)?.is_runtime() {
-                    out.push(Arg::Shared(p));
+                    out.push(lend(mode, p));
                 }
             }
-            _ => return Err(unsupported("a non-concrete shared tuple leaf")),
+            _ => return Err(unsupported("a non-concrete leaf of a borrowed tuple")),
         }
         Ok(())
     }
 
     fn arg(&mut self, mode: CMode, t: &Ty, a: &CArg, out: &mut Vec<Arg>) -> Result<()> {
-        let lend = |p: Place| match mode {
-            CMode::Mut => Arg::Mutable(p),
-            _ => Arg::Shared(p),
-        };
         match (mode, a) {
             (CMode::Val, CArg::Val { o }) => {
                 if let Some(o) = self.operand(o)? {
                     out.push(Arg::Value(o));
                 }
             }
-            (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps }) => {
+            (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps })
+            | (CMode::Mut, CArg::Muts { ps }) => {
                 for p in ps {
                     let place = self.place(p)?;
-                    self.shared_places(place, out)?;
-                }
-            }
-            (CMode::Shr, CArg::Shr { p }) if matches!(t,Ty::Tuple{elems,..} if !elems.is_empty()) =>
-            {
-                let place = self.place(p)?;
-                self.shared_places(place, out)?;
-            }
-            (CMode::Mut, CArg::Muts { ps }) => {
-                let Ty::Tuple { elems, .. } = t else {
-                    return Err(unsupported("a tuple of places for a parameter not a tuple"));
-                };
-                for (p, et) in ps.iter().zip(elems) {
-                    if !self.rty(et)?.is_runtime() {
-                        continue;
-                    }
-                    let PlaceL::Whole(path, _) = self.place(p)? else {
-                        return Err(unsupported("a part of a tuple of places that is not whole"));
-                    };
-                    out.push(lend(path));
+                    self.lend_places(mode, place, out)?;
                 }
             }
             (CMode::Shr | CMode::Mut, CArg::Shr { p } | CArg::Mut { p }) => {
-                let place = self.place(p)?;
-                match (t, place) {
-                    (_, PlaceL::Erased(_)) => {}
-                    (Ty::Tuple { elems, .. }, PlaceL::Whole(path, _)) => {
-                        let rts = elems
-                            .iter()
-                            .map(|t| self.rty(t))
-                            .collect::<Result<Vec<_>>>()?;
-                        for (i, rt) in rts.iter().enumerate() {
-                            if rt.is_runtime() {
-                                let at = path.clone().then(Proj::Field(runtime_position(&rts, i)));
-                                out.push(lend(at.clone()));
-                            }
-                        }
-                    }
-                    (Ty::Tuple { .. }, PlaceL::Split(parts, _)) => {
-                        for p in parts.iter().flatten() {
-                            out.push(lend(p.clone()));
-                        }
-                    }
-                    (_, PlaceL::Whole(path, pt)) => {
-                        if self.rty(&pt)?.is_runtime() {
-                            out.push(lend(path.clone()));
-                        }
-                    }
-                    (
-                        _,
-                        PlaceL::Group(..)
-                        | PlaceL::Split(..)
-                        | PlaceL::Payload(..)
-                        | PlaceL::DynPayload(..),
-                    ) => {
-                        return Err(unsupported("lending a split place or a payload"));
+                match (t, self.place(p)?) {
+                    // the empty tuple has no part to lend
+                    (Ty::Tuple { elems, .. }, _) if elems.is_empty() => {}
+                    (_, PlaceL::Payload(..) | PlaceL::DynPayload(..)) => {
+                        return Err(unsupported("lending a payload"));
                     }
                     (_, PlaceL::Dyn(..)) => {
                         return Err(unsupported("lending a place of a generic type"));
                     }
+                    (_, place) => self.lend_places(mode, place, out)?,
                 }
             }
             _ => {
@@ -1697,6 +1675,18 @@ impl Fx<'_, '_> {
                         }
                         Some(Value::Use(Operand::Read(Place::local(old))))
                     }
+                    PlaceL::Group(parts, pt) => {
+                        let old = self.read_group(&parts, &pt)?;
+                        if let Some(o) = o {
+                            let rt = self.rty(&pt)?;
+                            let tmp = self.temp(rt);
+                            self.emit(Stmt::Assign(Place::local(tmp), Value::Use(o)));
+                            for (leaf, from) in group_leaves(&parts, &Place::local(tmp)) {
+                                self.emit(Stmt::Assign(leaf, Value::Use(Operand::Read(from))));
+                            }
+                        }
+                        old.map(Value::Use)
+                    }
                     PlaceL::Erased(_) => None,
                     _ => return Err(unsupported("replacing a place that is not whole")),
                 }
@@ -1712,8 +1702,7 @@ impl Fx<'_, '_> {
         }
         let (t, write) = match &dest {
             PlaceL::Whole(path, t) => (t.clone(), Some(path.clone())),
-            PlaceL::Group(..) => return Err(unsupported("writing a shared tuple")),
-            PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
+            PlaceL::Group(_, t) | PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
             PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
                 return Err(unsupported("writing a whole payload"));
             }
@@ -1741,6 +1730,15 @@ impl Fx<'_, '_> {
                         Value::Use(Operand::Read(Place::local(tmp).field(i))),
                     ));
                     out.push(id);
+                }
+            }
+            (PlaceL::Group(parts, t), None) => {
+                let rt = self.rty(&t)?;
+                let tmp = self.temp(rt);
+                out.push(self.emit(Stmt::Assign(Place::local(tmp), value)));
+                for (leaf, from) in group_leaves(&parts, &Place::local(tmp)) {
+                    let from = Value::Use(Operand::Read(from));
+                    out.push(self.emit(Stmt::Assign(leaf, from)));
                 }
             }
             (_, None) => {
@@ -2514,7 +2512,13 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
     }
 
-    fn group_param(&mut self, x: &str, t: &Ty, params: &mut Vec<Param>) -> Result<Bind> {
+    fn group_param(
+        &mut self,
+        x: &str,
+        mode: CMode,
+        t: &Ty,
+        params: &mut Vec<Param>,
+    ) -> Result<Bind> {
         let rt = self.rty(t)?;
         if !rt.is_runtime() {
             return Ok(Bind::Erased(t.clone()));
@@ -2524,14 +2528,14 @@ impl<'a, 'p> Fx<'a, 'p> {
         {
             let mut parts = vec![];
             for (i, et) in elems.iter().enumerate() {
-                parts.push(self.group_param(&format!("{x}.{i}"), et, params)?);
+                parts.push(self.group_param(&format!("{x}.{i}"), mode, et, params)?);
             }
             return Ok(Bind::Group(parts, t.clone()));
         }
         let local = self.new_local(x, rt);
         params.push(Param {
             local,
-            mode: super::link::mode(CMode::Shr),
+            mode: super::link::mode(mode),
             limits: None,
         });
         Ok(Bind::Place(Place::local(local), t.clone()))
@@ -2548,12 +2552,12 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
         let ir_mode = super::link::mode(mode);
         match (mode, t) {
-            (CMode::Shr, Ty::Tuple { elems, .. })
+            (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. })
                 if elems
                     .iter()
                     .any(|e| matches!(e,Ty::Tuple{elems,..} if !elems.is_empty())) =>
             {
-                let b = self.group_param(x, t, params)?;
+                let b = self.group_param(x, mode, t, params)?;
                 self.names.insert(x.to_string(), b);
             }
             (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. }) => {
