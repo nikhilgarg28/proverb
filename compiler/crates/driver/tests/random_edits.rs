@@ -920,6 +920,12 @@ pub fn keep(h: Held) -> Held { h }
 pub struct More { pub held: Held }
 pub fn more(m: More) -> (r: More) gives(@(r === m)) { m }
 pub fn keep";
+    // A type whose measure a logic fn reads, or none does.
+    const MEASURES: &str = "
+use std::logical::Snap;
+pub struct Pair { pub a: u32, pub b: Option<bool> }
+pub logic fn of(p: Snap<Pair>) -> Nat { Pair::measure(p) }
+";
     const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
     let lead = [("OWN", OWN), ("LENT", LENT), ("BACK", BACK)]
         .iter()
@@ -981,6 +987,10 @@ pub fn keep";
         ("items", "Box<Item", "Box<u32", true),
         ("items", "Box<u32", "Box<Item", false),
         ("items", "Box<Item", "Box<u32", true),
+        ("measures", "a: u32", "a: u64", true),
+        ("measures", "{ Pair::measure(p) }", "{ 0 }", true),
+        ("measures", "a: u64", "a: u32", true),
+        ("measures", "{ 0 }", "{ Pair::measure(p) }", true),
         (
             "values",
             "BOTH: (u32, u32) = (5, 60)",
@@ -994,7 +1004,7 @@ pub fn keep";
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\n"
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod measures;\n"
                 .to_owned(),
         ),
         ("values", VALUES.to_owned()),
@@ -1003,6 +1013,7 @@ pub fn keep";
         ("uses", USES.to_owned()),
         ("sizes", SIZES.to_owned()),
         ("items", ITEMS.to_owned()),
+        ("measures", MEASURES.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {
         fs::create_dir_all(root.join("src")).unwrap();
