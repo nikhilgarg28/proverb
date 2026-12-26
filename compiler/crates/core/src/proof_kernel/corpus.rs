@@ -93,6 +93,22 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         value: lam(sort(p.clone()), lam(b(0), b(0))).into(),
         opaque_body: false,
     };
+    let mut opened = r(
+        apps(constant("genericId", vec![1.into()]), [c("Nat"), n(3)]),
+        c("Nat"),
+    );
+    opened.definitions = super::unfold::definition(
+        &generic_id,
+        Level::Succ {
+            u: Box::new(p.clone()),
+        },
+        p.clone(),
+        2,
+    )
+    .unwrap();
+    add("open a sealed polymorphic identity", opened.clone(), true);
+    opened.definitions[0].level_params = 0;
+    add("sealed identity with missing level binders", opened, false);
     for (name, levels, ok) in [
         ("small", vec![1.into()], true),
         ("missing", vec![], false),

@@ -142,3 +142,19 @@ impl std::fmt::Display for Level {
         }
     }
 }
+
+impl Level {
+    /// The store performs full normalization. Keep the portable form
+    /// compact for the common cases while building declarations.
+    pub fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Num(a), Self::Num(b)) => Self::Num(a.max(b)),
+            (a, b) if a == b => a,
+            (Self::Num(0), b) | (b, Self::Num(0)) => b,
+            (a, b) => Self::Max {
+                a: Box::new(a),
+                b: Box::new(b),
+            },
+        }
+    }
+}
