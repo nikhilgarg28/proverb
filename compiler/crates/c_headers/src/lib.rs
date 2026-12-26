@@ -397,20 +397,7 @@ impl Writer<'_> {
         let sigs = self.sigs;
         let kind = sigs.interner.global_kind(ty);
         Some(match kind {
-            Kind::Int(int) => match int {
-                IntTy::I8 => "int8_t",
-                IntTy::I16 => "int16_t",
-                IntTy::I32 => "int32_t",
-                IntTy::I64 => "int64_t",
-                IntTy::Isize => "ptrdiff_t",
-                IntTy::U8 => "uint8_t",
-                IntTy::U16 => "uint16_t",
-                IntTy::U32 => "uint32_t",
-                IntTy::U64 => "uint64_t",
-                IntTy::Usize => "size_t",
-                IntTy::I128 | IntTy::U128 => return None,
-            }
-            .into(),
+            Kind::Int(int) => c_integer(int)?.into(),
             Kind::Bool => "bool".into(),
             // C sees no logical argument: `db<id>` is its `struct db`
             Kind::Adt(id, _)
@@ -922,6 +909,23 @@ fn callback_values(resolved: &Resolved, sigs: &proverb_types::Sigs) -> CallbackV
 /// The first part of an expression that is not a token.
 fn operand(n: Node<'_>) -> Option<Node<'_>> {
     n.children().find(|c| !c.is_token())
+}
+
+/// The C type of an integer (`foreign.value`). Standard C has none of 128 bits.
+pub fn c_integer(int: IntTy) -> Option<&'static str> {
+    Some(match int {
+        IntTy::I8 => "int8_t",
+        IntTy::I16 => "int16_t",
+        IntTy::I32 => "int32_t",
+        IntTy::I64 => "int64_t",
+        IntTy::Isize => "ptrdiff_t",
+        IntTy::U8 => "uint8_t",
+        IntTy::U16 => "uint16_t",
+        IntTy::U32 => "uint32_t",
+        IntTy::U64 => "uint64_t",
+        IntTy::Usize => "size_t",
+        IntTy::I128 | IntTy::U128 => return None,
+    })
 }
 
 /// The declaration of a function with these types of its parameters and, last,

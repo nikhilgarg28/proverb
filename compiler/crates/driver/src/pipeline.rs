@@ -1,5 +1,6 @@
 mod callbacks;
 mod promises;
+mod spelled;
 use crate::{build_options::Options, timings::Timings};
 use proverb_core::generics::instances::{self, Instances};
 use proverb_syntax::{Code, Diagnostic, Source, Span};
@@ -279,6 +280,14 @@ fn c_value(
                 _ => CType::Plain,
             }
         }
+        Kind::FnPtr(..) => CType::Function(
+            spelled::Spelled {
+                sigs,
+                names,
+                option,
+            }
+            .function(ty),
+        ),
         _ => CType::Plain,
     }
 }

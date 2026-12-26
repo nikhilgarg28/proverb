@@ -18,7 +18,7 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, `&CStr`, `extern fn` pointers, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
@@ -85,7 +85,27 @@ impl<'a> Values<'a> {
     fn value(&mut self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
             Kind::Adt(id, _) => self.adt(id),
+            Kind::FnPtr(..) => self.handed(t).and_then(|()| self.scalar(t)),
             _ => self.scalar(t),
+        }
+    }
+    /// Work out the extern layouts that a function pointer's own type hands over
+    /// by value or in a slice, before `crosses_unnamed` asks for them.
+    fn handed(&mut self, t: Ty) -> Result<(), String> {
+        let sigs = self.sigs;
+        match sigs.interner.global_kind(t) {
+            Kind::Adt(id, args) if self.reader.resolved().world.is_lang(id, "option") => {
+                self.handed(sigs.interner.global_list(args)[0])
+            }
+            Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|d| d.foreign) => self.adt(id),
+            Kind::Lent(lent, _) if let Kind::Slice(e) = sigs.interner.global_kind(lent) => {
+                self.handed(e)
+            }
+            Kind::FnPtr(params, ret, true) => {
+                let mut parts = sigs.interner.global_list(params).iter().chain([&ret]);
+                parts.try_for_each(|part| self.handed(*part))
+            }
+            _ => Ok(()),
         }
     }
     fn phantom(&self, t: Ty) -> bool {
@@ -100,6 +120,7 @@ impl<'a> Values<'a> {
         match self.sigs.interner.global_kind(t) {
             Kind::Int(i) if i.bits(self.sigs.target) <= 64 => Ok(()),
             Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Std(Std::Ptr, _) => Ok(()),
+            Kind::FnPtr(_, _, true) => self.crosses_unnamed(Mode::Val, t),
             // a right beside a value (`foreign.result.right`)
             Kind::Tuple(parts)
                 if let Some(right) = (self.sigs.interner.global_list(parts).iter())
@@ -210,9 +231,6 @@ impl<'a> Values<'a> {
                 }
                 _ => self.cached_adt(id),
             },
-            (Mode::Val, Kind::FnPtr(_, _, true)) => {
-                Err("the generated header has no type for a function pointer yet".into())
-            }
             (Mode::Val, _) => self.cached_value(t),
             (Mode::Shr, Kind::Str) => Ok(()),
             (Mode::Mut, Kind::Str) => Err("a text crosses only behind `&`".into()),
@@ -298,6 +316,10 @@ impl<'a> Values<'a> {
             _ => self.cached_value(t),
         }
     }
+    /// A type that has a name of its own in C: a plain value or an object.
+    fn named(&self, t: Ty) -> bool {
+        self.boxed(t).is_ok()
+    }
     /// What the generated header calls a plain value's type inside a longer
     /// name, and what tells it from another type of that name
     /// (`foreign.names`).
@@ -311,6 +333,11 @@ impl<'a> Values<'a> {
             }
             out
         };
+        // C sees a `void *` where the target has no C type
+        let behind = |name: &str, target, named| match named {
+            true => join(name, &[target]),
+            false => (format!("{name}_void"), format!("{name}_void")),
+        };
         let interner = &self.sigs.interner;
         match interner.global_kind(t) {
             _ if self.unit(t) => ("unit".into(), "unit".into()),
@@ -323,18 +350,24 @@ impl<'a> Values<'a> {
             // the allocator is no part of the name, so two of them clash
             Kind::Adt(id, args) if Some(id) == self.sigs.box_adt => {
                 let args = interner.global_list(args);
-                let (name, which) = join("Box", &args[..1]);
+                let (name, which) = behind("Box", args[0], self.named(args[0]));
                 (name, format!("{which} {}", join("", &args[1..]).1))
             }
             Kind::Std(Std::Ptr, args) => {
-                let target = self.sigs.interner.global_list(args)[0];
-                // C sees a `void *` where the target has no C type
-                let (name, which) = if self.cached_value(target).is_ok() {
-                    self.c_name(target)
-                } else {
-                    ("void".into(), "void".into())
-                };
-                (format!("Ptr_{name}"), format!("Ptr_{which}"))
+                let target = interner.global_list(args)[0];
+                behind("Ptr", target, self.cached_value(target).is_ok())
+            }
+            Kind::FnPtr(params, ret, _) => {
+                let mut parts = interner.global_list(params).to_vec();
+                parts.push(ret);
+                join("Fn", &parts)
+            }
+            Kind::Lent(lent, exclusive) => {
+                let mode = if exclusive { Mode::Mut } else { Mode::Shr };
+                self.view(mode, lent).unwrap_or_else(|| {
+                    let name = if exclusive { "RefMut" } else { "Ref" };
+                    behind(name, lent, self.named(lent))
+                })
             }
             Kind::Adt(id, _) => {
                 let name = self.sigs.adts.get(&id).map_or("", |d| &d.name);

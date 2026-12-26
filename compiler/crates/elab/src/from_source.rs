@@ -122,6 +122,13 @@ pub fn foreign_declarations<'a>(
                         signed: i.signed(),
                         size: matches!(i, IntTy::Isize | IntTy::Usize),
                     },
+                    // one representation for each: an address. The header gets the
+                    // signature from the target.
+                    Kind::FnPtr(_, _, true) => Ty::ExternFn {
+                        modes: Default::default(),
+                        params: Default::default(),
+                        ret: Box::new(Ty::unit()),
+                    },
                     Kind::Adt(a, _) => Ty::Named {
                         name: item_path(resolved, sigs, a),
                         args: vec![],

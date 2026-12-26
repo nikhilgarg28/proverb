@@ -299,3 +299,47 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
     }
     Ok(())
 }
+
+/// `name` declared with the C type `ty`, or a star or the parameters of a
+/// function in its place. In the type of a pointer to a function, the name stands
+/// behind the star: `bool (*name)(uint32_t)`.
+pub fn beside(ty: &str, name: &str) -> String {
+    if let Some(at) = ty.find("(*").and_then(|_| ty.find(')')) {
+        return format!("{}{name}{}", &ty[..at], &ty[at..]);
+    }
+    let space = if ty.ends_with('*') { "" } else { " " };
+    format!("{ty}{space}{name}")
+}
+/// The C type of a pointer to `ty`, which may not be written through one that is
+/// not `exclusive`.
+pub fn pointer(ty: &str, exclusive: bool) -> String {
+    match exclusive {
+        true => beside(ty, "*"),
+        // `const` after a pointer type is the pointer's own
+        false if ty.ends_with('*') || ty.contains("(*") => beside(ty, "const *"),
+        false => format!("const {ty} *"),
+    }
+}
+#[cfg(test)]
+mod spelling {
+    use super::{beside, pointer};
+    #[test]
+    fn a_name_stands_inside_the_type_of_a_function_pointer() {
+        let less = "bool (*)(uint32_t, const void *)";
+        assert_eq!(beside("void *", "x"), "void *x");
+        assert_eq!(beside(less, "x"), "bool (*x)(uint32_t, const void *)");
+        // a function that returns one, a pointer to that function, and its name
+        let get = beside(&beside(less, "(*)(size_t)"), "get");
+        assert_eq!(get, "bool (*(*get)(size_t))(uint32_t, const void *)");
+        assert_eq!(
+            pointer(less, false),
+            "bool (*const *)(uint32_t, const void *)"
+        );
+        assert_eq!(
+            beside(&pointer(less, true), "x"),
+            "bool (**x)(uint32_t, const void *)"
+        );
+        assert_eq!(pointer("uint8_t", false), "const uint8_t *");
+        assert_eq!(pointer("void *", false), "void *const *");
+    }
+}

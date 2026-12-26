@@ -84,7 +84,8 @@ fn declaration(
                 if let Some(n) = align.take() {
                     write!(out, "  _Alignas({ty}) _Alignas({n})").unwrap();
                 }
-                writeln!(out, "  {ty} {};", field_name(p, id, i)).unwrap();
+                let field = proverb_codegen::c_beside(&ty, &field_name(p, id, i));
+                writeln!(out, "  {field};").unwrap();
             }
             out.push_str("};\n");
         }

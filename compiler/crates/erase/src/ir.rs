@@ -234,6 +234,8 @@ pub enum CType {
     Object(String),
     /// A struct of a tag and a union (`foreign.result`).
     Result(Box<CResult>),
+    /// A pointer to a function, as C writes the type (`foreign.callback.type`).
+    Function(String),
 }
 impl CType {
     /// The objects that it names, itself, behind pointers or in a union.
@@ -242,7 +244,7 @@ impl CType {
             CType::Object(name) => vec![name],
             CType::Pointer(of) => of.objects(),
             CType::Result(of) => of.members.iter().flat_map(|(_, m)| m.objects()).collect(),
-            CType::Plain | CType::Size | CType::Text | CType::Tag(_) => vec![],
+            CType::Plain | CType::Size | CType::Text | CType::Tag(_) | CType::Function(_) => vec![],
         }
     }
 }
