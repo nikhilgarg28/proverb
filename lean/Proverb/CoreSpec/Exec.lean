@@ -436,11 +436,47 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
+/-- The signature has the run-time shape of the atomic step (`mach.atomic`):
+the pointer, the values, the orders, and then only parameters with no run-time
+part. An order is a value of a type parameter of its own. What the step gives
+is the only part of the result with bytes. -/
+def atomicOk (op : AtomicOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bool :=
+  let ps : List (Mode × CTy Tm LT) := sig.params.map (fun (_, m, t) => (m, t))
+  let own (a : String) : Bool := sig.typeParams.any (·.name == a)
+  let place : Option String := match ps.head? with
+    | some (Mode.val, CTy.ptr (CTy.param a)) => if own a then some a else none
+    | _ => none
+  let value : Mode × CTy Tm LT → Bool
+    | (Mode.val, .param a) => some a == place
+    | _ => false
+  let order : Mode × CTy Tm LT → Bool
+    | (Mode.val, .param a) => own a && some a != place
+    | _ => false
+  let first := if op == .fence then 0 else 1
+  let gives : List (CTy Tm LT) := match sig.ret with
+    | .owned (.tuple ts _) => ts.filter (!phantom ·)
+    | .owned t => if phantom t then [] else [t]
+    | _ => []
+  let value? : CTy Tm LT → Bool := fun t => value (Mode.val, t)
+  !sig.erased && !sig.cAbi && (sig.ret matches .owned _) &&
+  (op == .fence || place.isSome) && ps.length ≥ op.own &&
+  ((ps.drop first).take op.values).all value &&
+  ((ps.drop (first + op.values)).take op.orders).all order &&
+  (ps.drop op.own).all (fun (m, t) => m != Mode.mut && phantom t) &&
+  (match op, gives with
+    | .store, [] | .fence, [] => true
+    | .store, _ | .fence, _ => false
+    | .compareExchange, [.bool, t] => value? t
+    | .compareExchange, _ => false
+    | _, [t] => value? t
+    | _, _ => false)
+
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
     (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
   if let .mem op := i then memOpOk op sig phantom staticMut else
+  if let .atomic op := i then atomicOk op sig phantom else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then

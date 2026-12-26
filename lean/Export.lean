@@ -123,6 +123,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.ConstParamLitmus.programs base
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
         ++ CoreSpec.Kernel.StaticMutLitmus.programs base
+        ++ CoreSpec.Kernel.AtomicLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
         ++ CoreSpec.Kernel.InstanceLitmus.programs base
       let programs := programs.map fun (name, P) =>
