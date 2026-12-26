@@ -527,8 +527,8 @@ mod tests {
             assert_eq!(checked.sigs.target, target);
             let whole = proverb_types::check_for_target(&resolved, 1, true, target);
             assert_eq!(whole.errors(), 0, "{}", whole.render(&resolved));
-            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole);
-            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked);
+            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole, 1);
+            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked, 0);
             assert!(!every.is_empty());
             assert_eq!(every.len(), prefix.len());
             for (expected, actual) in every.into_iter().zip(prefix) {
