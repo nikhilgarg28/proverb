@@ -1,12 +1,12 @@
 //~ question: Is this rejected: accessor no yield fact?
 //~ spec: fn.accessor.yield
 
-fn slot(v: &mut Vec<u32>) -> (e: &mut u32)
+fn slot(v: &mut Vec<u32, Malloc>) -> (e: &mut u32)
     needs(@(v.len() > 0))
     gives(@(final!(v) === v.update(0, final!(e)))) //~ error[P0312]: says nothing about what e first holds
 { &mut v[0] }
 
-fn bad(v: &mut Vec<u32>) needs(@(v === [10])) {
+fn bad(v: &mut Vec<u32, Malloc>) needs(@(v === [10])) {
     let e = &mut slot(&mut v);
     prove!(e == 10);
 }

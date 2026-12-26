@@ -1,0 +1,16 @@
+{
+  "question": "Is a proof in a result list about `final!` checked at the return?",
+  "spec": [
+    "fn.contract.final"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn set(n: &mut u32) -> (old: u32, h: @(final!(n) === 3)) {\n    let old = n;\n    n = 4;\n    (old, _)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

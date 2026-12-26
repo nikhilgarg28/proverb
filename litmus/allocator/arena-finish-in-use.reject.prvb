@@ -2,10 +2,10 @@
 //~ spec: mem.alloc.arena
 //~ rfc: 0090
 
-use std::alloc::{Arena, ArenaKey, Global};
+use std::alloc::{Arena, ArenaKey};
 use std::boxed::Box;
 
-fn end<k: ArenaKey>(arena: Arena<k>, held: Box<u32, Arena<k>>) -> (pages: Global, held: Box<u32, Arena<k>>)
+fn end<k: ArenaKey>(arena: Arena<k, Malloc>, held: Box<u32, Arena<k, Malloc>>) -> (pages: Malloc, held: Box<u32, Arena<k, Malloc>>)
     needs(own: @(k.room === 0))
 {
     let pages = arena.finish(); //~ error[P0312]: cannot prove

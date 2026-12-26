@@ -5,7 +5,7 @@ use app::draw::{Draw};
 impl Area for Square { fn area(&self) -> u32 { 1 } }
 
 // a standard trait for a standard type
-impl Copy for Vec<u32> {}
+impl Copy for Vec<u32, Malloc> {}
 
 // a standard trait for a type of another module
 impl Drop for Square { fn drop(&mut self) {} }

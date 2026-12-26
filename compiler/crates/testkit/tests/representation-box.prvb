@@ -1,17 +1,16 @@
 use std::boxed::{Box, convert_box};
 use std::mem::{layout_size, layout_align, size_of, align_of};
 use std::perm::{Heap, Abort};
-use std::alloc::Global;
 
 impl Live {
-    fn boxed(input: Box<Packet>) -> Box<Live>
+    fn boxed(input: Box<Packet, Malloc>) -> Box<Live, Malloc>
         needs(valid: @(Box::value(snap!(input)).bits.as_nat() !== 0),
               @(layout_size<Packet>() === layout_size<Live>()),
               @(layout_align<Packet>() === layout_align<Live>()))
     {
         let src = Box::value(snap!(input));
         let legal = Live::legal(src, valid);
-        convert_box<Packet, Packet, Live, Global>(input) # (legal, _, _)
+        convert_box<Packet, Packet, Live, Malloc>(input) # (legal, _, _)
     }
 }
 

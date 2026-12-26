@@ -212,7 +212,7 @@ use std::alloc::Allocator;
 use std::arena::{Arena, ArenaKey};
 use std::perm::Heap;
 
-fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k>, two: &mut Arena<j>)
+fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k, Malloc>, two: &mut Arena<j, Malloc>)
     needs(&Heap)
 {
     let power: @(is_pow2(4)) = pow2_is_pow2(2);
@@ -306,7 +306,7 @@ fn a_live_vec_cannot_be_retyped_as_empty() {
 use foundation::logical::List;
 use std::vec::Vec;
 
-fn reject(v: Vec<u32>) -> Vec<f32>
+fn reject(v: Vec<u32, Malloc>) -> Vec<f32, Malloc>
     needs(live: @(matches!(Vec::elems(snap!(v)), List::Cons(_, _))))
 {
     v.retype_empty<f32>()
@@ -339,8 +339,8 @@ use foundation::mem::{layout_size, layout_align};
 use std::boxed::Box;
 
 fn rebox<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    b: Box<Ticket<S, K, U, L, x, y>>
-) -> (r: Box<LiveWord<S, K, U, L, x, y>>)
+    b: Box<Ticket<S, K, U, L, x, y>, Malloc>
+) -> (r: Box<LiveWord<S, K, U, L, x, y>, Malloc>)
     needs(
         valid: @(Box::value(snap!(b)).bits.as_nat() !== 0),
         @(layout_size<Ticket<S, K, U, L, x, y>>() === layout_size<LiveWord<S, K, U, L, x, y>>()),

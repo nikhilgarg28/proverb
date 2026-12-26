@@ -24,6 +24,9 @@ error[P0201]: `Pair` takes 1 to 2 generic arguments, and 0 are given
   |
 7 | fn bare(p: Pair) -> u32 { 0u32 }
   |            ^^^^ 0 here
+  |
+  = left out: `A`
+help: To accept any type there, declare `<A>` on the function or type this is in, and write `Pair<A>`. To accept one only, write that type instead.
 
 warning[W0002]: the parameter `p` is never used
  --> app/main.prvb:8:9

@@ -1,0 +1,13 @@
+{
+ "question": "May a function return a logical value beside a place?",
+ "spec": [
+  "fn.result.logical",
+  "core.check.call"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "struct Pair { x: u32, y: u32 }\nfn first(p: &Pair) -> (n: Nat, x: &u32) { (0, p.x) }\nfn f(p: &Pair) -> u32 { let (_n, x) = &first(&p); x }\n"
+ }
+}

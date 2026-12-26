@@ -1,0 +1,13 @@
+{
+  "question": "Do unnamed facts still leave a block, and an `if` whose branches give different lists?",
+  "spec": [
+    "fn.contract.tail",
+    "fn.contract.tail.branches"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }\nfn two(n: u32) -> (r: u32) gives(@(r === n), @(r <= n)) { n }\nfn f(c: bool, n: u32) {\n    let r = if c { same(n) } else { two(n) };\n    prove!(r === n);\n    let q = { let k = 3u32; same(k) };\n    prove!(q === 3);\n}\n"
+  }
+}

@@ -1,7 +1,7 @@
 //~ question: Is this accepted: alias read keeps root readable?
 //~ spec: values.alias.exclusive
 
-fn f(grid: &mut Vec<Vec<u32>>, i: usize)
+fn f(grid: &mut Vec<Vec<u32, Malloc>, Malloc>, i: usize)
     needs(@(i < grid.len() && grid[i].len() > 1 && grid[0].len() > 0))
 {
     let total = {

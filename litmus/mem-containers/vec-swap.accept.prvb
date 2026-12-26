@@ -6,7 +6,7 @@ use foundation::logical::len;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
-fn swap(v: &mut Vec<u32>, i: usize, j: usize)
+fn swap(v: &mut Vec<u32, Malloc>, i: usize, j: usize)
     needs(@(i < len(Vec::elems(snap!(v)))), @(j < len(Vec::elems(snap!(v)))))
     gives(@(len(Vec::elems(snap!(final!(v)))) === len(Vec::elems(snap!(v)))))
 {
@@ -17,12 +17,12 @@ fn swap(v: &mut Vec<u32>, i: usize, j: usize)
 }
 
 // A length stated as a number bounds a literal index.
-fn last(v: &Vec<u32>, two: @(len(Vec::elems(snap!(v))) === 2)) -> u32 {
+fn last(v: &Vec<u32, Malloc>, two: @(len(Vec::elems(snap!(v))) === 2)) -> u32 {
     v.at(1)
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let mut v: Vec<u32> = Vec::new();
+    let mut v: Vec<u32, Malloc> = Vec::new();
     v.push(7);
     v.push(3);
     swap(&mut v, 0, 1);

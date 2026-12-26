@@ -27,6 +27,9 @@ error[P0201]: `Pair` takes 2 generic arguments, and 1 is given
   |
 8 | fn f(p: Pair<u32>, q: Option<&mut u32>) -> u32 { 1 }
   |             ^^^^^ 1 here
+  |
+  = left out: `B`
+help: To accept any type there, declare `<B>` on the function or type this is in, and write `Pair<u32, B>`. To accept one only, write that type instead.
 
 warning[W0002]: the parameter `q` is never used
  --> app/main.prvb:8:20

@@ -3,7 +3,7 @@ pub struct Book<a: Nat> {}
 pub struct In<a: Nat, T> { item: T }
 pub type Node<a: Nat> = Any<|S: Show| -> In<a, S>>;
 pub type Again = Shown;
-pub type Counted = Any<|n: Nat, S: Show| -> Box<S>>;
+pub type Counted = Any<|n: Nat, S: Show| -> Box<S, Malloc>>;
 pub type Ghost = Any<|n: Nat| -> @(n == n)>;
 
 pub fn node<a: Nat>(v: Node<a>) -> u32 {

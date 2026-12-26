@@ -1,4 +1,4 @@
-//~ question: May code box a value over the default allocator without holding or naming an allocator?
+//~ question: May code box a value over `Malloc` without holding or naming an allocator?
 //~ spec: fn.contract.ambient, mem.containers
 //~ rfc: 0090
 
@@ -7,8 +7,8 @@ use std::perm::Heap;
 use std::perm::Abort;
 
 fn twice(x: u32) -> u32 needs(&Heap, &Abort) {
-    let b = Box::new(x);      // needs &mut Global: made at the call
-    *b + *b                   // b drops here, again through an ambient Global
+    let b = Box::new(x);      // needs &mut Malloc: made at the call
+    *b + *b                   // b drops here, again through an ambient Malloc
 }
 
 fn main() -> u32 needs(Heap, Abort) { twice(21) }

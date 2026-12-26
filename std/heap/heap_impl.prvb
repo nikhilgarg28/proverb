@@ -12710,7 +12710,7 @@ logic fn run_extent<T: ?Discard>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-// The fallible System boundary returns a sealed, untagged block.
+// The fallible Malloc boundary returns a sealed, untagged block.
 // Only a block that the system gave goes back to it: see `system_free`.
 #[attr(Lang { item: "mem.reserve_system" })]
 fn reserve_system(size: usize, align: usize) -> Option<
@@ -12747,7 +12747,7 @@ fn system_alloc(size: usize, align: usize) -> Option<
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
+        h: @(n === size && raw.ticket.issuer() === Malloc::id() && raw.bytes.align() >= align),
     ),
 >
     needs(&Heap, @(size > 0 && is_pow2(align)))
@@ -12758,8 +12758,8 @@ fn system_alloc(size: usize, align: usize) -> Option<
             let power = same_power(al, align, _, _);
             let (bytes, ticket) = take_in(fresh) # (power);
             let named: @(origin === SYS) = _;
-            let source: @(System::id() === Issuer::Direct(SYS)) = System::id_is();
-            let issued: @(ticket.issuer() === System::id()) = {
+            let source: @(Malloc::id() === Issuer::Direct(SYS)) = Malloc::id_is();
+            let issued: @(ticket.issuer() === Malloc::id()) = {
                 let receipt = snap!(ticket);
                 let direct: @(receipt.issuer() === Issuer::Direct(SYS)) =
                     logical::subst(named, |x: AllocId| receipt.issuer() === Issuer::Direct(x), _);
@@ -12768,17 +12768,17 @@ fn system_alloc(size: usize, align: usize) -> Option<
             let raw: Raw<a, n> = Raw { ptr, at: _, bytes, ticket, paired: _ };
             let size_eq: @(n === size) = _;
             let al_eq: @(al === align) = _;
-            let owner: @(raw.ticket.issuer() === System::id()) = _;
+            let owner: @(raw.ticket.issuer() === Malloc::id()) = _;
             let ok: @(raw.bytes.align() >= align) = _;
             let proof: @(
-                n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align
+                n === size && raw.ticket.issuer() === Malloc::id() && raw.bytes.align() >= align
             ) = _;
             let got: (
                 a: Loc,
                 n: Nat,
                 raw: Raw<a, n>,
                 h: @(
-                    n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align
+                    n === size && raw.ticket.issuer() === Malloc::id() && raw.bytes.align() >= align
                 ),
             ) = (a, n, raw, proof);
             Some(got)
@@ -12787,10 +12787,10 @@ fn system_alloc(size: usize, align: usize) -> Option<
 }
 
 fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>)
-    needs(@(n > 0 && raw.ticket.issuer() === System::id()))
+    needs(@(n > 0 && raw.ticket.issuer() === Malloc::id()))
 {
     let r0 = snap!(raw);
-    let source: @(System::id() === Issuer::Direct(SYS)) = System::id_is();
+    let source: @(Malloc::id() === Issuer::Direct(SYS)) = Malloc::id_is();
     let whose: @(Receipt::issuer(r0.ticket) === Issuer::Direct(SYS)) = _;
     let Raw { ptr, at: base, bytes, ticket, paired } = raw;
     let source: AllocId = SYS;

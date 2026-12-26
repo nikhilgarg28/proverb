@@ -2,10 +2,10 @@
 //~ spec: heap.bytes
 //~ rfc: 0090
 
-use std::alloc::{Allocator, Raw, System, is_pow2};
+use std::alloc::{Allocator, Raw, is_pow2};
 use std::heap::nothing;
 
-fn fake(sys: &mut System, align: usize) needs(@(is_pow2(align))) {
+fn fake(sys: &mut Malloc, align: usize) needs(@(is_pow2(align))) {
     let (a, ptr, bytes, ticket) = nothing(align);
     sys.free(Raw { ptr, at: _, bytes, ticket, paired: _ }) //~ error[P0312]: cannot prove
 }

@@ -158,7 +158,7 @@ logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x
     prove!(_) by |g: Goal| g.search(names!())
 }
 
-struct Box<T: ?Discard, A: ?Discard + Allocator = Global> {
+struct Box<T: ?Discard, A: ?Discard + Allocator> {
     // the cell
     ptr: Ptr<T>,
     a: Loc,
@@ -365,9 +365,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     }
 }
 
-impl<T: ?Discard> Box<T, Global> {
+impl<T: ?Discard> Box<T, Malloc> {
     fn new(x: T) -> (b: Self)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(&Heap, &Abort, alloc: &mut Malloc)
         gives(@(Self::value(snap!(b)) === snap!(x)))
     {
         match Self::try_new_in(x) {
@@ -377,7 +377,7 @@ impl<T: ?Discard> Box<T, Global> {
     }
 }
 
-struct VacantBox<T: ?Discard, A: ?Discard + Allocator = Global> {
+struct VacantBox<T: ?Discard, A: ?Discard + Allocator> {
     ptr: Ptr<T>,
     a: Loc,
     at: @(ptr.loc() === a),

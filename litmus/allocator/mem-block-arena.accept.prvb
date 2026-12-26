@@ -1,10 +1,10 @@
-//~ question: May a mem block be an arena's first page, with later pages from Global, and be whole again when its block ends?
+//~ question: May a mem block be an arena's first page, with later pages from Malloc, and be whole again when its block ends?
 //~ spec: mem.block, mem.alloc.arena
 //~ rfc: 0090
 
 use foundation::logical;
 use foundation::logical::Nat;
-use std::alloc::{Allocator, Arena, Global, Issuer, Raw};
+use std::alloc::{Allocator, Arena, Issuer, Raw};
 use std::heap::{Bytes, Receipt};
 use std::mem::{INLINE, MemBlock};
 use std::ops::{abort, assert};
@@ -30,11 +30,11 @@ fn main() -> u32 needs(Heap, Abort) {
         let align: Nat = Bytes::block_align(snap!(raw.bytes));
         let from: @(issuer === Issuer::Direct(INLINE)) = _;
         let of: @(align === 16) = _;
-        let (k, arena) = Arena::start_in(raw, 64, 16, Global {});
+        let (k, arena) = Arena::start_in(raw, 64, 16, Malloc {});
         let source: @(k.source === Issuer::Direct(INLINE)) = logical::trans(_, from);
         let whole: @(k.align === 16) = logical::trans(_, of);
         let mut arena = arena;
-        let sum = fill<Arena<k>>();
+        let sum = fill<Arena<k, Malloc>>();
         if !arena.is_unused() { abort() }
         let (raw, _global) = arena.finish_in<a, 64>();
         let issued: @(raw.ticket.issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);

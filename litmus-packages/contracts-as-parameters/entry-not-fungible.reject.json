@@ -1,0 +1,16 @@
+{
+  "question": "Is an entry refused where a parameter of its type is accepted, since the type is not `Fungible`?",
+  "spec": [
+    "fn.contract.sugar"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Counter { n: u32 }\nfn parameter(c: &Counter) -> u32 { c.n }\nfn entry() -> u32 needs(c: &Counter) { c.n }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Counter` is not `Fungible`"
+  }
+}

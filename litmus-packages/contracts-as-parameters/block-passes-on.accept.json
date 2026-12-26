@@ -1,0 +1,12 @@
+{
+  "question": "Does a block hand on what its last call gives?",
+  "spec": [
+    "fn.contract.tail"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }\nfn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 }\nfn f(t: Ticket) -> u32 gives(Ticket) {\n    let r = { stamp(t) };\n    r\n}\n"
+  }
+}
