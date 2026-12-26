@@ -1080,7 +1080,7 @@ no tree: node 408: a call the compiler could not resolve to a function
                 "role": "runtime",
                 "kind": {
                   "use": {
-                    "mode": "move",
+                    "mode": "copy",
                     "place": {
                       "node": 467,
                       "ty": 2,
