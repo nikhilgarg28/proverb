@@ -41,6 +41,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Vec", "vec"),
     ("String", "text"),
     ("Box", "boxed"),
+    ("Malloc", "alloc"),
     ("Ptr", "mem"),
     ("size_of", "mem"),
     ("align_of", "mem"),

@@ -1,0 +1,16 @@
+{
+  "question": "Is a local constant that names a parameter of the function rejected?",
+  "spec": [
+    "const.local"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn wide(n: usize) -> usize {\n    const M: usize = n;\n    M\n}\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "a constant cannot use the parameter `n`"
+  }
+}

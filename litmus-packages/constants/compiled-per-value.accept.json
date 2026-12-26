@@ -1,0 +1,14 @@
+{
+  "question": "Does each value of a const parameter give its own result?",
+  "spec": [
+    "gen.compile.const",
+    "gen.compile",
+    "elab.dictionary"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn tag<const N: usize>() -> usize { N }\nfn main() -> u32 { if tag<3>() == 3 && tag<4>() == 4 { 0 } else { 1 } }\n"
+  }
+}
