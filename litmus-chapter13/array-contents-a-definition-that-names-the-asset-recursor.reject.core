@@ -1,4 +1,4 @@
-def key: (_: Asset Nat) -> Nat := @816038cd
+def key: (_: Asset.{1} Nat) -> Nat := @0fcaedd3
 
 #[plain]
 struct Pair { a: bool, b: bool }
@@ -55,6 +55,6 @@ fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length (PSigma.{1
     return (true; PSigma.snd.{1, 0} (List.{1} (PSigma.{1, 0} Nat u8.fits)) @a4cbeec7 b)
 }
 
-@642787d2 := Asset.rec.{1} Nat (fun _: Asset Nat => Nat) (fun _: Nat => #0) #0
-@816038cd := fun _: Asset Nat => @642787d2
+@2e0a2f54 := Asset.rec.{1, 1} Nat (fun _: Asset.{1} Nat => Nat) (fun _: Nat => #0) #0
+@0fcaedd3 := fun _: Asset.{1} Nat => @2e0a2f54
 @a4cbeec7 := fun _: List.{1} (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) #0) 2

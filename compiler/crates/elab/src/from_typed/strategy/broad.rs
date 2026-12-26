@@ -1492,7 +1492,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let (at, x, y) = data_equation(logic.st, p)?;
         let ty = at.ty;
         let (of, params) = mk::spine(logic.st, ty);
-        let View::Const { name, .. } = logic.st.tm_view(of) else {
+        let View::Const { name, levels } = logic.st.tm_view(of) else {
             return None;
         };
         let of = logic.constructors(name)?;
@@ -1505,7 +1505,8 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             (true, false) => false,
             _ => return None,
         };
-        let make = konst(logic.st, ctor);
+        let levels = logic.st.items(levels).to_vec();
+        let make = mk::c(logic.st, ctor, &levels);
         let make = apps(logic.st, make, &params);
         // the types of the fields, none a proof or named by another's type
         let mut fields = vec![];
@@ -1520,7 +1521,9 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let st = &mut *logic.st;
         let rec = format!("{}.rec", st.name(name));
         let read = |st: &mut Store, level: u32, motive: Tm, arm: Tm, t: Tm| {
-            let rec = mk::c(st, &rec, &[level]);
+            let mut us = levels.clone();
+            us.push(level);
+            let rec = mk::c(st, &rec, &us);
             let rec = apps(st, rec, &params);
             let arm = fields.iter().rfold(arm, |arm, ty| mk::lam(st, *ty, arm));
             tm!(st, [rec motive arm t])

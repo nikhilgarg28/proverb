@@ -2,7 +2,8 @@
 
 **Every rule in this chapter is from [RFC 0121](../design/rfcs/0121-asm-code.md) or, for labels,
 [RFC 0130](../design/rfcs/0130-asm-labels.md). The owner accepted both on 2026-12-25. None is
-implemented yet.** It uses the bytes of a value from chapter 111 (RFC 0111, not accepted yet) and
+implemented yet.** `asm.arch.has` is as [RFC 0171](../design/rfcs/0171-only-a-test-proves-a-cpu-feature.md)
+revised it, which the owner accepted on 2026-12-26. It uses the bytes of a value from chapter 111 (RFC 0111, not accepted yet) and
 the memory rights of [chapter 82](82-proposed-machine-model.md). The revisions at the end say what
 changes in other chapters when this is built. What may be added later is on
 [asm-code](../issues/asm-code.md).
@@ -122,18 +123,20 @@ r[asm.arch.has]
 `Has(F)`, in each architecture's module, is the proposition that the CPU which runs the program has
 the feature `F` and that the operating system supports it. It is the same during the whole run. An
 instruction that not every CPU of its architecture has lists `@Has(F)` in its `needs`. So does one
-that names a register which not every CPU has, such as `xmm16` or `k1`. There are two ways to prove
-it:
+that names a register which not every CPU has, such as `xmm16` or `k1`.
 
-- the functions `has_f()` of the module test it at run time, such as `fn has_avx2() -> (r: bool)
-  gives(@(r ==> Has(Avx2)))`. The first call of any of them in a run asks the CPU and the operating
-  system about every feature and keeps the answers. Each call after it reads the kept answer.
-  Threads that ask at the same time find the same answers;
-- where `cfg(target_feature = "f")` holds, `Has(F)` is a known fact everywhere
-  (`logic.hole.fact`), and `has_f()` is `true` without a test.
+Only the functions `has_f()` of the module say that it holds, such as `fn has_avx2() -> (r: bool)
+gives(@(r ==> Has(Avx2) && Has(Avx)))`. A feature that includes others, as AVX2 does AVX, gives those
+too, and its function is `true` only where all of them are there. Nothing else leads from one feature
+to another: a function that uses instructions of both asks for both in its `needs`. The first call of any of them in a run asks the CPU and the operating
+system about every feature and keeps the answers. Each call after it reads the kept answer. Threads
+that ask at the same time find the same answers. Where `cfg(target_feature = "f")` holds for the
+program that is built, `has_f()` is the constant `true` in all of its code, `std` included, and it
+asks nothing. The contract is the same in every build, so what proves `Has(F)` does not depend on the
+CPU that the program is built for, except in what `cfg` selects. `cfg(target_feature = "f")` itself
+proves no `Has(F)`.
 
-With `Has(F)`, `Has(G)` is known too for each feature `G` that `F` includes. A `has_f()` is an
-ordinary function that runs, so asm code cannot call it: the test stands before the asm code, or a
+A `has_f()` is an ordinary function that runs, never at compile time, so asm code cannot call it: the test stands before the asm code, or a
 caller makes it and passes the proof on, as for any other `needs`. The compiler tests nothing by
 itself, and picks no version.
 
@@ -948,8 +951,7 @@ Accepting the RFC changes these rules in their own chapters:
   permissions in the `needs` of an instruction. They are found by type too, in the places that
   `asm.instr.needs` lists, and a list after `#` leaves them out.
 - `fn.pointer.from`: an instruction has no address.
-- `logic.hole.fact`: `Has(F)` is known where the build's target has `F`. `logic.hole.goal`: the
-  table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
+- `logic.hole.goal`: the table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
   `logic.hole.linear.facts`: the facts of addresses and offsets (`asm.mem.address`), those of reads
   and of numbers that stand for others (`asm.reg.facts`), and that the length of a slice is one
   number in every version of it (`types.slice`). Its limits stay.

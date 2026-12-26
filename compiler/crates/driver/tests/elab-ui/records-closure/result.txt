@@ -1,0 +1,8 @@
+exit: 1
+error[P0336]: this closure uses `x`, which holds typed records, so it can't be given to `apply`
+  --> app/main.prvb:14:13
+   |
+14 |     let n = apply([&claim] |v| look(&claim), 5);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Generic code may store what it is given, and memory can't record this type. Write a function that names the type, or take the value apart first.
+

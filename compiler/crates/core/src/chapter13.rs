@@ -1624,6 +1624,11 @@ pub struct StructDecl {
     /// Its logical parameters, each with its type over the type parameters
     /// and those before it.
     pub indices: Vec<(String, LogicalTy)>,
+    /// The logical parameters whose types are propositions, which elaboration
+    /// knows from the source: what tells an exact type nothing is a proof
+    /// (`mach.type`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proof_indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1675,6 +1680,13 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
+    /// The logical parameters that are no proofs, as positions
+    /// (`Kernel.valueArgs`).
+    pub fn values(&self) -> Vec<usize> {
+        let value = |i: &usize| !self.proof_indices.contains(&self.indices[*i].0);
+        (0..self.indices.len()).filter(value).collect()
+    }
+
     /// The number that the struct is declared aligned to, at the type
     /// arguments `types`, where it is known.
     pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
@@ -2380,6 +2392,7 @@ mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod exact;
 pub mod fill;
 pub mod founded;
 mod functions;

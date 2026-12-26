@@ -118,16 +118,22 @@ fn review_case_list_head() {
 }
 #[test]
 fn review_case_list_count() {
-    accepted("use foundation::typed::Rec; use foundation::logical::{List,Nat};
-    logic fn count<A: Logical + Copy>(l: List<A>) -> Nat { 0 }
-    logic fn record(r: Rec) -> Nat { count<Rec>(List::Nil) }");
+    accepted(
+        "use foundation::typed::Rec; use foundation::logical::{List,Nat};
+    logic fn count<A: Logical + Copy>(l: List<A>) -> Nat {
+        match l { List::Nil => 0, List::Cons(_, rest) => count(rest) + 1 }
+    }
+    logic fn record(r: Rec) -> Nat { count<Rec>(List::Cons(r, List::Nil)) }",
+    );
 }
 #[test]
 fn review_case_wrap() {
-    accepted("use foundation::typed::Rec;
+    accepted(
+        "use foundation::typed::Rec;
     struct Elem { r: Rec }
     struct Wrap<A> { a: A }
-    fn f(e: Elem) -> Wrap<Elem> { Wrap { a: e } }");
+    fn f(e: Elem) -> Wrap<Elem> { Wrap { a: e } }",
+    );
 }
 #[test]
 fn review_case_holding() {
@@ -137,38 +143,55 @@ fn review_case_holding() {
 }
 #[test]
 fn review_case_ignore() {
-    accepted("use foundation::perm::Charter; use std::heap::HeapStake;
+    accepted(
+        "use foundation::perm::Charter; use std::heap::HeapStake;
     fn ignore<S: Charter>(a: S) {}
-    fn f(a: HeapStake) { ignore<HeapStake>(a) }");
+    fn f(a: HeapStake) { ignore<HeapStake>(a) }",
+    );
 }
 #[test]
 fn review_case_prop() {
-    accepted("use foundation::typed::Rec;
+    accepted(
+        "use foundation::typed::Rec;
     prop Same<A>(a: A, b: A) { Is => { a === b } }
-    logic fn f(r: Rec) -> Prop { Same<Rec>(r,r) }");
+    logic fn f(r: Rec) -> Prop { Same<Rec>(r,r) }",
+    );
 }
 #[test]
 fn review_case_concrete() {
     let source = include_str!("../../../../litmus/perm-charter/charter-relay.accept.prvb");
-    let (trait_decl, rest) = source.split_once("impl<R: ?Discard + Charter> CertifyDeed<R> for By<R>").unwrap();
+    let (trait_decl, rest) = source
+        .split_once("impl<R: ?Discard + Charter> CertifyDeed<R> for By<R>")
+        .unwrap();
     let (body, main) = rest.split_once("fn main").unwrap();
-    let body = body.replace("R::", "Piece::").replace("<R", "<Piece").replace("e: R", "e: Piece");
+    let body = body
+        .replace("R::", "Piece::")
+        .replace("<R", "<Piece")
+        .replace("e: R", "e: Piece");
     let main = main.replace("By<Piece>", "bool");
     let program = format!("{trait_decl}impl CertifyDeed<Piece> for bool{body}fn main{main}");
     accepted(&program);
-    let wrong = program.replace("needs(h: @(e === Piece::empty()))", "needs(h: @(e !== Piece::empty()))");
+    let wrong = program.replace(
+        "needs(h: @(e === Piece::empty()))",
+        "needs(h: @(e !== Piece::empty()))",
+    );
     assert_ne!(wrong, program);
     let report = litmus::report(&wrong);
-    let err = report.all().next().expect("a different requirement checked");
+    let err = report
+        .all()
+        .next()
+        .expect("a different requirement checked");
     assert_eq!(err.code, "P0200", "{}", err.rendered);
 }
 
 #[test]
 fn review_case_pair() {
-    accepted("use foundation::typed::Rec;
+    accepted(
+        "use foundation::typed::Rec;
     #[derive(Logical, Copy)] struct Pair<A: Logical + Copy, B: Logical + Copy> { a: A, b: B }
     logic fn fst<A: Logical + Copy, B: Logical + Copy>(p: Pair<A,B>) -> A { p.a }
-    logic fn project(p: Pair<Rec, Rec>) -> Rec { fst<Rec,Rec>(p) }");
+    logic fn project(p: Pair<Rec, Rec>) -> Rec { fst<Rec,Rec>(p) }",
+    );
 }
 
 #[test]
@@ -182,7 +205,9 @@ fn review_case_associated() {
 fn review_case_default() {
     let laws = include_str!("../../elab/tests/charter-laws.prvb");
     let member = include_str!("../../elab/tests/deed-charter-trait.prvb");
-    let (head, implementation) = member.split_once("impl<R: ?Discard + Charter> CertifyDeed<R> for By<R> {").unwrap();
+    let (head, implementation) = member
+        .split_once("impl<R: ?Discard + Charter> CertifyDeed<R> for By<R> {")
+        .unwrap();
     let (body, main) = implementation.split_once("\n}\n").unwrap();
     let (_, proof) = body.split_once("-> @(R::valid(stake))").unwrap();
     let default = head.replace(
@@ -191,4 +216,21 @@ fn review_case_default() {
     ) + "impl<R: ?Discard + Charter> CertifyDeed<R> for By<R> {}\n"
         + main;
     accepted(&laws.replace("fn main() -> u32 { 42 }", &default));
+}
+
+#[test]
+fn record_diagnostic_traces_nested_fields() {
+    let report = litmus::report(
+        "use foundation::typed::Rec;
+        struct Note { seen: Rec }
+        struct Envelope { note: Note }
+        fn id<T>(x: T) -> T { x }
+        fn f(n: Envelope) -> Envelope { id<Envelope>(n) }",
+    );
+    let err = report
+        .all()
+        .next()
+        .expect("ordinary parameter accepted a record");
+    assert_eq!(err.code, "P0336", "{}", err.rendered);
+    assert!(err.rendered.contains("note.seen"), "{}", err.rendered);
 }

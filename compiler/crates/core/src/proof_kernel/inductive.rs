@@ -753,6 +753,11 @@ impl Kernel {
             aux[b].ctors = cs;
             b += 1;
         }
+        // A large type may have parts of itself, as any type may. The types it
+        // could nest in take small arguments.
+        if level == 2 && !aux.is_empty() {
+            return Err(format!("{} is large and nests in another type", i.name));
+        }
         Ok((ctors, aux))
     }
 
@@ -1322,6 +1327,58 @@ mod tests {
         decl.r#type = Term::Sort { level: 2.into() }.into();
         decl.ctors[0].r#type = pi(Term::Sort { level: 2.into() }, record()).into();
         assert!(CheckedLogicEnv::with_inductives(&[decl], vec![]).is_err());
+    }
+
+    /// A type that quantifies over small types may have parts of itself, and
+    /// its recursor goes through them into a large type too.
+    #[test]
+    fn a_large_type_may_be_recursive() {
+        let c = |n: &str| constant(n, vec![]);
+        let lam = |domain: Term, body: Term| Term::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        };
+        let large = |ctors: Vec<Ctor>| Inductive {
+            after: None,
+            name: "Code".into(),
+            params: 0,
+            r#type: Term::Sort { level: 2 }.into(),
+            ctors,
+        };
+        let code = || c("Code");
+        let name = ctor("Code.Name", pi(Term::Sort { level: 1 }, code()));
+        let join = ctor("Code.Join", pi(code(), pi(code(), code())));
+        let decl = large(vec![name.clone(), join]);
+        let mut env = CheckedLogicEnv::with_inductives(&[decl], vec![]).unwrap();
+        let of = |t: Term| app(c("Code.Name"), t);
+        let both = apps(c("Code.Join"), [of(c("Nat")), of(c("Bool"))]);
+        // the type that the left part names
+        let left = apps(
+            constant("Code.rec", vec![2]),
+            [
+                lam(code(), Term::Sort { level: 1 }),
+                lam(Term::Sort { level: 1 }, bound(0)),
+                lam(
+                    code(),
+                    lam(
+                        code(),
+                        lam(
+                            Term::Sort { level: 1 },
+                            lam(Term::Sort { level: 1 }, bound(1)),
+                        ),
+                    ),
+                ),
+                both,
+            ],
+        );
+        env.check(c("Nat.zero"), left.clone()).unwrap();
+        assert!(env.check(c("Bool.true"), left).is_err());
+
+        let nested = app(constant("List", vec![]), code());
+        let decl = large(vec![name, ctor("Code.All", pi(nested, code()))]);
+        assert!(CheckedLogicEnv::with_inductives(&[list_inductive(), decl], vec![]).is_err());
+        let negative = ctor("Code.Fn", pi(pi(code(), c("Nat")), code()));
+        assert!(CheckedLogicEnv::with_inductives(&[large(vec![negative])], vec![]).is_err());
     }
 
     #[test]

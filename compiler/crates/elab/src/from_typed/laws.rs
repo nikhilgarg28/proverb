@@ -770,7 +770,7 @@ fn projected(st: &mut Store, t: Tm) -> Option<Tm> {
 fn declared(st: &mut Store, l: &[(String, c::LogicalTy)], a: Tm) -> Option<Tm> {
     match c::kernel::lookup(l.iter().rev(), mk::as_var(st, a)?)? {
         c::LogicalTy::Ty { r#type } => Some(*r#type),
-        c::LogicalTy::Snap { s } => Some(c::Shape::as_type(st, Some(*s))),
+        c::LogicalTy::Snap { s } => Some(s.as_type(st)),
         _ => None,
     }
 }

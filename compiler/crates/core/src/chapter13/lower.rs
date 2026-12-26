@@ -447,7 +447,7 @@ impl<'a> Lo<'a> {
         while (shapes.len() as u32) < reach {
             let Some(b) = self.binder(at) else { break };
             at = b.outer;
-            shapes.push((b.shape,b.sort));
+            shapes.push((b.shape, b.sort));
             if let Some(s) = b.shape {
                 // the shape was written outside its binder
                 let info = self.st.info(s.0);
@@ -457,8 +457,8 @@ impl<'a> Lo<'a> {
         }
         let outer = if var { self.depth(at) } else { 0 };
         let mut c = self.under_fields(Ctx::OUTSIDE, outer);
-        for (shape,sort) in shapes.into_iter().rev() {
-            c = self.under_at(c, shape,sort);
+        for (shape, sort) in shapes.into_iter().rev() {
+            c = self.under_at(c, shape, sort);
         }
         self.memo.seen.insert(key, c);
         c
@@ -686,15 +686,17 @@ impl<'a> Lo<'a> {
     /// this occurrence's levels. Products carry both levels on their head.
     fn field_level(&mut self, t: Tm, ctx: Ctx) -> Result<u32, String> {
         match self.st.tm_view(t) {
-            View::Sort{u} => return self.st.level_succ(u),
-            View::Pi{domain,body} => {
-                let inner=self.under_domain(ctx,domain);
-                let u=self.field_level(body,inner)?;
-                if u==0 {return Ok(0)}
-                let v=self.field_level(domain,ctx)?;
-                return self.st.level_max(v,u);
+            View::Sort { u } => return self.st.level_succ(u),
+            View::Pi { domain, body } => {
+                let inner = self.under_domain(ctx, domain);
+                let u = self.field_level(body, inner)?;
+                if u == 0 {
+                    return Ok(0);
+                }
+                let v = self.field_level(domain, ctx)?;
+                return self.st.level_max(v, u);
             }
-            _=>{}
+            _ => {}
         }
         use crate::proof_kernel::Term;
         let head = match self.st.tm_view(t) {
@@ -738,8 +740,13 @@ impl<'a> Lo<'a> {
             // Snapshot declarations are available while their inductives
             // are still being constructed. Their result includes every
             // level argument, including the model slots.
-            if snaps::declared_as(self.scope.types.snaps,name).is_some() {
-                return self.st.items(levels).to_vec().into_iter().try_fold(1, |u,v| self.st.level_max(u,v));
+            if snaps::declared_as(self.scope.types.snaps, name).is_some() {
+                return self
+                    .st
+                    .items(levels)
+                    .to_vec()
+                    .into_iter()
+                    .try_fold(1, |u, v| self.st.level_max(u, v));
             }
             return Ok(1);
         };
@@ -808,10 +815,7 @@ impl<'a> Lo<'a> {
             } else {
                 let mut telescope = Vec::with_capacity(types.len());
                 for (i, t) in types.into_iter().enumerate() {
-                    telescope.push((
-                        shift(self.st, t, i as u32),
-                        self.field_level(t, ctx)?,
-                    ));
+                    telescope.push((shift(self.st, t, i as u32), self.field_level(t, ctx)?));
                 }
                 ProductKind::Telescope(telescope)
             }

@@ -995,9 +995,13 @@ impl Cong<'_> {
         // fields (and recursive results) before `motive' (ctor ..)`.
         // Only the motive changes. The scrutinee's type parameters keep
         // the universes of the recursor we are splitting.
-        let View::Const { levels, .. } = self.st.tm_view(head) else { return Ok(None) };
+        let View::Const { levels, .. } = self.st.tm_view(head) else {
+            return Ok(None);
+        };
         let mut levels = self.st.items(levels).to_vec();
-        let Some(motive_level) = levels.last_mut() else { return Ok(None) };
+        let Some(motive_level) = levels.last_mut() else {
+            return Ok(None);
+        };
         *motive_level = 0;
         let mut elim = self.call(
             &format!("{ind}.rec"),

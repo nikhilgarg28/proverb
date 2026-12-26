@@ -1380,29 +1380,42 @@ pub(crate) fn where_evidence(
 /// The caller needs the dictionaries even for a closed implementation:
 /// substituting the argument type alone leaves its logical members free.
 pub(crate) fn argument_evidence(
-    sigs: &Sigs, store: &mut crate::ty::Types<'_>, id: crate::items::ImplId,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
 ) -> Vec<Vec<AssocMet>> {
     let imp = &sigs.impls[id.0 as usize];
-    let Some(app) = imp.application() else { return vec![] };
-    let Some(tr) = sigs.traits.get(&app.interface) else { return vec![] };
+    let Some(app) = imp.application() else {
+        return vec![];
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return vec![];
+    };
     let head = trait_head(store, tr, app.receiver, &app.arguments);
     let mut solver = Solver::new(sigs, Some(id));
     solver.assume(store, &imp.bounds);
     let mut out = vec![];
     for (j, g) in tr.generics.iter().enumerate() {
-        if g.kind == GenericKind::Logical { continue; }
+        if g.kind == GenericKind::Logical {
+            continue;
+        }
         let mut met = vec![];
         for r in &tr.bounds {
-            if !matches!(store.kind(r.receiver), Kind::Param(k) if k as usize == j+1) { continue; }
+            if !matches!(store.kind(r.receiver), Kind::Param(k) if k as usize == j+1) {
+                continue;
+            }
             let goal = TraitApplication {
-                interface: r.interface, receiver: head[j+1],
+                interface: r.interface,
+                receiver: head[j + 1],
                 arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
             };
             met.push((r.interface, solver.evidence(store, &goal)));
         }
         out.push(met);
     }
-    if out.iter().all(Vec::is_empty) { out.clear(); }
+    if out.iter().all(Vec::is_empty) {
+        out.clear();
+    }
     out
 }
 

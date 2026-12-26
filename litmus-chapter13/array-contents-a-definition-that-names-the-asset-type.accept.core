@@ -1,4 +1,4 @@
-def AssetOfNat: Sort 1 := Asset Nat
+def AssetOfNat: Sort 1 := Asset.{1} Nat
 
 #[plain]
 struct Pair { a: bool, b: bool }

@@ -618,6 +618,9 @@ structure Decls (Tm LT : Type) where
   /-- A Phantom type (`types.class.phantom`): its
   values have no runtime representation (`erase.phantom`). -/
   phantom : CTy Tm LT → Prop := fun _ => False
+  /-- A type argument, given the logical context, has an exact type
+  (`core.type.exact`). -/
+  exact : List (String × LT) → CTy Tm LT → Prop := fun _ _ => True
   /-- A runtime type with its associated types replaced where they are
   known (`core.check.trait`): what `logic.transport` reads indices from. -/
   norm : CTy Tm LT → CTy Tm LT := id
@@ -1191,7 +1194,10 @@ def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (
   (∀ e ∈ ((typeParams.zip f.types).flatMap fun e => e.1.bounds.map fun b => (e.2, b)).zip (f.ownEvidence typeParams),
     D.proves e.2 e.1.1 (K.substBound σ e.1.2)) ∧
   -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
-  (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2)
+  (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2) ∧
+  -- a type parameter brings the exact type of its argument
+  -- (`core.type.exact`)
+  (∀ T ∈ f.types, D.exact L T)
 
 mutual
 /-- `p` names the resolved place `rp`, of type `T` with content `c`

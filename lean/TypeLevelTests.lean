@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Export
+import Proverb.CoreSpec.Exact
 
 /- RFC 0159. Exercise the kernel independently of elaboration, including
 closed uses of one declaration at several levels and uses under binders. -/
@@ -58,7 +59,7 @@ private def coreTests (env : Lean.Environment) : IO Unit := do
     name := "Rec", params := 0, type := .sort 2
     ctors := [{ name := "Rec.mk", type := .pi (.sort 1) (.constant "Rec" []) }] }
   let record : Ty := .logical (.ty (c "Rec"))
-  let p : Program := { env, inductives := [recTy] }
+  let p : Program := Proverb.CoreSpec.Kernel.Exact.withExactTypes { env, inductives := [recTy] }
   let q : TyParam := { name := "T", anyLevel := true }
   let small := { q with anyLevel := false }
   -- A parameter also brings a Layout at the target maximum size.

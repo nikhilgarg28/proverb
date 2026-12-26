@@ -566,7 +566,8 @@ struct Applied<'e> {
 impl Applied<'_> {
     /// `tele` of one of its arms, or anything over its parameters, here.
     fn here(&self, t: &c::TmTree) -> c::TmTree {
-        let t = at(t, &self.args, 0);
+        let t = super::Types::signature_at(t, &self.levels);
+        let t = at(&t, &self.args, 0);
         let s: Vec<_> = self
             .info
             .generics

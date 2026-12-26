@@ -229,6 +229,7 @@ impl StructDecl {
             indices,
             fields,
             proofs: _,
+            proof_indices: _,
             plain: _,
             linear: _,
             copy: _,

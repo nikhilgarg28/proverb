@@ -141,6 +141,8 @@ pub enum Rule {
     SyntaxStatements,
     #[serde(rename = "core.syntax.terms")]
     SyntaxTerms,
+    #[serde(rename = "core.type.exact")]
+    TypeExact,
     #[serde(rename = "elab.hole")]
     ElabHole,
     #[serde(rename = "fn.erase")]
@@ -229,6 +231,7 @@ impl Rule {
             Rule::SyntaxPlaces => "core.syntax.places",
             Rule::SyntaxStatements => "core.syntax.statements",
             Rule::SyntaxTerms => "core.syntax.terms",
+            Rule::TypeExact => "core.type.exact",
             Rule::ElabHole => "elab.hole",
             Rule::AnyClose => "core.any.close",
             Rule::AnyConstruct => "core.any.construct",

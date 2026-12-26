@@ -19,6 +19,9 @@ pub struct Signature {
     pub assocs: BTreeSet<String>,
     pub fields: BTreeSet<usize>,
     pub record: bool,
+    /// One path through fields to a typed record, for P0336.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_field: Option<String>,
     #[serde(default)]
     pub typed_record: bool,
     /// The built-in model projection represents the model variable
@@ -66,7 +69,7 @@ fn initial(d: &t::TypedDecl) -> Signature {
     sig.params.extend(
         params(d)
             .iter()
-            .map(|p| (p.name.clone(), !p.r#const && d.lang.as_deref() != Some("asset") && (all || p.logical))),
+            .map(|p| (p.name.clone(), !p.r#const && (all || p.logical))),
     );
     sig
 }
@@ -183,7 +186,13 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
             && let Some(drop) = table.get(d.path_of(f))
         {
             let allowed = drop.params.clone();
-            for ((_,marked),(_,other)) in table.get_mut(d.path_of(d.path)).unwrap().params.iter_mut().zip(allowed) {
+            for ((_, marked), (_, other)) in table
+                .get_mut(d.path_of(d.path))
+                .unwrap()
+                .params
+                .iter_mut()
+                .zip(allowed)
+            {
                 *marked &= other;
             }
         }
@@ -192,11 +201,13 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     // Its own type parameters constrain the structure at the same slots.
     for &d in &ds {
         if let D::Impl(i) = &d.kind
-            && i.r#trait.as_ref().is_some_and(|tr| d.path_of(tr.r#trait)==super::MODEL)
-            && let Ty::Adt{path,args,..} = d.ty(i.self_ty)
+            && i.r#trait
+                .as_ref()
+                .is_some_and(|tr| d.path_of(tr.r#trait) == super::MODEL)
+            && let Ty::Adt { path, args, .. } = d.ty(i.self_ty)
             && let Some(sig) = table.get_mut(d.path_of(*path))
         {
-            for ((_,marked),arg) in sig.params.iter_mut().zip(args) {
+            for ((_, marked), arg) in sig.params.iter_mut().zip(args) {
                 if let Ty::Param(n) = d.ty(*arg) {
                     *marked &= i.type_params.iter().any(|p| p.name == *n && p.logical);
                 }
@@ -219,15 +230,29 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
         for &d in &ds {
             let path = d.path_of(d.path);
             let mut names = BTreeSet::new();
-            let mut record = false;
-            let field = |f: &t::FieldDecl| record |= parts(d, table, f.ty, &mut names);
+            let mut field_path = None;
+            let field = |f: &t::FieldDecl| {
+                if parts(d, table, f.ty, &mut names) && field_path.is_none() {
+                    let mut path = f.name.clone();
+                    if let Ty::Adt { path: inner, .. } = d.ty(f.ty)
+                        && let Some(more) = table
+                            .get(d.path_of(*inner))
+                            .and_then(|s| s.record_field.as_ref())
+                    {
+                        path.push('.');
+                        path.push_str(more);
+                    }
+                    field_path = Some(path);
+                }
+            };
             match &d.kind {
                 D::Struct(s) => s.fields.iter().for_each(field),
                 D::Enum(e) => e.variants.iter().flat_map(|v| &v.1).for_each(field),
                 _ => continue,
             }
             let sig = table.get_mut(path).unwrap();
-            if record && !sig.record {
+            if field_path.is_some() && !sig.record {
+                sig.record_field = field_path;
                 sig.record = true;
                 changed = true;
             }
@@ -294,7 +319,7 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     fn parametric(d: &t::TypedDecl, ty: t::TyId) -> bool {
         match d.ty(ty) {
             Ty::Param(_) | Ty::Prop | Ty::Bool => true,
-            Ty::Adt{args,..} => args.iter().all(|t| parametric(d,*t)),
+            Ty::Adt { args, .. } => args.iter().all(|t| parametric(d, *t)),
             Ty::Proof(p) if matches!(d.term(*p).kind, t::ExprKind::Apply { .. }) => true,
             Ty::Proof(p) => matches!(&d.term(*p).kind, t::ExprKind::LogicOp {
                 op: t::LogicOp::StrictEq, args
@@ -320,7 +345,11 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
                 .type_params
                 .iter()
                 .all(|q| q.logical && q.bounds.is_empty() && !q.r#const)
-            || (f.params.iter().any(|p|matches!(d.ty(p.ty),Ty::Adt{..})) && !matches!(d.ty(f.ret),Ty::Param(_)|Ty::Nat))
+            || (f
+                .params
+                .iter()
+                .any(|p| matches!(d.ty(p.ty), Ty::Adt { .. }))
+                && !matches!(d.ty(f.ret), Ty::Param(_) | Ty::Nat))
             || !f.params.iter().all(|p| parametric(d, p.ty))
             || (!parametric(d, f.ret)
                 && !matches!(d.ty(f.ret), Ty::Adt { .. } | Ty::Nat)
@@ -374,6 +403,16 @@ impl<'a> Walk<'a, '_> {
                         .is_some_and(|s| s.typed_record)
                     {
                         format!("`{name}` is a typed record")
+                    } else if let Some(field) = self
+                        .table
+                        .get(self.d.path_of(*path))
+                        .and_then(|s| s.record_field.as_deref())
+                    {
+                        if name.starts_with("ProverbCallback") {
+                            format!("this closure captures `{field}`, which holds a typed record")
+                        } else {
+                            format!("`{name}` holds a typed record in `{field}`")
+                        }
                     } else {
                         format!("`{name}` holds a typed record")
                     }
@@ -712,7 +751,9 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
             Ty::Array { elem, .. } | Ty::Slice(elem) => {
                 // The sequence representation uses the prelude length
                 // witness, whose element binder is ordinary.
-                if !self.checking { self.require_ordinary(*elem); }
+                if !self.checking {
+                    self.require_ordinary(*elem);
+                }
                 self.ty(*elem)
             }
             Ty::Ptr(elem) | Ty::Snap(elem) => self.ty(*elem),
@@ -797,8 +838,21 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
         let d = d.borrow();
         let D::LogicFn(f) = &d.kind else { continue };
         let path = d.path_of(d.path);
+        // A default implementation abstracts over the same type
+        // arguments, in the same order, as its interface.
+        if let Some(member) = env.members.get(path) {
+            if f.body.is_some()
+                && let Some(iface) = env.interfaces.get(&member.r#trait)
+            {
+                let slots = env.adt_slots(&iface.name);
+                if let Some(sig) = env.type_levels.get_mut(path) {
+                    sig.level_binders = slots.iter().map(|&i| iface.params[i].clone()).collect();
+                    sig.function_slots = slots;
+                }
+            }
+            continue;
+        }
         if d.lang.is_some()
-            || env.members.contains_key(path)
             || f.type_params.iter().all(|p| p.bounds.is_empty())
             || !f.generic.is_empty()
             || !f.wheres.is_empty()

@@ -609,7 +609,10 @@ pub fn emit_impl(
             super_types.push((at, n.clone(), e.ty(decl, *t)?));
         }
     }
-    let argument_impls = arguments.iter().map(|met| e.trait_mets(decl, met)).collect::<R<Vec<_>>>()?;
+    let argument_impls = arguments
+        .iter()
+        .map(|met| e.trait_mets(decl, met))
+        .collect::<R<Vec<_>>>()?;
     let mut assoc_impls = Vec::new();
     for (name, met) in &assoc_met {
         assoc_impls.push((name.clone(), e.trait_mets(decl, met)?));

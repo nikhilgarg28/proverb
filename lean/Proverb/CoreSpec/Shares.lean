@@ -25,11 +25,12 @@ private def closed : Except String KTerm → KTm
 by language item; a source program cannot build one, since the key is
 private to `std::perm` and nothing there builds one. -/
 def assetInductive : ProofKernel.Inductive :=
-  { name := "Asset", params := 1, type := .pi (.sort 1) (.sort 1)
+  let u := ProofKernel.Univ.param 0
+  { name := "Asset", levelParams? := some 1, params := 1, type := .pi (.sort u) (.sort 1)
     ctors := [{ name := "Asset.mk"
-                type := .pi (.sort 1) (.pi (.constant "Nat" []) (.app (.constant "Asset" []) (.bound 1))) }] }
+                type := .pi (.sort u) (.pi (.constant "Nat" []) (.app (.constant "Asset" [u]) (.bound 1))) }] }
 
-def asset (C : KTm) : KTm := .app (c "Asset") C
+def asset (C : KTm) : KTm := .app (c "Asset" [1]) C
 /-- A closed term as a definition of the kernel, at the type the kernel
 infers for it. A term the kernel rejects, or one that could not be built,
 gives a definition whose admission fails, so every check that names it is
