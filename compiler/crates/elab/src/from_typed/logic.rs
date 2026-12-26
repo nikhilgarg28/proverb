@@ -331,6 +331,10 @@ struct This {
     whole: Option<Vec<(t::NodeId, Vec<usize>)>>,
 }
 
+/// The pattern, if any, of each field of the constructor with this name and
+/// these fields. `None` when the pattern is for another constructor.
+type PatternParts<'a, 'p> = dyn Fn(&str, &[String]) -> Option<Vec<Option<&'p t::Pat>>> + 'a;
+
 impl This {
     /// The parameters a recursive call by a hypothesis of the `match` at
     /// `node` must pass on, or None where it has no such hypothesis.
@@ -2598,7 +2602,7 @@ impl Types<'_> {
     fn snapshot_cases<'p>(
         &self,
         of: SnapshotCases<'_>,
-        parts: &dyn Fn(&str, &[String]) -> Option<Vec<Option<&'p t::Pat>>>,
+        parts: &PatternParts<'_, 'p>,
         s: &mut Scope,
         body: &mut dyn FnMut(SnapshotArm<'_>, &mut Scope) -> R<c::TmTree>,
     ) -> R<c::TmTree> {

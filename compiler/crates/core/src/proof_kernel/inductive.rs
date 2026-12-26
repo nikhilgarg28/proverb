@@ -1540,7 +1540,7 @@ mod tests {
         );
         assert!(k.inductive_of("Rose").is_none());
         assert!(k.inductive_of("Rose.node").is_none());
-        k.admit_inductives(&[rose.clone()]).unwrap();
+        k.admit_inductives(std::slice::from_ref(&rose)).unwrap();
         assert_eq!(k.recursor_of("Rose.rec_1"), Some(("Rose", 1)));
         assert!(k.recursor_of("Rose.rec_+1").is_none());
 

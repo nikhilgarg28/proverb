@@ -64,7 +64,12 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
     if let SourceMessage::Unfound(e) = &error.message {
         return unfound(e, at);
     }
-    let mut span = place(at);
+    // a decider that a declaration asks for is asked for by its attribute
+    let asks = (error.code == crate::codes::NO_DECIDER.0).then(|| proverb_syntax::decidable(at));
+    let mut span = match asks.flatten() {
+        Some(attribute) => attribute.span(),
+        None => place(at),
+    };
     let mut used = None;
     if let SourceMessage::NoHeldAtExit(by) = error.message {
         used = by;

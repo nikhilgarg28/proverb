@@ -6613,9 +6613,7 @@ fn read_match(
     known: &Facts,
     (mut g, mut f): (Tm, Tm),
 ) -> Option<(Tm, Tm)> {
-    if elimination(st, f, 1).is_none() {
-        return None;
-    }
+    elimination(st, f, 1)?;
     let mut moved = false;
     // each round reads one more known value, then computes
     for _ in 0..MATCH_ROUNDS {

@@ -1167,20 +1167,20 @@ types-finite/direct.reject.prvb:5 P0248: reported
 types-finite/through-argument.reject.prvb:7 P0248: reported
 types-finite/through-associated.reject.prvb:7 P0248: reported
 types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: this operator on these operands
-types-groups/calls-at-other-type.reject.prvb:7 P0326: not yet: a generic logic fn with `#[decreases]`
-types-groups/calls-not-smaller.reject.prvb:7 P0312: stopped: P0326 on line 5
+types-groups/calls-at-other-type.reject.prvb:7 P0326: reported
+types-groups/calls-not-smaller.reject.prvb:7 P0312: reported
 types-groups/calls-without-measure.reject.prvb:5 P0326: reported
 types-groups/logical-function-of-other.reject.prvb:9 P0239: reported
 types-groups/logical-proof-about-other.reject.prvb:6 P0239: reported
-types-groups/member-as-value.reject.prvb:9 P0326: wrong: reported on line 7
+types-groups/member-as-value.reject.prvb:9 P0326: reported
 types-groups/other-arguments.reject.prvb:13 P0291: stopped: P0237 on line 8
 types-groups/other-parameters.reject.prvb:6 P0239: reported
 types-groups/other-parameters.reject.prvb:9 P0239: reported
-types-groups/proof-about-other-member.reject.prvb:11 P0291: not yet: the snapshot type of this type
-types-groups/proof-names-other-member.reject.prvb:14 P0291: not yet: a quantifier outside a function
-types-groups/runtime-and-logical.reject.prvb:8 P0239: stopped: P0907 in the standard library
-types-groups/signature-names-member.reject.prvb:18 P0326: wrong: reported on line 7
-types-groups/signature-reaches-member.reject.prvb:20 P0326: wrong: reported on line 7
+types-groups/proof-about-other-member.reject.prvb:11 P0291: reported
+types-groups/proof-names-other-member.reject.prvb:14 P0291: reported
+types-groups/runtime-and-logical.reject.prvb:8 P0239: reported
+types-groups/signature-names-member.reject.prvb:18 P0326: reported
+types-groups/signature-reaches-member.reject.prvb:20 P0326: reported
 types-logical/aggregate-model-stale-fields-variant-2.reject.prvb:45 P0312: reported
 types-logical/aggregate-model-stale-fields-variant-3.reject.prvb:42 P0312: reported
 types-logical/aggregate-model-stale-fields.reject.prvb:55 P0312: reported
@@ -1236,11 +1236,11 @@ types-logical/record-snapshot-ranges-variant-2.reject.prvb:42 P0200: reported
 types-logical/record-snapshot-ranges-variant-3.reject.prvb:28 P0312: reported
 types-logical/record-snapshot-ranges-variant-5.reject.prvb:24 P0200: reported
 types-logical/record-snapshot-visibility.reject.prvb:8 P0204: reported
-types-logical/recursive-mutual.reject.prvb:6 P0239: reported
-types-logical/recursive-mutual.reject.prvb:9 P0239: reported
+types-logical/recursive-mutual.reject.prvb:6 P0239: wrong: accepted
+types-logical/recursive-mutual.reject.prvb:9 P0239: wrong: accepted
 types-logical/recursive-negative.reject.prvb:6 P0239: reported
 types-logical/recursive-non-uniform.reject.prvb:6 P0239: reported
-types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a logical value of this type
+types-logical/recursive-proof-about-self.reject.prvb:9 P0239: reported
 types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on line 11
 types-logical/runtime-backing-returned-index.reject.prvb:4 P0100: reported
 types-logical/signed-models-variant-2.reject.prvb:4 P0312: reported

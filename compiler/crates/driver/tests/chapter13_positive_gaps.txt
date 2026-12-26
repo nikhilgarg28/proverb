@@ -149,14 +149,7 @@ type-numeric/variant-order.accept.prvb P0312
 types-class/literal-struct.accept.prvb P0100
 types-class/structural-enum.accept.prvb P0017
 types-class/structural-written-eq.accept.prvb P0017
-types-groups/even-and-odd.accept.prvb P0326
-types-groups/expr-and-statement.accept.prvb P0300
-types-groups/generic-group.accept.prvb P0300
-types-groups/held-in-a-group.accept.prvb P0300
-types-groups/literals-of-syntax.accept.prvb P0300
-types-groups/logical-group.accept.prvb P0239
-types-groups/logical-through-list.accept.prvb P0239
-types-groups/through-associated-type.accept.prvb P0300
+types-groups/through-associated-type.accept.prvb P0225
 types-logical/model-of-opaque-element.accept.prvb P0300
 types-logical/recursive-proof-of-other-field.accept.prvb P0300
 types-logical/snapshot-numeral-inferred.accept.prvb P0225

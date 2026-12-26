@@ -2042,10 +2042,13 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     out
 }
 
+/// A type's name, and each constructor's name with the types of its fields.
+type Declared<'a> = (&'a str, &'a [(&'a str, Vec<Term>)]);
+
 /// Types declared together, each with its constructors' names and fields. A
 /// field is under the `params` parameters, which are types, and the fields
 /// before it.
-fn group(params: u32, types: &[(&str, &[(&str, Vec<Term>)])]) -> Vec<Inductive> {
+fn group(params: u32, types: &[Declared<'_>]) -> Vec<Inductive> {
     let names: Vec<String> = types.iter().map(|(t, _)| t.to_string()).collect();
     let under = |t: Term| (0..params).fold(t, |t, _| pi(s(1), t));
     let ctor = |t: &str, name: &str, fields: &[Term]| {
@@ -2335,7 +2338,7 @@ pub fn arbitrary_groups(count: usize) -> Vec<(String, Request)> {
         let ctors: Vec<Vec<(&str, Vec<Term>)>> = (ctors.into_iter())
             .map(|cs| ["x", "y"].into_iter().zip(cs).collect())
             .collect();
-        let types: Vec<(&str, &[(&str, Vec<Term>)])> = names
+        let types: Vec<Declared<'_>> = names
             .into_iter()
             .zip(ctors.iter().map(|c| &c[..]))
             .collect();

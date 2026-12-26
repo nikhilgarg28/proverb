@@ -3528,7 +3528,7 @@ fn a_match_on_a_type_recursive_in_a_tuple_takes_its_parts() {
     expect_accepted(
         "#[derive(Logical)] enum T { N, C((Nat, T)) } \
          logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(p) => p.0 } } \
-         logic fn first() -> @(g(T::C((3, T::N))) === 3) { prove!(g(T::C((3, T::N))) === 3) by compute }",
+         logic fn first() -> @(g(T::C((3, T::N))) === 3) { prove!(g(T::C((3, T::N))) === unfold!(g(T::C((3, T::N))))) }",
     );
 }
 

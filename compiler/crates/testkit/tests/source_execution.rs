@@ -853,6 +853,20 @@ fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
 }
 
+/// Runtime types that contain each other have facts, and logic fns that call
+/// each other describe them (`types.group`, `logic.fn.total.group`).
+#[test]
+fn types_that_contain_each_other_have_facts() {
+    assert_source_returns_42(include_str!(
+        "source-runs/types-that-contain-each-other.prvb"
+    ));
+}
+
+#[test]
+fn logic_fns_in_a_cycle_end_by_their_measures() {
+    assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
+}
+
 #[test]
 fn proof_fields_quantify() {
     assert_source_returns_42(include_str!("source-runs/quantified-proof-fields.prvb"));

@@ -1,0 +1,122 @@
+//~ exit 42
+use std::boxed::Box;
+use std::logical::Snap;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::proof::Goal;
+
+#[derive(!Discard)]
+enum Expr {
+    Lit(u32),
+    Block(Box<Statement, Malloc>, Box<Expr, Malloc>),
+}
+
+#[derive(!Discard)]
+struct Statement {
+    line: u32,
+    value: Option<Box<Expr, Malloc>>,
+}
+
+#[decreases(Expr::measure(e))]
+logic fn literals(e: Snap<Expr>) -> Nat {
+    match e {
+        Expr::Lit(_x) => 1,
+        Expr::Block(s, rest) => {
+            let whole = Expr::measure_eq_Block(s, rest);
+            let first = Box::smaller(s, Statement::measure);
+            let last = Box::smaller(rest, Expr::measure);
+            in_statement(Box::value(s)) + literals(Box::value(rest))
+        },
+    }
+}
+
+#[decreases(Statement::measure(s))]
+logic fn in_statement(s: Snap<Statement>) -> Nat {
+    let whole = Statement::measure_eq(s);
+    match s.value {
+        Option::None => 0,
+        Option::Some(e) => {
+            let held =
+                Option<Snap<Box<Expr, Malloc>>>::measure_eq_Some(
+                    e,
+                    |b: Snap<Box<Expr, Malloc>>| Box::measure_by(b, Expr::measure),
+                );
+            let part = Box::smaller(e, Expr::measure);
+            literals(Box::value(e))
+        },
+    }
+}
+
+fn literal(x: u32) -> (e: Expr) gives(@(e === Expr::Lit(x)), @(literals(snap!(e)) === 1)) {
+    let one = prove!(literals(Expr::Lit(snap!(x))) === 1)
+        by |g: Goal| g.open(names!(literals)).check();
+    Expr::Lit(x)
+}
+
+fn statement(line: u32, value: Option<Box<Expr, Malloc>>) -> (s: Statement)
+    gives(@(s.line === line), @(s.value === value))
+{
+    Statement { line, value }
+}
+
+// Frees the tree and adds up its literals and lines.
+fn sum(e: Expr) -> u32 needs(&Heap) {
+    match e {
+        Expr::Lit(x) => x,
+        Expr::Block(s, rest) => {
+            let first = sum_of(s.into_inner());
+            first.wrapping_add(sum(rest.into_inner()))
+        },
+    }
+}
+
+fn sum_of(s: Statement) -> u32 needs(&Heap) {
+    let Statement { line, value } = s;
+    match value {
+        Some(e) => line.wrapping_add(sum(e.into_inner())),
+        None => line,
+    }
+}
+
+// Generic types that contain each other, at more than one argument.
+#[derive(!Discard)]
+struct Dir<T> {
+    tag: T,
+    first: Option<Box<Entry<T>, Malloc>>,
+}
+
+#[derive(!Discard)]
+struct Entry<U> {
+    tag: U,
+    dir: Dir<U>,
+    next: Option<Box<Entry<U>, Malloc>>,
+}
+
+fn empty<T>(tag: T) -> (d: Dir<T>) gives(@(d.first === None), @(d.tag === tag)) {
+    Dir { tag, first: None }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let small = empty<u32>(1);
+    let _one: @(small.tag === 1) = _;
+    let Dir { tag, first } = small;
+    let Dir { tag: yes, first: none } = empty<bool>(true);
+    let extra = match first {
+        Some(_e) => abort(),
+        None => tag,
+    };
+    let more = match none {
+        Some(_e) => abort(),
+        None => 0,
+    };
+    let inner = literal(30);
+    let s = statement(4, Some(Box::new(inner).or_abort()));
+    let line = s.line;
+    let _four: @(line === 4) = _;
+    let tree = Expr::Block(Box::new(s).or_abort(), Box::new(literal(7)).or_abort());
+    if yes {
+        sum(tree).wrapping_add(extra).wrapping_add(more)
+    } else {
+        sum(tree)
+    }
+}

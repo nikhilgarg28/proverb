@@ -217,7 +217,7 @@ pub(super) fn lacks_measure(
     let names: Vec<&str> = path.iter().map(|&i| defs[i].0).collect();
     let called = names.iter().skip(1).chain(names.first());
     for (f, g) in names.iter().zip(called) {
-        let def = env.logic_fns.get(*f)?;
+        let def = env.logic_fns.get(f)?;
         let of_trait = |witness| c::tree::tree(st, witness).constants().contains(f);
         if def.ty.constants().contains(g) || p.impls.iter().map(|i| i.witness).any(of_trait) {
             return None;
