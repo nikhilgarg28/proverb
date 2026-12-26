@@ -936,35 +936,19 @@ mod tests {
                 false,
             ),
             (
-                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b by h; prove!(a === b) by compute }",
-                true,
-            ),
-            (
-                "logic fn cast(a: Nat, b: Nat, h: @(a === b)) -> @(a === b) { rewrite a => b by h; prove!(1 === 2) by compute }",
+                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { let known: @(identity(n) === n) = prove!(identity(n) === unfold!(identity(n))); _ }; _ }",
                 false,
             ),
             (
-                "logic fn cast(a: Nat, b: Nat, c: Nat, h: @(a === b), k: @(b === c)) -> @(a === c) { rewrite a => b by h; rewrite b => c by k; prove!(a === c) by compute }",
+                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { let known: @(identity(n) === n) = prove!(identity(n) === unfold!(identity(n))); _ }; h }",
                 true,
             ),
             (
-                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) by prove!(identity(n) === unfold!(identity(n))); _ }; _ }",
-                false,
-            ),
-            (
-                "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) by prove!(identity(n) === unfold!(identity(n))); _ }; h }",
+                "logic fn same(n: Nat) -> @(n === n) { let h: @(n === n) = prove!(n === n) by compute; h }",
                 true,
             ),
             (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(n === n) by compute); prove!(n === n) by compute }",
-                true,
-            ),
-            (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(1 === 2) by compute); prove!(n === n) by compute }",
-                false,
-            ),
-            (
-                "logic fn same(n: Nat) -> @(n === n) { rewrite n => n by (prove!(1 === 1) by compute); prove!(n === n) by compute }",
+                "logic fn same(n: Nat) -> @(n === n) { let h: @(n === n) = prove!(1 === 2) by compute; h }",
                 false,
             ),
             ("fn sum() { prove!(1 + 2 === 3) by compute; }", true),

@@ -1,4 +1,6 @@
+use std::logical::trans;
 use std::mem::representation::{Encode, Decode, convert};
+use std::proof::Goal;
 
 // The representation itself can own resources. Here the history is
 // arbitrary logical data and the wrapper adds a proof about the bits.
@@ -14,11 +16,8 @@ impl Encode<Packet> for Packet {
     fn encode(self) -> (r: Packet)
         gives(@(snap!(r) === Self::encoded(snap!(self))))
     {
-        let eq = prove!(Self::encoded(snap!(self)) === unfold!(Self::encoded(snap!(self))));
-        let exact: @(snap!(self) === Self::encoded(snap!(self))) = {
-            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self))) by eq;
-            _
-        };
+        let exact: @(snap!(self) === Self::encoded(snap!(self))) =
+            prove!(_) by |g: Goal| g.open(names!(Self::encoded)).check();
         self
     }
 }
@@ -29,11 +28,8 @@ impl Encode<Packet> for Live {
     fn encode(self) -> (r: Packet)
         gives(@(snap!(r) === Self::encoded(snap!(self))))
     {
-        let eq = prove!(Self::encoded(snap!(self)) === unfold!(Self::encoded(snap!(self))));
-        let exact: @(snap!(self).raw === Self::encoded(snap!(self))) = {
-            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self))) by eq;
-            _
-        };
+        let exact: @(snap!(self).raw === Self::encoded(snap!(self))) =
+            prove!(_) by |g: Goal| g.open(names!(Self::encoded)).check();
         let Live { raw, valid: _valid } = self;
         raw
     }
@@ -55,8 +51,7 @@ impl Decode<Packet> for Live {
 
 impl Packet {
     logic fn encoded_is(x: Snap<Self>) -> @(Self::encoded(x) === x) {
-        rewrite Self::encoded(x) => unfold!(Self::encoded(x));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::encoded)).check()
     }
 }
 
@@ -64,21 +59,16 @@ impl Live {
     logic fn legal(src: Snap<Packet>, valid: @(src.bits.as_nat() !== 0))
         -> @(Self::accepts(Packet::encoded(src)))
     {
-        rewrite Packet::encoded(src) => src by Packet::encoded_is(src);
-        rewrite Self::accepts(src) => unfold!(Self::accepts(src));
-        valid
+        let same = Packet::encoded_is(src);
+        prove!(_) by |g: Goal| g.substitute().open(names!(Self::accepts)).check()
     }
 
     logic fn restored(x: Snap<Live>, src: Snap<Packet>, same: @(Self::encoded(x) === Packet::encoded(src)))
         -> @(x.raw === src)
     {
-        let back: @(x.raw === Self::encoded(x)) = {
-            rewrite Self::encoded(x) => unfold!(Self::encoded(x));
-            _
-        };
-        rewrite x.raw => Self::encoded(x) by back;
-        rewrite Self::encoded(x) => Packet::encoded(src) by same;
-        Packet::encoded_is(src)
+        let back: @(x.raw === Self::encoded(x)) =
+            prove!(_) by |g: Goal| g.open(names!(Self::encoded)).check();
+        trans(back, trans(same, Packet::encoded_is(src)))
     }
 
     fn wrap(input: Packet) -> (out: Live)

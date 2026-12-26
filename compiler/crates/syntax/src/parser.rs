@@ -57,9 +57,8 @@ pub(crate) struct P<'a> {
     /// of a `using` block, where it begins the pattern (`ops.using.as`)
     pub(crate) no_cast: bool,
     /// whether a `by` at this depth belongs to the construct around the
-    /// expression being read, so nothing inside it takes that `by`: after
-    /// a rewrite's right side (`logic.rewrite.by`), and after a proof that
-    /// `by` gave (`ops.by.where`)
+    /// expression being read, so nothing inside it takes that `by`: in a
+    /// proof that `by` gave (`ops.by.where`)
     pub(crate) outer_by: bool,
     pub(crate) explicit_modules: bool,
     /// `pub use` is a re-export: in a manifest crate, and in the standard
@@ -391,7 +390,7 @@ impl<'a> P<'a> {
         self.report(|p| {
             let reserved = matches!(
                 p.nth(0),
-                Kind::Export | Kind::OldImport | Kind::OldInterface
+                Kind::Export | Kind::OldImport | Kind::OldInterface | Kind::OldRewrite
             );
             let msg = if reserved {
                 format!("{} is a reserved word; expected {what}", p.found())

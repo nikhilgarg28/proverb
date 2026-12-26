@@ -25,10 +25,10 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   `_`. `_` alone is not a name.
 - Keywords: `as break const continue else enum exists extern false fn for
   forall if impl in let logic loop match move mut prop prove pub return
-  rewrite self Self static struct trait true trusted try type unfold union use
+  self Self static struct trait true trusted try type unfold union use
   using where while`.
 - Reserved words, which are not names and begin nothing: `export`,
-  `import`, `interface`.
+  `import`, `interface`, `rewrite`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
   loops, `by` before a proof, `take` before a name, `derive` before `impl`,
   and the module and visibility words below.
@@ -156,17 +156,11 @@ binding a value from naming its proof.
 block       = `{` statement* expr? `}`
 statement   = `;` | item
             | `let` pattern bindings? (`:` type)? (`=` expr)? `;`
-            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | expr `;`
 bindings    = `#` (binding | `(` list(binding) `)` | `{` list(name `:` (name | `_`)) `}`)
 binding     = `mut`? name | `_`
 entries     = `#` (`(` list(expr) `)` | `{` list(name `:` expr) `}`)
 ```
-
-`proof` after a rewrite is what may follow `by` in `e by p`: a postfix
-expression, `_`, `compute` or `linear`. A `by` after the right side is the
-rewrite's, even when the right side ends in a `prove!`, a quantifier or a
-closure; a proof with a `by` of its own is parenthesized.
 
 An expression that ends with its own block (`if`, `match`, `while`,
 `loop`, `for`, `using .. { }`, `try`, a block) needs no `;` as a statement.
@@ -537,9 +531,6 @@ fn reasoning() {
     let t = Now() @ proof;
     prove!(true) by compute;
     prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
-    rewrite a => b by p;
-    rewrite a => b by (prove!(a === b) by p);
-    rewrite a => b by linear;
     unfold!(valid(0));
     assume!(true);
     decide!(false);

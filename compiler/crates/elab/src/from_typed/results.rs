@@ -471,19 +471,11 @@ impl Body<'_> {
             return Ok(());
         }
         let output = match bound {
-            // compared with the declared result along the rewrites in force
-            // (`logic.rewrite.compare`)
-            Some(name) if self.rewrites_in_force() => c::LArg::Term {
-                t: self.returned_hole(&name),
-            },
             Some(name) => c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x: name }),
             },
-            None => match self.returned_along(checked)? {
-                Some(t) => c::LArg::Term { t },
-                None => c::LArg::Term {
-                    t: self.logic_id(checked)?,
-                },
+            None => c::LArg::Term {
+                t: self.logic_id(checked)?,
             },
         };
         let ty = self.split_type(layout, e.node)?;

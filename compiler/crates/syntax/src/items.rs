@@ -87,7 +87,7 @@ impl P<'_> {
                 format!("expected {what}"),
             );
             if p.at_any(&[
-                Let, If, While, For, Loop, Match, Return, Using, Prove, Rewrite,
+                Let, If, While, For, Loop, Match, Return, Using, Prove, OldRewrite,
             ]) {
                 d.note("a statement belongs in the body of a function")
             } else {

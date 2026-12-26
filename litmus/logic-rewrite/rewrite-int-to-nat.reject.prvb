@@ -1,10 +1,11 @@
-//~ question: Does a rewrite of an `Int` term to a `Nat` one compare the facts at `Int`, so that a `Nat` goal is not proved by it?
-//~ spec: logic.rewrite
+//~ question: Does an equation between two `Int` terms leave a proposition about `Nat` as it is, so that a fact stated with the `Int` term does not prove it?
+//~ spec: logic.eq.replace
 
-logic fn back(k: Nat, n: Nat, d: @(n !== 0), s: @((k + 1) * ((n - 1) + 1) === k * ((n - 1) + 1) + ((n - 1) + 1))) -> @((k + 1) * n === k * n + n) { //~ error[P0312]: a proof in this definition does not prove the proposition it is passed for
+use std::proof::Goal;
+
+logic fn back(k: Nat, n: Nat, d: @(n !== 0), s: @((k + 1) * ((n - 1) + 1) === k * ((n - 1) + 1) + ((n - 1) + 1))) -> @((k + 1) * n === k * n + n) {
     let e: @((n - 1) + 1 === n) = _;
-    rewrite (n - 1) + 1 => n by e;
-    s
+    prove!(_) by |g: Goal| g.substitute().check() //~ error[P0312]: the strategy found no proof
 }
 
 fn main() {}

@@ -7,10 +7,10 @@ use foundation::mem::{align_of, is_pow2, layout_align, layout_align_is_pow2, lay
 use std::alloc::{Allocator, Raw};
 use std::heap::{init, take, Bytes, Heap};
 use std::perm::Abort;
+use std::proof::Goal;
 
 logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn front(a: Loc, n: Nat, block: Raw<a, n>, size: usize, system: &mut Malloc) -> u32

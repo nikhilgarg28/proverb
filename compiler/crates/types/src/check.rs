@@ -864,11 +864,11 @@ pub(crate) fn is_pattern(k: K) -> bool {
 }
 
 /// Whether a block statement is code that runs: an expression with
-/// something in it, a `let` or a `rewrite`, never a declaration.
+/// something in it, or a `let`, never a declaration.
 fn runs(s: Node<'_>) -> bool {
     match s.kind() {
         K::ExprStmt => s.children().any(|c| is_expr(c.kind())),
-        K::LetStmt | K::RewriteStmt => true,
+        K::LetStmt => true,
         _ => false,
     }
 }
@@ -5594,39 +5594,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.check(e, None)
             }
-            K::RewriteStmt => self.rewrite_stmt(s),
             // a declaration inside a block: not this stage's
             _ => self.unit(),
         }
-    }
-
-    /// `rewrite t => u by p;` (`logic.rewrite`): `t` and `u` are terms
-    /// of one type, or two propositions, and `p` is a proof.
-    fn rewrite_stmt(&mut self, s: Node<'r>) -> Ty {
-        let parts = exprs(s);
-        self.logical(|s| {
-            if let Some(&from) = parts.first() {
-                // opening a call opens its decider too (`logic.decide.known`)
-                if from.kind() == K::CallExpr {
-                    s.deciding(from);
-                }
-                let t = s.check(from, None);
-                if let Some(&to) = parts.get(1) {
-                    let exp = Exp {
-                        ty: t,
-                        why: s.why(
-                            from.span(),
-                            Reason::Said("the two sides of a rewrite have one type"),
-                        ),
-                    };
-                    s.check(to, Some(&exp));
-                }
-            }
-            if let Some(&proof) = parts.get(2) {
-                s.evidence(proof);
-            }
-        });
-        self.unit()
     }
 
     /// `|x, h| ..` where a proof is expected: a proof of a `forall` or an

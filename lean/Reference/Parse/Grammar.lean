@@ -58,8 +58,7 @@ structure PS where
   the pattern (`ops.using.as`) -/
   noCast : Bool := false
   /-- a `by` at this depth belongs to the construct around the expression
-  being read: after a rewrite's right side (`logic.rewrite.by`), and after a
-  proof that `by` gave (`ops.by.where`) -/
+  being read: after a proof that `by` gave (`ops.by.where`) -/
   outerBy : Bool := false
   /-- elements read in the innermost list that counts them -/
   count : Nat := 0
@@ -335,7 +334,7 @@ def namedLet : P Bool := do
   return (← at_ "Ident") && (← nth 1) == "Colon" && (← nth 2) == "Let"
 
 def atStmtStart : P Bool := do
-  return (← atAny ["Let", "Rewrite"]) || (← namedLet) || (← atItemInBlock) || (← atExprStart)
+  return (← atAny ["Let", "OldRewrite"]) || (← namedLet) || (← atItemInBlock) || (← atExprStart)
 
 /-- Whether the current token cannot be inside a list closed by `c`. -/
 def givesUpList (c : String) : P Bool := do
@@ -1501,15 +1500,6 @@ partial def proofAfterBy : P Unit := do
   if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
   else discard <| withOuterBy postfixExpr
 
-/-- A rewrite's proof after its right side (`logic.rewrite.by`): `by p`, or
-nothing for a hole. `using` there is a spelling Proverb no longer has. -/
-partial def rewriteProof : P Unit := do
-  if ← atWord 0 "by" then
-    bump
-    proofAfterBy
-    if ← atWord 0 "by" then fail PROOF_ENDS (← tok 0).start
-  else if ← at_ "Using" then fail OLD_SPELLING (← tok 0).start
-
 /-- The direction of the comparison at the current token: 0 up, 1 down,
 2 equal, 3 unequal (`ops.compare.chain`). -/
 partial def direction : P Nat := do
@@ -1786,8 +1776,8 @@ partial def atom : P Nat := do
     bump
     discard <| eat "Bang"
     if ← at_ "LParen" then parenExpr else expected
-    -- a `prove!` at the end of a rewrite's side, or that is a proof after
-    -- `by`, leaves the `by` after it to that construct
+    -- a `prove!` that is a proof after `by` leaves the `by` after it to that
+    -- construct
     if !(← outerBy) && (← atWord 0 "by") then
       bump
       discard <| exprBp 0
@@ -2074,15 +2064,7 @@ partial def stmt : P Unit := do
     else if named then fail EXPECTED nameAt
     endOfStmt
     discard <| close m "LetStmt"
-  | "Rewrite" =>
-    bump
-    expr
-    expect "FatArrow"
-    -- a `by` after the right side is the rewrite's
-    withOuterBy expr
-    rewriteProof
-    endOfStmt
-    discard <| close m "RewriteStmt"
+  | "OldRewrite" => fail OLD_SPELLING (← tok 0).start
   | _ =>
     if ← atExprStart then
       let blockLike ← atBlockLike

@@ -3,6 +3,7 @@
 // `ModelOf<Ptr<T>>` has the pointer's location, and compares with `===`.
 use foundation::mem::Loc;
 use std::logical::ModelOf;
+use std::proof::Goal;
 
 fn step(p: Ptr<u8>, a: Loc) -> (q: Ptr<u8>)
     needs(@(p.loc() === a))
@@ -18,8 +19,7 @@ logic fn same_start(
     h: @(y === x),
     s: @(x.loc() === a),
 ) -> @(y.loc() === a) {
-    rewrite y => x by h;
-    s
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn main() -> u32 {

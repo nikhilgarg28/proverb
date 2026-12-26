@@ -697,7 +697,7 @@ impl Host<'_, '_> {
         let mut known = vec![];
         for (x, ty) in l.iter() {
             // what elaboration notes for itself
-            if [search::END_FACT, search::WRITTEN_FACT, "$rewrite"]
+            if [search::END_FACT, search::CONTINUED_FACT]
                 .iter()
                 .any(|p| x.starts_with(p))
             {

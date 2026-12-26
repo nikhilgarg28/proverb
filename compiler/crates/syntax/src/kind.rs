@@ -160,7 +160,7 @@ kinds! {
         Prove "prove",
         Pub "pub",
         Return "return",
-        Rewrite "rewrite",
+        OldRewrite "rewrite",
         Unfold "unfold",
         SelfLower "self",
         SelfUpper "Self",
@@ -290,7 +290,6 @@ kinds! {
 
         // statements
         LetStmt,
-        RewriteStmt,
         ExprStmt,
 
         // expressions

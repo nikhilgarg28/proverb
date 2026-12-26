@@ -223,13 +223,6 @@ pub fn rejection<'a>(
     {
         return Ok((f.file, range_proof().at(tree.node(range.0), text)));
     }
-    // a written proof returned along the rewrites in force that does not
-    // prove the result: the return's failure, as without them
-    if let Some(Cause::Hole(id)) = &e.cause
-        && f.origins.returned.contains(id)
-    {
-        failure = Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP);
-    }
     let guarantee = match &e.cause {
         Some(Cause::ReturnGuarantee) => true,
         Some(Cause::Hole(id)) => f.origins.guarantees.contains(id),
@@ -434,13 +427,6 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "Check that the permission and all its indices match the required permission.",
         ),
         Some(Cause::NestedBinding(_)) => compiler_bug(e),
-        // a written proof met along the rewrites in force that does not
-        // prove what is due is the same mismatch as without them
-        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
-            200,
-            "the term does not have the expected logical type",
-            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
-        ),
         Some(Cause::Hole(_)) => Failure::new(
             312,
             "no fact in scope proves what this needs",

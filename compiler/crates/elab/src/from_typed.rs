@@ -55,11 +55,6 @@ mod fuel;
 mod holes;
 mod laws;
 
-/// Whether the hole `id` stands for a written proof met along the rewrites
-/// in force (the diagnostic reports it as that proof's mismatch).
-pub(crate) fn written_proof_hole(id: u32) -> bool {
-    holes::is_written(id)
-}
 mod linear;
 mod live;
 mod restate;
@@ -3057,7 +3052,6 @@ fn elaborate_with_reads(
                             bounds: body.bounds,
                             ranges: body.ranges,
                             strategies: body.strategies,
-                            returned: body.returned,
                             guarantees: body.guarantees,
                         },
                         prims,
@@ -8799,9 +8793,6 @@ pub struct Origins {
     pub ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
-    /// The holes of written proofs a return compares with the declared
-    /// result along the rewrites in force (`logic.rewrite.compare`).
-    pub returned: BTreeSet<u32>,
     /// The holes of the function's `gives`, proved where a try block that
     /// is its result is left (`ops.try.block`).
     pub guarantees: BTreeSet<u32>,
@@ -9972,8 +9963,6 @@ struct Body<'a> {
     ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
     strategies: BTreeMap<u32, t::NodeId>,
-    /// The written-proof holes a return compares with the result.
-    returned: BTreeSet<u32>,
     /// The holes of the `gives` proved at the exits of a try block.
     guarantees: BTreeSet<u32>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
@@ -10074,7 +10063,7 @@ struct Body<'a> {
     tuples: BTreeSet<String>,
     /// How many blocks the current statement is inside.
     level: usize,
-    /// Names introduced by calls, proofs and rewrites. Each is visible
+    /// Names introduced by calls and proofs. Each is visible
     /// to implicit proof search until the end of its source block.
     /// The facts the enclosing source blocks established, each with the
     /// level of the block it belongs to.
@@ -10801,7 +10790,6 @@ impl<'a> Body<'a> {
             bounds: BTreeMap::new(),
             ranges: vec![],
             strategies: BTreeMap::new(),
-            returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
@@ -13931,7 +13919,6 @@ impl<'a> Body<'a> {
         self.at = match s {
             t::Stmt::Let { pat, .. } => pat.node,
             t::Stmt::Expr(e) => e.node,
-            t::Stmt::Rewrite { from, .. } => from.node,
         };
         match s {
             // A diverging initializer produces no binding, even when
@@ -14191,9 +14178,6 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
-            t::Stmt::Rewrite { from, to, proof } => {
-                self.rewrite(from, to, proof.as_deref())?;
-            }
         }
         if !self.ended() {
             self.end_temps(depth)?;
@@ -14257,123 +14241,6 @@ impl<'a> Body<'a> {
         if !self.ended() {
             self.end_to(depth)?;
         }
-        Ok(())
-    }
-
-    /// Whether a `rewrite` is in force here (see [`Self::rewrite`]).
-    fn rewrites_in_force(&self) -> bool {
-        self.scoped_facts
-            .iter()
-            .any(|(x, _)| x.starts_with("$rewrite"))
-    }
-
-    /// A written proof `a` where it meets the proposition due, compared
-    /// along the rewrites in force (`logic.rewrite.compare`): a hole the
-    /// search fills from that proof alone, moved along them. `None` with
-    /// no rewrite in force, or for a proof that is no fact here and states
-    /// no proposition.
-    fn written_along(&mut self, a: &t::Expr) -> R<Option<c::Tm>> {
-        if !self.rewrites_in_force() || matches!(a.kind, t::ExprKind::Hole) {
-            return Ok(None);
-        }
-        let t::Ty::Proof(p) = self.tys.d.ty(a.ty) else {
-            return Ok(None);
-        };
-        let value = self.logic_term(a)?;
-        let x = match value {
-            // a proof binding is a fact in scope already
-            c::TmTree::Var { x } => x,
-            // another proof becomes one at the proposition it states
-            _ if !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole) => {
-                let prop = self.logic_term(self.tys.d.term(*p))?;
-                let x = self.fresh("given");
-                self.let_fact(x.clone(), &prop, &value);
-                self.scoped_facts.push((x.clone(), self.level));
-                x
-            }
-            _ => return Ok(None),
-        };
-        Ok(Some(self.written_hole(&x)))
-    }
-
-    /// The hole filled from the fact `x` alone along the rewrites in force
-    /// (see [`Self::written_along`]), which a marker fact names.
-    fn written_hole(&mut self, x: &str) -> c::Tm {
-        self.written_hole_id(x).1
-    }
-
-    /// [`Self::written_hole`], with the hole's id.
-    fn written_hole_id(&mut self, x: &str) -> (u32, c::Tm) {
-        let n = self.next_id;
-        self.next_id += 1;
-        let marker = format!("{}{n}.{x}", search::WRITTEN_FACT);
-        self.let_fact(
-            marker,
-            &c::tree::c("True", &[]),
-            &c::tree::c("True.intro", &[]),
-        );
-        let id = holes::written_proof(n);
-        (id, self.id(&c::TmTree::Hole { id }))
-    }
-
-    /// The written proof `a` returned as the function's checked result,
-    /// met along the rewrites in force like a written argument
-    /// ([`Self::written_along`]); its hole is a return's, whose failure
-    /// is the return's (`logic.rewrite.compare`).
-    pub(super) fn returned_along(&mut self, a: &t::Expr) -> R<Option<c::Tm>> {
-        let from = self.next_id;
-        let t = self.written_along(a)?;
-        if t.is_some() {
-            self.returned
-                .extend((from..self.next_id).map(holes::written_proof));
-        }
-        Ok(t)
-    }
-
-    /// The hole of a call's proof `x` returned as the function's checked
-    /// result ([`Self::returned_along`]).
-    pub(super) fn returned_hole(&mut self, x: &str) -> c::Tm {
-        let (id, t) = self.written_hole_id(x);
-        self.returned.insert(id);
-        t
-    }
-
-    /// `rewrite t => u by h;` in a run-time body (`logic.rewrite`):
-    /// the fact `$rewrite{n} : t = u`, by `h` or a hole for it, in force
-    /// to the end of the enclosing block. The search proves each goal
-    /// after it with the goal and the facts read along the rewrites in
-    /// force, in the order written (`search::rewrites`).
-    fn rewrite(&mut self, from: &t::Expr, to: &t::Expr, proof: Option<&t::Expr>) -> R<()> {
-        let prop = matches!(self.tys.d.ty(from.ty), t::Ty::Prop);
-        // propositions are rewritten along an equation of them; `<==>`
-        // would need propositional extensionality, which Core lacks
-        if prop
-            && let Some(p) = proof
-            && let t::Ty::Proof(q) = self.tys.d.ty(p.ty)
-            && matches!(
-                self.tys.d.term(*q).kind,
-                t::ExprKind::LogicOp {
-                    op: t::LogicOp::Iff,
-                    ..
-                }
-            )
-        {
-            return unsupported(from.node, "a rewrite of a proposition along `<==>`");
-        }
-        let ty = self.tys.logical_type(from.node, from.ty)?;
-        let t = self.logic_term(from)?;
-        let u = self.logic_term(to)?;
-        let h = match proof {
-            Some(p) => self.logic_term(p)?,
-            None => {
-                let id = self.next_id;
-                self.next_id += 1;
-                c::TmTree::Hole { id }
-            }
-        };
-        let x = self.fresh("rewrite");
-        self.let_fact(x.clone(), &self.tys.env.eq(ty, t, u), &h);
-        self.scoped_facts.push((x, self.level));
         Ok(())
     }
 
@@ -17691,9 +17558,15 @@ impl<'a> Body<'a> {
             // `branch` says is found with the proof (`ops.try.fact`)
             t::ExprKind::Continued(given) => {
                 let given = self.local(*given);
-                let (id, _) = self.written_hole_id(&given);
-                let prop = c::TmTree::Hole { id: self.next_id };
-                self.next_id += 1;
+                let n = self.next_id;
+                self.next_id += 2;
+                self.let_fact(
+                    format!("{}{n}.{given}", search::CONTINUED_FACT),
+                    &c::tree::c("True", &[]),
+                    &c::tree::c("True.intro", &[]),
+                );
+                let id = holes::continued(n);
+                let prop = c::TmTree::Hole { id: n + 1 };
                 (prop, c::TmTree::Hole { id }, vec![])
             }
             t::ExprKind::Prove(p) => {
@@ -18703,12 +18576,6 @@ impl<'a> Body<'a> {
                 let mut early: Vec<(usize, String, c::TmTree, c::TmTree)> = vec![];
                 let target = self.tys.path(callee.item);
                 for (i, a) in proofs.into_iter().enumerate() {
-                    // a written proof meets its parameter as compared along
-                    // the rewrites in force (`logic.rewrite.compare`)
-                    if let Some(t) = self.written_along(a)? {
-                        largs.push(c::LArg::Term { t });
-                        continue;
-                    }
                     let (value, openings) = self.logic_with_openings(a)?;
                     let value = self
                         .tys

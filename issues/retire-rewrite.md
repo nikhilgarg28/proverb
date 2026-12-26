@@ -231,3 +231,22 @@ type is opened at a claim. Two are left:
   P0907. std's `logical::sym`, `trans` and `subst` work there.
 - a tuple of claims, as in `p((x, y))` for `p: (HeapStake, HeapStake) -> Prop`, can't be
   replaced in, by `rewrite` or by a strategy. `p(x)(y)` works.
+
+### 2026-12-24, project thread "Build proof strategies": the statement is gone
+
+With [#651](https://github.com/nikhilgarg28/proverb/pull/651) the compiler no longer has the
+statement, from the parser to the proof search, and neither does the Lean reference. `rewrite` is a reserved word, and P0017 says what to write
+instead (`syntax.lex.rewrite`). Taking it out removed about 950 lines of compiler code and
+added no step to the search.
+
+- A fact that a `?` continues with (`ops.try.fact`) was found through the same marker as a
+  proof compared along a `rewrite`. It keeps a marker of its own.
+- `examples/arena.prvb` still writes `rewrite`. It is a study in a spelling that today's
+  parser does not read, over lemmas that std does not have, so nothing could check a
+  conversion. Its header says so now.
+- `old-statement` and `old-statement-with-a-proof` in `litmus-packages/without-rewrite` say
+  that the parser rejects them (`"stage": "syntax"`). Their programs and errors did not
+  change.
+
+Left: the chapters. Chapter 120's rules move to chapters 5 and 30, and the rules
+`logic.rewrite*` go.

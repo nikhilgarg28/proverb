@@ -1,7 +1,7 @@
 use std::alloc::AllocId;
-use std::logical;
 use std::marker::{Copy, Logical};
 use std::option::Option;
+use std::proof::Goal;
 
 #[derive(Logical, Copy)]
 enum Source {
@@ -33,10 +33,8 @@ fn main() -> u32 {
                         id
                     },
                 >(x);
-            let _named: @(s === Source::Direct(FIRST)) = {
-                rewrite FIRST => id by logical::sym(first);
-                _
-            };
+            let _named: @(s === Source::Direct(FIRST)) =
+                prove!(_) by |g: Goal| g.substitute().check();
             y
         },
     }

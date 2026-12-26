@@ -635,7 +635,7 @@ logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: repor
 logic-rewrite/equation-wrong-rewrite-variant-4.reject.prvb:5 P0200: reported
 logic-rewrite/equation-wrong-rewrite-variant-5.reject.prvb:5 P0200: reported
 logic-rewrite/equation-wrong-rewrite.reject.prvb:4 P0200: wrong: reports P0312
-logic-rewrite/rewrite-int-to-nat.reject.prvb:4 P0312: reported
+logic-rewrite/rewrite-int-to-nat.reject.prvb:8 P0312: reported
 logic-rewrite/snapshot-rewrite-dependent-fields-variant-2.reject.prvb:59 P0312: reported
 logic-unreachable/diverging-initializers-variant-2.reject.prvb:4 P0200: reported
 logic-unreachable/diverging-initializers-variant-3.reject.prvb:4 P0200: reported

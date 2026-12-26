@@ -151,8 +151,21 @@ fn visit_shape(s: &Shape, k: u32, go: &mut dyn FnMut(&Tm, u32) -> Option<()>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::from_typed::trees::{abstract_term, occurs};
+    use crate::from_typed::trees::abstract_term;
     use proverb_core::chapter13::tree::{app, bound, lam, nat, var};
+
+    /// `t` occurs in `u`, which has no capture elsewhere.
+    fn occurs(t: &Tm, u: &Tm) -> bool {
+        let mut found = false;
+        let read = visit(u, 0, &mut |node, depth| {
+            if node != t {
+                return false;
+            }
+            found |= *node != Tm::Bound { i: depth };
+            true
+        });
+        read.is_some() && found
+    }
 
     #[test]
     fn dependent_tuple_proofs_participate_in_occurrence_and_binding() {
