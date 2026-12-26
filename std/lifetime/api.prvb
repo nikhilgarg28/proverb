@@ -248,9 +248,24 @@ pub trait Period: Logical {
     // That the time is over.
     logic fn over(k: Self) -> Prop;
 
-    fn begin() -> (k: Self) gives(Self::Held<{ k }>);
+    fn begin() -> (k: Self)
+        gives(
+            Self::Held<
+                {
+                    k
+                },
+            >,
+        );
 
-    fn end<k: Self>() needs(Self::Held<{ k }>) gives(@(Self::over(k)));
+    fn end<k: Self>()
+        needs(
+            Self::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(@(Self::over(k)));
 }
 
 // A scope entered for a time that has begun, and exited once it is over. The
@@ -270,11 +285,42 @@ where
     type Inside<k: Self::Key>;
 
     // What entering the scope `s` says of what is inside, `x`.
-    logic fn entered<k: Self::Key>(s: ModelOf<Self>, x: ModelOf<Self::Inside<{ k }>>) -> Prop;
+    logic fn entered<k: Self::Key>(
+        s: ModelOf<Self>,
+        x: ModelOf<
+            Self::Inside<
+                {
+                    k
+                },
+            >,
+        >,
+    ) -> Prop;
 
-    fn enter<k: Self::Key>(&self) -> (x: Self::Inside<{ k }>)
-        needs(&<Self::Key as Period>::Held<{ k }>)
-        gives(@(Self::entered<{ k }>(self, x)));
+    fn enter<k: Self::Key>(&self) -> (
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
+    )
+        needs(
+            &<
+                Self::Key as Period
+            >::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+        );
 
     fn exit<k: Self::Key>(&self) needs(@(<Self::Key as Period>::over(k)));
 }
@@ -295,11 +341,42 @@ where
     type Inside<k: Self::Key>;
 
     // What entering the scope `s` says of what is inside, `x`.
-    logic fn entered<k: Self::Key>(s: ModelOf<Self>, x: ModelOf<Self::Inside<{ k }>>) -> Prop;
+    logic fn entered<k: Self::Key>(
+        s: ModelOf<Self>,
+        x: ModelOf<
+            Self::Inside<
+                {
+                    k
+                },
+            >,
+        >,
+    ) -> Prop;
 
-    fn enter<k: Self::Key>(&mut self) -> (x: Self::Inside<{ k }>)
-        needs(&<Self::Key as Period>::Held<{ k }>)
-        gives(@(Self::entered<{ k }>(self, x)));
+    fn enter<k: Self::Key>(&mut self) -> (
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
+    )
+        needs(
+            &<
+                Self::Key as Period
+            >::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+        );
 
     fn exit<k: Self::Key>(&mut self) needs(@(<Self::Key as Period>::over(k)));
 }
@@ -341,9 +418,7 @@ impl<T: ?Discard> During for Lending<T> {
 
     // the trait's contract with `entered` unfolded, which a caller at
     // this type sees
-    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>)
-        needs(&Alive<k>)
-        gives(@(x === self.value));
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>) gives(@(x === self.value));
 
     fn exit<k: Lifetime>(&self) needs(@Dead(k));
 }

@@ -5950,10 +5950,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     },
                 )?;
                 return Ok(entry.map(|entry| ScopeEntry {
-                    evidence: self.scope_evidence(
-                        crate::queries::scope_item(during, exclusive),
-                        receiver,
-                    ),
+                    evidence: self
+                        .scope_evidence(crate::queries::scope_item(during, exclusive), receiver),
                     period: (during)
                         .then(|| self.scope_evidence("period", entry.key))
                         .flatten(),
@@ -5977,8 +5975,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let insides: Vec<Ty> = entries.iter().map(|e| e.inside).collect();
-        let nested: Option<Vec<CallImpl>> =
-            entries.iter_mut().map(|e| e.evidence.take()).collect();
+        let nested: Option<Vec<CallImpl>> = entries.iter_mut().map(|e| e.evidence.take()).collect();
         let insides = self.tys.mk_list(&insides);
         let interface = (self.cx.reader.resolved().world)
             .lang_item(crate::queries::scope_item(during, exclusive));

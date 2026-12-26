@@ -111,9 +111,7 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 binds.iter().for_each(|x| f(x));
                 rest
             }
-            Stmt::Enter {
-                v, binds, rest, ..
-            } => {
+            Stmt::Enter { v, binds, rest, .. } => {
                 f(v);
                 binds.iter().for_each(|x| f(x));
                 rest

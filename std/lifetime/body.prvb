@@ -32,7 +32,10 @@ impl<T: ?Discard> During for Lending<T> {
 }
 
 impl<T: ?Discard> DuringMut for LendingMut<T> {
-    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>) needs(&Alive<k>) gives(@(x === self.value)) {
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>)
+        needs(&Alive<k>)
+        gives(@(x === self.value))
+    {
         lend_exclusive<k, T>(&mut self.value)
     }
 

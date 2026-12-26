@@ -310,7 +310,11 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             let (all, some) = match receiver {
                 Pattern::Node(root, _) => (
                     &[][..],
-                    self.roots.get(root).into_iter().flatten().chain(&self.generic),
+                    self.roots
+                        .get(root)
+                        .into_iter()
+                        .flatten()
+                        .chain(&self.generic),
                 ),
                 Pattern::Var(_) => (&self.heads[..], None.into_iter().flatten().chain(&[])),
             };

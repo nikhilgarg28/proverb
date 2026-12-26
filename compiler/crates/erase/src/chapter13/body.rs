@@ -2723,7 +2723,8 @@ impl Fx<'_, '_> {
             };
             let expected = match (name, sig.params.as_slice(), ty) {
                 (NEW, [], Ty::Tuple { elems, .. }) => {
-                    sig.results == 1 && matches!(elems.as_slice(), [unit, a] if *unit == Ty::unit() && alive(a))
+                    sig.results == 1
+                        && matches!(elems.as_slice(), [unit, a] if *unit == Ty::unit() && alive(a))
                 }
                 (END, [(_, (CMode::Val, a))], ty) => alive(a) && *ty == Ty::unit(),
                 _ => false,

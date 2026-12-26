@@ -1825,10 +1825,7 @@ pub(crate) fn scope_entry(
             own,
         )
     };
-    let key = env.normalize(
-        &context,
-        &member_of(id, &goal.receiver, "Key", vec![]),
-    )?;
+    let key = env.normalize(&context, &member_of(id, &goal.receiver, "Key", vec![]))?;
     let key_ty = decode(store, sigs, &key, trait_scope)?;
     let using = named(key_ty);
     let term = match &key {

@@ -8612,7 +8612,35 @@ fn a_generic_function_enters_any_scope_across_backends() {
     w.write(
         "src/main.prvb",
         r#"
-use std::lifetime::{Lend, LendMut, Scope, ScopeMut};
+use std::lifetime::{Scope, ScopeMut};
+use std::logical::ModelOf;
+struct Small { v: u32 }
+struct Wide { v: u64 }
+struct Count { now: u32 }
+impl Scope for Small {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: ()) {}
+}
+impl Scope for Wide {
+    type Key = ();
+    type Inside<k: ()> = u64;
+    type Held<k: ()> = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u64>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: (), x: u64) gives((), @(x === self.v)) { ((), self.v) }
+    fn exit<k: ()>(&self) needs(_h: ()) {}
+}
+impl ScopeMut for Count {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.now }
+    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.now)) { ((), self.now) }
+    fn exit<k: ()>(&mut self) needs(_h: ()) { self.now = self.now.wrapping_add(1u32); }
+}
 fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
 fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
 fn twice<S: Scope>(s: &S) -> u32 {
@@ -8621,12 +8649,13 @@ fn twice<S: Scope>(s: &S) -> u32 {
 fn pair<A: Scope, B: Scope>(p: &(A, B)) -> u32 { within(&p, 1u32) }
 fn nested<A: Scope>(p: &(A, (A, A))) -> u32 { within(&p, 1u32) }
 fn main() -> u32 {
-    let mut x = 5u32;
-    let y = 7u64;
-    let a = { let l = &x.lend(); within(&l, 10u32) };
-    let b = { let l = &y.lend(); twice(&l) };
-    let c = { let l = &mut x.lend_mut(); within_mut(&mut l, 25u32) };
-    a.wrapping_add(b).wrapping_add(c).wrapping_add(x)
+    let x = Small { v: 5u32 };
+    let y = Wide { v: 7u64 };
+    let mut n = Count { now: 4u32 };
+    let a = within(&x, 10u32);
+    let b = twice(&y);
+    let c = within_mut(&mut n, 25u32);
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(n.now)
 }
 "#,
     );
@@ -9376,6 +9405,17 @@ fn derived_laws_are_proved_for_each_shape() {
     ] {
         assert!(errors.contains(part), "{part}: {errors}");
     }
+}
+
+/// RFC 0145.
+#[test]
+fn using_period_packages_reach_their_verdicts() {
+    let pending = [
+        // refused: an implementation writes out only its own trait's logic
+        // functions, not those of its key (`gen.trait.contract.restate`)
+        "a-period-of-its-own.accept.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("using-period", &pending), 12);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
