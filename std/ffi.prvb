@@ -114,10 +114,7 @@ import c "string.h" {
 
     trusted "C standard strlen: the number of bytes before the first zero; no text fills the memory"
     fn strlen(s: &CStr) -> (n: usize)
-        gives(
-            @(n < usize::MAX),
-            @(len(snapshots<u8>(s.bytes())) === n + 1),
-        );
+        gives(@(n < usize::MAX), @(len(snapshots<u8>(s.bytes())) === n + 1));
 }
 
 impl CStr {
@@ -132,9 +129,7 @@ impl CStr {
     fn from_bytes(b: &[u8]) -> (s: &CStr) needs(@(c_string(b))) gives(@(s.bytes() === snap!(b)));
 
     // The bytes, with the zero. It counts them.
-    pub fn to_bytes(&self) -> (b: &[u8])
-        gives(@(c_string(b)), @(snap!(b) === self.bytes()))
-    {
+    pub fn to_bytes(&self) -> (b: &[u8]) gives(@(c_string(b)), @(snap!(b) === self.bytes())) {
         let n = strlen(&self);
         self.first_bytes(n + 1)
     }
