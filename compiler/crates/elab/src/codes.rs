@@ -53,8 +53,13 @@ pub const NO_PERMISSION_AT_EXIT: Code = Code(316);
 /// itself in a way proofs cannot follow
 pub const NO_SNAPSHOT: Code = Code(291);
 
+/// `mem.block.uninit`: a program that lends the bytes of a mem block that has
+/// none. Erasure reports the other programs that are not built.
+pub const NOT_BUILT: Code = Code(901);
+
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
+    NOT_BUILT,
     PERMISSION_NOT_IN_SCOPE,
     NO_PERMISSION_AT_EXIT,
     GROWING_RECURSION,

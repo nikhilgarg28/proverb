@@ -1,0 +1,23 @@
+//~ question: Does a static mut keep the value its last holder left, and can it be acquired again?
+//~ spec: static.mut.handle, static.mut.cell
+//~ rfc: 0128
+
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut COUNT: u32 = 40;
+
+fn bump() -> u32 needs(&Globals, &Abort) {
+    let Some(mut cell) = COUNT.acquire() else { abort() };
+    let n = cell.get().wrapping_add(1);
+    cell.get_mut() = n;
+    COUNT.release(cell);
+    n
+}
+
+fn main() -> u32 needs(Globals, Abort) {
+    let _first = bump();
+    bump()
+}
+
+//~ run: main() => 42

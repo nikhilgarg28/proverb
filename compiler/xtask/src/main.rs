@@ -547,7 +547,7 @@ fn check(root: &Path) -> bool {
             let all = {
                 use proverb_testkit::litmus;
                 let mut errors: Vec<_> = if number >= 300
-                    || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 267 | 291)
+                    || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 262 | 267 | 291)
                 {
                     litmus::report(code).all().map(|e| e.code.clone()).collect()
                 } else {
@@ -641,6 +641,11 @@ fn check(root: &Path) -> bool {
     // The compiler's prelude is the specification's.
     for e in stdgen::prelude_differs(root) {
         r.error("spec/16-modules.md", e);
+    }
+
+    // The declarations the specification quotes are the library's.
+    for (chapter, e) in stdgen::quotes_differ(root) {
+        r.error(chapter, e);
     }
 
     // The decision register.

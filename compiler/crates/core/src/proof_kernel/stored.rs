@@ -43,7 +43,7 @@ pub fn intern(s: &mut Store, t: &Term) -> Result<Id, String> {
 }
 
 /// The kernel term `id` names in `s`, as a tree, or `None` if it has a
-/// node of a Core term's own.
+/// node of a Core term's own or a variable in scope.
 pub fn unfold(s: &Store, id: Id) -> Option<Term> {
     let bx = |i| unfold(s, i).map(Box::new);
     Some(match s.kernel_view(id)? {
@@ -77,6 +77,7 @@ pub fn unfold(s: &Store, id: Id) -> Option<Term> {
         View::Nat { value } => Term::Nat {
             value: s.name(value).to_owned(),
         },
+        View::Local { .. } => return None,
     })
 }
 
