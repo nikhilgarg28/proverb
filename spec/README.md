@@ -78,6 +78,7 @@ predate numbered RFCs without changing their status.
 | [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFCs 0121 and 0130, accepted, not built) |
 | [128-proposed-static-mut](128-proposed-static-mut.md) | `static mut` for every type: `StaticMut`, `StaticCell`, `MemBlock::UNINIT`, a `MemBlock`'s bytes (RFC 0128, accepted, being built) |
 | [135-proposed-contracts-as-parameters](135-proposed-contracts-as-parameters.md) | `needs` and `gives` behave as parameters and results: blocks, `final!`, mixed results, function pointers (RFC 0135, accepted, being built) |
+| [132-proposed-loop-writes](132-proposed-loop-writes.md) | Which writes make a loop forget a fact (RFC 0132, accepted, built) |
 | [140-proposed-asm-core](140-proposed-asm-core.md) | How the core writes asm blocks, labels and a union read in place (RFC 0140, accepted, not built) |
 | [142-proposed-asm-memory-operands](142-proposed-asm-memory-operands.md) | How the core writes a variable or stack data as an operand of an instruction (RFC 0142, accepted, not built) |
 | [149-proposed-asm-borrowed-memory](149-proposed-asm-borrowed-memory.md) | Addresses, and memory behind a borrow as an operand of an instruction (RFC 0149, accepted, not built) |
