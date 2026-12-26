@@ -72,7 +72,7 @@ fn operand(st: &Store, t: Tm) -> bool {
 /// `Nat.mod_lt` and `Nat.div_mod_eq`.
 pub(super) fn gives(st: &mut Store, a: Tm, m: Tm) -> [(Tm, Tm); 2] {
     let positive = match st.tm_view(m) {
-        View::Nat { n } => st.name(n).bytes().any(|b| b != b'0'),
+        View::Nat { n } => st.digits(n).bytes().any(|b| b != b'0'),
         _ => false,
     };
     facts(st, a, m, positive)

@@ -213,16 +213,17 @@ impl<'a, 'k> Walk<'a, 'k> {
         if let Some(n) = self.sizes.get(&id) {
             return *n;
         }
-        if matches!(st.node(id).tag, tag::MODEL | tag::CASES)
+        let tag = |id| st.form(id).map(|(tag, _)| tag);
+        if matches!(tag(id), Some(tag::MODEL | tag::CASES))
             && st.info(id).closed()
             && let Some(value) = modeled(st, TmId(id))
         {
             self.models.entry(value).or_default().push(TmId(id));
         }
-        if st.node(id).tag == tag::FIELD
+        if tag(id) == Some(tag::FIELD)
             && let View::Field { t, .. } = st.tm_view(TmId(id))
         {
-            self.fields |= matches!(st.node(t.0).tag, tag::RECORD | tag::SET_FIELD);
+            self.fields |= matches!(tag(t.0), Some(tag::RECORD | tag::SET_FIELD));
         }
         let mut n = 1usize;
         st.children(id, &mut |x| n = n.saturating_add(self.size(st, x)));

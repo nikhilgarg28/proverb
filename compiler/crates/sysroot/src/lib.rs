@@ -26,7 +26,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
-use proverb_store::terms::{Frozen, Store};
+use proverb_store::terms::Store;
 use proverb_target::{CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::collections::HashMap;
 use std::fs::File;
@@ -446,8 +446,7 @@ fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&part, path)
 }
 
-/// The library at `path` if it is stored under this compiler's stamp,
-/// mapped: its terms are read in place.
+/// The library at `path` if it is stored under this compiler's stamp.
 fn load(path: &Path, target: Target) -> Option<Library> {
     decode(Bytes::map(path)?, target)
 }
@@ -471,13 +470,8 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         let start = file.offset(k)?;
         Some(start..start + file.section(k)?.len())
     };
-    let (terms, program, env) = (
-        at(kind::TERMS)?,
-        at(kind::CORE_PROGRAM)?,
-        at(kind::ELAB_ENV)?,
-    );
-    let frozen = Frozen::open(bytes.clone(), terms).ok()?;
-    let st = Arc::new(Store::over(Arc::new(frozen)));
+    let (program, env) = (at(kind::CORE_PROGRAM)?, at(kind::ELAB_ENV)?);
+    let st = Arc::new(Store::read(file.section(kind::TERMS)?).ok()?);
     let (program, env) = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(1 << 30)

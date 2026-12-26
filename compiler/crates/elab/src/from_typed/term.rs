@@ -11,7 +11,7 @@ use proverb_core::chapter13::snaps::{SnapDecl, field_names};
 use proverb_core::chapter13::terms::{Terms, TmIds, View, mk};
 use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Few, Id, Store, Sym};
+use proverb_store::terms::{Few, Id, Info, Store, Sym};
 
 pub(super) use c::Tm;
 pub(super) use mk::args_of;
@@ -56,7 +56,7 @@ pub(super) use tm;
 pub(super) fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<u32>, TmIds)> {
     let (head, args) = mk::spine(st, t);
     match st.tm_view(head) {
-        View::Const { name, levels } => Some((st.name(name), st.items(levels), args)),
+        View::Const { name, levels } => Some((st.name(name), st.items(levels).to_vec(), args)),
         _ => None,
     }
 }
@@ -198,7 +198,7 @@ pub(super) fn is_const(st: &Store, t: Tm, name: &str) -> bool {
 
 /// Whether `t` is the numeral `n`.
 pub(super) fn is_nat(st: &Store, t: Tm, n: &str) -> bool {
-    matches!(st.tm_view(t), View::Nat { n: m } if st.name(m) == n)
+    matches!(st.tm_view(t), View::Nat { n: m } if st.digits(m) == n)
 }
 
 /// The value `t` is where it is `Bool.true` or `Bool.false`.
@@ -370,17 +370,49 @@ pub(super) fn abstract_var(st: &mut Store, t: Tm, x: &str, depth: u32) -> Option
     abstract_term(st, t, x, depth)
 }
 
-/// Whether `target` is seen to occur nowhere in `id` without a look
-/// inside: a term's parts are made before it, and what they hold it holds.
-pub(super) fn lacks(st: &Store, id: Id, target: Tm) -> bool {
-    id.0 < target.0.0 || !st.info(id).may_hold(st.info(target.0))
+/// A term to find in others, with what says that one can't have it.
+#[derive(Clone, Copy)]
+pub(super) struct Sought {
+    term: Tm,
+    info: Info,
+    /// No node before this place has the term in it.
+    from: u32,
+}
+
+impl Sought {
+    pub fn new(st: &Store, term: Tm) -> Sought {
+        // the parts of a node are made before it; a call can start one that
+        // was made earlier, which has the same function and arguments
+        let from = match st.called(term.0) {
+            None => term.0.place().unwrap_or(0),
+            Some((f, args)) => {
+                let parts = st.args_in_place(args).chain([f]);
+                parts.map(|p| p.reach().places).max().unwrap_or(0)
+            }
+        };
+        Sought {
+            term,
+            info: st.info(term.0),
+            from,
+        }
+    }
+
+    /// Whether the term is seen to occur nowhere in `id` without a look
+    /// inside: what a term's parts hold it holds.
+    pub fn is_not_in(self, st: &Store, id: Id) -> bool {
+        match id.place() {
+            None => id != self.term.0,
+            Some(place) => place < self.from || !st.info(id).may_hold(self.info),
+        }
+    }
 }
 
 /// `t` with each occurrence of `target`, a term with no loose binder,
 /// replaced by the bound variable `depth` binders outside `t`. A call that
 /// gives a function occurs in a longer one too: `f(a)` in `f(a, b)`.
 pub(super) fn abstract_term(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Option<Tm> {
-    let keep = |st: &Store, id| lacks(st, id, target);
+    let sought = Sought::new(st, target);
+    let keep = |st: &Store, id| sought.is_not_in(st, id);
     bind(st, t, &keep, &mut |st, u, under| {
         if u == target {
             return Some(mk::bound(st, depth + under));
@@ -494,7 +526,7 @@ pub(super) fn by_place(st: &mut Store, t: Tm) -> Tm {
 pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     let (mut found, mut left) = (false, false);
     fn go(st: &Store, id: Id, depth: u32, w: &mut Walk<'_>) {
-        if *w.left || lacks(st, id, w.target) && !st.info(id).has_now() {
+        if *w.left || w.sought.is_not_in(st, id) && !st.info(id).has_now() {
             return;
         }
         if w.seen.insert((id, depth), ()).is_some() {
@@ -519,6 +551,7 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     }
     struct Walk<'a> {
         target: Tm,
+        sought: Sought,
         /// Whether the target is a bound variable, so that depth matters.
         binders: bool,
         found: &'a mut bool,
@@ -527,6 +560,7 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     }
     let mut w = Walk {
         target: t,
+        sought: Sought::new(st, t),
         binders: matches!(st.tm_view(t), View::Bound { .. }),
         found: &mut found,
         left: &mut left,
@@ -889,9 +923,10 @@ mod tests {
         let target = tm!(st, [f x]);
         let one = mk::nat(st, 1);
         let plain = tm!(st, ["Nat.add" one one]);
-        assert!(plain.0.0 > target.0.0 && lacks(st, plain.0, target));
+        assert!(plain.0.place() > target.0.place());
+        assert!(Sought::new(st, target).is_not_in(st, plain.0));
         let t = tm!(st, [fun plain ["g" plain [f x] {0}]]);
-        assert!(!lacks(st, t.0, target));
+        assert!(!Sought::new(st, target).is_not_in(st, t.0));
         assert_eq!(
             abstract_term(st, t, target, 0),
             Some(tm!(st, [fun plain ["g" plain {1} {0}]]))

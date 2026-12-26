@@ -161,7 +161,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 whole(self.local(&x))
             }
             Form::Bound(_) => whole("_".into()),
-            Form::Number(n) => whole(self.logic.st.name(n).to_string()),
+            Form::Number(n) => whole(self.logic.st.digits(n).into_owned()),
             Form::Name(t) => match (bool_value(self.logic.st, t), spine(self.logic.st, t)) {
                 (Some(value), _) => whole(value.to_string()),
                 (_, Some((name, _, args))) => {
@@ -283,7 +283,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 // `-3` is `Int.negSucc 2`
                 ("Int.negSucc", &[n]) => {
                     let literal = match self.logic.form(n) {
-                        Form::Number(n) => self.logic.st.name(n).parse::<BigUint>().ok(),
+                        Form::Number(n) => self.logic.st.digits(n).parse::<BigUint>().ok(),
                         _ => None,
                     };
                     let less = match literal {

@@ -12,15 +12,16 @@ use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{Terms, TmId, View, map_children, mk};
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_core::shared::SharedTm;
-use proverb_store::terms::Store;
+use proverb_store::terms::{PAYLOADS, Store};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 // The IDs belong to elaboration. The checker treats them solely as keys
 // and checks every returned term. Current values and ordinary holes use
-// the first range. A hole that a strategy fills is applied to its request
+// the first range, half of the numbers that a hole can have in the store.
+// A hole that a strategy fills is applied to its request
 // (`super::strategy::request`).
-pub(super) const LIMIT: u32 = 1 << 30;
+pub(super) const LIMIT: u32 = PAYLOADS / 2;
 
 /// A written proof met along the rewrites in force (`logic.rewrite.compare`):
 /// its hole is filled from that proof alone, which a marker fact names

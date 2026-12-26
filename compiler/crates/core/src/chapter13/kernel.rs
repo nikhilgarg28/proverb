@@ -457,12 +457,13 @@ pub fn embed(st: &mut Store, t: &Term) -> Tm {
 /// A kernel term in the scope of `names` as a term of the logic: each
 /// variable is the name at its level. A part the term repeats is read once.
 fn embed_named_id(st: &mut Store, t: Id, names: &[String]) -> Tm {
-    use proverb_store::terms::tag::{LOCAL, LOCAL_LET};
+    use proverb_store::terms::View::Local;
     let id = st.rewrite(
         t,
         &|i| !i.has_local(),
-        &mut |st, n| {
-            matches!(n.tag, LOCAL | LOCAL_LET).then(|| mk::var(st, &names[n.ops[0] as usize]).0)
+        &mut |st, i| match st.kernel_view(i) {
+            Some(Local { level, .. }) => Some(mk::var(st, &names[level as usize]).0),
+            _ => None,
         },
         &mut Default::default(),
     );
@@ -6586,10 +6587,10 @@ impl<'p> Kernel<'p> {
         tele.cut(p, keep);
         if !proverb_store::terms::grown(&tele.lineage, &lineage) {
             // what the store's new lineage keeps of the old keeps its id
-            let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
+            let kept = proverb_store::terms::kept(&tele.lineage, &lineage);
             let memo = Memo::default();
             for (_, ids) in &mut tele.ids {
-                ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
+                (ids.taken).retain(|t, id| t.0.reach().within(kept) && id.reach().within(kept));
                 ids.memo = memo.beside();
             }
         }
@@ -8737,7 +8738,8 @@ mod graph_tests {
         let n = mk::var(&mut lib, "n");
         let lib = std::sync::Arc::new(lib);
         let mut ids = vec![];
-        for value in ["17", "23"] {
+        // large, so that each is a symbol of its store
+        for value in ["17000000000", "23000000000"] {
             let st = &mut Store::over_sealed(lib.clone());
             let value = mk::nat(st, value);
             let l = [(
@@ -8753,8 +8755,8 @@ mod graph_tests {
         assert_eq!(ids[0], ids[1], "the test needs one id for both values");
         // under the first body's `n` the second's value is another number
         let st = &mut Store::over_sealed(lib);
-        let first = mk::nat(st, "17");
-        let second = mk::nat(st, "23");
+        let first = mk::nat(st, "17000000000");
+        let second = mk::nat(st, "23000000000");
         let l = [(
             "n".to_string(),
             LogicalTy::Defined {

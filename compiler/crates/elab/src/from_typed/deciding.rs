@@ -287,7 +287,7 @@ impl Reader<'_, '_> {
         match marked(self.st, p) {
             Some((AT, node, p)) => {
                 let node = match self.st.tm_view(node) {
-                    View::Nat { n } => self.st.name(n).parse().ok().map(t::NodeId),
+                    View::Nat { n } => self.st.digits(n).parse().ok().map(t::NodeId),
                     _ => None,
                 };
                 return self.decide(p, open).map_err(|e| Undecided {

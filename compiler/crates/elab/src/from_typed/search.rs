@@ -40,9 +40,9 @@ use super::embedded::SetAside;
 use super::linear::Eliminator;
 use super::readings::reading;
 use super::term::{
-    Along, Tm, abstract_term, aligned, any, any_part, applied_after, args_of, beta_head, bind_var,
-    bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts, field,
-    has_loose, head, head_const, is_app, is_const, is_nat, konst, lacks, lets, negation, occurs,
+    Along, Sought, Tm, abstract_term, aligned, any, any_part, applied_after, args_of, beta_head,
+    bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts,
+    field, has_loose, head, head_const, is_app, is_const, is_nat, konst, lets, negation, occurs,
     pi, plain_parts, replace, rewrite_term, spine, split_last, subst_var, tm, under, used,
     value_parts, visit,
 };
@@ -3085,10 +3085,11 @@ pub(super) fn modeled(st: &Store, t: Tm) -> Option<Tm> {
 /// let), whose own type checking needs the term as it is.
 fn abstract_outside_proofs(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Option<Tm> {
     let mut left = false;
+    let sought = Sought::new(st, target);
     let out = replace(
         st,
         t,
-        &|st, id| lacks(st, id, target) && !st.info(id).has_now(),
+        &|st, id| sought.is_not_in(st, id) && !st.info(id).has_now(),
         &mut |st, u, under| {
             if u == target {
                 return Some(mk::bound(st, depth + under));

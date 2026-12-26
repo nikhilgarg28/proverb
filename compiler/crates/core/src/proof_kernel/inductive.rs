@@ -28,7 +28,7 @@
 //! a value that is not known to be a constructor's.
 
 use super::memo::Reach;
-use super::{Context, Definition, HashMap, Id, Kernel, Node, Result, Values};
+use super::{Context, Counts, Definition, HashMap, Id, Kernel, Node, Result, Values};
 use crate::shared::SharedTerm;
 use proverb_store::terms::{Ids, Sym};
 use serde::{Deserialize, Serialize};
@@ -169,24 +169,18 @@ struct Recursive {
 }
 
 impl Reach for Admitted {
-    fn reach(&self) -> u32 {
-        let fields = |c: &AdmittedCtor| {
-            let recursive = c.recursive.iter().flatten().flat_map(|r| &r.at);
-            reach(c.fields.iter().chain(&c.at).chain(recursive))
+    fn within(&self, kept: Counts) -> bool {
+        let is = |t: &Id| t.within(kept);
+        let ctor = |c: &AdmittedCtor| {
+            let mut recursive = c.recursive.iter().flatten().flat_map(|r| &r.at);
+            c.fields.iter().all(is) && c.at.iter().all(is) && recursive.all(is)
         };
-        let own = reach(self.param_types.iter().chain(self.indices()));
-        let aux = |a: &Aux| {
-            let ctors = a.ctors.iter().map(fields).max().unwrap_or(0);
-            reach(a.args.iter().chain([&a.major])).max(ctors)
-        };
-        let ctors = self.ctors.iter().map(fields);
-        ctors.chain(self.aux.iter().map(aux)).fold(own, u32::max)
+        let aux = |a: &Aux| is(&a.major) && a.args.iter().all(is) && a.ctors.iter().all(ctor);
+        self.param_types.iter().all(is)
+            && self.indices().iter().all(is)
+            && self.ctors.iter().all(ctor)
+            && self.aux.iter().all(aux)
     }
-}
-
-/// How many of the store's first nodes hold all of `terms`.
-fn reach<'a>(terms: impl Iterator<Item = &'a Id>) -> u32 {
-    terms.map(Reach::reach).max().unwrap_or(0)
 }
 
 impl Admitted {
@@ -282,7 +276,7 @@ impl Kernel {
         cutoff: u32,
         done: &mut HashMap<(Id, u32), Option<Id>>,
     ) -> Option<Id> {
-        if u64::from(cutoff) >= self.binders(t) {
+        if cutoff >= self.binders(t) {
             return Some(t);
         }
         if let Some(&known) = done.get(&(t, cutoff)) {
@@ -885,7 +879,7 @@ impl Kernel {
             // binders
             let major = self.major(&a, t, x, x + ni)?;
             let major = self.apps(major, &own_indices);
-            let sort = self.intern(Node::Sort(u));
+            let sort = self.sort(u)?;
             let motive = self.pis(&[major], sort);
             let indices = self.indices_under(&a, x)?;
             binders.push(self.pis(&indices, motive));

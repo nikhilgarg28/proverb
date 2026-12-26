@@ -61,7 +61,7 @@ pub fn key(st: &Store, t: Tm) -> String {
         View::LetE { ty, value, body } => {
             format!("(let {} {} {})", k(ty), k(value), k(body))
         }
-        View::Nat { n } => format!("(nat {})", st.name(n)),
+        View::Nat { n } => format!("(nat {})", st.digits(n)),
         View::Field { t, f } => format!("(field {} {})", k(t), n(f)),
         View::SetField { t, f, v } => format!("(set {} {} {})", k(t), n(f), k(v)),
         View::Record { s, values } => {

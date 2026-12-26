@@ -133,7 +133,10 @@ fn spine(st: &Store, t: Tm) -> Option<(&str, TmIds)> {
 /// projection of a constructor (the kernel converts the two).
 fn numeral(st: &Store, t: Tm) -> Option<Z> {
     match st.tm_view(t) {
-        View::Nat { n } => return st.name(n).parse().ok(),
+        View::Nat { n } => {
+            let small = n.number().map(Z::from);
+            return small.or_else(|| st.digits(n).parse().ok());
+        }
         View::Const { name, .. } => return (st.name(name) == "Nat.zero").then(Z::zero),
         View::App { .. } => {}
         _ => return None,

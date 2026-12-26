@@ -9,7 +9,7 @@ use proverb_core::chapter13::terms::{
     Terms, TmIds, View, any_var, instantiate, is_tm, map_free, mk, shift, subst,
 };
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store, Sym};
+use proverb_store::terms::{Id, Numeral, Store, Sym};
 
 use super::super::search::{has_type, prop, prop_of};
 use super::super::term::{
@@ -32,7 +32,7 @@ const HELD: &str = "$held";
 pub(super) enum Form {
     Local(Sym),
     Bound(u32),
-    Number(Sym),
+    Number(Numeral),
     /// A constant at its type arguments, which are not written.
     Name(Tm),
     Call(Tm, Tm),

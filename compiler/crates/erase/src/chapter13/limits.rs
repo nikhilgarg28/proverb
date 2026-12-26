@@ -67,7 +67,7 @@ fn side(st: &Store, mut t: TmId) -> Option<(Option<Sym>, u128)> {
         plus = plus.checked_add(1)?;
     }
     if let View::Nat { n } = st.tm_view(t) {
-        let n: u128 = st.name(n).parse().ok()?;
+        let n: u128 = st.digits(n).parse().ok()?;
         return Some((None, n.checked_add(plus)?));
     }
     // An unsigned integer is a `Nat` with the proof that it fits.
