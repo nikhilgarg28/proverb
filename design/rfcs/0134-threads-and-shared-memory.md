@@ -126,7 +126,11 @@ self.state.swap(0, Release)      // gives the value's claim up: fine
 self.state.swap(0, Relaxed)      // error in the lock's own proof: nothing carries the claim over
 ```
 
-Whoever writes a lock-free structure proves this once. Whoever uses it sees no proofs. For an `Atomic<u64>` on its own there is nothing to move, and every order is accepted. A new owner of an `Arc` gets a claim, but one that tells its thread nothing new, since the thread was already lent an owner's. So `Arc::clone` is `Relaxed`. Whoever gives an owner's claim up needs a release, and the last one an acquire.
+Whoever writes a lock-free structure proves this once. Whoever uses it sees no proofs. For an `Atomic<u64>` on its own there is nothing to move, and every order is accepted. A new owner of an `Arc` gets a claim, but one that tells its thread nothing new, since the thread was already lent an owner's. So `Arc::clone` is `Relaxed`. Whoever gives an owner's claim up needs a release, and the last one an acquire. `Weak::upgrade` needs an acquire as well, since a `Weak` has no right to the value.
+
+The two counts of an `Arc` can't overflow, so `clone` doesn't test for it. Each handle takes the bytes of an address, and no handle can be forgotten without being dropped. Rust has to test, because `mem::forget` is safe there.
+
+A step that only loads may see an old value, whose claim somebody has taken since. It can still learn from it what stays true for good. That is sound because a thread can't have both: a claim that rules the old value out reached it from whoever took that value's claim away, through a release and an acquire. After that the thread can't read the old value any more. The proof has to hold for every claim that may lie with the value, so a place that goes from A to B and back to A is covered. A `store` over a claim that owns nothing takes nothing out of the books: the claim stays there, and nobody has it.
 
 A Corp also proves that whatever lies with an atomic can still be taken by somebody. Otherwise a thread could leave a value that must not be lost there, together with the last right to get at it.
 
@@ -153,7 +157,9 @@ To hold two locks:
 2. `user.lock_in<Users>()` takes a lock inside the block of another, if the outer type owns the inner one. The compiler
    knows that from the types.
 3. If neither owns the other, a field `order: MayLock<Log>` in the outer type states the order. Two types that state opposite
-   orders are an error.
+   orders are an error. The field says nothing about who owns what, so the check for circles doesn't look at it.
+
+The compiler works out which type a lock leads to from all fields, private ones too, as it does for `Send`. A library that changes a private field can thereby take an order away that its users rely on. Then their code no longer compiles, and it never deadlocks. To promise an order a type writes `MayLock`, also where it owns the other type.
 
 ```proverb-loose
 using users.lock() as u {
@@ -172,7 +178,9 @@ A wait for such an inner lock stops the whole thread, in a fiber too. If the fib
 
 For the rest there is `acquire()`, which gives a guard that must be released, may be kept over a wait, and needs `&Deadlock`.
 
-Two threads can still wait for each other's messages, or spin on two atomics. Only `Mutex` is covered.
+Two threads can still wait for each other's messages, spin on two atomics, or have each other's handles and wait in two `join`s. Only `Mutex` and `RwLock` are covered.
+
+`lock_when(c)` waits until the lock is free and `c` holds of the value. If the one that is woken finds that its `c` is false, the wake goes on to the next, so nobody sleeps while their condition is true.
 
 ### Allocation
 
@@ -212,7 +220,7 @@ static DEPTH: ThreadLocal<u32> = 0;                 // one for each thread
 ```
 
 What is written is the starting value. The static is a handle to storage that the program always has, so nothing is allocated and no
-code runs before `main`. Using one needs `&Globals`. `static mut` stays as RFC 0128 has it, and its `acquire` becomes an atomic step.
+code runs before `main`. Using one needs `&Globals`. Any number of threads may use it at once, and it is only ever lent with `&`. So `LOG.lock()` works, and `LOG.into_inner()`, which would end the lock, is an error. `static mut` stays as RFC 0128 has it, and its `acquire` becomes an atomic step.
 
 The function of a `Lazy` has no `needs`. If it could use globals, it could wait for itself, or two of them for each other. A value that
 is loaded from a file or takes a permission to make goes into a `Once`, which `main` sets.
@@ -256,18 +264,18 @@ table.
 | `perm.root.spawn` | `litmus-packages/threads/spawn-and-join.accept.json`, `litmus-packages/threads/spawn-without-the-right.reject.json` |
 | `perm.root.deadlock` | `litmus-packages/threads/guard-without-deadlock.reject.json`, `litmus-packages/threads/guard.accept.json` |
 | `perm.root.duplicate` | `litmus-packages/threads/duplicate-of-a-shared-loan.reject.json`, `litmus-packages/threads/job-owns-a-duplicate.accept.json` |
-| `static.shared` | `litmus-packages/threads/second-handle-to-a-storage.reject.json`, `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-another-handle.reject.json` |
+| `static.shared` | `litmus-packages/threads/second-handle-to-a-storage.reject.json`, `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-lock-moved-out.reject.json`, `litmus-packages/threads/static-of-another-handle.reject.json` |
 | `static.shared.globals` | `litmus-packages/threads/static-atomic-unmarked.reject.json`, `litmus-packages/threads/static-atomic.accept.json` |
 | `static.shared.class` | `litmus-packages/threads/static-holds-a-permission.reject.json`, `litmus-packages/threads/static-holds-a-thread.reject.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-a-local-handle.reject.json`, `litmus-packages/threads/static-with-a-way-to-an-abort.reject.json` |
 | `static.mut.shared` | `litmus-packages/threads/static-mut-from-two-threads.accept.json`, `litmus-packages/threads/static-mut-held-elsewhere.reject.json` |
 | `static.lazy` | `litmus-packages/threads/lazy-that-reads-a-global.reject.json`, `litmus-packages/threads/lazy-without-suspend.reject.json`, `litmus-packages/threads/lazy.accept.json` |
 | `static.thread` | `litmus-packages/threads/thread-local-given-back-to-another.reject.json`, `litmus-packages/threads/thread-local-goes-to-another-thread.reject.json`, `litmus-packages/threads/thread-local-without-current.reject.json`, `litmus-packages/threads/thread-local.accept.json` |
 | `types.owner` | `litmus-packages/threads/claim-that-does-not-say-what-it-owns.reject.json`, `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/node-owns-itself.reject.json`, `litmus-packages/threads/result-holds-its-own-thread.reject.json` |
-| `types.owner.circle` | `litmus-packages/threads/callback-keeps-its-owner.reject.json`, `litmus-packages/threads/circle-in-a-union.reject.json`, `litmus-packages/threads/circle-through-a-hidden-type.reject.json`, `litmus-packages/threads/circle-through-a-parameter.reject.json`, `litmus-packages/threads/circle-through-an-associated-type.reject.json`, `litmus-packages/threads/circle-through-once.reject.json`, `litmus-packages/threads/circle-through-two-fields.reject.json`, `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/node-owns-itself.reject.json`, `litmus-packages/threads/orders-both-ways.reject.json`, `litmus-packages/threads/result-holds-its-own-thread.reject.json` |
+| `types.owner.circle` | `litmus-packages/threads/callback-keeps-its-owner.reject.json`, `litmus-packages/threads/circle-in-a-union.reject.json`, `litmus-packages/threads/circle-through-a-hidden-type.reject.json`, `litmus-packages/threads/circle-through-a-parameter.reject.json`, `litmus-packages/threads/circle-through-an-associated-type.reject.json`, `litmus-packages/threads/circle-through-once.reject.json`, `litmus-packages/threads/circle-through-two-fields.reject.json`, `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/node-owns-itself.reject.json`, `litmus-packages/threads/order-of-a-part-and-its-whole.accept.json`, `litmus-packages/threads/result-holds-its-own-thread.reject.json` |
 | `types.owner.hidden` | `litmus-packages/threads/callback-keeps-its-owner.reject.json`, `litmus-packages/threads/callback-keeps-more.reject.json`, `litmus-packages/threads/callback-of-any-type.reject.json`, `litmus-packages/threads/callback-that-says-what-it-keeps.accept.json` |
 | `std.lock.block` | `litmus-packages/threads/lock-block.accept.json`, `litmus-packages/threads/lock-in-a-lock-block.reject.json`, `litmus-packages/threads/lock-in-a-try-lock-block.reject.json`, `litmus-packages/threads/wait-in-a-lock-block.reject.json` |
 | `std.lock.guard` | `litmus-packages/threads/guard-not-released.reject.json`, `litmus-packages/threads/guard-without-deadlock.reject.json`, `litmus-packages/threads/guard.accept.json` |
-| `std.lock.order` | `litmus-packages/threads/inner-lock-first.reject.json`, `litmus-packages/threads/inner-lock-of-the-owner.accept.json`, `litmus-packages/threads/links-of-one-type.reject.json`, `litmus-packages/threads/order-that-a-bound-does-not-state.reject.json`, `litmus-packages/threads/order-that-a-field-states.accept.json`, `litmus-packages/threads/orders-both-ways.reject.json`, `litmus-packages/threads/two-locks-in-one-step.accept.json`, `litmus-packages/threads/two-locks-that-may-be-one.reject.json` |
+| `std.lock.order` | `litmus-packages/threads/inner-lock-first.reject.json`, `litmus-packages/threads/inner-lock-of-the-owner.accept.json`, `litmus-packages/threads/links-of-one-type.reject.json`, `litmus-packages/threads/order-of-a-part-and-its-whole.accept.json`, `litmus-packages/threads/order-that-a-bound-does-not-state.reject.json`, `litmus-packages/threads/order-that-a-field-states.accept.json`, `litmus-packages/threads/orders-both-ways.reject.json`, `litmus-packages/threads/two-locks-in-one-step.accept.json`, `litmus-packages/threads/two-locks-that-may-be-one.reject.json` |
 | `std.sync.own` | `litmus-packages/threads/last-owner-gets-the-value.accept.json`, `litmus-packages/threads/shared-value-lost.reject.json` |
 | `asm.instr.atomic` | `litmus-packages/threads/asm-exchange.accept.json`, `litmus-packages/threads/asm-exclusive-pair.reject.json`, `litmus-packages/threads/asm-half-of-an-atomic.reject.json` |
 
@@ -291,7 +299,12 @@ Not tried: the check for circles, `Send` and the shared statics, which need the 
 For atomic steps there is a Lean spike (PR 260). It proves that threads whose claims fit together have no race. Of the hardware this
 assumes only that no two accesses each happen before the other, so it covers C++20 and `mach.thread`. It proves a lock, reference counts, a
 stack without locks, and two ways to free memory that others may still read. Those last three also use facts about the order of reads and writes
-that C++20 states less strictly, and the proofs have to be looked at again for `mach.thread`. Three parts of `mach.atomic.step` go beyond the spike: that a stake which tells its thread nothing new needs no order, as when an `Arc` is cloned, that a sole owner may use plain accesses, and that a plain `store` may only cover a deposit that owns nothing. They are proved in the model before anything is built on them. The spike is a model on its own, and isn't connected to Core.
+that C++20 states less strictly, and the proofs have to be looked at again for `mach.thread`. Some parts of `mach.atomic.step` go beyond the spike. They are proved in the model before anything is built on them, each with its hard case:
+
+- A stake that tells its thread nothing new needs no order. The case: one thread clones an `Arc`, another drops the last-but-one handle, and a third upgrades a `Weak`.
+- A load may see an older write, whose deposit is gone, and a place may hold an earlier value again.
+- A `store` may cover a deposit that owns nothing, which stays in the books. The case: a sole owner then goes back to plain accesses while another thread still has a stake that lets it observe the place.
+- A sole owner may use plain accesses. The spike is a model on its own, and isn't connected to Core.
 
 I also counted in the source of 111 popular Rust crates, by names, so roughly:
 
@@ -321,7 +334,8 @@ New trust, each with a contract in the source:
 - `mach.thread`'s promise that no value comes out of a cycle of `Relaxed` reads and writes, which C++20 only recommends.
 - `std::sync`: that the operating system's wait and wake do what they say. The locks themselves are proved.
 - `static mut` (`trusted.statics`) for several threads, and `ThreadLocal`: that a thread's storage is found by no other thread, and that its value is dropped once, when the thread ends.
-- An implementation of `Global` outside std: that its handle is all that reaches the storage.
+- An implementation of `Global` outside std: that its handle is all that reaches the storage, that it is the same each time, and that zero bytes are a good first state.
+- `Arc`, `Weak` and channels: that their counts can't overflow.
 - `trusted.lifetimes` for several threads: that a loan has ended only after every thread that used it has.
 
 The Lean model gets threads, the condition `corp.apart`, and the theorem that a checked program has no race, before the
@@ -372,4 +386,4 @@ The build, each step with its Lean part first:
 7. Atomic instructions in asm.
 
 Steps 2 and 3 are measured for compile time on std and the LevelDB port. Each lock and counter of std is also run
-under many random schedules on x86-64 and aarch64.
+under many random schedules on x86-64 and aarch64. Locks are measured with many threads that want them, `lock_in` inside a wanted lock and `lock_when` with many waiters included, by the slowest 1% and not only the average.

@@ -31,7 +31,7 @@ The owner hasn't seen these before the pull request:
 4. A simulation makes its own `Net`, `Fs`, `Clock`, `Random` and `Env`. Other roots, such as `Abort`, are lent by the test.
 5. `read` promises that the number it gives fits the buffer, and a driver has to prove it.
 6. An import that lists `&Net`, `&Clock` or another such root without `&Host` is an error.
-7. The machines of a simulation share the program's statics.
+7. The machines of a simulation share the program's statics. (Replaced by 16.)
 8. `Driver`, `Read` and `Write` state `Needs` beside `NeedsMut`, for what is lent with `&`, such as the lifetime of bytes in memory.
 9. A policy keeps its fibers in `std::fiber::Queue`, which takes no memory of its own, so running out of it can't lose one.
 10. The job of `rt.start` and its result reach no `Runtime`, not even by a weak handle, and no `ThreadLocal` holds one. Otherwise a runtime
@@ -39,7 +39,24 @@ The owner hasn't seen these before the pull request:
 11. In a simulation each thread of a program is a real one, and one runs at a time.
 12. `sim::check` gives a failure that names the seed. Only a run that aborts ends the process.
 
+### 2026-12-26, from a second reader's review of the pull request
+
+The owner hasn't seen these before:
+
+13. A driver's `wait` also collects results that are there, and the scheduler calls it while fibers run. A wake is
+    remembered until a `wait` has returned for it.
+14. What is open belongs to the system or to one driver. A driver's own things are used only with it, and an operation
+    on one that it hands back gives `IoError::Unsupported`.
+15. `rt.run_turn()` takes one turn, for loops whose clock stands still during a frame.
+16. Each machine of a simulation has its own statics and gets fresh ones at a restart. Those of C code are shared.
+17. A failure names the build beside the seed, and a number that sums up the run, so that a replay which differs is
+    noticed. What memory, real output and addresses do is not covered.
+18. A `write` that succeeds takes at least one byte of a buffer that has any. A generic parser takes `R: ?Send + Read`.
+19. `write_many` takes offsets in rising order and without overlap.
+20. `receive` never waits for a shared buffer to become free.
+
 ### 2026-12-26, open
 
-Does printing list `&mut Suspend`? A terminal or a pipe may stop the thread for a moment. The proposal is no: only reading standard input does. Otherwise
-no function could print in a lock block, or without the entry in its signature.
+Does printing list `&mut Suspend`? The proposal is yes. The first one was no, because otherwise no function can print in a lock block, or without the entry
+in its signature. But a pipe can stop the thread for good. If its reader then waits for a lock that the printing thread holds, both wait forever, which a lock
+block promises not to happen.

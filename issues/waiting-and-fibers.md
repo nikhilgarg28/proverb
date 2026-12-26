@@ -46,3 +46,24 @@ The owner hasn't seen these before the pull request:
     `fiber::spawn_scoped`: a fiber can get its own handle from another one, and nothing would then keep the loan alive.
 12. What a `Receiver` gives to `select` is an `Option`, `None` once nobody can send any more.
 13. `try_take` and `watch` of a `Source` have `&mut Suspend`, since a source may keep its state in a lock. Neither waits for the event.
+
+### 2026-12-26, from a second reader's review of the pull request
+
+The owner hasn't seen these before:
+
+14. Each wait has one step in which its event happens. If a request to stop comes before it, the wait took, sent and
+    moved nothing. If it comes after, the wait gives its result and the next one reports the request.
+15. What belongs to whom is fixed at the start, and a handle that is passed on changes nothing. A request that has
+    reached a fiber is not taken back.
+16. `select` tries all sources, lets each note the waiter, tries all again and then waits. First means first in the
+    list. An `Option<S>` is a source too, and `None` never has anything, so that a loop can leave out a receiver whose
+    senders are gone.
+17. Every handle of a group names the group's own block, also in a group for lent data. Before, the handle of such a
+    group named the loan and could outlive the group.
+18. A target that can't switch fibers has no `std::fiber`. One thread for each fiber would break `spawn_on<t>` and
+    `LocalMutex`.
+19. `&Deadlock` shows for a lock that is built on std's lowest wait, not for one that is made of a channel.
+20. The fibers of a pool, and those of a `fiber::run` in one, have a fixed order from one thread to the next, so what
+    they share among themselves needs no atomics.
+21. A group that is left without `g.wait()` cancels its fibers, on a normal way out as well. The owner chose this. No
+    warning is planned, since the compiler doesn't know what a group is.

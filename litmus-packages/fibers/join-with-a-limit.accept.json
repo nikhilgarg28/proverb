@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::fiber::Fiber;\nuse std::task::{select, First};\nuse std::time::Interval;\n\nfn limited(mut f: Fiber<u32>, limit: &mut Interval) -> u32 needs(&mut Suspend) {\n    match select(&mut f, &mut limit) {\n        Ok(First::A(_)) => {}\n        Ok(First::B(_)) => f.cancel(),\n        Err(_) => f.cancel(),\n    }\n    f.join()\n}\n"
+    "app/main.prvb": "use std::fiber::Fiber;\nuse std::task::{select, First};\nuse std::time::Interval;\n\nfn limited(mut f: Fiber<u32>, limit: &mut Interval) -> u32 needs(&mut Suspend) {\n    match select(&mut f, &mut limit) {\n        Ok(First::A(_)) => {}\n        Ok(First::B(_)) => f.cancel(),\n        Err(_) => f.cancel(),\n    }\n    f.join()                    // as long as `f` takes to notice: a limit for that is `abort_after`\n}\n"
   }
 }

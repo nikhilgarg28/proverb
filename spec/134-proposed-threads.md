@@ -76,14 +76,18 @@ place in the same step that leaves something of value there.
 An atomic step at `l` uses a claim to a stake `x` that allows it. The claim is given to the step,
 or only lent to it with `&`. The caller proves what follows for every value `v` of the location's
 type and every deposit `d` with `brings(l, v, d)` that is valid together with `x`. It may assume
-nothing else of the value there, and nothing of the value at another such location.
+nothing else of the value there, and nothing of the value at another such location. `d` is the
+deposit of the write whose value the step sees. For a step that only loads this may be an older
+write than the last one, whose deposit has been taken since, so the proof covers that case as
+well, and the one where a value has come back to a place that held it before.
 
 - Before the step, an exchange that the Corp allows (`corp.trait`) makes of `x` a part that is
   *kept* and a part that is *sent*. Of a claim that is only lent, all is kept.
 - A step that reads and writes in one, and writes `w`, makes of `d` and what is sent a part that
   is *taken* and a new deposit `d2` with `brings(l, w, d2)`, again by such an exchange.
 - A `store` of `w` makes its deposit of what is sent alone and takes nothing. Nobody can take `d`
-  any more, so the caller proves that `d` owns nothing.
+  any more, so the caller proves that `d` owns nothing. In the books `d` stays valid beside all
+  other stakes, as something that nobody has.
 - A step that only loads sends nothing and leaves `d` as it is. What it takes is a copy of the
   part of `d` that is equal to itself joined with itself.
 - The caller then has a claim to what is kept, joined with what is taken. If its claim was only
@@ -225,10 +229,13 @@ and gives its result, and any thread may call it. There is no `detach`. `abort` 
 the process (`ops.abort`), with no destructor run on any thread, so `join` has no error to report,
 and a lock is never found held by a thread that is gone.
 
-When `main` returns, the process ends. A thread that still runs then is one that was given its own
-handle, by way of something shared. Its own result cannot hold the handle (`types.owner.circle`),
-so it can only keep it or wait for itself. It never ends, and nothing that it holds is dropped or
-freed early.
+So whoever has a handle cannot forget it, which is not to say that each thread is joined in the
+end. A handle may be with a thread that never ends. Two threads may have been sent each other's
+and wait in the two `join`s, and one may have its own. Its result cannot hold a handle to itself
+(`types.owner.circle`), so none of these ends.
+
+When `main` returns, the process ends, whatever still runs. Nothing that the other threads hold is
+dropped or freed before that.
 
 r[thread.scoped]
 `spawn_scoped<k>(job)` starts a thread whose job may use what is lent for a lifetime `k`: the
@@ -276,9 +283,11 @@ a constant of the type `Global::Start`:
 
 ```proverb
 trait Global {
-    type Start;                                                    // what is written after `=`
-    fn at(start: Ptr<Self::Start>) -> Self;                        // the handle to its storage
+    type Start;                                                  // what is written after `=`
+    type State;                                                  // what else it needs, as a lock does
+    fn at(place: Ptr<Stored<Self::Start, Self::State>>) -> Self; // the handle to its storage
 }
+#[repr(C)] struct Stored<S, T> { start: S, state: T }
 
 static NEXT: Atomic<u64> = 0;
 static LOG: Mutex<Log> = Log { lines: 0 };
@@ -286,12 +295,21 @@ static CONFIG: Once<Config> = Unset;
 static STATS: Stats = Stats { hits: 0, misses: 0 };     // each field is an `Atomic<u64>`
 ```
 
-The storage exists for the whole run, at one address, and nothing is allocated. `NAME` is the
-handle. It never changes, so `types.borrow.still` holds of it. A struct, a tuple or an array that
-has parts, all of which implement `Global`, does so too, and its `Start` has the parts' `Start`s.
-No code runs before `main` or at exit. Only the use of a static calls `at`, as only `using` calls
-`enter` (`ops.using.only`), so there is one handle to each storage. An implementation outside std
-is `trusted` for the claim that its handle is all that reaches the storage.
+The storage is a `Stored`, whose `start` has the written value and whose `state` has only zero
+bytes at first. It exists for the whole run, at one address, and nothing is allocated. (Each
+machine of a simulation has its own, `sim.world`.) No code runs before `main` or at exit.
+
+`NAME` is the handle. It never changes, so `types.borrow.still` holds of it, and any number of
+threads may use it at once. As with every static that is not `static mut`, it can only be lent
+with `&`. So `LOG.lock()` works any number of times, and `LOG.into_inner()` and `LOG.get_mut()`
+are errors. A struct, a tuple or an array that has parts, all of which implement `Global`, does so
+too. Its `Start` and its `State` have those of the parts.
+
+Only the use of a static calls `at`, as only `using` calls `enter` (`ops.using.only`). `at` has no
+`needs` and only works out the handle from the address, so every use gives the same one. An
+implementation outside std is `trusted` for three claims: that its handle is all that reaches the
+storage, that two calls of `at` for one place give one handle, and that zero bytes are a good
+`State`.
 
 r[static.shared.globals]
 Code that names a static of such a type needs `&Globals`, as `acquire` of a `static mut` does. A
@@ -418,10 +436,13 @@ fn push(queue: &Mutex<Vec<Task, Malloc>>, task: Task, limit: usize) -> bool
 ```
 
 `m.lock_when(c)` is entered when the lock is free and the closure `c` gives `true` for the value.
-`c` runs on the waiting thread, with the lock held, and has no `Suspend`. The wait may be
-cancelled, so it gives a `Result<RefMut<k, T>, Cancelled>`, and holds no lock where that is an
-`Err`. `m.try_lock()` does not wait and gives an `Option<RefMut<k, T>>`. Both hold `&mut Suspend`
-too: a holder that could wait may be waited for.
+`c` runs on the waiting thread, with the lock held, and has no `Suspend`. Nobody stays asleep in a
+`lock_when` while the lock is free and `c` would give `true`: whoever was woken and finds that its
+own `c` gives `false`, or is cancelled, passes the wake on to one that has not looked since the
+value last changed. If `c` reads something other than the value, such as an atomic, a change of
+that wakes nobody. The wait may be cancelled, so it gives a `Result<RefMut<k, T>, Cancelled>`, and
+holds no lock where that is an `Err`. `m.try_lock()` does not wait and gives an `Option<RefMut<k,
+T>>`. Both hold `&mut Suspend` too: a holder that could wait may be waited for.
 
 r[std.lock.guard]
 `m.acquire()` gives a `Guard<k, T>` for a lock that is lent for `k`. It is linear, leads to the
@@ -433,17 +454,30 @@ r[std.lock.order]
 Inside a block of `lock`, `lock_when`, `try_lock` or `lock_in` on a `Mutex<A>` the permission
 `Locked<A>` stands in for the `Suspend` that the block holds. It is a sealed `Phantom` permission,
 `Fungible`, without `Send`, and is lent to the block with `&mut`. With it `n.lock_in<A>()` takes
-the lock of a `Mutex<B>`, if `A` *comes before* `B`:
+the lock of a `Mutex<B>`, if `A` *comes before* `B`. That is worked out from *links* between
+types. There is one from `X` to `Y` if
 
-- `A` leads to `B`, by a way with an open permission on it, and
-- `B` does not lead back to `A`.
+- `X` leads to `Y` (`types.owner`), by a way with an open permission on it, or
+- the declaration of `X` itself has a field `MayLock<Y>`.
+
+`A` comes before `B` if links lead from `A` to `B`, one or several after each other, and none lead
+from `B` to `A`. So two types are never each before the other, and what comes before a type comes
+before all that follow it.
+
+A field `MayLock<B>` has no bytes. It owns nothing, so `types.owner` and `types.owner.circle`
+leave it out. It states an order where neither type owns the other, and for the type that has it
+alone, not for one that contains that type. It is an error if links lead from `B` back to the type
+that has it, so of two types that state opposite orders the second one declared is refused. A `B`
+may have a plain field of the type `A` that says `MayLock<B>`: no link leads from `B` to `A` then,
+and the lock of a `Mutex<B>` may be taken inside that of a `Mutex<A>`.
+
+What a type owns shows in the order, also what its private fields own. So a change there may take
+an order away that others use, and then their `lock_in` is an error, never a deadlock. A type that
+wants others to rely on an order says `MayLock<B>` even where it owns a `B`.
 
 A wait for such a lock stops the thread, in a fiber too, which is then not set aside
 (`suspend.where`, chapter 150). So whoever holds a lock by a block is always what runs on its
-thread, and never waits for a turn. The inner block holds `Locked<A>` and has a `Locked<B>`. A
-field `MayLock<B>` has no bytes. In `types.owner` and `types.owner.circle` it counts as a
-permission over `B` that is shared and open. It states an order where neither type owns the other,
-and two types that state opposite orders are an error where the second is declared.
+thread, and never waits for a turn. The inner block holds `Locked<A>` and has a `Locked<B>`.
 
 This is worked out for types with their arguments filled in. Types that differ only in logical
 arguments count as one. A declaration that leads to itself with arguments that grow counts as
@@ -460,10 +494,10 @@ again. If all are locks of one type `A`, the block has a `Locked<A>`, and otherw
 So a thread that holds locks of std by such blocks waits only for a lock whose type comes after
 those of all that it holds, and no type comes after itself. A program in which no `Deadlock`
 exists therefore has no circle of threads that wait for each other's `Mutex`es. No thread stays
-asleep for a lock that is free, and no fiber does that its scheduler could run: a fiber that is
-woken and cannot run, because nobody runs its `Runtime` (`rt.start`, chapter 151), passes the wake
-on. Nothing is said of threads that wait for messages or for a thread to end, or that run until an
-atomic changes.
+asleep in a `lock` or a `lock_in` for a lock that is free, and no fiber does that its scheduler
+could run: a fiber that is woken and cannot run, because nobody runs its `Runtime` (`rt.start`,
+chapter 151), passes the wake on. Nothing is said of threads that wait for messages or for a
+thread to end, or that run until an atomic changes.
 
 r[std.sync.own]
 `Arc::new(v)`, `Mutex::new(v)`, `Atomic::new(v)` and `channel(n)` take memory from `Malloc`, whose
@@ -471,13 +505,18 @@ blocks any thread may free, so none of these types names an allocator. They need
 the value back in an `Err` when there is no memory.
 
 - `Arc<T>` leads to its value (`Deref`). `clone` gives one more handle, and `downgrade` a
-  `Weak<T>`, whose `upgrade` gives an `Option<Arc<T>>`, `None` once the last owner is gone.
-  `Arc::into_inner(self) -> Option<T>` ends a handle and gives the value to the one that is last.
+  `Weak<T>`, whose `upgrade` gives an `Option<Arc<T>>`, `None` once the last owner is gone. A
+  `Weak` has no right to the value, so `upgrade` takes one and is an acquire, unlike `clone`
+  (`mach.atomic.step`). `Arc::into_inner(self) -> Option<T>` ends a handle and gives the value to
+  the one that is last.
 - `Mutex<T>` and `Atomic<T>` have `into_inner(self) -> T` and `get_mut(&mut self)`. Whoever has
   the handle by `&mut` is the only one who can reach the value, so neither waits.
 - Each of these handles may be dropped where a `T` may be, with the permissions that dropping a
   `T` needs, and is linear where `T` is. The last `Arc` drops the value. A `Weak<T>` and a
   `Sender<T>` may always be dropped.
+- The counts of these handles never overflow, and nothing tests for it. A count is as wide as an
+  address, each handle takes the bytes of one, and those are used again only when the handle was
+  dropped. So there are never as many as a count can hold. std has this as one trusted claim.
 - A `Receiver<T>` drops the messages that nobody took. `close(self, f)` calls `f` with each of
   them instead, which is the way for a linear `T`.
 

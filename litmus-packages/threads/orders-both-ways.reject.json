@@ -1,8 +1,7 @@
 {
   "question": "Can two types each say that the other's lock comes second?",
   "spec": [
-    "std.lock.order",
-    "types.owner.circle"
+    "std.lock.order"
   ],
   "rfc": "0134",
   "issue": "issues/threads-and-shared-memory.md",

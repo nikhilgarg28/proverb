@@ -1,0 +1,18 @@
+{
+  "question": "Does the end of a group's block stop the fiber whose answer came too late?",
+  "spec": [
+    "cancel.request",
+    "fiber.group",
+    "select.first"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\nuse std::sync::{Receiver, Stop};\nuse std::task::{select, First};\n\nfn either(mut a: Receiver<u32>, mut b: Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Schedule, &Abort) {\n    using fiber::group() as mut g {\n        let mut left = g.spawn([mut a] || needs(&mut Suspend) { a.recv() }).or_abort();\n        let mut right = g.spawn([mut b] || needs(&mut Suspend) { b.recv() }).or_abort();\n        match select(&mut left, &mut right)? {\n            First::A(_) => left.join(),            // no `g.wait()`: the end of the block cancels `right`\n            First::B(_) => right.join(),\n        }\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

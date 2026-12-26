@@ -68,3 +68,21 @@ The owner hasn't seen these before the pull request, except for 3:
     pass an `Rc` between threads.
 21. A thread's or fiber's handle counts as shared and open, so the result of a thread can't hold the thread's own handle.
 22. No static reaches a root, not even through a `Weak`.
+
+### 2026-12-26, from a second reader's review of the pull request
+
+The owner hasn't seen these before:
+
+23. `MayLock<B>` states an order of locks and no ownership, so the check for circles leaves it out. It speaks for the
+    type that has it and not for one that contains that type.
+24. The order of locks is worked out from private fields too, like `Send`. A change of one can break a user's `lock_in`
+    at compile time. A type that promises an order writes `MayLock` even where it owns the other type.
+25. `Global` has a second type, `State`, for what a lock or a `Once` needs beside its starting value. It starts as zero
+    bytes. A shared static can only be lent with `&`.
+26. The counts of `Arc`, `Weak` and channels can't overflow, since each handle takes the bytes of an address. No code
+    tests for it, and std has it as a trusted claim.
+27. `Weak::upgrade` is an acquire. A load may see an older write, and the proof covers its deposit. A deposit that a
+    `store` covers stays in the books.
+28. Nobody stays asleep in a `lock_when` while the lock is free and the condition holds.
+29. Two threads may have each other's handles, and then neither is ever joined. The earlier text said that only a thread
+    with its own handle could be left when `main` returns.

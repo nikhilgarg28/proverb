@@ -53,8 +53,9 @@ std keeps the rest: memory, switching, handles, groups, cancelling, timers. So t
 - One can replace just one part. A game brings a `Policy` and keeps std's `Driver`.
 - An `F` is a fiber that can run and an `Op` an operation that a fiber waits for. Both must be used up. So a policy that drops a fiber or queues it twice doesn't compile, and neither
   does a driver that drops an operation. One can still keep them in a queue forever. `std::fiber::Queue` is such a queue, which needs no memory of its own.
-- A driver may hand an `Op` back, and std does it on a helper thread. So a driver can be tiny, and std can add operations later.
-- A program with its own loop calls `rt.run_for(Duration::millis(2))` in each turn. That needs `&mut Suspend`, so it can't happen inside a lock block.
+- A driver may hand an `Op` back, and std does it on a helper thread. So a driver can be tiny, and std can add operations later. What the driver itself opened, such as a connection of a made-up network, can be used only with it.
+- `wait` also collects results that are there already. The scheduler calls it now and then while fibers run, so a busy program still gets its I/O. A `wake()` from another thread is never lost, also if it comes just before the driver sleeps.
+- A program with its own loop calls `rt.run_for(Duration::millis(2))` in each frame, or `rt.run_turn()` if its clock stands still during a frame. Both need `&mut Suspend`, so they can't happen inside a lock block. A fiber that computes for longer isn't interrupted.
 - A driver for the real system is made with `&Host`. Otherwise `System::new().now()` would read the clock without `&Clock`.
 
 A fiber can run a scheduler of its own. So a library may use fibers inside, and its callers don't have to know.
@@ -70,11 +71,15 @@ io_uring have to own the buffer. A driver must show that the number of bytes tha
 There is one trait `Read` and one `Write`. What differs is what reading needs:
 
 ```proverb-loose
-fn parse<R: Read>(r: &mut R) -> Result<Msg, ParseError> needs(&R::Needs, &mut R::NeedsMut)
+fn parse<R: ?Send + Read>(r: &mut R) -> Result<Msg, ParseError> needs(&R::Needs, &mut R::NeedsMut)
 
 parse(&mut conn)            // needs(&mut Suspend)
 parse(&mut bytes)           // needs only what the bytes are lent for, `&Alive<k>`
 ```
+
+`?Send` is there so that `parse` also takes a reader that has to stay on its thread (0134).
+
+A `write` that succeeds has taken at least one byte, which its author has to prove. So `write_all` always ends. An error of `write_all` doesn't say how much was written. Who needs to know calls `write`.
 
 ### io_uring
 
@@ -86,6 +91,8 @@ memory and about many reads, and work without it too:
 using conn.receive()? as data { parse(&data) }      // waits without holding a buffer
 file.read_many(&mut pages, &offsets)                // all at once
 ```
+
+`write_many` takes its offsets in rising order and without overlap, which costs one pass over them. Otherwise two writes of one call could race for the same bytes. If one fails, those listed before it are done, and those after it may be.
 
 The ring itself is in `std::os::linux`, for those who want the rest. Only its user can promise that the kernel is done with a
 buffer, so that is `trusted`.
@@ -116,7 +123,11 @@ test has to have and lend.
 This is honest only if the program can't reach the real world behind the simulator's back. A C function that reads the clock could. So one that goes to the operating system by itself lists
 `&Host`, and the simulator never lends that. Then the error is at compile time, not in a run that can't be repeated.
 
-It finds no error between two threads that both run at the same moment, such as a wrong order on an atomic. The proofs of 0134 are for those. Threads of a simulated program are real ones that take turns, one at a time, and change only where one of them waits. So a thread that spins until another one changes an atomic never gets on there. And the machines share the program's statics, which real ones wouldn't.
+It finds no error between two threads that both run at the same moment, such as a wrong order on an atomic. The proofs of 0134 are for those. Threads of a simulated program are real ones that take turns, one at a time, and change only where one of them waits. So a thread that spins until another one changes an atomic never gets on there.
+
+Each machine has its own copy of the program's statics, and gets fresh ones when it restarts, as a process would. Only one thread runs at a time, so std can put all statics into one block of memory and exchange its content when another machine has its turn. The statics of a C library stay shared, so a simulation that uses any runs each seed in a new process.
+
+A seed belongs to one build of the program, and a failure names both. It also gives a number that sums up all events of the run. If a replay gets another number, it says so, in place of passing without the bug. Not covered are running out of memory, errors of the real standard output, and what depends on addresses.
 
 ## Rules
 
@@ -126,17 +137,17 @@ It finds no error between two threads that both run at the same moment, such as 
 | `rt.policy` | `litmus-packages/runtimes/policy-loses-a-fiber.reject.json`, `litmus-packages/runtimes/policy-runs-one-twice.reject.json`, `litmus-packages/runtimes/urgent-first.accept.json` |
 | `rt.driver` | `litmus-packages/runtimes/driver-forgets-an-operation.reject.json`, `litmus-packages/runtimes/driver-of-the-system-without-host.reject.json`, `litmus-packages/runtimes/driver-that-only-has-a-clock.accept.json` |
 | `rt.nested` | `litmus-packages/runtimes/run-in-a-fiber.accept.json` |
-| `rt.own.loop` | `litmus-packages/runtimes/a-loop-in-a-lock-block.reject.json`, `litmus-packages/runtimes/a-loop-of-its-own.accept.json`, `litmus-packages/runtimes/runtime-in-its-own-fiber.reject.json`, `litmus-packages/runtimes/runtime-not-finished.reject.json` |
+| `rt.own.loop` | `litmus-packages/runtimes/a-loop-in-a-lock-block.reject.json`, `litmus-packages/runtimes/a-loop-of-its-own.accept.json`, `litmus-packages/runtimes/a-loop-that-counts-turns.accept.json`, `litmus-packages/runtimes/runtime-in-its-own-fiber.reject.json`, `litmus-packages/runtimes/runtime-not-finished.reject.json` |
 | `rt.io` | `litmus-packages/runtimes/one-read-for-both.accept.json`, `litmus-packages/runtimes/read-that-does-not-say-it-waits.reject.json` |
-| `std.io.read` | `litmus-packages/runtimes/one-parser-on-a-connection-unmarked.reject.json`, `litmus-packages/runtimes/one-parser.accept.json` |
+| `std.io.read` | `litmus-packages/runtimes/one-parser-on-a-connection-unmarked.reject.json`, `litmus-packages/runtimes/one-parser.accept.json`, `litmus-packages/runtimes/reader-that-stays-on-its-thread.accept.json`, `litmus-packages/runtimes/write-that-makes-no-progress.reject.json` |
 | `std.io.modules` | `litmus-packages/runtimes/server.accept.json`, `litmus-packages/runtimes/sleep-without-a-clock.reject.json` |
 | `std.io.ready` | `litmus-packages/runtimes/wait-for-a-descriptor-without-host.reject.json`, `litmus-packages/runtimes/wait-for-a-descriptor.accept.json` |
 | `std.io.receive` | `litmus-packages/runtimes/receive-into-a-block.accept.json`, `litmus-packages/runtimes/received-bytes-leave.reject.json` |
 | `std.io.many` | `litmus-packages/runtimes/many-reads-without-as-many-places.reject.json`, `litmus-packages/runtimes/many-reads.accept.json` |
 | `std.io.linux` | `litmus-packages/runtimes/ring-with-settings.accept.json` |
 | `sim.check` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/sim-without-a-simulated-world.reject.json`, `litmus-packages/runtimes/simulated-abort-without-the-real-one.reject.json`, `litmus-packages/runtimes/simulation-in-a-lock-block.reject.json` |
-| `sim.world` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/sim-without-a-simulated-world.reject.json` |
-| `sim.repeat` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/simulated-code-reads-the-real-clock.reject.json` |
+| `sim.world` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/machine-that-forgets-its-statics.accept.json`, `litmus-packages/runtimes/sim-without-a-simulated-world.reject.json` |
+| `sim.repeat` | `litmus-packages/runtimes/every-order-counts-once.accept.json`, `litmus-packages/runtimes/machine-that-forgets-its-statics.accept.json`, `litmus-packages/runtimes/simulated-code-reads-the-real-clock.reject.json` |
 | `trust.import.roots.direct` | `litmus-packages/runtimes/import-that-reads-the-clock.accept.json`, `litmus-packages/runtimes/import-that-waits-for-the-network.reject.json`, `litmus-packages/runtimes/simulated-code-reads-the-real-clock.reject.json` |
 
 `rt.parts`, `rt.nested` and `std.io.linux` say what std's parts do, and refuse nothing.
@@ -194,7 +205,7 @@ asserts, as all of its effects are. One that lists `&Net` or the like without `&
 The owner has answered the design choices in this text, one at a time, on 2026-12-26. The
 [issue](../../issues/runtimes-io-and-simulation.md) lists them, and also what came up only while the rules were written and reviewed.
 
-One question is open: whether printing lists `&mut Suspend`. Writing to a terminal or a pipe may stop the thread for a moment, and then `println` couldn't be used in a lock block, or in any function that doesn't list it. I propose that it doesn't: std's output is a call that isn't handed to the driver, and only reading standard input waits. The text says nothing of it yet.
+One question is open: whether printing lists `&mut Suspend`. I propose that it does, like all other I/O. Output may go to a pipe whose reader has stopped, and then a print waits for as long as that takes. If the reader waits for a lock that the printing thread holds, both wait forever, in a program without `&Deadlock`. The cost is that `println` doesn't work in a lock block, or in a function that doesn't list `&mut Suspend`. Code in a lock block formats into memory and prints afterwards. The text says nothing of it yet.
 
 Left for later: a `Policy` for pools, `sendfile` and other operations without a buffer, and one driver for a program and a C library with its own loop. The exact functions of
 each std module are reviewed with their build PRs.
@@ -206,3 +217,5 @@ The build, after step 4 of RFC 0150 and after RFC 0019:
 3. `sim::check`, and from then on std's tests of 2 run in it.
 4. io_uring, `receive` and `read_many`.
 5. Processes, signals and the rest of the table.
+
+Each driver is compared with the others at the same number of operations in flight, for reads, writes and connections. The slowest 1% and the memory that is kept count as much as the average, also when readers are slow, when shared buffers run out, and when all helper threads are busy.

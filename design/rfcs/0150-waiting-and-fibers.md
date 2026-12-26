@@ -21,7 +21,7 @@ Fibers, groups, pools, cancelling and `select` are std functions and types. The 
 at the entries of a program, a rule about C functions that wait, and one addition to `using`: a scope says what its block needs and what it holds. The
 compiler learns to keep a waiting fiber in little memory.
 
-It builds on [0134](0134-threads-and-shared-memory.md). [0151](0151-runtimes-io-and-simulation.md) says how a runtime is made. It uses the lifetimes of [0145](0145-one-lifetime-per-block.md), `x.*` of [0148](0148-deref.md) and, for cleanup that waits and for `Merged`, RFC 0049, which is still a proposal (PR 162). Nothing here is
+It builds on [0134](0134-threads-and-shared-memory.md). [0151](0151-runtimes-io-and-simulation.md) says how a runtime is made. It uses the lifetimes of [0145](0145-one-lifetime-per-block.md), `x.*` of [0148](0148-deref.md) and, for cleanup that waits and for `Merged`, RFC 0049, which is still a proposal. Nothing here is
 built. Accepting it authorizes the build and the trust listed at the end.
 
 ## Motivation
@@ -84,7 +84,7 @@ Fibers that use lent data are started in `fiber::scoped_group<k>()`, and only th
 
 Leaving a group cancels what still runs and waits for it. `g.wait()` lets the fibers finish. If one forgets it, the work is
 cancelled each time, which shows in the first run. If groups waited instead, a forgotten cancel would hang the program, and only
-when the error happens.
+when the error happens. The other side of it: a server whose `accept` fails leaves its block, and its open connections are cancelled. If they should finish, it calls `g.wait()` on that way out too. The compiler can't warn of a missing `g.wait()`, since it doesn't know what a group is.
 
 ### What a block needs and holds
 
@@ -135,7 +135,8 @@ if let Err(back) = out.send(job) {        // cancelled while sending: here is th
 - Every wait for something that may never come reports it, and so does every later one. So ignoring one error doesn't keep a fiber alive.
 - `lock()` and `join()` don't report it. A lock block is short, and what a `join` gives must not be lost. To wait for a fiber for a limited time, one uses `select` on its
   handle and a timer.
-- What the fiber started and hasn't joined is cancelled with it.
+- What the fiber started is cancelled with it, whoever has the handle by then.
+- A wait either happened or it didn't. `Err(Stop::Cancelled)` from `recv` says that no message was taken. If the message came first, `recv` gives it, and the next wait reports the request.
 - Values stay with the fiber. One that must be used up can't be lost.
 - `using timeout(d)` gives a block a limit. `using shield(d)` gives cleanup some time in which waits work again.
 - A loop that never waits has to ask `cancelled()`.
@@ -153,15 +154,15 @@ match select(&mut inbox, &mut tick)? {
 }
 ```
 
-A receiver gives an `Option`, which is `None` once nobody can send any more. `select` takes from exactly one and leaves the others alone. If several are ready, the first listed wins, so runs can be
-repeated, and the rare one should be listed first. Any type can take part through the trait `Source`. If a wake reaches a fiber that has meanwhile taken from another
+A receiver gives an `Option`, which is `None` once nobody can send any more. `select` takes from exactly one and leaves the others alone. If several are ready, the first listed wins, not the one that was ready first. So runs can be
+repeated, and the rare one should be listed first. A receiver that nobody can send to any more is always ready. To go on with the others, a loop has an `Option<Receiver<T>>` and sets it to `None`, which is never ready. Any type can take part through the trait `Source`. `select` tries all, lets each note who waits, tries all again and only then sleeps, so nothing that happens in between is missed. Whoever writes a source changes its state first and wakes after that. If a wake reaches a fiber that has meanwhile taken from another
 source, the next one that waits there is woken in its place.
 
 ### What `Deadlock` covers
 
 Every wait is built on `wait_until_woken`, which needs `&Deadlock`. std's own waits do without it in their signature where they wait for an event, such as a message, or where no
 holder can be waiting, as with a lock block. A lock written elsewhere shows it, and so does `Semaphore::acquire`, since a permit may be held over a wait. So only the
-blocks of `Mutex` and `RwLock` come with a promise. Two fibers that each wait for the other's message still wait forever.
+blocks of `Mutex` and `RwLock` come with a promise. The entry isn't a complete list of locks either: a channel with one message in it works as a lock, and shows nothing. Two fibers that each wait for the other's message still wait forever.
 
 ### Cleanup that waits
 
@@ -175,23 +176,23 @@ std doesn't use this where cleanup can fail and that matters. A buffered writer 
 | Rule | Examples |
 |---|---|
 | `perm.suspend` | `litmus-packages/fibers/second-suspend.reject.json`, `litmus-packages/fibers/wait-that-does-not.reject.json`, `litmus-packages/fibers/wait-that-says-so.accept.json` |
-| `suspend.primitive` | `litmus-packages/fibers/own-lock-that-says-so.accept.json`, `litmus-packages/fibers/own-lock.reject.json`, `litmus-packages/fibers/semaphore-unmarked.reject.json`, `litmus-packages/fibers/semaphore.accept.json` |
+| `suspend.primitive` | `litmus-packages/fibers/message-that-serves-as-a-lock.accept.json`, `litmus-packages/fibers/own-lock-that-says-so.accept.json`, `litmus-packages/fibers/own-lock.reject.json`, `litmus-packages/fibers/semaphore-unmarked.reject.json`, `litmus-packages/fibers/semaphore.accept.json` |
 | `suspend.where` | `litmus-packages/fibers/one-function-for-both.accept.json` |
 | `suspend.foreign` | `litmus-packages/fibers/import-calls-back-into-a-wait.reject.json`, `litmus-packages/fibers/import-that-waits-on-its-thread.accept.json`, `litmus-packages/fibers/import-that-waits-with-a-right-of-its-thread.reject.json`, `litmus-packages/fibers/import-that-waits-with-local-data.reject.json`, `litmus-packages/fibers/import-that-waits.accept.json` |
 | `fiber.run` | `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/one-function-for-both.accept.json`, `litmus-packages/fibers/run-without-suspend.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
 | `fiber.schedule` | `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
 | `fiber.spawn` | `litmus-packages/fibers/fiber-asks-for-a-root.reject.json`, `litmus-packages/fibers/fiber-asks-for-its-starters-thread.reject.json`, `litmus-packages/fibers/fiber-forgotten.reject.json`, `litmus-packages/fibers/fiber-handle-to-a-thread.reject.json`, `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
-| `fiber.group` | `litmus-packages/fibers/group-handle-leaves.reject.json`, `litmus-packages/fibers/group-over-lent-data.accept.json`, `litmus-packages/fibers/group-result-that-must-be-used.reject.json`, `litmus-packages/fibers/group.accept.json` |
+| `fiber.group` | `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/group-handle-leaves.reject.json`, `litmus-packages/fibers/group-over-lent-data.accept.json`, `litmus-packages/fibers/group-result-that-must-be-used.reject.json`, `litmus-packages/fibers/group.accept.json`, `litmus-packages/fibers/scoped-group-handle-leaves.reject.json` |
 | `fiber.pool` | `litmus-packages/fibers/pool-fiber-asks-for-its-thread.reject.json`, `litmus-packages/fibers/pool-job-shares-without-a-lock.reject.json`, `litmus-packages/fibers/pool.accept.json` |
 | `fiber.memory` | `litmus-packages/fibers/deep-calls-that-wait.accept.json` |
 | `fiber.local` | `litmus-packages/fibers/pool-job-shares-without-a-lock.reject.json`, `litmus-packages/fibers/set-while-open.reject.json`, `litmus-packages/fibers/shared-by-the-fibers-of-a-thread.accept.json`, `litmus-packages/fibers/wait-with-shared-data-open.reject.json` |
-| `cancel.request` | `litmus-packages/fibers/cancel-a-thread.accept.json`, `litmus-packages/fibers/cancelled-while-sending.accept.json`, `litmus-packages/fibers/job-lost-when-cancelled.reject.json` |
+| `cancel.request` | `litmus-packages/fibers/cancel-a-thread.accept.json`, `litmus-packages/fibers/cancelled-while-sending.accept.json`, `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/job-lost-when-cancelled.reject.json` |
 | `cancel.report` | `litmus-packages/fibers/cancelled-while-sending.accept.json`, `litmus-packages/fibers/job-lost-when-cancelled.reject.json`, `litmus-packages/fibers/join-with-a-limit.accept.json`, `litmus-packages/fibers/semaphore.accept.json` |
 | `cancel.thread` | `litmus-packages/fibers/cancel-a-thread.accept.json` |
 | `cancel.scopes` | `litmus-packages/fibers/time-limit-and-cleanup.accept.json`, `litmus-packages/fibers/time-limit-without-a-clock.reject.json` |
 | `cancel.abort` | `litmus-packages/fibers/end-the-process-if-stuck.accept.json`, `litmus-packages/fibers/end-the-process-unmarked.reject.json` |
-| `select.source` | `litmus-packages/fibers/join-with-a-limit.accept.json`, `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-on-a-number.reject.json`, `litmus-packages/fibers/select.accept.json` |
-| `select.first` | `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-without-suspend.reject.json`, `litmus-packages/fibers/select.accept.json` |
+| `select.source` | `litmus-packages/fibers/join-with-a-limit.accept.json`, `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-after-the-senders-are-gone.accept.json`, `litmus-packages/fibers/select-on-a-number.reject.json`, `litmus-packages/fibers/select.accept.json` |
+| `select.first` | `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-after-the-senders-are-gone.accept.json`, `litmus-packages/fibers/select-without-suspend.reject.json`, `litmus-packages/fibers/select.accept.json` |
 | `drop.waits` | `litmus-packages/fibers/drop-that-waits-in-a-lock-block.reject.json`, `litmus-packages/fibers/drop-that-waits.accept.json`, `litmus-packages/fibers/writer-not-finished.reject.json` |
 | `ops.using.needs` | `litmus-packages/fibers/block-that-waits-holding-suspend.reject.json`, `litmus-packages/fibers/scope-exit-without-what-it-needs.reject.json`, `litmus-packages/fibers/scope-whose-exit-waits.accept.json` |
 
@@ -286,7 +287,9 @@ The build, after steps 1 to 5 of RFC 0134:
 
 1. `Suspend`, waits on plain threads, and the entry on imports.
 2. `Needs`, `NeedsMut` and `Holds` on the traits of `using` blocks, in Core and Lean first.
-3. The switch and the memory of fibers, on x86-64 and aarch64, checked against the model of PR 111. Other targets run each fiber on a thread of its own at first.
+3. The switch and the memory of fibers, on x86-64 and aarch64, checked against the model of PR 111. A target without a switch has no `std::fiber` until it gets one, and naming it there is an error. Running each fiber on a thread of its own would break `spawn_on<t>` and `LocalMutex`. For each backend a test keeps a `ThreadLocal` and calls a C function that depends on its thread, before and after a wait.
 4. `fiber::run`, `spawn`, groups and `LocalMutex`.
 5. Cancelling, `select` and pools.
 6. `drop` that waits, after RFC 0049.
+
+Each step is measured by its slowest 1% and by the memory that it keeps, not only by its average: many fibers that wait and are cancelled, a slow reader behind a fast writer, and more C calls that wait than there are helper threads.
