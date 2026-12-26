@@ -8834,10 +8834,10 @@ std/ffi.prvb:
   90:20 first: Nat
   90:27 rest: List<Nat>
   102:23 b: List<Nat>
-  125:24 self: Snap<CStr>
-  135:22 self: CStr, held by `&`
-  135:32 b: [u8]
-  138:13 n: usize
+  122:24 self: Snap<CStr>
+  132:22 self: CStr, held by `&`
+  132:32 b: [u8]
+  133:13 n: usize
 std/iter/api.prvb:
   43:22 self: Self
   47:14 self: Self
