@@ -2368,32 +2368,6 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
     out
 }
 
-pub(crate) use proverb_typed::SizeMember;
-
-/// The declaration `name` that the compiler gives the type `adt`
-/// (`types.logical.size`, `types.snapshot.size`): exactly the equations it
-/// has, so unrelated prefixes stay usable. A run-time struct's equation is
-/// of a value, and is `measure_eq`. A method of the program with one
-/// of these names takes its place.
-fn size_member(adt: &AdtSig, name: &str) -> Option<SizeMember> {
-    let stores = |g: &items::Generic| g.kind == items::GenericKind::Type;
-    match name {
-        "measure_by" => Some(SizeMember::By),
-        "measure" => (!adt.generics.iter().any(stores)).then_some(SizeMember::Size),
-        "measure_eq" => {
-            (adt.kind == AdtKind::Struct && !adt.logical).then_some(SizeMember::Equation(0))
-        }
-        _ => {
-            let variant = name.strip_prefix("measure_eq_")?;
-            if adt.kind == AdtKind::Struct {
-                return (adt.logical && variant == adt.name).then_some(SizeMember::Equation(0));
-            }
-            let i = adt.variants.iter().position(|v| v.name == variant)?;
-            Some(SizeMember::Equation(i as u32))
-        }
-    }
-}
-
 /// Two own members of a type with one name: an error at the later
 /// (`mod.method.clash`). A type's own members are the methods and constants
 /// of its `impl` blocks in the module that declares it, traits' included.

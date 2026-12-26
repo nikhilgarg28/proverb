@@ -3,7 +3,7 @@
 //! equations' definitions are made from the recursor beside this, and the
 //! kernel checks that they prove what is written here.
 
-use super::super::holes::{map_free, shift, subst_under, unshift};
+use super::super::holes::{instantiate, map_free, shift, subst_under, unshift};
 use super::super::{Env, SnapShape, trees};
 use super::{by_name, equation_name};
 use c::tree as t_;
@@ -222,9 +222,15 @@ impl Env {
             ShapeTree::Scalar { r#type } => match &**r#type {
                 TmTree::Var { x: y } => x == y,
                 TmTree::ShapeTy { s } => self.holds_value(s, x, asked),
-                t => match type_at(t) {
-                    Some((name, args)) => self.argument_held(name, &args, x, asked),
-                    None => false,
+                t => match (pair_at(t), type_at(t)) {
+                    (Some(pair), _) => [pair.first, pair.second].into_iter().any(|t| {
+                        let of = ShapeTree::Scalar {
+                            r#type: Box::new(t.clone()),
+                        };
+                        self.holds_value(&of, x, asked)
+                    }),
+                    (None, Some((name, args))) => self.argument_held(name, &args, x, asked),
+                    (None, None) => false,
                 },
             },
             ShapeTree::Named { name, args } => {
@@ -291,8 +297,16 @@ impl Env {
             TmTree::Var { x: p } => Some(t_::app(t_::var(&function_var(p)), x)),
             TmTree::ShapeTy { s } => self.size_of_shape(s, x),
             t => {
-                let (name, args) = type_at(t)?;
-                self.size_at(name, &args, x)
+                let Some(pair) = pair_at(t) else {
+                    let (name, args) = type_at(t)?;
+                    return self.size_at(name, &args, x);
+                };
+                let first = pair.part("PSigma.fst", &x);
+                let second = self.size_of(
+                    &instantiate(pair.second, &first),
+                    pair.part("PSigma.snd", &x),
+                );
+                sum(vec![self.size_of(pair.first, first), second])
             }
         }
     }
@@ -383,6 +397,38 @@ fn fields_of(fields: &[(String, ShapeTree)]) -> Vec<ShapeTree> {
 fn type_at(t: &TmTree) -> Option<(&str, Vec<&TmTree>)> {
     let (name, _, args) = trees::spine(t)?;
     Some((name, args))
+}
+
+/// The type of the pairs of a `first` and a `second`, which is over the
+/// first. The snapshot of an array is one: its list, and a proof of its
+/// length.
+struct Pair<'a> {
+    /// The arguments and universes that `PSigma` and what reads a pair take.
+    args: Vec<&'a TmTree>,
+    levels: Vec<u32>,
+    first: &'a TmTree,
+    second: &'a TmTree,
+}
+
+impl Pair<'_> {
+    /// What `get` reads of the pair `x`.
+    fn part(&self, get: &str, x: &TmTree) -> TmTree {
+        let args = self.args.iter().map(|a| (*a).clone());
+        t_::apps(t_::c(get, &self.levels), args.chain([x.clone()]))
+    }
+}
+
+fn pair_at(t: &TmTree) -> Option<Pair<'_>> {
+    let (name, levels, args) = trees::spine(t)?;
+    let ("PSigma", &[first, TmTree::Lam { body, .. }]) = (name, &args[..]) else {
+        return None;
+    };
+    Some(Pair {
+        first,
+        second: body,
+        levels: levels.to_vec(),
+        args,
+    })
 }
 
 /// The sum of the sizes that are not 0.

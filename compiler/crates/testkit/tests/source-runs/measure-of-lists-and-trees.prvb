@@ -107,6 +107,46 @@ logic fn of_room(r: Snap<Room>) -> @(Room::measure_by(r) === 1) {
     Room::measure_eq(r)
 }
 
+// An array counts as the list of its elements.
+struct Pair<T> {
+    items: [T; 2],
+}
+
+logic fn of_pair(p: Snap<Pair<u8>>, f: Snap<u8> -> Nat) -> @(0 < Pair::measure_by(p, f)) {
+    let whole = Pair::measure_eq(p, f);
+    _
+}
+
+// It holds no `T`, so its measure needs no function.
+struct Handle<T> {
+    to: Ptr<T>,
+}
+
+logic fn of_handle(h: Snap<Handle<u8>>) -> @(Handle::measure(h) === Handle::measure_by(h)) {
+    _
+}
+
+mod shop {
+    pub struct Shelf {
+        pub width: u32,
+    }
+
+    impl Shelf {
+        fn measure(&self) -> u32 {
+            self.width
+        }
+    }
+}
+
+struct Shop {
+    shelf: shop::Shelf,
+}
+
+// `Shelf`'s own `measure` is private, so here the name is the compiler's.
+logic fn of_shop(s: Snap<Shop>) -> @(Shop::measure(s) === 1 + shop::Shelf::measure(s.shelf)) {
+    Shop::measure_eq(s)
+}
+
 #[derive(Logical)]
 enum Pile<A: Logical> {
     Empty,

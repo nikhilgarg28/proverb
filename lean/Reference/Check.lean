@@ -448,20 +448,6 @@ inductive View | model | snap
 inductive MeasureMember | measure | by | equation (variant : Option Nat)
   deriving BEq, Inhabited
 
-def measureMember (a : Adt) (logical : Bool) (name : String) : Option MeasureMember :=
-  if !["StructItem", "EnumItem", "UnionItem"].contains a.kind then none
-  else if name == "measure_by" then some .by
-  else if name == "measure" then
-    if a.generics.any (·.kind == .type) then none else some .measure
-  else if name == "measure_eq" then
-    if a.kind == "StructItem" && !logical then some (.equation none) else none
-  else if name.startsWith "measure_eq_" then
-    let v := name.drop 11
-    if a.kind == "StructItem" then
-      if logical && v == a.name then some (.equation none) else none
-    else (a.variants.findIdx? (·.1 == v)).map fun i => .equation (some i)
-  else none
-
 mutual
 /-- Whether a value of the type `key` holds one of its type parameter `i`,
 which its measure then counts. A type in `asked` holds nothing only because
@@ -485,6 +471,26 @@ partial def holdsValue (w : World) (t : Ty) (i : Nat) (asked : List (String × N
     args.zipIdx.any fun (a, j) => holdsValue w a i asked && holdsParam w key j asked
   | _ => false
 end
+
+/-- The member `name` that the compiler gives the type `key`. `measure` needs
+no function, so only a type that counts no type parameter has it. -/
+def measureMember (w : World) (key : String) (name : String) : Option MeasureMember := do
+  let a ← w.adts[key]?
+  let logical := hasClass w a.file a.node "Logical"
+  guard (["StructItem", "EnumItem", "UnionItem"].contains a.kind)
+  if name == "measure_by" then return .by
+  if name == "measure" then
+    guard !((List.range a.generics.size).any (holdsParam w key · []))
+    return .measure
+  if name == "measure_eq" then
+    guard (a.kind == "StructItem" && !logical)
+    return .equation none
+  guard (name.startsWith "measure_eq_")
+  let v := name.drop 11
+  if a.kind == "StructItem" then
+    guard (logical && v == a.name)
+    return .equation none
+  return .equation (some (← a.variants.findIdx? (·.1 == v)))
 
 mutual
 /-- A type with its projections resolved, and a snapshot at its head
@@ -3278,7 +3284,9 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
       | _ => named
     let some c := w.inherentConsts.find? (fun c => c.base == base && c.name == f.text last) | do
       let .item key := base | return .unknown
-      if ((w.methods[key]?).getD #[]).any (w.fns[·]!.name == f.text last) then return .unknown
+      let fi := (← read).fi
+      let members := ((w.methods[key]?).getD #[]).filter (w.fns[·]!.name == f.text last)
+      if members.any (reaches w fi) then return .unknown
       let some (params, ret) ← measureOf key own last | return .unknown
       return params.foldr .arrow ret
     checkVisibility c.vis c.file last
@@ -4568,6 +4576,17 @@ partial def measureSignature (a : Adt) (t : Ty) (m : MeasureMember) : B (Array T
       params := params.push (.arrow (← value arg) .nat)
   return (params, match m with | .equation _ => .proof | _ => .nat)
 
+/-- Whether the function `i` may be named in the file `fi`. -/
+partial def reaches (w : World) (fi i : Nat) : Bool :=
+  visibleFrom w w.fns[i]!.vis w.fns[i]!.visFile fi
+
+/-- A type's members of a name: without those private to their module where
+the compiler has one of that name to give. -/
+partial def pastPrivate (key name : String) (found : Array Nat) : B (Array Nat) := do
+  let cx ← read
+  if (measureMember cx.w key name).isNone then return found
+  return found.filter (reaches cx.w cx.fi)
+
 /-- The measure `name` of the type `key`, unless a member of its own has the
 name; an equation about a struct is visible where its fields are. -/
 partial def measureOf (key : String) (written : Option Ty) (last : Nat) :
@@ -4575,7 +4594,7 @@ partial def measureOf (key : String) (written : Option Ty) (last : Nat) :
   let cx ← read
   let some a := cx.w.adts[key]? | return none
   let logical := hasClass cx.w a.file a.node "Logical"
-  let some m := measureMember a logical ((← file).text last) | return none
+  let some m := measureMember cx.w key ((← file).text last) | return none
   if m == .equation none then
     if let some fl := a.fields.find? (fun fl => !visibleFrom cx.w fl.vis a.file cx.fi) then
       checkVisibility fl.vis a.file last
@@ -4925,6 +4944,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             | .array .. => (w.sequenceMethods.getD (true, f.text last) #[], #[])
             | .slice _ => (w.sequenceMethods.getD (false, f.text last) #[], #[])
             | _ => (w.scalarMethods.getD receiver.text #[], #[])
+          let own ← match receiver with
+            | .adt key _ => pastPrivate key (f.text last) own
+            | _ => pure own
           let candidates ← concreteMembers receiver (f.text last) own legacy true
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
@@ -4979,8 +5001,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         if let some key := owner then
           let name := f.text last
           let qualifier ← qualifierType callee key
-          let found := ((w.methods[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
-          if let some i := found then
+          let own ← pastPrivate key name ((w.methods[key]?).getD #[])
+          if let some i := own.find? (fun i => w.fns[i]!.name == name) then
             if let some written := qualifier then
               return ← associatedConcreteCall n last written (i, none) exp
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last

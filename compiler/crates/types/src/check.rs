@@ -6,11 +6,11 @@
 //! it. Nothing is inferred across a declaration: a signature is what it
 //! says (`mod.declaration.complete`).
 
-use crate::SizeMember;
 use crate::codes;
 use crate::count::NoCount;
 use crate::exposure::Use;
 use crate::queries::ScopeEntry;
+use proverb_typed::SizeMember;
 
 mod by;
 pub(crate) mod chain;
@@ -8544,12 +8544,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         // what the program declares by that name comes first
         let name = last.text(self.text);
-        let declared = self.cx.sigs.adt_methods.get(&id);
-        if declared.is_some_and(|m| m.contains_key(name)) {
+        let sigs = self.cx.sigs;
+        let declared = sigs.adt_methods.get(&id).and_then(|m| m.get(name));
+        if (declared.into_iter().flatten()).any(|&(_, (f, _))| self.reaches(f)) {
             return self.unknown();
         }
-        let adt = &self.cx.sigs.adts[&id];
-        let Some(member) = crate::size_member(adt, name) else {
+        let adt = &sigs.adts[&id];
+        let Some(member) = self.size_member(id, name) else {
             return self.unknown();
         };
         let t = self.owner_or_fresh(id, written);
@@ -8561,6 +8562,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let op = BuiltinOp::Size(member);
         self.builtins.insert(path.index(), (op, qualifier.index()));
         (params.into_iter().rev()).fold(ret, |to, p| self.mk(Kind::Arrow(p, to)))
+    }
+
+    /// The declaration `name` that the compiler gives the type `id`
+    /// (`types.logical.size`, `types.snapshot.size`): exactly the equations
+    /// it has, so other names stay free. A run-time struct's equation is of a
+    /// value, and is `measure_eq`.
+    fn size_member(&self, id: ItemId, name: &str) -> Option<SizeMember> {
+        let adt = &self.cx.sigs.adts[&id];
+        let is_struct = adt.kind == AdtKind::Struct;
+        match name {
+            "measure_by" => Some(SizeMember::By),
+            "measure" => {
+                let mut params = 0..adt.generics.len() as u32;
+                let counts = params.any(|i| self.holds_param(id, i, &mut vec![]));
+                (!counts).then_some(SizeMember::Size)
+            }
+            "measure_eq" => (is_struct && !adt.logical).then_some(SizeMember::Equation(0)),
+            _ => {
+                let variant = name.strip_prefix("measure_eq_")?;
+                if is_struct {
+                    let own = adt.logical && variant == adt.name;
+                    return own.then_some(SizeMember::Equation(0));
+                }
+                let i = adt.variants.iter().position(|v| v.name == variant)?;
+                Some(SizeMember::Equation(i as u32))
+            }
+        }
+    }
+
+    /// Whether the function `f` may be named here.
+    fn reaches(&self, f: FnId) -> bool {
+        let f = &self.cx.sigs.fns[f.0 as usize];
+        self.visible(f.vis, f.visibility_file)
     }
 
     /// Whether the implementation `imp` may be the one of a type `actual`:
@@ -11366,14 +11400,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .methods_in_scope(&candidates, at, receiver)
             .unwrap_or_default();
         let a = &sigs.adts[&adt];
+        let size = match associated {
+            true => self.size_member(adt, name),
+            false => None,
+        };
+        if size.is_some() {
+            // a function that is private to its module is not in the way
+            found.retain(|(f, _)| self.reaches(*f));
+        }
         self.prefer_inherent(&mut found, associated);
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
             // the size of the type's values and its equations
             // (`types.logical.size`, `types.snapshot.size`)
-            [] if associated && let Some(member) = crate::size_member(a, name) => {
-                Method::Size(member)
-            }
+            [] if let Some(member) = size => Method::Size(member),
             [] => {
                 // Recover the missing-import diagnostic even for an incomplete
                 // implementation whose public methods were unavailable to index.
@@ -11457,7 +11497,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     at.span(),
                     "not found",
                 );
-                d = if methods.is_empty() {
+                d = if associated && name == "measure" {
+                    d.help(format!(
+                        "use `{}::measure_by`, with a function to `Nat` for each type parameter whose values it holds",
+                        a.name
+                    ))
+                } else if methods.is_empty() {
                     d.note(format!(
                         "no matching `impl` block of `{}` declares an applicable function",
                         a.name
