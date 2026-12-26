@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use proverb_core::chapter13::lookup::{Named, declared, name_key};
 use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
-use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
+use proverb_core::proof_kernel::{Certified, CheckedLogicEnv, Definition};
 use proverb_core::shared::{SharedTerm, SharedTm};
 use std::fmt;
 use std::mem;
@@ -59,11 +59,13 @@ pub(crate) fn written_proof_hole(id: u32) -> bool {
 }
 mod linear;
 mod live;
+mod records;
 mod restate;
 pub use live::{ElaborationCache, Exported};
 pub(crate) use live::{Replay, Tree};
 mod entries;
 mod evidence;
+mod exact;
 mod found;
 mod logic;
 mod model_params;
@@ -327,6 +329,9 @@ pub struct Env {
     /// not use all of them: it takes no more of their variables
     /// ([`used_params`]).
     pub used_params: LayeredMap<String, used_params::UsedParams>,
+    /// Whether the snapshot type of a run-time struct, enum or union names the
+    /// exact types of its type arguments ([`used_params`]).
+    pub exact_params: LayeredMap<String, used_params::ExactParams>,
     /// The run-time types that have no snapshot type, by path, and, of those
     /// that contain themselves in a way proofs cannot follow, what keeps
     /// them from having one ([`no_snapshot`]).
@@ -386,7 +391,7 @@ pub struct Env {
     /// Each implementation's associated types, by name: the snapshot type,
     /// model type, model function and layout a call passes where a run-time type
     /// parameter's bound leaves one open (`generic_binders`).
-    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 4])>>,
+    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 5])>>,
     /// The logical parameters by function path, with the propositions of
     /// the run-time proof parameters, then of the proofs in `needs` where
     /// there are logical parameters. A caller uses the propositions for
@@ -724,6 +729,7 @@ impl Env {
         self.impl_indices.freeze();
         self.runtime_params.freeze();
         self.used_params.freeze();
+        self.exact_params.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
@@ -1092,6 +1098,25 @@ pub fn drop_sig() -> c::FnSig {
         intrinsic: Some(c::Intrinsic::Drop),
         closed: vec![],
         module: None,
+    }
+}
+
+impl used_params::Known for Env {
+    fn of_fn(&self, path: &str, i: usize) -> used_params::Used {
+        let used = || {
+            let name = &self.logic_generics.get(path)?.get(i)?.name;
+            self.used_params.get(path)?.get(name)
+        };
+        used().copied().unwrap_or(used_params::Used::All)
+    }
+
+    fn of_type(&self, path: &str, i: usize) -> used_params::Exact {
+        let used = self.exact_params.get(path).and_then(|used| used.get(i));
+        used.copied().unwrap_or(used_params::Exact::Used)
+    }
+
+    fn own_model(&self, path: &str) -> bool {
+        self.own_models.contains_key(path)
     }
 }
 
@@ -1490,6 +1515,7 @@ impl Env {
             impl_indices: LayeredMap::new(),
             runtime_params: LayeredMap::new(),
             used_params: LayeredMap::new(),
+            exact_params: LayeredMap::new(),
             unnamed: BTreeSet::new(),
             no_snapshot: BTreeMap::new(),
             param_indices: LayeredMap::new(),
@@ -1535,13 +1561,15 @@ impl Env {
         self.with_inputs(st, decls, 1)
     }
 
-    /// Fills [`Env::used_params`] for the logic fns of `inputs`. A trait's
+    /// Fills [`Env::used_params`] for the logic fns of `inputs` and
+    /// [`Env::exact_params`] for the types that `types` declare. A trait's
     /// members, and an implementation's of one, take what the trait's
     /// interface gives them, which is all of their parameters.
     fn read_used_params(
         &mut self,
         inputs: &DeclarationIndex<'_>,
         implementations: &[(&t::TypedDecl, &t::ImplDecl, &t::TraitRef)],
+        types: &[&t::TypedDecl],
     ) {
         let members: BTreeSet<&str> = (implementations.iter())
             .flat_map(|(d, i, _)| i.members.iter().map(|(_, f)| d.path_of(*f)))
@@ -1554,14 +1582,9 @@ impl Env {
                     && !members.contains(path)
             })
             .collect();
-        let found = used_params::of(&fns, |path, i| {
-            let used = || {
-                let name = &self.logic_generics.get(path)?.get(i)?.name;
-                self.used_params.get(path)?.get(name)
-            };
-            used().copied().unwrap_or(used_params::Used::All)
-        });
-        self.used_params.extend(found);
+        let (used, exact) = used_params::of(&fns, types, self);
+        self.used_params.extend(used);
+        self.exact_params.extend(exact);
     }
 
     /// [`Self::with`], on up to `threads` workers, which never change the
@@ -1936,7 +1959,7 @@ impl Env {
                 env.runtime_params.insert(path, runtime);
             }
         }
-        env.read_used_params(&inputs, &implementations);
+        env.read_used_params(&inputs, &implementations, &aggregates);
         let mut with_args = vec![];
         for &(d, tr) in &traits {
             // where an argument does not lower, the declaration reports why
@@ -2685,8 +2708,8 @@ fn side_by_side<'a, T: Send>(
     threads: usize,
     work: impl Fn(&'a t::TypedDecl, &'a t::FnDecl) -> Option<T> + Sync,
 ) -> Vec<Option<T>> {
-    // Lowering one takes some 0.3 ms, starting a worker about 0.05 ms.
-    let threads = if round.len() < 8 { 1 } else { threads };
+    // Starting a worker takes about 0.05 ms, and lowering one of the few in
+    // a small round, which build on many others, often a millisecond or more.
     proverb_work::map_items(round.len(), threads, |i| work(round[i].0, round[i].1))
 }
 
@@ -3218,9 +3241,13 @@ struct Selected {
 }
 
 /// What is left of a program's logic once each declaration is elaborated.
-struct Open {
+struct Open<'a> {
+    /// The program's own logic definitions that leave none.
+    ready: &'a [Definition],
     /// Logic definitions that leave proofs to the search.
-    pending: Vec<Pending>,
+    pending: &'a [Pending],
+    /// What each of these uses ([`definition_uses`]).
+    uses: Vec<BTreeSet<&'a str>>,
     /// The deciders of logic fns.
     deciders: Vec<PendingDecider>,
     /// Declared propositions, whose conditions may.
@@ -3295,6 +3322,7 @@ fn elaborate_with_reads(
         ..Types::new(env, d)
     };
     env.sees_declared(d)?;
+    tys.stored_declared()?;
     let name = d.path_of(d.path).to_string();
     // logic takes the witness of a bound on a parameter's model as a proof
     // parameter; nothing that runs does yet
@@ -3559,6 +3587,10 @@ fn elaborate_with_reads(
                         Ok((x.name.clone(), c::LogicalTy::Ty { r#type }))
                     })
                     .collect::<R<_>>()?,
+                proof_indices: (s.indices.iter())
+                    .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
+                    .map(|x| x.name.clone())
+                    .collect(),
                 plain: !s.linear && !s.drops,
                 linear: s.linear,
                 copy: s.copy,
@@ -4144,12 +4176,19 @@ impl Layouts<'_, '_> {
                 match elaborate(st, env, d) {
                     Ok(Elaborated::Struct(s, special)) => {
                         let mut args = Vec::new();
+                        let mut keep = |t| {
+                            if !args.iter().any(|(u, _)| *u == t) {
+                                args.push((t, c::tree::tree(st, t)));
+                            }
+                        };
                         for (_, u) in &s.fields {
-                            logical_args_in(u, &mut |t| {
-                                if !args.iter().any(|(u, _)| *u == t) {
-                                    args.push((t, c::tree::tree(st, t)));
-                                }
-                            });
+                            logical_args_in(u, &mut keep);
+                        }
+                        // the types of the values that an exact type names
+                        for (_, a) in &s.indices {
+                            if let c::LogicalTy::Ty { r#type } = a {
+                                keep(*r#type);
+                            }
                         }
                         if !args.is_empty() {
                             env.logical_args.insert(s.name.clone(), args);
@@ -5285,16 +5324,27 @@ pub(crate) fn elaborate_program_over<'b>(
         p.inductives.push(i);
     }
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
-    logical_cycles(st, env, &p, &pending, &deciders, &propositions, &sites)?;
+    // what each definition uses, for the search for cycles and for the order
+    let ready: Vec<Definition> = p.definitions.iter().cloned().collect();
+    let uses = definition_uses(&ready, &pending, schedule.threads);
+    let open = Open {
+        ready: &ready,
+        pending: &pending,
+        uses,
+        deciders,
+        propositions,
+        sigs,
+    };
+    logical_cycles(st, env, &p, &open, &sites)?;
     // A cycle is told through the definitions that the program writes.
     sites.extend(restated_sites);
-    let late = late_inductives(&p, &pending, &deciders, &propositions, base);
+    let late = late_inductives(&p, &open, base);
     let mut logic = None;
     if !p.snaps.is_empty()
-        || !pending.is_empty()
-        || !deciders.is_empty()
-        || !sigs.is_empty()
-        || !propositions.is_empty()
+        || !open.pending.is_empty()
+        || !open.deciders.is_empty()
+        || !open.sigs.is_empty()
+        || !open.propositions.is_empty()
     {
         let sources = Sources {
             sites: &sites,
@@ -5303,12 +5353,7 @@ pub(crate) fn elaborate_program_over<'b>(
         logic = Some(fill_definitions(
             st,
             &mut p,
-            Open {
-                pending,
-                deciders,
-                propositions,
-                sigs,
-            },
+            open,
             library,
             env,
             &sources,
@@ -5561,13 +5606,13 @@ fn owned<'a, S: std::borrow::Borrow<str> + Ord>(
 /// The batch's inductive types that name a definition, its own or the
 /// library's, or such a type: each is admitted after the definitions
 /// before it (`core.syntax.decls`). The others come first, as before.
-fn late_inductives(
-    p: &c::Program,
-    pending: &[Pending],
-    deciders: &[PendingDecider],
-    propositions: &[props::PendingProp],
-    library: &c::Program,
-) -> BTreeSet<String> {
+fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTreeSet<String> {
+    let Open {
+        pending,
+        deciders,
+        propositions,
+        ..
+    } = open;
     let mut defined: BTreeSet<&str> = p.definitions.iter().map(|d| d.name.as_str()).collect();
     let declared: Vec<String> = propositions.iter().flat_map(|d| d.names()).collect();
     defined.extend(declared.iter().map(String::as_str));
@@ -5643,7 +5688,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
 fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
-    open: Open,
+    open: Open<'_>,
     base: c::kernel::Base<'_>,
     env: &Env,
     sources: &Sources,
@@ -5651,7 +5696,9 @@ fn fill_definitions(
     threads: usize,
 ) -> R<CheckedLogicEnv> {
     let Open {
+        ready,
         pending,
+        uses,
         deciders,
         propositions,
         sigs,
@@ -5677,25 +5724,20 @@ fn fill_definitions(
     }
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
-    let ready = mem::take(&mut p.definitions).into_vec();
+    p.definitions = Default::default();
     let owners: BTreeSet<&str> = p.inductives.iter().map(|i| i.name.as_str()).collect();
     // A proposition admits all its names at once, with its constructors and
     // what is derived from it.
     let names_of: Vec<Vec<String>> = propositions.iter().map(|d| d.names()).collect();
     let mut computes = computes::Computes::new(env);
     let mut items: Vec<order::Item<'_>> = vec![];
-    for d in &ready {
-        let mut uses = d.r#type.constants();
-        uses.extend(d.value.constants());
-        items.push(order::Item::new([d.name.as_str()], uses));
-    }
-    for d in &pending {
-        let mut uses = d.def.ty.constants();
-        uses.extend(d.def.value.constants());
-        items.push(order::Item::new([d.name.as_str()], uses));
+    let names = ready.iter().map(|d| d.name.as_str());
+    let names = names.chain(pending.iter().map(|d| d.name.as_str()));
+    for (name, uses) in names.zip(uses) {
+        items.push(order::Item::new([name], uses));
     }
     // the search program has the library's definitions, not these
-    let relations = k.view().relations(|p| laws::relations(st, p, &ready));
+    let relations = k.view().relations(|p| laws::relations(st, p, ready));
     laws::order_after_laws(&mut items, &relations);
     // a decider brings its proof and its lemmas, all admitted at its turn
     let read: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
@@ -5735,8 +5777,6 @@ fn fill_definitions(
     let mut ahead: Vec<Option<(Vec<Certified>, Option<c::TmTree>)>> =
         pending.iter().map(|_| None).collect();
     let mut tried = vec![false; pending.len()];
-    let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
-    let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
     // the filled body of each fn whose decider is written from it
     let mut bodies: BTreeMap<String, c::TmTree> = BTreeMap::new();
     let first_decider = ready.len() + pending.len();
@@ -5758,10 +5798,10 @@ fn fill_definitions(
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
         if i < ready.len() {
-            let d = ready[i].take().unwrap();
+            let d = &ready[i];
             k.admit_definition_located(st, d.clone())
                 .map_err(|error| sources.not_admitted(&d.name, error, None))?;
-            p.definitions.push(d);
+            p.definitions.push(d.clone());
             continue;
         }
         if i >= first_declared {
@@ -5854,7 +5894,7 @@ fn fill_definitions(
                         move || (k(), Store::over_sealed(st))
                     },
                     |(k, st), i| {
-                        let job = pending[batch[i].1].as_ref().expect("not admitted yet");
+                        let job = &pending[batch[i].1];
                         let Filled { value, marked } = fill_value(k, st, env, sources, job).ok()?;
                         let made: Option<Vec<_>> = k.trial(|k| {
                             let made = admit_filled(k, st, env, sources, job, value);
@@ -5871,7 +5911,7 @@ fn fill_definitions(
         }
         // They still become visible one definition at a time, in order. One
         // no worker finished is done again here, for its error.
-        let job = pending[slot].take().unwrap();
+        let job = &pending[slot];
         let marked = match ahead[slot].take() {
             Some((made, marked)) => {
                 for d in made {
@@ -5883,14 +5923,14 @@ fn fill_definitions(
                 marked
             }
             None => {
-                let Filled { value, marked } = fill_value(&k, st, env, sources, &job)?;
-                let made = admit_filled(&mut k, st, env, sources, &job, value)?;
+                let Filled { value, marked } = fill_value(&k, st, env, sources, job)?;
+                let made = admit_filled(&mut k, st, env, sources, job, value)?;
                 p.definitions.extend(made);
                 marked
             }
         };
         if let Some(marked) = marked {
-            bodies.insert(job.name, marked);
+            bodies.insert(job.name.clone(), marked);
         }
     }
     // Then the contracts, with every definition admitted.
@@ -6599,9 +6639,28 @@ fn fill_sig(
     Ok(out)
 }
 
-/// A definition can use only definitions already admitted by the kernel.
-/// A definition's name, where it is written, and the names it uses.
-type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>, BTreeSet<&'a str>);
+/// The names that each of `ready`, then of `pending`, uses in its type and
+/// its value. A library has thousands of them, each read on its own.
+fn definition_uses<'a>(
+    ready: &'a [Definition],
+    pending: &'a [Pending],
+    threads: usize,
+) -> Vec<BTreeSet<&'a str>> {
+    proverb_work::map_items(ready.len() + pending.len(), threads, |i| {
+        let (mut uses, value) = match ready.get(i) {
+            Some(d) => (d.r#type.constants(), d.value.constants()),
+            None => {
+                let def = &pending[i - ready.len()].def;
+                (def.ty.constants(), def.value.constants())
+            }
+        };
+        uses.extend(value);
+        uses
+    })
+}
+
+/// A definition's name and where it is written.
+type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>);
 
 /// A logical definition that depends on itself through other definitions
 /// (`core.check.generic-logic`, `logic.fn.total`; owner decision 3, P0326):
@@ -6616,31 +6675,35 @@ fn logical_cycles(
     st: &Store,
     env: &Env,
     p: &c::Program,
-    pending: &[Pending],
-    deciders: &[PendingDecider],
-    propositions: &[props::PendingProp],
+    open: &Open<'_>,
     sites: &BTreeMap<String, (u32, t::NodeId)>,
 ) -> R<()> {
-    // each definition of this batch, where it is written and what it uses
+    let Open {
+        pending,
+        uses,
+        deciders,
+        propositions,
+        ..
+    } = open;
+    // each definition of this batch and where it is written
     let mut defs: Vec<Dependent<'_>> = vec![];
     for d in p.definitions.iter() {
-        let mut used = d.r#type.constants();
-        used.extend(d.value.constants());
-        defs.push((d.name.as_str(), sites.get(&d.name).copied(), used));
+        defs.push((d.name.as_str(), sites.get(&d.name).copied()));
     }
-    for d in pending {
-        let mut used = d.def.ty.constants();
-        used.extend(d.def.value.constants());
-        defs.push((d.name.as_str(), Some((d.file, d.node)), used));
+    for d in pending.iter() {
+        defs.push((d.name.as_str(), Some((d.file, d.node))));
     }
-    let uses: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
-    for (d, uses) in deciders.iter().zip(&uses) {
-        let used = uses.iter().map(String::as_str).collect();
-        defs.push((d.name.as_str(), Some((d.file, d.node)), used));
+    // what those that `uses` does not cover use
+    let decided: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
+    let mut others: Vec<BTreeSet<&str>> = vec![];
+    for (d, uses) in deciders.iter().zip(&decided) {
+        defs.push((d.name.as_str(), Some((d.file, d.node))));
+        others.push(uses.iter().map(String::as_str).collect());
     }
     let first_proposition = defs.len();
     for d in propositions {
-        defs.push((d.name.as_str(), Some((d.file, d.node)), d.uses()));
+        defs.push((d.name.as_str(), Some((d.file, d.node))));
+        others.push(d.uses());
     }
     // what a declaration brings beside itself is it
     let brought: Vec<(String, usize)> = propositions
@@ -6654,9 +6717,10 @@ fn logical_cycles(
         .collect();
     let mut index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
     index.extend(brought.iter().map(|(x, i)| (x.as_str(), *i)));
-    let mut edges: Vec<Vec<usize>> = defs
+    let mut edges: Vec<Vec<usize>> = uses
         .iter()
-        .map(|(_, _, used)| used.iter().filter_map(|u| index.get(u).copied()).collect())
+        .chain(&others)
+        .map(|used| used.iter().filter_map(|u| index.get(u).copied()).collect())
         .collect();
     // the definitions of this batch that the strategies in one name or run
     let asked = |i: usize| -> Vec<usize> {
@@ -6670,6 +6734,9 @@ fn logical_cycles(
     for (i, uses) in edges.iter_mut().enumerate() {
         uses.extend(asked(i).into_iter().filter(|&used| used == i));
     }
+    // Most batches have no cycle, and a search from each definition would
+    // walk all that it uses.
+    let cyclic = proverb_work::graph::on_cycle(&edges);
     // the shortest way back to `from`, by breadth-first search
     let back_to = |from: usize| -> Option<Vec<usize>> {
         let mut prev = vec![None; defs.len()];
@@ -6696,8 +6763,9 @@ fn logical_cycles(
     };
     // the first one written that is on a cycle
     let mut on_cycle: Vec<(u32, t::NodeId, Vec<usize>)> = vec![];
-    for (i, (_, site, _)) in defs.iter().enumerate() {
-        if let Some((file, node)) = site
+    for (i, (_, site)) in defs.iter().enumerate() {
+        if cyclic[i]
+            && let Some((file, node)) = site
             && let Some(path) = back_to(i)
         {
             on_cycle.push((*file, *node, path));
@@ -7719,7 +7787,7 @@ impl Types<'_> {
     fn logic_generic(&self, a: &str) -> bool {
         match &self.d.kind {
             // a struct's own model function is a definition over its type
-            // parameters' four variables (`types.logical.model.replace`)
+            // parameters' variables (`types.logical.model.replace`)
             t::DeclKind::LogicFn(_)
                 if self.env.own_model_fns.contains(self.d.path_of(self.d.path)) =>
             {
@@ -8116,6 +8184,7 @@ impl Types<'_> {
                     });
                 }
                 let name = self.runtime_name(node, *path, args)?;
+                self.stored_in(node, self.d.path_of(*path), args)?;
                 let args = self.tys_in(st, node, args, s)?;
                 c::Ty::Named {
                     name,
@@ -16901,15 +16970,24 @@ impl<'a> Body<'a> {
             })
             .collect();
         let path = self.tys.path(callee.item);
+        // a trait's member may be called on such a type (`mach.type.arg`)
+        let receivers = usize::from(self.tys.env.members.contains_key(&path));
+        for u in callee.types.iter().skip(receivers) {
+            self.tys.stored(node, *u, &path)?;
+        }
         let types = callee
             .types
             .iter()
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
-        if self.tys.env.semantic_access.contains(&path)
+        let env = self.tys.env;
+        let large = |st: &mut Store, u: &c::Ty| {
+            matches!(u, c::Ty::Logical { ty }
+                if trees::prop_of(st, ty).is_some_and(|s| env.large(&s)))
+        };
+        if env.semantic_access.contains(&path)
             && let Some(at) = types.windows(2).position(|w| {
-                matches!(&w[0], c::Ty::Logical { ty }
-                    if trees::prop_of(self.st, ty).is_some_and(|s| self.tys.env.large(&s)))
+                large(self.st, &w[0])
                     && matches!(&w[1], c::Ty::Named { args, indices, .. }
                         if args.is_empty() && indices.is_empty())
             })
@@ -16939,8 +17017,13 @@ impl<'a> Body<'a> {
         // and selects one; other calls list what their bounds need
         let member = self.tys.env.members.contains_key(&path);
         let met = callee.impls.first().filter(|_| member);
+        self.tys.stored_by(node, met)?;
         let selected = self.selected(node, met, &callee.types, &indices)?;
         let mut target = (self.tys).call_target(self.st, node, callee, types, indices, selected)?;
+        if target.types.iter().any(|u| large(self.st, u)) {
+            // Core has functions at ordinary types only (RFC 0159)
+            return unsupported(node, "generic code at a type that holds typed records");
+        }
         self.define_evidence(&mut target.evidence);
         Ok(target)
     }
@@ -18926,9 +19009,8 @@ impl<'a> Body<'a> {
             values.push((x, index));
         }
         // a type parameter given another one stands for it in the terms
-        // too: its snapshot type, model type, model function and layout,
-        // and, for
-        // a trait member's `Self`, its witness of the trait
+        // too: its snapshot type, model type, model function, layout and
+        // exact type, and, for a trait member's `Self`, its witness of the trait
         // (`Kernel.typeTerms`). A const parameter stands for its argument.
         for (a, t) in &types {
             if let c::Ty::Const { arg } = t {
@@ -18946,6 +19028,7 @@ impl<'a> Body<'a> {
                 (c::kernel::model_name(a), c::kernel::model_name(q)),
                 (c::kernel::model_fn_name(a), c::kernel::model_fn_name(q)),
                 (c::kernel::layout_name(a), c::kernel::layout_name(q)),
+                (c::kernel::exact_name(a), c::kernel::exact_name(q)),
             ];
             if let c::Callee::Member { r#trait, .. } = &f.callee
                 && a == "Self"

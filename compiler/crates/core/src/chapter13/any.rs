@@ -124,6 +124,95 @@ impl LogicalTy {
     }
 }
 
+/// A text that two types share only when they are one type, up to the
+/// evidence in them, which their arguments fix (`Kernel.tyKey`).
+pub fn ty_key(st: &Store, t: &Ty) -> String {
+    let k = |t: &Ty| ty_key(st, t);
+    let types = |ts: &[Ty]| -> String { ts.iter().map(|t| format!(" {}", k(t))).collect() };
+    let len = |n: &Len| match n {
+        Len::Lit { n } => n.to_string(),
+        Len::Param { name } => format!("(length {})", key_name(name)),
+    };
+    match t {
+        Ty::Int {
+            width,
+            signed,
+            size,
+        } => format!("(int {width} {signed} {size})"),
+        Ty::Bool => "bool".into(),
+        Ty::Char => "char".into(),
+        Ty::Float { width } => format!("(float {width})"),
+        Ty::Str => "str".into(),
+        Ty::Never => "never".into(),
+        Ty::Ptr { target } => format!("(ptr {})", k(target)),
+        Ty::Slice { elem } => format!("(slice {})", k(elem)),
+        Ty::Array { elem, len: n } => format!("(array {} {})", k(elem), len(n)),
+        Ty::Const { arg } => format!("(const {})", len(arg)),
+        Ty::Param { name } => format!("(param {})", key_name(name)),
+        Ty::Logical { ty } => format!("(logical {})", ty.key(st)),
+        Ty::Tuple { elems, proofs } => format!("(tuple {proofs:?}{})", types(elems)),
+        Ty::Named {
+            name,
+            args,
+            indices,
+            ..
+        } => format!(
+            "(named {} {}{}{})",
+            key_name(name),
+            args.len(),
+            types(args),
+            keys(st, indices)
+        ),
+        Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+            ..
+        } => format!(
+            "(assoc {} {} {}{}{})",
+            key_name(r#trait),
+            key_name(name),
+            args.len(),
+            types(args),
+            keys(st, indices)
+        ),
+        Ty::FnPtr { modes, params, ret } => {
+            let modes: Vec<&str> = (modes.iter())
+                .map(|m| match m {
+                    Mode::Val => "val",
+                    Mode::Shr => "shr",
+                    Mode::Mut => "mut",
+                })
+                .collect();
+            format!("(fn [{}]{} {})", modes.join(", "), types(params), k(ret))
+        }
+        Ty::ExternFn { params, ret } => format!("(extern{} {})", types(params), k(ret)),
+        Ty::Any {
+            binders,
+            logicals,
+            body,
+        } => {
+            let bound =
+                |(i, args): &(String, Vec<Ty>)| format!(" ({}{})", key_name(i), types(args));
+            let binders: String = (binders.iter())
+                .map(|b| format!(" ({}{})", b.1, b.0.iter().map(bound).collect::<String>()))
+                .collect();
+            let logicals: String = logicals.iter().map(|a| format!(" {}", a.key(st))).collect();
+            format!("(any{binders}{logicals} {})", k(body))
+        }
+    }
+}
+
+/// What stands for something of `t` that no term is known for
+/// (`Kernel.unknownOf`). It says which type, since a term that nothing is
+/// known of may still be compared as it is written: two such types never
+/// pass for one another.
+pub(super) fn unknown_of(st: &mut Store, what: &str, t: &Ty) -> Tm {
+    let what = format!("{what} of {}", ty_key(st, t));
+    mk::unrepresented(st, &what)
+}
+
 // ---------------------------------------------------------------------------
 // Types (`CTy.instAny`, `CTy.mentions`)
 
