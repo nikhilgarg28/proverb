@@ -155,10 +155,13 @@ pub(super) fn split_last(st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
     Some((mk::apps(st, f, rest.iter().copied()), last))
 }
 
+/// A part of one call and the part that stands in its place in another.
+type Pair = (Tm, Tm);
+
 /// The calls `p` and `t` side by side from their last arguments: `F` with
 /// `g(x)`, and `a` with `y`, for `F(a)` and `g(x, y)`. None where either is
 /// no call or `p` has more arguments.
-pub(super) fn aligned(st: &mut Store, p: Tm, t: Tm) -> Option<((Tm, Tm), Few<(Tm, Tm)>)> {
+pub(super) fn aligned(st: &mut Store, p: Tm, t: Tm) -> Option<(Pair, Few<Pair>)> {
     let ((f, xs), (g, ys)) = (mk::spine(st, p), mk::spine(st, t));
     let more = ys.len().checked_sub(xs.len()).filter(|_| !xs.is_empty())?;
     let g = mk::apps(st, g, ys[..more].iter().copied());
