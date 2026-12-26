@@ -1,0 +1,13 @@
+{
+  "question": "May an enum's own `drop` match on the value and use up a linear payload?",
+  "spec": [
+    "values.drop.fields"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\npub struct Ticket { id: u32 }\nfn retire(t: Ticket) { let Ticket { id } = t; }\n\npub enum Seat { Taken(Ticket), Free }\nimpl Drop for Seat {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {\n        match self { Seat::Taken(t) => retire(t), Seat::Free => {} }\n    }\n}\n"
+  }
+}

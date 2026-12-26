@@ -1,0 +1,14 @@
+{
+  "question": "Which types may lead back to themselves?",
+  "spec": [
+    "types.owner",
+    "types.owner.circle"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Arc, Mutex, Sender, Weak};\n\nstruct List { next: Option<Arc<List>> }                  // nothing in it can change\nstruct Chain { next: Option<Mutex<Chain>> }              // each link has one owner\nenum Msg { Subscribe(Sender<Msg>), Stop }                // a sender owns no queue\n#[derive(!Discard)]\nstruct Parent { children: Vec<Arc<Mutex<Child>>, Malloc> }\nstruct Child { parent: Weak<Mutex<Parent>> }             // a `Weak` owns nothing\n"
+  }
+}

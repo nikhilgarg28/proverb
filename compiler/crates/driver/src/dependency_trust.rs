@@ -3,34 +3,29 @@
 use crate::manifest::Resolution;
 use crate::package_graph::Reachable;
 use crate::pipeline::{Failure, Result};
-use proverb_resolve::organization::OrganizedCrate;
+use proverb_resolve::organization::FileInput;
 use proverb_syntax::Kind;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+#[derive(Clone)]
 pub struct Declaration {
     function: String,
     file: PathBuf,
 }
 
 impl Declaration {
-    pub fn first(input: &OrganizedCrate) -> Option<Self> {
-        input
-            .parsed
-            .iter()
-            .zip(&input.source.files)
-            .zip(&input.modules)
-            .find_map(|((parsed, (_, text)), module)| {
-                parsed.tree.all().find_map(|node| {
-                    if node.kind() != Kind::FnItem || node.child(Kind::TrustedNote).is_none() {
-                        return None;
-                    }
-                    Some(Self {
-                        function: node.child(Kind::Ident)?.text(text).into(),
-                        file: module.physical_path.clone(),
-                    })
-                })
+    /// The first one in a file.
+    pub fn of(file: &FileInput) -> Option<Self> {
+        file.parsed.tree.all().find_map(|node| {
+            if node.kind() != Kind::FnItem || node.child(Kind::TrustedNote).is_none() {
+                return None;
+            }
+            Some(Self {
+                function: node.child(Kind::Ident)?.text(&file.text).into(),
+                file: file.module.physical_path.clone(),
             })
+        })
     }
 }
 

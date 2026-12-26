@@ -19,6 +19,7 @@ pub mod stored;
 pub mod unfold;
 
 use crate::intern::FxMap as HashMap;
+use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
 use memo::{Memo, Reach};
 use num_bigint::BigUint;
@@ -57,6 +58,11 @@ pub enum FailedBinding {
     Leading(usize, Box<Term>),
     Nested(Box<Term>),
 }
+
+mod fork;
+use fork::{ForkMap, ForkTable};
+mod definitions;
+pub use definitions::Definitions;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -374,17 +380,17 @@ impl ValueLists {
 struct Kernel {
     store: Store,
     /// The text of each symbol and the value of each numeral, by symbol.
-    names: Vec<Option<Arc<str>>>,
-    numerals: Vec<Option<Arc<BigUint>>>,
+    names: ForkTable<Option<Arc<str>>>,
+    numerals: ForkTable<Option<Arc<BigUint>>>,
     /// What each term needs around it, by id; `None` for an id the kernel
     /// has not taken in yet (made in the store by Core, or held by a store
     /// below this one), which [`Kernel::take`] checks and fills.
-    needs: Vec<Option<Needs>>,
+    needs: ForkTable<Option<Needs>>,
     /// A successful external read with no rewriting, by term id. This
     /// records syntax and constant visibility only. Cleared on reservation
     /// and truncated to the common prefix when changing stores. A term that
     /// names a variable in scope is not kept here but in `read_open`.
-    read_back: Vec<bool>,
+    read_back: ForkTable<bool>,
     /// The same for a term that names variables in scope, with a telescope
     /// that holds them all: its length and its identity.
     read_open: Memo<Id, (u32, ContextId)>,
@@ -397,15 +403,15 @@ struct Kernel {
     /// terms taken into `definitions`) only when first used, since a
     /// program uses few of a library's definitions. Reading in changes no
     /// judgement: a checked definition is never checked again.
-    checked_defs: HashMap<String, Arc<Definition>>,
+    checked_defs: Arc<HashMap<String, Arc<Definition>>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
     inductives: Memo<String, Arc<inductive::Admitted>>,
     inductive_types: Memo<String, Id>,
-    ctor_of: HashMap<String, (String, usize)>,
+    ctor_of: ForkMap<String, (String, usize)>,
     /// Reserved inductive types: their constructors and recursor may not
     /// be named ([`CheckedLogicEnv::reserve`]).
-    reserved: HashSet<String>,
+    reserved: Arc<HashSet<String>>,
     primitive_types: Memo<(String, Vec<u32>), Id>,
     /// The identity of each telescope: of the one before its last variable,
     /// and that variable.
@@ -517,13 +523,13 @@ impl Kernel {
     /// stay, and no number is used again.
     fn back(&mut self) {
         for at in self.filled.take().into_iter().flatten() {
-            if let Some(needs) = self.needs.get_mut(at) {
-                *needs = None;
+            if self.needs.get(at).is_some() {
+                self.needs.set(at, None);
             }
         }
         for at in self.read.take().into_iter().flatten() {
-            if let Some(read) = self.read_back.get_mut(at) {
-                *read = false;
+            if self.read_back.get(at).is_some() {
+                self.read_back.set(at, false);
             }
         }
         self.definitions.back();
@@ -654,11 +660,8 @@ impl Kernel {
     fn sym(&mut self, text: &str) -> Sym {
         let s = self.store.sym(text);
         let i = s.0 as usize;
-        if self.names.len() <= i {
-            self.names.resize(i + 1, None);
-        }
-        if self.names[i].is_none() {
-            self.names[i] = Some(text.into());
+        if self.names.get(i).is_none_or(Option::is_none) {
+            self.names.set(i, Some(text.into()));
         }
         s
     }
@@ -670,11 +673,8 @@ impl Kernel {
         let digits = v.to_string();
         let s = self.sym(&digits);
         let i = s.0 as usize;
-        if self.numerals.len() <= i {
-            self.numerals.resize(i + 1, None);
-        }
-        if self.numerals[i].is_none() {
-            self.numerals[i] = Some(Arc::new(v));
+        if self.numerals.get(i).is_none_or(Option::is_none) {
+            self.numerals.set(i, Some(Arc::new(v)));
         }
         self.intern(Node::Nat(Num {
             sym: s,
@@ -764,13 +764,10 @@ impl Kernel {
             Node::Sort(_) | Node::Constant(..) | Node::Nat(_) => Needs::default(),
         };
         let at = i.0 as usize;
-        if self.needs.len() <= at {
-            self.needs.resize(at + 1, None);
-        }
         if let Some(filled) = &mut self.filled {
             filled.push(at);
         }
-        self.needs[at] = Some(needs);
+        self.needs.set(at, Some(needs));
     }
     /// Whether `name` is a constant the environment knows, at `levels`
     /// universe levels.
@@ -841,13 +838,10 @@ impl Kernel {
             let telescope = context.ids[length as usize - 1];
             self.read_open.insert(id, (length, telescope));
         } else if result == id {
-            if at >= self.read_back.len() {
-                self.read_back.resize(at + 1, false);
-            }
             if let Some(read) = &mut self.read {
                 read.push(at);
             }
-            self.read_back[at] = true;
+            self.read_back.set(at, true);
         } else {
             // Preserve sharing even for a noncanonical numeral below a
             // repeated subgraph. Rewritten IDs belong only to this read.
@@ -2456,7 +2450,7 @@ impl Kernel {
 
     fn admit_checked(&mut self, d: Arc<Definition>) -> Result<()> {
         self.fresh(&d.name)?;
-        self.checked_defs.insert(d.name.clone(), d);
+        Arc::make_mut(&mut self.checked_defs).insert(d.name.clone(), d);
         Ok(())
     }
     /// Read in the checked definition `name` if it is one and is not read
@@ -2483,6 +2477,7 @@ impl Kernel {
         Ok(())
     }
 
+    #[cfg(test)]
     fn admit(&mut self, d: &Arc<Definition>) -> Result<()> {
         self.admit_located(d, &mut None)
     }
@@ -2527,9 +2522,7 @@ impl Kernel {
         // The native computation stands for the prelude's definitions only:
         // the body must be theirs, and so must the recursion it names.
         let native = !d.opaque_body
-            && prelude::quotient_definitions()
-                .iter()
-                .any(|q| q.name == d.name && q.r#type == d.r#type && q.value == d.value)
+            && prelude::defines_quotient(d)
             && match d.name.as_str() {
                 "Nat.mod" => self.definitions.get("Nat.modGo").is_some_and(|g| g.native),
                 "Nat.div" => self.definitions.get("Nat.divGo").is_some_and(|g| g.native),
@@ -2563,10 +2556,14 @@ impl Kernel {
 /// An immutable admitted logical environment. Normalization caches may grow,
 /// but the declarations and their bodies cannot be replaced after admission.
 pub struct CheckedLogicEnv {
-    inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Arc<Definition>>>,
+    inductives: Arc<LayeredVec<Inductive>>,
+    following: Following,
+    definitions: Arc<LayeredVec<Arc<Definition>>>,
     reserved: Arc<Vec<String>>,
     kernel: Kernel,
+    /// How many of the inductive declarations are known to be admitted, with
+    /// all before them.
+    complete: usize,
     /// A checked telescope kept between calls ([`Self::set_telescope`]):
     /// a caller that checks many judgements under contexts sharing a
     /// prefix checks each entry of the prefix once.
@@ -2575,6 +2572,47 @@ pub struct CheckedLogicEnv {
     /// In a trial ([`Self::start_trial`]), how many definitions and
     /// inductive declarations there were before it.
     before_trial: Option<(usize, usize)>,
+}
+
+/// By the name of a definition, the positions of the inductive
+/// declarations that follow it ([`Inductive::after`]).
+type Following = Arc<HashMap<String, Vec<usize>>>;
+
+/// The positions of some logical types and definitions of a program, each
+/// in order.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct LogicRows {
+    pub inductives: Vec<usize>,
+    pub definitions: Vec<usize>,
+}
+
+impl LogicRows {
+    /// Those whose names are among some.
+    #[cfg(debug_assertions)]
+    pub fn named(
+        inductives: &LayeredVec<Inductive>,
+        definitions: &Definitions,
+        among: &dyn Fn(&str) -> bool,
+    ) -> Self {
+        Self {
+            inductives: (0..inductives.len())
+                .filter(|&i| among(&inductives[i].name))
+                .collect(),
+            definitions: (0..definitions.len())
+                .filter(|&i| among(definitions.name(i)))
+                .collect(),
+        }
+    }
+}
+
+fn following(inductives: &LayeredVec<Inductive>) -> Following {
+    let mut following: HashMap<String, Vec<usize>> = HashMap::default();
+    for (i, inductive) in inductives.iter().enumerate() {
+        if let Some(after) = &inductive.after {
+            following.entry(after.clone()).or_default().push(i);
+        }
+    }
+    Arc::new(following)
 }
 
 /// The first declaration [`CheckedLogicEnv::revise`] does not admit.
@@ -2597,8 +2635,8 @@ impl NotAdmitted<'_> {
 
 /// Every declaration of an environment ([`CheckedLogicEnv::declarations`]).
 pub struct Declarations<'a> {
-    pub inductives: &'a [Inductive],
-    pub definitions: &'a [Arc<Definition>],
+    pub inductives: &'a LayeredVec<Inductive>,
+    pub definitions: &'a LayeredVec<Arc<Definition>>,
     pub reserved: &'a [String],
 }
 
@@ -2626,8 +2664,8 @@ impl Certified {
 /// term/type. Returning a successful boolean does not certify later mutations
 /// of the caller's original request.
 pub struct CheckedTerm {
-    inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Arc<Definition>>>,
+    inductives: Arc<LayeredVec<Inductive>>,
+    definitions: Arc<LayeredVec<Arc<Definition>>>,
     reserved: Arc<Vec<String>>,
     term: Term,
     ty: Term,
@@ -2638,6 +2676,8 @@ impl CheckedTerm {
     }
     pub fn belongs_to(&self, environment: &CheckedLogicEnv) -> bool {
         Arc::ptr_eq(&self.definitions, &environment.definitions)
+            && Arc::ptr_eq(&self.inductives, &environment.inductives)
+            && Arc::ptr_eq(&self.reserved, &environment.reserved)
     }
     /// Export the same judgement to the reference. Changing this exported
     /// request produces an unchecked request, never a new checked judgement.
@@ -2736,30 +2776,27 @@ impl CheckedLogicEnv {
         inductives: impl IntoIterator<Item = &'a Inductive>,
         definitions: Vec<Definition>,
     ) -> Result<Self> {
-        let inductives: Vec<Inductive> = inductives.into_iter().cloned().collect();
-        let definitions: Vec<_> = definitions.into_iter().map(Arc::new).collect();
-        let mut kernel = Kernel::default();
-        std::mem::swap(&mut kernel.store, st);
-        let admitted = (|| {
-            kernel.admit_inductives_after(&inductives, None)?;
-            for d in &definitions {
-                kernel.admit(d)?;
-                kernel.admit_inductives_after(&inductives, Some(&d.name))?;
-            }
-            Ok::<(), String>(())
-        })();
-        kernel.lineage = kernel.store.lineage();
-        std::mem::swap(&mut kernel.store, st);
-        admitted?;
-        Ok(Self {
+        let inductives: LayeredVec<Inductive> = inductives.into_iter().cloned().collect();
+        let mut env = Self {
+            following: following(&inductives),
             inductives: Arc::new(inductives),
-            definitions: Arc::new(definitions),
+            definitions: Arc::default(),
             reserved: Arc::default(),
-            kernel,
+            kernel: Kernel::default(),
+            complete: 0,
             telescope: Context::default(),
             record: record::Record::default(),
             before_trial: None,
-        })
+        };
+        env.kernel.lineage = st.lineage();
+        env.with_store(st, |env| {
+            let first = env.inductives.iter().filter(|i| i.after.is_none());
+            for i in first {
+                env.kernel.admit_inductive(i)?;
+            }
+            definitions.into_iter().try_for_each(|d| env.admit(d))
+        })?;
+        Ok(env)
     }
     /// The body of the admitted definition `name`, for elaboration to read:
     /// it decides nothing. `read` is told each definition it is read from.
@@ -2777,7 +2814,7 @@ impl CheckedLogicEnv {
     pub fn reserve<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
         for name in names {
             Arc::make_mut(&mut self.reserved).push(name.clone());
-            if self.kernel.reserved.insert(name.clone()) {
+            if Arc::make_mut(&mut self.kernel.reserved).insert(name.clone()) {
                 self.kernel.read_back.clear();
             }
         }
@@ -2787,18 +2824,46 @@ impl CheckedLogicEnv {
     /// and tables, with no store and no results of its own. An environment
     /// admitted once (a library's) is forked by each use, which admits its
     /// own declarations after it; nothing a fork admits reaches another.
-    /// The environment must not be in [`Self::with_store`].
+    /// The environment must not be in [`Self::with_store`]. After
+    /// [`Self::share`] this copies little.
     pub fn fork(&self) -> Self {
         self.fork_prefix(self.definitions.len())
     }
 
+    /// Put the tables where all forks made from now on read them, but for the
+    /// few entries that were added since the last time.
+    pub fn share(&mut self) {
+        let k = &mut self.kernel;
+        k.names.share();
+        k.numerals.share();
+        k.needs.share();
+        k.read_back.share();
+        k.read_open.share();
+        k.stands.share();
+        k.definitions.share();
+        k.inductives.share();
+        k.inductive_types.share();
+        k.ctor_of.share();
+        k.primitive_types.share();
+        k.contexts.share();
+        k.inferred.share();
+        k.known_types.share();
+        k.normalized.share();
+        k.compared.share();
+        k.comparison_normalized.share();
+        k.shifted.share();
+        k.closed_over.share();
+        k.left.share();
+        k.instantiated.share();
+        k.values.index.share();
+    }
+
     fn copy_admitted(&self, kernel: &mut Kernel, d: &Definition) {
         if let Some(library) = self.kernel.checked_defs.get(&d.name) {
-            kernel.checked_defs.insert(d.name.clone(), library.clone());
+            Arc::make_mut(&mut kernel.checked_defs).insert(d.name.clone(), library.clone());
         } else {
-            kernel
-                .definitions
-                .insert(d.name.clone(), self.kernel.definitions[&d.name].clone());
+            let admitted = self.kernel.definitions[&d.name].clone();
+            kernel.definitions.insert(d.name.clone(), admitted);
         }
     }
 
@@ -2824,10 +2889,13 @@ impl CheckedLogicEnv {
     /// How many leading definitions include every one that was taken as
     /// checked ([`Self::admit_checked`]), not checked here.
     pub(crate) fn assumed(&self) -> usize {
-        self.definitions
-            .iter()
-            .rposition(|d| self.kernel.checked_defs.contains_key(&d.name))
-            .map_or(0, |last| last + 1)
+        let checked = |&i: &usize| {
+            self.kernel
+                .checked_defs
+                .contains_key(&self.definitions[i].name)
+        };
+        let last = (0..self.definitions.len()).rev().find(checked);
+        last.map_or(0, |last| last + 1)
     }
 
     /// Recheck the suffix in declaration order. The caller has established
@@ -2906,52 +2974,132 @@ impl CheckedLogicEnv {
         ))
     }
 
+    /// This environment with the logical types and definitions of another
+    /// revision of its program. The rows `now` are checked, in the order they
+    /// are declared, and take the place of those at `last` in this one. The
+    /// others stand: the caller has found that they name none of the former,
+    /// directly or through others, and that every row that differs is among
+    /// them. That each row stands after those that it uses is the caller's too:
+    /// one that only moved was admitted before, and its place is not looked at. Nothing that was worked out before is kept, for it can be about
+    /// them. None when one is not admitted: only a check in full order can
+    /// say why.
+    pub(crate) fn exchange(
+        &self,
+        st: &mut Store,
+        inductives: &LayeredVec<Inductive>,
+        definitions: &Definitions,
+        last: &LogicRows,
+        now: &LogicRows,
+    ) -> Option<Self> {
+        let mut kernel = self.inductive_kernel();
+        kernel.reserved = self.kernel.reserved.clone();
+        kernel.definitions = self.kernel.definitions.clone();
+        kernel.checked_defs = self.kernel.checked_defs.clone();
+        for &i in &last.inductives {
+            kernel.withdraw_inductive(&self.inductives[i]);
+        }
+        for &i in &last.definitions {
+            kernel.definitions.remove(&self.definitions[i].name)?;
+        }
+        let after = |rows: &LayeredVec<Inductive>, i: usize| rows.get(i)?.after.clone();
+        let follows = |i: &usize| after(&self.inductives, *i) == after(inductives, *i);
+        let same_order = last.inductives.iter().chain(&now.inductives).all(follows);
+        let mut next = Self {
+            inductives: Arc::new(inductives.clone()),
+            following: if same_order {
+                self.following.clone()
+            } else {
+                following(inductives)
+            },
+            definitions: match last.definitions.is_empty() && now.definitions.is_empty() {
+                true => self.definitions.clone(),
+                false => Arc::new(definitions.0.clone()),
+            },
+            reserved: self.reserved.clone(),
+            kernel,
+            complete: 0,
+            telescope: Context::default(),
+            before_trial: None,
+            record: self.record.clone(),
+        };
+        // An inductive declaration comes before every definition, or right
+        // after the one that it follows.
+        let mut order = std::collections::BTreeSet::new();
+        for &i in &now.inductives {
+            let place = match &inductives[i].after {
+                Some(name) => Some(definitions.position(name)?),
+                None => None,
+            };
+            order.insert((place, Some(i)));
+        }
+        order.extend(now.definitions.iter().map(|&i| (Some(i), None)));
+        next.with_store(st, |env| {
+            env.own();
+            for (place, inductive) in order {
+                match (inductive, place) {
+                    (Some(i), _) => env.kernel.admit_inductive(&inductives[i]).ok()?,
+                    (None, Some(i)) => {
+                        env.kernel
+                            .admit_located(&definitions.0[i], &mut None)
+                            .ok()?;
+                    }
+                    (None, None) => unreachable!("a definition has a place"),
+                }
+            }
+            Some(())
+        })?;
+        // Every other one stands, and was admitted.
+        #[cfg(debug_assertions)]
+        assert!(next.all_inductives_admitted().is_ok());
+        next.complete = next.inductives.len();
+        Some(next)
+    }
+
     /// Restore the environment just after an ordered prefix. Only syntax
     /// tables are independent of the discarded declarations. In particular
     /// even an unchanged term may now have a different type or normal form.
     /// The caller must use the same store or a descendant, as for fork.
     fn fork_prefix(&self, count: usize) -> Self {
         let k = &self.kernel;
-        let mut kernel = Kernel {
-            names: k.names.clone(),
-            numerals: k.numerals.clone(),
-            needs: k.needs.clone(),
-            inductives: k.inductives.clone(),
-            inductive_types: k.inductive_types.clone(),
-            ctor_of: k.ctor_of.clone(),
-            preserve_definitions: k.preserve_definitions,
-            unfold_quotients: k.unfold_quotients,
-            lineage: k.lineage.clone(),
-            reserved: k.reserved.clone(),
-            ..Kernel::default()
-        };
+        let mut kernel = self.inductive_kernel();
+        kernel.reserved = k.reserved.clone();
         let definitions = if count == self.definitions.len() {
             kernel.definitions = k.definitions.clone();
             kernel.checked_defs = k.checked_defs.clone();
             kernel.primitive_types = k.primitive_types.clone();
             self.definitions.clone()
         } else {
-            let prefix = &self.definitions[..count];
-            for d in prefix {
+            let mut prefix = (*self.definitions).clone();
+            while prefix.len() > count {
+                prefix.swap_remove(prefix.len() - 1);
+            }
+            for d in prefix.iter() {
                 self.copy_admitted(&mut kernel, d);
             }
             // those that follow a definition past the prefix are admitted
             // again after it
-            for i in self.inductives.iter() {
-                if i.after
-                    .as_ref()
-                    .is_some_and(|d| !prefix.iter().any(|p| p.name == *d))
+            for (after, rows) in self.following.iter() {
+                if !kernel.definitions.contains_key(after)
+                    && !kernel.checked_defs.contains_key(after)
                 {
-                    kernel.forget_inductive(i);
+                    for &i in rows {
+                        kernel.withdraw_inductive(&self.inductives[i]);
+                    }
                 }
             }
-            Arc::new(prefix.to_vec())
+            Arc::new(prefix)
         };
         Self {
             inductives: self.inductives.clone(),
+            following: self.following.clone(),
             definitions,
             reserved: self.reserved.clone(),
             kernel,
+            complete: if count == self.definitions.len() {
+                self.complete
+            } else {
+                0
+            },
             telescope: Context::default(),
             record: self.record.clone(),
             before_trial: None,
@@ -2973,6 +3121,10 @@ impl CheckedLogicEnv {
             ));
         }
         self.kernel.admit_inductive(&inductive)?;
+        if let Some(after) = &inductive.after {
+            let after = Arc::make_mut(&mut self.following).entry(after.clone());
+            after.or_default().push(self.inductives.len());
+        }
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
     }
@@ -2987,39 +3139,45 @@ impl CheckedLogicEnv {
         let declared = self.inductives.len();
         let inductives = Arc::make_mut(&mut self.inductives);
         inductives.extend(more);
-        let more = &inductives[declared..];
         let last = self.definitions.last().map(|d| d.name.as_str());
         let here = |i: &Inductive| last.is_some() && i.after.as_deref() == last;
-        if let Some(i) = (more.iter()).find(|i| !here(i) && self.kernel.rests_on_definition(i)) {
-            return Err(format!("{} rests on a definition before it", i.name));
+        for i in inductives.iter().skip(declared) {
+            if !here(i) && self.kernel.rests_on_definition(i) {
+                return Err(format!("{} rests on a definition before it", i.name));
+            }
         }
-        self.kernel.admit_inductives_after(more, None)?;
-        match last {
-            Some(_) => self.kernel.admit_inductives_after(more, last),
-            None => Ok(()),
+        let first = |i: &&Inductive| i.after.is_none();
+        for i in inductives.iter().skip(declared).filter(first) {
+            self.kernel.admit_inductive(i)?;
         }
+        for i in inductives.iter().skip(declared).filter(|i| here(i)) {
+            self.kernel.admit_inductive(i)?;
+        }
+        self.following = following(inductives);
+        Ok(())
     }
     /// Admit the inductive declarations that follow the definition admitted
     /// last. [`Self::admit`] does both; a caller that says which of them
     /// failed takes the two steps itself.
     pub(crate) fn admit_following(&mut self) -> Result<()> {
         self.own();
-        match self.definitions.last() {
-            Some(d) => self
-                .kernel
-                .admit_inductives_after(&self.inductives, Some(&d.name)),
-            None => Ok(()),
+        let last = self.definitions.last();
+        let after = last.and_then(|d| self.following.get(&d.name));
+        for &i in after.into_iter().flatten() {
+            self.kernel.admit_inductive(&self.inductives[i])?;
         }
+        Ok(())
     }
     /// Whether every inductive declaration has been admitted: one that names
     /// a definition no one declares never is.
-    pub fn all_inductives_admitted(&self) -> Result<()> {
-        match self
-            .inductives
-            .iter()
-            .find(|i| !self.kernel.inductive_types.contains_key(&i.name))
-        {
-            None => Ok(()),
+    pub fn all_inductives_admitted(&mut self) -> Result<()> {
+        let admitted = |i: &Inductive| self.kernel.inductive_types.contains_key(&i.name);
+        let mut unknown = (self.complete..self.inductives.len()).map(|i| &self.inductives[i]);
+        match unknown.find(|i| !admitted(i)) {
+            None => {
+                self.complete = self.inductives.len();
+                Ok(())
+            }
             Some(i) => Err(format!(
                 "{} follows no definition {}",
                 i.name,
@@ -3042,17 +3200,18 @@ impl CheckedLogicEnv {
         };
         self.telescope = Context::default();
         self.kernel.back();
-        let follows = |i: &Inductive, tried: &[Arc<Definition>]| {
-            let after = i.after.as_ref();
-            after.is_some_and(|d| tried.iter().any(|t| t.name == *d))
-        };
-        for (at, i) in self.inductives.iter().enumerate() {
-            if at >= inductives || follows(i, &self.definitions[definitions..]) {
-                self.kernel.forget_inductive(i);
+        for tried in self.definitions.iter().skip(definitions) {
+            for &i in self.following.get(&tried.name).into_iter().flatten() {
+                self.kernel.withdraw_inductive(&self.inductives[i]);
             }
         }
+        for tried in self.inductives.iter().skip(inductives) {
+            self.kernel.withdraw_inductive(tried);
+        }
+        self.complete = self.complete.min(inductives);
         if self.inductives.len() > inductives {
             Arc::make_mut(&mut self.inductives).truncate(inductives);
+            self.following = following(&self.inductives);
         }
         if self.definitions.len() > definitions {
             Arc::make_mut(&mut self.definitions).truncate(definitions);
@@ -3149,8 +3308,27 @@ impl CheckedLogicEnv {
     /// checking it again: trusted, as the library's build checked it. What
     /// follows it is not admitted yet ([`Self::admit_following`]).
     pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
+        self.admit_checked_shared(Arc::new(definition))
+    }
+
+    fn inductive_kernel(&self) -> Kernel {
+        let k = &self.kernel;
+        Kernel {
+            names: k.names.clone(),
+            numerals: k.numerals.clone(),
+            needs: k.needs.clone(),
+            inductives: k.inductives.clone(),
+            inductive_types: k.inductive_types.clone(),
+            ctor_of: k.ctor_of.clone(),
+            preserve_definitions: k.preserve_definitions,
+            unfold_quotients: k.unfold_quotients,
+            lineage: k.lineage.clone(),
+            ..Kernel::default()
+        }
+    }
+
+    pub(crate) fn admit_checked_shared(&mut self, definition: Arc<Definition>) -> Result<()> {
         self.own();
-        let definition = Arc::new(definition);
         self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
@@ -3943,7 +4121,7 @@ mod quotient_tests {
             "Nat.lor",
             "Nat.xor",
         ] {
-            assert!(native.definitions[name].native, "{name}");
+            assert!(native.definitions.get(name).unwrap().native, "{name}");
         }
         let mut cases: Vec<(String, String)> = vec![];
         for a in 0..=40u32 {
@@ -3997,7 +4175,13 @@ mod quotient_tests {
             assert_eq!(k.infer(e), Ok(nat));
         }
         assert_eq!(k.equal(open, mine), Ok(true));
-        let found = |k: &Kernel| (k.inferred.len(), k.compared.len(), k.normalized.len());
+        let found = |k: &Kernel| {
+            (
+                k.inferred.iter().count(),
+                k.compared.iter().count(),
+                k.normalized.iter().count(),
+            )
+        };
         let before = found(&k);
         k.bind(&mut one, bool_, None).unwrap();
         let written = k.intern(Node::Bound(1));
@@ -4331,7 +4515,7 @@ mod quotient_tests {
         for d in ds {
             k.admit(&Arc::new(d)).unwrap();
         }
-        assert!(!k.definitions["Nat.div"].native);
+        assert!(!k.definitions.get("Nat.div").unwrap().native);
         assert_eq!(quotient(&mut k, "Nat.div", "17", "5"), BigUint::zero());
     }
 }
@@ -4363,8 +4547,8 @@ mod context_tests {
 
         assert_eq!(k.instantiate(identity, &[five]).unwrap(), identity);
         assert_eq!(k.shift(identity, 2, 0).unwrap(), identity);
-        assert!(k.instantiated.is_empty());
-        assert!(k.shifted.is_empty());
+        assert_eq!(k.instantiated.iter().count(), 0);
+        assert_eq!(k.shifted.iter().count(), 0);
 
         // The first variable refers to the binder being substituted. The
         // second refers to the context beyond it, through both a let and Pi.
@@ -4477,7 +4661,7 @@ mod context_tests {
         let gone = lists.push(kept, Id(9));
         let after = lists.push(gone, Id(1));
         lists.index.forget_past(5);
-        assert_eq!(lists.index.len(), 1);
+        assert_eq!(lists.index.iter().count(), 1);
         assert!(lists.push(Values::NONE, Id(1)) == kept);
         let again = lists.push(kept, Id(9));
         assert!(again != gone && again != after);
@@ -4734,10 +4918,10 @@ mod let_tests {
         for e in [x, first] {
             k.infer(e).unwrap();
         }
-        let checked = k.inferred.len();
+        let checked = k.inferred.iter().count();
         assert!(!k.equal(x, first).unwrap());
-        assert_eq!(k.inferred.len(), checked);
-        assert!(!k.known_types.is_empty());
+        assert_eq!(k.inferred.iter().count(), checked);
+        assert!(k.known_types.iter().next().is_some());
     }
 
     /// `let T: Type = Nat; let x: T = 5; x`: the value of `T` is unfolded
@@ -5191,6 +5375,81 @@ mod store_tests {
         (refl, ty)
     }
 
+    #[test]
+    fn forks_share_inductive_tables_until_admission() {
+        let marker = |name: &str| Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 }.into(),
+            ctors: vec![Ctor {
+                name: format!("{name}.mk"),
+                r#type: c(name).into(),
+            }],
+            after: None,
+        };
+        let mut st = Store::new();
+        let mut parent =
+            CheckedLogicEnv::with_inductives_in(&mut st, &[marker("Base")], vec![]).unwrap();
+        parent.share();
+        let mut child = parent.fork();
+        let shared = |a: &Kernel, b: &Kernel| {
+            assert!(a.inductives.shares_all(&b.inductives));
+            assert!(a.inductive_types.shares_all(&b.inductive_types));
+            assert!(a.ctor_of.shares_all(&b.ctor_of));
+        };
+        shared(&parent.kernel, &child.kernel);
+        child.with_store(&mut st, |env| {
+            env.admit_inductive(marker("Added")).unwrap();
+            env.check(c("Base.mk"), c("Base")).unwrap();
+            env.check(c("Added.mk"), c("Added")).unwrap();
+        });
+        child.share();
+        shared(&child.kernel, &child.fork().kernel);
+        for name in ["Added", "Added.mk", "Added.rec"] {
+            assert_eq!(child.kernel.inductive_of(name), Some("Added"));
+            assert_eq!(parent.kernel.inductive_of(name), None);
+        }
+    }
+
+    #[test]
+    fn library_extensions_share_the_checked_directory_but_not_the_namespace() {
+        let mut st = Store::new();
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+        env.with_store(&mut st, |env| {
+            env.admit_checked(Definition {
+                name: "Alias".into(),
+                r#type: Term::Sort { level: 1 }.into(),
+                value: c("Bool").into(),
+                opaque_body: false,
+            })
+            .unwrap();
+        });
+        let added = Inductive {
+            name: "Color".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 }.into(),
+            ctors: vec![],
+            after: None,
+        };
+        let name = added.name.clone();
+        let mut child = env.fork();
+        (child.with_store(&mut st, |child| child.declare([added]))).unwrap();
+        assert!(Arc::ptr_eq(
+            &env.kernel.checked_defs,
+            &child.kernel.checked_defs
+        ));
+        assert!(Arc::ptr_eq(&env.definitions, &child.definitions));
+        child.with_store(&mut st, |child| {
+            child.check(c("Bool.true"), c("Alias")).unwrap();
+            let certificate = child.check(c("Color"), Term::Sort { level: 1 }).unwrap();
+            assert!(!certificate.belongs_to(&env));
+            assert!(certificate.belongs_to(&child.fork()));
+            child.reserve([&name]);
+            assert!(!certificate.belongs_to(child));
+        });
+        assert!(!env.kernel.inductives.contains_key("Color"));
+    }
+
     /// An environment admitted in a library's store checks in stores
     /// layered over the library, each declaration's in turn, and what one
     /// declaration's store held is never taken for another's.
@@ -5216,6 +5475,28 @@ mod store_tests {
                 assert!(env.with_store(&mut decl, |e| e.check(t, ty)).is_err());
             }
         }
+    }
+
+    /// An environment goes on when the layers that it was admitted in are
+    /// merged, and still tells a layer that it never saw from its own.
+    #[test]
+    fn an_environment_outlives_merged_layers() {
+        let mut st = Store::over_sealed(Arc::new(Store::new()));
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+        for d in prelude::quotient_definitions() {
+            env.with_store(&mut st, |e| e.admit(d)).unwrap();
+        }
+        for round in 0..20 {
+            let shared = st.seal();
+            let mut sibling = Store::over_sealed(shared.clone());
+            sibling.nat("999");
+            let (t, ty) = mod_is(17, 5, 3);
+            assert!(env.with_store(&mut sibling, |e| e.check(t, ty)).is_err());
+            st = Store::over_sealed(shared);
+            let (t, ty) = mod_is(40 + round, 7, (40 + round) % 7);
+            env.with_store(&mut st, |e| e.check(t, ty)).unwrap();
+        }
+        assert_eq!(st.lineage().len(), 22);
     }
 
     fn constant(name: &str, levels: &[u32]) -> Term {

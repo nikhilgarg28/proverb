@@ -920,6 +920,35 @@ first path of supertraits to it (`core.check.evidence`). -/
 def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (b : Kernel.Bound) : Option Kernel.Ev :=
   P.broughtEv p es fun c => c.trait == b.trait && c.args.map (normTy P) == b.args
 
+/-- Whether a place of this type, or of a part of this tuple of places, is held
+as a descriptor. -/
+partial def hasDescriptor (t : Kernel.Ty) : Bool :=
+  match t with
+  | .tuple ts .. => ts.any hasDescriptor
+  | t => match descriptor P t with
+    | .ok has => has
+    | .error _ => true
+
+/-- Whether a shared body can have `types` for `params`, whose bounds they meet
+by `evidence` (the compiler's `Cx::fits_shared`). It holds a place of its
+parameter's type, or of an associated type of one, as one address, so a type
+whose places have a descriptor is not given to one. -/
+def fitsShared (params : List Kernel.TyParam) (types : List Kernel.Ty)
+    (evidence : List Kernel.Ev) : Bool :=
+  if types.any (hasDescriptor P) then false
+  else match bindTypes' params types with
+    | .error _ => false
+    | .ok s =>
+      let evs := evidenceFor params evidence
+      (params.zip types).all fun (p, t) => (boundRefs P p).all fun b =>
+        match traitDecl P b.trait with
+        | .error _ => false
+        | .ok d =>
+          let e := broughtEv P p ((evs.lookup p.name).getD []) b
+          let b := boundAt P b params s evs
+          d.maybeLinearAssocs.all fun a =>
+            !hasDescriptor P (normTy P (.assoc b.trait a (t :: b.args) [] e.toList))
+
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
 def traitSubst (I : String) (ts : List Kernel.Ty) : Except String (List (String × Kernel.Ty)) := do
@@ -1859,6 +1888,18 @@ def Bind.toPlace : Bind → PlaceL
   | .erased t => .erased t
   | .dyn l t => .dyn l t
 
+/-- The leaves of a nested borrowed tuple, each beside the part of `whole`, a
+value of the same type in one place, that belongs to it. -/
+partial def groupLeaves (bs : List Bind) (whole : IPlace) : List (IPlace × IPlace) :=
+  let runtime := bs.filter fun b => !(b matches .erased _)
+  runtime.zipIdx.flatMap fun (b, i) =>
+    let field : IPlace := { whole with path := whole.path ++ [.field i] }
+    match b with
+    | .group children _ => groupLeaves children field
+    | .place p _ => [(p.ir, field)]
+    -- `readGroup` and `lendPlaces` refuse any other leaf
+    | _ => []
+
 partial def readGroup (bs : List Bind) (t : Kernel.Ty) : LM (Option IOperand) := do
   let rt ← liftE (rty P t)
   if !rt.isRuntime then return none
@@ -1869,7 +1910,7 @@ partial def readGroup (bs : List Bind) (t : Kernel.Ty) : LM (Option IOperand) :=
     | .group children ty =>
       if let some o ← readGroup children ty then ops := ops ++ [o]
     | .erased _ => pure ()
-    | _ => throwE (unsupported "a non-concrete shared tuple leaf")
+    | _ => throwE (unsupported "a non-concrete leaf of a borrowed tuple")
   let tmp ← liftM (temp rt)
   emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
   pure (some (.read ⟨tmp, []⟩))
@@ -2150,31 +2191,35 @@ def resolve (f : Target KTm KTy) :
   let some (g, types, evs, params, ret, _) ← targetEv P f | pure none
   pure (some (← liftM (callee P g types evs), params, ret))
 
-/-- A shared group is passed as its original leaf addresses, in order. -/
-partial def sharedPlaces : PlaceL → LM (List IArg)
+def lend (mode : Mode) (p : IPlace) : IArg :=
+  if mode == .mut then .mutable p else .shared p
+
+/-- The arguments that lend a place in `mode`. A tuple is lent as its parts,
+however deep they lie: parts of one place, or places apart. -/
+partial def lendPlaces (mode : Mode) : PlaceL → LM (List IArg)
   | .erased _ => pure []
-  | .group bs _ => do return (← bs.mapM fun b => sharedPlaces b.toPlace).flatten
+  | .group bs _ => do return (← bs.mapM fun b => lendPlaces mode b.toPlace).flatten
   | .split ps (.tuple ts ..) => do
     if ts.isEmpty then
       let tmp ← liftM (temp (.tuple []))
       emit (.assign ⟨tmp, []⟩ (.use .unit))
-      return [.shared ⟨tmp, []⟩]
+      return [lend mode ⟨tmp, []⟩]
     let mut out := []
     for (op, t) in ps.zip ts do
-      if let some p := op then out := out ++ (← sharedPlaces (.whole p t))
+      if let some p := op then out := out ++ (← lendPlaces mode (.whole p t))
     return out
   | .whole path (.tuple (t :: ts) ..) => do
     let mut i := 0
     let mut out := []
     for ty in t :: ts do
       if (← liftE (rty P ty)).isRuntime then
-        out := out ++ (← sharedPlaces (.whole (path.then (.field i)) ty))
+        out := out ++ (← lendPlaces mode (.whole (path.then (.field i)) ty))
         i := i + 1
     return out
   | .whole p t => do
-    if (← liftE (rty P t)).isRuntime then return [.shared p.ir]
+    if (← liftE (rty P t)).isRuntime then return [lend mode p.ir]
     return []
-  | _ => throwE (unsupported "a non-concrete shared tuple leaf")
+  | _ => throwE (unsupported "a non-concrete leaf of a borrowed tuple")
 
 def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
   | .val o => do
@@ -2184,36 +2229,18 @@ def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
     | none => pure []
   | .group ps .. | .shrs ps => do
     if mode != .shr then throwE (unsupported "a shared group in another mode")
-    return (← ps.mapM fun p => do sharedPlaces P (← place P p)).flatten
+    return (← ps.mapM fun p => do lendPlaces P mode (← place P p)).flatten
   | .muts ps => do
-    if mode == .val then throwE (unsupported "an argument of another mode than its parameter")
-    let lend := fun p => if mode == .mut then IArg.mutable p else IArg.shared p
-    let .tuple elems .. := t | throwE (unsupported "a tuple of places for a parameter not a tuple")
-    let mut out := []
-    for (p, et) in ps.zip elems do
-      if !(← liftE (rty P et)).isRuntime then continue
-      let .whole path _ ← place P p
-        | throwE (unsupported "a part of a tuple of places that is not whole")
-      out := out ++ [lend path.ir]
-    pure out
+    if mode != .mut then throwE (unsupported "an argument of another mode than its parameter")
+    return (← ps.mapM fun p => do lendPlaces P mode (← place P p)).flatten
   | .shr p | .mut p => do
     if mode == .val then throwE (unsupported "an argument of another mode than its parameter")
-    let lend := fun p => if mode == .mut then IArg.mutable p else IArg.shared p
-    if mode == .shr then
-      if let .tuple (_ :: _) .. := t then return ← sharedPlaces P (← place P p)
     match t, ← place P p with
-    | _, .erased _ => pure []
-    | .tuple elems .., .whole path _ => do
-      let rts ← elems.mapM fun t => liftE (rty P t)
-      let mut out := []
-      for (rt, i) in rts.zipIdx do
-        if rt.isRuntime then out := out ++ [lend (path.then (.field (runtimePosition rts i))).ir]
-      pure out
-    | .tuple _ .., .split parts _ => pure ((parts.filterMap id).map fun p => lend p.ir)
-    | _, .whole path pt => do
-      if (← liftE (rty P pt)).isRuntime then pure [lend path.ir] else pure []
+    -- the empty tuple has no part to lend
+    | .tuple [] .., _ => pure []
+    | _, .payload .. | _, .dynPayload .. => throwE (unsupported "lending a payload")
     | _, .dyn .. => throwE (unsupported "lending a place of a generic type")
-    | _, _ => throwE (unsupported "lending a split place or a payload")
+    | _, place => lendPlaces P mode place
 
 def args (params : List (String × Mode × Kernel.Ty)) (as : List (Arg KTm KTy)) :
     LM (List IArg) := do
@@ -3032,6 +3059,14 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
         for (part, i) in ins.zipIdx do
           emit (.assign part.ir (.use (.read ⟨tmp, [.field i]⟩)))
       pure (some (.use (.read ⟨old, []⟩)))
+    | .group bs pt => do
+      let some old ← readGroup P bs pt | pure none
+      if let some v := v then
+        let tmp ← liftM (temp (← liftE (rty P pt)))
+        emit (.assign ⟨tmp, []⟩ (.use v))
+        for (leaf, field) in groupLeaves bs ⟨tmp, []⟩ do
+          emit (.assign leaf (.use (.read field)))
+      pure (some (.use old))
     | .erased _ => pure none
     | _ => throwE (unsupported "replacing a place that is not whole")
   | .anyMk T ws _ evs o =>
@@ -3128,8 +3163,7 @@ def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do
   let dest ← place P p
   if let .dyn l t := dest then return ← assignDyn P l t r
   let t ← match dest with
-    | .group .. => throwE (unsupported "writing a shared tuple")
-    | .whole _ t | .split _ t | .erased t => pure t
+    | .group _ t | .whole _ t | .split _ t | .erased t => pure t
     | .payload .. | .dynPayload .. => throwE (unsupported "writing a whole payload")
     | .dyn .. => throwE "erasure: handled above"
   let some v ← value P r t | pure ()
@@ -3141,6 +3175,11 @@ def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do
     emit (.assign ⟨tmp, []⟩ v)
     for (part, i) in (parts.filterMap id).zipIdx do
       emit (.assign part.ir (.use (.read ⟨tmp, [.field i]⟩)))
+  | .group bs t => do
+    let tmp ← liftM (temp (← liftE (rty P t)))
+    emit (.assign ⟨tmp, []⟩ v)
+    for (leaf, field) in groupLeaves bs ⟨tmp, []⟩ do
+      emit (.assign leaf (.use (.read field)))
   | _ => do
     let tmp ← liftM (temp (.tuple []))
     emit (.assign ⟨tmp, []⟩ v)
@@ -3589,23 +3628,23 @@ structure Lowered where
   /-- Runtime types named only by a size, an alignment or a cast. -/
   used : List RTy := []
 
-partial def groupParam (x : String) (t : Kernel.Ty) : FxM (Bind × List (Nat × IMode)) := do
+partial def groupParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (Bind × List (Nat × IMode)) := do
   let rt ← rtyM P t
   if !rt.isRuntime then return (.erased t, [])
   if let .tuple (first :: rest) .. := t then
     let mut parts := []
     let mut out := []
     for (et, i) in (first :: rest).zipIdx do
-      let (b, ps) ← groupParam s!"{x}.{i}" et
+      let (b, ps) ← groupParam s!"{x}.{i}" m et
       parts := parts ++ [b]
       out := out ++ ps
     return (.group parts t, out)
   let l ← newLocal x rt
-  return (.place ⟨l, []⟩ t, [(l, IMode.ofMode .shr)])
+  return (.place ⟨l, []⟩ t, [(l, IMode.ofMode m)])
 
-partial def groupArgs : Bind → List IArg
-  | .group bs _ => bs.flatMap groupArgs
-  | .place p _ => [.shared p.ir]
+partial def groupArgs (m : Mode) : Bind → List IArg
+  | .group bs _ => bs.flatMap (groupArgs m)
+  | .place p _ => [lend m p.ir]
   | _ => []
 
 /-- The IR parameters of core parameter `x` of a concrete type, `x` bound
@@ -3618,8 +3657,8 @@ def bindParam (x : String) (m : Mode) (t : Kernel.Ty) : FxM (List (Nat × IMode)
     return []
   match m, t with
   | .shr, .tuple elems .. | .mut, .tuple elems .. => do
-    if m == .shr && elems.any (fun e => match e with | .tuple (_ :: _) .. => true | _ => false) then
-      let (b, args) ← groupParam P x t
+    if elems.any (fun e => match e with | .tuple (_ :: _) .. => true | _ => false) then
+      let (b, args) ← groupParam P x m t
       modify fun fx => { fx with names := (x, b) :: fx.names }
       return args
     let mut out := []
@@ -3646,7 +3685,7 @@ def paramArg (x : String) (m : Mode) : FxM (List IArg) := do
     | .mut => IArg.mutable p.ir
   match (← get).names.lookup x with
   | some (.place p _) => pure [lend p]
-  | some (b@(.group ..)) => pure (groupArgs b)
+  | some (b@(.group ..)) => pure (groupArgs m b)
   | some (.split parts _) => pure ((parts.filterMap id).map lend)
   | some (.erased _) => pure []
   | _ => throw (EraseError.of (unsupported "a parameter not bound"))
@@ -3841,7 +3880,8 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
           byteAddress P ptr
         | some (.erased _) => noBytes P
         | some (.group bs t) => do
-          let some (.read p) ← readGroup P bs t | throwE (unsupported "a shared tuple without storage")
+          let some (.read p) ← readGroup P bs t | throwE (unsupported "a borrowed tuple without storage")
+          if m == .mut then putBack := putBack ++ groupLeaves bs p
           let ptr ← addressOf p (← liftE (rty P ct))
           byteAddress P ptr
         -- A lent tuple arrives one place per component; the shared body
@@ -4030,14 +4070,11 @@ def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Exce
         | .shr => .shared q
         | .mut => .mutable q
       -- a lent tuple is lent one component at a time (`bindParam`)
-      match mode, rt, ct with
-      | .shr, _, .tuple (_ :: _) .. =>
-        args := args ++ (← sharedPlaces P (.whole ⟨p.root, p.path⟩ ct))
-      | .shr, .tuple rts .., .tuple _ .. | .mut, .tuple rts .., .tuple _ .. =>
-        for (r, i) in rts.zipIdx do
-          if r.isRuntime then
-            args := args ++ [lend { p with path := p.path ++ [.field (runtimePosition rts i)] }]
-      | _, _, _ => args := args ++ [lend p]
+      match mode, ct with
+      | .shr, .tuple elems .. | .mut, .tuple elems .. =>
+        if !elems.isEmpty then
+          args := args ++ (← lendPlaces P mode (.whole ⟨p.root, p.path⟩ ct))
+      | _, _ => args := args ++ [lend p]
     let .owned ret := sig.ret | throwE (unsupported "a trait member that returns places, through a bound")
     let value ← match intr with
       | some i => intrinsic P i (implParams.map (·.2.2)) implRet args
@@ -4098,7 +4135,9 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
-    if !inst.types.isEmpty && policy.shares P forced inst.name then lowerAdapter P word inst
+    let fits := (runtimeSig P inst.name).any fun sig =>
+      fitsShared P (sig.typeParams.take inst.types.length) inst.types inst.evidence
+    if !inst.types.isEmpty && fits && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
 
 end

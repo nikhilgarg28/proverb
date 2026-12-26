@@ -8,9 +8,97 @@
 //! with a declaration, and `main` keeps its own name for diagnostics.
 
 use proverb_core::chapter13 as c;
+use proverb_core::intern::FxMap;
 
 /// The name of the host entry, when a program has one.
 pub const HOST_ENTRY: &str = "$entry";
+
+/// What the name of a test's host entry adds to the name of the function it
+/// calls. A test that takes roots has an entry of its own.
+pub const TEST_ENTRY: &str = "$host";
+
+/// A function that no source declares.
+pub type Entry = (String, c::FnSig, c::Stmt);
+
+/// The host refused to make an entry, and will reject the program.
+pub struct Refused;
+
+/// Makes the entry that the host calls in place of a function of this name,
+/// if it calls that function and not through its own name. The answer depends
+/// on the function's signature alone.
+pub type Host<'a> = dyn FnMut(&Functions<'_>, &str) -> Result<Option<Entry>, Refused> + 'a;
+
+/// The entries in place of the functions of these names, each with the name
+/// of its function.
+pub(crate) fn entries<'a>(
+    functions: &Functions<'_>,
+    names: impl Iterator<Item = &'a str>,
+    host: &mut Host<'_>,
+) -> Result<Vec<(String, Entry)>, Refused> {
+    let entry = |name: &str| Ok(host(functions, name)?.map(|entry| (name.to_owned(), entry)));
+    names.map(entry).filter_map(Result::transpose).collect()
+}
+
+/// Add the entries that the host calls to a program, after its own functions.
+/// Gives the name of each, by that of its function, unless the host refuses
+/// one.
+pub fn add(
+    program: &mut c::Program,
+    library: usize,
+    host: &mut Host<'_>,
+) -> Result<FxMap<String, String>, Refused> {
+    let names = program.fns.names().skip(library).map(String::as_str);
+    let all = entries(&Functions::of(program), names, host)?;
+    let add = |(function, (name, sig, body)): (String, Entry)| {
+        program.fns.push((name.clone(), sig));
+        program.bodies.push((name.clone(), body));
+        (function, name)
+    };
+    Ok(all.into_iter().map(add).collect())
+}
+
+/// The position of the function with this name.
+type Position<'a> = dyn Fn(&str) -> Option<usize> + 'a;
+
+/// The functions of a program, by name.
+pub struct Functions<'a> {
+    program: &'a c::Program,
+    /// Where a session keeps each of the program's own.
+    kept: Option<&'a Position<'a>>,
+    all: std::cell::OnceCell<FxMap<&'a str, usize>>,
+}
+
+impl<'a> Functions<'a> {
+    pub fn of(program: &'a c::Program) -> Self {
+        Self {
+            program,
+            kept: None,
+            all: Default::default(),
+        }
+    }
+
+    pub(crate) fn kept(program: &'a c::Program, at: &'a Position<'a>) -> Self {
+        Self {
+            kept: Some(at),
+            ..Self::of(program)
+        }
+    }
+
+    pub fn signature(&self, name: &str) -> Option<&'a c::FnSig> {
+        let fns = &self.program.fns;
+        let row = match self.kept {
+            Some(at) => match at(name) {
+                Some(i) => fns.get(i),
+                None => fns.named(name),
+            },
+            None => {
+                let index = || fns.names().map(String::as_str).zip(0..).collect();
+                fns.get(*self.all.get_or_init(index).get(name)?)
+            }
+        };
+        row.map(|(_, sig)| sig)
+    }
+}
 
 /// How an entry's `needs` breaks `fn.entry.roots`: it may hold roots, by
 /// value, each at most once.
@@ -34,50 +122,25 @@ impl Roots {
 
 /// The host entry for `main`, given the Core names of `main` and of `std`'s
 /// `start`: `None` when `main` takes nothing, or takes a parameter that is
-/// not a root, which entry selection then reports on `main` itself.
+/// not a root, which entry selection then reports on `main` itself. With
+/// `any_result`, `main` can return any Copy value, as a test's report bridge
+/// does; the checker rejects a result that is not Copy.
 pub fn host_entry(
-    program: &c::Program,
+    functions: &Functions<'_>,
     main: &str,
-    start: &str,
-) -> Result<Option<(c::FnSig, c::Stmt)>, Roots> {
-    host_entry_of(program, main, main, start, false)
-}
-
-/// [`host_entry`] for a function `f` that returns any Copy value, as a
-/// test's report bridge does, and that the entry calls by the name
-/// `renamed`, so the entry can take `f`'s; the checker rejects a result
-/// that is not Copy.
-pub fn host_entry_returning(
-    program: &c::Program,
-    f: &str,
-    renamed: &str,
-    start: &str,
-) -> Result<Option<(c::FnSig, c::Stmt)>, Roots> {
-    host_entry_of(program, f, renamed, start, true)
-}
-
-fn host_entry_of(
-    program: &c::Program,
-    main: &str,
-    callee: &str,
     start: &str,
     any_result: bool,
 ) -> Result<Option<(c::FnSig, c::Stmt)>, Roots> {
-    let Some(main_sig) = program
-        .fns
-        .iter()
-        .find(|(n, _)| n == main)
-        .map(|(_, sig)| sig)
-    else {
+    let main_sig = functions.signature(main);
+    let Some(main_sig) = main_sig.filter(|sig| !sig.params.is_empty()) else {
         return Ok(None);
     };
-    let Some(c::FnResult::Owned {
+    let Some(grant) = functions.signature(start) else {
+        return Ok(None);
+    };
+    let c::FnResult::Owned {
         ty: c::Ty::Tuple { elems: roots, .. },
-    }) = program
-        .fns
-        .iter()
-        .find(|(n, _)| n == start)
-        .map(|(_, sig)| &sig.ret)
+    } = &grant.ret
     else {
         return Ok(None);
     };
@@ -94,7 +157,7 @@ fn host_entry_of(
             return Err(Roots::Once);
         }
     }
-    Ok(granting(main_sig, roots, callee, start, any_result))
+    Ok(granting(main_sig, roots, main, start, any_result))
 }
 
 /// The host entry once `main`'s parameters are known to be roots, each

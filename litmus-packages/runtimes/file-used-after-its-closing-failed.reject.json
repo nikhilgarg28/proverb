@@ -1,0 +1,17 @@
+{
+  "question": "Is a file still there if closing it gave an error?",
+  "spec": [
+    "std.io.close"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fs::File;\nuse std::io::IoError;\n\nfn again(f: File) -> Result<(), IoError> needs(&mut Suspend) {\n    match f.close() {\n        Ok(_) => Ok(()),\n        Err(_) => f.close(),\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`f`"
+  }
+}

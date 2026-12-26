@@ -1,0 +1,17 @@
+{
+  "question": "Can a function that may not wait use a global that another thread may be making?",
+  "spec": [
+    "static.lazy"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Lazy;\n\nfn table() -> [u32; 4] { [1, 2, 4, 8] }\n\nstatic TABLE: Lazy<[u32; 4]> = table;\n\nfn first() -> u32 needs(&Globals) { TABLE.get()[0] }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

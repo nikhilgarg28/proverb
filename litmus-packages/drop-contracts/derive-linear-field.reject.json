@@ -1,0 +1,17 @@
+{
+  "question": "Is a derived Drop rejected when a field is linear?",
+  "spec": [
+    "values.drop.derive"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, Fungible, !Discard)]\npub struct Seal { _seal: () }\npub struct Guard { slot: u32 }\nimpl Drop for Guard {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = Seal;\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let seal = Seal { _seal: () }; }\n}\n\n#[derive(Drop)]\npub struct Vault { seal: Seal }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot be discarded"
+  }
+}
