@@ -642,7 +642,8 @@ impl Tm {
     }
 
     /// Whether `found` holds of a constant the term names, at any depth,
-    /// the types its shapes are made of included. Stops at the first.
+    /// the types its shapes are made of included. A snapshot type is named
+    /// by its struct, enum or union. Stops at the first.
     pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
         match self {
             Tm::Const { name, .. } => found(name),
@@ -816,15 +817,13 @@ impl Tm {
 
 impl Shape {
     /// [`Tm::any_const`] of the types and propositions the shape is made
-    /// of. The names of its structs, enums, fields and variants are not
-    /// constants.
+    /// of, and of the structs, enums and unions whose snapshot types it
+    /// names. The names of its fields are not constants.
     pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_const(found)),
+            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_const(found)),
+            Shape::Named { name, args } => found(name) || args.iter().any(|a| a.any_const(found)),
         }
     }
 
@@ -843,12 +842,9 @@ impl Shape {
                     .map(|(name, x)| (name.clone(), x.put(f)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(name, x)| (name.clone(), x.put(f)))
-                    .collect(),
+                args: args.iter().map(|a| a.put(f)).collect(),
             },
         }
     }
@@ -856,10 +852,8 @@ impl Shape {
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.holes_into(out),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+            Shape::Record { fields, .. } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+            Shape::Named { args, .. } => args.iter().for_each(|a| a.holes_into(out)),
         }
     }
 }
@@ -880,12 +874,9 @@ impl Shape {
                     .map(|(f, x)| (f.clone(), x.subst(s)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
-                    .collect(),
+                args: args.iter().map(|a| a.subst(s)).collect(),
             },
         }
     }
@@ -908,12 +899,9 @@ impl Shape {
                     .map(|(j, (f, x))| (f.clone(), x.bind_names(names, d + j as u32)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(v, x)| (v.clone(), x.bind_names(names, d)))
-                    .collect(),
+                args: args.iter().map(|a| a.bind_names(names, d)).collect(),
             },
         }
     }
@@ -921,10 +909,8 @@ impl Shape {
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_var(p),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Named { args, .. } => args.iter().any(|a| a.any_var(p)),
         }
     }
 }
@@ -961,21 +947,24 @@ pub fn lower_closed(t: &Tm) -> Result<SharedTerm, String> {
 }
 
 /// [`lower_under`] in a program that declares `types`
-/// ([`super::kernel::lower_closed_at`]).
+/// ([`super::kernel::lower_closed_at`]), whose ids are `st`'s.
 pub fn lower_under_at(
+    st: &mut Store,
     types: super::lower::TypeDecls<'_>,
     names: &[String],
     t: &Tm,
 ) -> Result<Term, String> {
-    let mut st = Store::new();
-    let t = intern(&mut st, t)?;
-    super::kernel::lower_under_at(&mut st, types, names, t)
+    let t = intern(st, t)?;
+    super::kernel::lower_under_at(st, types, names, t)
 }
 
 /// [`lower_closed`] in a program that declares `types`
-/// ([`super::kernel::lower_closed_at`]).
-pub fn lower_closed_at(types: super::lower::TypeDecls<'_>, t: &Tm) -> Result<SharedTerm, String> {
-    let mut st = Store::new();
-    let t = intern(&mut st, t)?;
-    super::kernel::lower_closed_at(&mut st, types, t)
+/// ([`super::kernel::lower_closed_at`]), whose ids are `st`'s.
+pub fn lower_closed_at(
+    st: &mut Store,
+    types: super::lower::TypeDecls<'_>,
+    t: &Tm,
+) -> Result<SharedTerm, String> {
+    let t = intern(st, t)?;
+    super::kernel::lower_closed_at(st, types, t)
 }

@@ -77,11 +77,10 @@ pub fn read(text: &str) -> Result<Chapter13> {
     let prefix = library
         .as_ref()
         .map_or_else(|| c::prelude(), |l| &l.program);
-    let mut suffix = input.program;
+    let mut program = input.program.complete_after(&mut store, prefix);
     if let Some(fills) = input.fills {
-        suffix = suffix.filled(&mut store, &fills);
+        program = program.filled(&mut store, &fills);
     }
-    let program = suffix.after(prefix);
     let main = input.main.or_else(|| {
         program
             .bodies
@@ -145,7 +144,14 @@ pub fn elaborate(
             foreign: &source.foreign,
             program: program
                 .declarations_after(prefix)
-                .ok_or_else(|| invalid("the checked prefix changed"))?,
+                .ok_or_else(|| invalid("the checked prefix changed"))?
+                .without_snapshots(
+                    prefix
+                        .definitions
+                        .iter()
+                        .next_back()
+                        .map(|d| d.name.as_str()),
+                ),
         };
         let json = with_store(&mut store, || serde_json::to_string(&output)).map_err(invalid)?;
         println!("{json}");

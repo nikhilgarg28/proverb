@@ -191,7 +191,7 @@ fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
 
 /// The associated type `a` of the trait of `b`, at its arguments, at the
 /// concrete type `t`.
-fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> Ty {
+pub(super) fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> Ty {
     cx.close(
         &Ty::Assoc {
             r#trait: b.r#trait.clone(),

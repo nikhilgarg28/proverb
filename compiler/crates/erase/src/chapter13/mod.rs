@@ -819,21 +819,78 @@ impl From<Specialization> for Policy {
     }
 }
 
+impl Cx<'_> {
+    /// Whether a shared body can have `types` for `params`, whose bounds they
+    /// meet by `evidence`. The body also holds places of their associated
+    /// types: a closure that borrows a slice has one that is the slice.
+    pub(crate) fn fits_shared(
+        &self,
+        params: &[c::TyParam],
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        if types.iter().any(|t| self.has_descriptor(t)) {
+            return false;
+        }
+        if !params.iter().any(|p| self.brings_slices(&p.bounds)) {
+            return true;
+        }
+        let Ok(s) = ty::bind(params, types) else {
+            return false;
+        };
+        let evs = c::kernel::evidence_for(params, evidence);
+        params.iter().zip(types).all(|(p, t)| {
+            let own = c::kernel::lookup(&evs, p.name.as_str()).map_or(&[][..], |own| own);
+            bound_refs(self, p).iter().all(|b| {
+                let Ok(decl) = trait_decl(self, &b.r#trait) else {
+                    return false;
+                };
+                if decl.maybe_linear_assocs.is_empty() {
+                    return true;
+                }
+                let e: Vec<_> = self.brought_ev(p, own, b).into_iter().collect();
+                let b = bound_at(self, b, params, &s, &evs, &[]);
+                (decl.maybe_linear_assocs.iter())
+                    .all(|a| !self.has_descriptor(&data::assoc_at(self, &b, t, &e, a)))
+            })
+        })
+    }
+
+    /// Whether one of these traits, or of their supertraits, has an associated
+    /// type that can be a slice: one declared `?Discard`.
+    fn brings_slices(&self, bounds: &[c::Bound]) -> bool {
+        bounds.iter().any(|b| {
+            trait_decl(self, &b.r#trait).is_ok_and(|decl| {
+                !decl.maybe_linear_assocs.is_empty() || self.brings_slices(&decl.supers)
+            })
+        })
+    }
+
+    /// Whether a place of this type, or of a part of this tuple of places, is
+    /// held as a descriptor.
+    fn has_descriptor(&self, t: &c::Ty) -> bool {
+        match t {
+            c::Ty::Tuple { elems, .. } => elems.iter().any(|t| self.has_descriptor(t)),
+            _ => self.descriptor(t).unwrap_or(true),
+        }
+    }
+}
+
 impl Specialization {
     /// How an instance of a generic function is compiled.
     /// A function forced by [`Cx::constraints`] is compiled once per argument
     /// whatever the policy, and so is one without type parameters, whose
     /// instances differ only in the lengths of arrays. So is an instance at a
-    /// slice, text, or a struct around one: a shared body holds a place of
-    /// its parameter's type as one address, and such a place is an address
-    /// and a length.
+    /// slice, text, or a struct around one ([`Cx::fits_shared`]): a shared
+    /// body holds a place of its parameter's type as one address, and such a
+    /// place is an address and a length.
     pub(crate) fn compile(self, cx: &Cx<'_>, inst: &Instance) -> Compile {
-        let generic = |sig: std::borrow::Cow<'_, c::FnSig>| !sig.type_params.is_empty();
         let name = &inst.name;
-        if !cx.signature(name).is_some_and(generic)
-            || cx.forced(name)
-            || inst.types.iter().any(|t| cx.descriptor(t).unwrap_or(true))
-        {
+        let fits = |sig: std::borrow::Cow<'_, c::FnSig>| {
+            !sig.type_params.is_empty()
+                && cx.fits_shared(&sig.type_params, &inst.types, &inst.evidence)
+        };
+        if cx.forced(name) || !cx.signature(name).is_some_and(fits) {
             return Compile::Specialized;
         }
         match self {

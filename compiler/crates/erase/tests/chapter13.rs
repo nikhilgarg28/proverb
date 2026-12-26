@@ -328,7 +328,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         }}
     }))
     .unwrap();
-    let mut p = fixture.program.after(c::prelude());
+    let mut p = fixture.program.complete_after(&mut st, c::prelude());
     let leaf = p
         .bodies
         .iter()

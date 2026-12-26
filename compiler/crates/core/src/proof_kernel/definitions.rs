@@ -55,6 +55,9 @@ impl Definitions {
             false => self.0.push(d),
         }
     }
+    pub fn retain(&mut self, mut keep: impl FnMut(&Definition) -> bool) {
+        self.0.retain(|d| keep(d))
+    }
     pub fn truncate(&mut self, len: usize) {
         self.0.truncate(len)
     }

@@ -238,7 +238,7 @@ jobs:
           rm -rf ../litmus-chapter13
           ./.lake/build/bin/export chapter13 ../litmus-chapter13
           test -z "$(git status --porcelain -- ../litmus-chapter13)"
-      - name: Explicit proof terms, and std's own proofs, against Lean's kernel
+      - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build proof-kernel term-store proof-library)
@@ -246,6 +246,7 @@ jobs:
           cargo xtask diff-proof --fuzz 2000
           cargo xtask diff-store --fuzz 2000
           cargo xtask diff-library
+          cargo xtask diff-programs
       - name: The compiler's lexer, parser, name resolution and type checking against their Lean references
         working-directory: ${{ steps.validation.outputs.root }}
         run: |

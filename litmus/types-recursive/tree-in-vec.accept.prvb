@@ -7,7 +7,7 @@ use std::vec::Vec;
 #[derive(!Discard)]
 struct Tree {
     value: u32,
-    children: Vec<Tree>,
+    children: Vec<Tree, Malloc>,
 }
 
 fn leaf(x: u32) -> (t: Tree) gives(@(t.value === x)) {
