@@ -1,0 +1,17 @@
+//~ question: Is what is known of a struct's field forgotten after a loop that writes that field?
+//~ spec: logic.version, elab.join, core.check.join, core.check.loop, core.syntax.statements
+//~ rfc: 0125
+
+struct Point {
+    x: u32,
+    y: u32,
+}
+
+fn sweep(p: &mut Point, n: u32) needs(@(p.y === 1)) {
+    let mut i: u32 = 0;
+    while i < n {
+        p.y = i;
+        i = i + 1;
+    }
+    prove!(p.y === 1); //~ error[P0312]: cannot prove `(p.y === 1)`
+}
