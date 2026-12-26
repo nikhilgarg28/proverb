@@ -736,7 +736,8 @@ fn eligible_body(
                     | Value::Not(o)
                     | Value::ArrayRepeat(o)
                     | Value::Count(_, o)
-                    | Value::CharConversion(o) => operand(o)?,
+                    | Value::CharConversion(o)
+                    | Value::IsNull(o) => operand(o)?,
                     Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
