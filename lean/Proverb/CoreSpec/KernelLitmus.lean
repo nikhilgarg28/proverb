@@ -4494,7 +4494,7 @@ def logicFormCases (P : Program) : List TraitCase :=
     | .ok v, .ok t => { name := "shown_model", type := closePi types t, value := closeLam types v }
     | _, _ => { name := "shown_model", type := .sort 0, value := .sort 0 }
   -- `struct Marked<T> { b: bool }`
-  let marked : StructDecl := { name := "Marked", typeParams := [{ name := "T" }], fields := [("b", .bool)], plain := true }
+  let marked : StructDecl := { name := "Marked", typeParams := [{ name := "T" }], fields := [("b", .bool)], plain := true, copy := true }
   let markedOf (T : Ty) : Ty := .named "Marked" [T] [] []
   let structs := [wrapDecl, shown, marked]
   let shownOf (T : Ty) : Ty := .named "Shown" [T] [] []

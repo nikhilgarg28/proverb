@@ -23,6 +23,10 @@ struct Wrap<T> { v: T }
 #[plain]
 struct Shown<T> { v: T }
 
+#[plain]
+#[copy]
+struct Marked<T> { b: bool }
+
 enum Opt { None, Some(bool) }
 
 trait Flag {

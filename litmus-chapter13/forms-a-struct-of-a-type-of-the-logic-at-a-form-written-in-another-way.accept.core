@@ -23,6 +23,10 @@ struct Wrap<T> { v: T }
 #[plain]
 struct Shown<T> { v: T }
 
+#[plain]
+#[copy]
+struct Marked<T> { b: bool }
+
 enum Opt { None, Some(bool) }
 
 trait Flag {
@@ -57,7 +61,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: Ptr<Nat>) -> (result: val Ptr<Nat>) {
+fn main(x: Marked<Nat>) -> (result: val Marked<Nat>) {
     return (copy x)
 }
 
