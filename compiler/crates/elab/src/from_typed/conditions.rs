@@ -320,7 +320,7 @@ struct Decided<T> {
 /// The branch of a compound condition that more than one path reaches.
 struct Shared {
     j: String,
-    listed: Vec<(String, String)>,
+    listed: Vec<c::Listed>,
     params: Vec<(String, c::LogicalTy)>,
     /// What is saved for the kept bindings before its code, and where that
     /// starts.
@@ -332,7 +332,7 @@ struct Shared {
 impl Shared {
     /// Its statement, which goes before the tests that jump to it, and what
     /// it writes.
-    fn frame(self) -> (Frame, BTreeSet<String>) {
+    fn frame(self) -> (Frame, Writes) {
         let (arm, written) = self.path.arm();
         let mut code = self.saved;
         code.extend(arm.frames);
@@ -752,9 +752,9 @@ impl<'b> Body<'b> {
                 |fx| other(fx, proof),
             )?;
             rest = joined;
-            self.seg.written.extend(wrote);
+            self.seg.written.extend(&wrote);
         }
-        self.seg.written.extend(written.iter().cloned());
+        self.seg.written.extend(&written);
         if went_on.is_empty() {
             self.seg.tail = Some(rest);
             return Ok(None);
@@ -1051,10 +1051,10 @@ impl<'b> Body<'b> {
         match (shared, arrivals.as_slice()) {
             // the code after the `if` stands in the shared branch
             (Some(shared), [arrival]) if !single_ends => {
-                self.seg.written.extend(tests.path.written);
+                self.seg.written.extend(&tests.path.written);
                 let tail = match single {
                     Some((arm, writes)) => {
-                        self.seg.written.extend(writes);
+                        self.seg.written.extend(&writes);
                         arm.close()
                     }
                     None => tests.path.tail.expect("the tests end"),
@@ -1069,7 +1069,7 @@ impl<'b> Body<'b> {
                 self.seg.frames.extend(shared.saved);
                 self.stand(&shared.start);
                 let (arm, writes) = shared.path.arm();
-                self.seg.written.extend(writes.iter().cloned());
+                self.seg.written.extend(&writes);
                 self.only_branch(j, arm, arrival, &writes)
             }
             // it stands in the one branch that finishes, or nowhere
@@ -1079,7 +1079,7 @@ impl<'b> Body<'b> {
                 let Some((arm, writes)) = single else {
                     return Ok(());
                 };
-                self.seg.written.extend(writes.iter().cloned());
+                self.seg.written.extend(&writes);
                 match arrivals {
                     [arrival] => self.only_branch(j, arm, arrival, &writes),
                     _ => {
@@ -1092,14 +1092,14 @@ impl<'b> Body<'b> {
                 let mut path = tests.path;
                 if let Some((frame, writes)) = shared.map(Shared::frame) {
                     path.frames.insert(0, (self.at, frame));
-                    path.written.extend(writes);
+                    path.written.extend(&writes);
                 }
                 if let Some((arm, writes)) = single {
                     path.tail = Some(arm.close());
-                    path.written.extend(writes);
+                    path.written.extend(&writes);
                 }
                 let (arm, written) = path.arm();
-                self.seg.written.extend(written.iter().cloned());
+                self.seg.written.extend(&written);
                 self.join(j, &scope, arrivals, &written, arm.close())
             }
         }
@@ -1184,7 +1184,7 @@ impl<'b> Body<'b> {
     fn go_on(&mut self, tests: Tests) {
         self.stand(&tests.end);
         self.seg.frames.extend(tests.path.frames);
-        self.seg.written.extend(tests.path.written);
+        self.seg.written.extend(&tests.path.written);
         self.seg.tail = tests.path.tail;
     }
 
@@ -1193,7 +1193,7 @@ impl<'b> Body<'b> {
     fn push_shared(&mut self, shared: Option<Shared>) {
         if let Some(shared) = shared {
             let (frame, written) = shared.frame();
-            self.seg.written.extend(written);
+            self.seg.written.extend(&written);
             self.push(frame);
         }
     }

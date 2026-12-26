@@ -2,7 +2,8 @@
   "question": "On x86-64, is anything known of the bytes above the one that `mov8` writes into a register that nothing had written?",
   "spec": [
     "asm.reg.read",
-    "asm.instr"
+    "asm.instr",
+    "asm.instr.text"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
