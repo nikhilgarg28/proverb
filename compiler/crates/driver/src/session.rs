@@ -106,7 +106,7 @@ impl Session {
     }
 
     /// Get the standard library ready, before a command uses any target.
-    /// Read and hash the running executable once, in parallel with that.
+    /// Identify the running executable once, in parallel with that.
     /// Never trust path, size or timestamp as identity.
     pub(crate) fn begin(
         &mut self,
@@ -117,7 +117,7 @@ impl Session {
             return Ok(());
         }
         if !proverb_sysroot::prepare_session(target, trace, || {
-            trace.measure("identity", 0, crate::cache::session_identity);
+            trace.measure("identity", 0, crate::cache::compiler);
         }) {
             trace.measure("identity", 0, crate::cache::compiler);
             trace.measure("prelude", 0, proverb_core::chapter13::prelude_store);

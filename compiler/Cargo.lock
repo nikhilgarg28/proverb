@@ -66,8 +66,6 @@ dependencies = [
  "cfg-if",
  "constant_time_eq",
  "cpufeatures 0.3.1",
- "memmap2",
- "rayon-core",
 ]
 
 [[package]]
@@ -974,6 +972,7 @@ dependencies = [
  "jitter-store",
  "libc",
  "mimalloc",
+ "object",
  "proverb-backend-c",
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
@@ -993,7 +992,6 @@ dependencies = [
  "proverb-typed",
  "proverb-types",
  "proverb-work",
- "rayon-core",
  "rustix",
  "semver",
  "serde",

@@ -56,80 +56,66 @@ pub(crate) fn proof_search(cache: Option<&TargetCache>) -> proverb_elab::from_ty
     proverb_elab::from_typed::FactSearch
 }
 
-// A rebuild can replace the path while this revision is running.
-// /proc/self/exe pins the running executable on Linux. A private scoped
-// pool lets BLAKE3 split the exact same stream across available CPUs.
-// Its workers have exited before Jitter can fork a test process.
-#[cfg(target_os = "linux")]
-fn parallel_image(path: &Path, workers: usize) -> Option<Digest> {
-    if workers < 2 {
-        return None;
-    }
-    rayon_core::ThreadPoolBuilder::new()
-        .num_threads(workers.min(4))
-        .build_scoped(
-            |worker| worker.run(),
-            |pool| pool.install(|| mapped_identity(path)),
-        )
-        .ok()?
-}
-
-#[cfg(target_os = "linux")]
-fn mapped_identity(path: &Path) -> Option<Digest> {
-    let mut hash = blake3::Hasher::new();
-    hash.update_mmap_rayon(path).ok()?;
-    Some(*hash.finalize().as_bytes())
-}
-
+/// Tells builds of the compiler apart, so that one never reads what another
+/// stored.
 pub(crate) fn compiler() -> Option<Digest> {
-    compiler_identity(false)
-}
-
-/// Called only on a scoped startup worker, before Jitter may fork.
-pub(crate) fn session_identity() -> Option<Digest> {
-    compiler_identity(true)
-}
-
-fn compiler_identity(_pooled: bool) -> Option<Digest> {
-    static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
-    *EXECUTABLE_DIGEST.get_or_init(|| {
+    static IDENTITY: OnceLock<Option<Digest>> = OnceLock::new();
+    *IDENTITY.get_or_init(|| {
+        // A rebuild can replace the file while this process runs. On Linux
+        // this path still names the one that runs.
         #[cfg(target_os = "linux")]
-        let path = Path::new("/proc/self/exe");
-        #[cfg(target_os = "linux")]
-        if let Some(digest) = if _pooled {
-            mapped_identity(path)
-        } else {
-            parallel_image(
-                path,
-                std::thread::available_parallelism().map_or(1, usize::from),
-            )
-        } {
-            return Some(digest);
-        }
+        let path = PathBuf::from("/proc/self/exe");
         #[cfg(not(target_os = "linux"))]
         let path = std::env::current_exe().ok()?;
-        let mut hash = blake3::Hasher::new();
-        hash.update_reader(File::open(path).ok()?).ok()?;
-        Some(*hash.finalize().as_bytes())
+        image_identity(&path)
     })
 }
 
-#[cfg(all(test, target_os = "linux"))]
+/// The linker's digest of an executable, or else a digest of all of it. A
+/// compiler has tens of megabytes, and most linkers have digested them once.
+fn image_identity(path: &Path) -> Option<Digest> {
+    let mut hash = blake3::Hasher::new();
+    if let Some(id) = build_id(path) {
+        hash.update(b"build-id").update(&id);
+    } else {
+        hash.update_reader(File::open(path).ok()?).ok()?;
+    }
+    Some(*hash.finalize().as_bytes())
+}
+
+fn build_id(path: &Path) -> Option<Vec<u8>> {
+    use object::Object;
+    let image = object::ReadCache::new(File::open(path).ok()?);
+    let image = object::File::parse(&image).ok()?;
+    image.build_id().ok()?.map(<[u8]>::to_vec)
+}
+
+#[cfg(test)]
 #[test]
-fn parallel_identity_matches_reader_and_detects_replacement() {
+fn an_image_is_known_by_its_build_id_or_its_content() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("image");
-    let mut data = vec![42u8; 3 * 1024 * 1024 + 123];
-    fs::write(&path, &data).unwrap();
-    let first = parallel_image(&path, 4).unwrap();
-    assert_eq!(parallel_image(&path, 2), Some(first));
+    let identity = |data: &[u8]| {
+        fs::write(&path, data).unwrap();
+        image_identity(&path).unwrap()
+    };
+    // Without a build id every byte counts.
+    let mut data = vec![42u8; 1024 * 1024 + 123];
+    let first = identity(&data);
     assert_eq!(first, *blake3::hash(&data).as_bytes());
-    assert_eq!(parallel_image(&path, 1), None);
     data[12345] ^= 1;
-    fs::write(&path, &data).unwrap();
-    let second = parallel_image(&path, 2).unwrap();
-    assert_ne!(first, second);
-    assert_eq!(second, *blake3::hash(&data).as_bytes());
+    assert_ne!(first, identity(&data));
+
+    // Any build id replaces the content, and another id is another compiler.
+    let own = std::env::current_exe().unwrap();
+    if let Some(id) = build_id(&own) {
+        let mut image = fs::read(&own).unwrap();
+        let first = identity(&image);
+        assert_eq!(image_identity(&own), Some(first));
+        let at = image.windows(id.len()).position(|w| w == id).unwrap();
+        image[at] ^= 1;
+        assert_ne!(first, identity(&image));
+    }
 }
 
 pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {

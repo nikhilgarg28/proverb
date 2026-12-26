@@ -32,6 +32,7 @@ proverb-c-headers = { path = "../c_headers" }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 serde = { version = "1", features = ["derive"] }
 blake3 = "1"
+object = { version = "0.40", default-features = false, features = ["read_core", "std", "elf", "macho", "pe"] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
 semver = "1"
@@ -51,10 +52,6 @@ proverb-testkit = { path = "../testkit" }
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 libc = "0.2"
 jitter = { path = "../../../jitter" }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-rayon-core = "1"
-blake3 = { version = "1", features = ["mmap", "rayon"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "net", "param", "process", "stdio", "time"] }
