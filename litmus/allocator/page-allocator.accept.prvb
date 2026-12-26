@@ -13,7 +13,8 @@ use std::ffi::c_void;
 use std::mem::Ptr;
 use std::perm::Heap;
 
-const LIBC: AllocId = AllocId::named(1);
+struct Libc {}
+const LIBC: AllocId = AllocId::of<Libc>();
 
 use "stdlib.h" {
     trusted "aligned_alloc(3): size fresh bytes at the alignment, or null"
