@@ -1359,6 +1359,7 @@ version = "0.0.0"
 dependencies = [
  "hashbrown 0.17.2",
  "memmap2",
+ "smallvec",
 ]
 
 [[package]]
@@ -1383,6 +1384,7 @@ dependencies = [
  "proverb-store",
  "proverb-target",
  "proverb-types",
+ "proverb-work",
  "rayon-core",
  "serde",
  "serde_json",

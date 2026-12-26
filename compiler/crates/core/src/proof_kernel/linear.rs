@@ -3,7 +3,7 @@
 //! to compute what `lean/Proverb/LinearCertificate.lean` defines, which
 //! proves `Lin.holds`, that a statement whose steps check is true.
 //! `cargo xtask diff-proof` compares the two.
-use super::{Id, Kernel, Node};
+use super::{Id, Kernel, Node, PAYLOADS};
 use num_bigint::{BigInt, BigUint};
 use num_traits::{CheckedAdd, CheckedMul, CheckedSub, Euclid, Num};
 
@@ -86,7 +86,8 @@ impl Kernel {
                 // under the atoms after it and the facts so far
                 Word::Atom(i) => {
                     let binders = atoms - 1 - i + facts.len();
-                    self.intern(Node::Bound(binders.try_into().ok()?))
+                    let index = u32::try_from(binders).ok().filter(|i| *i < PAYLOADS)?;
+                    self.intern(Node::Bound(index))
                 }
                 Word::Succ => {
                     let a = sums.pop()?;

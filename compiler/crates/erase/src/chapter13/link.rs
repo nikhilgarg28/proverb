@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use super::body::{LocalSlots, Lowered, TableAt, lower, thunk_abi};
 use super::data;
 use super::mentions::Mentions;
-use super::ty::{RTy, RTyKind};
+use super::ty::{ClosedType, RTy, RTyKind};
 use super::{
     Compile, Cx, Entries, Instance, InstanceKey, Key, Policy, Table, runtime_members, trait_decl,
     unsupported,
@@ -35,7 +35,7 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<
     })?;
     let slots = &mut item.slots;
     slots.receivers = (slots.tables.iter())
-        .map(|(_, t, _)| cx.rty(t))
+        .map(|(_, t, evidence)| cx.closed_type(t, evidence))
         .collect::<Result<_>>()?;
     if !matches!(&*inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
@@ -111,9 +111,9 @@ pub(super) struct Index {
     sources: FxMap<String, usize>,
     // Compare complete bounds within a receiver's bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
-    tables: FxMap<RTy, Tables>,
+    tables: FxMap<ClosedType, Tables>,
     /// Each table by its receiver and data slot.
-    tabled: Mentions<(RTy, usize)>,
+    tabled: Mentions<(ClosedType, usize)>,
     families: FxMap<Name, Family>,
 }
 
@@ -276,14 +276,14 @@ struct Drawing {
 }
 
 impl Drawing {
-    fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, rt: &RTy) -> Result<Self> {
+    fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, receiver: &ClosedType) -> Result<Self> {
         let key = match table {
-            Table::Record => super::DataKey::Record(*rt),
-            Table::Members(b) => super::DataKey::members(cx.st, *rt, b)?,
+            Table::Record => super::DataKey::Record(receiver.clone()),
+            Table::Members(b) => super::DataKey::members(cx.st, receiver.clone(), b)?,
         };
         Ok(Self {
             symbol: key.symbol(),
-            recipe: data::table(cx, table, t, evidence, *rt)?,
+            recipe: data::table(cx, table, t, evidence, receiver)?,
         })
     }
 }
@@ -292,33 +292,36 @@ impl Drawing {
 /// first worker that lowers such a body. The collector is a single thread,
 /// and all it has to do then is to give them slots.
 #[derive(Default)]
-struct Drawings(Mutex<FxMap<RTy, Vec<(Table, Slot)>>>);
+struct Drawings(Mutex<FxMap<ClosedType, Vec<(Table, Slot)>>>);
 
 /// Locked until the table is made.
 type Slot = Arc<Mutex<Option<Result<Drawing>>>>;
 
 impl Drawings {
     fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
-        for (at, rt) in l.tables.iter().zip(&l.receivers) {
+        for (at, receiver) in l.tables.iter().zip(&l.receivers) {
             let (table, ..) = at;
             let slot = Slot::default();
             let mut value = slot.lock().unwrap();
             {
                 let mut made = self.0.lock().unwrap();
-                let made = made.entry(*rt).or_default();
+                let made = made.entry(receiver.clone()).or_default();
                 if made.iter().any(|(other, _)| other == table) {
                     continue;
                 }
                 made.push((table.clone(), slot.clone()));
             }
-            *value = Some(Drawing::new(cx, at, rt));
+            *value = Some(Drawing::new(cx, at, receiver));
         }
     }
 
-    fn take(&self, table: &Table, rt: &RTy) -> Option<Result<Drawing>> {
+    fn take(&self, table: &Table, receiver: &ClosedType) -> Option<Result<Drawing>> {
         let slot = {
             let made = self.0.lock().unwrap();
-            let (_, slot) = made.get(rt)?.iter().find(|(other, _)| other == table)?;
+            let (_, slot) = made
+                .get(receiver)?
+                .iter()
+                .find(|(other, _)| other == table)?;
             slot.clone()
         };
         slot.lock().unwrap().take()
@@ -539,21 +542,26 @@ impl<'a, 'p> Linker<'a, 'p> {
             }
         }
         let tables = (l.tables.iter().zip(&l.receivers))
-            .map(|(at, rt)| self.table(at, rt, pending))
+            .map(|(at, receiver)| self.table(at, receiver, pending))
             .collect::<Result<_>>()?;
         Ok(Imports { callees, tables })
     }
 
-    fn table(&mut self, at: &TableAt, rt: &RTy, pending: &mut Pending<Job>) -> Result<usize> {
+    fn table(
+        &mut self,
+        at: &TableAt,
+        receiver: &ClosedType,
+        pending: &mut Pending<Job>,
+    ) -> Result<usize> {
         let (table, _, evidence) = at;
-        if let Some(found) = self.index.tables.get(rt)
+        if let Some(found) = self.index.tables.get(receiver)
             && let Some((_, slot, _)) = found.iter().find(|(b, ..)| b == table)
         {
             return Ok(*slot);
         }
-        let drawing = match self.drawings.and_then(|made| made.take(table, rt)) {
+        let drawing = match self.drawings.and_then(|made| made.take(table, receiver)) {
             Some(drawing) => drawing?,
-            None => Drawing::new(self.cx, at, rt)?,
+            None => Drawing::new(self.cx, at, receiver)?,
         };
         let Drawing { symbol, recipe } = drawing;
         let entries = recipe.entries();
@@ -574,8 +582,10 @@ impl<'a, 'p> Linker<'a, 'p> {
             family.tables.push((slot, members));
         }
         let tabled = &mut self.index.tabled;
-        tabled.add(&(*rt, slot), |each| table.names(rt, evidence, each));
-        let tables = self.index.tables.entry(*rt).or_default();
+        tabled.add(&(receiver.clone(), slot), |each| {
+            table.names(receiver, evidence, each)
+        });
+        let tables = self.index.tables.entry(receiver.clone()).or_default();
         tables.push((table.clone(), slot, evidence.as_slice().into()));
         Ok(slot)
     }
