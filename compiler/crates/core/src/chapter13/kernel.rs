@@ -5126,6 +5126,10 @@ impl<'p> Kernel<'p> {
             };
             return matches!(es, [e] if self.proves_bound(st, e, &ts[0], &b));
         };
+        // the classes that the default asks beyond the trait's
+        if !(fs.type_params.iter().zip(ts)).all(|(q, u)| self.has_classes(st, q, u)) {
+            return false;
+        }
         let types: Vec<(String, Ty)> = fs
             .type_params
             .iter()

@@ -970,8 +970,21 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
       match (segments f t).1.back?.bind (tf.names[·]?) with
       | some (.builtin "prim" "usize") => true
       | _ => false
+    -- the classes that the declaration's `where` clause asks of it
+    let asked := (((f.child n "WhereClause").map f.nodes).getD #[]).flatMap fun pred =>
+      let subject := (f.child pred "PathType").bind fun p =>
+        let names := (segments f p).1
+        if names.size == 1 then names.back?.bind (tf.names[·]?) else none
+      match subject with
+      | some (.loc d "generic") => if d != generic.decl then #[] else
+        (((f.child pred "Bounds").map f.nodes).getD #[]).filter fun b =>
+          match ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (tf.names[·]?) with
+          | some (.builtin _ c) | some (.planned _ c) => ["Copy", "Discard", "Send"].contains c
+          | _ => false
+      | _ => #[]
     { generic with kind := if generic.kind == .const then (if isUsize then .const else .other)
                            else if logical then .logical else .type,
+                   boundNodes := generic.boundNodes ++ asked
                    closed }
 
 /-- Why a written const argument gives no number: another expression is

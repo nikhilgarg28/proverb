@@ -128,19 +128,20 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
     -- dropped freely
     if g.kind != .type then return {name := parameter false i,copy := true,discard := true}
     let mut copy := false
-    let mut discard := true
+    let mut discard := !g.maybeLinear
     let mut send := !g.maybeLocal
     for b in g.boundNodes do
       let some path := f.child b "PathType" | continue
       let some tok := (segments f path).1.back? | continue
       match tf.names[tok]? with
-      | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true
-      | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
-        if f.has b "Question" then discard := false
-      | some (.builtin _ "Send") | some (.planned _ "Send") =>
-        if f.has b "Question" then send := false
+      -- a `Copy` type is `Discard` (`types.class.copy`)
+      | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true; discard := true
+      -- the nodes of a `where` clause come last: a class asked there holds
+      -- although the declaration's own bound said `?`
+      | some (.builtin _ "Discard") | some (.planned _ "Discard") => discard := !f.has b "Question"
+      | some (.builtin _ "Send") | some (.planned _ "Send") => send := !f.has b "Question"
       | _ => pure ()
-    return {name := parameter false i,copy := copy || g.copyClass,discard := discard && !g.maybeLinear,send}
+    return {name := parameter false i,copy := copy || g.copyClass,discard,send}
 
 /-- Every written requirement is represented or stops the affected component.
 An unsupported candidate is never dropped so that another candidate can win.
@@ -181,8 +182,9 @@ private def genericBounds (w : World) (sc : TyScope) (traitScope : Bool) (logica
   return result
 
 /-- The trait bounds of a declaration's `where` clause, whatever their
-receivers. A class there has no trait application, so it stops the
-component. -/
+receivers. A class of a parameter is among that parameter's bounds
+(`genericsOf`, `collectFn`). One of any other type has no trait application,
+so it stops the component. -/
 private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Proverb.TraitApplication) := do
   let tf := w.files[sc.file]!
   let f := tf.src
@@ -194,7 +196,10 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
     for b in nodes do
       let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
       match name with
-      | some (.builtin ..) | some (.planned ..) => throw "unrepresented class requirement in a where clause"
+      | some (.builtin _ c) | some (.planned _ c) =>
+        let ofParameter := match readTy w sc r with | .param _ => true | _ => false
+        unless ofParameter && ["Copy","Discard","Send"].contains c && !f.has b "Question" do
+          throw "unrepresented class requirement in a where clause"
       | _ => pure ()
     result := result ++ (← bounds w sc (readTy w sc r) nodes false)
   return result
@@ -221,6 +226,16 @@ private partial def logicalReceiver (w : World) : Ty → Bool
   | .adt k _ => (w.adts[k]?).any fun a => hasClass w a.file a.node "Logical"
   | _ => false
 
+/-- A trait's `Self` has no implicit `Discard`, but an explicit class bound
+holds, and a `Copy` type is `Discard`. -/
+private def selfDiscard (w : World) (fi : Nat) (g : Generic) : Bool :=
+  let tf := w.files[fi]!
+  g.boundNodes.any fun b =>
+    let tok := (tf.src.child b "PathType").bind fun path => (segments tf.src path).1.back?
+    !tf.src.has b "Question" && (tok.bind (tf.names[·]?)).any fun d => match d with
+      | .builtin _ "Discard" | .planned _ "Discard" | .builtin _ "Copy" | .planned _ "Copy" => true
+      | _ => false
+
 /-- Keep original binder positions when separating types and value indices. -/
 private def binders (w : World) (fi : Nat) (gs : Array Generic) (traitScope := false) :
     Except String (List Proverb.TypeParameter × List String) := do
@@ -229,13 +244,7 @@ private def binders (w : World) (fi : Nat) (gs : Array Generic) (traitScope := f
   let indices := gs.zipIdx.filterMap fun (g,i) =>
     if g.kind == .logical then some (parameter traitScope i) else none
   let ps := (ps.zip slots.toList).map fun (p,g,i) =>
-    -- Self has no implicit Discard, but an explicit class bound holds.
-    let discard := if traitScope && i == 0 then g.boundNodes.any fun b =>
-      let f := w.files[fi]!.src
-      let tok := (f.child b "PathType").bind fun path => (segments f path).1.back?
-      !f.has b "Question" && (tok.bind (fun t => w.files[fi]!.names[t]?)).any
-        (fun d => match d with | .builtin _ "Discard" | .planned _ "Discard" => true | _ => false)
-      else p.discard
+    let discard := if traitScope && i == 0 then selfDiscard w fi g else p.discard
     {p with name := parameter traitScope i, discard}
   return (ps, indices.toList)
 
@@ -798,7 +807,9 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
   let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
   discard <| validate.run (start w)
   let ps ← parameters w calleeScope.file calleeScope.generics
-  let ps := ps.zipIdx.map fun (p,i) => {p with discard := if traitScope && i == 0 then false else p.discard}
+  let ps := match ps, calleeScope.generics[0]? with
+    | p :: rest, some g => (if traitScope then {p with discard := selfDiscard w calleeScope.file g} else p) :: rest
+    | ps, _ => ps
   let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,({copy := p.copy,discard := p.discard,send := p.send} : Asked))
   -- every type meets `Model` (`types.logical.model`): it asks nothing
   let required := (requirements.filter fun b => !metByEvery w b.key).map fun b => {b with
@@ -837,10 +848,13 @@ def instanceClasses (w : World) (scope : TyScope) (declared : Array TraitApplica
   let tf := w.files[i.file]!
   let f := tf.src
   let represented := ((f.child i.node "WhereClause").map f.nodes).getD #[] |>.all fun p =>
+    let ofParameter := (f.child p "PathType").any fun t => match readTy w sc t with | .param _ => true | _ => false
     ((f.child p "Bounds").map f.nodes).getD #[] |>.all fun b =>
       let tok := (f.child b "PathType").bind fun t => (segments f t).1.back?
       match tok.bind (fun n => tf.names[n]?) with
       | some (.item key) => w.kinds[key]? == some "TraitItem"
+      | some (.builtin _ c) | some (.planned _ c) =>
+        ofParameter && ["Copy","Discard","Send"].contains c && !f.has b "Question"
       | _ => false
   -- The matched head and the recursive prerequisites keep all arguments.
   -- Only type parameters carry Copy or Discard obligations. Project them
@@ -855,8 +869,6 @@ def instanceClasses (w : World) (scope : TyScope) (declared : Array TraitApplica
 def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (callee : FnSig) (actual : Array Ty) : Except String (Option RequirementFailure) := do
   if actual.size != callee.generics.size then throw "unresolved generic argument count"
-  if (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
-    throw "unrepresented function prerequisites"
   -- Preserve the full declaration and inferred arguments. Only the
   -- ordinary requirement query can omit unused receiver value indices.
   let arity := callee.generics.size - callee.unusedIndices
@@ -864,15 +876,17 @@ def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplic
     file := callee.file,generics := callee.generics.extract 0 arity
     selfTy := callee.owner,traitContext := callee.traitContext}
   let traitScope := callee.traitOwner.isSome
+  discard <| (whereBounds w {calleeScope with generics := callee.generics} callee.node).run (start w)
   applicationRequirements w scope declared calleeScope traitScope callee.bounds (actual.extract 0 arity)
 
 /-- Check the supplied arguments independently of the nominal's field representation.
 For example the implicit Discard requirement applies even to an empty enum. -/
 def nominalRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (a : Adt) (actual : Array Ty) : Except String (Option RequirementFailure) := do
-  if actual.size != a.generics.size || (w.files[a.file]!.src.child a.node "WhereClause").isSome then
-    throw "unrepresented nominal requirements"
   let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+  let (written,_) ← (whereBounds w sc a.node).run (start w)
+  if actual.size != a.generics.size || !written.isEmpty then
+    throw "unrepresented nominal requirements"
   applicationRequirements w scope declared sc false (boundsOf w sc) actual
 
 #guard (decode false (.named (atomName "usize"))).toOption == some (.int "usize")

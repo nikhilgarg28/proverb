@@ -134,7 +134,7 @@ def main (args : List String) : IO UInt32 := do
       let tasks := chosen.map fun (name, fixture) => (name, Task.spawn fun _ => do
         let f ← fixture ()
         let kind := if !f.accept then "reject"
-          else if CoreSpec.Kernel.InstanceLitmus.onlyChecked.contains name then "check"
+          else if (CoreSpec.Kernel.InstanceLitmus.onlyChecked ++ CoreSpec.Kernel.KernelLitmus.onlyChecked).contains name then "check"
           else "accept"
         pure (kind, (Lean.toJson f).compress, CoreSpec.Print.program f.program))
       for (name, task) in tasks do

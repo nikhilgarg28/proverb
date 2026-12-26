@@ -5692,7 +5692,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
                 let ty = self.show(arguments[i]);
                 let p = &callee.generics[i];
-                let why = if class == "Send" || class == "Discard" && p.bound_nodes.is_empty() {
+                let default = class == "Send" || class == "Discard" && p.bound_nodes.is_empty();
+                let decl = self.cx.reader.node(callee.file, callee.node);
+                let why = if default
+                    && !crate::items::asked_in_where(&self.cx.reader, callee.file, decl, p, class)
+                {
                     format!("`{}` requires `{class}` by default", p.name)
                 } else {
                     format!("`{}` requires `{class}`", p.name)

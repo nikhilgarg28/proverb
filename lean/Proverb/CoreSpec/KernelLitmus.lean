@@ -1066,9 +1066,8 @@ def defaultCases : List TraitCase :=
   [ { base with name := "a member called where the implementation uses the default" },
     { base with name := "a default body that does not take Self first"
                 fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig [])], expect := "core.check.trait" },
-    { base with name := "a default body whose Self may not be linear"
-                fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig [{ name := "Self", bounds := ["Dflt"] }])],
-                expect := "core.check.trait" },
+    { base with name := "a default body that asks Discard of Self, at a type with it"
+                fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig [{ name := "Self", bounds := ["Dflt"] }])] },
     { base with name := "a default body for something that is not a member"
                 traits := [{ dfltTrait [("get", "dflt_get"), ("other", "dflt_get")] with }], expect := "core.check.trait" },
     { base with name := "an implementation that names no function for a member with no default"
@@ -3018,7 +3017,7 @@ def classCases : List TraitCase :=
       { name := "List", typeParams := ps, fields := [("v", T), ("next", .ptr (s1 "List" T))], plain := true },
       { name := "Grow", typeParams := ps, fields := [("v", T), ("next", .ptr (s1 "Grow" (.tuple [T, T])))], plain := true },
       -- `struct OutOf<T: Give> { v: T::Out }`
-      { name := "OutOf", typeParams := [{ name := "T", bounds := ["Give"] }], fields := [("v", .assoc "Give" "Out" [T] [] [])], plain := true } ]
+      { name := "OutOf", typeParams := [{ name := "T", bounds := ["Give"] }], fields := [("v", .assoc "Give" "Out" [T] [] [.bound T 0 []])], plain := true } ]
   -- `trait Give: ?Send { type Out: ?Send; fn get(x: &Self) -> bool; }`
   let give : TraitDecl :=
     { name := "Give", maybeLocal := true, interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"]
@@ -3075,6 +3074,23 @@ def classCases : List TraitCase :=
       body := .var "r" .bool (.assign (loc "r")
         (.call { callee := .member "Give" [s1 "Hold" A] "get", evidence := [.impl "give_hold" [A] [] []] } [.shr (loc "p")] [] [] [])
         (.ret (.copy (loc "r")) [])), expect }
+  -- `trait Last { fn last(self) -> Self { self } }`, whose default may ask
+  -- more of `Self` (`where Self: ..`), called at `A`
+  let ends (name : String) (mark : TyParam) (A : Ty) (expect : String) (local_ := true) : TraitCase :=
+    let own : Bound := "Last"
+    let self : TyParam := { mark with name := "Self", bounds := [own] }
+    let sig (ps : List TyParam) : Sig := { typeParams := ps, params := [("x", .val, .param "Self")], ret := .owned (.param "Self") }
+    { name, structs, oneThread := some "OneThread"
+      traits := [{ name := "Last", maybeLocal := local_, interface := .lam (.sort 1) boolTy
+                   members := [("last", sig [])], defaults := [("last", "dflt_last")] }]
+      impls := [flagImpl, { name := "last_it", ty := A, trait := "Last", witness := star }]
+      fns := [("pair_get", pairGetSig), ("dflt_last", sig [self])]
+      bodies := [("pair_get", pairGetBody), ("dflt_last", .ret (if mark.copy then .copy (loc "x") else .move (loc "x")) [])]
+      sig := { params := [("x", .val, A)], ret := .owned A }
+      body := .var "r" A (.assign (loc "r")
+        (.call { callee := .member "Last" [A] "last", evidence := [.impl "last_it" [] [] []] } [.val (take A)] [] [] [])
+        (.ret (match take A with | .copy _ => .copy (loc "r") | _ => .move (loc "r")) [])), expect }
+  let any : TyParam := { name := "T", maybeLinear := true, maybeLocal := true }
   [ at_ "a type parameter at a type with Send" send .bool "ok",
     at_ "a type parameter at OneThread" send one no,
     at_ "a type parameter at a struct that holds a OneThread" send stay no,
@@ -3121,6 +3137,14 @@ def classCases : List TraitCase :=
     work "an associated type without Send, marked ?Send" ({ · with maybeLocalAssocs := ["Job"] }) .bool .bool stay "ok",
     work "a mark for an associated type the trait lacks" ({ · with maybeLocalAssocs := ["Jab"] }) .bool .bool .bool "core.check.trait",
     work "a mark for a type parameter the trait lacks" ({ · with maybeLocalParams := ["Q"] }) .bool .bool .bool "core.check.trait",
+    ends "a default at a linear type" any linTok "ok",
+    ends "a default that asks for Discard, at a type with it" { any with maybeLinear := false } tok "ok",
+    ends "a default that asks for Discard, at a linear type" { any with maybeLinear := false } linTok "core.check.evidence",
+    ends "a default that asks for Send, at a type with it" { any with maybeLocal := false } .bool "ok",
+    ends "a default that asks for Send, at a type without it" { any with maybeLocal := false } stay "core.check.evidence",
+    ends "a default that asks for Copy, at a Copy type" { any with maybeLinear := false, copy := true } .bool "ok",
+    ends "a default that asks for Copy, at a type that isn't" { any with maybeLinear := false, copy := true } tok "core.check.evidence",
+    ends "a default that asks for less than its trait" any .bool "core.check.trait" (local_ := false),
     make "a trait value's witness with Send" {} .bool "ok",
     make "a trait value's witness without Send" {} stay "core.any.construct",
     make "a trait value's witness without Send, for a binder marked ?Send" { maybeLocal := true } stay "ok",
@@ -5225,6 +5249,16 @@ def unionCases : List TraitCase :=
       (.select (loc "s") "Full" (v "h") (.var "u" (.tuple [])
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
+
+/-- The accepted programs that erasure cannot lower yet: a struct whose field
+is an associated type of its parameter, a trait value over a pointer to the
+hidden type, and a type that names itself at ever larger arguments. -/
+def onlyChecked : List String :=
+  ["classes, a field of an associated type with Send",
+   "classes, a type that names itself at ever larger types, with Send",
+   "classes, a trait value's witness with Send",
+   "classes, a trait value's witness without Send, for a binder marked ?Send",
+   "classes, a trait value that hides a type with Send"]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `Shares.withWitnesses`

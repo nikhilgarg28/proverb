@@ -5308,7 +5308,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let lead := t.lead
         let key (q : TyParam) := (q.name, q.const, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.phantom)
         let base (q : TyParam) (r : TyParam) :=
-          key { q with bounds := r.bounds } == key r &&
+          key { r with bounds := q.bounds, maybeLinear := q.maybeLinear, maybeLocal := q.maybeLocal, copy := q.copy } == key q &&
+          -- a default may ask more classes than the trait, as `where Self:
+          -- Discard` does: a call of it gives them (`memberBounds`)
+          (r.maybeLinear || !q.maybeLinear) && (r.maybeLocal || !q.maybeLocal) && (q.copy || !r.copy) &&
           -- the trait's own bounds first: a call's evidence gives them first
           (q.bounds.take r.bounds.length).map ({ · with bindings := [] }) == r.bounds
         unless (fs.typeParams.zip lead).all (fun (q,r) => base q r)

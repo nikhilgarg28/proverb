@@ -629,7 +629,8 @@ def main : IO UInt32 := do
   let proj : Ty := .assoc "Source" "Value" [srcTy] [] [srcEv]
   for width in [8, 16, 32, 64] do
     let value : Ty := .int width false false
-    let program := { P with impls := [
+    let named (n : String) : StructDecl := { name := n, fields := [], plain := true }
+    let program := { P with structs := P.structs ++ [named "Origin", named "Worker"], impls := [
         { name := "src", ty := srcTy, trait := "Source", witness := .var "s", assocTys := [("Value", value)] },
         { name := "work", ty := worker, trait := "Operation", args := [value], witness := .var "w" }] }
     -- A caller cannot supply an unrelated type for a projection, even

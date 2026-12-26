@@ -3513,10 +3513,11 @@ pub(crate) fn read_generics(
 ) -> Vec<Generic> {
     let text = reader.text(file);
     let mut out = outer.to_vec();
-    let Some(g) = decl.child(K::Generics) else {
-        return out;
-    };
-    for p in g.children() {
+    for p in decl
+        .child(K::Generics)
+        .into_iter()
+        .flat_map(|g| g.children())
+    {
         let Some(name) = p.child(K::Ident) else {
             continue;
         };
@@ -3620,7 +3621,90 @@ pub(crate) fn read_generics(
         }
         out.push(generic);
     }
+    where_classes(reader, file, decl, &mut out, outer.len());
     out
+}
+
+/// Gives each parameter in scope of `decl` the classes that `decl`'s
+/// `where` clause asks of it: `where T: Copy` is `T: Copy`. Those asked of
+/// an associated type are not a parameter's. A `Copy` type is `Discard`; the
+/// parameters from `own` on are `decl`'s, and one of those that is `?Discard`
+/// too is an error (`types.class.copy`).
+fn where_classes(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    scope: &mut [Generic],
+    own: usize,
+) {
+    for (parameter, bound) in where_class_bounds(reader, file, decl) {
+        let asked = scope
+            .iter_mut()
+            .enumerate()
+            .rev()
+            .find(|(_, g)| names(parameter, g));
+        match (asked, bound) {
+            (Some((i, g)), "Copy") => {
+                g.copy = true;
+                g.maybe_linear &= i >= own;
+            }
+            (Some((_, g)), "Discard") => g.maybe_linear = false,
+            (Some((_, g)), "Send") => g.maybe_local = false,
+            _ => {}
+        }
+    }
+}
+
+/// Whether `decl`'s `where` clause asks `class` of its parameter `g`.
+pub(crate) fn asked_in_where(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    g: &Generic,
+    class: &str,
+) -> bool {
+    where_class_bounds(reader, file, decl).any(|(parameter, c)| c == class && names(parameter, g))
+}
+
+/// Whether `def` is the parameter `g`: one that is declared, or the `Self`
+/// of a trait, parameter 0 inside it.
+fn names(def: Def, g: &Generic) -> bool {
+    match def {
+        Def::Local(l) => l.kind == LocalKind::Generic && l.decl == g.decl,
+        Def::SelfType => g.decl == u32::MAX && g.name == "Self",
+        _ => false,
+    }
+}
+
+/// The name that a `where` predicate is on, unless it is on a longer type.
+pub(crate) fn where_receiver(reader: &Reader<'_>, file: FileId, pred: Node<'_>) -> Option<Def> {
+    let path = pred.child(K::PathType)?;
+    let mut segments = path.children().filter(|c| c.kind() == K::PathSeg);
+    if segments.next().is_none() || segments.next().is_some() {
+        return None;
+    }
+    reader.def(file, last_segment(path)?.index())
+}
+
+/// What `decl`'s `where` clause asks of plain names: each with the name of
+/// the compiler-known class it has to have.
+fn where_class_bounds<'a>(
+    reader: &'a Reader<'_>,
+    file: FileId,
+    decl: Node<'a>,
+) -> impl Iterator<Item = (Def, &'static str)> + 'a {
+    where_predicates(decl).flat_map(move |pred| {
+        let receiver = where_receiver(reader, file, pred);
+        pred.child(K::Bounds)
+            .into_iter()
+            .flat_map(|b| b.children())
+            .filter(|b| b.kind() == K::Bound && b.child(K::Question).is_none())
+            .filter_map(move |b| {
+                let last = b.child(K::PathType).and_then(last_segment)?;
+                let (name, _, _) = std_name(reader.def(file, last.index()))?;
+                Some((receiver?, name))
+            })
+    })
 }
 
 /// The value of a numeral written as a type argument, `7` in `Right<7>`,

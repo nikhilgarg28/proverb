@@ -94,14 +94,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
-        if self
-            .reader
-            .node(scope.file, scope.node)
-            .child(K::WhereClause)
-            .is_some()
-        {
-            return Err("unrepresented function requirements".into());
-        }
+        self.function_where_bounds(scope)?;
         self.generic_bounds(scope.file, &scope.generics)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,
@@ -444,23 +437,38 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(())
     }
-    fn check_where_bounds(&self, file: FileId, node: Node<'_>) -> Result<()> {
+    /// `check_where_bounds` of a function. Its `Self` is a parameter in a
+    /// trait, and elsewhere a type that need not be one.
+    fn function_where_bounds(&self, f: &FnSig) -> Result<()> {
+        let trait_self = f.trait_owner.is_some() && f.owner.is_none();
+        self.check_where_bounds(f.file, self.reader.node(f.file, f.node), trait_self)
+    }
+    fn check_where_bounds(&self, file: FileId, node: Node<'_>, trait_self: bool) -> Result<()> {
         // Signature collection puts ordinary trait predicates from
-        // both spellings in the declaration's bounds. A class in a where
-        // clause has no corresponding TraitApplication, so it must not be
-        // silently dropped from the selection query.
+        // both spellings in the declaration's bounds, and a class of a
+        // parameter with the parameter. A class of any other type has no
+        // place in either, so it must not be silently dropped from the
+        // selection query.
         if let Some(clause) = node.child(K::WhereClause) {
             for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
                 let bounds = pred
                     .child(K::Bounds)
                     .ok_or("unrepresented where predicate")?;
+                let of_parameter = crate::items::where_receiver(self.reader, file, pred)
+                    .is_some_and(|def| match def {
+                        Def::Local(l) => l.kind == proverb_resolve::LocalKind::Generic,
+                        Def::SelfType => trait_self,
+                        _ => false,
+                    });
                 for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
                     self.written_bound(file, bound.index())?;
                     let def = bound
                         .child(K::PathType)
                         .and_then(last_segment)
                         .and_then(|n| self.reader.def(file, n.index()));
-                    if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
+                    let class = matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _)));
+                    if !(class && of_parameter && bound.child(K::Question).is_none())
+                        && !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
                     {
                         return Err("unrepresented class requirement in a where clause".into());
                     }
@@ -602,7 +610,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            self.check_where_bounds(imp.file, node)?;
+            self.check_where_bounds(imp.file, node, false)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -712,7 +720,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if node.child(K::Params).is_some() {
             return Err("unrepresented data requirements".into());
         }
-        self.check_where_bounds(a.file, node)?;
+        self.check_where_bounds(a.file, node, false)?;
         // an open struct's classes are written in its spec
         let (class_file, class_node) = self.reader.unrecorded().world.attributed(id);
         for b in self
@@ -1446,7 +1454,7 @@ pub(crate) fn contract_classes(
         let imp = &sigs.impls[id.0 as usize];
         if !imp.equalities.is_empty()
             || Builder::new(reader, sigs, store)
-                .check_where_bounds(imp.file, reader.node(imp.file, imp.node))
+                .check_where_bounds(imp.file, reader.node(imp.file, imp.node), false)
                 .is_err()
             || !matches!(
                 parameter_requirements(
@@ -1482,13 +1490,7 @@ pub(crate) fn call_requirements(
     if actual.len() != callee.generics.len() {
         return Err("unresolved generic argument count".into());
     }
-    if reader
-        .node(callee.file, callee.node)
-        .child(K::WhereClause)
-        .is_some()
-    {
-        return Err("unrepresented function prerequisites".into());
-    }
+    Builder::new(reader, sigs, store).function_where_bounds(callee)?;
     parameter_requirements(
         reader,
         sigs,

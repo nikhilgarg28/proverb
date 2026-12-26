@@ -5461,9 +5461,11 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 && fs.type_params.iter().zip(&lead).all(|(q, r)| {
                     q.name == r.name
                             && q.r#const == r.r#const
-                        && q.copy == r.copy
-                        && q.maybe_linear == r.maybe_linear
-                        && q.maybe_local == r.maybe_local
+                        // the default may ask more classes than the trait:
+                        // a call of it gives them (`member_bounds`)
+                        && (q.copy || !r.copy)
+                        && (r.maybe_linear || !q.maybe_linear)
+                        && (r.maybe_local || !q.maybe_local)
                         && q.phantom == r.phantom
                         // the trait's own bounds first: a call's evidence
                         // gives them first

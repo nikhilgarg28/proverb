@@ -1,0 +1,85 @@
+error[P0225]: `Self` does not satisfy `Discard` required by `lose`
+  --> app/main.prvb:10:30
+   |
+10 |     fn forget(self) -> u32 { lose(self) }
+   |                              ^^^^^^^^^^ `Self` is not known to satisfy `Discard`
+...
+23 | fn lose<T: ?Send>(_x: T) -> u32 { 1 }
+   |         - `T` requires `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Linear` does not satisfy `Discard` required by `end`
+  --> app/main.prvb:34:30
+   |
+ 6 |     fn end(self) -> u32 where Self: Discard { lose(self) }
+   |        --- `Self` requires `Discard`
+...
+34 | fn ended(l: Linear) -> u32 { l.end() }
+   |                              ^^^^^^^ `Linear` is not known to satisfy `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Linear` does not satisfy `Discard` required by `asked`
+  --> app/main.prvb:35:32
+   |
+27 | fn asked<T: ?Discard>(x: T) -> u32 where T: Discard { lose(x) }
+   |          - `T` requires `Discard`
+...
+35 | fn dropped(l: Linear) -> u32 { asked(l) }
+   |                                ^^^^^^^^ `Linear` is not known to satisfy `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Plain` does not satisfy `Copy` required by `two`
+  --> app/main.prvb:36:41
+   |
+ 7 |     fn two(&self) -> (Self, Self) where Self: Copy { twice(&self) }
+   |        --- `Self` requires `Copy`
+...
+36 | fn copied(p: Plain) -> (Plain, Plain) { p.two() }
+   |                                         ^^^^^^^ `Plain` is not known to satisfy `Copy`
+help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Stay` does not satisfy `Send` required by `away`
+  --> app/main.prvb:37:28
+   |
+ 8 |     fn away(self) -> Self where Self: Send { send(self) }
+   |        ---- `Self` requires `Send`
+...
+37 | fn left(s: Stay) -> Stay { s.away() }
+   |                            ^^^^^^^^ `Stay` is not known to satisfy `Send`
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `T` does not satisfy `Discard` required by `end`
+  --> app/main.prvb:38:47
+   |
+ 6 |     fn end(self) -> u32 where Self: Discard { lose(self) }
+   |        --- `Self` requires `Discard`
+...
+38 | fn generic<T: Give + ?Discard>(x: T) -> u32 { x.end() }
+   |                                               ^^^^^^^ `T` is not known to satisfy `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+
+error[P0225]: `Hold<Linear>` does not satisfy `Ends` required by `stop`
+  --> app/main.prvb:48:36
+   |
+42 | trait Ends { fn stop(self) -> u32; }
+   |                 ---- the signature requires `Hold<Linear>: Ends`
+...
+48 | fn stuck(h: Hold<Linear>) -> u32 { h.stop() }
+   |                                    ^^^^^^^^ missing `Hold<Linear>: Ends`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0225]: `Stay` does not satisfy `Send` required by `Pair`
+  --> app/main.prvb:52:23
+   |
+52 | fn unmade(s: Stay) -> Pair<Stay> { Pair { v: s } }
+   |                       ^^^^^^^^^^ `Pair<Stay>` requires `Stay: Send`
+
+error[P0215]: `T` is bounded both `Copy` and `?Discard`
+  --> app/main.prvb:54:9
+   |
+54 | fn both<T: ?Discard>(x: &T) -> T where T: Copy { x }
+   |         ^ a `Copy` parameter is always discardable
+   |
+   = a `Copy` value is copied and dropped freely, so it cannot be linear
+help: remove `Copy`, or remove `?Discard`
+
