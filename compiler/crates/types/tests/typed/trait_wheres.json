@@ -3,7 +3,7 @@
   "paths": [
     "trait_wheres::Total"
   ],
-  "file": 62,
+  "file": 65,
   "module": "trait_wheres",
   "node": 9,
   "tys": [],
@@ -35,7 +35,7 @@
     "trait_wheres::Total",
     "trait_wheres::Join::join"
   ],
-  "file": 62,
+  "file": 65,
   "module": "trait_wheres",
   "node": 52,
   "tys": [
@@ -104,7 +104,7 @@
     "trait_wheres::impl#a09b069ce9f3c68237edfbb7178b214ab5b73abe1c92ff0272749fc0dc095c6a",
     "trait_wheres::Total"
   ],
-  "file": 62,
+  "file": 65,
   "module": "trait_wheres",
   "node": 26,
   "tys": [
@@ -139,7 +139,7 @@
     "trait_wheres::impl#851d9471ccc2f76f8154bacf9eca5dc90a5114172ea6f0522d6eb5d8c1c32dec::join",
     "trait_wheres::impl#a09b069ce9f3c68237edfbb7178b214ab5b73abe1c92ff0272749fc0dc095c6a"
   ],
-  "file": 62,
+  "file": 65,
   "module": "trait_wheres",
   "node": 116,
   "tys": [
@@ -183,7 +183,7 @@
     "trait_wheres::Join::join",
     "trait_wheres::Join"
   ],
-  "file": 62,
+  "file": 65,
   "module": "trait_wheres",
   "node": 94,
   "tys": [
@@ -266,7 +266,7 @@
   "paths": [
     "trait_wheres::impl#851d9471ccc2f76f8154bacf9eca5dc90a5114172ea6f0522d6eb5d8c1c32dec::join"
   ],
-  "file": 62,
+  "file": 65,
   "module": "trait_wheres",
   "node": 133,
   "tys": [
