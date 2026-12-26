@@ -2122,7 +2122,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let (mut parts, mut given) = (parts.iter(), given.iter());
         for (f, u) in &fs {
             let v = match k.subst_ty(self.st, &inst, u) {
-                Ty::Logical { ty: a } => {
+                Ty::Logical { ty: a, .. } => {
                     let Some(e) = given.next() else {
                         fail!(Rule::CheckPlaceTuple, "the proof {f} is missing")
                     };
@@ -3030,7 +3030,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let k = self.k;
         match r {
             RVal::Term { value } => {
-                let Ty::Logical { ty } = dest else {
+                let Ty::Logical { ty, .. } = dest else {
                     fail!(Rule::CheckAssign, "a term requires a logical destination")
                 };
                 let value = self.term_here(&s, value, ty)?;
@@ -3191,7 +3191,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mut lf_filled: Vec<(String, Tm)> = vec![];
                 for (f, t) in lf {
                     let t = match lookup(&fs, f.as_str()) {
-                        Some(Ty::Logical { ty: a }) => {
+                        Some(Ty::Logical { ty: a, .. }) => {
                             let inst = Inst::fields(values.iter().map(|(f, t)| (f, *t)));
                             let want = k.subst(self.st, &inst, a);
                             self.term_here(&s, t, &want)?
@@ -3246,7 +3246,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
                 need!(
                     lf.iter().all(|e| match lookup(&fs, e.0.as_str()) {
-                        Some(Ty::Logical { ty: a }) => {
+                        Some(Ty::Logical { ty: a, .. }) => {
                             let w = k.subst(self.st, &inst, a);
                             k.has_type(self.st, &s.logic, &e.1, &w)
                         }
@@ -3287,7 +3287,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     logical.len() == logic.len()
                         && logical.iter().zip(&logic).all(|(t, u)| match u {
-                            Ty::Logical { ty: a } => k.has_type(self.st, &s.logic, t, a),
+                            Ty::Logical { ty: a, .. } => k.has_type(self.st, &s.logic, t, a),
                             _ => false,
                         }),
                     Rule::SyntaxStatements,
@@ -3335,7 +3335,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 for (i, (f, u)) in fs.iter().enumerate() {
                     let w = k.subst_ty(self.st, &inst, u);
                     let v = match &w {
-                        Ty::Logical { ty: a } => {
+                        Ty::Logical { ty: a, .. } => {
                             if k.proof_type(self.st, &s1.logic, a) {
                                 need!(
                                     remaining.next() == Some(&i),
@@ -4887,7 +4887,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the place is held exclusively"
                 );
                 let a = match t {
-                    Ty::Logical { ty: a } => a,
+                    Ty::Logical { ty: a, .. } => a,
                     _ => fail!(Rule::CheckBind, "the place does not hold a logical value"),
                 };
                 let Content::Whole(value) = c else {
@@ -8659,7 +8659,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
         xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
         xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
-        xs.push(mk::var(st, &super::kernel::exact_name(&a.name)));
+        xs.extend(super::kernel::ExactAs::ALL.map(|x| mk::var(st, &x.name(&a.name))));
     }
     xs.push(mk::var(st, "s"));
     let f = super::kernel::c(st, &o.r#fn, &[]);

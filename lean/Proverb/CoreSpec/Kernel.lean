@@ -3220,8 +3220,8 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     | k + 1, some d@{ own := some o, .. } =>
       let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
         if let .const n := U then (constVarTerms P "" n).map (·.2) else
-        [imageWith P shape U, modelWith P shape model U, modelFnWith P shape model inside k U, layoutTerm P U,
-         exactTerm P U]
+        [imageWith P shape U, modelWith P shape model U, modelFnWith P shape model inside k U, layoutTerm P U] ++
+          (exactTerms P "" U).map (·.2 ())
       let dom := match shape T' with
         | some s => .shapeTy s
         | none => imageWith P shape T'

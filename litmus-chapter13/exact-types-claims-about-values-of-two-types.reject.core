@@ -70,14 +70,15 @@ fn same<T, U>(; h: Eq.{2} ExactType (T::exact PUnit.{1}) (U::exact PUnit.{1})) -
 
 fn main<; n: Nat, f: (_: Nat) -> Nat>() -> (result: val bool) {
     var r: bool;
-    r := same<Right<Nat; 0>, Right<Bool; Bool.false>>(; @6a4dcc6c);
+    r := same<Right<Nat; 0>, Right<Bool; Bool.false>>(; @a2cf0ee9);
     return (copy r)
 }
 
 @de209a50 := ExactType.Value Nat (fun _: Nat => PUnit.{1}) (fun _: Nat => PUnit.unit.{1})
 @e83f6291 := ExactType.Apply (ExactType.Name 15) @de209a50
-@734a7f04 := ExactType.Apply (ExactType.Name 1453467330676) @e83f6291
-@d0d39c97 := ExactType.Apply @734a7f04 (ExactType.Value #0 (fun _: #0 => Nat) (fun _: #0 => 0))
-@3003b44c := fun _: Sort 1 => @d0d39c97
-@1f8fe825 := @3003b44c PUnit.{1}
-@6a4dcc6c := Eq.refl.{2} ExactType @1f8fe825
+@2fb6b5ef := ExactType.Apply @e83f6291 (ExactType.Name 0)
+@5ce465a0 := ExactType.Apply (ExactType.Name 1453467330676) @2fb6b5ef
+@41ffed8c := ExactType.Apply @5ce465a0 (ExactType.Value #0 (fun _: #0 => Nat) (fun _: #0 => 0))
+@0e3d5ea2 := fun _: Sort 1 => @41ffed8c
+@30b39a11 := @0e3d5ea2 PUnit.{1}
+@a2cf0ee9 := Eq.refl.{2} ExactType @30b39a11
