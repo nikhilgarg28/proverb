@@ -2517,65 +2517,19 @@ impl Get for S {
     }
 
     #[test]
-    fn semantic_claim_rules_require_the_erased_holding_declaration() {
+    fn claim_rules_share_their_stake_parameter_across_levels() {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
         let checked = proverb_types::check_with_locals(&resolved, 1);
-        let mut decls = std_trees(&resolved, &checked, 1).unwrap();
+        let decls = std_trees(&resolved, &checked, 1).unwrap();
         let mut st = c::new_store();
         let env = Env::of(&mut st, 64, &decls);
         for op in ["split", "join", "exchange"] {
-            assert!(
-                env.semantic_access
-                    .contains(&format!("foundation::corp::Holding::{op}"))
-            );
+            let path = format!("foundation::corp::Holding::{op}");
+            let params = &env.type_levels.get(&path).unwrap().params;
+            assert!(params.iter().any(|(n, m)| n == "S" && *m), "{path}");
+            assert!(params.iter().any(|(n, m)| n == "K" && !*m), "{path}");
         }
-        assert!(
-            !env.semantic_access
-                .contains("foundation::perm::Share::split")
-        );
-        // The memory primitive determines the family even when none
-        // of the trait, associated type or record names are familiar.
-        let mut take = decls
-            .iter()
-            .find(|d| d.path_of(d.path) == "foundation::corp::take_at")
-            .unwrap()
-            .clone();
-        for path in &mut take.paths {
-            *path = path
-                .replace("::Corp", "::Registry")
-                .replace("::Holding", "::Permit");
-        }
-        let proverb_typed::DeclKind::Fn(f) = &mut take.kind else {
-            unreachable!()
-        };
-        for bound in &mut f.type_params[2].bounds {
-            for (name, _) in &mut bound.bindings {
-                *name = "Entry".into();
-            }
-        }
-        let proverb_typed::DeclKind::Fn(f) = &take.kind else {
-            unreachable!()
-        };
-        assert_eq!(
-            Env::memory_dependency(&take, f),
-            Some((
-                "foundation::corp::Registry".into(),
-                "Entry".into(),
-                "foundation::corp::Permit".into()
-            ))
-        );
-        let split = "foundation::corp::Holding::split";
-        let d = decls
-            .iter_mut()
-            .find(|d| d.path_of(d.path) == split)
-            .unwrap();
-        let proverb_typed::DeclKind::Fn(f) = &mut d.kind else {
-            unreachable!()
-        };
-        f.attrs.erase = false;
-        f.attrs.erased = false;
-        assert!(!Env::of(&mut st, 64, &decls).semantic_access.contains(split));
     }
 
     #[test]

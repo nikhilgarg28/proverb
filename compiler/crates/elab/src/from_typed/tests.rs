@@ -3995,24 +3995,6 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
 }
 
 #[test]
-fn memory_operations_are_selected_by_the_memory_item() {
-    let mut b = B::default();
-    let u = b.u32();
-    let x = b.local("x", u);
-    let tail = b.copy(x);
-    let body = b.block(u, vec![], Some(tail));
-    let mut d = b.func("lib::store_at", vec![(x, t::Mode::Val)], u, body);
-    let path = "lib::store_at";
-    assert!(!env(std::slice::from_ref(&d)).semantic_access.contains(path));
-    let t::DeclKind::Fn(f) = &mut d.kind else {
-        unreachable!()
-    };
-    f.body = None;
-    f.attrs.lang = Some("mem.store".into());
-    let e = env(std::slice::from_ref(&d));
-    assert!(e.semantic_access.contains(path));
-}
-#[test]
 fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
     use c::tree::{app, apps, bound, c, pi, var};
     let env = Env::empty(64);
@@ -4420,7 +4402,6 @@ fn a_holding_has_one_model_with_a_level_for_its_stake_but_none_for_its_issuer() 
     use proverb_core::proof_kernel::Level;
     let mut env = Env::empty(64);
     let path = "lib::Holding";
-    env.memory_bound = Some(("lib::Corp".into(), "Stake".into(), path.into()));
     env.type_levels.insert(
         path.into(),
         type_levels::Signature {

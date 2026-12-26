@@ -111,7 +111,6 @@ said! {
         own_model_fns,
         own_holders,
         large_types,
-        semantic_access,
         decidable,
         unnamed,
     }
@@ -123,7 +122,6 @@ said! {
         field_witnesses,
         awaited,
         funext_fn,
-        memory_bound,
         adts,
         snaps,
         model_inductives,

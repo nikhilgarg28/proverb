@@ -209,8 +209,6 @@ pub struct Env {
     pub type_levels: LayeredMap<String, type_levels::Signature>,
     /// Proof-only aggregates containing a typed snapshot record, transitively.
     pub large_types: BTreeSet<String>,
-    #[serde(default)]
-    pub(super) semantic_access: BTreeSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
     /// The models of runtime structs and enums, by the declaration's path:
@@ -269,8 +267,6 @@ pub struct Env {
     #[serde(default)]
     pub list_get: Option<String>,
     pub funext_fn: Option<String>,
-    #[serde(default)]
-    memory_bound: Option<(String, String, String)>,
     /// The permission class with structural evidence for roots, proofs,
     /// shares and tuples (`perm.fungible.builtin`).
     #[serde(default)]
@@ -506,70 +502,6 @@ impl Env {
             found.extend(waiting.remove(&n).into_iter().flatten());
             self.own_holders.insert(n);
         }
-    }
-
-    fn memory_interface(&self) -> Option<&str> {
-        self.memory_bound
-            .as_ref()
-            .map(|(interface, _, _)| interface.as_str())
-    }
-
-    /// `S: Charter`: a parameter for the type a memory's owner keeps its
-    /// books in.
-    fn carrier(&self, d: &t::TypedDecl, p: &t::TyParam) -> bool {
-        p.bounds
-            .iter()
-            .any(|b| self.core_trait(d.path_of(b.r#trait)) == "Charter")
-    }
-
-    /// Where `S: Charter, K: Owner<Stake = S>` stands among a
-    /// declaration's type parameters.
-    fn carrier_pair(&self, d: &t::TypedDecl, ps: &[t::TyParam]) -> Option<usize> {
-        let owner = self.memory_interface()?;
-        ps.windows(2).position(|w| {
-            self.carrier(d, &w[0])
-                && w[1].bounds.iter().any(|b| {
-                    d.path_of(b.r#trait) == owner
-                        && b.bindings
-                            .iter()
-                            .any(|(_, ty)| matches!(d.ty(*ty), t::Ty::Param(x) if *x == w[0].name))
-                })
-        })
-    }
-
-    // Derive the dependency from the memory primitive's signature:
-    // S, K: I<Associated = S>, ... R<S,K,..>. Neither the names of
-    // the library declarations nor their methods are language items.
-    pub(super) fn memory_dependency(
-        d: &t::TypedDecl,
-        f: &t::FnDecl,
-    ) -> Option<(String, String, String)> {
-        let [_, s, k] = f.type_params.as_slice() else {
-            return None;
-        };
-        let t::Ty::Adt { path, args, .. } = d.ty(f.params.last()?.ty) else {
-            return None;
-        };
-        let [a, b] = args.as_slice() else {
-            return None;
-        };
-        if !matches!(d.ty(*a), t::Ty::Param(x) if x == &s.name)
-            || !matches!(d.ty(*b), t::Ty::Param(x) if x == &k.name)
-        {
-            return None;
-        }
-        k.bounds.iter().find_map(|bound| {
-            let [(assoc, ty)] = bound.bindings.as_slice() else {
-                return None;
-            };
-            matches!(d.ty(*ty),t::Ty::Param(x) if x == &s.name).then(|| {
-                (
-                    d.path_of(bound.r#trait).to_owned(),
-                    assoc.clone(),
-                    d.path_of(*path).to_owned(),
-                )
-            })
-        })
     }
 
     /// The supertraits without arguments of the trait `path`, transitively.
@@ -1392,7 +1324,6 @@ impl Env {
             drop_fns: LayeredSet::new(),
             type_levels: LayeredMap::new(),
             large_types: BTreeSet::new(),
-            semantic_access: BTreeSet::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
             awaited: BTreeSet::new(),
@@ -1412,7 +1343,6 @@ impl Env {
             decidable_eq: None,
             list_get: None,
             funext_fn: None,
-            memory_bound: None,
             fungible: None,
             scope_trait: None,
             scope_trait_mut: None,
@@ -1574,24 +1504,6 @@ impl Env {
                         || !f.result_parts.is_empty()
                     {
                         inputs.contracts.insert(path, (d, f));
-                    }
-                    if matches!(f.attrs.lang.as_deref(), Some("mem.store" | "mem.take")) {
-                        if let Some(dep) = Self::memory_dependency(d, f) {
-                            env.memory_bound = Some(dep);
-                        }
-                        env.semantic_access.insert(path.to_owned());
-                    }
-                    if matches!(
-                        f.attrs.lang.as_deref(),
-                        Some(
-                            "mem.via"
-                                | "mem.via_mut"
-                                | "mem.offset"
-                                | "mem.range_slice"
-                                | "mem.range_slice_mut"
-                        )
-                    ) {
-                        env.semantic_access.insert(path.to_owned());
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
                         env.unreachable_fns.insert(path.to_string());
@@ -1794,20 +1706,6 @@ impl Env {
             }
         }
         env.classify_records(&aggregates);
-        // Only bodyless, erased rules on the primitive's record
-        // can reuse their authority at a concrete semantic carrier.
-        for decl in decls {
-            let d = decl.borrow();
-            let path = d.path_of(d.path);
-            if let t::DeclKind::Fn(f) = &d.kind
-                && f.attrs.trusted
-                && (f.attrs.erase || f.attrs.erased)
-                && f.body.is_none()
-                && env.carrier_pair(d, &f.type_params).is_some()
-            {
-                env.semantic_access.insert(path.to_owned());
-            }
-        }
         // The fields' types name other logical types, so all are known
         // first. A declaration whose fields do not lower keeps none until
         // the rounds below, and its own elaboration reports why.
@@ -8042,10 +7940,17 @@ impl Types<'_> {
         let levels = match &self.d.kind {
             t::DeclKind::Enum(_) => true,
             t::DeclKind::Fn(f) => {
-                self.env
-                    .semantic_access
-                    .contains(self.d.path_of(self.d.path))
-                    || f.type_params.iter().all(|q| q.bounds.is_empty())
+                f.type_params.iter().all(|q| q.bounds.is_empty())
+                    || f.attrs
+                        .lang
+                        .as_deref()
+                        .is_some_and(|lang| lang.starts_with("mem."))
+                    || (f.attrs.trusted
+                        && (f.attrs.erase || f.attrs.erased)
+                        && f.body.is_none()
+                        && f.type_params
+                            .iter()
+                            .any(|p| p.bounds.iter().any(|b| !b.bindings.is_empty())))
             }
             _ => false,
         };
