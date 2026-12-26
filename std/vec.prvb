@@ -7,9 +7,11 @@
 // frees takes it through `needs(&mut A)`, and reading and writing
 // elements needs none. A zero-sized `T` takes no memory.
 
-use foundation::logical::{List, Nat, Snap, append, get, len, set, snapshots};
+use foundation::logical::{List, Nat, Snap, append, get, len, length, project, set, snapshots};
 use foundation::mem::{layout_align, layout_size};
 use std::alloc::{Allocator, Issuer};
+use std::logical::{Model, ModelOf};
+use std::ops::{Assurance, Index, IndexMut};
 use std::perm::Heap;
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
@@ -23,12 +25,19 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // The elements, in order.
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
 
+    // What proofs see of a vector: the models of its elements.
+    pub logic fn modeled(self: Snap<Self>) -> @(
+        project(Self::elems(self), |x: Snap<T>| <T as Model>::model(x))
+            === <Self as Model>::model(self)
+    );
+
     // An empty vector, which holds no memory.
     pub fn new() -> (v: Self)
         gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0));
 
     // The number of elements.
-    pub fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self)))));
+    pub fn len(&self) -> (n: usize)
+        gives(@(n === len(Self::elems(snap!(self)))), @(n === length(model!(self))));
 
     // How many elements fit without allocating.
     pub fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n));
@@ -122,6 +131,65 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // Ends an empty vector and gives its block back. `drop` will do this
     // after dropping the elements, once it may take `needs`.
     pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
+}
+
+// Proofs see a vector as the models of its elements, in order
+// (`types.logical.model`): the capacity and the block are left out.
+impl<T: ?Discard, A: ?Discard + Allocator> Model for Vec<T, A> {
+    type M = List<ModelOf<T>>;
+
+    logic fn model(s: Snap<Self>) -> List<ModelOf<T>>;
+}
+
+// `v[i]` reads and writes an element in place, as for a slice.
+impl<T: ?Discard, A: ?Discard + Allocator> Index<usize> for Vec<T, A> {
+    type Output = T;
+
+    type Needs = ();
+
+    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
+        <[T] as Index<usize>>::in_bounds(v, i)
+    }
+
+    logic fn index_value(
+        v: ModelOf<Self>,
+        i: ModelOf<usize>,
+        valid: @(Self::in_bounds(v, i)),
+    ) -> ModelOf<Self::Output> {
+        <[T] as Index<usize>>::index_value(v, i, valid)
+    }
+
+    fn index<S: Assurance>(&self, i: usize) -> (r: &Self::Output)
+        needs(&Self::Needs, &S::Token, bound: @(S::bound(Self::in_bounds(self, i))))
+        gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)));
+}
+
+impl<T: ?Discard, A: ?Discard + Allocator> IndexMut<usize> for Vec<T, A> {
+    fn index_mut<S: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
+        needs(
+            &<Self as Index<usize>>::Needs,
+            &S::Token,
+            bound: @(S::bound(<Self as Index<usize>>::in_bounds(self, i))),
+        )
+        gives(
+            valid: @(<Self as Index<usize>>::in_bounds(self, i)),
+            @(r === <Self as Index<usize>>::index_value(self, i, valid)),
+            end: @(<Self as Index<usize>>::in_bounds(final!(self), i)),
+            @(final!(r) === <Self as Index<usize>>::index_value(final!(self), i, end)),
+            @(
+                forall |j: ModelOf<usize>|
+                    <Self as Index<usize>>::in_bounds(self, j)
+                        ==> !(j === i) ==> <Self as Index<usize>>::in_bounds(final!(self), j)
+            ),
+            @(
+                forall |j: ModelOf<usize>|
+                    !(j === i)
+                        ==> forall |before: @(<Self as Index<usize>>::in_bounds(self, j))|
+                            forall |after: @(<Self as Index<usize>>::in_bounds(final!(self), j))|
+                                <Self as Index<usize>>::index_value(final!(self), j, after)
+                                    === <Self as Index<usize>>::index_value(self, j, before)
+            ),
+        );
 }
 
 // Elements that can be copied.

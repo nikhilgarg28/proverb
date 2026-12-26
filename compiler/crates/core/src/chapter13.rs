@@ -1683,12 +1683,15 @@ impl StructDecl {
 /// variables of the struct's type parameters (each `a`'s snapshot type
 /// `a`, model type `a::model` and model function `a::model_of`), and the
 /// definition that reads a snapshot into it, which takes those variables in
-/// the order of the parameters, then the snapshot.
+/// the order of the parameters, then the variables `bounds` of the
+/// parameters' bounds, which the snapshot's type may name, then the
+/// snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnModel {
     pub ty: Tm,
     #[serde(rename = "fn")]
     pub r#fn: String,
+    pub bounds: Vec<String>,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical

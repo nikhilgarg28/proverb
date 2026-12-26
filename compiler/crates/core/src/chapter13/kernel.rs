@@ -6267,10 +6267,14 @@ impl<'p> Kernel<'p> {
                 return mk::apps(st, v, indices);
             }
             // a struct's own model: its definition at the type arguments'
-            // logical variables, applied to the snapshot
+            // logical variables and what their bounds bring, by the
+            // instance's evidence, applied to the snapshot
             // (`types.logical.model.replace`)
             ref ty @ Ty::Named {
-                ref name, ref args, ..
+                ref name,
+                ref args,
+                ref evidence,
+                ..
             } if walk.fuel > 0 => {
                 if let Some(d) = self.program.structs.iter().find(|d| d.name == *name)
                     && let Some(o) = &d.own
@@ -6286,6 +6290,29 @@ impl<'p> Kernel<'p> {
                         xs.push(self.model_image_within(st, at, u));
                         xs.push(self.model_fn_within(st, &walk.deeper(), at, u));
                         xs.push(self.layout(st, u));
+                    }
+                    if !o.bounds.is_empty() {
+                        let names = d.type_params.iter().map(|q| q.name.clone());
+                        let types: Vec<_> = names.zip(args.iter().cloned()).collect();
+                        let brought = self.type_terms(
+                            st,
+                            Walk {
+                                read: &walk.deeper(),
+                                at,
+                            },
+                            &types,
+                            &d.type_params,
+                            Wanted::All,
+                            &evidence_for(&d.type_params, &evidence.0),
+                        );
+                        // the check of the declaration found each in its
+                        // scope; an instance without the evidence has none
+                        xs.extend(o.bounds.iter().map(|x| {
+                            let found = lookup(&brought, x.as_str()).copied();
+                            found.unwrap_or_else(|| {
+                                mk::unrepresented(st, "a bound of a type with its own model")
+                            })
+                        }));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);

@@ -3395,6 +3395,7 @@ fn elaborate_with_reads(
             let own = env.own_models.get(&name).map(|o| c::OwnModel {
                 ty: c::tree::id(st, &o.ty),
                 r#fn: o.r#fn.clone(),
+                bounds: tys.bound_vars(&o.r#fn),
             });
             Ok(Elaborated::Struct(c::StructDecl {
                 c_abi: s.c_abi,

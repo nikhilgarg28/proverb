@@ -1274,10 +1274,12 @@ a term over the logical variables of the struct's type parameters (each
 `a`'s snapshot type `a`, model type `a::model` and model function
 `a::model_of`), and the definition that reads a snapshot into it. The
 definition takes those variables in the order of the parameters, then the
-snapshot. -/
+variables `bounds` of the parameters' bounds, which the snapshot's type may
+name, then the snapshot. -/
 structure OwnModel where
   ty : KTm
   fn : String
+  bounds : List String := []
 
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
@@ -2876,18 +2878,24 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     let E := intTy 8 false
     seq (.int 8 false false) (seqList E (sliceRange P.usize E) (.bound 0))
   | .slice U => seq U (seqList (imageWith shape U) (sliceRange P.usize (imageWith shape U)) (.bound 0))
-  | T'@(.named n ts _ _) =>
+  | T'@(.named n ts _ es) =>
     match k, P.structs.find? (·.name == n) with
     -- a struct's own model: its definition at the type arguments' logical
-    -- variables, applied to the snapshot (`types.logical.model.replace`)
+    -- variables and what their bounds bring, by the instance's evidence,
+    -- applied to the snapshot (`types.logical.model.replace`)
     | k + 1, some d@{ own := some o, .. } =>
       let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
         if let .const n := U then (constVarTerms P "" n).map (·.2) else
         [imageWith shape U, modelWith shape model U, modelFnWith P shape model inside k U, layoutTerm P U]
+      let brought := if o.bounds.isEmpty then [] else
+        let vars := varTerms P (imageWith shape) (modelWith shape model) (modelFnWith P shape model inside k)
+        let σ := typeTermsWith P vars vars ((d.typeParams.map (·.name)).zip ts) d.typeParams
+          (evidenceFor d.typeParams es)
+        o.bounds.map fun x => (σ.lookup x).getD (.unrepresented "a bound of a type with its own model")
       let dom := match shape T' with
         | some s => .shapeTy s
         | none => imageWith shape T'
-      .lam dom (apps (c o.fn) (args ++ [.bound 0]))
+      .lam dom (apps (c o.fn) (args ++ brought ++ [.bound 0]))
     | k + 1, _ =>
       if P.within inside T' then structural T' else
       (composedModel P shape model (modelFnWith P shape model (T' :: inside) k) T').getD (structural T')
@@ -5761,8 +5769,9 @@ def Program.check (P : Program) : Chk Unit := do
             throw { decl := name, rule := "core.check.prim",
                     detail := "the proof parameter does not have the operation's obligation" }
   -- `types.logical.model.replace`: a struct's own model is its definition
-  -- read at its type parameters' logical variables and a snapshot, of the
-  -- model type, which names no model function
+  -- read at its type parameters' logical variables, those of their bounds
+  -- it names and a snapshot, of the model type, which names no model
+  -- function
   for d in P.structs do
     if let some o := d.own then
       let fail := fun (detail : String) =>
@@ -5777,7 +5786,7 @@ def Program.check (P : Program) : Chk Unit := do
       let args := d.typeParams.flatMap fun a =>
         if a.const then [KTm.var a.name, .var (fitsVar a.name)] else
         [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name), .var (layoutName a.name)]
-      unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
+      unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ o.bounds.map .var ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
     checkTupleSignature P name sig

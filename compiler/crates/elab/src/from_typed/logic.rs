@@ -4266,11 +4266,26 @@ impl Types<'_> {
     /// logical members the associated types it does not fix and its
     /// witness.
     pub(super) fn own_generic_vars(&self, path: &str) -> Vec<String> {
+        let mut out = self.parameter_vars(path);
+        out.extend(self.bound_vars(path));
+        out
+    }
+
+    /// Whether the generic declaration `path` takes its type parameter `a`
+    /// as a run-time function does, by its four variables: an
+    /// implementation's (`Env::runtime_params`), and each of a struct's own
+    /// model function (`types.logical.model.replace`).
+    fn takes_type_vars(&self, path: &str, a: &str) -> bool {
+        let runtime = self.env.runtime_params.get(path);
+        self.env.own_model_fns.contains(path) || runtime.is_some_and(|r| r.iter().any(|x| x == a))
+    }
+
+    /// Those of [`Self::own_generic_vars`] that are the parameters' own.
+    fn parameter_vars(&self, path: &str) -> Vec<String> {
         let mut out = vec![];
         let Some(generics) = self.env.logic_generics.get(path) else {
             return out;
         };
-        let runtime = self.env.runtime_params.get(path);
         let used = self.env.used_params.get(path);
         for g in generics {
             let a = &g.name;
@@ -4278,14 +4293,22 @@ impl Types<'_> {
                 out.extend(const_vars(a));
                 continue;
             }
-            // an implementation's run-time parameter: its four variables
-            // (`Env::runtime_params`)
-            if runtime.is_some_and(|r| r.contains(a)) {
+            if self.takes_type_vars(path, a) {
                 out.extend(super::used_params::taken(used, a, type_vars(a)));
                 continue;
             }
             out.push(k::model_name(a));
         }
+        out
+    }
+
+    /// Those of [`Self::own_generic_vars`] that the parameters' bounds
+    /// bring.
+    pub(super) fn bound_vars(&self, path: &str) -> Vec<String> {
+        let mut out = vec![];
+        let Some(generics) = self.env.logic_generics.get(path) else {
+            return out;
+        };
         for super::LogicGeneric {
             name: a, bounds, ..
         } in generics
@@ -4295,7 +4318,7 @@ impl Types<'_> {
                 let (tr, fixed) = &bounds[j];
                 // the slot of a second application of one trait
                 let index = bounds[..j].iter().filter(|(i, _)| i == tr).count();
-                let runtime_a = runtime.is_some_and(|r| r.contains(a));
+                let runtime_a = self.takes_type_vars(path, a);
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     for n in self.open_assocs(tr, fixed) {
                         let x = k::assoc_name(a, &k::slot_trait(tr, index), n);
@@ -7242,6 +7265,7 @@ impl Types<'_> {
             .collect::<R<Vec<_>>>()
             .ok()?;
         let given = self.field_arguments(node, owner, args, &shapes, sub, terms);
+        let brought = self.own_bounds(node, name, &own.r#fn, &shapes, &given);
         let mut xs = vec![];
         for (shape, of) in shapes.into_iter().zip(given) {
             xs.push(shape_type(shape));
@@ -7255,7 +7279,33 @@ impl Types<'_> {
                 ArgTerms::Const { fits } => xs.push(fits?),
             }
         }
+        xs.extend(brought.ok()?);
         Some(t_::apps(t_::c(&own.r#fn, &[]), xs))
+    }
+
+    /// The terms for the variables of the parameters' bounds that the own
+    /// model function `of` of the struct `name` takes after the parameters'
+    /// own (`OwnModel::bounds`), at arguments of these shapes and terms.
+    fn own_bounds(
+        &self,
+        node: t::NodeId,
+        name: &str,
+        of: &str,
+        shapes: &[c::ShapeTree],
+        given: &[ArgTerms],
+    ) -> R<Vec<c::TmTree>> {
+        let wanted = self.bound_vars(of);
+        if wanted.is_empty() {
+            return Ok(vec![]);
+        }
+        let (params, _) = self.env.core_params(name).unwrap_or_default();
+        let terms = self.parameter_terms(params, shapes, given);
+        (wanted.iter())
+            .map(|x| match terms.iter().find(|(y, _)| y == x) {
+                Some((_, t)) => Ok(t.clone()),
+                None => unsupported(node, "a model over an associated type of a bound"),
+            })
+            .collect()
     }
 
     /// The model, of the type `model`, of a snapshot of a field's Core type
@@ -7492,8 +7542,8 @@ impl Types<'_> {
                 r: Box::new(self.model_type(node, ty)?),
             },
             // a struct's own model: its definition at the type arguments'
-            // snapshot types, model types and model functions, then the
-            // snapshot (`Kernel.modelFn`)
+            // snapshot types, model types and model functions, then what
+            // their bounds bring, then the snapshot (`Kernel.modelFn`)
             t::Ty::Adt { path, args, .. }
                 if self.env.own_models.contains_key(self.d.path_of(*path)) =>
             {
@@ -7501,6 +7551,11 @@ impl Types<'_> {
                 let mut xs = vec![];
                 for a in args {
                     xs.extend(self.arg_terms(node, *a)?);
+                }
+                if !self.bound_vars(&own.r#fn).is_empty() {
+                    let (shapes, given) = self.arguments(node, ty, args)?;
+                    let name = self.d.path_of(*path);
+                    xs.extend(self.own_bounds(node, name, &own.r#fn, &shapes, &given)?);
                 }
                 xs.push(at);
                 t_::apps(t_::c(&own.r#fn, &[]), xs)
@@ -9500,25 +9555,9 @@ impl Types<'_> {
         node: t::NodeId,
         params: &[t::TyParam],
     ) -> R<Vec<(String, c::TmTree)>> {
-        // a struct's own model function: each parameter's variables
-        // (`types.logical.model.replace`)
-        if self.env.own_model_fns.contains(self.d.path_of(self.d.path)) {
-            if params.iter().any(|q| !q.bounds.is_empty()) {
-                return unsupported(node, "a `Model` implementation with bounds");
-            }
-            return Ok(params
-                .iter()
-                .flat_map(|q| match q.r#const {
-                    true => const_var_binders(self.env.pointer_width, &q.name).to_vec(),
-                    false => type_var_binders(self.env.pointer_width, &q.name).to_vec(),
-                })
-                .collect());
-        }
-        // an implementation's run-time parameters: each one's four
-        // variables (`Env::runtime_params`)
-        let runtime = self.env.runtime_params.get(self.d.path_of(self.d.path));
-        let used = self.env.used_params.get(self.d.path_of(self.d.path));
-        let is_runtime = |q: &t::TyParam| runtime.is_some_and(|r| r.contains(&q.name));
+        let path = self.d.path_of(self.d.path);
+        let used = self.env.used_params.get(path);
+        let is_runtime = |q: &t::TyParam| self.takes_type_vars(path, &q.name);
         let var = |x: String| c::TmTree::Var { x };
         let mut out: Vec<(String, c::TmTree)> = vec![];
         for q in params {

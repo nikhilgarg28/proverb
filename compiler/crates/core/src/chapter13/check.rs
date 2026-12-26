@@ -8469,8 +8469,8 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         }
     }
     // `types.logical.model.replace`: a struct's own model is its definition
-    // read at its type parameters' logical variables and a snapshot, of the
-    // model type, which names no model function
+    // read at its type parameters' logical variables, those of their bounds it
+    // names and a snapshot, of the model type, which names no model function
     for d in &p.structs {
         let Some(o) = &d.own else { continue };
         let fail = |detail: &str| Err(CoreError::new(Rule::CheckTrait, detail).in_decl(&d.name));
@@ -8507,6 +8507,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
             xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
             xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
         }
+        xs.extend(o.bounds.iter().map(|x| mk::var(st, x)));
         xs.push(mk::var(st, "s"));
         let f = super::kernel::c(st, &o.r#fn, &[]);
         let read = super::kernel::apps(st, f, xs);
