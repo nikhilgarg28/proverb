@@ -593,6 +593,9 @@ impl Writer<'_> {
                 targets.extend(bytes);
                 (targets, true)
             }
+            _ if proverb_types::c_text(self.resolved, self.sigs, ty) => {
+                (bytes[1..].to_vec(), false)
+            }
             Kind::Slice(element) => {
                 let Some(c) = self.spelled(generics, at.and_then(type_node), element) else {
                     return false;

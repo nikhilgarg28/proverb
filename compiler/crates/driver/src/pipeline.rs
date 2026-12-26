@@ -272,6 +272,7 @@ fn export_signature(
     let of = |mode, ty| match sigs.interner.global_kind(ty) {
         _ if mode == proverb_types::Mode::Val => c_value(sigs, names, option, ty),
         Kind::Str => CType::Text,
+        _ if names.c_text(ty) => CType::Text,
         Kind::Slice(element) => c_value(sigs, names, option, element),
         Kind::Adt(id, _) => match sigs.adts.get(&id) {
             Some(d) if !d.foreign => CType::Object(d.name.clone()),

@@ -8438,6 +8438,8 @@ impl Types<'_> {
                         | "ref_mut.freeze"
                         | "own.get"
                         | "own.get_mut"
+                        | "c.str.from_bytes"
+                        | "c.str.first_bytes"
                 ) && f.attrs.trusted
                     && f.body.is_none() =>
             {

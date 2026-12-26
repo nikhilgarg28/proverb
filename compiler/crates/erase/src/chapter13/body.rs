@@ -2685,6 +2685,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         Some(b) => Some(fx.block(&b)?),
         None => match fx.own_binding(&inst.name, &closed, &params)? {
             Some(body) => Some(body),
+            None if let Some(body) = fx.text_binding(&inst.name, &closed, &params)? => Some(body),
             None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
         },
     };
@@ -2941,6 +2942,65 @@ impl Fx<'_, '_> {
         // and the object itself is not read.
         let held = Place::local(param.local);
         Ok(Some(self.emit(Stmt::Return(Operand::Read(held)))))
+    }
+}
+
+// The trusted, bodyless views between std's `CStr` and its bytes
+// (`foreign.borrow.text`). At run time a text is the address of its first byte.
+impl Fx<'_, '_> {
+    fn text_binding(
+        &mut self,
+        name: &str,
+        sig: &c::FnSig,
+        params: &[Param],
+    ) -> Result<Option<StmtId>> {
+        let to_text = match name {
+            "$c.str.from_bytes" => true,
+            "$c.str.first_bytes" => false,
+            _ => return Ok(None),
+        };
+        let invalid = || unsupported("invalid view of a C string");
+        let FnResult::Places { components } = &sig.ret else {
+            return Err(invalid());
+        };
+        let [(false, target)] = components.as_slice() else {
+            return Err(invalid());
+        };
+        let start = self.stmts.len();
+        let bytes = shared::byte_ptr();
+        let held = |p: &Param| Place::local(p.local);
+        let value = match (to_text, params) {
+            // a text has a byte, its zero
+            (true, [slice]) => {
+                let first = Place::local(self.temp(bytes));
+                let place = held(slice).element(Index::Literal(0));
+                self.emit(Stmt::Assign(first.clone(), Value::Address(place)));
+                let pointer = RTy::Ptr(Box::new(self.rty(target)?));
+                let to = self.type_id(pointer.clone());
+                let text = Place::local(self.temp(pointer));
+                let cast = Value::PointerCast(Operand::Read(first), to);
+                self.emit(Stmt::Assign(text.clone(), cast));
+                text
+            }
+            (false, [text, count]) if self.cx.descriptor(target)? => {
+                let whole = RTy::Ptr(Box::new(self.types[self.locals[text.local.0].ty.0].clone()));
+                let address = Place::local(self.temp(whole));
+                self.emit(Stmt::Assign(address.clone(), Value::Address(held(text))));
+                let to = self.type_id(bytes.clone());
+                let first = Place::local(self.temp(bytes));
+                let cast = Value::PointerCast(Operand::Read(address), to);
+                self.emit(Stmt::Assign(first.clone(), cast));
+                let slice = Place::local(self.temp(self.rty(target)?));
+                let range = Value::Range(first, Index::Literal(0), Index::Local(count.local));
+                self.emit(Stmt::Assign(slice.clone(), range));
+                slice
+            }
+            _ => return Err(invalid()),
+        };
+        self.emit(Stmt::Return(Operand::Read(value)));
+        Ok(Some(self.emit(Stmt::Block(
+            (start..self.stmts.len()).map(StmtId).collect(),
+        ))))
     }
 }
 
