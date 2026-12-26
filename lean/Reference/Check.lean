@@ -3317,7 +3317,7 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     if let some actual := written then
       let _ ← unify (c.head.subst args) actual
     if let some i := c.logicFn then
-      modify fun st => { st with lastCall := some (n, w.fns[i]!) }
+      modify fun st => { st with calls := (n, w.fns[i]!) :: st.calls }
     return c.ty.subst args
   | .module | .unresolved => return .error
   | _ => return .unknown
