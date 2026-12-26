@@ -810,7 +810,7 @@ mod tests {
             args: vec![var("shape")],
         };
         let t = c::TmTree::Cases {
-            s: shape,
+            s: Arc::new(shape),
             t: Arc::new(var("scrutinee")),
             r: Arc::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
             u: 1,
@@ -894,10 +894,10 @@ mod tests {
                 args: vec![T::Bound { i: 0 }, after],
             };
             T::ShapeTy {
-                s: S::Record {
+                s: Arc::new(S::Record {
                     name: "Outer".into(),
                     fields: vec![("first".into(), proof(before)), ("next".into(), choice)],
-                },
+                }),
             }
         };
         // Both arguments see the outer first field.

@@ -992,19 +992,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Whether values of `ty` are copied rather than moved.
     fn copy_ty(&mut self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(crate::ty::Std::Ptr, _) | Kind::FnPtr(..) => true,
-            Kind::Tuple(l) => {
-                let parts = self.tys.list(l).to_vec();
-                parts.into_iter().all(|t| self.copy_ty(t))
-            }
-            Kind::Array(e, _) => self.copy_ty(e),
-            Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy),
-            Kind::Param(i) => self.f.generics.get(i as usize).is_some_and(|g| g.copy),
-            Kind::Associated(..) => self.f.projected_copy.contains(&ty),
-            _ => false,
-        }
+        let ty = self.zonk(ty);
+        let scope = crate::Scope::of(&self.f);
+        crate::is_copy(self.tys.view(), self.cx.sigs, scope, ty)
     }
 
     /// Whether a pattern binds a part that is not `Copy` by value, which

@@ -762,17 +762,17 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
             v: bx(v),
         },
         View::Record { s: sh, values } => Tm::Record {
-            s: unfold_shape(s, sh),
+            s: Arc::new(unfold_shape(s, sh)),
             values: all(values),
         },
         View::Variant { s: sh, v, values } => Tm::Variant {
-            s: unfold_shape(s, sh),
+            s: Arc::new(unfold_shape(s, sh)),
             v: name(v),
             values: all(values),
         },
         View::IsBool { t, value } => Tm::IsBool { t: bx(t), value },
         View::ShapeTy { s: sh } => Tm::ShapeTy {
-            s: unfold_shape(s, sh),
+            s: Arc::new(unfold_shape(s, sh)),
         },
         View::Cases {
             s: sh,
@@ -781,7 +781,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
             u,
             arms,
         } => Tm::Cases {
-            s: unfold_shape(s, sh),
+            s: Arc::new(unfold_shape(s, sh)),
             t: bx(t),
             r: bx(r),
             u,

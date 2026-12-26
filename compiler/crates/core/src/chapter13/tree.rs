@@ -518,14 +518,14 @@ fn parts<const N: usize>(
     ts: [(&Arc<Tm>, u32); N],
     f: &mut dyn FnMut(&Tm, u32) -> Part,
 ) -> Option<[Arc<Tm>; N]> {
-    let new = ts.map(|(t, d)| t.mapped(d, f));
+    let new = ts.map(|(t, d)| t.mapped(d, f).map(Arc::new));
     if new.iter().all(Option::is_none) {
         return None;
     }
     let mut old = ts.iter();
     Some(new.map(|t| {
         let (old, _) = old.next().expect("as many terms as before");
-        t.map_or_else(|| Arc::clone(old), Arc::new)
+        t.unwrap_or_else(|| Arc::clone(old))
     }))
 }
 
@@ -611,14 +611,14 @@ impl Tm {
             Tm::Record { s, values } => {
                 let (shape, new) = (s.mapped(d, f), mapped_all(values, d, f));
                 (shape.is_some() || new.is_some()).then(|| Tm::Record {
-                    s: shape.unwrap_or_else(|| s.clone()),
+                    s: shape.map_or_else(|| s.clone(), Arc::new),
                     values: new.unwrap_or_else(|| values.clone()),
                 })
             }
             Tm::Variant { s, v, values } => {
                 let (shape, new) = (s.mapped(d, f), mapped_all(values, d, f));
                 (shape.is_some() || new.is_some()).then(|| Tm::Variant {
-                    s: shape.unwrap_or_else(|| s.clone()),
+                    s: shape.map_or_else(|| s.clone(), Arc::new),
                     v: v.clone(),
                     values: new.unwrap_or_else(|| values.clone()),
                 })
@@ -627,7 +627,9 @@ impl Tm {
                 let [t] = parts([(t, d)], f)?;
                 Some(Tm::IsBool { t, value: *value })
             }
-            Tm::ShapeTy { s } => Some(Tm::ShapeTy { s: s.mapped(d, f)? }),
+            Tm::ShapeTy { s } => Some(Tm::ShapeTy {
+                s: Arc::new(s.mapped(d, f)?),
+            }),
             Tm::Cases { s, t, r, u, arms } => {
                 let shape = s.mapped(d, f);
                 let scrutinee = parts([(t, d), (r, d)], f);
@@ -637,7 +639,7 @@ impl Tm {
                 }
                 let [t, r] = scrutinee.unwrap_or_else(|| [t.clone(), r.clone()]);
                 Some(Tm::Cases {
-                    s: shape.unwrap_or_else(|| s.clone()),
+                    s: shape.map_or_else(|| s.clone(), Arc::new),
                     t,
                     r,
                     u: *u,
