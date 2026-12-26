@@ -81,6 +81,12 @@ impl Bind {
     }
 }
 
+/// The value a `Slot` holds (`Kernel.slotOf`).
+const FULL: Proj = Proj::Payload {
+    variant: 1,
+    field: 0,
+};
+
 /// A place of the core, lowered.
 enum PlaceL {
     Whole(Place, Ty),
@@ -252,14 +258,11 @@ impl Fx<'_, '_> {
                     .get(x.as_str())
                     .ok_or_else(|| unsupported("a static with no runtime value"))?;
                 let decl = self.cx.statics[i].decl;
-                if decl.mutable {
-                    return Err(unsupported("a mutable static"));
-                }
                 let data = self.data_place(Data::Static(x.clone()));
-                match &decl.init {
+                match decl.init.text() {
                     // A `str` place is its bytes as a slice; the static
                     // stores them as an array.
-                    Const::Str { value } => {
+                    Some(value) => {
                         let tmp = self.temp(RTy::Str);
                         self.emit(Stmt::Assign(
                             Place::local(tmp),
@@ -271,7 +274,7 @@ impl Fx<'_, '_> {
                         ));
                         PlaceL::Whole(Place::local(tmp), Ty::Str)
                     }
-                    _ => PlaceL::Whole(data, decl.ty.clone()),
+                    None => PlaceL::Whole(data, decl.ty.clone()),
                 }
             }
             c::Place::Field { p, f } => match self.place(p)? {
@@ -1215,17 +1218,7 @@ impl Fx<'_, '_> {
     /// A block that an operation always gives: the pointer `p` alone, since
     /// its other parts have no run-time form.
     fn bare_block(&mut self, ret: &FnResult, p: Value) -> Result<Value> {
-        let FnResult::Owned {
-            ty: Ty::Tuple { elems, .. },
-        } = ret
-        else {
-            return Err(unsupported("a block without a result tuple"));
-        };
-        let pointer = elems
-            .iter()
-            .find(|t| matches!(t, Ty::Ptr { .. }))
-            .ok_or_else(|| unsupported("a block without its pointer"))?;
-        let x = Place::local(self.temp(self.rty(pointer)?));
+        let x = Place::local(self.temp(self.rty(block_pointer(ret)?)?));
         self.emit(Stmt::Assign(x.clone(), p));
         let rt = result_rty(self.cx, ret)?;
         Ok(Value::Struct(self.type_id(rt).0, vec![Operand::Read(x)]))
@@ -1233,6 +1226,24 @@ impl Fx<'_, '_> {
 
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
+    /// Mark the storage of a `static mut` as held, giving whether it was
+    /// free, or as free again (`static.mut.handle`). `mark` is the place of
+    /// the mark (`Erase.markStatic`).
+    fn mark_static(&mut self, op: c::MemOp, mark: Place, ret: &FnResult) -> Result<Value> {
+        if op == c::MemOp::StaticUnmark {
+            self.emit(Stmt::Assign(mark, Value::Use(Operand::Bool(false))));
+            return Ok(Value::Use(Operand::Unit));
+        }
+        let free = Place::local(self.temp(RTy::Bool));
+        self.emit(Stmt::Assign(
+            free.clone(),
+            Value::Not(Operand::Read(mark.clone())),
+        ));
+        self.emit(Stmt::Assign(mark, Value::Use(Operand::Bool(true))));
+        let rt = result_rty(self.cx, ret)?;
+        Ok(Value::Struct(self.type_id(rt).0, vec![Operand::Read(free)]))
+    }
+
     fn intrinsic(
         &mut self,
         i: c::Intrinsic,
@@ -1263,6 +1274,30 @@ impl Fx<'_, '_> {
             let bytes = self.type_id(shared::byte_ptr());
             return self.bare_block(ret, Value::PointerCast(Operand::Read(whole), bytes));
         }
+        if let c::Intrinsic::Mem {
+            op: op @ (c::MemOp::StaticMark | c::MemOp::StaticStorage | c::MemOp::StaticUnmark),
+        } = i
+        {
+            let ([place_ty, ..], [Arg::Shared(place)]) = (ins, args.as_slice()) else {
+                return Err(unsupported("a step on a static mut without its place"));
+            };
+            // The key has no run-time part, and a stored type may have none.
+            let fields = self.cx.struct_fields(place_ty)?;
+            let [_, (_, storage), _] = fields.as_slice() else {
+                return Err(unsupported("an invalid static mut"));
+            };
+            let stored = self.rty(storage)?.is_runtime();
+            let part = |i| place.clone().field(i).then(FULL);
+            if op == c::MemOp::StaticStorage {
+                let address = if stored {
+                    Value::Address(part(0))
+                } else {
+                    Value::EmptyPtr
+                };
+                return self.bare_block(ret, address);
+            }
+            return self.mark_static(op, part(usize::from(stored)), ret);
+        }
         let operands = args
             .into_iter()
             .map(|a| match a {
@@ -1270,6 +1305,17 @@ impl Fx<'_, '_> {
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
+        if let c::Intrinsic::Mem {
+            op: c::MemOp::InlineBytes | c::MemOp::InlineBlock,
+        } = i
+        {
+            let [p] = operands.as_slice() else {
+                return Err(unsupported("a mem block operation without its pointer"));
+            };
+            let to = self.rty(block_pointer(ret)?)?;
+            let to = self.type_id(to);
+            return self.bare_block(ret, Value::PointerCast(p.clone(), to));
+        }
         if let c::Intrinsic::Mem { op } = i {
             if op == c::MemOp::ReserveSystem {
                 let ([n, al], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
@@ -1970,25 +2016,7 @@ impl Fx<'_, '_> {
                     root: path.root,
                     path: fixed,
                 };
-                match &t {
-                    Ty::Tuple { elems, .. } => {
-                        let rts = elems
-                            .iter()
-                            .map(|t| self.rty(t))
-                            .collect::<Result<Vec<_>>>()?;
-                        let parts = rts
-                            .iter()
-                            .enumerate()
-                            .map(|(i, rt)| {
-                                rt.is_runtime().then(|| {
-                                    path.clone().then(Proj::Field(runtime_position(&rts, i)))
-                                })
-                            })
-                            .collect();
-                        Bind::Split(parts, t)
-                    }
-                    _ => Bind::Place(path, t),
-                }
+                Bind::Place(path, t)
             }
             PlaceL::Group(bs, t) => Bind::Group(bs, t),
             PlaceL::Split(parts, t) => Bind::Split(parts, t),
@@ -3134,4 +3162,18 @@ fn system_reservation_branches_once_and_keeps_only_the_pointer() {
     assert!(
         matches!(&fx.stmts[success.0], Stmt::Assign(_, Value::Enum(_, 1, args)) if args.len() == 1)
     );
+}
+
+/// The type of the pointer to a block that an operation gives.
+fn block_pointer(ret: &FnResult) -> Result<&Ty> {
+    let FnResult::Owned {
+        ty: Ty::Tuple { elems, .. },
+    } = ret
+    else {
+        return Err(unsupported("a block without a result tuple"));
+    };
+    elems
+        .iter()
+        .find(|t| matches!(t, Ty::Ptr { .. }))
+        .ok_or_else(|| unsupported("a block without its pointer"))
 }

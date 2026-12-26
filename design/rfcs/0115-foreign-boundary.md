@@ -174,8 +174,9 @@ These cross by value, as a parameter or a result, in either direction:
 
 An `extern struct` keeps its present rules: it is `Copy` and `Discard`, and
 its fields are plain values. An imported struct may also hold arrays, because its
-layout is compared with the header's. An `extern enum` names its tag type with `repr`,
-which fixes its layout as RFC 0111 (`layout.repr`, draft) says. Its payloads
+layout is compared with the header's. An `extern enum` names its tag type with `repr`:
+`#[repr(u8)]` if no variant has a payload, and otherwise `#[repr(C, u8)]`. That
+fixes its layout as RFC 0111 (`layout.repr`, proposed) says. Its payloads
 are plain values. A tag that names no variant is not a value of the type, so a C
 enum that holds flags or may grow is declared as its integer type instead. An
 `extern union` stays an error. So do 128-bit integers and

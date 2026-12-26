@@ -5509,6 +5509,41 @@ fn a_borrow_is_checked_against_its_header() {
     }
 }
 
+/// `_` knows that equal structs have equal fields, where a goal or a fact
+/// reads a field of one of them, and follows a chain of such equations.
+#[test]
+fn equal_structs_have_equal_fields() {
+    let w = Workspace::new();
+    for (contract, proves) in [
+        ("needs(@(q === p)) gives(@(q.x === p.x))", true),
+        ("needs(@(p === q)) gives(@(q.a === p.a))", true),
+        (
+            "needs(@(q === p), @(p.a === 4)) gives(@(q.a + 1 === 5))",
+            true,
+        ),
+        ("needs(@(q === p), @(p === r)) gives(@(q.a === r.a))", true),
+        ("needs(@(q === p)) gives(@(q.x === r.x))", false),
+        ("needs(@(q === p)) gives(@(q.a === p.b))", false),
+        ("needs(@(q.a === p.a)) gives(@(q === p))", false),
+        ("needs(@(q === p)) gives(@(q.a === p.a + 1))", false),
+    ] {
+        w.write(
+            "main.prvb",
+            format!(
+                "struct P {{ x: u32, a: Nat, b: Nat }}\n\
+                 fn f(p: &P, q: &P, r: &P) {contract} {{}}\nfn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert_eq!(
+            check.status.success(),
+            proves,
+            "{contract}\n{}",
+            text(&check)
+        );
+        assert!(proves || text(&check).contains("P0312"), "{}", text(&check));
+    }
+}
 /// `const Ptr<T>` in an import block is C's `const T *`, which the header
 /// check compares exactly; the mark adds no type (D126, M1-615).
 #[test]
@@ -6070,8 +6105,8 @@ fn chapter13_checks_unused_initializers() {
             "P0227",
         ),
         ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
-        ("static mut CELL: u32 = 3u32;", "P0300"),
-        ("static X: u32 = 3u32; const Y: u32 = X;", "P0300"),
+        ("static mut CELL: u32 = true;", "P0200"),
+        ("static X: u32 = 3u32; const Y: u32 = X;", "P0330"),
     ] {
         w.write("main.prvb", format!("{src}\nfn main() {{}}"));
         let out = w.run(&args);
@@ -6083,7 +6118,8 @@ fn chapter13_checks_unused_initializers() {
     }
     w.write(
         "main.prvb",
-        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; fn main() {}",
+        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; \
+         static mut CELL: u32 = 3u32; fn main() {}",
     );
     success(w.run(&args));
 }
@@ -9632,6 +9668,26 @@ fn direct_scope_calls_are_reserved_for_using() {
     check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
 }
 
+/// `needs` begins a closure's list only where a body in braces follows
+/// (`syntax.closure.needs`). Expansion refuses the list: it must not
+/// compile the closure as if nothing were written.
+#[test]
+fn needs_on_a_closure_is_refused_until_it_is_compiled() {
+    check_package_case("closure-needs/needs-is-a-name.accept", false, None);
+    let w = Workspace::new();
+    let source = "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+fn main() needs(&Abort) { let _ok = both(|x| needs(&Abort) { assert!(x < 9); true }); }";
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["code"], "P0300", "{d}");
+    assert_eq!(
+        d["primary"]["start"],
+        source.rfind("needs(&Abort)").unwrap()
+    );
+}
+
 fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
@@ -12528,4 +12584,122 @@ fn main() -> u32 {
         "{}",
         text(&bad)
     );
+}
+
+/// A trait and its subtrait whose contracts call the first one's logic fn.
+const LEAD: &str = r#"
+use foundation::perm::Fungible;
+trait Lead {
+    type Target: ?Discard;
+    type Needs: ?Discard + Fungible;
+    logic fn shows(p: Snap<Self>, v: Snap<Self::Target>) -> Prop;
+    fn lead(&self) -> (r: &Self::Target)
+        needs(&Self::Needs)
+        gives(@(Self::shows(snap!(self), snap!(r))));
+}
+trait LeadMut: Lead {
+    fn lead_mut(&mut self) -> (r: &mut <Self as Lead>::Target)
+        needs(&<Self as Lead>::Needs)
+        gives(@(<Self as Lead>::shows(snap!(self), snap!(r))),
+              @(<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r)))));
+}
+struct Hold<T> { id: u32, value: T }
+impl<T> Lead for Hold<T> {
+    type Target = T;
+    type Needs = ();
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop { v === p.value }
+    fn lead(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(OWN)) { self.value }
+}
+impl<U> LeadMut for Hold<U> {
+    fn lead_mut(&mut self) -> (r: &mut U)
+        needs(&<Self as Lead>::Needs)
+        gives(@(LENT), @(BACK)) { self.value }
+}
+"#;
+
+/// The contract of an implementation may write out the logic fns of the
+/// implementation that meets a supertrait, over snapshots and final values
+/// (`gen.trait.contract.restate`).
+#[test]
+fn a_contract_writes_out_a_supertraits_logic_fn() {
+    let w = Workspace::new();
+    let main = r#"
+fn bump<D: LeadMut + Lead<Target = u32>>(d: &mut D) needs(&<D as Lead>::Needs) { d.lead_mut() = 5; }
+fn main() -> u32 {
+    let mut h = Hold { id: 3, value: 1u32 };
+    let first = h.lead();
+    prove!(first === 1);
+    h.lead_mut() = 9;
+    prove!(h.value === 9);
+    let kept = h.value;
+    bump(&mut h);
+    if first == 1 && kept == 9 && h.value == 5 && h.id == 3 { 0 } else { 1 }
+}
+"#;
+    let unfolded = [
+        "unfold!(Self::shows(snap!(self), snap!(r)))",
+        "unfold!(<Self as Lead>::shows(snap!(self), snap!(r)))",
+        "unfold!(<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r))))",
+    ];
+    let written = [
+        "snap!(r) === snap!(self).value",
+        "snap!(r) === snap!(self).value",
+        "snap!(final!(r)) === snap!(final!(self)).value",
+    ];
+    let trait_own = [
+        "Self::shows(snap!(self), snap!(r))",
+        "<Self as Lead>::shows(snap!(self), snap!(r))",
+        "<Self as Lead>::shows(snap!(final!(self)), snap!(final!(r)))",
+    ];
+    let with = |[own, lent, back]: [&str; 3], main: &str| {
+        LEAD.replace("OWN", own)
+            .replace("LENT", lent)
+            .replace("BACK", back)
+            + main
+    };
+    for (name, forms) in [("unfolded", unfolded), ("written", written)] {
+        w.write("main.prvb", with(forms, main));
+        let out = w.run(&["run", "main.prvb"]);
+        assert!(out.status.success(), "{name}: {}", text(&out));
+    }
+
+    // The trait's own form says nothing about `h.value` to a caller.
+    w.write("main.prvb", with(trait_own, main));
+    let hidden = w.run(&["check", "main.prvb"]);
+    assert!(!hidden.status.success());
+    assert!(text(&hidden).contains("cannot prove"), "{}", text(&hidden));
+
+    // Another contract is refused, at the entry that differs.
+    let stale = "snap!(final!(r)) === snap!(self).value";
+    let stale_call = "unfold!(<Self as Lead>::shows(snap!(self), snap!(final!(r))))";
+    for (name, forms, at) in [
+        (
+            "other-own",
+            ["snap!(r) === snap!(r)", unfolded[1], unfolded[2]],
+            "@(snap!(r) === snap!(r))",
+        ),
+        (
+            "other-lent",
+            [unfolded[0], "snap!(r) === snap!(r)", written[2]],
+            "@(snap!(r) === snap!(r))",
+        ),
+        ("stale", [unfolded[0], unfolded[1], stale], stale),
+        (
+            "stale-call",
+            [unfolded[0], unfolded[1], stale_call],
+            stale_call,
+        ),
+    ] {
+        w.write("main.prvb", with(forms, "fn main() -> u32 { 0 }"));
+        let out = w.run(&["check", "main.prvb"]);
+        assert!(!out.status.success(), "{name}");
+        let out = text(&out);
+        assert!(
+            out.contains("the guarantee does not match the trait declaration"),
+            "{name}: {out}"
+        );
+        assert!(out.contains(at), "{name}: {out}");
+    }
 }

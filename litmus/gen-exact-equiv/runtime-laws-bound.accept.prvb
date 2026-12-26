@@ -1,0 +1,5 @@
+//~ question: Does what a call needs in a generic function use the laws a bound of its type parameter gives?
+//~ spec: logic.hole.laws
+
+fn any<T: Eq>(a: &T, b: &T) needs(@(b == a)) {}
+fn g<T: Eq>(a: &T, b: &T) needs(@(a == b)) { any(&a, &b) }
