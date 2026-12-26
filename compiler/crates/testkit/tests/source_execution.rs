@@ -488,6 +488,19 @@ fn main() -> u32 {{ 42 }}"
     assert!(borrowed("i <= j").is_err());
 }
 
+/// A contract that fixes a slice's length to a number leaves the bounds of
+/// `s[k..]` provable, and still refuses one past the end.
+#[test]
+fn a_slice_of_a_length_that_a_contract_fixes_can_be_cut() {
+    assert_source_returns_42(include_str!("source-runs/slice-of-known-length.prvb"));
+    assert_eq!(
+        first_code(
+            "fn f(s: &[u32]) needs(@(s.len() === 3)) { let _t = &s[4..]; } fn main() -> u32 { 42 }"
+        ),
+        "P0312"
+    );
+}
+
 /// The length of an array of copies is its type's: nothing counts them.
 #[test]
 fn a_slice_of_a_large_array_has_a_known_length() {

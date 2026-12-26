@@ -3862,6 +3862,15 @@ fn rewrite_within(
         else {
             continue;
         };
+        // The goal may hold a proof about `t`, such as the range of a length
+        // (`s[1..]` ends at `s.len()`): of `v` that would prove nothing.
+        let about = abstract_term(st, goal, t, 0)?;
+        let motive = mk::lam(st, ty, about);
+        let sort = mk::sort(st, 0);
+        let family = mk::pi(st, ty, sort);
+        if !has_type(k, st, l, motive, &prop(family)) {
+            continue;
+        }
         // Along a value that no equation in scope rewrites (a constructor
         // at type variables, a numeral), any derivation of the goal: `t`
         // leaves it and nothing rewritable enters, so a chain of rewrites
