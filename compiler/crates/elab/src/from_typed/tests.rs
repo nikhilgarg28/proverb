@@ -4245,6 +4245,24 @@ fn a_member_read_through_the_interface_is_its_projection_at_the_arguments() {
     }
 }
 
+/// A session edits a helper: what it was when it was opened is forgotten.
+#[test]
+fn a_withdrawn_declaration_takes_the_opened_helpers_with_it() {
+    let mut env = Env::empty(64);
+    let key = || OpenedHelper {
+        name: "helper".into(),
+        args: vec![c::tree::c("Stake", &[])],
+        fuel: 16,
+    };
+    let opened = |env: &Env| env.opened.0.lock().unwrap().contains_key(&key());
+    let helper = c::tree::c("Nat", &[]);
+    env.opened.0.lock().unwrap().insert(key(), helper);
+    env.withdraw(&[]);
+    assert!(opened(&env));
+    env.withdraw(&["helper".into()]);
+    assert!(!opened(&env));
+}
+
 #[test]
 fn semantic_equality_specializes_only_the_carrier_level() {
     use c::tree::{app, c};
