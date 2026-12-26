@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** RFC 0160, accepted 2026-12-26
 - **Blocks:** atomics whose steps are proved (step 3 of RFC 0134's build)
 - **Rules:** `mach.atomic.step`, `corp.apart`
 

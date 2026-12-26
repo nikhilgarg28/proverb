@@ -168,8 +168,8 @@ exchange that exists for every deposit, is our own.
 
 ## Unresolved questions
 
-[The issue](../../issues/relaxed-steps-that-take.md) asked whether the owner wants these repairs, and they do. It blocks step 3 of RFC 0134's build,
-where the core gets `mach.atomic.step`. The recommendation is to accept it.
+[The issue](../../issues/relaxed-steps-that-take.md) asked whether the owner wants these repairs. They
+accepted them on 2026-12-26. Nothing else is open.
 
 RFC 0134 is decided and stays as it is. Where it explains `Arc::clone` with a claim that "tells its thread nothing
 new", this RFC gives the reason that holds.
