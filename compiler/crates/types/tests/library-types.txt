@@ -4741,66 +4741,154 @@ foundation/logical/tuple.prvb:
   5269:13 decided: @(..)
   5304:13 decided: @(..)
 std/logical.prvb:
-  106:17 a: Nat
-  106:25 b: Nat
-  110:27 a: Nat
-  110:35 b: Nat
-  114:27 g: Goal
-  116:27 g: Goal
-  120:22 a: Nat
-  121:23 g: Goal
-  124:23 a: Nat
-  124:31 b: Nat
-  128:27 g: Goal
-  130:27 g: Goal
-  135:9 a: Nat
-  136:9 b: Nat
-  137:9 c: Nat
-  138:9 ab: @(..)
-  139:9 bc: @(..)
-  141:23 g: Goal
-  145:9 a: Nat
-  146:9 b: Nat
-  147:9 ab: @(..)
-  148:9 ba: @(..)
-  150:23 g: Goal
-  153:26 a: Nat
-  153:34 b: Nat
-  153:42 eq: @(..)
-  156:23 g: Goal
-  161:17 a: Int
-  161:25 b: Int
-  165:27 a: Int
-  165:35 b: Int
-  169:27 g: Goal
-  171:27 g: Goal
-  175:22 a: Int
-  176:23 g: Goal
-  179:23 a: Int
-  179:31 b: Int
-  183:27 g: Goal
-  185:27 g: Goal
-  190:9 a: Int
-  191:9 b: Int
-  192:9 c: Int
-  193:9 ab: @(..)
-  194:9 bc: @(..)
-  196:23 g: Goal
-  200:9 a: Int
-  201:9 b: Int
-  202:9 ab: @(..)
-  203:9 ba: @(..)
-  205:23 g: Goal
-  208:26 a: Int
-  208:34 b: Int
-  208:42 eq: @(..)
-  211:23 g: Goal
-  218:27 a: Nat
-  218:35 b: Nat
-  219:23 g: Goal
-  224:27 a: Int
-  224:35 b: Int
-  225:23 g: Goal
+  84:39 xs: List<T>
+  84:52 f: T -> Nat
+  87:20 x: T
+  87:23 rest: List<T>
+  92:49 xs: List<T>
+  92:62 x: T
+  93:16 v: T
+  97:44 v: T
+  97:50 x: T
+  101:17 b: bool
+  110:39 v: T
+  112:19 g: Goal
+  115:49 v: T
+  115:55 x: T
+  115:61 e: @(..)
+  118:9 decided: @(..)
+  119:9 yes: @(..)
+  120:19 g: Goal
+  123:50 v: T
+  123:56 x: T
+  123:62 e: @(..)
+  126:9 decided: @(..)
+  127:9 none: @(..)
+  128:19 g: Goal
+  131:18 b: bool
+  131:27 e: @(..)
+  135:23 g: Goal
+  143:57 f: T -> Nat
+  150:5 f: T -> Nat
+  151:5 i: Nat
+  152:5 h: @(..)
+  158:5 f: T -> Nat
+  159:5 n: Nat
+  160:5 e: @(..)
+  162:9 whole: @(..)
+  162:40 ys: List<T>
+  163:19 g: Goal
+  166:39 xs: List<T>
+  169:20 _x: T
+  169:24 _rest: List<T>
+  173:41 xs: List<T>
+  173:54 f: T -> Nat
+  176:33 ys: List<T>
+  179:39 f: T -> Nat
+  180:19 g: Goal
+  183:40 x: T
+  183:46 rest: List<T>
+  183:61 f: T -> Nat
+  186:19 g: Goal
+  191:5 sum: @(..)
+  192:5 empty: @(..)
+  193:5 before: @(..)
+  199:5 longer: @(..)
+  200:5 shorter: @(..)
+  201:5 rest: @(..)
+  206:40 xs: List<T>
+  206:53 f: T -> Nat
+  206:66 i: Nat
+  207:13 h: @(..)
+  211:23 _h: _
+  212:17 z: @(..)
+  215:20 x: T
+  215:23 rest: List<T>
+  216:14 n: Nat
+  216:30 h: @(..)
+  221:14 _h: _
+  226:14 n: Nat
+  226:17 _h: _
+  227:21 l: @(..)
+  228:21 fits: @(..)
+  262:17 a: Nat
+  262:25 b: Nat
+  266:27 a: Nat
+  266:35 b: Nat
+  270:27 g: Goal
+  272:27 g: Goal
+  276:22 a: Nat
+  277:23 g: Goal
+  280:23 a: Nat
+  280:31 b: Nat
+  284:27 g: Goal
+  286:27 g: Goal
+  291:9 a: Nat
+  292:9 b: Nat
+  293:9 c: Nat
+  294:9 ab: @(..)
+  295:9 bc: @(..)
+  297:23 g: Goal
+  301:9 a: Nat
+  302:9 b: Nat
+  303:9 ab: @(..)
+  304:9 ba: @(..)
+  306:23 g: Goal
+  309:26 a: Nat
+  309:34 b: Nat
+  309:42 eq: @(..)
+  312:23 g: Goal
+  317:17 a: Int
+  317:25 b: Int
+  321:27 a: Int
+  321:35 b: Int
+  325:27 g: Goal
+  327:27 g: Goal
+  331:22 a: Int
+  332:23 g: Goal
+  335:23 a: Int
+  335:31 b: Int
+  339:27 g: Goal
+  341:27 g: Goal
+  346:9 a: Int
+  347:9 b: Int
+  348:9 c: Int
+  349:9 ab: @(..)
+  350:9 bc: @(..)
+  352:23 g: Goal
+  356:9 a: Int
+  357:9 b: Int
+  358:9 ab: @(..)
+  359:9 ba: @(..)
+  361:23 g: Goal
+  364:26 a: Int
+  364:34 b: Int
+  364:42 eq: @(..)
+  367:23 g: Goal
+  374:27 a: Nat
+  374:35 b: Nat
+  375:23 g: Goal
+  379:30 a: Nat
+  379:38 b: Nat
+  379:46 h: @(..)
+  380:13 _order: @(..)
+  384:30 a: Nat
+  384:38 b: Nat
+  384:46 h: @(..)
+  385:13 _order: @(..)
+  387:17 low: @(..)
+  396:27 a: Int
+  396:35 b: Int
+  397:23 g: Goal
+  401:30 a: Int
+  401:38 b: Int
+  401:46 h: @(..)
+  402:13 _order: @(..)
+  406:30 a: Int
+  406:38 b: Int
+  406:46 h: @(..)
+  407:13 _order: @(..)
+  409:17 low: @(..)
 std/prim.prvb:
   364:24 self: i128
   364:30 n: u32
@@ -19986,6 +20074,939 @@ std/heap/heap_impl.prvb:
   13759:22 q: CellSides
   13762:17 facts: @(..)
   13774:17 fits: @(..)
+std/integers/body.prvb:
+  37:37 s: [T], held by `&`
+  38:9 _e: @(..)
+  38:54 x: Snap<T>
+  42:38 s: [T], held by `&`
+  42:47 i: usize
+  44:21 h: @(..)
+  46:9 read: @(..)
+  46:54 x: Snap<T>
+  47:9 _e: @(..)
+  47:23 h: @(..)
+  48:10 h: _
+  54:14 start: usize
+  54:28 len: usize
+  54:44 end: usize
+  58:9 left: usize
+  59:9 _rest: @(..)
+  67:25 a: Nat
+  67:33 b: Nat
+  67:41 no: @(..)
+  77:35 x: T
+  77:41 y: T
+  77:51 r: bool
+  91:37 x: M
+  91:43 y: M
+  91:49 no: @(..)
+  93:20 a: @(..)
+  94:21 b: @(..)
+  100:5 was: @(..)
+  101:5 more: @(..)
+  102:5 added: @(..)
+  108:36 xs: [T], held by `&`
+  108:46 best: T
+  108:55 from: usize
+  108:68 end: usize
+  108:84 m: T
+  113:21 j: Nat
+  119:29 k: Nat
+  126:13 m: T
+  127:13 i: usize
+  128:13 within: @(..)
+  129:13 grown: @(..)
+  131:13 below: @(..)
+  132:17 j: Nat
+  135:10 _j: _
+  135:14 _f: _
+  135:18 _h: _
+  135:22 _b: _
+  136:13 there: @(..)
+  139:25 k: Nat
+  144:10 g: @(..)
+  146:13 v: T
+  148:17 up: @(..)
+  149:17 last: @(..)
+  151:17 upto: @(..)
+  152:25 j: Nat
+  156:18 j: Nat
+  156:21 f: _
+  156:24 _h: _
+  157:22 b: _
+  161:26 k: Nat
+  162:26 _b: _
+  165:17 found: @(..)
+  168:33 k: Nat
+  173:18 _g: _
+  173:22 no: @(..)
+  174:17 more: @(..)
+  182:17 last: @(..)
+  183:17 upto: @(..)
+  184:25 j: Nat
+  188:18 j: Nat
+  188:21 f: _
+  188:24 _h: _
+  193:26 k: Nat
+  194:26 _b: _
+  202:9 _all: @(..)
+  203:17 j: Nat
+  206:10 j: _
+  206:13 f: _
+  206:16 _h: _
+  207:9 _there: @(..)
+  210:25 k: Nat
+  221:5 xs: [T], held by `&`
+  222:5 top: T
+  223:5 from: usize
+  224:5 there: @(..)
+  225:18 k: Nat
+  228:5 all: @(..)
+  228:20 j: Nat
+  229:5 before: @(..)
+  230:17 j: Nat
+  232:7 at: usize
+  235:19 j: Nat
+  237:21 j: Nat
+  242:13 at: usize
+  243:13 under: @(..)
+  244:17 j: Nat
+  246:9 past: @(..)
+  246:48 _o: _
+  246:59 k: _
+  246:62 _f: _
+  246:66 b: _
+  247:13 inside: @(..)
+  249:13 v: T
+  250:13 same: @(..)
+  252:17 low: @(..)
+  253:17 found: @(..)
+  254:30 x: T
+  255:17 _all: @(..)
+  256:25 j: Nat
+  258:18 j: Nat
+  258:21 b: _
+  259:17 _first: @(..)
+  260:25 j: Nat
+  263:18 j: Nat
+  263:21 h: _
+  263:24 b: _
+  263:27 up: @(..)
+  271:13 less: @(..)
+  272:13 here: @(..)
+  273:26 x: T
+  274:13 upto: @(..)
+  275:21 j: Nat
+  278:14 j: Nat
+  278:17 _h: _
+  283:22 k: Nat
+  284:22 _b: _
+  287:13 past: @(..)
+  287:56 _o: _
+  287:67 k: _
+  287:70 _f: _
+  287:74 b: _
+  288:13 on: @(..)
+  297:38 xs: [T], held by `&`
+  297:52 at: usize
+  301:19 j: Nat
+  303:21 j: Nat
+  308:13 top: T
+  309:13 best: usize
+  310:13 start: usize
+  311:13 within: @(..)
+  312:9 first: @(..)
+  314:13 there: @(..)
+  315:18 k: Nat
+  318:10 no: @(..)
+  319:13 below: @(..)
+  320:17 j: Nat
+  322:10 _j: _
+  322:14 _h: _
+  322:18 _b: _
+  323:13 before: @(..)
+  324:17 j: Nat
+  326:10 _j: _
+  326:14 _h: _
+  326:18 _b: _
+  328:13 end: usize
+  329:13 m: T
+  329:18 grown: @(..)
+  329:25 block: @(..)
+  329:32 found: @(..)
+  330:13 upto: @(..)
+  331:21 j: Nat
+  333:14 j: Nat
+  333:17 h: _
+  334:18 b: _
+  339:17 level: @(..)
+  340:17 still: @(..)
+  341:25 j: Nat
+  344:18 j: Nat
+  344:21 h: _
+  344:24 b: _
+  349:17 more: @(..)
+  350:17 here: @(..)
+  352:29 k: Nat
+  358:17 under: @(..)
+  359:25 j: Nat
+  362:18 j: Nat
+  362:21 h: _
+  362:24 b: _
+  362:27 up: @(..)
+  374:9 all: @(..)
+  374:24 j: Nat
+  375:10 j: _
+  375:13 b: _
+  381:37 xs: [T], held by `&`
+  381:51 at: usize
+  385:19 j: Nat
+  387:21 j: Nat
+  392:13 at: usize
+  393:13 top: T
+  394:13 i: usize
+  395:13 inside: @(..)
+  396:13 same: @(..)
+  397:9 first: @(..)
+  399:13 below: @(..)
+  400:17 j: Nat
+  402:10 j: Nat
+  402:13 _h: _
+  404:14 k: Nat
+  405:14 _b: _
+  407:13 before: @(..)
+  408:17 j: Nat
+  410:10 _j: _
+  410:14 _h: _
+  410:18 _b: _
+  412:13 v: T
+  413:13 here: @(..)
+  415:17 last: @(..)
+  416:17 upto: @(..)
+  417:25 j: Nat
+  420:18 j: Nat
+  420:21 _h: _
+  425:26 k: Nat
+  426:26 _b: _
+  433:17 more: @(..)
+  434:17 up: @(..)
+  435:17 last: @(..)
+  437:17 under: @(..)
+  438:25 j: Nat
+  440:18 j: Nat
+  440:21 h: _
+  440:24 b: _
+  440:27 over: @(..)
+  443:17 upto: @(..)
+  444:25 j: Nat
+  447:18 j: Nat
+  447:21 _h: _
+  448:22 b: _
+  452:26 k: Nat
+  453:26 _b: _
+  465:9 _all: @(..)
+  465:25 j: Nat
+  466:10 j: Nat
+  466:13 b: _
+  468:14 x: T
+  471:9 _first: @(..)
+  472:17 j: Nat
+  474:10 j: Nat
+  474:13 h: _
+  474:16 b: _
+  476:14 x: T
+  483:15 self: [u8], held by `&`
+  483:21 x: u8
+  483:32 n: usize
+  487:19 self: [u8], held by `&`
+  487:29 at: usize
+  491:23 j: Nat
+  492:23 j: Nat
+  495:13 at: usize
+  495:19 _inside: @(..)
+  495:28 all: @(..)
+  495:33 first: @(..)
+  496:13 _all: @(..)
+  496:29 j: Nat
+  497:14 j: Nat
+  497:17 b: _
+  498:13 _first: @(..)
+  498:31 j: Nat
+  499:14 j: Nat
+  499:17 h: _
+  499:20 b: _
+  503:22 self: [u8], held by `&`
+  503:32 s: u64
+  503:67 v: Nat
+  508:13 xs: [u8], held by `&`
+  508:24 x: u8
+  508:35 n: usize
+  509:9 one: @(..)
+  509:24 v: Nat
+  510:10 v: Nat
+  510:13 same: @(..)
+  511:9 none: @(..)
+  511:25 v: Nat
+  512:10 v: Nat
+  512:13 other: @(..)
+  513:9 _total: @(..)
+  514:27 v: <u8 as Model>::M
+  520:5 xs: [E], held by `&`
+  521:5 x: E
+  522:5 f: <E as Model>::M -> Nat
+  523:5 one: @(..)
+  523:20 v: <E as Model>::M
+  524:5 none: @(..)
+  524:21 v: <E as Model>::M
+  525:7 n: usize
+  528:13 size: @(..)
+  529:9 _size: @(..)
+  530:13 n: usize
+  531:13 start: usize
+  532:13 within: @(..)
+  533:13 so_far: @(..)
+  536:13 end: usize
+  537:13 part: u8
+  543:9 all: @(..)
+  545:9 _done: @(..)
+  551:5 xs: [E], held by `&`
+  552:5 x: E
+  553:5 f: <E as Model>::M -> Nat
+  554:5 one: @(..)
+  554:20 v: <E as Model>::M
+  555:5 none: @(..)
+  555:21 v: <E as Model>::M
+  556:5 from: usize
+  557:5 end: usize
+  558:7 n: u8
+  568:13 size: @(..)
+  569:9 _size: @(..)
+  570:13 n: u8
+  571:13 i: usize
+  572:13 below: @(..)
+  573:13 room: @(..)
+  574:13 so_far: @(..)
+  578:17 read: @(..)
+  579:13 h: @(..)
+  580:13 here: @(..)
+  581:13 step: @(..)
+  587:30 v: <E as Model>::M
+  590:17 adds: @(..)
+  591:17 next: @(..)
+  601:17 adds: @(..)
+  602:17 next: @(..)
+  612:9 _done: @(..)
+  617:14 k: Nat
+  624:20 xs: [u8], held by `&`
+  624:35 s: u64
+  624:68 v: Nat
+  625:13 size: @(..)
+  626:13 s: u64
+  627:13 start: usize
+  628:13 within: @(..)
+  629:13 so_far: @(..)
+  629:63 v: Nat
+  630:40 v: Nat
+  630:54 t: Nat
+  632:13 end: usize
+  633:13 part: u16
+  633:20 more: @(..)
+  634:13 next: u64
+  634:20 sum: @(..)
+  635:13 added: @(..)
+  636:13 on: @(..)
+  636:60 v: Nat
+  643:9 _size: @(..)
+  644:9 all: @(..)
+  644:50 v: Nat
+  644:81 v: Nat
+  645:29 v: Nat
+  646:9 _done: @(..)
+  646:40 v: Nat
+  647:21 t: Nat
+  653:16 xs: [u8], held by `&`
+  653:27 from: usize
+  653:40 end: usize
+  653:56 s: u16
+  657:45 v: Nat
+  658:54 v: Nat
+  662:13 size: @(..)
+  663:9 _size: @(..)
+  664:13 s: u16
+  665:13 i: usize
+  666:13 within: @(..)
+  667:13 so_far: @(..)
+  668:39 v: Nat
+  668:87 v: Nat
+  671:17 read: @(..)
+  672:13 h: @(..)
+  673:13 v: u8
+  674:13 here: @(..)
+  675:13 _more: @(..)
+  675:42 v: Nat
+  676:13 next: @(..)
+  677:47 v: Nat
+  678:54 v: Nat
+  685:9 _done: @(..)
+  686:41 v: Nat
+  687:50 v: Nat
+  691:14 k: Nat
+  691:52 v: Nat
+  692:54 v: Nat
+  699:15 self: [u16], held by `&`
+  699:21 x: u16
+  699:33 n: usize
+  703:19 self: [u16], held by `&`
+  703:29 at: usize
+  707:23 j: Nat
+  708:23 j: Nat
+  711:13 at: usize
+  711:19 _inside: @(..)
+  711:28 all: @(..)
+  711:33 first: @(..)
+  712:13 _all: @(..)
+  712:29 j: Nat
+  713:14 j: Nat
+  713:17 b: _
+  714:13 _first: @(..)
+  714:31 j: Nat
+  715:14 j: Nat
+  715:17 h: _
+  715:20 b: _
+  719:22 self: [u16], held by `&`
+  719:32 s: u64
+  719:67 v: Nat
+  724:14 xs: [u16], held by `&`
+  724:26 x: u16
+  724:38 n: usize
+  725:9 one: @(..)
+  725:24 v: Nat
+  726:10 v: Nat
+  726:13 same: @(..)
+  727:9 none: @(..)
+  727:25 v: Nat
+  728:10 v: Nat
+  728:13 other: @(..)
+  729:9 _total: @(..)
+  730:28 v: <u16 as Model>::M
+  736:5 xs: [E], held by `&`
+  737:5 x: E
+  738:5 f: <E as Model>::M -> Nat
+  739:5 one: @(..)
+  739:20 v: <E as Model>::M
+  740:5 none: @(..)
+  740:21 v: <E as Model>::M
+  741:7 n: usize
+  744:13 size: @(..)
+  745:9 _size: @(..)
+  746:13 n: usize
+  747:13 start: usize
+  748:13 within: @(..)
+  749:13 so_far: @(..)
+  752:13 end: usize
+  753:13 part: u16
+  759:9 all: @(..)
+  761:9 _done: @(..)
+  767:5 xs: [E], held by `&`
+  768:5 x: E
+  769:5 f: <E as Model>::M -> Nat
+  770:5 one: @(..)
+  770:20 v: <E as Model>::M
+  771:5 none: @(..)
+  771:21 v: <E as Model>::M
+  772:5 from: usize
+  773:5 end: usize
+  774:7 n: u16
+  784:13 size: @(..)
+  785:9 _size: @(..)
+  786:13 n: u16
+  787:13 i: usize
+  788:13 below: @(..)
+  789:13 room: @(..)
+  790:13 so_far: @(..)
+  794:17 read: @(..)
+  795:13 h: @(..)
+  796:13 here: @(..)
+  797:13 step: @(..)
+  803:30 v: <E as Model>::M
+  806:17 adds: @(..)
+  807:17 next: @(..)
+  817:17 adds: @(..)
+  818:17 next: @(..)
+  828:9 _done: @(..)
+  833:14 k: Nat
+  840:21 xs: [u16], held by `&`
+  840:37 s: u64
+  840:70 v: Nat
+  841:13 size: @(..)
+  842:13 s: u64
+  843:13 start: usize
+  844:13 within: @(..)
+  845:13 so_far: @(..)
+  845:63 v: Nat
+  846:40 v: Nat
+  846:54 t: Nat
+  848:13 end: usize
+  849:13 part: u32
+  849:20 more: @(..)
+  850:13 next: u64
+  850:20 sum: @(..)
+  851:13 added: @(..)
+  852:13 on: @(..)
+  852:60 v: Nat
+  859:9 _size: @(..)
+  860:9 all: @(..)
+  860:50 v: Nat
+  860:81 v: Nat
+  861:29 v: Nat
+  862:9 _done: @(..)
+  862:40 v: Nat
+  863:21 t: Nat
+  869:17 xs: [u16], held by `&`
+  869:29 from: usize
+  869:42 end: usize
+  869:58 s: u32
+  873:45 v: Nat
+  874:54 v: Nat
+  878:13 size: @(..)
+  879:9 _size: @(..)
+  880:13 s: u32
+  881:13 i: usize
+  882:13 within: @(..)
+  883:13 so_far: @(..)
+  884:39 v: Nat
+  884:87 v: Nat
+  887:17 read: @(..)
+  888:13 h: @(..)
+  889:13 v: u16
+  890:13 here: @(..)
+  891:13 _more: @(..)
+  891:42 v: Nat
+  892:13 next: @(..)
+  893:47 v: Nat
+  894:54 v: Nat
+  901:9 _done: @(..)
+  902:41 v: Nat
+  903:50 v: Nat
+  907:14 k: Nat
+  907:52 v: Nat
+  908:54 v: Nat
+  915:15 self: [u32], held by `&`
+  915:21 x: u32
+  915:33 n: usize
+  919:19 self: [u32], held by `&`
+  919:29 at: usize
+  923:23 j: Nat
+  924:23 j: Nat
+  927:13 at: usize
+  927:19 _inside: @(..)
+  927:28 all: @(..)
+  927:33 first: @(..)
+  928:13 _all: @(..)
+  928:29 j: Nat
+  929:14 j: Nat
+  929:17 b: _
+  930:13 _first: @(..)
+  930:31 j: Nat
+  931:14 j: Nat
+  931:17 h: _
+  931:20 b: _
+  936:14 xs: [u32], held by `&`
+  936:26 x: u32
+  936:38 n: usize
+  937:9 one: @(..)
+  937:24 v: Nat
+  938:10 v: Nat
+  938:13 same: @(..)
+  939:9 none: @(..)
+  939:25 v: Nat
+  940:10 v: Nat
+  940:13 other: @(..)
+  941:9 _total: @(..)
+  942:28 v: <u32 as Model>::M
+  948:5 xs: [E], held by `&`
+  949:5 x: E
+  950:5 f: <E as Model>::M -> Nat
+  951:5 one: @(..)
+  951:20 v: <E as Model>::M
+  952:5 none: @(..)
+  952:21 v: <E as Model>::M
+  953:7 n: usize
+  956:13 size: @(..)
+  957:9 _size: @(..)
+  958:13 n: usize
+  959:13 start: usize
+  960:13 within: @(..)
+  961:13 so_far: @(..)
+  964:13 end: usize
+  965:13 part: u32
+  971:9 all: @(..)
+  973:9 _done: @(..)
+  979:5 xs: [E], held by `&`
+  980:5 x: E
+  981:5 f: <E as Model>::M -> Nat
+  982:5 one: @(..)
+  982:20 v: <E as Model>::M
+  983:5 none: @(..)
+  983:21 v: <E as Model>::M
+  984:5 from: usize
+  985:5 end: usize
+  986:7 n: u32
+  996:13 size: @(..)
+  997:9 _size: @(..)
+  998:13 n: u32
+  999:13 i: usize
+  1000:13 below: @(..)
+  1001:13 room: @(..)
+  1002:13 so_far: @(..)
+  1006:17 read: @(..)
+  1007:13 h: @(..)
+  1008:13 here: @(..)
+  1009:13 step: @(..)
+  1015:30 v: <E as Model>::M
+  1018:17 adds: @(..)
+  1019:17 next: @(..)
+  1029:17 adds: @(..)
+  1030:17 next: @(..)
+  1040:9 _done: @(..)
+  1045:14 k: Nat
+  1053:15 self: [u64], held by `&`
+  1053:21 x: u64
+  1053:33 n: usize
+  1057:19 self: [u64], held by `&`
+  1057:29 at: usize
+  1061:23 j: Nat
+  1062:23 j: Nat
+  1065:13 at: usize
+  1065:19 _inside: @(..)
+  1065:28 all: @(..)
+  1065:33 first: @(..)
+  1066:13 _all: @(..)
+  1066:29 j: Nat
+  1067:14 j: Nat
+  1067:17 b: _
+  1068:13 _first: @(..)
+  1068:31 j: Nat
+  1069:14 j: Nat
+  1069:17 h: _
+  1069:20 b: _
+  1074:14 xs: [u64], held by `&`
+  1074:26 x: u64
+  1074:38 n: usize
+  1075:9 one: @(..)
+  1075:24 v: Nat
+  1076:10 v: Nat
+  1076:13 same: @(..)
+  1077:9 none: @(..)
+  1077:25 v: Nat
+  1078:10 v: Nat
+  1078:13 other: @(..)
+  1079:9 _total: @(..)
+  1080:30 v: <u64 as Model>::M
+  1084:15 self: [u128], held by `&`
+  1084:21 x: u128
+  1084:34 n: usize
+  1088:19 self: [u128], held by `&`
+  1088:29 at: usize
+  1092:23 j: Nat
+  1093:23 j: Nat
+  1096:13 at: usize
+  1096:19 _inside: @(..)
+  1096:28 all: @(..)
+  1096:33 first: @(..)
+  1097:13 _all: @(..)
+  1097:29 j: Nat
+  1098:14 j: Nat
+  1098:17 b: _
+  1099:13 _first: @(..)
+  1099:31 j: Nat
+  1100:14 j: Nat
+  1100:17 h: _
+  1100:20 b: _
+  1105:15 xs: [u128], held by `&`
+  1105:28 x: u128
+  1105:41 n: usize
+  1106:9 one: @(..)
+  1106:24 v: Nat
+  1107:10 v: Nat
+  1107:13 same: @(..)
+  1108:9 none: @(..)
+  1108:25 v: Nat
+  1109:10 v: Nat
+  1109:13 other: @(..)
+  1110:9 _total: @(..)
+  1111:30 v: <u128 as Model>::M
+  1115:15 self: [usize], held by `&`
+  1115:21 x: usize
+  1115:35 n: usize
+  1119:19 self: [usize], held by `&`
+  1119:29 at: usize
+  1123:23 j: Nat
+  1124:23 j: Nat
+  1127:13 at: usize
+  1127:19 _inside: @(..)
+  1127:28 all: @(..)
+  1127:33 first: @(..)
+  1128:13 _all: @(..)
+  1128:29 j: Nat
+  1129:14 j: Nat
+  1129:17 b: _
+  1130:13 _first: @(..)
+  1130:31 j: Nat
+  1131:14 j: Nat
+  1131:17 h: _
+  1131:20 b: _
+  1136:16 xs: [usize], held by `&`
+  1136:30 x: usize
+  1136:44 n: usize
+  1137:9 one: @(..)
+  1137:24 v: Nat
+  1138:10 v: Nat
+  1138:13 same: @(..)
+  1139:9 none: @(..)
+  1139:25 v: Nat
+  1140:10 v: Nat
+  1140:13 other: @(..)
+  1141:9 _total: @(..)
+  1142:30 v: <usize as Model>::M
+  1148:5 xs: [E], held by `&`
+  1149:5 x: E
+  1150:5 f: <E as Model>::M -> Nat
+  1151:5 one: @(..)
+  1151:20 v: <E as Model>::M
+  1152:5 none: @(..)
+  1152:21 v: <E as Model>::M
+  1153:7 n: usize
+  1156:13 _size: @(..)
+  1157:9 whole: @(..)
+  1158:9 _none: @(..)
+  1159:9 _all: @(..)
+  1166:5 xs: [E], held by `&`
+  1167:5 x: E
+  1168:5 f: <E as Model>::M -> Nat
+  1169:5 one: @(..)
+  1169:20 v: <E as Model>::M
+  1170:5 none: @(..)
+  1170:21 v: <E as Model>::M
+  1171:5 from: usize
+  1172:5 end: usize
+  1173:7 n: usize
+  1183:13 size: @(..)
+  1184:9 _size: @(..)
+  1185:13 n: usize
+  1186:13 i: usize
+  1187:13 below: @(..)
+  1188:13 room: @(..)
+  1189:13 so_far: @(..)
+  1193:17 read: @(..)
+  1194:13 h: @(..)
+  1195:13 here: @(..)
+  1196:13 step: @(..)
+  1202:30 v: <E as Model>::M
+  1205:17 adds: @(..)
+  1206:17 next: @(..)
+  1216:17 adds: @(..)
+  1217:17 next: @(..)
+  1227:9 _done: @(..)
+  1232:14 k: Nat
+  1240:15 self: [i8], held by `&`
+  1240:21 x: i8
+  1240:32 n: usize
+  1244:19 self: [i8], held by `&`
+  1244:29 at: usize
+  1248:23 j: Nat
+  1249:23 j: Nat
+  1252:13 at: usize
+  1252:19 _inside: @(..)
+  1252:28 all: @(..)
+  1252:33 first: @(..)
+  1253:13 _all: @(..)
+  1253:29 j: Nat
+  1254:14 j: Nat
+  1254:17 b: _
+  1255:13 _first: @(..)
+  1255:31 j: Nat
+  1256:14 j: Nat
+  1256:17 h: _
+  1256:20 b: _
+  1261:13 xs: [i8], held by `&`
+  1261:24 x: i8
+  1261:35 n: usize
+  1262:9 one: @(..)
+  1262:24 v: Int
+  1263:10 v: Int
+  1263:13 same: @(..)
+  1264:9 none: @(..)
+  1264:25 v: Int
+  1265:10 v: Int
+  1265:13 other: @(..)
+  1266:9 _total: @(..)
+  1267:27 v: <i8 as Model>::M
+  1271:15 self: [i16], held by `&`
+  1271:21 x: i16
+  1271:33 n: usize
+  1275:19 self: [i16], held by `&`
+  1275:29 at: usize
+  1279:23 j: Nat
+  1280:23 j: Nat
+  1283:13 at: usize
+  1283:19 _inside: @(..)
+  1283:28 all: @(..)
+  1283:33 first: @(..)
+  1284:13 _all: @(..)
+  1284:29 j: Nat
+  1285:14 j: Nat
+  1285:17 b: _
+  1286:13 _first: @(..)
+  1286:31 j: Nat
+  1287:14 j: Nat
+  1287:17 h: _
+  1287:20 b: _
+  1292:14 xs: [i16], held by `&`
+  1292:26 x: i16
+  1292:38 n: usize
+  1293:9 one: @(..)
+  1293:24 v: Int
+  1294:10 v: Int
+  1294:13 same: @(..)
+  1295:9 none: @(..)
+  1295:25 v: Int
+  1296:10 v: Int
+  1296:13 other: @(..)
+  1297:9 _total: @(..)
+  1298:28 v: <i16 as Model>::M
+  1302:15 self: [i32], held by `&`
+  1302:21 x: i32
+  1302:33 n: usize
+  1306:19 self: [i32], held by `&`
+  1306:29 at: usize
+  1310:23 j: Nat
+  1311:23 j: Nat
+  1314:13 at: usize
+  1314:19 _inside: @(..)
+  1314:28 all: @(..)
+  1314:33 first: @(..)
+  1315:13 _all: @(..)
+  1315:29 j: Nat
+  1316:14 j: Nat
+  1316:17 b: _
+  1317:13 _first: @(..)
+  1317:31 j: Nat
+  1318:14 j: Nat
+  1318:17 h: _
+  1318:20 b: _
+  1323:14 xs: [i32], held by `&`
+  1323:26 x: i32
+  1323:38 n: usize
+  1324:9 one: @(..)
+  1324:24 v: Int
+  1325:10 v: Int
+  1325:13 same: @(..)
+  1326:9 none: @(..)
+  1326:25 v: Int
+  1327:10 v: Int
+  1327:13 other: @(..)
+  1328:9 _total: @(..)
+  1329:28 v: <i32 as Model>::M
+  1333:15 self: [i64], held by `&`
+  1333:21 x: i64
+  1333:33 n: usize
+  1337:19 self: [i64], held by `&`
+  1337:29 at: usize
+  1341:23 j: Nat
+  1342:23 j: Nat
+  1345:13 at: usize
+  1345:19 _inside: @(..)
+  1345:28 all: @(..)
+  1345:33 first: @(..)
+  1346:13 _all: @(..)
+  1346:29 j: Nat
+  1347:14 j: Nat
+  1347:17 b: _
+  1348:13 _first: @(..)
+  1348:31 j: Nat
+  1349:14 j: Nat
+  1349:17 h: _
+  1349:20 b: _
+  1354:14 xs: [i64], held by `&`
+  1354:26 x: i64
+  1354:38 n: usize
+  1355:9 one: @(..)
+  1355:24 v: Int
+  1356:10 v: Int
+  1356:13 same: @(..)
+  1357:9 none: @(..)
+  1357:25 v: Int
+  1358:10 v: Int
+  1358:13 other: @(..)
+  1359:9 _total: @(..)
+  1360:30 v: <i64 as Model>::M
+  1364:15 self: [i128], held by `&`
+  1364:21 x: i128
+  1364:34 n: usize
+  1368:19 self: [i128], held by `&`
+  1368:29 at: usize
+  1372:23 j: Nat
+  1373:23 j: Nat
+  1376:13 at: usize
+  1376:19 _inside: @(..)
+  1376:28 all: @(..)
+  1376:33 first: @(..)
+  1377:13 _all: @(..)
+  1377:29 j: Nat
+  1378:14 j: Nat
+  1378:17 b: _
+  1379:13 _first: @(..)
+  1379:31 j: Nat
+  1380:14 j: Nat
+  1380:17 h: _
+  1380:20 b: _
+  1385:15 xs: [i128], held by `&`
+  1385:28 x: i128
+  1385:41 n: usize
+  1386:9 one: @(..)
+  1386:24 v: Int
+  1387:10 v: Int
+  1387:13 same: @(..)
+  1388:9 none: @(..)
+  1388:25 v: Int
+  1389:10 v: Int
+  1389:13 other: @(..)
+  1390:9 _total: @(..)
+  1391:30 v: <i128 as Model>::M
+  1395:15 self: [isize], held by `&`
+  1395:21 x: isize
+  1395:35 n: usize
+  1399:19 self: [isize], held by `&`
+  1399:29 at: usize
+  1403:23 j: Nat
+  1404:23 j: Nat
+  1407:13 at: usize
+  1407:19 _inside: @(..)
+  1407:28 all: @(..)
+  1407:33 first: @(..)
+  1408:13 _all: @(..)
+  1408:29 j: Nat
+  1409:14 j: Nat
+  1409:17 b: _
+  1410:13 _first: @(..)
+  1410:31 j: Nat
+  1411:14 j: Nat
+  1411:17 h: _
+  1411:20 b: _
+  1416:16 xs: [isize], held by `&`
+  1416:30 x: isize
+  1416:44 n: usize
+  1417:9 one: @(..)
+  1417:24 v: Int
+  1418:10 v: Int
+  1418:13 same: @(..)
+  1419:9 none: @(..)
+  1419:25 v: Int
+  1420:10 v: Int
+  1420:13 other: @(..)
+  1421:9 _total: @(..)
+  1422:30 v: <isize as Model>::M
 std/iter/body.prvb:
   5:12 x: A
   9:20 x: A
