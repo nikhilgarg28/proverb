@@ -2493,12 +2493,12 @@ foundation/option/option.prvb:
   185:36 r: bool
   191:18 a: T, held by `&`
   193:22 b: T, held by `&`
-  9:10 a: <Option<T> as Model>::M
-  9:10 b: <Option<T> as Model>::M
-  9:10 a0: <T as Model>::M
-  9:10 b0: <T as Model>::M
-  9:10 a: <Option<T> as Model>::M
-  9:10 b: <Option<T> as Model>::M
+  9:19 a: <Option<T> as Model>::M
+  9:19 b: <Option<T> as Model>::M
+  9:19 a0: <T as Model>::M
+  9:19 b0: <T as Model>::M
+  9:19 a: <Option<T> as Model>::M
+  9:19 b: <Option<T> as Model>::M
 foundation/perm/perm.prvb:
   15:13 a: (), held by `&`
   15:23 b: (), held by `&`
@@ -7546,76 +7546,76 @@ std/ascii/api.prvb:
   85:34 a: List<Nat>
   85:48 b: List<Nat>
 std/cmp.prvb:
-  25:12 self: Self, held by `&`
-  25:18 other: Self, held by `&`
-  32:12 self: Self, held by `&`
-  32:18 other: Self, held by `&`
-  40:12 self: Self, held by `&`
-  40:18 other: Self, held by `&`
-  47:12 self: Self, held by `&`
-  47:18 other: Self, held by `&`
-  82:21 self: bool, held by `&`
-  82:27 other: bool, held by `&`
-  94:21 self: char, held by `&`
-  94:27 other: char, held by `&`
-  106:13 self: char, held by `&`
-  106:19 other: char, held by `&`
-  106:37 r: Ordering
-  122:13 _dir: @(..)
-  123:13 _rev: @(..)
-  137:21 self: Option<T>, held by `&`
-  137:27 other: Option<T>, held by `&`
-  143:18 a: T, held by `&`
-  145:22 b: T, held by `&`
-  152:13 self: Option<T>, held by `&`
-  152:19 other: Option<T>, held by `&`
-  152:37 r: Ordering
-  174:18 a: T, held by `&`
-  176:22 b: T, held by `&`
-  184:17 a: <Option<T> as Model>::M
-  184:26 b: <Option<T> as Model>::M
-  187:18 x: <T as Model>::M
-  189:22 y: <T as Model>::M
-  194:22 a: <Option<T> as Model>::M
-  197:21 proof: @(..)
-  200:18 x: <T as Model>::M
-  204:27 a: <Option<T> as Model>::M
-  204:36 b: <Option<T> as Model>::M
-  209:21 proof: @(..)
-  212:18 x: <T as Model>::M
-  214:25 deny: @(..)
-  214:53 bad: @(..)
-  215:25 proof: @(..)
-  218:22 y: <T as Model>::M
-  223:23 a: <Option<T> as Model>::M
-  223:32 b: <Option<T> as Model>::M
-  229:25 proof: @(..)
-  233:25 proof: @(..)
-  237:18 x: <T as Model>::M
-  239:25 proof: @(..)
-  242:22 y: <T as Model>::M
-  248:9 a: <Option<T> as Model>::M
-  249:9 b: <Option<T> as Model>::M
-  250:9 ab: @(..)
-  251:9 ba: @(..)
-  256:25 proof: @(..)
-  261:18 x: <T as Model>::M
-  263:22 y: <T as Model>::M
-  268:26 a: <Option<T> as Model>::M
-  268:35 b: <Option<T> as Model>::M
-  268:44 eq: @(..)
-  274:25 proof: @(..)
-  279:18 x: <T as Model>::M
-  281:22 y: <T as Model>::M
-  287:9 a: <Option<T> as Model>::M
-  288:9 b: <Option<T> as Model>::M
-  289:9 c: <Option<T> as Model>::M
-  290:9 ab: @(..)
-  291:9 bc: @(..)
-  295:21 proof: @(..)
-  298:18 x: <T as Model>::M
-  300:22 y: <T as Model>::M
-  302:26 z: <T as Model>::M
+  26:12 self: Self, held by `&`
+  26:18 other: Self, held by `&`
+  33:12 self: Self, held by `&`
+  33:18 other: Self, held by `&`
+  41:12 self: Self, held by `&`
+  41:18 other: Self, held by `&`
+  48:12 self: Self, held by `&`
+  48:18 other: Self, held by `&`
+  83:21 self: bool, held by `&`
+  83:27 other: bool, held by `&`
+  95:21 self: char, held by `&`
+  95:27 other: char, held by `&`
+  107:13 self: char, held by `&`
+  107:19 other: char, held by `&`
+  107:37 r: Ordering
+  123:13 _dir: @(..)
+  124:13 _rev: @(..)
+  138:21 self: Option<T>, held by `&`
+  138:27 other: Option<T>, held by `&`
+  144:18 a: T, held by `&`
+  146:22 b: T, held by `&`
+  153:13 self: Option<T>, held by `&`
+  153:19 other: Option<T>, held by `&`
+  153:37 r: Ordering
+  175:18 a: T, held by `&`
+  177:22 b: T, held by `&`
+  185:17 a: <Option<T> as Model>::M
+  185:26 b: <Option<T> as Model>::M
+  188:18 x: <T as Model>::M
+  190:22 y: <T as Model>::M
+  195:22 a: <Option<T> as Model>::M
+  198:21 proof: @(..)
+  201:18 x: <T as Model>::M
+  205:27 a: <Option<T> as Model>::M
+  205:36 b: <Option<T> as Model>::M
+  210:21 proof: @(..)
+  213:18 x: <T as Model>::M
+  215:25 deny: @(..)
+  215:53 bad: @(..)
+  216:25 proof: @(..)
+  219:22 y: <T as Model>::M
+  224:23 a: <Option<T> as Model>::M
+  224:32 b: <Option<T> as Model>::M
+  230:25 proof: @(..)
+  234:25 proof: @(..)
+  238:18 x: <T as Model>::M
+  240:25 proof: @(..)
+  243:22 y: <T as Model>::M
+  249:9 a: <Option<T> as Model>::M
+  250:9 b: <Option<T> as Model>::M
+  251:9 ab: @(..)
+  252:9 ba: @(..)
+  257:25 proof: @(..)
+  262:18 x: <T as Model>::M
+  264:22 y: <T as Model>::M
+  269:26 a: <Option<T> as Model>::M
+  269:35 b: <Option<T> as Model>::M
+  269:44 eq: @(..)
+  275:25 proof: @(..)
+  280:18 x: <T as Model>::M
+  282:22 y: <T as Model>::M
+  288:9 a: <Option<T> as Model>::M
+  289:9 b: <Option<T> as Model>::M
+  290:9 c: <Option<T> as Model>::M
+  291:9 ab: @(..)
+  292:9 bc: @(..)
+  296:21 proof: @(..)
+  299:18 x: <T as Model>::M
+  301:22 y: <T as Model>::M
+  303:26 z: <T as Model>::M
 std/tuple.prvb:
   14:21 self: (), held by `&`
   14:27 other: (), held by `&`
@@ -9363,8 +9363,18 @@ std/iter/api.prvb:
   2513:9 w: @(..)
   2514:9 s: @(..)
 std/mem_block.prvb:
-  41:30 s: <MemBlock<N, ALIGN> as Model>::M
-  41:48 p: <Ptr<u8> as Model>::M
+  31:42 same: @(..)
+  44:30 s: <MemBlock<N, ALIGN> as Model>::M
+  44:48 p: <Ptr<u8> as Model>::M
+  48:19 self: MemBlock<N, ALIGN>, held by `&mut`
+  48:29 a: Loc
+  48:37 p: Ptr<u8>
+  54:14 a: Loc
+  54:17 p: Ptr<u8>
+  54:20 block: Fresh<a, N, ALIGN, INLINE>
+  54:27 at: @(..)
+  58:26 self: MemBlock<N, ALIGN>, held by `&mut`
+  58:38 block: Fresh<a, N, ALIGN, INLINE>
 std/lifetime/api.prvb:
   40:20 s: Snap<Ref<k, T>>
   59:20 s: Snap<RefMut<k, T>>
@@ -9423,13 +9433,13 @@ std/lifetime/api.prvb:
   700:35 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
   701:39 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
 std/mem.prvb:
-  24:29 dest: T, held by `&mut`
-  24:43 value: T
-  24:57 old: T
-  27:9 old: T
-  33:26 a: T, held by `&mut`
-  33:37 b: T, held by `&mut`
-  34:9 x: T
+  26:29 dest: T, held by `&mut`
+  26:43 value: T
+  26:57 old: T
+  29:9 old: T
+  35:26 a: T, held by `&mut`
+  35:37 b: T, held by `&mut`
+  36:9 x: T
 std/representation.prvb:
   24:5 x: Snap<R>
   25:5 y: Snap<R>
@@ -10020,14 +10030,14 @@ std/result.prvb:
   425:30 r: Result<T, E>
   429:22 x: ResultResidual<E>
   429:48 r: Result<T, E>
-  8:10 a: <Result<T, E> as Model>::M
-  8:10 b: <Result<T, E> as Model>::M
-  8:10 a0: <T as Model>::M
-  8:10 b0: <T as Model>::M
-  8:10 a0: <E as Model>::M
-  8:10 b0: <E as Model>::M
-  8:10 a: <Result<T, E> as Model>::M
-  8:10 b: <Result<T, E> as Model>::M
+  8:19 a: <Result<T, E> as Model>::M
+  8:19 b: <Result<T, E> as Model>::M
+  8:19 a0: <T as Model>::M
+  8:19 b0: <T as Model>::M
+  8:19 a0: <E as Model>::M
+  8:19 b0: <E as Model>::M
+  8:19 a: <Result<T, E> as Model>::M
+  8:19 b: <Result<T, E> as Model>::M
 std/array/api.prvb:
   68:19 b: <Refs<k, Ref<k, [T]>> as Model>::M
   68:37 item: <Option<Ref<k, T>> as Model>::M
@@ -20525,19 +20535,6 @@ std/iter/body.prvb:
   2117:274 x: <I as Iterator>::Item
   2132:16 n: usize
   2132:26 step: usize
-std/mem_block_impl.prvb:
-  17:38 same: @(..)
-  18:13 power: @(..)
-  25:19 self: MemBlock<N, ALIGN>, held by `&mut`
-  25:29 a: Loc
-  25:37 p: Ptr<u8>
-  31:13 fits: @(..)
-  32:14 a: Loc
-  32:17 p: Ptr<u8>
-  32:20 block: Fresh<a, N, ALIGN, INLINE>
-  32:27 at: @(..)
-  36:26 self: MemBlock<N, ALIGN>, held by `&mut`
-  36:38 block: Fresh<a, N, ALIGN, INLINE>
 std/lifetime/body.prvb:
   5:13 a: Alive<k>, held by `&`
   5:23 b: Alive<k>, held by `&`
@@ -26248,6 +26245,46 @@ std/slice/sort.prvb:
   2239:13 exact: @(..)
   2242:36 _x: Snap<T>
   2244:22 _y: Snap<T>
+std/static_mut_impl.prvb:
+  41:18 self: Snap<StaticMut<T>>
+  45:17 self: StaticMut<T>, held by `&`
+  45:27 r: Option<StaticCell<T>>
+  50:34 cell: Snap<StaticCell<T>>
+  56:14 _was: bool
+  56:20 free: bool
+  56:26 turn: Turn<_, _was>
+  56:32 same: @(..)
+  58:18 a: Loc
+  58:21 ptr: Ptr<T>
+  58:26 claim: Claim<T, a>
+  58:33 at: @(..)
+  65:17 self: StaticMut<T>, held by `&`
+  65:23 cell: StaticCell<T>
+  68:37 _a: Loc
+  68:41 claim: Claim<T, _a>
+  74:18 self: Snap<StaticCell<T>>
+  78:20 self: Snap<StaticCell<T>>
+  82:13 self: StaticCell<T>, held by `&`
+  82:23 e: T
+  83:13 out: T, held by `&`
+  87:21 self: StaticCell<T>, held by `&mut`
+  87:31 e: T
+  94:13 out: T, held by `&mut`
+  100:17 cell: StaticCell<MemBlock<N, ALIGN>>
+  100:45 a: Loc
+  100:53 q: Ptr<u8>
+  108:26 ptr: Ptr<MemBlock<N, ALIGN>>
+  108:31 a: Loc
+  108:34 claim: Claim<MemBlock<N, ALIGN>, a>
+  108:45 here: @(..)
+  109:14 q: Ptr<u8>
+  109:17 block: Fresh<a, N, ALIGN, INLINE>
+  113:25 q: Ptr<u8>
+  113:41 cell: StaticCell<MemBlock<N, ALIGN>>
+  115:13 block: Fresh<a, N, ALIGN, INLINE>
+  116:13 at: @(..)
+  122:14 ptr: Ptr<MemBlock<N, ALIGN>>
+  122:19 claim: Claim<MemBlock<N, ALIGN>, a>
 std/vec_impl.prvb:
   37:25 h: @(..)
   42:36 same: @(..)

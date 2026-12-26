@@ -3228,10 +3228,34 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     return .error
   | .member =>
     let some qualifier := (pathToks f n).pop.back? | return .unknown
-    let base ← nameOf qualifier
-    for (owner, name, ty) in w.inherentConsts do
-      if owner == base && name == f.text last then return ty
-    return .unknown
+    -- `Self` is the type of the implementation the code is in
+    let named ← nameOf qualifier
+    let sc ← scope
+    let own := if named == .selfType then sc.selfTy else none
+    let base := match own with
+      | some (.adt key _) => .item key
+      | _ => named
+    let some c := w.inherentConsts.find? (fun c => c.base == base && c.name == f.text last)
+      | return .unknown
+    checkVisibility c.vis c.file last
+    let segment := ((f.nodes n).filter (f.kind · == "PathSeg")).pop.back?
+    let written ← match own, segment.bind (f.child · "GenericArgs"), base with
+      | some t, _, _ => pure (some t)
+      | none, some args, .item key =>
+        let generics := ((w.adts[key]?).map (·.generics)).getD #[]
+        pure (some (Ty.adt key ((argNodes f args).mapIdx fun i a =>
+          readTraitArgument w sc generics[i]? a).toList))
+      | _, _, _ => pure none
+    if let some actual := written then
+      if !receiverMayMatch w c.head actual then
+        report "P0203" n
+        return .error
+    let args ← instantiate c.generics
+    if let some actual := written then
+      let _ ← unify (c.head.subst args) actual
+    if let some i := c.logicFn then
+      modify fun st => { st with lastCall := some (n, w.fns[i]!) }
+    return c.ty.subst args
   | .module | .unresolved => return .error
   | _ => return .unknown
 
@@ -6747,6 +6771,52 @@ def namedFields (f : SFile) (decl : Nat) : Array (Nat × Nat) :=
       let ty ← (f.nodes fl).find? (fun c => isType (f.kind c))
       return (name, ty)
 
+/-- Whether the values of a type can be written out in full
+(`types.class.literal`); `none` where that is not known here, as for a type
+parameter. -/
+partial def literalType (w : World) : Ty → Option Bool
+  | .int _ | .float _ | .bool | .char => some true
+  | .tuple parts => all parts
+  | .array elem _ => literalType w elem
+  | .adt key args => do
+    let a ← w.adts[key]?
+    if !hasClass w a.file a.node "Literal" then return false
+    all ((a.fields.toList.map (·.ty) ++ a.variants.toList.flatMap (·.2)).map
+      (·.subst args.toArray))
+  | .param _ | .assoc .. | .unknown | .error | .var _ => none
+  | _ => some false
+where
+  all (parts : List Ty) : Option Bool :=
+    parts.foldlM (fun ok t => (literalType w t).map (ok && ·)) true
+
+/-- The lines `#[derive(Literal)]` is refused at (P0260): the name of a
+type with no constants, else each part that cannot be written out. -/
+def literalErrors (w : World) (a : Adt) : Array Nat := Id.run do
+  if !hasClass w a.file a.node "Literal" then return #[]
+  let (ci, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+  let tf := w.files[ci]!
+  let g := tf.src
+  let classes := ((g.child decl "Bounds").map g.nodes).getD #[]
+  let names : Nat → String → Bool := fun b name =>
+    ((g.child b "PathType").bind (fun p => (segments g p).1.back?)).any fun t =>
+      match (tf.names[t]? : Option RDef) with
+      | some (.builtin _ d) | some (.planned _ d) => d == name
+      | _ => false
+  if hasClass w a.file a.node "Logical" ||
+      classes.any (fun b => g.has b "Bang" && names b "Discard") ||
+      ((w.ifaces[a.key]?).getD #[]).contains "Drop" then
+    return ((g.child decl "Ident").map g.line).toArray
+  let f := w.files[a.file]!.src
+  let nodes := fun list part =>
+    (((f.child a.node list).map f.nodes).getD #[]).filter (f.kind · == part)
+  let mut out := #[]
+  for (fl, field) in (nodes "FieldList" "Field" ++ nodes "TupleFieldList" "TupleField").zip a.fields do
+    if field.logical || literalType w field.ty == some false then out := out.push (f.line fl)
+  for (v, (_, payload)) in (nodes "VariantList" "Variant").zip a.variants do
+    for t in payload do
+      if literalType w t == some false then out := out.push (f.line v)
+  return out
+
 /-- The declared type of a logical generic parameter, `asset: Asset<C>`, read
 in its declaration's scope. -/
 def logicalParamTy (w : World) (sc : TyScope) (g : Generic) : Option Ty := do
@@ -6842,7 +6912,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -7968,14 +8038,25 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       if adt.generics.isEmpty then seen := "size" :: seen
       if adt.kind == "StructItem" then seen := ("size_eq_" ++ adt.name) :: seen
       for (name, _) in adt.variants do seen := ("size_eq_" ++ name) :: seen
-    for id in (w.methods[key]?).getD #[] do
+    -- methods and constants share it, an implementation's methods first
+    let methods := ((w.methods[key]?).getD #[]).map fun id =>
       let sig := w.fns[id]!
-      let source := w.files[sig.file]!
+      (id, sig.name, sig.file, sig.node)
+    let constants := (w.inherentConsts.filter (·.base == .item key)).map fun c =>
+      (c.after, c.name, c.file, c.node)
+    let mut members := #[]
+    let mut rest := constants.toList
+    for m in methods do
+      members := members ++ rest.takeWhile (·.1 ≤ m.1)
+      rest := rest.dropWhile (·.1 ≤ m.1)
+      members := members.push m
+    for (_, name, file, node) in members ++ rest do
+      let source := w.files[file]!
       if source.pkg != declared.pkg || source.src.dirs != declared.src.dirs then continue
-      if seen.contains sig.name then
-        let tok := (source.src.child sig.node "Ident").getD sig.node
-        out := out.modify sig.file fun r => {r with errors := r.errors.push ("P0219",source.src.line tok)}
-      else seen := sig.name :: seen
+      if seen.contains name then
+        let tok := (source.src.child node "Ident").getD node
+        out := out.modify file fun r => {r with errors := r.errors.push ("P0219",source.src.line tok)}
+      else seen := name :: seen
   let (heads, _) := implementationHeads w
   for h in heads do
     if let some (.variable _) := h.parts.head? then
@@ -8214,6 +8295,11 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
+  for (_, a) in w.adts.toList do
+    let (ci, _) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+    if !skipped ci then
+      out := out.modify ci fun r =>
+        { r with errors := r.errors ++ (literalErrors w a).map (("P0260", ·)) }
   -- each field's type is an application its declarations admit, a later
   -- field taking an earlier one as a logical argument (`types.param.index`)
   for (_, a) in w.adts.toList do
