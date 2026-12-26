@@ -8209,6 +8209,7 @@ pub fn emit_adt(
             t::DeclKind::Enum(t::EnumDecl {
                 type_params,
                 variants,
+                tag: adt.tag.map(int_ty),
                 logical: adt.logical,
                 copy: adt.copy,
                 linear: adt.not_discard,

@@ -15,7 +15,7 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
     );
     if code == codes::FOREIGN_TYPE {
         d.note("extern type declarations are validated even when private or unused")
-            .help("remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types")
+            .help("remove `extern`, or use a nonempty Copy and Discard struct, or an enum with `#[repr(u8)]`, whose fields are plain values")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
             .help("C passes plain values, `extern` structs, `Foreign`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
@@ -313,14 +313,29 @@ impl<'a> Values<'a> {
             if !d.foreign {
                 return Err(undeclared(&d.name));
             }
-            if d.kind != AdtKind::Struct {
-                return Err("extern enum and union representations are not supported yet".into());
+            if d.kind == AdtKind::Union {
+                return Err("a union has no form that crosses".into());
             }
             if !d.generics.is_empty() || d.logical {
                 return Err("extern types cannot be generic or logical".into());
             }
             if !d.copy || d.not_discard {
-                return Err("extern structs must be Copy and Discard".into());
+                return Err("extern types must be Copy and Discard".into());
+            }
+            if d.kind == AdtKind::Enum {
+                if d.tag.is_none() {
+                    return Err(
+                        "an `extern enum` names the type of its tag with `repr`, as in `#[repr(u8)]`"
+                            .into(),
+                    );
+                }
+                for v in &d.variants {
+                    for t in &v.payload {
+                        self.value(*t)
+                            .map_err(|why| format!("variant `{}`: {why}", v.name))?;
+                    }
+                }
+                return Ok(());
             }
             if d.fields.is_empty() {
                 return Err("empty extern layouts are not supported yet".into());
@@ -542,6 +557,20 @@ impl<'a> ViewNames<'a> {
     pub fn result(&self, f: &FnSig) -> Option<String> {
         self.0.view(f.ret_mode, f.ret).map(|(name, _)| name)
     }
+    /// The name of a public `extern enum` without payloads, which is its tag in
+    /// C (`foreign.value.enum`).
+    pub fn tag(&self, t: Ty) -> Option<&str> {
+        let Kind::Adt(id, _) = self.0.sigs.interner.global_kind(t) else {
+            return None;
+        };
+        let d = self.0.sigs.adts.get(&id)?;
+        let public = || {
+            let item = self.0.reader.resolved().world.item(id);
+            item.vis == proverb_resolve::Vis::Public
+        };
+        let tag = d.foreign && d.tag.is_some() && d.variants.iter().all(|v| v.payload.is_empty());
+        (tag && public()).then_some(&d.name)
+    }
     /// The struct of a tag and a union, where C gets one for a `t` by value.
     pub fn as_struct(&self, t: Ty) -> Option<ResultStruct> {
         let mut members = self.0.as_struct(t)?;
@@ -599,6 +628,15 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
         match item.kind {
             proverb_resolve::ItemKind::Struct | proverb_resolve::ItemKind::Type => {
                 take(item.file, item.name_span, &item.name, &own, true, true);
+            }
+            proverb_resolve::ItemKind::Enum => {
+                take(item.file, item.name_span, &item.name, &own, true, true);
+                let variants = sigs.adts.get(&id).map_or(&[][..], |d| &d.variants);
+                for v in variants {
+                    let constant = format!("{}_{}", item.name, v.name);
+                    let which = format!("{own}_{}", v.name);
+                    take(item.file, item.name_span, &constant, &which, false, true);
+                }
             }
             proverb_resolve::ItemKind::Fn => {
                 take(item.file, item.name_span, &item.name, &own, false, false);

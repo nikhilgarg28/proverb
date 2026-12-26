@@ -5522,6 +5522,154 @@ uint32_t drive(const uint8_t *p, uint32_t n) {
     }
 }
 
+/// An `extern enum` (`foreign.value.enum`) is its tag to C, or a struct of its
+/// tag and a union, wherever a plain value stands.
+#[test]
+fn extern_enums_are_tags_and_structs_to_c() {
+    let w = Workspace::new();
+    w.write("drive.h", "#include <stdint.h>\nuint32_t drive(void);\n");
+    // `u8` numbers 256 variants
+    let many: Vec<_> = (0..256).map(|i| format!("V{i}")).collect();
+    let many = many.join(", ");
+    w.write(
+        "main.prvb",
+        format!(
+            r#"
+import c "drive.h" {{ trusted "calls the exports" fn drive() -> u32; }}
+
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind {{ Deletion, Value }}
+#[repr(i64)] #[derive(Copy)]
+pub extern enum Wide {{ A, B, C }}
+#[repr(C, u8)] #[derive(Copy)]
+pub extern enum Shape {{ Dot, FarAway(u64), Pair(u16, Kind), Placed(Point) }}
+#[derive(Copy)]
+pub extern struct Point {{ x: u32, kind: Kind, hidden: Hidden }}
+#[repr(u16)] #[derive(Copy)]
+extern enum Hidden {{ No, Yes }}
+#[repr(C, usize)] #[derive(Copy)]
+pub extern enum Large {{ None, Some(u8) }}
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Many {{ {many} }}
+
+pub extern fn other(k: Kind) -> Kind {{
+    match k {{ Kind::Value => Kind::Deletion, Kind::Deletion => Kind::Value }}
+}}
+pub extern fn flip(k: &mut Kind) {{ k = other(k); }}
+pub extern fn wide(w: Wide) -> u32 {{ match w {{ Wide::A => 1, Wide::B => 2, Wide::C => 3 }} }}
+pub extern fn second(ks: &[Kind]) -> Option<Kind> {{
+    if ks.len() < 2 {{ None }} else {{ Some(ks[1]) }}
+}}
+pub extern fn check(n: u32) -> Result<u32, Kind> {{ if n == 0 {{ Err(Kind::Value) }} else {{ Ok(n) }} }}
+pub extern fn shape(n: u32) -> Shape {{
+    if n == 0 {{ return Shape::Dot; }}
+    if n == 1 {{ return Shape::FarAway(1 << 40); }}
+    if n == 2 {{ return Shape::Pair(500, Kind::Value); }}
+    Shape::Placed(Point {{ x: n, kind: Kind::Value, hidden: Hidden::Yes }})
+}}
+pub extern fn sum(s: Shape) -> u64 {{
+    match s {{
+        Shape::Dot => 0,
+        Shape::FarAway(n) => n,
+        Shape::Pair(a, k) => {{ let n = match k {{ Kind::Value => 1, Kind::Deletion => 0 }}; (a as u64).wrapping_add(n) }}
+        Shape::Placed(p) => {{ let n = match p.hidden {{ Hidden::Yes => 1, Hidden::No => 0 }}; (p.x as u64).wrapping_add(n) }}
+    }}
+}}
+pub extern fn large(l: &Large) -> u32 {{ match l {{ Large::None => 0, Large::Some(n) => n as u32 }} }}
+pub extern fn many(m: Many) -> u32 {{ match m {{ Many::V0 => 1, Many::V255 => 2, _ => 3 }} }}
+
+fn main() -> u32 {{ drive() }}
+"#
+        ),
+    );
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "typedef uint8_t Kind;",
+        "enum { Kind_Deletion = 0, Kind_Value = 1 };",
+        "typedef int64_t Wide;",
+        "Kind other(Kind k);",
+        "void flip(Kind *k);",
+        "Option_Kind second(const Kind *ks, size_t ks_len);",
+        "union { Kind some; }; } Option_Kind;",
+        "union { uint32_t ok; Kind err; }; } Result_u32_Kind;",
+        " far_away;\n",
+        " _0; Kind _1; } pair;\n",
+        "uint64_t sum(Shape s);",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    assert!(!header.contains("Hidden"), "{header}");
+    w.write(
+        "c.c",
+        r#"
+#include "out.h"
+#include "drive.h"
+uint32_t drive(void) {
+    Kind k = Kind_Value, ks[2] = {Kind_Deletion, Kind_Value};
+    if (sizeof(Kind) != 1 || sizeof(Wide) != 8 || sizeof(Shape) != 16) return 2;
+    flip(&k);
+    if (k != Kind_Deletion || other(k) != Kind_Value) return 3;
+    if (wide(Wide_A) != 1 || wide(Wide_C) != 3) return 4;
+    if (second(ks, 2).some != Kind_Value || second(ks, 1).tag != 1) return 5;
+    if (check(0).err != Kind_Value || check(9).ok != 9) return 6;
+    Shape dot = shape(0), far = shape(1), pair = shape(2), placed = shape(7);
+    if (dot.tag != Shape_Dot || far.tag != Shape_FarAway || far.far_away != 1ull << 40) return 7;
+    if (pair.pair._0 != 500 || pair.pair._1 != Kind_Value) return 8;
+    if (placed.placed.x != 7 || placed.placed.kind != Kind_Value) return 9;
+    if (sum(dot) != 0 || sum(far) != 1ull << 40 || sum(pair) != 501 || sum(placed) != 8) return 10;
+    Large l = {.tag = Large_Some, .some = 200};
+    if (sizeof l != 16 || large(&l) != 200) return 11;
+    if (many(Many_V0) != 1 || many(Many_V255) != 2 || many(Many_V128) != 3) return 12;
+    return 42;
+}
+"#,
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        (
+            "#[derive(Copy)] extern enum E { A, B }",
+            "an `extern enum` names the type of its tag with `repr`",
+        ),
+        (
+            "#[repr(u8)] extern enum E { A, B }",
+            "extern types must be Copy",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] extern enum E { A, B(u32) }",
+            "P0296]: a variant of `E` has a payload",
+        ),
+        (
+            "#[repr(u128)] #[derive(Copy)] extern enum E { A, B }",
+            "P0296]: a tag cannot be a `u128`",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] extern enum E { }",
+            "P0296]: `E` has no variant",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] enum E { A, B }",
+            "P0296]: `E` is not an `extern enum`",
+        ),
+        (
+            "struct P { x: u32 } #[repr(C, u8)] #[derive(Copy)] extern enum E { A, B((u32, u32)) }",
+            "variant `B`: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] pub extern enum E { A } #[derive(Copy)] pub extern struct E_A { x: u32 }",
+            "P0331]: the C header has one name, `E_A`, for two things",
+        ),
+    ] {
+        w.write("main.prvb", format!("{code}\nfn main() -> u32 {{ 42 }}\n"));
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
 /// `_` knows that equal structs have equal fields, where a goal or a fact
 /// reads a field of one of them, and follows a chain of such equations.
 #[test]
@@ -12550,13 +12698,9 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let results = [
         "c-string-lent-to-be-changed.reject.json",
         "c-string-with-a-zero-inside.reject.json",
-        "enum-with-ordinary-payload.reject.json",
         "enum-with-tag.accept.json",
-        "enum-without-tag.reject.json",
         "extern-tests-a-condition.accept.json",
-        "names-in-c.accept.json",
         "plain-values.accept.json",
-        "result-with-error.accept.json",
     ];
     // borrows in the types of callbacks, and callbacks of generic functions
     let callbacks = [
@@ -12613,7 +12757,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        75
+        79
     );
 }
 

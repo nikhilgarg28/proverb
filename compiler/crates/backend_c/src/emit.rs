@@ -41,7 +41,9 @@ impl Emit<'_> {
             out = match proj {
                 Proj::Deref => format!("(*({out}))"),
                 Proj::Element(ix) => format!("{out}.data[{}]", self.index(ix)),
-                Proj::Field(_) | Proj::Payload { .. } => within(self.p, out, ty, &[proj]),
+                Proj::Field(_) | Proj::Payload { .. } | Proj::Tag => {
+                    within(self.p, out, ty, &[proj])
+                }
             };
             ty = self.p.project(ty, proj).expect("verified place");
         }

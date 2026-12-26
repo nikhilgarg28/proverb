@@ -125,13 +125,15 @@ partial def layout (P : IProgram) : IType → Except String Layout
     if P.untagged.contains n then
       return { size := ← alignUp unionSize unionAlign, align := unionAlign,
                variants := payloads.map (·.fields) }
-    if let some null := nullVariant P (vs.map (·.2)) then
+    if let (none, some null) := (P.tags.lookup n, nullVariant P (vs.map (·.2))) then
       return { scalar (P.word / 8) with variants := payloads.map (·.fields), null := some null }
+    -- an `extern enum` names the type of its tag (`layout.repr.tag`)
+    let tag ← layout P ((P.tags.lookup n).getD .u32)
     if unionSize == 0 then
-      pure { size := 4, align := 4, variants := payloads.map (·.fields) }
+      pure { tag with variants := payloads.map (·.fields) }
     else
-      let start ← alignUp 4 unionAlign
-      let align := max 4 unionAlign
+      let start ← alignUp tag.size unionAlign
+      let align := max tag.align unionAlign
       pure { size := ← alignUp (start + unionSize) align, align,
              variants := payloads.map fun v => v.fields.map (· + start) }
 

@@ -3910,6 +3910,54 @@ def foreignCases : List TraitCase :=
       bodies := [("pair_get", pairGetBody),
         ("external", .retPlaces (field "a0") [.term (refl boolTy (.field (v "a0") "first"))])] } ]
 
+/-- `foreign.value.enum`, `layout.repr.tag`: an `extern enum` names the type of
+its tag. -/
+def foreignEnumCases : List TraitCase :=
+  let int (bits : Nat) (signed := false) : Ty := .int bits signed false
+  let kind : EnumDecl :=
+    { name := "Kind", plain := true, copy := true, tag := some (int 8), variants := [("Deletion", []), ("Value", [])] }
+  let event : EnumDecl :=
+    { kind with name := "Event", variants := [("Closed", []), ("Moved", [int 32, .bool]), ("Seen", [named "Kind"])] }
+  let table : StructDecl := { name := "Table", fields := [("first", .bool)] }
+  let object : Sig := { ret := .owned .bool, cAbi := true }
+  let case_ (name : String) (sig : Sig) (kind := kind) (event := event) (expect := "core.check.foreign")
+      (ends : S := retBool true) : TraitCase :=
+    { name, sig := freshMainSig, body := retBool true, structs := [table], enums := [kind, event],
+      fns := [("pair_get", pairGetSig), ("external", sig)],
+      bodies := [("pair_get", pairGetBody), ("external", ends)], expect }
+  let same (name : String) (t : String) (kind := kind) (event := event) (expect := "core.check.foreign") : TraitCase :=
+    case_ name { object with params := [("a", .val, named t)], ret := .owned (named t) } kind event expect
+      (.ret (.copy (loc "a")) [])
+  let arms := [("Closed", []), ("Moved", ["n", "b"]), ("Seen", ["k"])].map fun (x, vars) =>
+    (x, some vars, retBool (x == "Moved"))
+  [ same "an enum that is its tag" "Kind" (expect := "ok"),
+    same "an enum with payloads" "Event" (expect := "ok"),
+    same "a tag of eight bytes" "Kind" { kind with tag := some (int 64) } (expect := "ok"),
+    same "a signed tag" "Kind" { kind with tag := some (int 8 true) } (expect := "ok"),
+    case_ "borrowed enums and a slice of them" { object with
+      params := [("a", .shr, named "Event"), ("b", .mut, named "Kind"), ("c", .shr, .slice (named "Kind"))] }
+      (expect := "ok"),
+    same "an enum that names no tag" "Kind" { kind with tag := none },
+    same "an enum that cannot be copied" "Kind" { kind with copy := false },
+    same "a payload that cannot cross" "Event" (event := { event with variants := [("Held", [named "Table"])] }),
+    same "a payload of 128 bits" "Event" (event := { event with variants := [("Wide", [int 128])] }),
+    case_ "a tag of 128 bits" object { kind with tag := some (int 128) },
+    case_ "a tag that is no integer" object { kind with tag := some .bool },
+    case_ "more variants than tags" object
+      { kind with variants := (List.range 257).map fun i => (s!"V{i}", []) },
+    case_ "as many variants as tags" object
+      { kind with variants := (List.range 256).map fun i => (s!"V{i}", []) } (expect := "ok"),
+    case_ "more variants than a signed tag counts" object
+      { kind with tag := some (int 8 true), variants := (List.range 129).map fun i => (s!"V{i}", []) },
+    case_ "a tag without a variant" object { kind with variants := [] },
+    case_ "a tag of an enum with a type parameter" object { kind with typeParams := [{ name := "T" }] },
+    case_ "a tag of a union" object { kind with union := true, variants := [("Only", [.bool])] },
+    { case_ "a value with a tag of its own, built and matched" object (expect := "ok") with
+      body := .var "e" (named "Event")
+        (.assign (loc "e") (.variant (named "Event") "Moved" [.const (.int 7 32 false false), .const (.bool true)] [])
+          (.case (.copy (loc "e")) "which" arms)) } ]
+  where named (name : String) : Ty := .named name [] [] []
+
 /-- `foreign.object.foreign`, `foreign.object.fields`: an object that foreign
 code makes is used behind `&`, `&mut` and `Ptr` alone. -/
 def foreignObjectCases : List TraitCase :=
@@ -5201,6 +5249,7 @@ def programs (base : Program) : List (String × Program) :=
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   foreignCases.map (fun t => (s!"foreign entries, {t.name}", traitProgram P t)) ++
   foreignObjectCases.map (fun t => (s!"foreign objects, {t.name}", traitProgram P t)) ++
+  foreignEnumCases.map (fun t => (s!"foreign enums, {t.name}", traitProgram P t)) ++
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
   signatureNameCases.map (fun t => (s!"signature names, {t.name}", traitProgram P t)) ++
   exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++

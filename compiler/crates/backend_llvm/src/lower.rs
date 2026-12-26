@@ -218,10 +218,21 @@ impl Lower<'_> {
             t,
         )
     }
-    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    /// The type of the tag that the enum of type `ty` stores, and its
+    /// alignment.
+    fn tag(&self, ty: TypeId) -> (u32, u32) {
+        let Type::Enum(e) = self.p.types[ty.0] else {
+            unreachable!("verified enum")
+        };
+        let bits = self.p.tag_bits(e);
+        (bits, self.layouts[ty.0].align.min(bits / 8))
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
+    /// an `i32` if it has none.
     fn variant(&mut self, ptr: &str, ty: TypeId) -> String {
         let Some(null) = self.layouts[ty.0].null else {
-            return self.expr(format!("load i32, ptr {ptr}, align 4"));
+            let (bits, align) = self.tag(ty);
+            return self.expr(format!("load i{bits}, ptr {ptr}, align {align}"));
         };
         let pointer = self.expr(format!("load ptr, ptr {ptr}, align 1"));
         let is_null = self.expr(format!("icmp eq ptr {pointer}, null"));
@@ -267,6 +278,8 @@ impl Lower<'_> {
                     self.offset(&base, self.layouts[ty.0].fields[i]),
                     self.p.project(ty, proj).unwrap(),
                 ),
+                // the first field of the struct that the enum is in C
+                Proj::Tag => (base, self.p.project(ty, proj).unwrap()),
                 Proj::Payload { variant, field } => (
                     self.offset(&base, self.layouts[ty.0].variants[variant][field]),
                     self.p.project(ty, proj).unwrap(),
@@ -925,11 +938,12 @@ impl Lower<'_> {
                 self.zero(&ptr, self.layouts[expected.0].size);
                 // a union stores no tag (`types.union`), and the zeroed
                 // pointer of a nullable enum is already null
-                if let Value::Enum(e, tag, _) = v
+                if let Value::Enum(e, variant, _) = v
                     && !self.p.enums[*e].untagged
                     && self.layouts[expected.0].null.is_none()
                 {
-                    self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
+                    let (bits, align) = self.tag(expected);
+                    self.ins(format!("store i{bits} {variant}, ptr {ptr}, align {align}"));
                 }
                 for (i, o) in os.iter().enumerate() {
                     let x = self.operand(o);
@@ -1078,23 +1092,25 @@ impl Lower<'_> {
                 let join = self.id();
                 let invalid = self.id();
                 let blocks = arms.iter().map(|_| self.id()).collect::<Vec<_>>();
+                let (bits, _) = self.tag(ty);
                 let cases = arms
                     .iter()
                     .zip(&blocks)
-                    .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
+                    .map(|(a, b)| format!("i{bits} {}, label %{b}", a.variant))
                     .collect::<Vec<_>>()
                     .join(" ");
                 // The tag is checked apart from the choice of an arm, so an
                 // arm proved impossible leaves no test behind.
                 let (dispatch, never) = (self.id(), self.id());
-                let valid = self.expr(format!("icmp ult i32 {tag}, {}", arms.len()));
+                // a `u8` holds 256 variants, and `i8` has no such constant
+                let valid = self.expr(format!("icmp ule i{bits} {tag}, {}", arms.len() - 1));
                 self.ins(format!(
                     "br i1 {valid}, label %{dispatch}, label %{invalid}"
                 ));
                 self.label(&invalid);
                 self.abort(6);
                 self.label(&dispatch);
-                self.ins(format!("switch i32 {tag}, label %{never} [ {cases} ]"));
+                self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
                 self.label(&never);
                 self.ins("unreachable");
                 let mut falls = false;

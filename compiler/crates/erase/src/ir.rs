@@ -134,6 +134,11 @@ pub struct Enum {
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
+    /// The integer type of the tag of an `extern enum` (`layout.repr.tag`): a
+    /// value is a struct of C of the tag and a union of the payloads. The tag
+    /// of any other enum that stores one is a `u32`.
+    #[serde(default)]
+    pub tag: Option<TypeId>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LocalId(pub usize);
@@ -217,6 +222,8 @@ pub enum CType {
     Pointer(Box<CType>),
     /// A `str`, whose bytes C calls `char`.
     Text,
+    /// An `extern enum` without payloads, which is its tag and has this name.
+    Tag(String),
     /// A type of this name that C never looks inside.
     Object(String),
     /// A struct of a tag and a union (`foreign.result`).
@@ -229,7 +236,7 @@ impl CType {
             CType::Object(name) => vec![name],
             CType::Pointer(of) => of.objects(),
             CType::Result(of) => of.members.iter().flat_map(|(_, m)| m.objects()).collect(),
-            CType::Plain | CType::Size | CType::Text => vec![],
+            CType::Plain | CType::Size | CType::Text | CType::Tag(_) => vec![],
         }
     }
 }
@@ -268,7 +275,9 @@ pub struct ExportSignature {
 pub struct Header {
     /// Exported functions, by their C names.
     pub functions: std::collections::BTreeMap<String, ExportSignature>,
-    /// The fields of the structs that C sees, by the names of [`Struct`]s.
+    /// The fields of the structs that C sees, by the names of [`Struct`]s, and
+    /// the payloads of the enums, one variant after the other, by the names of
+    /// [`Enum`]s.
     pub fields: std::collections::BTreeMap<String, Vec<CType>>,
     /// The targets of published aliases, by their C names.
     pub aliases: std::collections::BTreeMap<String, CType>,
@@ -387,6 +396,9 @@ pub enum Proj {
         variant: usize,
         field: usize,
     },
+    /// The tag of an `extern enum`, as an integer. Only what C sees of a value
+    /// goes through it (`Program::c_value`).
+    Tag,
 }
 impl Place {
     pub fn local(l: LocalId) -> Self {
@@ -848,6 +860,7 @@ impl Program {
                 .fields
                 .get(field)
                 .copied(),
+            (Type::Enum(e), Proj::Tag) => self.enums[*e].tag,
             _ => None,
         }
     }
@@ -905,6 +918,18 @@ impl Program {
         }
         Some((path, t))
     }
+    /// The width in bits of the tag of an enum that stores one.
+    pub fn tag_bits(&self, e: usize) -> u32 {
+        match self.enums[e].tag.map(|t| &self.types[t.0]) {
+            Some(Type::Integer { bits, .. }) => *bits,
+            _ => 32,
+        }
+    }
+    /// Whether some variant of the enum has a payload with bytes.
+    pub fn has_payload(&self, e: usize) -> bool {
+        let mut fields = self.enums[e].variants.iter().flat_map(|v| &v.fields);
+        fields.any(|t| !self.zero_sized(*t))
+    }
     /// The one field that is not zero-sized, with its position.
     fn sole_field(&self, fields: impl Iterator<Item = TypeId>) -> Option<(usize, TypeId)> {
         let mut live = fields.enumerate().filter(|&(_, t)| !self.zero_sized(t));
@@ -943,6 +968,7 @@ impl Program {
         let Enum {
             variants,
             untagged: false,
+            tag: None,
             ..
         } = &self.enums[e]
         else {
@@ -970,13 +996,22 @@ impl Program {
     /// The value C sees for a parameter or result of type `ty` of an
     /// imported function, and the path to it (`trust.import.types`): a
     /// tuple with one part that has a runtime form is that part, and an
-    /// enum stored as a nullable pointer is that pointer. A struct that an
-    /// import block declares is itself a C type.
+    /// enum stored as a nullable pointer is that pointer. An `extern enum`
+    /// without payloads is its tag. A struct that an import block declares is
+    /// itself a C type.
     pub fn c_value(&self, ty: TypeId) -> (Vec<Proj>, TypeId) {
         if let Type::Enum(e) = self.types[ty.0]
             && let Some(n) = self.nullable(e)
         {
             return (n.path, n.pointer);
+        }
+        if let Type::Enum(e) = self.types[ty.0]
+            && let Some(tag) = self.enums[e].tag
+        {
+            return match self.has_payload(e) {
+                true => (vec![], ty),
+                false => (vec![Proj::Tag], tag),
+            };
         }
         if let Type::Struct(s) = self.types[ty.0]
             && self.structs[s].linkage.is_internal()

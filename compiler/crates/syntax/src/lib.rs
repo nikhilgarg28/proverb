@@ -218,6 +218,33 @@ pub fn declared_align(decl: Node<'_>) -> Option<Node<'_>> {
     align.children().find(|c| !c.is_token())
 }
 
+/// The `u8` or `C, u8` of an enum's `#[repr(..)]` (`layout.repr.tag`).
+#[derive(Clone, Copy)]
+pub struct DeclaredTag<'a> {
+    /// `C` is written, so the payloads lie as in a union of C.
+    pub c: bool,
+    /// The name of the tag's type.
+    pub ty: Node<'a>,
+}
+
+/// The tag that `decl` asks for. Configuration checked the attribute's form,
+/// and that an enum has it (P0296).
+pub fn declared_tag<'a>(decl: Node<'a>, text: &str) -> Option<DeclaredTag<'a>> {
+    let mut attrs = decl.children().filter(|c| c.kind() == Kind::Attr);
+    attrs.find_map(|a| {
+        let mut words = a.children().filter(|t| t.kind() == Kind::Ident);
+        if words.next()?.text(text) != "repr" {
+            return None;
+        }
+        let first = words.next()?;
+        let second = words.next();
+        Some(DeclaredTag {
+            c: second.is_some(),
+            ty: second.unwrap_or(first),
+        })
+    })
+}
+
 /// The `#[decidable]` of a function (`logic.decide.fn`).
 pub fn decidable(function: Node<'_>) -> Option<Node<'_>> {
     function

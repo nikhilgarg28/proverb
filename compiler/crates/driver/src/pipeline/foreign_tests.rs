@@ -748,6 +748,7 @@ fn publication_is_validated_by_the_backend_not_the_core_checker() {
         linkage: Linkage::C,
         variants: vec![],
         untagged: false,
+        tag: None,
     });
     assert_backend_rejects_publication(&p);
     let mut p = base.clone();

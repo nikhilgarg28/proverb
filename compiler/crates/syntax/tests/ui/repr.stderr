@@ -1,61 +1,81 @@
-error[P0296]: `repr` takes `align(n)` and nothing else
+error[P0296]: `repr` takes `align(n)` on a struct, or the type of an enum's tag
  --> repr.prvb:1:3
   |
 1 | #[repr(C)]
   |   ^^^^ no other layout can be asked for
-help: write `#[repr(align(n))]`, with a power of two for `n`
+help: write `#[repr(align(n))]` before a struct, with a power of two for `n`, or `#[repr(u8)]` before an enum
 
-error[P0296]: `repr` takes `align(n)` and nothing else
+error[P0296]: `repr` takes `align(n)` on a struct, or the type of an enum's tag
  --> repr.prvb:4:3
   |
 4 | #[repr(align(8), packed)]
   |   ^^^^ no other layout can be asked for
-help: write `#[repr(align(n))]`, with a power of two for `n`
+help: write `#[repr(align(n))]` before a struct, with a power of two for `n`, or `#[repr(u8)]` before an enum
 
-error[P0296]: `repr` takes `align(n)` and nothing else
+error[P0296]: `repr` takes `align(n)` on a struct, or the type of an enum's tag
  --> repr.prvb:7:3
   |
 7 | #[repr(align)]
   |   ^^^^ no other layout can be asked for
-help: write `#[repr(align(n))]`, with a power of two for `n`
+help: write `#[repr(align(n))]` before a struct, with a power of two for `n`, or `#[repr(u8)]` before an enum
 
-error[P0296]: `repr` takes `align(n)` and nothing else
+error[P0296]: `repr` takes `align(n)` on a struct, or the type of an enum's tag
   --> repr.prvb:10:3
    |
 10 | #[repr(align(8) align(9))]
    |   ^^^^ no other layout can be asked for
-help: write `#[repr(align(n))]`, with a power of two for `n`
+help: write `#[repr(align(n))]` before a struct, with a power of two for `n`, or `#[repr(u8)]` before an enum
 
-error[P0296]: `repr` takes `align(n)` and nothing else
+error[P0296]: `repr` takes `align(n)` on a struct, or the type of an enum's tag
   --> repr.prvb:13:3
    |
 13 | #[repr]
    |   ^^^^ no other layout can be asked for
-help: write `#[repr(align(n))]`, with a power of two for `n`
+help: write `#[repr(align(n))]` before a struct, with a power of two for `n`, or `#[repr(u8)]` before an enum
 
-error[P0296]: a struct has one `repr`
+error[P0296]: a declaration has one `repr`
   --> repr.prvb:17:1
    |
 17 | #[repr(align(16))]
    | ^^^^^^^^^^^^^^^^^^ the second one
 help: remove one of the two
 
-error[P0296]: `repr` is for a struct
+error[P0296]: `repr(align(n))` is for a struct
   --> repr.prvb:20:3
    |
 20 | #[repr(align(8))]
    |   ^^^^ not on a struct
 
-error[P0296]: `repr` is for a struct
+error[P0296]: `repr(align(n))` is for a struct
   --> repr.prvb:23:3
    |
 23 | #[repr(align(8))]
    |   ^^^^ not on a struct
 
-error[P0018]: unsupported conditional attribute `repr`
-  --> repr.prvb:26:1
+error[P0296]: a `repr` with the type of a tag is for an enum
+  --> repr.prvb:29:3
    |
-26 | #[cfg_attr(test, repr(align(8)))]
+29 | #[repr(u8)]
+   |   ^^^^ not on an enum
+
+error[P0296]: a declaration has one `repr`
+  --> repr.prvb:33:1
+   |
+33 | #[repr(u16)]
+   | ^^^^^^^^^^^^ the second one
+help: remove one of the two
+
+error[P0296]: `repr` takes `align(n)` on a struct, or the type of an enum's tag
+  --> repr.prvb:36:3
+   |
+36 | #[repr(C, f32)]
+   |   ^^^^ no other layout can be asked for
+help: write `#[repr(align(n))]` before a struct, with a power of two for `n`, or `#[repr(u8)]` before an enum
+
+error[P0018]: unsupported conditional attribute `repr`
+  --> repr.prvb:39:1
+   |
+39 | #[cfg_attr(test, repr(align(8)))]
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ invalid configuration
 help: Use declared flags and values and check the predicate's spelling and arguments.
 

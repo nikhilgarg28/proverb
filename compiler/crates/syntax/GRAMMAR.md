@@ -394,6 +394,12 @@ enum Maybe<T> {
     Yes(T),
 }
 
+#[repr(C, u8)]
+extern enum Event {
+    Closed,
+    Moved(i32, i32),
+}
+
 union Bits {
     Byte(u8),
     Word(u32),

@@ -1166,6 +1166,9 @@ impl Localize<'_> {
                 self.output.types.push(Type::Enum(self.output.enums.len()));
                 let at = self.output.enums.len();
                 self.output.enums.push(d.clone());
+                if let Some(tag) = &mut d.tag {
+                    *tag = self.ty(*tag)?;
+                }
                 for v in &mut d.variants {
                     for ty in &mut v.fields {
                         *ty = self.ty(*ty)?;

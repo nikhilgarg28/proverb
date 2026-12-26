@@ -1558,6 +1558,11 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
+    /// The type of an `extern enum`'s tag, an integer (`layout.repr.tag`): a
+    /// value is a struct of C of the tag and a union of the payloads. Any other
+    /// enum has a tag of the compiler's choice, or none.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub tag: Option<Ty>,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation. It has at most one variant, and every payload is
     /// Phantom (`core.check.phantom`).
@@ -1572,6 +1577,7 @@ impl EnumDecl {
     /// C.
     pub fn is_tagged(&self) -> bool {
         !self.union
+            && self.tag.is_none()
             && !self.linear
             && self.drop.is_none()
             && self.variants.len() == 2

@@ -342,20 +342,21 @@ def null : M Loc := do
 def enumImage (P : IProgram) (n : String) (v : Nat) (parts : List Image) : M Image := do
   let ly ← lay P (.enum n)
   let some offs := ly.variants[v]? | stuck "no such variant"
-  -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
-  -- body reads and writes it as one. A union stores none, nor does an
-  -- enum stored as a pointer.
+  -- The tag is at offset 0 (`CoreSpec.Layout`), and a `u32` unless the enum
+  -- names its type: a shared generic body reads and writes it as one. A union
+  -- stores none, nor does an enum stored as a pointer.
   if P.untagged.contains n then return assemble ly.size (parts.zip offs)
   if let some none_ := ly.null then
     if v == none_ then
       let p ← null
       return scalar (.ptr p.block p.off) ly.size
     return assemble ly.size (parts.zip offs)
-  pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
+  let tag ← size P ((P.tags.lookup n).getD .u32)
+  pure (assemble ly.size ((scalar (.int v) tag, 0) :: parts.zip offs))
 
 def isNull (p : Loc) : M Bool := return (← get).nullBlock == some p.block && p.off == 0
 
-/-- The variant that a value of the enum `t` holds: its tag, a `u32` at
+/-- The variant that a value of the enum `t` holds: its tag at
 offset 0 (`CoreSpec.Layout`), or whether it is the null pointer. -/
 def variantOf (P : IProgram) (t : IType) (img : Image) : M Nat := do
   match (← lay P t).null with
@@ -363,7 +364,10 @@ def variantOf (P : IProgram) (t : IType) (img : Image) : M Nat := do
     let .ptr b off ← scalarAs (.ptr .unit) (img.extract 0 (ptrBytes P)) | stuck "a case on a value with no pointer"
     pure (if ← isNull ⟨b, off⟩ then none_ else 1 - none_)
   | none =>
-    let .int tag ← scalarAs .u32 (img.extract 0 4) | stuck "a case on a value with no tag"
+    let ty := match t with
+      | .enum n => (P.tags.lookup n).getD .u32
+      | _ => .u32
+    let .int tag ← scalarAs ty (img.extract 0 (← size P ty)) | stuck "a case on a value with no tag"
     pure tag.toNat
 
 /-- Only the requested extent is accessible, even if C rounds up. The

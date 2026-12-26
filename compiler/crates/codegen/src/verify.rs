@@ -215,13 +215,30 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             match p.types[t.0] {
                 Type::Array(t, _) => work.push((t, false)),
                 Type::Struct(s) => work.extend(p.structs[s].fields.iter().map(|f| (f.ty, false))),
-                Type::Enum(e) => work.extend(
-                    p.enums[e]
-                        .variants
-                        .iter()
-                        .flat_map(|v| &v.fields)
-                        .map(|t| (*t, false)),
-                ),
+                Type::Enum(e) => {
+                    let d = &p.enums[e];
+                    if let Some(tag) = d.tag {
+                        let integer = matches!(
+                            p.types.get(tag.0),
+                            Some(
+                                Type::U32
+                                    | Type::Integer {
+                                        bits: 8 | 16 | 32 | 64,
+                                        ..
+                                    }
+                            )
+                        );
+                        if d.untagged || !integer {
+                            return Err(format!("{}: invalid type of a tag", d.name));
+                        }
+                    }
+                    work.extend(
+                        d.variants
+                            .iter()
+                            .flat_map(|v| &v.fields)
+                            .map(|t| (*t, false)),
+                    );
+                }
                 _ => (),
             }
         }
@@ -464,6 +481,7 @@ impl Verify<'_> {
                 Proj::Payload { variant, field } => self.p.project(ty, proj).ok_or_else(|| {
                     format!("payload field {field} of variant {variant} of a non-enum or unknown variant")
                 })?,
+                Proj::Tag => return Err("a place in a tag".into()),
             };
         }
         Ok(ty)

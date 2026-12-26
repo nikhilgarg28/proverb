@@ -383,6 +383,9 @@ structure IProgram where
   enums : List (String × List (String × List IType))
   /-- The enums that store no tag: the unions (`types.union`), by name. -/
   untagged : List String := []
+  /-- The integers that store the tags of the `extern enum`s
+  (`layout.repr.tag`), by the name of the enum. -/
+  tags : List (String × IType) := []
   /-- The structs declared with an alignment (`layout.repr.align`), by name:
   a power of two, in bytes. -/
   aligned : List (String × Nat) := []
@@ -1175,6 +1178,8 @@ structure Reg where
   enums : List (String × List (String × List IType)) := []
   /-- The unions among `enums`. -/
   untagged : List String := []
+  /-- The types of the declared tags among `enums`. -/
+  tags : List (String × IType) := []
   /-- The declared alignments among `structs`. -/
   aligned : List (String × Nat) := []
   /-- The `StaticMut`s among `structs`. -/
@@ -1280,6 +1285,9 @@ partial def itype : RTy → RM (Option IType)
         modify fun r => { r with enums := r.enums ++ [(name, [])] }
         if P.enums.any (fun d => d.name == n && d.union) then
           modify fun r => { r with untagged := r.untagged ++ [name] }
+        if let some tag := (P.enums.find? (·.name == n)).bind (·.tag) then
+          let tag ← needed (← itype (← liftM (rty P tag)))
+          modify fun r => { r with tags := r.tags ++ [(name, tag)] }
         let vs ← liftM (enumVariants P ty)
         let mut variants := []
         for (v, payload) in vs do
@@ -4350,7 +4358,8 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     statics := statics ++ [(name, ty, init)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
-         untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
+         untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, tags := byName reg.tags
+         aligned := byName reg.aligned
          shared := reg.shared.toArray.qsort (· < ·) |>.toList
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
@@ -4475,6 +4484,7 @@ def IProgram.json (p : IProgram) : Json :=
     ("enums", arr (p.enums.map fun (n, vs) =>
       arr [toJson n, arr (vs.map fun (v, ts) => arr [toJson v, arr (ts.map IType.json)])])),
     ("untagged", arr (p.untagged.map toJson)),
+    ("tags", arr (p.tags.map fun (n, t) => arr [toJson n, t.json])),
     ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
     ("shared", arr (p.shared.map toJson)),
     ("functions", arr (p.functions.map fun f => Json.mkObj [
