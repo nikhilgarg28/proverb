@@ -2656,6 +2656,9 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .bool => scalar 1 1
     | .char => scalar 4 4
     | .static (.slice _) | .static .str => struct [word, word]
+    -- nothing is known of a handle to a type parameter, which may stand for
+    -- text or a slice, whose handle has a length
+    | .static (.param _) | .static (.assoc ..) => unknown
     | .ptr _ | .static _ => apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
     | .fnPtr .. | .externFn .. => word
     | .slice _ | .str => struct [word, word]

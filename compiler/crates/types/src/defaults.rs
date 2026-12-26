@@ -234,8 +234,7 @@ fn default_error(
             )
             .ok()??;
             let requirement = match failure {
-                RequirementFailure::Copy(_) => "Copy".to_string(),
-                RequirementFailure::Discard(_) => "Discard".to_string(),
+                RequirementFailure::Class(_, class) => class.name().to_string(),
                 RequirementFailure::Endless(i) => {
                     let name = &reader.resolved().world.item(goals[i].interface).name;
                     let written = format!("`{written}: {name}`");

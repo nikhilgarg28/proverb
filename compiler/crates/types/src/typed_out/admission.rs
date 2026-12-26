@@ -160,12 +160,28 @@ pub fn declaration_errors(
             }
             errors.extend(diagnostics.into_iter().filter(|(_, d)| !d.is_warning()));
         };
+        // the statics that each one leads to
+        let mut leads = std::collections::HashMap::new();
         for (&id, _) in values {
             let item = world.item(id);
             let value = crate::constants::item_value(&cx.reader, sigs, id);
+            if item.kind == ItemKind::Static
+                && let Ok(value) = &value
+            {
+                let mut to = Vec::new();
+                value.statics(&mut to);
+                if !to.is_empty() {
+                    leads.insert(id, to);
+                }
+            }
             let found = crate::check::check_initializer(&cx, id);
             settle(item.file, item.name_span, found, value.map(drop));
         }
+        let circles: Vec<_> = leads
+            .keys()
+            .filter(|&&id| leads_back(&leads, id))
+            .map(|&id| (world.item(id).file, circle(world.item(id))))
+            .collect();
         for (id, k) in associated {
             let imp = &sigs.impls[id.0 as usize];
             let decl = cx.reader.node(imp.file, imp.consts[k].node);
@@ -176,6 +192,7 @@ pub fn declaration_errors(
             let found = crate::check::check_associated_constant(&cx, id, k);
             settle(imp.file, name, found, value.map(drop));
         }
+        errors.extend(circles);
     }
     errors.sort_by_key(|(file, d)| (file.0, d.primary.span.start));
     // what is wrong in one constant is found again by each that names it
@@ -183,6 +200,36 @@ pub fn declaration_errors(
         file == other && d.code == first.code && d.primary.span == first.primary.span
     });
     errors
+}
+
+/// Whether the static `id` leads to itself, directly or through others.
+fn leads_back(leads: &std::collections::HashMap<ItemId, Vec<ItemId>>, id: ItemId) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![id];
+    while let Some(at) = todo.pop() {
+        for &to in leads.get(&at).into_iter().flatten() {
+            if to == id {
+                return true;
+            }
+            if seen.insert(to) {
+                todo.push(to);
+            }
+        }
+    }
+    false
+}
+
+/// The error for a static whose initializer leads to itself
+/// (`types.static`).
+fn circle(item: &proverb_resolve::Item) -> Diagnostic {
+    let name = &item.name;
+    Diagnostic::new(
+        crate::codes::NOT_CONSTANT,
+        format!("the initializer of `{name}` leads back to `{name}`"),
+        item.name_span,
+        "the statics that its `Static` handles lead to lead back to this one",
+    )
+    .note("a static's initializer may lead only to statics that do not lead back to it")
 }
 
 /// Why the constant or static named at `name` has no value.
@@ -199,6 +246,7 @@ fn no_value(file: FileId, name: Span, why: NoValue) -> (FileId, Diagnostic) {
             .note("a constant or a static starts from literals, other constants, operators on them, and tuples, arrays, structs and enums of them"),
         ),
         NoValue::Stops(file, d) => (file, *d),
+        NoValue::NoHandle(file, at) => (file, crate::constants::no_handle(at)),
         NoValue::Unsupported => (
             file,
             Diagnostic::new(

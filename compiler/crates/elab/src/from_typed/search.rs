@@ -4150,8 +4150,10 @@ fn model_of_var(st: &Store, t: Tm, x: Tm) -> bool {
 }
 
 /// An equality between records entails the equality of corresponding
-/// fields (logic.hole.fact). Restrict substitution to those projections.
-/// In particular a second, bare occurrence must not travel with a field.
+/// fields (logic.hole.fact), and one between sequences that of their
+/// elements, and so of their lengths. Restrict substitution to those
+/// projections. In particular a second, bare occurrence must not travel
+/// with a field.
 fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> bool {
     // Logical records project with a one-constructor recursor.
     // The arm must simply select a field, not compute a result.
@@ -4159,6 +4161,13 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
         let Some((rec, levels, args)) = spine(st, f) else {
             return false;
         };
+        // the elements of a sequence's snapshot, without the proof beside
+        // them
+        if let ("PSigma.fst", &[elements, bound]) = (rec, args.as_slice()) {
+            return head_const(st, elements) == Some("List")
+                && !occurs(st, t, elements)
+                && !occurs(st, t, bound);
+        }
         let Some(ind) = rec
             .strip_suffix(".rec")
             .and_then(|name| k.inductives().find(|ind| ind.name == name))

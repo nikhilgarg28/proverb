@@ -432,6 +432,22 @@ pub fn slice_ty(width: u32, e: Tm) -> Tm {
     )
 }
 
+/// The snapshot of the text `text` (`Kernel::const_`): its bytes, as many
+/// as fit `usize`.
+pub fn text_const(width: u32, text: &str) -> Tm {
+    let e = int_ty(8, false);
+    let nil = app(c("List.Nil", &[]), e.clone());
+    let bytes = text.bytes().rev().fold(nil, |rest, b| {
+        let byte = int_const(u128::from(b).into(), 8, false);
+        apps(c("List.Cons", &[]), [e.clone(), byte, rest])
+    });
+    let fits = embed(&numeral_le(text.len() as u128, u128::MAX >> (128 - width)));
+    apps(
+        c("PSigma.mk", &[1, 0]),
+        [list_ty(e.clone()), slice_range(width, e), bytes, fits],
+    )
+}
+
 /// The snapshot of the range `0..hi` covering the array with snapshot `x`
 /// (`Kernel::range`): the array's list, whose length `n` fits `usize`, as
 /// the snapshot `hi` of `n` does.

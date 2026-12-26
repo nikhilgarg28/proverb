@@ -38,6 +38,7 @@ pub enum Ty {
     Unit,
     Named(String),
     Ptr(Box<Ty>),
+    Static(Box<Ty>),
     /// its length stands as a type argument does
     Array(Box<Ty>, Box<Ty>),
     /// a const argument
@@ -50,8 +51,7 @@ pub enum Ty {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeParameter {
     pub name: String,
-    pub copy: bool,
-    pub discard: bool,
+    pub asked: Asked,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TraitApplication {
@@ -61,11 +61,50 @@ pub struct TraitApplication {
     pub indices: Vec<Term>,
 }
 
+
+/// A class a type is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Copy,
+    Discard,
+    Literal,
+}
+
+impl Class {
+    pub fn name(self) -> &'static str {
+        match self {
+            Class::Copy => "Copy",
+            Class::Discard => "Discard",
+            Class::Literal => "Literal",
+        }
+    }
+}
+
+/// The classes a parameter or an associated type asks for.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub copy: bool,
+    pub discard: bool,
+    pub literal: bool,
+}
+
+impl Asked {
+    /// The first of them that a type of the classes `has` lacks.
+    pub fn missing(self, has: super::environment::Classes) -> Option<Class> {
+        [
+            (Class::Copy, self.copy && !has.copy),
+            (Class::Discard, self.discard && !has.discard),
+            (Class::Literal, self.literal && !has.literal),
+        ]
+        .into_iter()
+        .find_map(|(class, missing)| missing.then_some(class))
+    }
+}
+
 pub struct AssociatedDecl {
     pub name: String,
     pub indices: Vec<String>,
-    pub copy: bool,
-    pub discard: bool,
+    pub asked: Asked,
     pub bounds: Vec<TraitApplication>,
 }
 pub struct AssociatedDefinition {
@@ -106,6 +145,9 @@ pub struct StructDecl {
     pub fields: Vec<(String, Ty)>,
     pub copy: bool,
     pub linear: bool,
+    /// Declared `Literal`, which each of its fields must be too
+    /// (`types.class.literal`).
+    pub literal: bool,
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,

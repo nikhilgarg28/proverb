@@ -39,6 +39,7 @@ impl Substitution {
                 js.iter().map(|t| self.term(t)).collect(),
             ),
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u))),
+            Ty::Static(u) => Ty::Static(Box::new(self.ty(u))),
             Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)), Box::new(self.ty(n))),
             Ty::Slice(u) => Ty::Slice(Box::new(self.ty(u))),
             Ty::FnPtr(ps, r) => Ty::FnPtr(

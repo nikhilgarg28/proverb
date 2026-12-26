@@ -57,7 +57,17 @@ pub fn string_value(token: &str) -> Option<String> {
     if let Some(raw) = token.strip_prefix("r\"") {
         return Some(raw.strip_suffix('"')?.into());
     }
-    let body = token.strip_prefix('"')?.strip_suffix('"')?;
+    unescape(token.strip_prefix('"')?.strip_suffix('"')?, false)
+}
+
+/// Return the bytes of a byte string token, `b".."`.
+pub fn byte_string_value(token: &str) -> Option<Vec<u8>> {
+    let text = unescape(token.strip_prefix("b\"")?.strip_suffix('"')?, true)?;
+    text.chars().map(|c| u8::try_from(c).ok()).collect()
+}
+
+/// Replace the escapes in what stands between the quotes of a string token.
+fn unescape(body: &str, byte: bool) -> Option<String> {
     if !body.contains('\\') {
         return Some(body.into());
     }
@@ -65,7 +75,7 @@ pub fn string_value(token: &str) -> Option<String> {
     let mut rest = body;
     while !rest.is_empty() {
         if let Some(escape) = rest.strip_prefix('\\') {
-            let (consumed, value) = decode_escape(escape, false);
+            let (consumed, value) = decode_escape(escape, byte);
             text.push(value.ok()?);
             rest = &escape[consumed..];
         } else {

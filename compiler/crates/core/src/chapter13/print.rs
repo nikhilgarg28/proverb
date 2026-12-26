@@ -397,7 +397,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
-fn datum(d: &Datum) -> String {
+pub fn datum(d: &Datum) -> String {
     let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
     match d {
         Datum::Const { c } => constant(c),

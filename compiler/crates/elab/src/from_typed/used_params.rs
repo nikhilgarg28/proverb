@@ -173,6 +173,8 @@ impl<'a, F: Fn(&str, usize) -> Used> Walk<'a, F> {
             // The logic has one type of pointers, whatever they point at
             // (`core.check.snapshot.ptr`).
             t::Ty::Ptr(_) => {}
+            // a handle's snapshot is that of what it leads to
+            t::Ty::Static(u) => self.of_type(*u, how),
             t::Ty::Int(_)
             | t::Ty::Bool
             | t::Ty::Char

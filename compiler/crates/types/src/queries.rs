@@ -14,6 +14,7 @@ use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::hash::{FastHasher, FastMap};
 use proverb_syntax::{Kind as K, Node};
+pub(crate) use model::{Asked, Class};
 use std::sync::Arc;
 
 type FastSet<T> = std::collections::HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;
@@ -207,6 +208,7 @@ fn structure(
         fields,
         copy,
         linear,
+        literal: false,
         drops: false,
         union: false,
     }
@@ -222,8 +224,11 @@ fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParame
         let counts = p.kind == GenericKind::Const;
         parameters.push(model::TypeParameter {
             name: parameter(trait_scope, index as u32),
-            copy: p.copy || counts,
-            discard: !p.maybe_linear,
+            asked: Asked {
+                copy: p.copy || counts,
+                literal: p.literal || counts,
+                ..asked(p)
+            },
         });
     }
     Ok(parameters)
@@ -437,9 +442,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     indices,
                 )
             }
-            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
-                self.encode(self.store.read_at(l, 0), trait_scope)?,
-            )),
+            Kind::Std(s @ (Std::Ptr | Std::Static), l) if self.store.read_len(l) == 1 => {
+                let target = Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?);
+                match s {
+                    Std::Static => model::Ty::Static(target),
+                    _ => model::Ty::Ptr(target),
+                }
+            }
             Kind::Array(t, n) => model::Ty::Array(
                 Box::new(self.encode(t, trait_scope)?),
                 Box::new(self.encode(n, trait_scope)?),
@@ -571,7 +580,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
             && logical_evidence();
-        if logical || matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
+        if logical || matches!(std_name(def), Some(("Copy" | "Discard" | "Literal", _, _))) {
             if path
                 .children()
                 .filter(|n| n.kind() == K::PathSeg)
@@ -736,8 +745,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 name: a.name.clone(),
                 indices,
                 // a logical value is copied and dropped freely
-                copy: a.copy || a.logical,
-                discard: a.discard || a.logical,
+                asked: Asked {
+                    copy: a.copy || a.logical,
+                    discard: a.discard || a.logical,
+                    literal: false,
+                },
                 bounds,
             });
         }
@@ -890,8 +902,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .iter()
                 .map(|p| model::TypeParameter {
                     name: p.clone(),
-                    copy: false,
-                    discard: false,
+                    asked: Asked::default(),
                 })
                 .collect(),
             indices: vec![],
@@ -936,8 +947,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .iter()
                 .map(|p| model::TypeParameter {
                     name: p.clone(),
-                    copy: false,
-                    discard: false,
+                    asked: Asked::default(),
                 })
                 .collect(),
             indices: vec![],
@@ -1012,7 +1022,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             {
                 continue;
             }
-            if !matches!(std_name(def), Some(("Copy" | "Discard", _, _))) {
+            if !matches!(std_name(def), Some(("Copy" | "Discard" | "Literal", _, _))) {
                 return Err("unrepresented data class requirement".into());
             }
         }
@@ -1043,6 +1053,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             definition: model::StructDecl {
                 // Its `Drop` holds at every instance: it is written at the
                 // type's own parameters and bounds.
+                literal: a.literal,
                 drops: self.sigs.drop_impl(id).is_some(),
                 union: a.kind == AdtKind::Union,
                 ..structure(data_name(id), fields, a.copy, a.not_discard)
@@ -1174,14 +1185,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Dependency::Atom(n) => {
                 self.program
                     .atoms
-                    .push(structure(atom_name(&n), vec![], n != "str", false))
+                    .push(model::StructDecl {
+                        literal: true,
+                        ..structure(atom_name(&n), vec![], n != "str", false)
+                    })
             }
             Dependency::Arrow => self.program.structs.push(model::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| model::TypeParameter {
                         name: parameter(false, i),
-                        copy: false,
-                        discard: false,
+                        asked: Asked::default(),
                     })
                     .collect(),
                 indices: vec![],
@@ -1192,20 +1205,22 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 parameters: (0..n)
                     .map(|i| model::TypeParameter {
                         name: parameter(false, i as u32),
-                        copy: false,
-                        discard: false,
+                        asked: Asked::default(),
                     })
                     .collect(),
                 indices: vec![],
                 bounds: vec![],
-                definition: structure(
-                    format!("source tuple {n}"),
-                    (0..n)
-                        .map(|i| (i.to_string(), model::Ty::Param(parameter(false, i as u32))))
-                        .collect(),
-                    true,
-                    false,
-                ),
+                definition: model::StructDecl {
+                    literal: true,
+                    ..structure(
+                        format!("source tuple {n}"),
+                        (0..n)
+                            .map(|i| (i.to_string(), model::Ty::Param(parameter(false, i as u32))))
+                            .collect(),
+                        true,
+                        false,
+                    )
+                },
             }),
         }
         Ok(())
@@ -1450,6 +1465,10 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
         model::Ty::Ptr(t) => {
             let t = decode(store, sigs, t, trait_scope)?;
             Kind::Std(Std::Ptr, store.mk_list(&[t]))
+        }
+        model::Ty::Static(t) => {
+            let t = decode(store, sigs, t, trait_scope)?;
+            Kind::Std(Std::Static, store.mk_list(&[t]))
         }
         model::Ty::Apply(n, args, indices) if indices.is_empty() => {
             let ts = args
@@ -1882,8 +1901,7 @@ fn scope_key_name(using: u32) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RequirementFailure {
     TypeArgument(usize),
-    Copy(usize),
-    Discard(usize),
+    Class(usize, Class),
     Bound(usize),
     /// finding what meets the bound goes on too long
     Endless(usize),
@@ -2269,14 +2287,8 @@ pub(crate) fn parameter_requirements(
             if env.well_formed(&context, t).is_err() {
                 return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
             }
-            if p.copy || !p.maybe_linear {
-                let c = env.classes(&context, t)?;
-                if p.copy && !c.copy {
-                    return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
-                }
-                if !p.maybe_linear && !c.discard {
-                    return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
-                }
+            if let Some(class) = missing_class(&mut env, &context, t, asked(p))? {
+                return Ok(CallEvidence::Missing(RequirementFailure::Class(*i, class)));
             }
         }
         if direct {
@@ -2361,11 +2373,13 @@ pub(crate) fn parameter_requirements(
     verdict
 }
 
-/// A class a type is asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Class {
-    Copy,
-    Discard,
+/// The classes that a declaration's parameter asks of its argument.
+fn asked(p: &Generic) -> Asked {
+    Asked {
+        copy: p.copy,
+        discard: !p.maybe_linear,
+        literal: p.literal,
+    }
 }
 
 /// The first of the asked classes that `t` is not known to have.
@@ -2373,20 +2387,12 @@ fn missing_class(
     env: &mut Environment<'_>,
     context: &Scope,
     t: &model::Ty,
-    copy: bool,
-    discard: bool,
+    asked: Asked,
 ) -> Result<Option<Class>> {
-    if !copy && !discard {
+    if asked == Asked::default() {
         return Ok(None);
     }
-    let c = env.classes(context, t)?;
-    Ok(if copy && !c.copy {
-        Some(Class::Copy)
-    } else if discard && !c.discard {
-        Some(Class::Discard)
-    } else {
-        None
-    })
+    Ok(asked.missing(env.classes(context, t)?))
 }
 
 /// The class an implementation's associated value `ty` lacks of those its
@@ -2398,8 +2404,7 @@ pub(crate) fn associated_value_classes(
     store: &impl Store,
     (file, generics, assumed): (FileId, &[Generic], &[TraitApplication]),
     ty: Ty,
-    copy: bool,
-    discard: bool,
+    asked: Asked,
 ) -> Result<Option<Class>> {
     let mut b = Builder::new(reader, sigs, store);
     b.generic_bounds(file, generics)?;
@@ -2410,7 +2415,7 @@ pub(crate) fn associated_value_classes(
     let t = b.encode(ty, false)?;
     b.finish()?;
     let mut env = Environment::new(&b.program);
-    missing_class(&mut env, &context, &t, copy, discard)
+    missing_class(&mut env, &context, &t, asked)
 }
 
 /// Whether `ty`, the default of a declaration's parameter `index`, meets
@@ -2442,10 +2447,8 @@ pub(crate) fn default_requirements(
     if env.well_formed(&context, &t).is_err() {
         return Ok(Some(RequirementFailure::TypeArgument(index)));
     }
-    match missing_class(&mut env, &context, &t, p.copy, !p.maybe_linear)? {
-        Some(Class::Copy) => return Ok(Some(RequirementFailure::Copy(index))),
-        Some(Class::Discard) => return Ok(Some(RequirementFailure::Discard(index))),
-        None => {}
+    if let Some(class) = missing_class(&mut env, &context, &t, asked(p))? {
+        return Ok(Some(RequirementFailure::Class(index, class)));
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(&context, goal).is_err() {

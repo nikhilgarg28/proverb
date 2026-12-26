@@ -323,6 +323,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         maybe_linear: true,
         copy: false,
         logical: false,
+        literal: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -1492,6 +1493,10 @@ impl<'a> Emit<'a> {
                 let target = self.view.list(l)[0];
                 t::Ty::Ptr(self.ty_in(at, target, args)?)
             }
+            Kind::Std(Std::Static, l) => {
+                let target = self.view.list(l)[0];
+                t::Ty::Static(self.ty_in(at, target, args)?)
+            }
             Kind::Std(Std::Snap, l) => {
                 let of = self.view.list(l)[0];
                 t::Ty::Snap(self.ty_in(at, of, args)?)
@@ -1780,7 +1785,7 @@ impl<'a> Emit<'a> {
     fn is_copy(&self, ty: Ty) -> bool {
         match self.view.kind(ty) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => true,
+            Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => true,
             Kind::Nat | Kind::LogicInt | Kind::Prop => true,
             Kind::Tuple(l) => self.view.list(l).iter().all(|t| self.is_copy(*t)),
             Kind::Array(elem, _) => self.is_copy(elem),
@@ -4066,9 +4071,94 @@ impl<'a> Emit<'a> {
                     _ => return Err(wrong()),
                 }
             }
+            (ConstValue::Text(text), Kind::Str) => t::ExprKind::Lit(t::Lit::Str(text.clone())),
+            (
+                ConstValue::Placed(_, len) | ConstValue::Static(_, len),
+                Kind::Std(Std::Static, target),
+            ) => {
+                let target = self.view.list(target)[0];
+                let to = self.handle_to(at, value, (target, *len), scope)?;
+                t::ExprKind::Handle(Box::new(to))
+            }
             _ => t::ExprKind::Lit(literal(value).ok_or_else(wrong)?),
         };
         Ok(self.node_expr(at, id, kind))
+    }
+
+    /// What the handle `value` leads to, a value of the type `target`, or
+    /// an array of `len` elements where that is a slice
+    /// (`types.static.form`).
+    fn handle_to(
+        &mut self,
+        at: Node<'_>,
+        value: &ConstValue,
+        (target, len): (Ty, Option<u64>),
+        scope: Option<&Application<'_>>,
+    ) -> R<t::Expr> {
+        let wrong = || Unsupported::new(at.index(), "a handle to this value");
+        // a type parameter of the declaration that the handle is a part of
+        if let (Kind::Param(i), Some(applied)) = (self.view.kind(target), scope) {
+            let target = applied.args[i as usize];
+            return self.handle_to(at, value, (target, len), applied.outer);
+        }
+        let known = scope.map(|applied| applied.known.as_slice());
+        let (ty, elem) = match (self.view.kind(target), len) {
+            (Kind::Slice(elem), Some(len)) => {
+                let of = self.ty_in(at, elem, known)?;
+                let array = t::Ty::Array {
+                    elem: of,
+                    len: t::LenKey::Lit(len),
+                };
+                (self.intern(array), Some(elem))
+            }
+            _ => (self.ty_in(at, target, known)?, None),
+        };
+        let value = match value {
+            ConstValue::Static(id, _) => {
+                let path = self.path(item_path(self.resolved, self.sigs, *id));
+                return Ok(self.node_expr(at, ty, t::ExprKind::Static(path)));
+            }
+            ConstValue::Placed(value, _) => value,
+            _ => return Err(wrong()),
+        };
+        let Some(elem) = elem else {
+            return self.constant_expr(at, value, target, scope);
+        };
+        let kind = match &**value {
+            ConstValue::Array(values) => t::ExprKind::Array(
+                (values.iter())
+                    .map(|v| self.constant_expr(at, v, elem, scope))
+                    .collect::<R<_>>()?,
+            ),
+            ConstValue::Repeat(value) => {
+                let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
+                    return Err(wrong());
+                };
+                t::ExprKind::Repeat {
+                    value: Box::new(self.constant_expr(at, value, elem, scope)?),
+                    len,
+                }
+            }
+            _ => return Err(wrong()),
+        };
+        Ok(self.node_expr(at, ty, kind))
+    }
+
+    /// The handle that the expression `n` forms (`types.static.form`).
+    fn handle(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let ty = self.body.exprs.get(&n.index()).copied();
+        let ty = ty.ok_or_else(|| Unsupported::new(n.index(), "a handle of an unknown type"))?;
+        let Kind::Std(Std::Static, target) = self.view.kind(ty) else {
+            return unsupported(n, "a handle of another type");
+        };
+        let target = self.view.list(target)[0];
+        let reader = crate::items::Reader::new(self.resolved);
+        let of = (self.file, n);
+        match crate::constants::handle(&reader, self.sigs, self.view.local, self.owner, of, target)
+        {
+            Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
+            _ => unsupported(n, "a handle to this value"),
+        }
     }
 
     /// The use of a constant as the expression `n` (`const.use`): its
@@ -4130,6 +4220,8 @@ impl<'a> Emit<'a> {
                     .filter_map(|(name, v)| Some((v, ty(name)?)))
                     .unzip()
             }
+            // what a handle leads to is not built here
+            (ConstValue::Placed(..) | ConstValue::Static(..), _) => return true,
             // a type parameter's value is not looked into
             _ => return literal(value).is_some(),
         };
@@ -4580,6 +4672,9 @@ impl<'a> Emit<'a> {
 
     /// Whether the expression names a place.
     fn place_expr(&self, n: Node<'_>) -> bool {
+        if self.body.handles.binary_search(&n.index()).is_ok() {
+            return false;
+        }
         match n.kind() {
             K::Lit => n
                 .child(K::Str)
@@ -4820,6 +4915,9 @@ impl<'a> Emit<'a> {
     }
 
     pub(super) fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if self.body.handles.binary_search(&n.index()).is_ok() {
+            return self.handle(n);
+        }
         if (n.kind() == K::ClosureExpr && self.is_proof(n))
             || n.kind() == K::WitnessExpr
             || self.matches_proof(n)

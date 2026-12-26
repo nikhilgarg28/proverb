@@ -30,8 +30,7 @@ pub fn trait_scope(t: &TraitDecl) -> Scope {
     Scope {
         parameters: std::iter::once(TypeParameter {
             name: "Self".into(),
-            copy: false,
-            discard: false,
+            asked: Asked::default(),
         })
         .chain(t.parameters.clone())
         .collect(),
@@ -226,14 +225,11 @@ pub fn check_implementation(env: &mut Environment<'_>, d: &ImplDecl) -> Result<(
             d.indices.iter().chain(&value.indices).map(String::as_str),
         )?;
         env.well_formed(&scope, &value.value)?;
-        if a.copy || a.discard {
-            let c = env.classes(&scope, &value.value)?;
-            if a.copy && !c.copy {
-                return Err(format!("{}::{}: Copy is required", d.name, a.name));
-            }
-            if a.discard && !c.discard {
-                return Err(format!("{}::{}: Discard is required", d.name, a.name));
-            }
+        if a.asked != Asked::default()
+            && let Some(class) = a.asked.missing(env.classes(&scope, &value.value)?)
+        {
+            let class = class.name();
+            return Err(format!("{}::{}: {class} is required", d.name, a.name));
         }
         let own: Vec<_> = value.indices.iter().cloned().map(Term::Var).collect();
         let projection = Ty::Assoc(
@@ -302,6 +298,7 @@ pub(super) fn replace_type(t: &Ty, old: &Ty, new: &Ty) -> Ty {
             js.clone(),
         ),
         Ty::Ptr(t) => Ty::Ptr(Box::new(f(t))),
+        Ty::Static(t) => Ty::Static(Box::new(f(t))),
         Ty::Array(t, n) => Ty::Array(Box::new(f(t)), Box::new(f(n))),
         Ty::Slice(t) => Ty::Slice(Box::new(f(t))),
         Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|(m, t)| (*m, f(t))).collect(), Box::new(f(r))),

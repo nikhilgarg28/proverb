@@ -15,7 +15,7 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 use crate::arithmetic::{self, Stop};
 use crate::items::{ImplId, Reader, Sigs};
-use crate::ty::{IntTy, Interner, Kind, List, Store, Ty};
+use crate::ty::{IntTy, Interner, Kind, List, Std, Ty, View};
 
 /// The value of a constant expression.
 #[derive(Clone, Debug)]
@@ -31,6 +31,29 @@ pub(crate) enum ConstValue {
     Array(Vec<ConstValue>),
     /// `[v; n]`, whose length is in its type
     Repeat(Box<ConstValue>),
+    /// a text, the value that a `Static<str>` leads to
+    Text(String),
+    /// A handle to a value placed in the compiled program
+    /// (`types.static.form`), with the length of the array that a handle to
+    /// a slice leads to.
+    Placed(Box<ConstValue>, Option<u64>),
+    /// a handle to a static, with the length of the array likewise
+    Static(ItemId, Option<u64>),
+}
+
+impl ConstValue {
+    /// The statics that the value leads to directly.
+    pub(crate) fn statics(&self, into: &mut Vec<ItemId>) {
+        match self {
+            Self::Int(_) | Self::Char(_) | Self::Bool(_) | Self::Text(_) => {}
+            Self::Tuple(parts) | Self::Variant(_, parts) | Self::Array(parts) => {
+                parts.iter().for_each(|v| v.statics(into));
+            }
+            Self::Struct(fields) => fields.iter().for_each(|(_, v)| v.statics(into)),
+            Self::Repeat(v) | Self::Placed(v, _) => v.statics(into),
+            Self::Static(id, _) => into.push(*id),
+        }
+    }
 }
 
 /// Why an initializer has no value here.
@@ -41,6 +64,9 @@ pub(crate) enum NoValue {
     /// An operator in it stops, as one past the range of its type
     /// (`const.eval`): the error to report.
     Stops(FileId, Box<Diagnostic>),
+    /// It names a `static mut` where a handle is expected
+    /// (`types.static.form`).
+    NoHandle(FileId, Span),
     /// It is one that this compiler does not evaluate yet.
     Unsupported,
 }
@@ -84,6 +110,35 @@ pub(crate) fn associated_value(
     Eval::new(reader, sigs).associated(imp, k)
 }
 
+/// The handle that `e` forms where a `Static<target>` is expected
+/// (`types.static.form`). `target` names no parameter, and is a type of the
+/// body that `local` belongs to. None if `e` is of the type `Static<target>`
+/// itself.
+pub(crate) fn handle(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    local: &Interner,
+    owner: Option<ImplId>,
+    (file, e): (FileId, Node<'_>),
+    target: Ty,
+) -> R<Option<ConstValue>> {
+    let mut eval = Eval::new(reader, sigs);
+    eval.types.local = local;
+    eval.owner = owner;
+    eval.formed(file, e, target)
+}
+
+/// The error where a `static mut` is named and a handle is expected.
+pub(crate) fn no_handle(at: Span) -> Diagnostic {
+    Diagnostic::new(
+        crate::codes::MISMATCH,
+        "a `static mut` has no handle",
+        at,
+        "a `Static` is expected here",
+    )
+    .note("a `Static` leads to a value that never changes, and a `static mut` is written while the program runs")
+}
+
 /// The expression a declaration is initialized with.
 pub(crate) fn initializer(decl: Node<'_>) -> Option<Node<'_>> {
     decl.children()
@@ -116,6 +171,8 @@ pub(crate) fn scalar(tok: Node<'_>, text: &str, negative: bool) -> Option<ConstV
 struct Eval<'e, 'r> {
     reader: &'e Reader<'r>,
     sigs: &'e Sigs,
+    /// the declarations' types, and those of the body an expression is in
+    types: View<'e>,
     /// the implementation the constant being read is declared in
     owner: Option<ImplId>,
     depth: u32,
@@ -130,6 +187,10 @@ impl<'e, 'r> Eval<'e, 'r> {
         Self {
             reader,
             sigs,
+            types: View {
+                global: &sigs.interner,
+                local: &sigs.interner,
+            },
             owner: None,
             depth: 0,
             parts: 0,
@@ -203,22 +264,30 @@ impl<'e, 'r> Eval<'e, 'r> {
             Some(Want::Type(ty)) => Some(ty),
             _ => None,
         };
-        let kind = ty.map(|ty| self.sigs.interner.kind(ty));
+        let kind = ty.map(|ty| self.types.kind(ty));
+        if let Some(Kind::Std(Std::Static, target)) = kind
+            && let Some(handle) = self.formed(file, e, at(&self.types, target, 0).unwrap())?
+        {
+            return Ok(handle);
+        }
         let element = match kind {
             Some(Kind::Array(elem, _)) => Some(elem),
             _ => None,
         };
         match e.kind() {
+            K::Lit if matches!(kind, Some(Kind::Str | Kind::Slice(_))) => {
+                self.text(file, e).ok_or(NoValue::Unsupported)
+            }
             K::Lit => self.literal(file, e, false),
             K::PrefixExpr => self.prefix(file, e, first()?, want),
             K::ParenExpr => self.expr(file, first()?, want),
             K::TupleExpr => {
-                let sigs = self.sigs;
+                let types = self.types;
                 Ok(ConstValue::Tuple(self.all(
                     file,
                     e.children(),
                     |i| match kind {
-                        Some(Kind::Tuple(l)) => at(&sigs.interner, l, i),
+                        Some(Kind::Tuple(l)) => at(&types, l, i),
                         _ => None,
                     },
                 )?))
@@ -253,7 +322,7 @@ impl<'e, 'r> Eval<'e, 'r> {
     fn int_ty(&self, want: Option<Want>) -> Option<IntTy> {
         match want? {
             Want::Int(i) => Some(i),
-            Want::Type(ty) => match self.sigs.interner.kind(ty) {
+            Want::Type(ty) => match self.types.kind(ty) {
                 Kind::Int(i) => Some(i),
                 _ => None,
             },
@@ -484,12 +553,12 @@ impl<'e, 'r> Eval<'e, 'r> {
         ty: Option<Ty>,
         part: impl Fn(&crate::items::AdtSig) -> Option<Ty>,
     ) -> Option<Ty> {
-        let Kind::Adt(id, args) = self.sigs.interner.kind(ty?) else {
+        let Kind::Adt(id, args) = self.types.kind(ty?) else {
             return None;
         };
         let part = part(self.sigs.adts.get(&id)?)?;
-        match self.sigs.interner.kind(part) {
-            Kind::Param(i) => at(&self.sigs.interner, args, i as usize),
+        match self.types.kind(part) {
+            Kind::Param(i) => at(&self.types, args, i as usize),
             _ => Some(part),
         }
     }
@@ -527,8 +596,125 @@ impl<'e, 'r> Eval<'e, 'r> {
                 _ => Err(NoValue::Unsupported),
             },
             Some(Def::Variant(_, i)) => Ok(ConstValue::Variant(i, Vec::new())),
+            Some(Def::Local(_)) => Err(NoValue::NotConstant(
+                file,
+                at,
+                "the name of a variable or a parameter",
+            )),
             _ => Err(NoValue::Unsupported),
         }
+    }
+
+    /// The type that the constant or static named by the path `e` is
+    /// declared with, and the static.
+    fn declaration(&self, file: FileId, e: Node<'_>) -> Option<(Ty, Option<ItemId>)> {
+        match self.reader.def(file, last_name(e)?.index())? {
+            Def::Member => {
+                let (imp, k) =
+                    crate::items::path_const(self.reader, self.sigs, file, e, self.owner)?;
+                Some((self.sigs.impls[imp.0 as usize].consts[k].ty, None))
+            }
+            Def::Item(id) => {
+                let of = (self.reader.item(id).kind == ItemKind::Static).then_some(id);
+                Some((self.sigs.declared(self.reader, id)?, of))
+            }
+            _ => None,
+        }
+    }
+
+    /// The handle that `e` forms where a `Static<target>` is expected
+    /// (`types.static.form`), or None if `e` is one itself.
+    fn formed(&mut self, file: FileId, e: Node<'_>, target: Ty) -> R<Option<ConstValue>> {
+        let mut bare = e;
+        while bare.kind() == K::ParenExpr {
+            bare = (bare.children().find(|c| !c.is_token())).ok_or(NoValue::Unsupported)?;
+        }
+        let elem = match self.types.kind(target) {
+            Kind::Slice(elem) => Some(elem),
+            _ => None,
+        };
+        let mut len = None;
+        if bare.kind() == K::PathExpr
+            && let Some((ty, of)) = self.declaration(file, bare)
+        {
+            if self.handles(ty) > self.handles(target) {
+                return Ok(None);
+            }
+            if elem.is_some()
+                && let Kind::Array(_, n) = self.types.kind(ty)
+                && let Kind::Numeral(n) = self.types.kind(n)
+            {
+                len = Some(n);
+            }
+            if let Some(id) = of {
+                let item = self.reader.item(id);
+                if self.reader.node(item.file, item.node).child(K::Mut).is_some() {
+                    return Err(NoValue::NoHandle(file, e.span()));
+                }
+                return Ok(Some(ConstValue::Static(id, len)));
+            }
+        }
+        let value = match elem {
+            Some(elem) => self.elements(file, bare, elem, &mut len)?,
+            None => self.expr(file, bare, Some(Want::Type(target)))?,
+        };
+        Ok(Some(ConstValue::Placed(Box::new(value), len)))
+    }
+
+    /// The value of an array constant expression whose elements are of the
+    /// type `elem`, and its length.
+    fn elements(
+        &mut self,
+        file: FileId,
+        e: Node<'_>,
+        elem: Ty,
+        len: &mut Option<u64>,
+    ) -> R<ConstValue> {
+        let value = match e.kind() {
+            K::Lit => self.text(file, e).ok_or(NoValue::Unsupported)?,
+            K::ArrayExpr => {
+                ConstValue::Array(self.all(file, e.children(), |_| Some(elem))?)
+            }
+            K::RepeatExpr => {
+                let mut parts = e.children().filter(|c| !c.is_token());
+                let (Some(value), Some(count)) = (parts.next(), parts.next()) else {
+                    return Err(NoValue::Unsupported);
+                };
+                match self.expr(file, count, Some(Want::Int(IntTy::Usize)))? {
+                    ConstValue::Int(n) => *len = u64::try_from(n).ok(),
+                    _ => return Err(NoValue::Unsupported),
+                }
+                let value = self.expr(file, value, Some(Want::Type(elem)))?;
+                ConstValue::Repeat(Box::new(value))
+            }
+            _ => self.expr(file, e, None)?,
+        };
+        if let ConstValue::Array(parts) = &value {
+            *len = Some(parts.len() as u64);
+        }
+        Ok(value)
+    }
+
+    /// How many `Static`s the type `ty` starts with.
+    fn handles(&self, mut ty: Ty) -> u32 {
+        let mut n = 0;
+        while let Kind::Std(Std::Static, l) = self.types.kind(ty)
+            && let Some(target) = at(&self.types, l, 0)
+        {
+            (ty, n) = (target, n + 1);
+        }
+        n
+    }
+
+    /// The value of a text or byte literal.
+    fn text(&self, file: FileId, lit: Node<'_>) -> Option<ConstValue> {
+        let written = lit.child(K::Str)?.text(self.reader.text(file));
+        Some(if written.starts_with('b') {
+            let bytes = proverb_syntax::lex::byte_string_value(written)?;
+            ConstValue::Array(bytes.iter().map(|b| ConstValue::Int((*b).into())).collect())
+        } else {
+            ConstValue::Text(proverb_syntax::lex::string_value(written)?)
+        })
     }
 
     fn path(&mut self, file: FileId, e: Node<'_>) -> R<ConstValue> {
@@ -585,8 +771,8 @@ impl<'e, 'r> Eval<'e, 'r> {
 }
 
 /// The type at position `i` of `l`, if it has that many.
-fn at(types: &Interner, l: List, i: usize) -> Option<Ty> {
-    (i < types.len(l)).then(|| types.at(l, i))
+fn at(types: &View<'_>, l: List, i: usize) -> Option<Ty> {
+    types.list(l).get(i).copied()
 }
 
 /// The last name of a path.

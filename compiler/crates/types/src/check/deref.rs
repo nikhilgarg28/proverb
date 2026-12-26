@@ -82,13 +82,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Var(i) if self.vars[i as usize].kind == super::VarKind::Any => {
                 return Lead::Undetermined;
             }
-            Kind::Adt(..) | Kind::Param(_) | Kind::Associated(..) => {}
+            Kind::Adt(..)
+            | Kind::Std(Std::Static, _)
+            | Kind::Param(_)
+            | Kind::Associated(..) => {}
             _ => return Lead::None,
         }
         let Some(id) = self.cx.reader.std().std_item("ops", interface) else {
             return Lead::None;
         };
-        let Kind::Adt(adt, _) = self.kind(ty) else {
+        let sigs = self.cx.sigs;
+        let declared = match self.kind(ty) {
+            Kind::Adt(adt, _) => Some(sigs.impls_of.get(&adt)),
+            // only std implements a trait of its own for a type of its own
+            Kind::Std(..) => Some(sigs.impls_of_trait.get(&id)),
+            _ => None,
+        };
+        let Some(declared) = declared else {
             let bound = self
                 .bound_methods(ty, member)
                 .into_iter()
@@ -97,9 +107,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Lead::To(fid, [vec![b.receiver], b.arguments].concat())
             });
         };
-        let sigs = self.cx.sigs;
         let mut found = false;
-        for imp in sigs.impls_of.get(&adt).into_iter().flatten() {
+        for imp in declared.into_iter().flatten() {
             let imp = &sigs.impls[imp.0 as usize];
             if !matches!(&imp.interface, Some((Def::Item(t), _)) if *t == id) {
                 continue;
@@ -354,7 +363,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let adt = &self.cx.sigs.adts[&id];
                 (adt.fields.iter()).any(|f| f.name == name && self.visible(f.vis, adt.file))
             }
-            Kind::Param(_) | Kind::Associated(..) | Kind::Var(_) => false,
+            Kind::Std(Std::Static, _)
+            | Kind::Param(_)
+            | Kind::Associated(..)
+            | Kind::Var(_) => false,
             _ => true,
         }
     }
@@ -414,9 +426,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return true;
         }
         let ty = self.zonk(ty);
-        let Kind::Adt(adt, _) = self.kind(ty) else {
-            return (self.bound_methods(ty, name).iter())
-                .any(|(f, _)| sigs.fns[f.0 as usize].receiver.is_some());
+        let adt = match self.kind(ty) {
+            Kind::Adt(adt, _) => adt,
+            Kind::Param(_) | Kind::Associated(..) => {
+                return (self.bound_methods(ty, name).iter())
+                    .any(|(f, _)| sigs.fns[f.0 as usize].receiver.is_some());
+            }
+            kind => {
+                let methods = sigs.primitive_methods.get(&kind.method_key());
+                let methods = methods.and_then(|m| m.get(name)).into_iter().flatten();
+                return methods.copied().any(|(fid, owner)| {
+                    let f = &sigs.fns[fid.0 as usize];
+                    let head = (owner.or(f.owner)).map(|imp| sigs.impls[imp.0 as usize].self_ty);
+                    f.receiver.is_some()
+                        && self.visible(f.vis, f.visibility_file)
+                        && head.is_none_or(|head| {
+                            crate::coherence::receiver_may_match(sigs, &self.tys, head, ty)
+                        })
+                });
+            }
         };
         let applies = |s: &Self, imp: ImplId| {
             let head = sigs.impls[imp.0 as usize].self_ty;
@@ -621,7 +649,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }),
             Kind::Param(_) | Kind::Associated(..) => (self.bound_methods(ty, "index").iter())
                 .any(|(_, b)| Some(b.interface) == index),
-            Kind::Var(_) => false,
+            Kind::Std(Std::Static, _) | Kind::Var(_) => false,
             _ => true,
         }
     }

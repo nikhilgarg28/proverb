@@ -20,6 +20,7 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
         Ty::Bool => ("bool".into(), vec![]),
         Ty::Unit => ("unit".into(), vec![]),
         Ty::Ptr(u) => ("ptr".into(), vec![u]),
+        Ty::Static(u) => ("static".into(), vec![u]),
         Ty::Array(u, n) => ("array".into(), vec![u, n]),
         Ty::Number(n) => (format!("number:{n}"), vec![]),
         Ty::Slice(u) => ("slice".into(), vec![u]),
@@ -127,9 +128,9 @@ impl Match {
             (Ty::Apply(n, ts, is), Ty::Apply(m, us, js)) => {
                 n == m && self.types(ts, us, types, logical) && self.indices(is, js, logical)
             }
-            (Ty::Ptr(t), Ty::Ptr(u)) | (Ty::Slice(t), Ty::Slice(u)) => {
-                self.ty(t, u, types, logical)
-            }
+            (Ty::Ptr(t), Ty::Ptr(u))
+            | (Ty::Static(t), Ty::Static(u))
+            | (Ty::Slice(t), Ty::Slice(u)) => self.ty(t, u, types, logical),
             (Ty::Array(t, n), Ty::Array(u, m)) => {
                 self.ty(t, u, types, logical) && self.ty(n, m, types, logical)
             }
