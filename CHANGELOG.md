@@ -24,6 +24,11 @@ only the current rules; the history lives here.
   (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
 - Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
 
+### Forms of operands in asm code (RFC 0169, accepted, not built)
+
+- The contract of an instruction can refuse an operand that the CPU can't encode, such as a constant for `mul`. The core
+  gets a form for `operand!(s)`, and contracts open such a condition with `unfold!` ([chapter 169](spec/169-proposed-asm-operand-forms.md)).
+
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 
 - The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for
