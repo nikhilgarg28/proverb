@@ -4,6 +4,9 @@ allocator/birth-share-from-c.reject.prvb: P0290
 allocator/box-not-allocator.reject.prvb: P0225
 allocator/fresh-forged.reject.prvb: P0204
 allocator/fresh-unstated.reject.prvb: P0290
+allocator/id-of-other-crates-type.reject.prvb: P0290
+allocator/id-of-primitive.reject.prvb: P0290
+allocator/id-of-two-types.reject.prvb: P0200
 allocator/origin-alias-in-parens.reject.prvb: P0290
 allocator/origin-alias-of-inline.reject.prvb: P0290
 allocator/origin-associated-const.reject.prvb: P0290

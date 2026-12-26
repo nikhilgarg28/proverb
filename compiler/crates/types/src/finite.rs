@@ -9,7 +9,7 @@
 use crate::codes;
 use crate::items::{Reader, Sigs};
 use crate::ty::{Kind, Store, Ty};
-use proverb_resolve::{FileId, ItemId};
+use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
 use std::collections::HashMap;
 
@@ -25,42 +25,37 @@ enum Node {
 /// (`types.decl.finite`), by position.
 pub(crate) type HeldInline = HashMap<ItemId, Vec<bool>>;
 
-/// The errors of `types.decl.finite`, and what each declaration holds
-/// inline, which `gen.any.layout` reads.
-pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, HeldInline) {
+/// The types of what a run-time struct or enum has at run time.
+fn parts<'s>(sigs: &'s Sigs, id: &ItemId) -> impl Iterator<Item = Ty> + 's {
+    let a = &sigs.adts[id];
+    let fields = a.fields.iter().filter(|f| !f.logical).map(|f| f.ty);
+    let payloads = a.variants.iter().flat_map(|v| v.payload.iter().copied());
     let store = &sigs.interner;
-    let mut adts: Vec<ItemId> = sigs
-        .adts
-        .iter()
-        .filter(|(_, a)| !a.logical)
-        .map(|(id, _)| *id)
-        .collect();
-    adts.sort_by_key(|id| id.0);
-    // the run-time parts of each struct or enum
-    let parts: HashMap<ItemId, Vec<Ty>> = adts
-        .iter()
-        .map(|id| {
-            let a = &sigs.adts[id];
-            let fields = a.fields.iter().filter(|f| !f.logical).map(|f| f.ty);
-            let payloads = a.variants.iter().flat_map(|v| v.payload.iter().copied());
-            let ts = fields
-                .chain(payloads)
-                .filter(|t| !store.kind(*t).logical())
-                .collect();
-            (*id, ts)
-        })
-        .collect();
-    // which parameters each holds inline, to a fixed point
-    let mut inline: HashMap<ItemId, Vec<bool>> = adts
-        .iter()
-        .map(|id| (*id, vec![false; sigs.adts[id].generics.len()]))
-        .collect();
+    let types = fields.chain(payloads);
+    types.filter(|t| !store.kind(*t).logical())
+}
+
+/// Work out what each declaration still to go through holds inline, to a
+/// fixed point. It holds others by their names, so the rest is as it was.
+pub(crate) fn hold_inline(sigs: &mut Sigs) {
+    let pending = sigs.pending_adts();
+    let mut inline = std::mem::take(&mut sigs.held_inline);
+    let mut adts = Vec::new();
+    for id in pending {
+        let a = &sigs.adts[&id];
+        if a.logical {
+            inline.remove(&id);
+        } else {
+            inline.insert(id, vec![false; a.generics.len()]);
+            adts.push(id);
+        }
+    }
     loop {
         let mut changed = false;
         for id in &adts {
             let mut held = Vec::new();
-            for &t in &parts[id] {
-                reach(store, &inline, t, &mut |n| {
+            for t in parts(sigs, id) {
+                reach(&sigs.interner, &inline, t, &mut |n| {
                     if let Reach::Param(i) = n {
                         held.push(i as usize)
                     }
@@ -78,59 +73,66 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnosti
             break;
         }
     }
+    sigs.held_inline = inline;
+}
+
+/// The errors of `types.decl.finite` that a declaration still to go through
+/// has a part in. What each holds inline is known ([`hold_inline`]).
+pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let store = &sigs.interner;
+    let inline = &sigs.held_inline;
     // the graph: a struct or enum to what its parts reach, an associated
-    // type to what each definition of it reaches
-    let mut nodes: Vec<Node> = adts.iter().map(|id| Node::Adt(*id)).collect();
-    let mut index: HashMap<Node, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
-    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-    let mut node_of = |n: Node, nodes: &mut Vec<Node>, edges: &mut Vec<Vec<usize>>| -> usize {
+    // type to what each definition of it reaches. It grows from the
+    // declarations at hand, and a cycle through one of them is in it.
+    let mut nodes = Vec::new();
+    let mut index: HashMap<Node, usize> = HashMap::new();
+    let mut node_of = |n: Node, nodes: &mut Vec<Node>| -> usize {
         *index.entry(n).or_insert_with(|| {
             nodes.push(n);
-            edges.push(Vec::new());
             nodes.len() - 1
         })
     };
-    let mut targets = |t: Ty, nodes: &mut Vec<Node>, edges: &mut Vec<Vec<usize>>| -> Vec<usize> {
-        let mut out = Vec::new();
-        reach(store, &inline, t, &mut |n| match n {
-            Reach::Adt(id) => out.push(Node::Adt(id)),
-            Reach::Associated(tr, m) => out.push(Node::Associated(tr, m)),
-            Reach::Param(_) => {}
-        });
-        out.into_iter().map(|n| node_of(n, nodes, edges)).collect()
-    };
-    for (i, id) in adts.iter().enumerate() {
-        for &t in &parts[id] {
-            let to = targets(t, &mut nodes, &mut edges);
-            edges[i].extend(to);
+    for id in sigs.pending_adts() {
+        if !sigs.adts[&id].logical {
+            node_of(Node::Adt(id), &mut nodes);
         }
     }
-    // each associated type met, to what its definitions hold inline; a
-    // definition met here may meet another associated type
-    let mut k = adts.len();
-    while k < nodes.len() {
-        let Node::Associated(tr, member) = nodes[k] else {
-            k += 1;
+    for i in sigs.pending_impls() {
+        let Some((Def::Item(id), _)) = &sigs.impls[i].interface else {
             continue;
         };
-        let name = sigs
-            .traits
-            .get(&tr)
-            .and_then(|t| t.associated.iter().find(|a| a.token == member))
-            .map(|a| (a.name.clone(), a.value));
-        if let Some((name, default)) = name {
-            for imp in &sigs.impls {
-                if !matches!(&imp.interface, Some((proverb_resolve::Def::Item(i), _)) if *i == tr) {
-                    continue;
+        let members = sigs.traits.get(id).into_iter().flat_map(|t| &t.associated);
+        for member in members {
+            node_of(Node::Associated(*id, member.token), &mut nodes);
+        }
+    }
+    let mut edges: Vec<Vec<usize>> = Vec::new();
+    while let Some(&node) = nodes.get(edges.len()) {
+        let mut own = Vec::new();
+        let mut targets = |t: Ty| {
+            reach(store, inline, t, &mut |n| match n {
+                Reach::Adt(id) => own.push(node_of(Node::Adt(id), &mut nodes)),
+                Reach::Associated(tr, m) => {
+                    own.push(node_of(Node::Associated(tr, m), &mut nodes));
                 }
-                let value = imp.associated_value(&name).or(default);
-                if let Some(v) = value {
-                    let to = targets(v, &mut nodes, &mut edges);
-                    edges[k].extend(to);
+                Reach::Param(_) => {}
+            });
+        };
+        match node {
+            Node::Adt(id) if inline.contains_key(&id) => parts(sigs, &id).for_each(targets),
+            Node::Adt(_) => {}
+            Node::Associated(tr, member) => {
+                let declared = (sigs.traits.get(&tr))
+                    .and_then(|t| t.associated.iter().find(|a| a.token == member));
+                let impls = sigs.impls_of_trait.get(&tr);
+                for id in impls.into_iter().flat_map(|all| all.iter()) {
+                    let imp = &sigs.impls[id.0 as usize];
+                    let value = declared.and_then(|a| imp.associated_value(&a.name).or(a.value));
+                    value.into_iter().for_each(&mut targets);
                 }
             }
         }
-        k += 1;
+        edges.push(own);
     }
     for e in &mut edges {
         e.sort_unstable();
@@ -138,7 +140,14 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnosti
     }
     let mut out = Vec::new();
     let looping = proverb_work::graph::on_cycle(&edges);
-    for (i, id) in adts.iter().enumerate() {
+    let mut adts: Vec<_> = (nodes.iter().enumerate())
+        .filter_map(|(i, node)| match node {
+            Node::Adt(id) => Some((i, id)),
+            Node::Associated(..) => None,
+        })
+        .collect();
+    adts.sort_unstable_by_key(|(_, id)| id.0);
+    for (i, id) in adts {
         let Some(path) = looping[i]
             .then(|| crate::founded::path_back(&edges, i))
             .flatten()
@@ -177,7 +186,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnosti
             .help("hold the value behind a pointer, as `Ptr<..>` does"),
         ));
     }
-    (out, inline)
+    out
 }
 
 /// `gen.any.layout`: the body of each trait value type written in

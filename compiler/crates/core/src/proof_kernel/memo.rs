@@ -8,37 +8,41 @@
 //! thousands of answers and a body adds a few thousand, so looking at them
 //! all for each body would cost more than checking the body.
 
-use super::{ContextId, HashMap, Id};
+use super::{
+    ContextId, Id,
+    fork::{ForkMap, ForkTable},
+};
 use proverb_store::terms::Counts;
 use std::hash::Hash;
 use std::sync::Arc;
 
 /// A key or a value of a [`Memo`].
 pub(super) trait Reach {
-    /// Whether every term in it is one of a store's first `kept`.
-    fn within(&self, kept: Counts) -> bool;
+    /// How much of a store holds every term in it.
+    fn reach(&self) -> Counts;
 }
 
 impl Reach for Id {
-    fn within(&self, kept: Counts) -> bool {
-        self.reach().within(kept)
+    #[inline]
+    fn reach(&self) -> Counts {
+        Id::reach(*self)
     }
 }
 impl<T: Reach> Reach for Option<T> {
-    fn within(&self, kept: Counts) -> bool {
-        self.as_ref().is_none_or(|x| x.within(kept))
+    fn reach(&self) -> Counts {
+        self.as_ref().map_or(Counts::default(), T::reach)
     }
 }
 impl<T: Reach> Reach for Arc<T> {
-    fn within(&self, kept: Counts) -> bool {
-        (**self).within(kept)
+    fn reach(&self) -> Counts {
+        (**self).reach()
     }
 }
 macro_rules! names_no_term {
     ($($t:ty),*) => {
         $(impl Reach for $t {
-            fn within(&self, _: Counts) -> bool {
-                true
+            fn reach(&self) -> Counts {
+                Counts::default()
             }
         })*
     };
@@ -49,8 +53,8 @@ names_no_term!(u32, bool, String, Vec<u32>, ContextId);
 macro_rules! tuples {
     ($(($($t:ident $i:tt),*))*) => {
         $(impl<$($t: Reach),*> Reach for ($($t,)*) {
-            fn within(&self, kept: Counts) -> bool {
-                true $(&& self.$i.within(kept))*
+            fn reach(&self) -> Counts {
+                Counts::default() $(.max(self.$i.reach()))*
             }
         })*
     };
@@ -60,10 +64,12 @@ tuples!((A 0, B 1) (A 0, B 1, C 2) (A 0, B 1, C 2, D 3));
 /// A table whose entries name terms of a store. It reads as the map it is.
 #[derive(Clone)]
 pub(super) struct Memo<K, V> {
-    map: HashMap<K, V>,
+    map: ForkMap<K, V>,
+    /// Every entry is within this much of the store.
+    reach: Counts,
     /// Every entry that is not within this much of the store has its key in
-    /// `new`. `None` until something is first forgotten: a kernel that stays
-    /// in one store need not keep the keys.
+    /// `new`. `None` until something is first forgotten or shared: a kernel
+    /// that stays in one store need not keep the keys.
     settled: Option<Counts>,
     new: Vec<K>,
     /// The key of every entry made since [`Memo::mark`].
@@ -73,7 +79,8 @@ pub(super) struct Memo<K, V> {
 impl<K, V> Default for Memo<K, V> {
     fn default() -> Self {
         Memo {
-            map: HashMap::default(),
+            map: ForkMap::default(),
+            reach: Counts::default(),
             settled: None,
             new: vec![],
             since: None,
@@ -82,15 +89,17 @@ impl<K, V> Default for Memo<K, V> {
 }
 
 impl<K, V> std::ops::Deref for Memo<K, V> {
-    type Target = HashMap<K, V>;
-    fn deref(&self) -> &HashMap<K, V> {
+    type Target = ForkMap<K, V>;
+    fn deref(&self) -> &ForkMap<K, V> {
         &self.map
     }
 }
 
-impl<K: Reach + Hash + Eq + Clone, V: Reach> Memo<K, V> {
+impl<K: Reach + Hash + Eq + Clone, V: Reach + Clone> Memo<K, V> {
     pub fn insert(&mut self, k: K, v: V) {
-        if (self.settled).is_some_and(|s| !(k.within(s) && v.within(s))) {
+        let reach = k.reach().max(v.reach());
+        self.reach = self.reach.max(reach);
+        if self.settled.is_some_and(|s| !reach.within(s)) {
             self.new.push(k.clone());
         }
         if let Some(since) = &mut self.since {
@@ -136,18 +145,18 @@ impl<K: Reach + Hash + Eq + Clone, V: Reach> Memo<K, V> {
         let (all, new) = if self.only_new(kept) {
             (None, Some(self.new.iter()))
         } else {
-            (Some(self.map.keys()), None)
+            (Some(self.map.iter().map(|(k, _)| k)), None)
         };
         let keys = all.into_iter().flatten().chain(new.into_iter().flatten());
         keys.filter(move |k| {
             let v = self.map.get(k);
-            v.is_some_and(|v| !(k.within(kept) && v.within(kept)))
+            v.is_some_and(|v| !k.reach().max(v.reach()).within(kept))
         })
     }
 
     /// Forget the entries that are not within `kept`.
     pub fn forget_past(&mut self, kept: Counts) {
-        let ok = |k: &K, v: &V| k.within(kept) && v.within(kept);
+        let ok = |k: &K, v: &V| k.reach().max(v.reach()).within(kept);
         if self.only_new(kept) {
             for k in self.new.drain(..) {
                 if self.map.get(&k).is_some_and(|v| !ok(&k, v)) {
@@ -158,7 +167,17 @@ impl<K: Reach + Hash + Eq + Clone, V: Reach> Memo<K, V> {
             self.map.retain(|k, v| ok(k, v));
             self.new.clear();
         }
+        self.reach = self.reach.min(kept);
         self.settled = Some(kept);
+    }
+
+    /// Let forks made from now on read what there is ([`ForkMap::share`]).
+    /// They work in stores that have all of it, and so need not know the
+    /// keys either.
+    pub fn share(&mut self) {
+        self.map.share();
+        self.settled = Some(self.reach);
+        self.new.clear();
     }
 }
 
@@ -166,7 +185,7 @@ impl<K: Reach + Hash + Eq + Clone, V: Reach> Memo<K, V> {
 /// place. What it does not know is the default.
 #[derive(Clone, Default)]
 pub(super) struct Dense<T> {
-    known: Vec<T>,
+    known: ForkTable<T>,
     /// Where something was written since [`Dense::mark`].
     since: Option<Vec<usize>>,
 }
@@ -182,13 +201,10 @@ impl<T: Clone + Default> Dense<T> {
     }
 
     pub fn set(&mut self, at: usize, what: T) {
-        if self.known.len() <= at {
-            self.known.resize(at + 1, T::default());
-        }
         if let Some(since) = &mut self.since {
             since.push(at);
         }
-        self.known[at] = what;
+        self.known.set(at, what);
     }
 
     /// Note where something is written from here on, for [`Self::back`].
@@ -199,8 +215,8 @@ impl<T: Clone + Default> Dense<T> {
     /// Forget all that was written since [`Self::mark`].
     pub fn back(&mut self) {
         for at in self.since.take().into_iter().flatten() {
-            if let Some(known) = self.known.get_mut(at) {
-                *known = T::default();
+            if at < self.known.len() {
+                self.known.set(at, T::default());
             }
         }
     }
@@ -212,11 +228,17 @@ impl<T: Clone + Default> Dense<T> {
     pub fn clear(&mut self) {
         self.known.clear();
     }
+
+    /// Let forks made from now on read what there is ([`ForkTable::share`]).
+    pub fn share(&mut self) {
+        self.known.share();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::intern::FxMap as HashMap;
     use proverb_store::terms::tag;
 
     /// The node at a place of a store.
@@ -239,6 +261,12 @@ mod tests {
     /// speak only of what is kept, and all of them.
     #[test]
     fn what_is_left_names_only_what_is_kept() {
+        for shared in [false, true] {
+            forget_as_marks_move(shared);
+        }
+    }
+
+    fn forget_as_marks_move(shared: bool) {
         let mut memo = Memo::default();
         let mut all = HashMap::default();
         // a mark that goes up and down, with entries on both sides of it
@@ -258,6 +286,11 @@ mod tests {
             let gone = node(5);
             memo.remove(&(gone, 0));
             all.remove(&(gone, 0));
+            // Go on in a fork. The one it was made of stays as it is.
+            let before = shared.then(|| {
+                memo.share();
+                (memo.clone(), all.clone())
+            });
             let gone = |id: Id| match id.var() {
                 Some(symbol) => symbol.0 >= names,
                 None => id.place().unwrap() >= places,
@@ -274,7 +307,9 @@ mod tests {
             );
             memo.forget_past(kept);
             all.retain(|k, v| !past((k, v)));
-            assert_eq!(*memo, all, "round {round}");
+            let read = |memo: &Memo<_, _>| memo.iter().map(|(k, v)| (*k, *v)).collect();
+            assert_eq!(all, read(&memo), "round {round}");
+            assert!(before.is_none_or(|(memo, all)| all == read(&memo)));
         }
     }
 

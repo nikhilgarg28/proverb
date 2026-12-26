@@ -4,10 +4,13 @@
 
 use super::check::Chk;
 use super::error::{CoreError, Rule};
-use super::functions::Functions;
+use super::functions::{Body, Functions};
 use super::kernel::{lead, usize_max};
-use super::{Arg, Callee, Len, Operand, Program, RVal, Stmt, Target, Ty, TyParam, kinds_match};
-use crate::intern::FxMap;
+use super::lookup::declared;
+use super::naming::Table;
+use super::{
+    Arg, Callee, FnSig, Len, Operand, Program, RVal, Stmt, Target, Ty, TyParam, kinds_match,
+};
 use proverb_store::terms::Store;
 
 /// What a body writes where a type or a const argument stands.
@@ -165,14 +168,33 @@ impl Stmt {
 }
 
 /// What the check reads of a program.
-struct Consts<'p> {
+pub(super) struct Consts<'p> {
     /// `usize`'s largest value.
     max: u128,
-    /// The parameters of each struct and enum that has a const one.
-    declared: FxMap<&'p str, &'p [TyParam]>,
+    program: &'p Program,
 }
 
-impl Consts<'_> {
+fn has_const(params: &[TyParam]) -> bool {
+    params.iter().any(|q| q.r#const)
+}
+
+impl<'p> Consts<'p> {
+    pub fn of(program: &'p Program) -> Self {
+        Consts {
+            max: usize_max(program.pointer_width.unwrap_or(64)),
+            program,
+        }
+    }
+
+    /// The parameters of the struct or enum `name`, if it has a const one.
+    fn declared(&self, name: &str) -> Option<&'p [TyParam]> {
+        let params = match declared(&self.program.structs, name) {
+            Some(d) => &d.type_params,
+            None => &declared(&self.program.enums, name)?.type_params,
+        };
+        has_const(params).then_some(&**params)
+    }
+
     /// `n` is a number that fits `usize`, or a const parameter in scope.
     fn arg(&self, scope: &[TyParam], n: &Len) -> bool {
         match n {
@@ -192,7 +214,7 @@ impl Consts<'_> {
             Ty::Const { .. } => false,
             Ty::Array { elem, len } => self.arg(scope, len) && self.ty(scope, elem),
             Ty::Ptr { target: t } | Ty::Slice { elem: t } => self.ty(scope, t),
-            Ty::Named { name, args, .. } => match self.declared.get(name.as_str()) {
+            Ty::Named { name, args, .. } => match self.declared(name) {
                 Some(params) => kinds_match(params, args) && self.args(scope, args),
                 None => all(args),
             },
@@ -238,6 +260,75 @@ impl Consts<'_> {
             false => Err(misplaced().in_decl(decl)),
         }
     }
+
+    /// The declaration in a row of the tables of types, traits,
+    /// implementations and statics.
+    pub fn row(&self, st: &mut Store, table: Table, i: usize) -> Chk<()> {
+        let p = self.program;
+        match table {
+            Table::Struct => {
+                let d = &p.structs[i];
+                self.declaration(&d.name, &d.type_params, d.fields.iter().map(|f| &f.1))?;
+                if (d.align.as_ref()).is_some_and(|n| !self.arg(&d.type_params, n)) {
+                    return Err(misplaced().in_decl(&d.name));
+                }
+            }
+            Table::Enum => {
+                let d = &p.enums[i];
+                let payloads = d.variants.iter().flat_map(|v| &v.1);
+                self.declaration(&d.name, &d.type_params, payloads)?;
+            }
+            Table::Static => {
+                if let Some(d) = p.statics.get(i) {
+                    self.declaration(&d.name, &[], [&d.ty])?;
+                }
+            }
+            Table::Trait => {
+                let t = &p.traits[i];
+                let lead = lead(st, t);
+                self.declaration(&t.name, &lead, [])?;
+                for (m, sig) in &t.members {
+                    let decl = format!("{}::{m}", t.name);
+                    let scope = [&*lead, &*sig.type_params].concat();
+                    self.declaration(&decl, &scope, sig.signature_types())?;
+                    // a member table has one entry for a member, whatever
+                    // its arguments
+                    if has_const(&sig.type_params) {
+                        return Err(bad("a trait's member with a const parameter").in_decl(&decl));
+                    }
+                }
+            }
+            Table::Impl => {
+                let i = &p.impls[i];
+                let decl = i.members.first().map_or(&i.r#trait, |(_, f)| f);
+                let head = std::iter::once(&i.ty).chain(&i.args);
+                let types = head.chain(i.assoc_tys.iter().map(|(_, t)| t));
+                self.declaration(decl, &i.type_params, types)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn signature(&self, name: &str, sig: &FnSig) -> Chk<()> {
+        self.declaration(name, &sig.type_params, sig.signature_types())
+    }
+
+    pub fn body(&self, job: &Body<'_>) -> Chk<()> {
+        let scope = &job.sig.type_params;
+        let mut ok = true;
+        written(job.body, &mut |w| {
+            ok = ok
+                && match w {
+                    Written::Ty(Ty::Const { arg }) | Written::Const(arg) => self.arg(scope, arg),
+                    Written::Ty(t) => self.ty(scope, t),
+                }
+        });
+        match ok {
+            true => Ok(()),
+            false => Err(misplaced().in_decl(job.name)),
+        }
+    }
 }
 
 fn bad(detail: &str) -> CoreError {
@@ -259,67 +350,23 @@ pub(super) fn consts_ok(
     p: &Program,
     base: Option<&Program>,
 ) -> Chk<()> {
-    let has = |params: &[TyParam]| params.iter().any(|q| q.r#const);
-    let consts = Consts {
-        max: usize_max(p.pointer_width.unwrap_or(64)),
-        declared: (p.structs.iter().map(|d| (d.name.as_str(), &*d.type_params)))
-            .chain(p.enums.iter().map(|d| (d.name.as_str(), &*d.type_params)))
-            .filter(|(_, params)| has(params))
-            .collect(),
-    };
+    let consts = Consts::of(p);
     let after = |n: fn(&Program) -> usize| base.map_or(0, n);
-    for d in p.structs.iter().skip(after(|b| b.structs.len())) {
-        consts.declaration(&d.name, &d.type_params, d.fields.iter().map(|f| &f.1))?;
-        if (d.align.as_ref()).is_some_and(|n| !consts.arg(&d.type_params, n)) {
-            return Err(misplaced().in_decl(&d.name));
-        }
-    }
-    for d in p.enums.iter().skip(after(|b| b.enums.len())) {
-        let payloads = d.variants.iter().flat_map(|v| &v.1);
-        consts.declaration(&d.name, &d.type_params, payloads)?;
-    }
-    for d in p.statics.iter().skip(after(|b| b.statics.len())) {
-        consts.declaration(&d.name, &[], [&d.ty])?;
-    }
-    for t in p.traits.iter().skip(after(|b| b.traits.len())) {
-        let lead = lead(st, t);
-        consts.declaration(&t.name, &lead, [])?;
-        for (m, sig) in &t.members {
-            let decl = format!("{}::{m}", t.name);
-            let scope = [&*lead, &*sig.type_params].concat();
-            consts.declaration(&decl, &scope, sig.signature_types())?;
-            // a member table has one entry for a member, whatever its
-            // arguments
-            if has(&sig.type_params) {
-                return Err(bad("a trait's member with a const parameter").in_decl(&decl));
-            }
-        }
-    }
-    for i in p.impls.iter().skip(after(|b| b.impls.len())) {
-        let decl = i.members.first().map_or(&i.r#trait, |(_, f)| f);
-        let head = std::iter::once(&i.ty).chain(&i.args);
-        let types = head.chain(i.assoc_tys.iter().map(|(_, t)| t));
-        consts.declaration(decl, &i.type_params, types)?;
+    for (table, rows) in [
+        (Table::Struct, after(|b| b.structs.len())..p.structs.len()),
+        (Table::Enum, after(|b| b.enums.len())..p.enums.len()),
+        (Table::Static, after(|b| b.statics.len())..p.statics.len()),
+        (Table::Trait, after(|b| b.traits.len())..p.traits.len()),
+        (Table::Impl, after(|b| b.impls.len())..p.impls.len()),
+    ] {
+        rows.into_iter()
+            .try_for_each(|i| consts.row(st, table, i))?;
     }
     let ordinary = p.fns.iter().skip(after(|b| b.fns.len()));
     let erased = p.erased_fns.iter().skip(after(|b| b.erased_fns.len()));
     let sigs = (ordinary.map(|(n, s)| (n, s))).chain(erased.map(|(n, (s, _))| (n, s)));
     for (name, sig) in sigs {
-        consts.declaration(name, &sig.type_params, sig.signature_types())?;
+        consts.signature(name, sig)?;
     }
-    for job in functions.jobs(base).filter(|job| !job.checked) {
-        let scope = &job.sig.type_params;
-        let mut ok = true;
-        written(job.body, &mut |w| {
-            ok = ok
-                && match w {
-                    Written::Ty(Ty::Const { arg }) | Written::Const(arg) => consts.arg(scope, arg),
-                    Written::Ty(t) => consts.ty(scope, t),
-                }
-        });
-        if !ok {
-            return Err(misplaced().in_decl(job.name));
-        }
-    }
-    Ok(())
+    (functions.jobs(base).filter(|job| !job.checked)).try_for_each(|job| consts.body(&job))
 }

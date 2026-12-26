@@ -1,0 +1,17 @@
+{
+  "question": "Can a parser read from something that may not go to another thread?",
+  "spec": [
+    "std.io.read",
+    "types.class.send"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::io::{IoError, Read};\nuse std::rc::Rc;\n\nstruct Repeat { byte: Rc<u8> }\nimpl Read for Repeat {\n    type Needs = ();\n    type NeedsMut = ();\n    fn read(&mut self, buf: &mut [u8]) -> (r: Result<usize, IoError>)\n        needs(&Needs, &mut NeedsMut) gives(@(forall |n: usize| r === Ok(n) ==> n <= buf.len()))\n    {\n        if buf.len() == 0 { return Ok(0); }\n        buf[0] = self.byte.*;\n        Ok(1)\n    }\n}\n\nfn first<R: ?Send + Read>(r: &mut R) -> Result<u8, IoError> needs(&R::Needs, &mut R::NeedsMut) {\n    let mut buf = [0u8; 1];\n    let n = r.read(&mut buf[..])?;\n    if n == 1 { Ok(buf[0]) } else { Err(IoError::UnexpectedEnd) }\n}\n\nfn seven(mut r: Repeat) -> Result<u8, IoError> { first(&mut r) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

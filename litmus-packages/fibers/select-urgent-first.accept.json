@@ -1,0 +1,13 @@
+{
+  "question": "Can a loop always take from one receiver first?",
+  "spec": [
+    "select.turns"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::{First, Turns};\n\nfn serve(urgent: &mut Receiver<u32>, normal: &mut Receiver<u32>, rounds: u32) -> Result<u32, Stop> needs(&mut Suspend) {\n    let mut late = 0u32;\n    for _ in 0u32..rounds {\n        match Turns::new().select((&mut urgent, &mut normal))? {      // a new one each time: the first listed wins\n            First::A(Some(_)) => {}\n            First::B(Some(_)) => { late = late.wrapping_add(1); }\n            First::A(None) => return Err(Stop::Closed),\n            First::B(None) => return Err(Stop::Closed),\n        }\n    }\n    Ok(late)\n}\n"
+  }
+}

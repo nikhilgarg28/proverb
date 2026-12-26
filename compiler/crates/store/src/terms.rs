@@ -191,7 +191,8 @@ impl Counts {
             lists: self.lists.max(o.lists),
         }
     }
-    fn min(self, o: Counts) -> Counts {
+    #[inline]
+    pub fn min(self, o: Counts) -> Counts {
         Counts {
             places: self.places.min(o.places),
             names: self.names.min(o.names),
@@ -347,6 +348,18 @@ impl<T: ?Sized> Default for Interned<T> {
     }
 }
 
+impl<T: ?Sized> Clone for Interned<T>
+where
+    Box<T>: Clone,
+{
+    fn clone(&self) -> Self {
+        Interned {
+            all: self.all.clone(),
+            index: self.index.clone(),
+        }
+    }
+}
+
 impl<T: ?Sized + Hash + Eq> Interned<T> {
     fn hash(x: &T) -> u64 {
         let mut hasher = FxHasher::default();
@@ -376,7 +389,7 @@ impl<T: ?Sized + Hash + Eq> Interned<T> {
 
 /// The nodes that a store adds: their words, and their ids by what they are.
 /// The first is at the place that the caller gives as `base`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Nodes {
     words: Vec<u32>,
     index: HashTable<u32>,
@@ -476,6 +489,8 @@ pub struct Store {
     /// Which store this is ([`Layer`]).
     serial: u64,
     below: Below,
+    /// The layers that this one took in when it was sealed ([`Store::seal`]).
+    merged: Vec<Layer>,
     nodes: Nodes,
     names: Interned<str>,
     lists: Interned<[u32]>,
@@ -489,6 +504,7 @@ impl Default for Store {
         Store {
             serial: next_serial(),
             below: Below::default(),
+            merged: vec![],
             nodes: Nodes::default(),
             names: Interned::default(),
             lists: Interned::default(),
@@ -516,10 +532,11 @@ impl Store {
     /// [`Self::lineage`], read one by one.
     pub fn layers(&self) -> impl Iterator<Item = Layer> + '_ {
         let sealed = self.below.sealed.iter().map(|s| &**s);
-        sealed.chain([self]).map(|s| Layer {
+        let own = |s: &Store| Layer {
             serial: s.serial,
             counts: s.counts(),
-        })
+        };
+        (sealed.chain([self])).flat_map(move |s| s.merged.iter().copied().chain([own(s)]))
     }
 
     /// An empty store over `base`, sealed: what `base` holds keeps its
@@ -533,6 +550,47 @@ impl Store {
             below,
             empty,
             ..Store::default()
+        }
+    }
+
+    /// This store as a base for others. Layers that are small beside it are
+    /// taken into it, so that a program edited all day long stands on a few
+    /// layers and not on one for each edit. Every id keeps its meaning, and
+    /// the lineage still names every layer.
+    pub fn seal(mut self) -> Arc<Store> {
+        loop {
+            let size = self.size();
+            let Some(below) = (self.below.sealed).pop_if(|top| top.size() < 4 * size) else {
+                return Arc::new(self);
+            };
+            let above = std::mem::take(&mut self);
+            self = Arc::try_unwrap(below).unwrap_or_else(|shared| shared.copied());
+            let layer = Layer {
+                serial: self.serial,
+                counts: self.counts(),
+            };
+            self.merged.push(layer);
+            self.merged.extend(&above.merged);
+            self.serial = above.serial;
+            self.append(above);
+        }
+    }
+
+    /// How much this layer holds itself.
+    fn size(&self) -> usize {
+        self.nodes.words.len() / 2 + self.names.all.len() + self.lists.all.len()
+    }
+
+    /// A copy of a sealed layer, over the same ones.
+    fn copied(&self) -> Store {
+        Store {
+            serial: self.serial,
+            below: self.below.clone(),
+            merged: self.merged.clone(),
+            nodes: self.nodes.clone(),
+            names: self.names.clone(),
+            lists: self.lists.clone(),
+            empty: self.empty,
         }
     }
 
@@ -551,8 +609,7 @@ impl Store {
                 return false;
             }
         };
-        let own = std::mem::take(self);
-        original.append(own);
+        original.append(std::mem::take(self));
         *self = original;
         true
     }
@@ -574,6 +631,7 @@ impl Store {
             let hash = Interned::hash(&*list);
             self.lists.add(base.lists, hash, list);
         }
+        self.empty = self.empty.or(over.empty);
     }
 
     /// How much it holds, with what is below it.
@@ -1279,6 +1337,31 @@ impl Store {
                 _ => {}
             }
             i += 1;
+        });
+    }
+
+    /// Calls `f` on what each node of `id` names: a constant, a type or one
+    /// of its members, but no variable and no numeral. Asks `enter` before
+    /// it looks into a term, which can say no to one that it saw before.
+    pub fn names_in(&self, id: Id, enter: &mut dyn FnMut(Id) -> bool, f: &mut dyn FnMut(&str)) {
+        if !enter(id) {
+            return;
+        }
+        if id.is_leaf() {
+            if let Some(View::Constant { name, .. }) = self.kernel_view(id) {
+                f(self.name(name));
+            }
+            return;
+        }
+        self.node(id).each(|op, o| match op {
+            Op::Id(_) => self.names_in(Id(o), enter, f),
+            Op::Ids(_) => {
+                for &c in self.items(List(o)) {
+                    self.names_in(Id(c), enter, f);
+                }
+            }
+            Op::Sym => f(self.name(Sym(o))),
+            _ => {}
         });
     }
 }

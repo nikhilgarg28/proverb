@@ -12,12 +12,13 @@
 //! `issues/core-relations-readings.md`).
 
 use super::context::RProj;
+use super::lookup::declared;
 use super::lower::{Memo, Scope, TypeDecls, changes_meaning, lower_id, lower_ty_id};
 use super::snaps::SnapDecl;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm, Ty,
-    TyParam,
+    Bound, Callee, Const, EnumDecl, Ev, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm,
+    Ty, TyParam, exactly,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{
@@ -195,7 +196,7 @@ pub fn tuple_scope_impl(
         return None;
     }
     let i = p.scope_trait.as_deref()?;
-    let t = p.traits.iter().find(|t| t.name == i)?;
+    let t = declared(&p.traits, i)?;
     let params: Vec<Ty> = (0..n)
         .map(|j| Ty::Param {
             name: format!("A{j}"),
@@ -1737,10 +1738,13 @@ const FUEL: u32 = 64;
 /// to the same type.
 struct Within<'a> {
     fuel: u32,
-    /// The number of `inside` ([`Images::place`]), 0 outside every type.
+    /// The number of `inside` ([`Places::within`]), 0 outside every type.
     place: u32,
     inside: Option<(&'a Ty, &'a Within<'a>)>,
 }
+
+/// The fuel and the number of the types entered.
+type Stands = (u32, u32);
 
 impl<'a> Within<'a> {
     const TOP: Within<'static> = Within {
@@ -1748,6 +1752,11 @@ impl<'a> Within<'a> {
         place: 0,
         inside: None,
     };
+
+    /// All that an answer found here depends on.
+    fn stands(&self) -> Stands {
+        (self.fuel, self.place)
+    }
 
     /// One level further, in the same declaration.
     fn deeper(&self) -> Within<'a> {
@@ -1765,7 +1774,7 @@ impl<'a> Within<'a> {
         &'a self,
         t: &'a Ty,
         name: &str,
-        images: &Images,
+        places: &Places,
         recursive: impl Fn() -> bool,
     ) -> Option<Within<'a>> {
         let mut at = self.inside;
@@ -1777,7 +1786,7 @@ impl<'a> Within<'a> {
         }
         Some(Within {
             inside: Some((t, self)),
-            place: images.place(self.place, t),
+            place: places.within(self.place, t),
             ..self.deeper()
         })
     }
@@ -1823,14 +1832,9 @@ impl Unadmitted {
 fn admit_definition(
     env: &mut CheckedLogicEnv,
     d: &crate::proof_kernel::Definition,
-    checked: bool,
 ) -> Result<(), Unadmitted> {
     let mut binding = None;
-    let result = if checked {
-        env.admit_checked(d.clone())
-    } else {
-        env.admit_located(d.clone(), &mut binding)
-    };
+    let result = env.admit_located(d.clone(), &mut binding);
     result.map_err(|e| Unadmitted::definition(&d.name, e, binding))?;
     env.admit_following().map_err(Unadmitted::inductive)
 }
@@ -1847,10 +1851,10 @@ pub(super) fn admit_prefix(
     program: &Program,
     count: usize,
 ) -> Result<(), Unadmitted> {
-    let mut env = declared(st, program, &BTreeSet::new())?;
+    let mut env = declared_types(st, program, &BTreeSet::new())?;
     env.with_store(st, |env| {
         for d in program.definitions.iter().take(count) {
-            admit_definition(env, d, false)?;
+            admit_definition(env, d)?;
         }
         Ok(())
     })
@@ -1858,7 +1862,7 @@ pub(super) fn admit_prefix(
 
 /// The environment of a program's inductive types but the `waiting` ones,
 /// with no definitions.
-fn declared(
+fn declared_types(
     st: &mut Store,
     program: &Program,
     waiting: &BTreeSet<String>,
@@ -1891,10 +1895,16 @@ fn admit_except(
     prefix_len: usize,
     waiting: &BTreeSet<String>,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
-    let mut env = declared(st, program, waiting)?;
+    let mut env = declared_types(st, program, waiting)?;
     env.with_store(st, |env| {
-        for (index, d) in program.definitions.iter().enumerate() {
-            admit_definition(env, d, index < prefix_len)?;
+        for (index, d) in program.definitions.0.iter().enumerate() {
+            if index < prefix_len {
+                env.admit_checked_shared(d.clone())
+                    .map_err(|e| Unadmitted::definition(&d.name, e, None))?;
+                env.admit_following().map_err(Unadmitted::inductive)?;
+            } else {
+                admit_definition(env, d)?;
+            }
         }
         Ok::<(), Unadmitted>(())
     })?;
@@ -1959,6 +1969,8 @@ pub fn static_mut_value(
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
+    founded: std::sync::OnceLock<super::check::Chk<()>>,
+    body_types: std::sync::OnceLock<super::any::BodyTypes>,
     env: CheckedLogicEnv,
     prefix: Program,
     lineage: Vec<proverb_store::terms::Layer>,
@@ -1986,10 +1998,21 @@ impl LibraryKernel {
     /// This is the trust boundary for library images, not a program check.
     pub fn admit(st: &mut Store, library: &Program) -> Result<LibraryKernel, Unadmitted> {
         Ok(LibraryKernel {
-            env: admit_after(st, library, library.definitions.len())?,
+            founded: Default::default(),
+            body_types: Default::default(),
+            env: {
+                let mut env = admit_after(st, library, library.definitions.len())?;
+                env.share();
+                env
+            },
             prefix: library.clone(),
             lineage: st.lineage(),
         })
+    }
+
+    /// How many places of the store hold the library's nodes.
+    pub(super) fn places(&self) -> u32 {
+        self.lineage.last().map_or(0, |layer| layer.counts.places)
     }
 
     /// Return the library declarations only for an exact extension in
@@ -2005,6 +2028,31 @@ impl LibraryKernel {
             .map(|l| l.serial)
             .take(self.lineage.len())
             .eq(self.lineage.iter().map(|l| l.serial))
+    }
+
+    /// How many of a program's ordinary functions come from the library.
+    pub(super) fn functions(&self) -> usize {
+        self.prefix.fns.len()
+    }
+
+    pub(super) fn founded_ok(&self, st: &Store, client: &Program) -> super::check::Chk<()> {
+        // Each termination judgment reads one implementation. Reuse
+        // only the decisions derived from this exact immutable prefix.
+        // The finite-type graph still needs the whole client program.
+        if !client.impls.starts_with(&self.prefix.impls) {
+            return super::founded::founded_ok(st, client);
+        }
+        self.founded
+            .get_or_init(|| super::founded::founded_ok(st, &self.prefix))
+            .clone()?;
+        super::founded::check_impls(st, client.impls.iter().skip(self.prefix.impls.len()))
+    }
+
+    /// Only for an extension accepted by `prefix`. The index is derived
+    /// from the immutable library in memory, never from a client verdict.
+    pub(super) fn body_types(&self) -> &super::any::BodyTypes {
+        self.body_types
+            .get_or_init(|| super::any::BodyTypes::index(&self.prefix))
     }
 
     /// The environment of `program`, whose prefix was validated before,
@@ -2034,8 +2082,8 @@ impl LibraryKernel {
             return admit_except(st, program, nd, waiting);
         }
         env.with_store(st, |env| {
-            for d in program.definitions.iter().skip(nd) {
-                admit_definition(env, d, false)?;
+            for d in program.definitions.iter_after(nd) {
+                admit_definition(env, d)?;
             }
             env.all_inductives_admitted().map_err(Unadmitted::inductive)
         })?;
@@ -2043,26 +2091,29 @@ impl LibraryKernel {
     }
 }
 
-use super::functions::Functions;
+use super::functions::{Functions, is_scope_trait};
 
-struct Declarations<'p> {
-    functions: Functions<'p>,
-    statics: crate::intern::FxMap<&'p str, usize>,
-    /// The implementations of a scope trait. Each call asks about them.
-    scopes: Vec<&'p super::Impl>,
+/// The rows of one table that a check looked up by name.
+#[derive(Default)]
+pub(super) struct Lookups {
+    /// Their positions in this program.
+    pub found: Vec<usize>,
+    /// Whether a name was looked up that no row has. A row added later can
+    /// give such a lookup an answer.
+    pub missed: bool,
+}
+
+impl Lookups {
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty() && !self.missed
+    }
 }
 
 /// What a checking worker read of the environment since it was last asked.
 #[derive(Default)]
 struct ReadLog {
-    signatures: RefCell<Vec<usize>>,
+    signatures: RefCell<Lookups>,
     bodies: RefCell<std::collections::BTreeSet<String>>,
-}
-
-/// The trait `i` is a scope trait: the language item `scope` or `scope_mut`
-/// (`Kernel.isScopeTrait`).
-fn is_scope_trait(p: &Program, i: &str) -> bool {
-    p.scope_trait.as_deref() == Some(i) || p.scope_trait_mut.as_deref() == Some(i)
 }
 
 /// A program with its admitted kernel environment and the type parameters
@@ -2071,7 +2122,7 @@ pub struct Kernel<'p> {
     // A proof search may use the admitted logic, but observing an
     // initializer must pass through SearchContext's dependency recorder.
     pub(super) program: &'p Program,
-    declarations: std::sync::Arc<Declarations<'p>>,
+    functions: std::sync::Arc<Functions<'p>>,
     // Local to a checking worker, shared with scoped views used by search.
     reads: Option<Rc<ReadLog>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
@@ -2101,9 +2152,110 @@ pub struct Kernel<'p> {
     /// What the proof search keeps from one goal to the next
     /// ([`Kernel::keeping`]). No judgement reads it.
     kept: RefCell<Kept>,
-    /// The images of types found so far, under this `scope`.
-    images: Images,
-    pub scope: Vec<TyParam>,
+    /// What the types met so far are in the logic.
+    types: Known,
+    scope: Vec<TyParam>,
+}
+
+/// Answers by the hash of their question, so that asking again does not
+/// copy it.
+struct Answers<Q, A>(crate::intern::FxMap<u64, Vec<(Q, A)>>);
+
+impl<Q, A> Default for Answers<Q, A> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<Q, A> Answers<Q, A> {
+    fn get(&self, hash: u64, same: impl Fn(&Q) -> bool) -> Option<&A> {
+        let rows = self.0.get(&hash)?;
+        rows.iter().find(|(q, _)| same(q)).map(|(_, a)| a)
+    }
+    fn put(&mut self, hash: u64, question: Q, answer: A) {
+        self.0.entry(hash).or_default().push((question, answer));
+    }
+}
+
+/// Answers about a type, by where the walk that asks stands
+/// ([`Within::stands`]).
+type OfType<W, A> = Answers<(W, Ty), A>;
+
+/// The types met so far as the logic sees them, in the store numbered
+/// `store`. A call puts the same arguments into each type and term of a
+/// signature, and a body uses few types many times.
+#[derive(Default)]
+struct KnownTypes {
+    store: u64,
+    /// [`Kernel::shape_within`].
+    shapes: OfType<Stands, Option<Shape>>,
+    /// [`Kernel::model_within`].
+    models: OfType<Stands, Option<Tm>>,
+    /// [`Kernel::model_fn_within`].
+    model_fns: OfType<(Stands, Stands), Tm>,
+    /// The projections replaced by what implementations give
+    /// ([`Impls::norm_ty`]).
+    norms: Answers<Ty, Ty>,
+    /// The terms of the logical variables of type parameters at types
+    /// ([`Kernel::type_terms`]).
+    args: Answers<TypeArgs, Rc<Vec<(String, Tm)>>>,
+}
+/// What type parameters stand for, the parameters, and the evidence for
+/// their bounds.
+type TypeArgs = (Vec<(String, Ty)>, Vec<TyParam>, Vec<(String, Vec<Ev>)>);
+
+impl KnownTypes {
+    /// The table for the store `st`, empty if it was for another one.
+    fn within(&mut self, st: &Store) -> &mut Self {
+        if self.store != st.serial() {
+            *self = Self {
+                store: st.serial(),
+                ..Self::default()
+            };
+        }
+        self
+    }
+}
+
+/// The number of each list of types that a walk has entered, by the number
+/// of the list without its innermost type. A number stays the list's own, as
+/// the answers that name it are kept.
+#[derive(Default)]
+struct Places(RefCell<crate::intern::FxMap<(u32, Ty), u32>>);
+
+impl Places {
+    /// The number of the types entered to stand in the fields of `t`, from
+    /// `outer`: equal types have one number.
+    fn within(&self, outer: u32, t: &Ty) -> u32 {
+        let mut places = self.0.borrow_mut();
+        let next = places.len() as u32 + 1;
+        *places.entry((outer, t.clone())).or_insert(next)
+    }
+}
+
+/// The types met by a kernel and the kernels that [`Kernel::scoped`]
+/// makes of it.
+#[derive(Default)]
+struct Known {
+    places: Rc<Places>,
+    /// Those that mention no type parameter. The program alone says what
+    /// they are, so all scopes share them.
+    closed: Rc<RefCell<KnownTypes>>,
+    /// Those that depend on the type parameters in scope.
+    scoped: RefCell<KnownTypes>,
+}
+
+impl Known {
+    fn about(&self, closed: bool) -> &RefCell<KnownTypes> {
+        if closed { &self.closed } else { &self.scoped }
+    }
+    fn rescoped(&self) -> Self {
+        Self {
+            places: Rc::clone(&self.places),
+            closed: Rc::clone(&self.closed),
+            scoped: RefCell::default(),
+        }
+    }
 }
 
 /// The definitions that give a relation, an implementation's `==`, its laws:
@@ -2126,93 +2278,6 @@ pub type Relations = crate::intern::FxMap<String, Relation>;
 pub struct EnumAt<'t> {
     ty: &'t Ty,
     shape: Option<Shape>,
-}
-
-/// The snapshots and models of types, each kept with where the walk that
-/// found it stood ([`Within`]), while the outermost of the calls that share them runs
-/// ([`Images::share`]). A type's image is made of its arguments' and its
-/// fields' images, and a field's type names the arguments again: without
-/// this, a type would take a multiple of the time of its argument.
-///
-/// They go with the outermost call, so no term is kept that the store has
-/// forgotten, and none that was found under another scope.
-#[derive(Default)]
-struct Images {
-    calls: std::cell::Cell<u32>,
-    /// The number of each list of types that a walk has entered, by the
-    /// number of the list without its innermost type.
-    places: RefCell<crate::intern::FxMap<(u32, Ty), u32>>,
-    last_place: std::cell::Cell<u32>,
-    shapes: ImagesOf<Shape>,
-    models: ImagesOf<Tm>,
-}
-
-/// By the type, the fuel and the number of the types entered. Two types that differ only in the evidence they
-/// carry are equal, and stand here side by side: an image holds the
-/// dictionaries that the evidence names.
-type ImagesOf<T> = RefCell<crate::intern::FxMap<(Ty, u32, u32), Vec<(Ty, Option<T>)>>>;
-
-impl Images {
-    fn share(&self) -> SharedImages<'_> {
-        self.calls.set(self.calls.get() + 1);
-        SharedImages(self)
-    }
-
-    /// The number of the types entered to stand in the fields of `t`, from
-    /// `outer`: equal types have one number. A number is not given again
-    /// when the images go, so a walk's own stays its own.
-    fn place(&self, outer: u32, t: &Ty) -> u32 {
-        let mut places = self.places.borrow_mut();
-        *places.entry((outer, t.clone())).or_insert_with(|| {
-            let next = self.last_place.get() + 1;
-            self.last_place.set(next);
-            next
-        })
-    }
-}
-
-/// Shares the images found until it is dropped.
-struct SharedImages<'a>(&'a Images);
-
-impl Drop for SharedImages<'_> {
-    fn drop(&mut self) {
-        let calls = self.0.calls.get() - 1;
-        self.0.calls.set(calls);
-        if calls == 0 {
-            self.0.shapes.borrow_mut().clear();
-            self.0.models.borrow_mut().clear();
-            self.0.places.borrow_mut().clear();
-        }
-    }
-}
-
-/// The image `of` the type `t` where the walk is `at`, or the one found before.
-fn image_once<T: Copy>(
-    kept: &ImagesOf<T>,
-    t: &Ty,
-    at: &Within<'_>,
-    of: impl FnOnce() -> Option<T>,
-) -> Option<T> {
-    let once = match t {
-        Ty::Named { args, .. } => !args.is_empty(),
-        Ty::Assoc { .. } => true,
-        _ => false,
-    };
-    if !once {
-        return of();
-    }
-    let key = (t.clone(), at.fuel, at.place);
-    let found = kept.borrow().get(&key).and_then(|same| {
-        let mut same = same.iter();
-        super::exactly(|| same.find(|(u, _)| u == t).map(|(_, image)| *image))
-    });
-    if let Some(image) = found {
-        return image;
-    }
-    let image = of();
-    let mut kept = kept.borrow_mut();
-    kept.entry(key).or_default().push((t.clone(), image));
-    image
 }
 
 /// What a proof search found for each goal it asked for, by the scope it
@@ -2268,7 +2333,7 @@ enum Scalar {
 /// A kernel whose workers are about to start ([`Kernel::shared`]).
 pub struct Shared<'k, 'p> {
     program: &'p Program,
-    declarations: std::sync::Arc<Declarations<'p>>,
+    functions: std::sync::Arc<Functions<'p>>,
     relations: Option<std::sync::Arc<Relations>>,
     logic: Ref<'k, CheckedLogicEnv>,
 }
@@ -2279,12 +2344,12 @@ impl<'p> Shared<'_, 'p> {
     /// telescope and the scoped views stay with the worker that owns them.
     pub fn worker(&self) -> impl FnOnce() -> Kernel<'p> + Send + use<'_, 'p> {
         let logic: &CheckedLogicEnv = &self.logic;
-        let declarations = self.declarations.clone();
+        let functions = self.functions.clone();
         let relations = self.relations.clone();
         let program = self.program;
         move || Kernel {
             program,
-            declarations,
+            functions,
             env: Rc::new(RefCell::new(Ok(logic.fork()))),
             reads: None,
             held: Rc::default(),
@@ -2295,7 +2360,7 @@ impl<'p> Shared<'_, 'p> {
             constants: Rc::default(),
             found: RefCell::default(),
             kept: RefCell::default(),
-            images: Images::default(),
+            types: Known::default(),
             scope: vec![],
         }
     }
@@ -2459,13 +2524,11 @@ impl Classes<'_> {
 
     /// Whether the struct or enum `name` is declared `Phantom`.
     fn declared_phantom(&self, name: &str) -> bool {
-        match self.structs.iter().find(|d| d.name == name) {
+        match declared(self.structs, name) {
             Some(d) => d.phantom,
             // a tag at run time, or a union's, is no Phantom value
-            None => self
-                .enums
-                .iter()
-                .any(|d| d.name == name && d.phantom && !d.union && d.variants.len() <= 1),
+            None => declared(self.enums, name)
+                .is_some_and(|d| d.phantom && !d.union && d.variants.len() <= 1),
         }
     }
 
@@ -2484,10 +2547,10 @@ impl Classes<'_> {
             })
             .collect()
         };
-        if let Some(d) = self.structs.iter().find(|d| d.name == name) {
+        if let Some(d) = declared(self.structs, name) {
             let us = at(&d.type_params, &mut d.fields.iter().map(|f| &f.1));
             Some((us, d.plain, d.copy))
-        } else if let Some(d) = self.enums.iter().find(|d| d.name == name) {
+        } else if let Some(d) = declared(self.enums, name) {
             let us = at(&d.type_params, &mut d.variants.iter().flat_map(|v| &v.1));
             Some((us, d.plain, d.copy))
         } else {
@@ -2673,6 +2736,40 @@ pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty])
     Some(())
 }
 
+impl Ty {
+    /// The type mentions no type parameter, nor binds one, and so does the
+    /// evidence it carries.
+    pub(super) fn is_closed(&self) -> bool {
+        match self {
+            Ty::Param { .. } | Ty::Any { .. } => false,
+            Ty::Const { arg } | Ty::Array { len: arg, .. } if arg.param().is_some() => false,
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+                t.is_closed()
+            }
+            Ty::Tuple { elems, .. } => elems.iter().all(Ty::is_closed),
+            Ty::Named { args, evidence, .. } | Ty::Assoc { args, evidence, .. } => {
+                args.iter().all(Ty::is_closed) && evidence.0.iter().all(Ev::is_closed)
+            }
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                ret.is_closed() && params.iter().all(Ty::is_closed)
+            }
+            _ => true,
+        }
+    }
+}
+
+impl Ev {
+    /// The evidence is no bound in scope, nor is any that it is made of.
+    fn is_closed(&self) -> bool {
+        match self {
+            Ev::Impl { types, reqs, .. } => {
+                types.iter().all(Ty::is_closed) && reqs.iter().all(Ev::is_closed)
+            }
+            Ev::Bound { .. } => false,
+        }
+    }
+}
+
 /// `n` as an argument.
 fn const_arg(n: &Len) -> Ty {
     Ty::Const { arg: n.clone() }
@@ -2698,7 +2795,6 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<String>) {
         _ => {}
     }
 }
-
 /// The type parameters a type mentions (`Kernel.tyParamsOf`).
 pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
     match t {
@@ -2718,49 +2814,53 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
 }
 
 /// The parameters among `vars` a type mentions, once per occurrence, as
-/// [`ty_params_of`] does, and also in a logical type, where a parameter `a`
-/// stands as its snapshot type `a`, its model type `a::model` or its model
-/// function `a::model_of` (`Kernel.tyParamsIn`, `core.check.impl.founded`).
+/// [`ty_params_of`] does, and also in a logical type ([`logical_names`],
+/// `Kernel.tyParamsIn`, `core.check.impl.founded`).
 pub fn ty_params_in(st: &Store, vars: &[String], t: &Ty, out: &mut Vec<String>) {
-    logical_names_in(st, vars, t, out);
-}
-
-/// [`ty_params_in`], and the number of constants the logical types in `t`
-/// write, each occurrence counted (`Kernel.logicalNamesIn`).
-pub fn logical_names_in(st: &Store, vars: &[String], t: &Ty, out: &mut Vec<String>) -> usize {
-    let each = |ts: &[Ty], out: &mut Vec<String>| {
-        ts.iter().map(|t| logical_names_in(st, vars, t, out)).sum()
-    };
     match t {
-        Ty::Param { name } => {
-            out.push(name.clone());
-            0
-        }
+        Ty::Param { name } => out.push(name.clone()),
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            logical_names_in(st, vars, t, out)
+            ty_params_in(st, vars, t, out)
         }
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
-            each(ts, out)
+            ts.iter().for_each(|t| ty_params_in(st, vars, t, out))
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            logical_names_in(st, vars, ret, out) + each(params, out)
+            ty_params_in(st, vars, ret, out);
+            params.iter().for_each(|t| ty_params_in(st, vars, t, out))
         }
         Ty::Logical { ty } => {
-            let mut xs = vec![];
-            let consts = match ty {
-                LogicalTy::Ty { r#type } => super::terms::name_occurrences(st, *r#type, &mut xs),
-                LogicalTy::Snap { s } => super::terms::name_occurrences(st, TmId(s.0), &mut xs),
-                LogicalTy::None | LogicalTy::Defined { .. } => 0,
-            };
-            out.extend(xs.iter().filter_map(|x| {
-                vars.iter()
-                    .find(|a| *x == **a || *x == model_name(a) || *x == model_fn_name(a))
-                    .cloned()
-            }));
-            consts
+            let mut found = vec![];
+            logical_names(st, vars.iter().map(String::as_str), ty, &mut found);
+            out.extend(found.into_iter().map(str::to_owned))
         }
-        _ => 0,
+        _ => {}
     }
+}
+
+/// The parameters among `vars` that a logical type's term names, added to
+/// `out` once per occurrence, and the number of constants it writes, each
+/// occurrence counted. A parameter `a` stands there as its snapshot type
+/// `a`, its model type `a::model` or its model function `a::model_of`
+/// (`Kernel.logicalNamesIn`).
+pub(super) fn logical_names<'v>(
+    st: &Store,
+    vars: impl Iterator<Item = &'v str> + Clone,
+    ty: &LogicalTy,
+    out: &mut Vec<&'v str>,
+) -> usize {
+    let term = match ty {
+        LogicalTy::Ty { r#type } => *r#type,
+        LogicalTy::Snap { s } => TmId(s.0),
+        LogicalTy::None | LogicalTy::Defined { .. } => return 0,
+    };
+    let mut names = vec![];
+    let constants = super::terms::name_occurrences(st, term, &mut names);
+    out.extend(names.iter().filter_map(|x| {
+        let is = |a: &&str| x == a || *x == model_name(a) || *x == model_fn_name(a);
+        vars.clone().find(is)
+    }));
+    constants
 }
 
 /// A most general substitution of `vars` making two types equal
@@ -2999,8 +3099,20 @@ pub fn impl_indices(
 /// environment, so erasure resolves members exactly as the checker does.
 #[derive(Clone, Copy)]
 pub struct Impls<'p, 's> {
-    pub program: &'p Program,
-    pub scope: &'s [TyParam],
+    program: &'p Program,
+    scope: &'s [TyParam],
+    known: Option<&'s Known>,
+}
+
+impl<'p, 's> Impls<'p, 's> {
+    /// Resolution that keeps no answers.
+    pub fn new(program: &'p Program, scope: &'s [TyParam]) -> Self {
+        Self {
+            program,
+            scope,
+            known: None,
+        }
+    }
 }
 
 /// How a supertrait is read at the types its trait's parameters take: with
@@ -3037,6 +3149,7 @@ impl<'p> Impls<'p, '_> {
         Impls {
             program: self.program,
             scope,
+            known: None,
         }
     }
 
@@ -3095,11 +3208,8 @@ impl<'p> Impls<'p, '_> {
         let ts: Vec<Ty> = std::iter::once(t.clone())
             .chain(args.iter().cloned())
             .collect();
-        let mut found = self
-            .program
-            .impls
-            .iter()
-            .filter(|m| m.r#trait == i && m.indices.is_empty())
+        let mut found = (self.program.implementations(i, t))
+            .filter(|m| m.indices.is_empty())
             .filter_map(|m| {
                 let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
                 let head: Vec<Ty> = std::iter::once(m.ty.clone())
@@ -3153,11 +3263,7 @@ impl<'p> Impls<'p, '_> {
     ) -> bool {
         // a use gives every index of the trait
         let given = idx.is_none_or(|js| {
-            self.program
-                .traits
-                .iter()
-                .find(|tr| tr.name == i)
-                .is_none_or(|tr| tr.indices.len() == js.len())
+            declared(&self.program.traits, i).is_none_or(|tr| tr.indices.len() == js.len())
         });
         given
             && match t {
@@ -3180,25 +3286,21 @@ impl<'p> Impls<'p, '_> {
                 } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
                     let recv = &ts[0];
                     let js = &ts[1..];
-                    self.program
-                        .traits
-                        .iter()
-                        .find(|tr| tr.name == *r#trait)
-                        .is_some_and(|tr| {
-                            tr.indices.is_empty()
-                                && tr.params.len() == js.len()
-                                && self.implements_at(st, recv, r#trait, js, Some(&[]))
-                                && self
-                                    .assoc_requirements(st, tr, name, recv, js, &[])
-                                    .iter()
-                                    .any(|b| {
-                                        self.closure_at(st, t, b).iter().any(|c| {
-                                            c.r#trait == i
-                                                && c.args == args
-                                                && idx.is_none_or(|idx| c.indices == idx)
-                                        })
+                    declared(&self.program.traits, r#trait).is_some_and(|tr| {
+                        tr.indices.is_empty()
+                            && tr.params.len() == js.len()
+                            && self.implements_at(st, recv, r#trait, js, Some(&[]))
+                            && self
+                                .assoc_requirements(st, tr, name, recv, js, &[])
+                                .iter()
+                                .any(|b| {
+                                    self.closure_at(st, t, b).iter().any(|c| {
+                                        c.r#trait == i
+                                            && c.args == args
+                                            && idx.is_none_or(|idx| c.indices == idx)
                                     })
-                        })
+                                })
+                    })
                 }
                 // no implementation is looked for: a concrete type
                 // implements a trait only by the evidence a program gives
@@ -3247,7 +3349,7 @@ impl<'p> Impls<'p, '_> {
             if seen.contains(&c) {
                 continue;
             }
-            if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == c.r#trait) {
+            if let Some(tr) = declared(&self.program.traits, &c.r#trait) {
                 let mut sigma = vec![("Self".to_string(), t.clone())];
                 sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
                 // the trait's indices are the bound's
@@ -3313,7 +3415,7 @@ impl<'p> Impls<'p, '_> {
             if seen.contains(&c) {
                 continue;
             }
-            if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == c.r#trait) {
+            if let Some(tr) = declared(&self.program.traits, &c.r#trait) {
                 let mut sigma = vec![("Self".to_string(), t.clone())];
                 sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
                 todo.extend(tr.supers.iter().map(|s| erased(&s.subst(&sigma))));
@@ -3358,11 +3460,7 @@ impl<'p> Impls<'p, '_> {
         if let Some(m) = tuple_scope_impl(self.program, name, Some(st)) {
             return Some(Cow::Owned(m));
         }
-        self.program
-            .impls
-            .iter()
-            .find(|m| m.name == name)
-            .map(Cow::Borrowed)
+        declared(&self.program.impls, name).map(Cow::Borrowed)
     }
 
     /// What the implementation `m` is at the types and index terms evidence
@@ -3506,8 +3604,12 @@ impl<'p> Impls<'p, '_> {
             why: "shape calculation only".into(),
             binding: None,
         };
-        Kernel::from_admission(self.program, Err(unadmitted), Functions::default())
-            .scoped(self.scope.to_vec())
+        Kernel::from_admission(
+            self.program,
+            Err(unadmitted),
+            Functions::retained(self.program, Default::default()),
+        )
+        .scoped(self.scope.to_vec())
     }
 
     /// The bound `bound recv k via` stands for: the `k`-th bound of the
@@ -3533,7 +3635,7 @@ impl<'p> Impls<'p, '_> {
                 ..
             } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
                 let (a, js) = ts.split_first()?;
-                let tr = self.program.traits.iter().find(|tr| tr.name == *r#trait)?;
+                let tr = declared(&self.program.traits, r#trait)?;
                 if !(tr.indices.is_empty()
                     && tr.params.len() == js.len()
                     && self.implements_at(st, a, r#trait, js, Some(&[])))
@@ -3547,7 +3649,7 @@ impl<'p> Impls<'p, '_> {
             _ => return None,
         };
         for &j in via {
-            let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait)?;
+            let tr = declared(&self.program.traits, &b.r#trait)?;
             let sup = tr.supers.get(j)?;
             let iota = index_names(&tr.indices, &b.indices);
             let mut sigma = vec![("Self".to_string(), recv.clone())];
@@ -3751,7 +3853,7 @@ impl<'p> Impls<'p, '_> {
                 if seen.contains(&b) {
                     continue;
                 }
-                if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == b.r#trait) {
+                if let Some(tr) = declared(&self.program.traits, &b.r#trait) {
                     let mut sigma = vec![("Self".to_string(), recv.clone())];
                     sigma.extend(tr.params.iter().cloned().zip(b.args.iter().cloned()));
                     for (n, sup) in tr.supers.iter().enumerate() {
@@ -4220,6 +4322,22 @@ impl<'p> Impls<'p, '_> {
     /// replaced now in `seen`: a binding that leads back to one of them
     /// leaves it as written, so normalizing ends (`Kernel.normTyIn`).
     fn norm_in(&self, st: &mut Store, t: &Ty, seen: &[Ty]) -> Ty {
+        // What is being replaced matters to type parameters alone.
+        let closed = t.is_closed();
+        let known = match (t, self.known) {
+            (Ty::Assoc { .. }, Some(known)) if closed || seen.is_empty() => known.about(closed),
+            _ => return self.find_norm(st, t, seen),
+        };
+        let hash = crate::intern::hash_of(t);
+        if let Some(u) = (known.borrow_mut().within(st).norms).get(hash, |u| exactly(|| u == t)) {
+            return u.clone();
+        }
+        let u = self.find_norm(st, t, seen);
+        (known.borrow_mut().within(st).norms).put(hash, t.clone(), u.clone());
+        u
+    }
+
+    fn find_norm(&self, st: &mut Store, t: &Ty, seen: &[Ty]) -> Ty {
         let all = |st: &mut Store, ts: &[Ty]| {
             ts.iter()
                 .map(|t| self.norm_in(st, t, seen))
@@ -4420,7 +4538,7 @@ impl<'p> Admission<'p> {
     ) -> Result<(), Unadmitted> {
         self.0.kept.take();
         match &mut *self.0.env.borrow_mut() {
-            Ok(env) => env.with_store(st, |env| admit_definition(env, &d, false)),
+            Ok(env) => env.with_store(st, |env| admit_definition(env, &d)),
             Err(e) => Err(Unadmitted::definition(&d.name, e.why.clone(), None)),
         }
     }
@@ -4523,7 +4641,7 @@ impl<'p> Kernel<'p> {
         };
         let env = match (retained, library) {
             (Some((logic, count)), _) => logic
-                .revise(st, count, program.definitions.iter().skip(count))
+                .revise(st, count, program.definitions.iter_after(count))
                 .map(|(env, result)| {
                     reused = result;
                     env
@@ -4543,20 +4661,9 @@ impl<'p> Kernel<'p> {
         env: Result<CheckedLogicEnv, Unadmitted>,
         functions: Functions<'p>,
     ) -> Kernel<'p> {
-        let scopes = program.impls.iter();
-        let mut declarations = Declarations {
-            functions,
-            statics: Default::default(),
-            scopes: scopes
-                .filter(|d| is_scope_trait(program, &d.r#trait))
-                .collect(),
-        };
-        for (i, item) in program.statics.iter().enumerate() {
-            declarations.statics.entry(&item.name).or_insert(i);
-        }
         Kernel {
             program,
-            declarations: std::sync::Arc::new(declarations),
+            functions: std::sync::Arc::new(functions),
             env: Rc::new(RefCell::new(env)),
             reads: None,
             held: Rc::default(),
@@ -4567,7 +4674,7 @@ impl<'p> Kernel<'p> {
             constants: Rc::default(),
             found: RefCell::default(),
             kept: RefCell::default(),
-            images: Images::default(),
+            types: Known::default(),
             scope: vec![],
         }
     }
@@ -4608,18 +4715,13 @@ impl<'p> Kernel<'p> {
         .scope_context(st)
     }
 
-    pub(super) fn static_position(&self, name: &str) -> Option<usize> {
-        self.declarations.statics.get(name).copied()
-    }
-
     /// Keep the admitted declarations, with a fresh telescope. No
     /// function or initializer index is carried across programs.
     pub(super) fn fork_logic(&self) -> CheckedLogicEnv {
-        self.env
-            .borrow()
-            .as_ref()
-            .expect("admission checked before dispatch")
-            .fork()
+        let mut env = self.env.borrow_mut();
+        let env = env.as_mut().expect("admission checked before dispatch");
+        env.share();
+        env.fork()
     }
 
     /// Names what the judgements asked next are for, where they are kept
@@ -4636,7 +4738,7 @@ impl<'p> Kernel<'p> {
     pub fn shared(&self) -> Shared<'_, 'p> {
         Shared {
             program: self.program,
-            declarations: self.declarations.clone(),
+            functions: self.functions.clone(),
             relations: self.relations.get().cloned(),
             logic: Ref::map(self.env.borrow(), |env| {
                 env.as_ref().expect("admission checked before dispatch")
@@ -4649,7 +4751,7 @@ impl<'p> Kernel<'p> {
     pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
         Kernel {
             program: self.program,
-            declarations: self.declarations.clone(),
+            functions: self.functions.clone(),
             env: Rc::clone(&self.env),
             reads: self.reads.clone(),
             held: Rc::clone(&self.held),
@@ -4660,9 +4762,15 @@ impl<'p> Kernel<'p> {
             constants: Rc::clone(&self.constants),
             found: RefCell::default(),
             kept: RefCell::default(),
-            images: Images::default(),
+            types: self.types.rescoped(),
             scope,
         }
+    }
+
+    /// Go on under the type parameters `scope`.
+    pub fn rescope(&mut self, scope: Vec<TyParam>) {
+        self.scope = scope;
+        self.types.scoped = RefCell::default();
     }
 
     /// `search`, which fills one hole, with a table for what it finds. A
@@ -4729,13 +4837,15 @@ impl<'p> Kernel<'p> {
         self.env.borrow().as_ref().err().cloned()
     }
 
-    pub fn inductives(&self) -> impl Iterator<Item = &'p crate::proof_kernel::Inductive> {
-        self.program.inductives.iter()
+    /// The program's inductive type of this name.
+    pub fn inductive(&self, name: &str) -> Option<&'p Inductive> {
+        declared(&self.program.inductives, name)
     }
 
-    /// The admitted inductive type `name`.
-    pub fn inductive(&self, name: &str) -> Option<&'p crate::proof_kernel::Inductive> {
-        self.inductives().find(|i| i.name == name)
+    /// The program's inductive type with the constructor of this name, and
+    /// which of its constructors that is.
+    pub fn constructor(&self, name: &str) -> Option<(&'p Inductive, usize)> {
+        super::lookup::constructor(&self.program.inductives, name)
     }
 
     /// The body of the admitted definition `name`, for elaboration to run
@@ -4781,6 +4891,7 @@ impl<'p> Kernel<'p> {
         Impls {
             program: self.program,
             scope: &self.scope,
+            known: Some(&self.types),
         }
     }
 
@@ -4952,7 +5063,7 @@ impl<'p> Kernel<'p> {
         idx: &[Tm],
         this: Option<&super::Ev>,
     ) -> Option<super::FnSig> {
-        let t = self.program.traits.iter().find(|t| t.name == i)?;
+        let t = declared(&self.program.traits, i)?;
         let ts: Vec<Ty> = ts.iter().map(|t| self.norm_ty(st, t)).collect();
         let (recv, args) = ts.split_first()?;
         if args.len() != t.params.len() || idx.len() != t.indices.len() {
@@ -4985,7 +5096,7 @@ impl<'p> Kernel<'p> {
         else {
             return true;
         };
-        let Some(t) = self.program.traits.iter().find(|t| t.name == *r#trait) else {
+        let Some(t) = declared(&self.program.traits, r#trait) else {
             return false;
         };
         let Some(msig) = lookup(&t.members, m) else {
@@ -5171,7 +5282,6 @@ impl<'p> Kernel<'p> {
     ) -> Vec<(String, Tm)> {
         let models = !matches!(wanted, Wanted::Snapshots);
         let Walk { read, at } = walk;
-        let _shared = self.images.share();
         let vars = |st: &mut Store, out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
             let (m, f, l) = (model_name(&v), model_fn_name(&v), layout_name(&v));
             if wanted.has(&v) {
@@ -5203,7 +5313,7 @@ impl<'p> Kernel<'p> {
             let es: &[super::Ev] = lookup(evs, a.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
             for (key, formal) in self.impls().bound_slots(st, q) {
                 let b = formal.subst(types);
-                let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait);
+                let tr = declared(&self.program.traits, &b.r#trait);
                 // the dictionary of a brought bound is its evidence's; at a
                 // type parameter with no evidence, the bound's one variable
                 // for the trait in scope. No implementation is looked for
@@ -5297,10 +5407,10 @@ impl<'p> Kernel<'p> {
                 self.kernel.program.scalar_align
             }
             fn r#struct(&self, name: &str) -> Option<&'k StructDecl> {
-                self.kernel.program.structs.iter().find(|d| d.name == name)
+                declared(&self.kernel.program.structs, name)
             }
             fn r#enum(&self, name: &str) -> Option<&'k super::EnumDecl> {
-                self.kernel.program.enums.iter().find(|d| d.name == name)
+                declared(&self.kernel.program.enums, name)
             }
             fn normal(&mut self, t: Ty) -> Ty {
                 self.kernel.norm_ty(self.st, &t)
@@ -5692,8 +5802,32 @@ impl<'p> Kernel<'p> {
     }
 
     fn shape_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Shape> {
-        let _shared = self.images.share();
-        image_once(&self.images.shapes, t, at, || self.find_shape(st, at, t))
+        if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. } | Ty::Any { .. }) {
+            return self.find_shape(st, at, t);
+        }
+        let find = |st: &mut Store| self.find_shape(st, at, t);
+        self.once(st, |k| &mut k.shapes, at.stands(), t, find)
+    }
+
+    /// Answer a question about a type once.
+    fn once<W: Copy + Eq + std::hash::Hash, A: Copy>(
+        &self,
+        st: &mut Store,
+        table: fn(&mut KnownTypes) -> &mut OfType<W, A>,
+        at: W,
+        t: &Ty,
+        find: impl FnOnce(&mut Store) -> A,
+    ) -> A {
+        let hash = crate::intern::hash_of(&(at, t));
+        let known = self.types.about(t.is_closed());
+        if let Some(a) =
+            table(known.borrow_mut().within(st)).get(hash, |(w, u)| *w == at && exactly(|| u == t))
+        {
+            return *a;
+        }
+        let a = find(st);
+        table(known.borrow_mut().within(st)).put(hash, (at, t.clone()), a);
+        a
     }
 
     fn find_shape(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Shape> {
@@ -5757,6 +5891,8 @@ impl<'p> Kernel<'p> {
                 indices,
                 evidence,
             } if at.fuel > 0 => {
+                let next =
+                    &at.fields_of(t, name, &self.types.places, || self.is_recursive(name))?;
                 let d = self.program.types().snap(name)?;
                 let terms = self.snap_terms(st, next, d, args, indices, &evidence.0)?;
                 let args = (d.params.iter())
@@ -5866,8 +6002,11 @@ impl<'p> Kernel<'p> {
     }
 
     fn model_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
-        let _shared = self.images.share();
-        image_once(&self.images.models, t, at, || self.find_model(st, at, t))
+        if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. }) {
+            return self.find_model(st, at, t);
+        }
+        let find = |st: &mut Store| self.find_model(st, at, t);
+        self.once(st, |k| &mut k.models, at.stands(), t, find)
     }
 
     fn find_model(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
@@ -5885,7 +6024,7 @@ impl<'p> Kernel<'p> {
             Ty::Named { name, args, .. } if at.fuel > 0 => {
                 // a struct's own model, at its type arguments' snapshot and
                 // model types (`types.logical.model.replace`)
-                if let Some(d) = self.program.structs.iter().find(|d| &d.name == name)
+                if let Some(d) = declared(&self.program.structs, name)
                     && let Some(o) = &d.own
                 {
                     let mut sigma = vec![];
@@ -5905,18 +6044,10 @@ impl<'p> Kernel<'p> {
                     }
                     return Some(o.ty.subst(st, &sigma));
                 }
-                let m = self
-                    .program
-                    .structs
-                    .iter()
-                    .find(|d| &d.name == name)
+                let m = declared(&self.program.structs, name)
                     .and_then(|d| d.model.clone())
                     .or_else(|| {
-                        self.program
-                            .enums
-                            .iter()
-                            .find(|d| &d.name == name)
-                            .and_then(|d| d.model.clone())
+                        declared(&self.program.enums, name).and_then(|d| d.model.clone())
                     })?;
                 let parts = self.model_args(st, next, args)?;
                 let f = c(st, &m, &[]);
@@ -6020,7 +6151,6 @@ impl<'p> Kernel<'p> {
     /// variable, a type with a model `fun x => model x : M`, and any other
     /// the identity.
     pub(super) fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
-        let _shared = self.images.share();
         self.model_fn_within(st, &Within::TOP, &Within::TOP, t)
     }
 
@@ -6036,7 +6166,7 @@ impl<'p> Kernel<'p> {
     /// The definition that is the own model of the struct `name`, which has
     /// no type parameter.
     pub fn own_model(&self, name: &str) -> Option<&str> {
-        let d = self.program.structs.iter().find(|d| d.name == name)?;
+        let d = declared(&self.program.structs, name)?;
         let own = d.own.as_ref().filter(|_| d.type_params.is_empty())?;
         Some(&own.r#fn)
     }
@@ -6110,7 +6240,7 @@ impl<'p> Kernel<'p> {
                     args.map(|a| super::terms::shift(st, *a, k)).collect()
                 };
                 let walks = Walk { read: walk, at };
-                if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
+                if let Some(e) = declared(&self.program.enums, name) {
                     let m = e.model.as_ref()?;
                     let mut arms = vec![];
                     for (v, us) in self.variants_at(st, walks, e, args, &evidence.0)? {
@@ -6142,7 +6272,7 @@ impl<'p> Kernel<'p> {
                     let value = mk::bound(st, 0);
                     mk::cases(st, s, value, motive, 1, &arms)
                 } else {
-                    let d = self.program.structs.iter().find(|d| d.name == *name)?;
+                    let d = declared(&self.program.structs, name)?;
                     let m = d.model.as_ref()?;
                     let d = &fields_bound(st, d);
                     let (es, bound) = (&evidence.0, FieldScope::Bound);
@@ -6207,6 +6337,12 @@ impl<'p> Kernel<'p> {
     }
 
     fn model_fn_within(&self, st: &mut Store, walk: &Within<'_>, at: &Within<'_>, t: &Ty) -> Tm {
+        let find = |st: &mut Store| self.find_model_fn(st, walk, at, t);
+        let stands = (walk.stands(), at.stands());
+        self.once(st, |k| &mut k.model_fns, stands, t, find)
+    }
+
+    fn find_model_fn(&self, st: &mut Store, walk: &Within<'_>, at: &Within<'_>, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
         // (RFC 0031)
@@ -6282,7 +6418,7 @@ impl<'p> Kernel<'p> {
             ref ty @ Ty::Named {
                 ref name, ref args, ..
             } if walk.fuel > 0 => {
-                if let Some(d) = self.program.structs.iter().find(|d| d.name == *name)
+                if let Some(d) = declared(&self.program.structs, name)
                     && let Some(o) = &d.own
                 {
                     let mut xs = vec![];
@@ -6308,7 +6444,7 @@ impl<'p> Kernel<'p> {
                 }
                 // the model of a type met in its own fields is not composed
                 if let Some(walk) =
-                    walk.fields_of(ty, name, &self.images, || self.is_recursive(name))
+                    walk.fields_of(ty, name, &self.types.places, || self.is_recursive(name))
                     && let Some(f) = self.composed_model(st, &walk, at, ty)
                 {
                     return f;
@@ -6350,7 +6486,7 @@ impl<'p> Kernel<'p> {
                 indices,
                 evidence,
             } => {
-                let d = self.program.structs.iter().find(|d| &d.name == name)?;
+                let d = declared(&self.program.structs, name)?;
                 let (es, scope) = (&evidence.0, FieldScope::Snapshot(root));
                 self.fields_at(st, Walk::TOP, d, args, indices, es, scope)
             }
@@ -6386,7 +6522,7 @@ impl<'p> Kernel<'p> {
                 indices,
                 evidence,
             } => {
-                let d = self.program.structs.iter().find(|d| &d.name == name)?;
+                let d = declared(&self.program.structs, name)?;
                 let (es, named) = (&evidence.0, FieldScope::Named);
                 self.fields_at(st, Walk::TOP, d, args, indices, es, named)
             }
@@ -6412,7 +6548,7 @@ impl<'p> Kernel<'p> {
                 return;
             }
             if fuel > 0
-                && let Some(t) = k.program.traits.iter().find(|t| t.name == b.r#trait)
+                && let Some(t) = declared(&k.program.traits, &b.r#trait)
             {
                 // a super-dictionary is the trait's first slot
                 for n in &t.super_dicts {
@@ -6452,7 +6588,7 @@ impl<'p> Kernel<'p> {
             let slots = self.impls().bound_slots(st, a);
             for (key, b) in self.slot_order(&slots) {
                 let i = &b.r#trait;
-                if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
+                if let Some(t) = declared(&self.program.traits, i) {
                     let at = |_: &mut Store, c: &Bound| c.r#trait == b.r#trait && c.args == b.args;
                     let own = self.impls().brought_ev(st, a, &bound_evs(a), &mut { at });
                     // the index types of each associated type, logical
@@ -6922,10 +7058,34 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    fn terms_of(&self, st: &mut Store, s: &Inst) -> Vec<(String, Tm)> {
-        let mut out = self.type_terms(st, Walk::TOP, &s.types, &s.params, Wanted::All, &s.evidence);
-        out.extend(s.terms.iter().cloned());
-        out
+    fn terms_of(&self, st: &mut Store, s: &Inst) -> Rc<Vec<(String, Tm)>> {
+        let types = self.terms_of_types(st, s);
+        if s.terms.is_empty() {
+            return types;
+        }
+        Rc::new(types.iter().chain(&s.terms).cloned().collect())
+    }
+
+    fn terms_of_types(&self, st: &mut Store, s: &Inst) -> Rc<Vec<(String, Tm)>> {
+        if s.types.is_empty() {
+            return Rc::default();
+        }
+        let hash = crate::intern::hash_of(&(&s.types, &s.params));
+        let closed = s.types.iter().all(|(_, t)| t.is_closed())
+            && s.evidence.iter().flat_map(|(_, es)| es).all(Ev::is_closed);
+        let known = self.types.about(closed);
+        let same = |(types, params, evidence): &TypeArgs| {
+            exactly(|| *types == s.types && *params == s.params && *evidence == s.evidence)
+        };
+        if let Some(terms) = known.borrow_mut().within(st).args.get(hash, same) {
+            return terms.clone();
+        }
+        let terms = self.type_terms(st, Walk::TOP, &s.types, &s.params, Wanted::All, &s.evidence);
+        let terms = Rc::new(terms);
+        let question = (s.types.clone(), s.params.clone(), s.evidence.clone());
+        let mut known = known.borrow_mut();
+        (known.within(st).args).put(hash, question, terms.clone());
+        terms
     }
 
     pub fn subst(&self, st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {
@@ -7124,7 +7284,7 @@ impl<'p> Kernel<'p> {
         let results = &mut known.of(st).results;
         let known = results
             .get(op)
-            .and_then(|of| of.iter().find(|(ty, _)| ty == r));
+            .and_then(|of| exactly(|| of.iter().find(|(ty, _)| ty == r)));
         if let Some((_, value)) = known {
             return *value;
         }
@@ -7742,16 +7902,16 @@ impl<'p> Kernel<'p> {
         self.reads = Some(Rc::default());
     }
 
-    /// The signatures read since the last call, by position, and the
-    /// definitions whose bodies a proof strategy ran.
-    pub(super) fn take_reads(&self) -> (Vec<usize>, std::collections::BTreeSet<String>) {
+    /// The signatures looked up since the last call, and the definitions
+    /// whose bodies a proof strategy ran.
+    pub(super) fn take_reads(&self) -> (Lookups, std::collections::BTreeSet<String>) {
         let Some(reads) = &self.reads else {
             return Default::default();
         };
-        let mut indices = reads.signatures.take();
-        indices.sort_unstable();
-        indices.dedup();
-        (indices, reads.bodies.take())
+        let mut signatures = reads.signatures.take();
+        signatures.found.sort_unstable();
+        signatures.found.dedup();
+        (signatures, reads.bodies.take())
     }
 
     /// Every signature of the program: its functions, the trusted erased
@@ -7770,20 +7930,25 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices, evidence.first()),
         };
-        let row = self.functions().get(g)?;
-        if let Some(index) = row.signature
-            && let Some(reads) = &self.reads
-        {
+        let row = self.functions().get(g);
+        if let Some(reads) = &self.reads {
             let mut reads = reads.signatures.borrow_mut();
-            if reads.last() != Some(&index) {
-                reads.push(index);
+            match &row {
+                None => reads.missed = true,
+                Some(row) => {
+                    if let Some(index) = row.signature
+                        && reads.found.last() != Some(&index)
+                    {
+                        reads.found.push(index);
+                    }
+                }
             }
         }
-        Some(row.sig.clone())
+        Some(row?.sig.clone())
     }
 
     pub(super) fn functions(&self) -> &Functions<'p> {
-        &self.declarations.functions
+        &self.functions
     }
 
     /// A type an erased function may take, give or hold (`fn.erase`):
@@ -7845,11 +8010,7 @@ impl<'p> Kernel<'p> {
         let t = self.norm_ty(st, t);
         let mut discard = |u: &Ty| self.discard(st, n, u);
         match t {
-            Ty::Assoc { r#trait, name, .. } => self
-                .program
-                .traits
-                .iter()
-                .find(|tr| tr.name == r#trait)
+            Ty::Assoc { r#trait, name, .. } => declared(&self.program.traits, &r#trait)
                 .is_some_and(|tr| {
                     tr.assocs.contains(&name) && !tr.maybe_linear_assocs.contains(&name)
                 }),
@@ -7871,7 +8032,7 @@ impl<'p> Kernel<'p> {
                         .zip(args.iter().cloned())
                         .collect()
                 };
-                if let Some(d) = self.program.structs.iter().find(|d| d.name == name) {
+                if let Some(d) = declared(&self.program.structs, &name) {
                     if d.linear {
                         return false;
                     }
@@ -7885,7 +8046,7 @@ impl<'p> Kernel<'p> {
                         let u = self.part_ty(st, ps, &s, &evidence.0, u);
                         self.discard(st, n, &u)
                     })
-                } else if let Some(d) = self.program.enums.iter().find(|d| d.name == name) {
+                } else if let Some(d) = declared(&self.program.enums, &name) {
                     // a union is dropped only where its variant is known
                     // (`values.drop.union`): implicitly, only when plain
                     if d.linear || d.union && !d.plain {
@@ -8101,12 +8262,9 @@ impl<'p> Kernel<'p> {
     /// enclosing obligation until `destruct` (`Kernel.isLinearStruct`).
     pub fn linear(&self, t: &Ty) -> bool {
         match t {
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| d.linear),
+            Ty::Named { name, .. } => {
+                declared(&self.program.structs, name).is_some_and(|d| d.linear)
+            }
             _ => false,
         }
     }
@@ -8114,12 +8272,9 @@ impl<'p> Kernel<'p> {
     /// A struct type with a `Drop` implementation.
     pub fn has_drop_impl(&self, t: &Ty) -> bool {
         match t {
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| d.drop.is_some()),
+            Ty::Named { name, .. } => {
+                declared(&self.program.structs, name).is_some_and(|d| d.drop.is_some())
+            }
             _ => false,
         }
     }
@@ -8129,20 +8284,14 @@ impl<'p> Kernel<'p> {
     pub fn destructible(&self, t: &Ty, module: Option<&str>) -> bool {
         match t {
             Ty::Tuple { .. } => true,
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| {
-                    d.sealed.as_deref().is_none_or(|m| {
-                        !m.is_empty()
-                            && module.is_some_and(|b| {
-                                b == m
-                                    || b.strip_prefix(m).is_some_and(|rest| rest.starts_with("::"))
-                            })
-                    })
-                }),
+            Ty::Named { name, .. } => declared(&self.program.structs, name).is_some_and(|d| {
+                d.sealed.as_deref().is_none_or(|m| {
+                    !m.is_empty()
+                        && module.is_some_and(|b| {
+                            b == m || b.strip_prefix(m).is_some_and(|rest| rest.starts_with("::"))
+                        })
+                })
+            }),
             _ => false,
         }
     }
@@ -8188,30 +8337,26 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// The callee is the member `m` of a scope trait: a call of the
-    /// trait's member, or of the function an implementation of it names for
-    /// `m` (`Kernel.scopeMember`, `core.check.enter`,
-    /// `core.check.enter.pinned`).
-    fn scope_member(&self, m: &str, f: &Callee) -> bool {
+    /// The callee is `enter` of a scope trait: a call of the trait's member,
+    /// or of the function an implementation of it names for it
+    /// (`Kernel.scopeMember`, `core.check.enter`).
+    pub fn scope_enter(&self, f: &Callee) -> bool {
         match f {
-            Callee::Member { r#trait, m: m2, .. } => {
-                m2 == m && is_scope_trait(self.program, r#trait)
+            Callee::Member { r#trait, m, .. } => {
+                m == "enter" && is_scope_trait(self.program, r#trait)
             }
-            Callee::Fn { g } => {
-                let mut scopes = self.declarations.scopes.iter();
-                scopes.any(|d| lookup(&d.members, m) == Some(g))
-            }
+            Callee::Fn { g } => (self.functions.scope_member(g)).is_some_and(|s| s.enter.is_some()),
         }
     }
 
-    /// The callee is `Scope::enter` (`core.check.enter`).
-    pub fn scope_enter(&self, _st: &mut Store, f: &Callee) -> bool {
-        self.scope_member("enter", f)
-    }
-
-    /// The callee is `Scope::exit` (`core.check.enter.pinned`).
-    pub fn scope_exit(&self, _st: &mut Store, f: &Callee) -> bool {
-        self.scope_member("exit", f)
+    /// The callee is `exit` of a scope trait (`core.check.enter.pinned`).
+    pub fn scope_exit(&self, f: &Callee) -> bool {
+        match f {
+            Callee::Member { r#trait, m, .. } => {
+                m == "exit" && is_scope_trait(self.program, r#trait)
+            }
+            Callee::Fn { g } => self.functions.scope_member(g).is_some_and(|s| s.exit),
+        }
     }
 
     /// For a target of `enter` of a scope trait and the key it gave, the `exit` of the
@@ -8233,8 +8378,7 @@ impl<'p> Kernel<'p> {
                 indices: indices.clone(),
             },
             Callee::Fn { g } => {
-                let mut scopes = self.declarations.scopes.iter();
-                let d = scopes.find(|d| lookup(&d.members, "enter") == Some(g))?;
+                let d = &self.program.impls[self.functions.scope_member(g)?.enter?];
                 Callee::Fn {
                     g: lookup(&d.members, "exit")?.clone(),
                 }
@@ -8457,8 +8601,6 @@ mod image_tests {
         let k = Kernel::new(st, &program);
         let nested = (0..40).fold(Ty::Bool, |t, _| named("Two", vec![t], Evidence::default()));
         assert!(k.shape_of_ty(st, &nested).is_some());
-        assert_eq!(k.images.calls.get(), 0);
-        assert!(k.images.shapes.borrow().is_empty() && k.images.models.borrow().is_empty());
     }
 
     /// Types that differ only in their evidence are equal, and still have an
@@ -8476,12 +8618,16 @@ mod image_tests {
         };
         let (one, other) = (with("one"), with("other"));
         assert_eq!(one, other);
-        let (kept, here) = (ImagesOf::default(), &Within::TOP);
-        assert_eq!(image_once(&kept, &one, here, || Some(1)), Some(1));
-        assert_eq!(image_once(&kept, &other, here, || Some(2)), Some(2));
-        assert_eq!(image_once(&kept, &one, here, || None), Some(1));
-        assert_eq!(image_once(&kept, &other, here, || None), Some(2));
-        assert_eq!(image_once(&kept, &one, &here.deeper(), || Some(3)), Some(3));
+        let program = crate::chapter13::prelude().clone();
+        let st = &mut crate::chapter13::new_store();
+        let k = Kernel::new(st, &program);
+        let [a, b, c] = [1, 2, 3].map(|n| Some(mk::nat(st, n)));
+        let mut once = |fuel, t, found| k.once(st, |k| &mut k.models, (fuel, 0), t, |_| found);
+        assert_eq!(once(1, &one, a), a);
+        assert_eq!(once(1, &other, b), b);
+        assert_eq!(once(1, &one, None), a);
+        assert_eq!(once(1, &other, None), b);
+        assert_eq!(once(2, &one, c), c);
     }
 }
 
@@ -8622,7 +8768,7 @@ mod graph_tests {
             let at = format!(
                 "{:?} {:?}",
                 p.inductives.last(),
-                p.definitions.last().map(|d| &d.name)
+                p.definitions.iter().last().map(|d| &d.name)
             );
             match (afresh, extended) {
                 (Ok(mut afresh), Ok(mut extended)) => {

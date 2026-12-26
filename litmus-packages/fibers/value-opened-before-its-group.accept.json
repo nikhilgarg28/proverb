@@ -1,0 +1,17 @@
+{
+  "question": "Does a value whose `drop` waits for a group's fiber go after the group, on an error too?",
+  "spec": [
+    "drop.waits",
+    "fiber.group"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\nuse std::sync::{Receiver, Sender, Stop};\n\n/// Its `drop` waits until every `Sender` for `ended` is gone.\npub struct Session { ended: Receiver<u32> }\nimpl Drop for Session {\n    type Needs = ();\n    type NeedsMut = Suspend;\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { while let Ok(_) = self.ended.recv() {} }\n}\n\nfn serve(ended: Receiver<u32>, done: Sender<u32>, mut a: Receiver<u32>, mut b: Receiver<u32>) -> Result<u32, Stop>\n    needs(&mut Suspend, &Schedule, &Abort)\n{\n    let s = Session { ended };                 // in the group's block its `drop` would wait forever\n    using fiber::group() as mut g {\n        let _ = g.spawn([mut a, done] || needs(&mut Suspend) { let r = a.recv(); drop(done); r }).or_abort();\n        let n = b.recv()?;                     // on an error too: first the group ends, then `s` goes\n        Ok(n)\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

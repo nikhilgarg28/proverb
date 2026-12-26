@@ -1893,22 +1893,25 @@ fn a_linear_match_moves_only_at_the_winning_arm() {
     );
 }
 
-/// Owner decision 6 finds only facts that are the same on every arrival,
-/// and `&&`/`||` reach a loop's exit by separate paths that share none, so
-/// a compound `while` condition exports nothing; the owner chose to
-/// migrate these programs to a written `gives` with explicit exits
-/// (M1-502). The frozen originals keep their legacy-only difference.
+/// After `while a || b` the code knows `!(a || b)`, one fact about the whole
+/// condition (`logic.facts.loop-exit`, RFC 0155). Two of the frozen programs
+/// prove just that. The others claim what follows from it, such as
+/// `a === false || b === false` after `while a && b`, which nothing searches
+/// for, so they are written with a `gives` and explicit exits.
 #[test]
 fn compound_loop_conditions_migrate_to_written_exits() {
     for id in [
         "530d4047aed87cc709cc",
-        "f07260c59448f46c5f49",
         "8e7c2137325fbf95c3b8",
-        "c732149d9e749d46d09c",
         "8d3fcfea84bcccd2ab18",
         "2beed351135dd251c495",
     ] {
         expect_source_error(&frozen_source(id), "P0312");
+    }
+    for id in ["f07260c59448f46c5f49", "c732149d9e749d46d09c"] {
+        if let Some(error) = litmus::report(&frozen_source(id)).all().next() {
+            panic!("{id}: {}", error.rendered);
+        }
     }
     let migrated = [
         // 530d40, and `both` in 2beed3
