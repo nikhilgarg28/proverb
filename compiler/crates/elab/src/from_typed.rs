@@ -66,6 +66,7 @@ mod evidence;
 mod found;
 mod logic;
 mod no_snapshot;
+mod open_bodies;
 mod opening;
 mod order;
 mod projection;
@@ -1281,9 +1282,11 @@ impl Env {
             let d = d.borrow();
             // A derived structural relation is the model's field-wise
             // definition (gen.derive.model.relations). A handwritten
-            // implementation with the same name remains opaque.
+            // implementation with the same name remains opaque. The body of
+            // an `open` one is for every proof to see (logic.fn.open).
             if let t::DeclKind::LogicFn(f) = &d.kind
                 && !f.attrs.structural_comparison
+                && !f.attrs.open
             {
                 self.source_logic
                     .insert(d.path_of(d.path).to_string(), false);
@@ -4925,6 +4928,11 @@ fn semantic_interface(
     Ok(Some((out, ind)))
 }
 
+/// Whether `d` is an `open` logic fn with its body (`logic.fn.open`).
+fn is_open(d: &t::TypedDecl) -> bool {
+    matches!(&d.kind, t::DeclKind::LogicFn(f) if f.attrs.open && f.body.is_some())
+}
+
 pub(crate) fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
@@ -4939,6 +4947,10 @@ pub(crate) fn elaborate_program_over(
         scalar_align: env.scalar_align,
         scope_trait: env.scope_trait.clone(),
         scope_trait_mut: env.scope_trait_mut.clone(),
+        open: (decls.iter().map(|d| d.borrow()))
+            .filter(|d| is_open(d))
+            .map(|d| d.path_of(d.path).to_string())
+            .collect(),
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -5542,6 +5554,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
         statics: p.statics.clone(),
         bound: p.bound.clone(),
         reserved: p.reserved.clone(),
+        open: p.open.clone(),
         scope_trait: p.scope_trait.clone(),
         scope_trait_mut: p.scope_trait_mut.clone(),
     }

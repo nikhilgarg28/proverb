@@ -1187,6 +1187,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         } else {
             fcx.logical(|s| s.body(body, ret, why));
         }
+        fcx.open_recursion(id, decl);
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -1457,6 +1458,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         ret_span: None,
         logic: true,
         erase: false,
+        open: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
         trait_owner: None,
@@ -1535,6 +1537,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         ret_span: None,
         logic: false,
         erase: false,
+        open: false,
         owner: None,
         self_ty: None,
         trait_owner: None,
@@ -3474,15 +3477,75 @@ impl<'c, 'r> Fcx<'c, 'r> {
         t
     }
 
+    /// `open` on a fn whose body calls it (`logic.fn.recursive`,
+    /// `logic.fn.open`): a call of its own declaration, or, in an
+    /// implementation's member, of its trait's member at the
+    /// implementation's type.
+    fn open_recursion(&mut self, id: FnId, decl: Node<'r>) {
+        let sig = self.sig;
+        let Some(mark) = decl.child(K::OpenMark) else {
+            return;
+        };
+        // a measure says it is recursive, reported with the declaration
+        let measured = decl
+            .children()
+            .any(|a| proverb_syntax::decreases_measure(a).is_some());
+        if measured {
+            return;
+        }
+        let sigs = self.cx.sigs;
+        let implemented = sig.owner.and_then(|i| {
+            let imp = &sigs.impls[i.0 as usize];
+            match &imp.interface {
+                Some((Def::Item(tr), _)) => Some((*tr, imp.self_ty)),
+                _ => None,
+            }
+        });
+        let calls = self.calls.clone();
+        let call = calls.iter().find(|(_, g, args)| {
+            if *g == id {
+                return true;
+            }
+            let callee = &sigs.fns[g.0 as usize];
+            let Some((tr, self_ty)) = implemented else {
+                return false;
+            };
+            if callee.trait_owner != Some(tr) || callee.owner.is_some() || callee.name != sig.name {
+                return false;
+            }
+            let receiver = callee
+                .bounds
+                .first()
+                .map(|b| self.tys.subst(b.receiver, args));
+            let receiver = receiver.map(|r| self.final_type(r));
+            let head = receiver.and_then(|r| self.head_of(r));
+            head.is_some() && head == self.head_of(self_ty)
+        });
+        let Some((node, ..)) = call else {
+            return;
+        };
+        let at = self.cx.reader.node(self.file, *node).span();
+        let d = crate::members::open_misplaced(
+            &sig.name,
+            mark.span(),
+            "its body calls it, and a recursive body is never seen by proof search",
+            crate::members::RECURSIVE_HELP,
+        )
+        .also(at, "the recursive call");
+        self.report(d);
+    }
+
     /// Whether this declaration may open the body `unfold!` names at the
     /// call `node` (`logic.unfold.lookup`, `logic.unfold.helpers`,
     /// `logic.unfold.defaults`, `logic.unfold.generic`): a free logic
     /// function from its module or a descendant; an implementation's
     /// member only from a member of an implementation for the same type
     /// constructor, in the implementation's module or a descendant, and
-    /// only where the implementation is known and supplies the member.
-    /// `selected` is the implementation where `fid` is a trait's own
-    /// declaration of the member.
+    /// only where the implementation is known and supplies the member. The
+    /// body of an `open` fn may be opened anywhere, a member's where its
+    /// implementation is known and supplies it (`logic.fn.open`). `selected`
+    /// is the implementation where `fid` is a trait's own declaration of the
+    /// member.
     fn unfold_access(&mut self, fid: FnId, selected: Option<ImplId>, span: Span) -> Option<FnId> {
         use crate::logical_access::{Context, Denied, access};
         let sigs = self.cx.sigs;
@@ -3509,6 +3572,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         // the implementation whose member is opened, if any
         let (imp_id, target) = match (callee.owner, callee.trait_owner) {
+            // the body of an `open` fn is part of its interface
+            (None, None) | (Some(_), _) if callee.open => return Some(fid),
             (None, None) => {
                 if access(
                     world,
@@ -3563,6 +3628,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return None;
                 };
+                if callee.open {
+                    return Some(target);
+                }
                 (id, target)
             }
         };

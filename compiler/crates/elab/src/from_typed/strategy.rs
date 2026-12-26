@@ -39,7 +39,7 @@ use super::term::{
     Along, At, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, head_const, is_const, konst,
     occurs, pi, spine, tm,
 };
-use super::{holes, index_bound, linear, trees};
+use super::{holes, index_bound, linear, open_bodies, trees};
 use opening::{Constructors, Defined};
 use run::{List, Machine, R, Stop, Thunk, Value};
 use term::{Binder, Context, Form, Logic, apps, arguments, closed, conditional, replaced, within};
@@ -380,10 +380,17 @@ fn by_strategy(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
-        Some(LINEAR) => match linear::prove(k, st, l, want) {
-            Ok(proof) => return Ok(proof),
-            Err(why) => Some(("linear", Some(why.reason()))),
-        },
+        Some(LINEAR) => {
+            let opened = open_bodies::opened(k, st, l, &prop(want));
+            let (l, want) = match &opened {
+                Some((l, a)) => (&l[..], prop_of(a).unwrap_or(want)),
+                None => (l, want),
+            };
+            match linear::prove(k, st, l, want) {
+                Ok(proof) => return Ok(proof),
+                Err(why) => Some(("linear", Some(why.reason()))),
+            }
+        }
         // computation does not look at the scope, and proves nothing in one
         // with a `let` that is wrong: the error is of that `let`
         Some(COMPUTE) => {

@@ -428,6 +428,8 @@ structure FnSig where
   (`fn.accessor.one`); empty for any other result -/
   retPlaces : List Mode := []
   logic : Bool
+  /-- `open logic fn` (`logic.fn.open`): proof search sees its body -/
+  isOpen : Bool := false
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
   traitOwner : Option String := none
@@ -2041,7 +2043,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit, [])
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
-           logic := f.has n "Logic", owner, traitContext,
+           logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext,
            -- Closure lowering can put a where bound on an associated
            -- output. A binder's boundNodes alone cannot represent it.
            bounds := (declarationBounds w sc n).toList.eraseDups.toArray,

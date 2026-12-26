@@ -136,6 +136,15 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
+/// RFC 0063 `logic.fn.open.privacy`: the body of an `open` logic fn names
+/// something that not all of its callers can
+pub const OPEN_NAMES_HIDDEN: Code = Code(257);
+/// RFC 0063 `logic.fn.open`: an implementation's member is `open` where
+/// its trait's is not, or the reverse
+pub const OPEN_DIFFERS: Code = Code(258);
+/// RFC 0063 `logic.fn.open`: `open` on a fn whose body search could not
+/// see: recursive, or without a body
+pub const OPEN_MISPLACED: Code = Code(283);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -227,4 +236,7 @@ pub const ALL: &[Code] = &[
     REPR,
     WITNESS_ESCAPES,
     PROOF_PARTS,
+    OPEN_NAMES_HIDDEN,
+    OPEN_DIFFERS,
+    OPEN_MISPLACED,
 ];

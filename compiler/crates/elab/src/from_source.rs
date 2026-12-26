@@ -440,7 +440,7 @@ pub fn chapter13_override(
 fn hidden_body(resolved: &Resolved, d: &proverb_typed::TypedDecl) -> bool {
     matches!(&d.kind, proverb_typed::DeclKind::LogicFn(f)
         if f.body.is_some() && !f.attrs.constant && !f.attrs.structural_comparison
-        && f.attrs.lang.is_none() && resolved.inside_implementation(proverb_resolve::FileId(d.file)))
+        && !f.attrs.open && f.attrs.lang.is_none() && resolved.inside_implementation(proverb_resolve::FileId(d.file)))
 }
 
 // The name at a call can be public even when its definition lives

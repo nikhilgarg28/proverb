@@ -145,6 +145,56 @@ fn required(
     )))
 }
 
+/// `open` where proof search could see no body (`logic.fn.open`): on a
+/// declaration without a body that is not a trait's member, and on a
+/// recursive fn by its measure. A recursive call
+/// in the body is found when the body is checked.
+pub(crate) fn open_marks(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = vec![];
+    for f in &sigs.fns {
+        if !f.open || sigs.done(f.file) {
+            continue;
+        }
+        let decl = reader.node(f.file, f.node);
+        let Some(mark) = decl.child(proverb_syntax::Kind::OpenMark) else {
+            continue;
+        };
+        let trait_member = f.owner.is_none() && f.trait_owner.is_some();
+        let (why, help) = if decl.child(proverb_syntax::Kind::Block).is_none() && !trait_member {
+            ("it has no body to see", "give it a body, or remove `open`")
+        } else if decl
+            .children()
+            .find_map(proverb_syntax::decreases_measure)
+            .is_some()
+        {
+            (
+                "a fn with `#[decreases]` is recursive, and a recursive body is never seen by proof search",
+                RECURSIVE_HELP,
+            )
+        } else {
+            continue;
+        };
+        out.push((f.file, open_misplaced(&f.name, mark.span(), why, help)));
+    }
+    out
+}
+
+/// How a recursive fn is opened instead of by `open`.
+pub(crate) const RECURSIVE_HELP: &str =
+    "remove `open`; a proof can still open one application with `unfold!`";
+
+/// P0283 at the `open` word.
+pub(crate) fn open_misplaced(name: &str, at: Span, why: &str, help: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::OPEN_MISPLACED,
+        format!("`{name}` cannot be `open`"),
+        at,
+        "written here",
+    )
+    .note(why.to_string())
+    .help(help.to_string())
+}
+
 struct Member<'a, 'r> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,
@@ -176,6 +226,31 @@ impl Member<'_, '_> {
             if let Some(d) = self.found.take() {
                 self.found =
                     Some(d.help("an implementation must preserve whether this method is logical"));
+            }
+            return;
+        }
+        // `open` is part of the signature, and the trait decides it
+        // (`logic.fn.open`)
+        if own.open != declared.open {
+            let message = if declared.open {
+                format!(
+                    "`{}` is `open` in `{}`, and not here",
+                    own.name, self.trait_name
+                )
+            } else {
+                format!(
+                    "`{}` is `open` here, and not in `{}`",
+                    own.name, self.trait_name
+                )
+            };
+            self.report(codes::OPEN_DIFFERS, message, own.name_span, "declared here");
+            if let Some(d) = self.found.take() {
+                let help = if declared.open {
+                    "write `open logic fn`: the trait decides whether its member's body is seen by proof search"
+                } else {
+                    "remove `open`: the trait decides whether its member's body is seen by proof search"
+                };
+                self.found = Some(d.help(help));
             }
             return;
         }

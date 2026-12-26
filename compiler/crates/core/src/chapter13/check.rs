@@ -8189,6 +8189,7 @@ impl Snapshot {
             statics: p.statics.clone(),
             bound: p.bound.clone(),
             reserved: p.reserved.clone(),
+            open: p.open.clone(),
             scope_trait: p.scope_trait.clone(),
             scope_trait_mut: p.scope_trait_mut.clone(),
         };
@@ -8243,6 +8244,7 @@ impl Snapshot {
             bound,
             scope_trait,
             scope_trait_mut,
+            open,
         ) || p.statics.len() != self.environment.statics.len()
         {
             return None;

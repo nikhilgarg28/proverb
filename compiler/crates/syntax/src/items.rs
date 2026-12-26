@@ -48,8 +48,15 @@ impl P<'_> {
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
+            || self.at_open_logic()
             || self.at_spec_mod()
             || self.word_from_rust().is_some()
+    }
+
+    /// `open logic`: `open` is a word only before `logic`
+    /// (`syntax.lex.contextual`, `logic.fn.open`).
+    pub(crate) fn at_open_logic(&self) -> bool {
+        self.at_word(0, "open") && self.nth(1) == Logic
     }
 
     /// `spec mod name`: `spec` is a word only here (`syntax.lex.contextual`).
@@ -138,6 +145,7 @@ impl P<'_> {
             OldInterface,
             OldImport,
         ]) || (self.at(Logic) && self.nth(1) == Fn)
+            || (self.at_open_logic() && self.nth(2) == Fn)
     }
 
     /// An explicit-module visibility modifier, shared by declarations and fields.
@@ -285,6 +293,7 @@ impl P<'_> {
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            Ident if self.at_open_logic() => self.function(),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
                 self.module_rest();
@@ -647,6 +656,11 @@ impl P<'_> {
             self.close(m, TrustedNote);
         }
         let trouble = self.trouble;
+        if self.at_open_logic() {
+            let m = self.open();
+            self.bump();
+            self.close(m, OpenMark);
+        }
         if !self.eat(Logic) {
             self.eat(Extern);
         }

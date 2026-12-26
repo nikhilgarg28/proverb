@@ -44,7 +44,7 @@ use super::term::{
     head_const, is_const, is_nat, konst, lacks, lets, negation, occurs, pi, plain_parts, replace,
     rewrite_term, spine, subst_var, tm, under, used, value_parts, visit,
 };
-use super::{by_form, deciders, decisions, equations as steps};
+use super::{by_form, deciders, decisions, equations as steps, open_bodies};
 
 /// The proposition `t`, as a logical type.
 pub(super) fn prop(t: Tm) -> c::LogicalTy {
@@ -274,6 +274,24 @@ impl FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
+        // a proof the program names is of the goal as it is
+        if !super::holes::is_written(id)
+            && let Some((l, a)) = &open_bodies::opened(kernel, st, l, a)
+        {
+            return self.unasked_as_is(id, kernel, st, l, a);
+        }
+        self.unasked_as_is(id, kernel, st, l, a)
+    }
+
+    /// [`Self::unasked`] in a scope whose `open` fns are opened.
+    fn unasked_as_is(
+        &self,
+        id: u32,
+        kernel: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Result<Tm, Option<Why>> {
         let found = solve_id(id, kernel, st, l, a);
         // The kernel reads no goal about such a value, so a proof found
         // for one fails its check.
@@ -311,6 +329,9 @@ impl FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<Tm> {
+        if let Some((l, a)) = open_bodies::opened(k, st, l, a) {
+            return check(k, st, &l, &a, &mut None);
+        }
         check(k, st, l, a, &mut None)
     }
 }

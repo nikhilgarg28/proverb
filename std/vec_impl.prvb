@@ -804,7 +804,11 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 
     fn new() -> (v: Self)
-        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0), @(length(model!(v)) === len(Self::elems(snap!(v)))))
+        gives(
+            @(Self::elems(snap!(v)) === List::Nil),
+            @(len(Self::elems(snap!(v))) === 0),
+            @(length(model!(v)) === len(Self::elems(snap!(v)))),
+        )
     {
         let p: Parts<T> = Parts::new(A::id());
         let l: List<Snap<T>> = Parts::elems(snap!(p));
@@ -885,7 +889,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
                     Err(y) => y === snap!(x)
                         && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
-            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))))
+            ),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
+        )
     {
         let before = snap!(self);
         if !self.reserve_one() {
@@ -1002,7 +1008,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
                     None => Self::elems(snap!(self)) === List::Nil
                         && Self::elems(snap!(final!(self))) === List::Nil,
                 }
-            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))))
+            ),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
+        )
     {
         let me = snap!(self);
         if self.len == 0 {
@@ -1656,7 +1664,12 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 }
 
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
-    fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self)))))) {
+    fn clear(&mut self)
+        gives(
+            @(Self::elems(snap!(final!(self))) === List::Nil),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
+        )
+    {
         while self.len > 0 {
             let _ = self.pop();
         }
@@ -3944,7 +3957,9 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
                         === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
                     Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
-            ), @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))))
+            ),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
+        )
     {
         let before = snap!(self);
         let count = self.len();

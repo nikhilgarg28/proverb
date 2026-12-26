@@ -3646,6 +3646,15 @@ impl CheckedLogicEnv {
         Some(self.kernel.definitions.get(name)?.ty)
     }
 
+    /// The value of the definition `name`, in the store worked in; `None`
+    /// when no transparent definition of that name is admitted.
+    pub(crate) fn transparent_value(&mut self, name: &str) -> Option<Id> {
+        self.own();
+        self.kernel.read_in(name).ok()?;
+        let d = self.kernel.definitions.get(name)?;
+        (!d.opaque).then_some(d.value)
+    }
+
     /// `term`, an application of the definition `name`, with `name`
     /// unfolded once and the head then reduced as
     /// [`Self::whnf_opaque_here`] does.
