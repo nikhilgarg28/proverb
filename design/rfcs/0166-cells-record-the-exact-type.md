@@ -164,9 +164,7 @@ proofs it is only a name, and it has the same mistake: it can be proved today th
 `Token<5>` and a snapshot of one answer alike, which is false. Nothing on main draws
 a fact from that. It becomes a function of the exact type, so that it can be given a
 meaning later
-([issue](../../issues/proofs-do-not-know-which-values-may-be-lost.md)). That meaning will
-have to be about types that have a value. Two dependent tuple types over a type without
-one, such as `(v: Void, Token<f(v)>)`, can have equal exact types.
+([issue](../../issues/proofs-do-not-know-which-values-may-be-lost.md)).
 
 ### In the core
 
@@ -177,15 +175,21 @@ Written loosely as a Rust enum:
 enum ExactType {
     Name(Nat),                             // a declaration or a built-in form
     Apply(Box<ExactType>, Box<ExactType>), // one argument more
-    Value(A),                              // a value of any ordinary type `A`, as an argument
-    Under(fn(A) -> ExactType),             // a part of a tuple that names an earlier part, for each value of it
+    Value(fn(Parts) -> A),                 // a value of any ordinary type `A`, as an argument
 }
 ```
 
+`Parts` is `()`, but inside a tuple type whose parts name each other. There it holds the
+parts that are named, so the second part of `(n: Nat, Right<Nat, n>)` is `Right` with
+`Nat` and the function `|n| n`. Only values are such functions, never a whole part.
+All functions on a type without values are equal, so otherwise `Vec<(v: Void, S::Inside<{v}>)>`
+would have one exact type for an `Inside` of `u32` and one of `u64`. An empty `Vec` still
+owns memory, and how much depends on the type.
+
 It has the constructors, recursor and injectivity of any inductive type, so the trusted
 kernel learns nothing new. What is new and trusted is the function from a type to this
-value. It has to give different values for different types that have a value, and Lean
-proves that of its version, as it did for the key behind `TypeId`.
+value. It has to give different values for different types, and Lean proves that of its
+version, as it did for the key behind `TypeId`.
 
 A type parameter brings up to three more hidden logical values, next to its snapshot type,
 its model and its layout: the exact types of `T`, of `Snap<T>` and of `ModelOf<T>`. The
@@ -218,7 +222,7 @@ it first.
 | Rule | Examples |
 |---|---|
 | `mach.model` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/claim-to-another-type.reject.prvb` |
-| `mach.type` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/record-of-associated.accept.prvb`, `litmus/machine/closure-beside-a-stake.accept.prvb`, `litmus/machine/record-for-swapped-parts.reject.prvb`, `litmus/machine/record-for-another-number.reject.prvb`, `litmus/machine/record-for-another-contract.reject.prvb`, `litmus/machine/copyable-of-a-snapshot.reject.prvb`, `litmus/machine/claim-to-another-type.reject.prvb`, `litmus/machine/claim-to-another-number.reject.prvb` |
+| `mach.type` | `litmus/machine/record-for-equal-numbers.accept.prvb`, `litmus/machine/record-of-associated.accept.prvb`, `litmus/machine/closure-beside-a-stake.accept.prvb`, `litmus/machine/record-for-swapped-parts.reject.prvb`, `litmus/machine/record-for-another-number.reject.prvb`, `litmus/machine/record-of-none-for-another-pointer.reject.prvb`, `litmus/machine/record-for-another-contract.reject.prvb`, `litmus/machine/copyable-of-a-snapshot.reject.prvb`, `litmus/machine/claim-to-another-type.reject.prvb`, `litmus/machine/claim-to-another-number.reject.prvb` |
 | `mach.type.records` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/pair-in-generic-code.accept.prvb`, `litmus/machine/proof-about-stakes.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb` |
 | `mach.type.arg` | `litmus/machine/grant-in-a-cell.accept.prvb`, `litmus/machine/claim-in-an-option.accept.prvb`, `litmus/machine/right-in-a-box.accept.prvb`, `litmus/machine/stake-in-a-cell.reject.prvb`, `litmus/machine/claim-to-a-generic-function.reject.prvb`, `litmus/machine/claim-with-question-mark.reject.prvb`, `litmus/machine/share-to-a-generic-function.reject.prvb`, `litmus/machine/closure-taking-a-claim.reject.prvb`, `litmus/machine/closure-over-a-claim.reject.prvb` |
 | `core.type.logical` | `litmus/machine/right-through-two-bounds.accept.prvb`, `litmus/machine/right-to-a-snapshot.accept.prvb`, `litmus/machine/record-for-another-implementation.reject.prvb`, `litmus/machine/record-for-another-model.reject.prvb`, `litmus/machine/record-for-another-pointer-model.reject.prvb`, `litmus/machine/record-for-a-snapshot-of-a-tuple.reject.prvb`, `litmus/machine/record-for-a-model-in-a-tuple.reject.prvb` |

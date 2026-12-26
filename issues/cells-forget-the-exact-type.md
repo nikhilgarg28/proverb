@@ -83,3 +83,10 @@ type that proofs see.
 The reviewer found it with a `Static<u32>` and a `u32`. It does not need `Static`.
 Both programs were run on the compiler of that day.
 [RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) has the proposal.
+
+### 2026-12-26, a rule of the RFC corrected at the start of the build
+The rule for tuple types made a whole part a function of the parts that it names. All
+functions on a type without values are equal, so `Vec<(v: Void, S::Inside<{v}>)>` would
+have had one exact type for an `Inside` of `u32` and for one of `u64`. Now only the values
+among the arguments are such functions. A small model in Lean proves that different types
+then have different exact types.

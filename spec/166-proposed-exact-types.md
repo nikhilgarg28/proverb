@@ -17,7 +17,7 @@ declaration, with equal arguments:
 | Argument | Equal when |
 |---|---|
 | A type, of values that run or of the logic ([core.type.logical]) | The exact types are equal |
-| A value, a length among them | The values are equal (`===`) |
+| A value, a length among them | The values are equal (`===`). In a tuple type they can be functions, as below |
 | The proposition of a proof type `@P` | The propositions are equal (`===`) |
 | A proof | Always |
 
@@ -33,16 +33,18 @@ What tells two built-in forms apart is part of the form or an argument:
 | `Any<\|S: I, ..\| T>` | Its shape, the constant of [core.any.kernel](25-core-trait-values.md) | What that rule abstracts |
 | A type of the logic | Its form after the steps of [core.type.logical] | Its parts |
 
-A part of a tuple type that names earlier parts, other than inside a proof, counts as a
-function of their values. Whether it names them goes by the type as it is written, before
-anything is put in for a parameter. So `(k: Key, S::Inside<{k}>)` keeps a second part that
-names the first where `S::Inside` is `u32` for every key, and is not one argument with
-`(Key, u32)`, though a value of either can be used as the other. A closure's type has as
-arguments the type parameters and logical values that its body, its captures and its
-parameters mention, and no others of the function that it is in.
+A part of a tuple type names an earlier part if it mentions its value other than inside a
+proof. A value among the arguments inside a part, or a proposition there, counts as a
+function of the parts before it that are named. Everything else counts as it is, so
+`(v: Void, u32)` and `(v: Void, u64)` differ although `Void` has no value. What a part
+names goes by the type before anything is put in for a logical parameter:
+`(n: Nat, Right<Nat, {f(n)}>)` still names `n` where `f` is `|x| 3`. It is not one
+argument with `(Nat, Right<Nat, 3>)`, though a value of either can be used as the other.
 
-No two other types that have a value have exact types that are provably equal. (Where no
-value of the earlier part exists, two functions of it are always equal.)
+A closure's type has as arguments the type parameters and logical values that its body,
+its captures and its parameters mention, and no others of the function that it is in.
+
+No two other types have exact types that are provably equal.
 
 A type parameter, an associated type of one and a type that a trait value hides each have
 an exact type that is not known. An associated type that a bound fixes has the exact type
@@ -52,7 +54,9 @@ types in for the parameters gives the exact type of the result.
 r[mach.type.records]
 A type *names records* if a value among its arguments, at any depth, is of a type that is
 not ordinary ([logic.level](159-proposed-type-levels.md)), or if a part of a tuple type in it
-names an earlier part of such a type. A value whose type is not known to be ordinary counts,
+names an earlier part of such a type. A part also counts as one that does if it has in it
+an associated type of a type parameter at the value of an earlier part, because it isn't
+known yet what the part names. A value whose type is not known to be ordinary counts,
 such as `x: S` for a parameter `S` that takes types of any level. A type that is an
 argument does not count by itself, whatever its level, and neither do the fields of a
 type:
@@ -64,6 +68,7 @@ type:
 | `HeapStake`, and `Tag<HeapStake>` for `struct Tag<S: Charter> { .. }` | No |
 | `(HeapStake, u32)` | No |
 | `(s: HeapStake, @(s === x))` | Yes, the second part names `s` |
+| `(k: S::Key, S::Inside<{k}>)` for a parameter `S: Scope` | Yes, and not once `S` is known |
 | `Grant<T, a, f>`, whose only field is a `Holding` as above | No, `a` and `f` are ordinary |
 | `(u32, @(x === y))` for two stakes `x` and `y` | No, the argument is a proposition |
 
@@ -127,16 +132,18 @@ is to proofs.
 
 r[core.type.exact]
 The core defines one inductive type for exact types, of `Type 1`: a name, one exact type
-applied to another, a value of any type of `Type 0`, and a function from the values of any
-type of `Type 0` to exact types. It computes the exact type of a type from the type. The
-name of a declaration is its full path, with the crate, and no two declarations have one
-name. As parts of another type, two types are equal to the core only if their exact types
-are, where they have one, and otherwise if they agree in what [mach.type] compares.
+applied to another, and a value of any type of `Type 0`, given as a function of the named
+parts of the tuple types around it (of `()` where there are none). It computes the exact
+type of a type from the type. The name of a declaration is its full path, with the crate,
+and no two declarations have one name. As parts of another type, two types are equal to
+the core only if their exact types are, where they have one, and otherwise if they agree
+in what [mach.type] compares.
 
 A type parameter that [mach.type.arg] keeps from naming records brings the exact types of
 `a`, of `Snap a` and of `ModelOf a` as logical variables, next to those of
 [core.check.trait](13-core.md), and so does an associated type of one. For an associated
-type with logical parameters each is a function of them. For a parameter that
+type with logical parameters each is a function of them. All are functions of the type that
+holds the named parts of the tuple types around a use. For a parameter that
 takes types of the logic the three are one. A use puts in the exact types of its argument
 `T`, of `Snap T` and of `ModelOf T`, each in the form of [core.type.logical], and is
 rejected if `T` names records. A declaration takes only those that it mentions.
