@@ -4653,6 +4653,121 @@ pub fn run() {}
     assert!(!invalid.status.success() && text(&invalid).contains("member's dependency entry"));
 }
 
+/// `foreign.report`: the header says above each function what its caller
+/// promises, and the trust report has the same words for each function that C
+/// may call, by its name or its address.
+#[test]
+fn the_header_and_the_report_say_what_a_caller_promises() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        "struct list; void list_free(struct list *v, void *ctx, \
+         void (*done)(void *, const unsigned char *));",
+    );
+    w.write(
+        "main.prvb",
+        r#"
+use std::ffi::{CStr, Foreign};
+use std::perm::{Abort, Globals, Heap};
+
+import c "list.h" {
+    pub struct list { pub len: Nat }
+    trusted "ends the list, and calls done once with the same ctx"
+    fn list_free<C>(v: Foreign<list>, ctx: &mut C, done: extern fn(&mut C, &u8));
+}
+
+pub struct Parser { count: u32 }
+#[derive(Copy)]
+pub extern struct Key { letter: char, n: u32 }
+
+pub extern fn mix(x: u32, y: bool) -> u32 { if y { x } else { 0 } }
+pub extern fn fill(_out: &mut [u32], _from: &[u32], _name: &str, _c: &CStr) { }
+pub extern fn first(v: &[u8]) -> &[u8] { &v }
+pub extern fn slot(n: &mut u32, _k: Key) -> &mut u32 { &mut n }
+pub extern fn look(_p: &Parser, _v: &list) needs(&Abort, &Globals) { }
+extern fn seen(_n: &mut u32, _x: &u8) { }
+extern fn never(_n: &mut u32) { }
+pub extern fn finish(v: Foreign<list>, n: &mut u32) needs(Heap) { list_free(v, &mut n, seen) }
+"#,
+    );
+    success(w.run(&[
+        "build",
+        "--emit",
+        "header",
+        "-o",
+        "out.h",
+        "--trust-report",
+        "report.json",
+        "main.prvb",
+    ]));
+    let header = fs::read_to_string(w.0.join("out.h")).unwrap();
+    let (_, functions) = header.split_once("extern \"C\" {\n#endif\n").unwrap();
+    let (functions, _) = functions.split_once("#ifdef").unwrap();
+    // a function that asks for nothing of its own has no comment
+    let expected = r#"uint32_t mix(uint32_t x, bool y);
+/* The caller promises:
+ * - `out` points to as many valid values as its length says; nothing else reads or writes it during the call.
+ * - `from` points to as many valid values as its length says; nothing writes to it during the call.
+ * - `name` points to as many bytes of valid UTF-8 as its length says; nothing writes to it during the call.
+ * - `c` points to a text that ends with a zero byte; nothing writes to it during the call.
+ * - No argument overlaps one that may be written to or is given away.
+ */
+void fill(uint32_t *out, size_t out_len, const uint32_t *from, size_t from_len, const char *name, size_t name_len, const char *c);
+/* The caller promises:
+ * - `v` points to as many valid values as its length says; nothing writes to it during the call.
+ * - What is said above of the call holds for as long as the result is used.
+ */
+Slice_u8 first(const uint8_t *v, size_t v_len);
+/* The caller promises:
+ * - `n` points to a valid value; nothing else reads or writes it during the call.
+ * - `k` has a valid value in each field.
+ * - What is said above of the call holds for as long as the result is used, which then points to valid values.
+ */
+uint32_t *slot(uint32_t *n, Key k);
+/* The caller promises:
+ * - `p` points to a live object that this library gave out; nothing writes to it during the call.
+ * - `v` points to a live object; nothing but its own library writes to it during the call.
+ * - The program may be ended during the call.
+ * - The library's global variables may be used during the call.
+ */
+void look(const struct Parser *p, const struct list *v);
+/* The caller promises:
+ * - `v` points to a live object that the caller hands over and does not use afterwards.
+ * - `n` points to a valid value; nothing else reads or writes it during the call.
+ * - No argument overlaps one that may be written to or is given away.
+ * - Memory may be allocated and freed during the call and at any time after it.
+ */
+void finish(struct list *v, uint32_t *n);
+"#;
+    assert_eq!(functions, expected);
+
+    let report: Value =
+        serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+    let callers = report["foreign_callers"].as_array().unwrap();
+    let names: Vec<_> = callers.iter().map(|c| c["symbol"].as_str()).collect();
+    // C has the address of `seen`, and no way to call `never`
+    let exported = ["mix", "fill", "first", "slot", "look", "finish"];
+    assert_eq!(
+        names.iter().flatten().copied().collect::<Vec<_>>(),
+        exported
+    );
+    assert_eq!(names.len(), exported.len() + 1);
+    let seen = callers.iter().find(|c| c["symbol"].is_null()).unwrap();
+    assert_eq!(seen["name"], "main::seen");
+    assert_eq!(seen["evidence"], "assumed");
+    assert_eq!(seen["promises"][0]["parameter"], "_n");
+    for c in callers.iter().filter(|c| c["symbol"].is_string()) {
+        for p in c["promises"].as_array().unwrap() {
+            assert!(functions.contains(p["says"].as_str().unwrap()), "{p}");
+        }
+    }
+    let imported = report["assumptions"].as_array().unwrap();
+    let imported = imported.iter().find(|a| a["name"] == "main::list_free");
+    let imported = imported.unwrap();
+    assert_eq!(imported["prototype_evidence"], "compiler");
+    assert_eq!(imported["evidence"], "assumed");
+}
+
 /// `foreign.report`: `trusted` before a struct of an import is a claim that
 /// nobody checks, so a report lists it and a dependency needs approval for it.
 #[test]

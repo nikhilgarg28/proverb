@@ -672,6 +672,37 @@ pub fn namespace_types(p: &Program, text: &str) -> String {
     }
     out
 }
+/// What every caller promises (`foreign.caller`, 5 and 6), said once.
+const CALLERS: &str = "\
+/* Nothing checks a call from C. The comment above a function says what its
+ * caller promises. Every caller also promises that:
+ * - this holds against every thread, and what another thread did to the
+ *   arguments before the call is complete and visible;
+ * - a call stays on one thread until it returns, is not made from a signal
+ *   handler, and its thread is not cancelled before that;
+ * - the library stays loaded while one of its functions or threads runs, and
+ *   until each thread that called it has ended;
+ * - after `fork`, the child calls no function of this library before it runs
+ *   another program.
+ */
+";
+/// What a caller of one function promises, above its prototype
+/// (`foreign.report`).
+fn promises(declared: Option<&ExportSignature>, names: &[String], out: &mut String) {
+    let Some(d) = declared.filter(|d| !d.promises.is_empty()) else {
+        return;
+    };
+    out.push_str("/* The caller promises:\n");
+    for p in &d.promises {
+        // a type of the source may hold a comment
+        let says = p.says.replace("*/", "* /");
+        match p.of {
+            Some(at) => writeln!(out, " * - `{}` {says}.", names[at]).unwrap(),
+            None => writeln!(out, " * - {says}").unwrap(),
+        }
+    }
+    out.push_str(" */\n");
+}
 /// A standalone C header: named functions, published type aliases, and their
 /// complete layout dependencies. No bodies or private function declarations.
 pub fn header(p: &Program) -> Result<String> {
@@ -752,16 +783,19 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     type_aliases(p, &mut out);
     published_aliases(p, &mut out);
     borrowed_types(p, &mut out);
+    if p.functions
+        .iter()
+        .any(|f| matches!(f.linkage, Linkage::Export(_)))
+    {
+        out.push_str(CALLERS);
+    }
     out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     for f in &p.functions {
         if let Linkage::Export(name) = &f.linkage {
             let names = declared_names(p, f, name);
-            writeln!(
-                out,
-                "{};",
-                signature(p, f, name, &names, p.header.functions.get(name))
-            )
-            .unwrap();
+            let declared = p.header.functions.get(name);
+            promises(declared, &names, &mut out);
+            writeln!(out, "{};", signature(p, f, name, &names, declared)).unwrap();
         }
     }
     out.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");

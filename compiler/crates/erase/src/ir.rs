@@ -269,11 +269,22 @@ pub struct ExportResult {
     /// The struct that holds a borrowed slice or text (`foreign.names`).
     pub view: Option<String>,
 }
+/// A promise that C makes when it calls a defined `extern fn`
+/// (`foreign.caller`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Promise {
+    /// The parameter that `says` is about, by position, a receiver first. A
+    /// promise about the whole call has none and is a sentence.
+    pub of: Option<usize>,
+    pub says: String,
+}
 /// How C declares an exported function.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ExportSignature {
     pub params: Vec<ExportParam>,
     pub result: ExportResult,
+    /// What a caller promises, which the header says above the function.
+    pub promises: Vec<Promise>,
 }
 /// What the C header takes from the source of a program's exports. Nothing
 /// else depends on it.
