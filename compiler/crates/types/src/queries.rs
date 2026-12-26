@@ -1220,7 +1220,7 @@ fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
 
 /// Whether trait `id` requires `wanted` of its receiver, itself or
 /// through its supertraits (`Corp: Typed`).
-fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
+pub(crate) fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
     id == wanted
         || depth < 32
             && sigs.traits.get(&id).is_some_and(|t| {
@@ -1695,11 +1695,7 @@ pub(crate) struct Asked {
 }
 
 /// The first of the asked classes that `t` is not known to have.
-fn missing_class(
-    env: &mut Environment<'_>,
-    t: &model::Ty,
-    asked: Asked,
-) -> Result<Option<Class>> {
+fn missing_class(env: &mut Environment<'_>, t: &model::Ty, asked: Asked) -> Result<Option<Class>> {
     if asked.copy || asked.discard {
         let c = env.classes(t)?;
         if asked.copy && !c.copy {

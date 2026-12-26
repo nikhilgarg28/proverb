@@ -5981,6 +5981,7 @@ partial def anyPattern (p : Nat) (t : Ty) (mode : Mode) (alias : Option String) 
       kind := kind
       copyClass := flags &&& hiddenCopy != 0
       maybeLinear := flags &&& hiddenLinear != 0
+      maybeLocal := flags &&& hiddenLocal != 0
       logical := flags &&& hiddenLogical != 0 }
     let entry : Nat × Ty × Nat × Nat × Bool := (first + i, any, i, scopeNode, false)
     modify fun st => { st with opened := st.opened.push g }
@@ -6307,12 +6308,15 @@ def anyWitnesses (w : World) : B Unit := do
     -- an argument already reported, or a witness nothing fixed
     if ws.any (fun t => match t with | .var _ | .unknown | .error => true | _ => false) ||
         (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
-    let mut classes : List (Ty × Bool × Bool) := []
+    let mut classes : List (Ty × Queries.Asked) := []
     let mut required : Array TraitApplication := #[]
     let mut fixed : Array (Ty × Ty) := #[]
     for (h, i) in binders.zipIdx do
       let .hidden entries flags := h | continue
-      classes := classes ++ [(ws[i]!, flags &&& hiddenCopy != 0, flags &&& hiddenLinear == 0)]
+      let copy := flags &&& hiddenCopy != 0
+      let discard := flags &&& hiddenLinear == 0
+      let send := flags &&& hiddenLocal == 0
+      classes := classes ++ [(ws[i]!, ({copy, discard, send} : Queries.Asked))]
       for e in entries do
         match e with
         | .trait key args =>
@@ -7267,6 +7271,7 @@ def defaultErrors (w : World) (sc : TyScope) (own : Nat) (bounds : Array TraitAp
       let goals := required.map fun b => {b with receiver := ty, arguments := b.arguments.map (·.subst place)}
       let mut copy := false
       let mut discard := true
+      let mut send := !g.maybeLocal
       for b in g.boundNodes do
         let some path := f.child b "PathType" | continue
         let some tok := (segments f path).1.back? | continue
@@ -7274,9 +7279,11 @@ def defaultErrors (w : World) (sc : TyScope) (own : Nat) (bounds : Array TraitAp
         | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true
         | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
           if f.has b "Question" then discard := false
+        | some (.builtin _ "Send") | some (.planned _ "Send") =>
+          if f.has b "Question" then send := false
         | _ => pure ()
       if traitScope && i == 0 then discard := false
-      match Queries.checkRequirements w sc declared [(ty, copy, discard)] goals with
+      match Queries.checkRequirements w sc declared [(ty, {copy, discard, send})] goals with
       | .ok (some _) => out := out.push ("P0225", d)
       | _ => pure ()
   return out
@@ -7338,7 +7345,7 @@ def params (gs : Array Generic) (ts : List Ty) : List Nat :=
 def traitScope (w : World) (key : String) : Option (Nat × Nat × TyScope) := do
   let (fi, decl) ← w.locate key
   let gs := genericsOf w fi decl
-  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key}
   let selfApp : TraitApplication :=
     {key, receiver := .param 0, arguments := (Array.range gs.size).map (fun i => .param (i+1))}
   let sc : TyScope := {file := fi, generics := #[selfParam] ++ gs, selfTy := some (.param 0),
@@ -8216,6 +8223,32 @@ partial def logicalArgErrors (w : World) (sc : TyScope) (found : String → Opti
     out := out.push (f.line n)
   return out
 
+/-- A mark `?Send` and a trait that do not fit together (`types.class.send`):
+a bound of a marked parameter, associated type or `Self` whose own trait
+takes only types with `Send`, and an implementation of such a trait for a
+type without it. -/
+def sendErrors (w : World) : Array (Nat × Nat) := Id.run do
+  let mut out := #[]
+  -- the bounds beside a mark
+  for fi in [:w.files.size] do
+    let tf := w.files[fi]!
+    let f := tf.src
+    for n in [:f.elems.size] do
+      if f.kind n != "Bounds" then continue
+      let nodes := (f.nodes n).filter (f.kind · == "Bound")
+      if !markedSend tf nodes then continue
+      for b in nodes do
+        let some path := f.child b "PathType" | continue
+        let some (.item key) := (segments f path).1.back?.bind (tf.names[·]?) | continue
+        if w.kinds[key]? == some "TraitItem" && !traitLocal w key then out := out.push (fi, b)
+  for i in w.instances do
+    if traitLocal w i.application.key || hasLogicalIndices w i.application.receiver then continue
+    let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
+    if let .ok (some (.send _)) :=
+        Queries.checkRequirements w sc (boundsOf w sc) [(i.application.receiver, {send := true})] #[] then
+      out := out.push (i.file, i.node)
+  return out
+
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
@@ -8230,7 +8263,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let some path := f.child n "PathType" | continue
       let some name := (segments f path).1.back? | continue
       let isClass := match tf.names[name]? with
-        | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard"].contains name
+        | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard","Send"].contains name
         | _ => false
       if !isClass then continue
       for args in (f.nodes path).flatMap (fun c => if f.kind c == "PathSeg" then f.nodes c else #[c]) do
@@ -8391,12 +8424,13 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   for (key, kind) in w.kinds.toList do
     if kind != "TraitItem" then continue
     let some (fi, decl) := w.locate key | continue
-    let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+    let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key}
     let sc : TyScope := {file := fi, generics := #[selfParam] ++ genericsOf w fi decl, selfTy := some (.param 0)}
     for (code, pos) in defaultErrors w sc 1 (boundsOf w sc) true do
       out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
     -- A prerequisite the trait's interface cannot carry: not a trait (but
-    -- `Logical` on a logical trait), or written `?`, `!` or with indices.
+    -- `Logical` on a logical trait), or written `?` (but `?Send`), `!` or with
+    -- indices.
     -- Rejected on an unused trait too, so that no class silently drops out
     -- of the interface; the first such is reported.
     let tf := w.files[fi]!
@@ -8410,7 +8444,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
           | some (.item k) => w.kinds[k]? == some "TraitItem"
           | some (.builtin _ "Logical") | some (.planned _ "Logical") => logical
           | _ => false
-        !(supported && !f.has b "Question" && !f.has b "Bang" &&
+        !((supported && !f.has b "Question" || markedSend tf #[b]) && !f.has b "Bang" &&
           (path.bind (f.child · "ValueArgs")).isNone)
       if let some b := bad then
         out := out.modify fi fun r => {r with errors := r.errors.push ("P0225", f.line b)}
@@ -8435,6 +8469,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         (ttf.src.child d "Ident").map ttf.src.text == some name) | continue
       let mut copy := false
       let mut discard := true
+      let mut send := true
       for b in ((ttf.src.child d "Bounds").map ttf.src.nodes).getD #[] do
         if ttf.src.kind b != "Bound" then continue
         let some path := ttf.src.child b "PathType" | continue
@@ -8443,8 +8478,10 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true
         | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
           if ttf.src.has b "Question" then discard := false
+        | some (.builtin _ "Send") | some (.planned _ "Send") =>
+          if ttf.src.has b "Question" then send := false
         | _ => pure ()
-      if !copy && !discard then continue
+      if !copy && !discard && !send then continue
       let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
       let ty := readTy w sc v
       -- a value with logical type indices, as `Alive(k)`, is not
@@ -8455,10 +8492,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
           "logical type-index identity is not represented by the runtime reference", true)
         out := out.modify i.file fun r => { r with skipped := r.skipped.push skipped }
         continue
-      match Queries.checkRequirements w sc (boundsOf w sc) [(ty, copy, discard)] #[] with
-      | .ok (some (.copy _)) | .ok (some (.discard _)) =>
+      match Queries.checkRequirements w sc (boundsOf w sc) [(ty, {copy, discard, send})] #[] with
+      | .ok (some (.copy _)) | .ok (some (.discard _)) | .ok (some (.send _)) =>
         out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
       | _ => pure ()
+  for (fi, pos) in sendErrors w do
+    out := out.modify fi fun r => {r with errors := r.errors.push ("P0225", w.files[fi]!.src.line pos)}
   for (fi, code, pos) in memberErrors w tb do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   for (fi, pos) in externTypeErrors w do

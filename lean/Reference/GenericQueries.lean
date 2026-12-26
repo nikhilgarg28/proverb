@@ -39,6 +39,13 @@ structure BuildState where
 private def start (w : World) : BuildState := {logicalAt := fun key =>
   ((w.adts[key]?).map fun a => a.generics.toList.map (·.kind == .logical)).getD []}
 
+/-- The classes that a type argument is asked for. -/
+structure Asked where
+  copy : Bool := false
+  discard : Bool := false
+  send : Bool := false
+  deriving BEq, Inhabited, Repr
+
 abbrev Build := StateT BuildState (Except String)
 private def require (d : Dependency) : Build Unit :=
   modify fun s => {s with pending := d :: s.pending}
@@ -122,6 +129,7 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
     if g.kind != .type then return {name := parameter false i,copy := true,discard := true}
     let mut copy := false
     let mut discard := true
+    let mut send := !g.maybeLocal
     for b in g.boundNodes do
       let some path := f.child b "PathType" | continue
       let some tok := (segments f path).1.back? | continue
@@ -129,8 +137,10 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
       | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true
       | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
         if f.has b "Question" then discard := false
+      | some (.builtin _ "Send") | some (.planned _ "Send") =>
+        if f.has b "Question" then send := false
       | _ => pure ()
-    return {name := parameter false i,copy := copy || g.copyClass,discard := discard && !g.maybeLinear}
+    return {name := parameter false i,copy := copy || g.copyClass,discard := discard && !g.maybeLinear,send}
 
 /-- Every written requirement is represented or stops the affected component.
 An unsupported candidate is never dropped so that another candidate can win.
@@ -145,7 +155,7 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
     let some path := f.child b "PathType" | throw "unrepresented bound"
     let some tok := (segments f path).1.back? | throw "unnamed bound"
     let isClass := match tf.names[tok]? with
-      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard"].contains name ||
+      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard","Send"].contains name ||
         (logical && name == "Logical" && !f.has b "Question" && !f.has b "Bang")
       | _ => false
     if isClass then
@@ -189,18 +199,20 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
     result := result ++ (← bounds w sc (readTy w sc r) nodes false)
   return result
 
-private def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
+private def associatedClass (w : World) (fi n : Nat) : Asked := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
   let mut copy := false
   let mut discard := true
+  let mut send := true
   for b in ((f.child n "Bounds").map f.nodes).getD #[] do
     let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
     match name with
     | some (.builtin _ "Copy") | some (.planned _ "Copy") => copy := true
     | some (.builtin _ "Discard") | some (.planned _ "Discard") => if f.has b "Question" then discard := false
+    | some (.builtin _ "Send") | some (.planned _ "Send") => if f.has b "Question" then send := false
     | _ => pure ()
-  return (copy,discard)
+  return {copy,discard,send}
 
 /-- Only concrete receivers that carry their own logical evidence. -/
 private partial def logicalReceiver (w : World) : Ty → Bool
@@ -272,7 +284,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
   let gs := genericsOf w fi n
   if gs.any (·.kind matches .const | .other) then throw "unrepresented const parameter of a trait"
   let ps ← parameters w fi gs
-  let selfParam : Generic := {decl := f.elems.size,name := "Self",kind := .type}
+  let selfParam : Generic := {decl := f.elems.size,name := "Self",kind := .type, maybeLocal := traitLocal w key}
   let selfApp : TraitApplication := {
     key,receiver := .param 0
     arguments := (Array.range gs.size).map (fun i => .param (i+1))}
@@ -288,6 +300,8 @@ private def readTrait (w : World) (key : String) : Build Unit := do
           (fun c => f.kind c == "ValueArgs" || (f.child c "GenericArgs").isSome)) then
         throw "unrepresented Logical requirement"
       logicalSelf := true
+    | some (.builtin _ "Send") =>
+      if !f.has b "Question" then throw "unrepresented trait Self class requirement"
     | some (.builtin ..) | some (.planned ..) => throw "unrepresented trait Self class requirement"
     | _ => supers := supers.push b
   let inherited ← bounds w sc (.param 0) supers true
@@ -311,12 +325,12 @@ private def readTrait (w : World) (key : String) : Build Unit := do
       throw "unrepresented associated declaration"
     let some tok := f.child a "Ident" | throw "unnamed associated type"
     let name := f.text tok
-    let (copy,discard) := associatedClass w fi a
+    let {copy,discard,send} := associatedClass w fi a
     let receiver := Ty.assoc key name (.param 0 :: selfApp.arguments.toList)
     let promised ← bounds w sc receiver (((f.child a "Bounds").map f.nodes).getD #[]) true
-    associated := associated ++ [{name,copy,discard,bounds := promised : Proverb.AssociatedDecl}]
+    associated := associated ++ [{name,copy,discard,send,bounds := promised : Proverb.AssociatedDecl}]
   modify fun s => {s with program := {s.program with traits := s.program.traits ++ [
-    {name := traitName key,parameters := ps,bounds := inherited ++ ordinary,associated,typed := isTyped w key}]}}
+    {name := traitName key,send := !traitLocal w key,parameters := ps,bounds := inherited ++ ordinary,associated,typed := isTyped w key}]}}
   -- Scan all implementations of this declaration, including unused ones.
   for (source,n) in w.implSites.getD key #[] do
     let f := w.files[source]!.src
@@ -420,8 +434,10 @@ private def readData (w : World) (key : String) : Build Unit := do
   let fields := (a.fields.toList.filter (!·.logical)).map (fun f => (f.name,f.ty)) ++
     a.variants.toList.flatMap (fun (v,ts) => ts.zipIdx.map (fun (t,i) => (s!"{v}:{i}",t)))
   let fields ← fields.mapM fun (n,t) => do return (n,← encode false t)
+  -- a permission is over its type arguments (`types.owner`)
+  let over : Proverb.Over := if hasClass w a.file a.node "Phantom" then .arguments else .nothing
   modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
-    parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
+    oneThread := w.lang.get? "one_thread" == some key,over,parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
 
 private partial def finish (w : World) : Build Unit := do
   let s ← get
@@ -438,24 +454,24 @@ private partial def finish (w : World) : Build Unit := do
         s.program.structs ++ [{name := numberName n,fields := [],copy := true,plain := true}]}}
     | .array =>
       -- its classes are its elements'
-      let ps := (List.range 2).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
+      let ps := (List.range 2).map fun i => ({name := parameter false i,discard := false,send := false} : Proverb.TypeParameter)
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {
           name := arrayName,fields := [("0",.param (parameter false 0))],copy := true,plain := true}}]}}
     | .arrow =>
       -- Logical functions retain the domain and codomain for matching.
       -- Their representation has no runtime fields or class requirements.
-      let ps := (List.range 2).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
+      let ps := (List.range 2).map fun i => ({name := parameter false i,discard := false,send := false} : Proverb.TypeParameter)
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {name := "source arrow",fields := [],copy := true}}]}}
     | .tuple n =>
-      let ps := (List.range n).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
+      let ps := (List.range n).map fun i => ({name := parameter false i,discard := false,send := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {name := tupleName n,fields := fs,copy := true,plain := true}}]}}
     | .entry gives =>
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
-        {parameters := [{name := parameter false 0,discard := false}]
+        {parameters := [{name := parameter false 0,discard := false,send := false}]
          definition := {name := entryName gives,fields := [("0",.param (parameter false 0))]
                         copy := true,plain := true}}]}}
     finish w
@@ -497,6 +513,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
     finish w
     return ({parameters := ps,bounds := requirements},args,goals)
   let ((s,args,goals),state) ← run.run (start w)
+  let state := {state with program := Proverb.Generics.withReached state.program}
   Proverb.Generics.coherent state.program.impls
   if requiresItself state.program then throw "a trait requires itself"
   -- an associated type defined against its rule is not worked out
@@ -603,7 +620,7 @@ private partial def methodHeaders (w : World) (pending seen : List String) : Bui
   let f := w.files[fi]!.src
   let gs := genericsOf w fi n
   let selfParam : Generic := {
-    decl := f.elems.size, name := "Self", kind := .type
+    decl := f.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key
     boundNodes := ((f.child n "Bounds").map f.nodes).getD #[]}
   let selfApp : TraitApplication := {
     key, receiver := .param 0
@@ -708,13 +725,14 @@ inductive RequirementFailure where
   | typeArgument (index : Nat)
   | copy (index : Nat)
   | discard (index : Nat)
+  | send (index : Nat)
   | bound (index : Nat)
   deriving BEq, Inhabited, Repr
 
 /-- A missing requirement is distinct from unsupported query metadata.
 Only a completely validated component can return a negative requirement verdict. -/
 def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
-    (arguments : List (Ty × Bool × Bool)) (required : Array TraitApplication) :
+    (arguments : List (Ty × Asked)) (required : Array TraitApplication) :
     Except String (Option RequirementFailure) := do
   if arguments.isEmpty && required.isEmpty then return none
   let inputs := arguments.map (·.1)
@@ -725,12 +743,14 @@ def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitAppli
     | _ => false)
   let check (omitDeclared : Bool) : Except String (Option RequirementFailure) := do
     let (program,s,types,goals) ← build w inputs scope declared required omitDeclared
-    for ((t,(_,copy,discard)),i) in (types.zip arguments).zipIdx do
+    for ((t,(_,asked)),i) in (types.zip arguments).zipIdx do
       if !(Proverb.Generics.wellFormed program s t).isOk then return some (.typeArgument i)
-      if copy || discard then
+      if asked.copy || asked.discard then
         let c ← Proverb.Generics.classes program s [] t
-        if copy && !c.copy then return some (.copy i)
-        if discard && !c.discard then return some (.discard i)
+        if asked.copy && !c.copy then return some (.copy i)
+        if asked.discard && !c.discard then return some (.discard i)
+      if asked.send then
+        if !(← Proverb.Generics.hasSend program (program.reached.getD []) s t) then return some (.send i)
     for (goal,i) in goals.zipIdx do
       if !(Proverb.Generics.evidence program s goal).isOk then return some (.bound i)
     return none
@@ -744,7 +764,7 @@ def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitAppli
 /-- Instantiate this implementation's prerequisites in the caller's scope.
 The receiver match alone is insufficient evidence for any bound. -/
 def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInstance) (receiver : Ty) :
-    Except String (List (Ty × Bool × Bool) × Array TraitApplication) := do
+    Except String (List (Ty × Asked) × Array TraitApplication) := do
   if (w.files[candidate.file]!.src.child candidate.node "WhereClause").isSome ||
       !candidate.application.arguments.isEmpty || hasLogicalIndices w receiver then
     throw "unrepresented comparison implementation prerequisites"
@@ -766,7 +786,7 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
   let subst := args.toArray
   let required := (boundsOf w sc).map fun b => {b with
     receiver := b.receiver.subst subst, arguments := b.arguments.map (·.subst subst)}
-  return ((args.zip ps).map (fun (t,p) => (t,p.copy,p.discard)), required)
+  return ((args.zip ps).map (fun (t,p) => (t,({copy := p.copy,discard := p.discard,send := p.send} : Asked))), required)
 
 private def applicationRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
@@ -779,7 +799,7 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
   discard <| validate.run (start w)
   let ps ← parameters w calleeScope.file calleeScope.generics
   let ps := ps.zipIdx.map fun (p,i) => {p with discard := if traitScope && i == 0 then false else p.discard}
-  let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,p.copy,p.discard)
+  let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,({copy := p.copy,discard := p.discard,send := p.send} : Asked))
   -- every type meets `Model` (`types.logical.model`): it asks nothing
   let required := (requirements.filter fun b => !metByEvery w b.key).map fun b => {b with
     receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
@@ -802,7 +822,7 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
   -- every implementation of Model into the source query. The caller
   -- still checks the selected implementation's trait prerequisites.
   if pending.isEmpty && !arguments.isEmpty && arguments.all (fun
-      | (.assoc key "M" [.param i], false, false) =>
+      | (.assoc key "M" [.param i], {copy := false, discard := false, send := _}) =>
         w.lang.get? "model" == some key && scope.generics[i]?.any (·.kind == .type)
       | _ => false) then return none
   checkRequirements w scope declared arguments pending

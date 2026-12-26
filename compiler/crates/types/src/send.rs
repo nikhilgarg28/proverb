@@ -79,7 +79,14 @@ pub(crate) fn reach_all(sigs: &mut Sigs) {
             }
             let mut found = old.clone();
             for &t in parts {
-                reach(&mut sigs.interner, &table, &members, t, &mut vec![], &mut found);
+                reach(
+                    &mut sigs.interner,
+                    &table,
+                    &members,
+                    t,
+                    &mut vec![],
+                    &mut found,
+                );
             }
             if found.one_thread || found.parts.len() > LIMIT {
                 found = Reached {
@@ -230,6 +237,13 @@ fn hides(store: &Interner, t: Ty) -> bool {
 /// without it.
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
+    let implied = |all: &[TraitApplication], b: &TraitApplication| {
+        all.iter().any(|a| {
+            a.receiver == b.receiver
+                && a.interface != b.interface
+                && crate::queries::requires_trait(sigs, a.interface, b.interface, 0)
+        })
+    };
     let bounds = |file, generics: &[Generic], bounds: &[TraitApplication], own, out: &mut _| {
         for b in bounds {
             let Kind::Param(i) = sigs.interner.global_kind(b.receiver) else {
@@ -237,13 +251,27 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             };
             let g = generics.get(i as usize).filter(|g| g.maybe_local);
             if let Some(g) = g.filter(|_| i as usize >= own) {
-                beside_mark(reader, sigs, file, &g.name, &g.bound_nodes, b, out);
+                beside_mark(
+                    reader,
+                    sigs,
+                    file,
+                    &g.name,
+                    &g.bound_nodes,
+                    (b, implied(bounds, b)),
+                    out,
+                );
             }
         }
     };
     for i in sigs.pending_ids() {
         let f = &sigs.fns[i];
-        bounds(f.file, &f.generics, &f.bounds, f.inherited_generics, &mut out);
+        bounds(
+            f.file,
+            &f.generics,
+            &f.bounds,
+            f.inherited_generics,
+            &mut out,
+        );
     }
     for id in sigs.pending_adts() {
         let a = &sigs.adts[&id];
@@ -257,15 +285,32 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             let bounds = bounds.filter(|b| b.kind() == K::Bound);
             bounds.map(|b| b.index()).collect()
         };
-        let own = t.bounds.iter().filter(|b| {
-            t.local && sigs.interner.global_kind(b.receiver) == Kind::Param(0)
-        });
+        let own = t
+            .bounds
+            .iter()
+            .filter(|b| t.local && sigs.interner.global_kind(b.receiver) == Kind::Param(0));
         for b in own {
-            beside_mark(reader, sigs, t.file, "Self", &written(t.node), b, &mut out);
+            beside_mark(
+                reader,
+                sigs,
+                t.file,
+                "Self",
+                &written(t.node),
+                (b, implied(&t.bounds, b)),
+                &mut out,
+            );
         }
         for a in t.associated.iter().filter(|a| !a.send) {
             for b in &a.bounds {
-                beside_mark(reader, sigs, t.file, &a.name, &written(a.node), b, &mut out);
+                beside_mark(
+                    reader,
+                    sigs,
+                    t.file,
+                    &a.name,
+                    &written(a.node),
+                    (b, implied(&a.bounds, b)),
+                    &mut out,
+                );
             }
         }
         let mut generics = vec![crate::items::self_generic(t.local)];
@@ -303,7 +348,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 crate::founded::header(reader, imp.file, imp.node),
                 "a value of this type may have to stay on one thread",
             )
-            .help(format!("declare the trait as `trait {name}: ?Send` to allow such types"));
+            .help(format!(
+                "declare the trait as `trait {name}: ?Send` to allow such types"
+            ));
             out.push((imp.file, pointed(reader, imp.file, d, interface, tr.file)));
         }
     }
@@ -325,7 +372,11 @@ fn pointed(
     if declared == file {
         return d.also(at, label);
     }
-    d.related(&reader.unrecorded().world.file(declared).source(), at, label)
+    d.related(
+        &reader.unrecorded().world.file(declared).source(),
+        at,
+        label,
+    )
 }
 
 /// Refuse the bound `b` of `name`, which is marked `?Send`, where the trait
@@ -336,7 +387,7 @@ fn beside_mark(
     file: FileId,
     name: &str,
     written: &[u32],
-    b: &TraitApplication,
+    (b, implied): (&TraitApplication, bool),
     out: &mut Vec<(FileId, Diagnostic)>,
 ) {
     let Some(tr) = sigs.traits.get(&b.interface).filter(|t| !t.local) else {
@@ -347,8 +398,11 @@ fn beside_mark(
         let def = last.and_then(|t| reader.def(file, t.index()));
         def == Some(Def::Item(b.interface))
     });
-    // A bound that comes with a supertrait or from a `where` clause is not
-    // among the parameter's own.
+    // One that another bound implies is that trait's to report, and one of a
+    // `where` clause is shown at the parameter.
+    if node.is_none() && implied {
+        return;
+    }
     let Some(node) = node.or_else(|| written.first().map(|&n| reader.node(file, n))) else {
         return;
     };

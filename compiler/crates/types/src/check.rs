@@ -28,8 +28,8 @@ use crate::items::{
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{
-    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Named, Std,
-    Store, Ty, Types,
+    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List,
+    Named, Std, Store, Ty, Types,
 };
 pub(crate) use by::operation;
 use proverb_resolve::names::Standing;
@@ -14628,7 +14628,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             F::Send(i) => {
                 let ty = self.show(witnesses[i]);
                 (
-                    format!("`{ty}` may have to stay on one thread, and the hidden type has `Send`"),
+                    format!(
+                        "`{ty}` may have to stay on one thread, and the hidden type has `Send`"
+                    ),
                     i,
                 )
             }
@@ -14647,7 +14649,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             F::Discard(_) => format!(
                 "hide a type that may be dropped, or write `?Discard` in the bound of `{name}`"
             ),
-            F::Send(_) => format!("hide a type with `Send`, or write `?Send` in the bound of `{name}`"),
+            F::Send(_) => {
+                format!("hide a type with `Send`, or write `?Send` in the bound of `{name}`")
+            }
             _ => "hide a type that satisfies the bound, or build a different trait value type"
                 .to_string(),
         };

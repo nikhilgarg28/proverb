@@ -245,14 +245,6 @@ so a type may reach itself, and with other arguments each time. So what a
 declaration reaches is worked out once for all its instances, over the
 declarations, and an instance puts its arguments in. -/
 
-/-- What every instance of a declaration reaches: `OneThread`, some of its
-parameters by position, and associated types of what it is given. -/
-structure Reached where
-  oneThread : Bool := false
-  parameters : List Nat := []
-  projections : List Ty := []
-  deriving Repr, BEq, Inhabited
-
 abbrev ReachTable := List (String × Reached)
 
 /-- How many nodes an associated type in the table may have, and how many of
@@ -344,6 +336,12 @@ partial def hasSend (p : Program) (table : ReachTable) (s : Scope) (t : Ty)
     return true
   | _ => return true
 
+def withReached (p : Program) : Program := {p with reached := some (reachTable p)}
+
+def requireSend (p : Program) (s : Scope) (of : String) (t : Ty) : Except String Unit := do
+  let some table := p.reached | return
+  if !(← hasSend p table s t) then throw s!"{of}: Send is required"
+
 def checkArguments (p : Program) (s : Scope) (parameters : List TypeParameter) (args : List Ty) : Except String Types := do
   if parameters.length != args.length then throw "wrong type argument count"
   for (parameter,arg) in parameters.zip args do
@@ -351,6 +349,7 @@ def checkArguments (p : Program) (s : Scope) (parameters : List TypeParameter) (
       let c ← classes p s [] arg
       if parameter.copy && !c.copy then throw s!"{parameter.name}: Copy is required"
       if parameter.discard && !c.discard then throw s!"{parameter.name}: Discard is required"
+    if parameter.send then requireSend p s parameter.name arg
   pure ((parameters.map (·.name)).zip args)
 
 /-- Erased record identities are available to evidence selection and
@@ -481,6 +480,7 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
 partial def applicationWellFormed (p : Program) (s : Scope) (a : TraitApplication) : Except String Unit := do
   let some d := p.traits.find? (·.name == a.name) | throw s!"unknown trait {a.name}"
   wellFormed p s a.receiver
+  if d.send then requireSend p s a.name a.receiver
   for t in a.types do wellFormed p s t
   discard <| checkArguments p s d.parameters a.types
   if a.indices.length != d.indices.length then throw s!"{a.name}: wrong logical argument count"

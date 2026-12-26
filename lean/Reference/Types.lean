@@ -110,6 +110,8 @@ def hiddenLinear : Nat := 1
 def hiddenCopy : Nat := 2
 /-- A type binder's bound includes `Logical`. -/
 def hiddenLogical : Nat := 4
+/-- A type binder's bound includes `?Send`. -/
+def hiddenLocal : Nat := 8
 
 def unit : Ty := .tuple []
 
@@ -168,7 +170,7 @@ partial def Ty.text : Ty → String
   | .arrow a b => s!"({a.text} -> {b.text})"
   | .any bs body => "Any<|" ++ ", ".intercalate (bs.map Ty.text) ++ "| -> " ++ body.text ++ ">"
   | .hidden es flags =>
-    let named := [(hiddenLinear, "linear"), (hiddenCopy, "copy"), (hiddenLogical, "logical")]
+    let named := [(hiddenLinear, "linear"), (hiddenCopy, "copy"), (hiddenLogical, "logical"), (hiddenLocal, "local")]
     let parts := es.map Ty.text ++ (named.filter (fun (bit, _) => flags &&& bit != 0)).map (·.2)
     "hidden(" ++ " + ".intercalate parts ++ ")"
   | .hiddenValue t => "value " ++ t.text
@@ -344,6 +346,9 @@ structure Generic where
   classes, which it has no bound nodes to write -/
   copyClass : Bool := false
   maybeLinear : Bool := false
+  /-- marked `?Send` without a bound node that says it: a hidden type taken
+  apart, and a trait's `Self` (`types.class.send`) -/
+  maybeLocal : Bool := false
   deriving Inhabited
 
 /-- Source visibility, read independently of the resolver. -/
@@ -834,6 +839,21 @@ def resultProofs (f : SFile) (decl : Nat) : Array Nat :=
         | some tuple => ((f.nodes (f.unparenthesized tuple)).map f.unparenthesized).filter
             (f.kind · == "ProofType")
         | none => #[]
+
+/-- Whether `?Send` is among these bounds (`types.class.send`). -/
+def markedSend (tf : TFile) (nodes : Array Nat) : Bool :=
+  let f := tf.src
+  nodes.any fun b => f.has b "Question" &&
+    ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
+      match tf.names[tok]? with
+      | some (.builtin _ "Send") | some (.planned _ "Send") => true
+      | _ => false
+
+/-- Whether a trait marks its `Self`, as in `trait T: ?Send`. -/
+def traitLocal (w : World) (key : String) : Bool :=
+  (w.locate key).any fun (fi, n) =>
+    let tf := w.files[fi]!
+    markedSend tf (((tf.src.child n "Bounds").map tf.src.nodes).getD #[])
 
 /-- Class markers and logical bounds follow resolved declaration identity. -/
 def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
@@ -1373,6 +1393,8 @@ where
       | .builtin _ "Copy" | .planned _ "Copy" => flags := flags ||| hiddenCopy
       | .builtin _ "Discard" | .planned _ "Discard" =>
         if f.has b "Question" then flags := flags ||| hiddenLinear
+      | .builtin _ "Send" | .planned _ "Send" =>
+        if f.has b "Question" then flags := flags ||| hiddenLocal
       | .builtin _ "Logical" | .planned _ "Logical" => flags := flags ||| hiddenLogical
       | _ => pure ()
     let receiver := Ty.bound 0 i
@@ -1397,7 +1419,7 @@ where
           | _ => .unknown
         else readTy w sc a busy
       if let some (fi, _) := w.locate key then
-        let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+        let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key}
         let scope : TyScope := {file := fi, generics := #[selfParam] ++ parameters, selfTy := some (.param 0)}
         for k in [arguments.size:parameters.size] do
           let t := match parameters[k]!.default, parameters[k]!.kind with
@@ -1724,7 +1746,7 @@ def readTraitArguments (w : World) (sc : TyScope) (key : String) (nodes : Array 
   let parameters := traitGenerics w key
   let mut out := nodes.mapIdx fun i n => readTraitArgument w sc parameters[i]? n
   let some (fi, _) := w.locate key | return out
-  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key}
   let scope : TyScope := {file := fi, generics := #[selfParam] ++ parameters, selfTy := some (.param 0)}
   for i in [out.size:parameters.size] do
     let t := match parameters[i]!.default, parameters[i]!.kind with
@@ -1867,7 +1889,7 @@ clause and its supertraits, in the scope of `Self` then its parameters. -/
 def traitRequirements (w : World) (key : String) : Array TraitApplication := Id.run do
   let some (fi, decl) := w.locate key | return #[]
   let gs := genericsOf w fi decl
-  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key}
   let selfApp : TraitApplication :=
     {key, receiver := .param 0, arguments := (Array.range gs.size).map (fun i => .param (i+1))}
   let sc : TyScope := {file := fi, generics := #[selfParam] ++ gs, selfTy := some (.param 0),
@@ -2178,7 +2200,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       | "TraitItem" =>
         let key := keyOf tf n
         let selfParam : Generic :=
-          {decl := f.elems.size, name := "Self", kind := .type, logical := traitLogical w key}
+          {decl := f.elems.size, name := "Self", kind := .type, maybeLocal := traitLocal w key, logical := traitLogical w key}
         let outer := #[selfParam] ++ genericsOf w fi n
         let selfBound : TraitApplication := {
           key := key

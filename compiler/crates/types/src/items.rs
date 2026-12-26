@@ -8,8 +8,8 @@ use crate::count::NoCount;
 use crate::replay::{Reuse, Revisions, SourceCache};
 use crate::revise::{Pending, ReportReads};
 use crate::ty::{
-    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
-    Ty,
+    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List,
+    Std, Store, Ty,
 };
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{
@@ -1967,7 +1967,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let file = self.reader.item(owner).file;
         let mut scope = Vec::new();
         if receiver.is_some() {
-            scope.push(self_generic(false));
+            let item = self.reader.item(owner);
+            let decl = self.reader.node(item.file, item.node);
+            scope.push(self_generic(local_self(self.reader, item.file, decl)));
         }
         scope.extend(params.iter().cloned());
         let mut missing = None;
@@ -2751,7 +2753,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .filter(|b| b.kind() == K::Bound)
                 .map(|b| b.index())
                 .collect();
-            let mut params = vec![self_generic(false)];
+            let decl = self.reader.node(item.file, item.node);
+            let mut params = vec![self_generic(local_self(self.reader, item.file, decl))];
             params.extend(generics_of(self.reader, app.interface));
             let args: Vec<_> = std::iter::once(app.receiver)
                 .chain(app.arguments.iter().copied())

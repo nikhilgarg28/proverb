@@ -847,8 +847,16 @@ fn fields(reader: &Reader<'_>, sigs: &mut Sigs, diags: &mut Vec<(FileId, Diagnos
             }
         };
         // the same generic parameters, classes, bounds and defaults
-        let class =
-            |g: &crate::items::Generic| (g.kind, g.copy, g.maybe_linear, g.maybe_local, g.logical, g.opaque_index);
+        let class = |g: &crate::items::Generic| {
+            (
+                g.kind,
+                g.copy,
+                g.maybe_linear,
+                g.maybe_local,
+                g.logical,
+                g.opaque_index,
+            )
+        };
         let header = if adt.generics.len() != declared.generics.len()
             || adt
                 .generics

@@ -31,7 +31,7 @@ def primitives : List String :=
 def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"),
-   ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
+   ("Copy", "marker"), ("Discard", "marker"), ("Send", "marker"), ("Logical", "marker"),
    ("Literal", "marker"), ("Phantom", "marker"), ("Ambient", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
@@ -44,7 +44,7 @@ def prelude : List (String × String) :=
    ("Result", "result"), ("Ok", "result"), ("Err", "result"),
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
    ("Malloc", "alloc"), ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
-   ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
+   ("Copy", "marker"), ("Discard", "marker"), ("Send", "marker"), ("Drop", "marker"), ("Logical", "marker"),
    ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
