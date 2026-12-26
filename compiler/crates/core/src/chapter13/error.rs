@@ -277,6 +277,9 @@ pub enum Cause {
     ReturnGuarantee,
     PermissionType,
     RecordIndices,
+    /// Function pointer types that differ only in the proofs that a call
+    /// takes and gives.
+    PointerProofs,
     /// An erased function that can reach a cycle, possibly indirectly.
     ErasedCycle(String),
     FieldIndex(Box<FieldIndex>),

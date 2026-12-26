@@ -1,0 +1,8 @@
+exit: 1
+error[P0200]: the pointer's type does not state the same proofs as the function's
+ --> app/main.prvb:6:5
+  |
+6 |     call(digit)
+  |     ^^^^^^^^^^^ here
+help: Write the propositions in the `needs` and `gives` of the pointer type as the function has them.
+

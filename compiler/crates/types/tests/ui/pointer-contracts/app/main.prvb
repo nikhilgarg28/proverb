@@ -25,6 +25,13 @@ fn other() { let _t: fn(u32) -> u32 needs(&Heap) = tick; }
 // rejected: entries that a pointer type cannot say
 fn mentions() { let _t: fn(u32) -> u32 needs(@(1 < 10)) = below; }
 fn labels() { let _t: fn(u32) -> u32 needs(@(1 < 2), @(1 < 2)) = linked; }
+fn about(n: u32) -> u32 gives(@(n === n)) { n }
+fn earlier(n: u32) -> u32 gives(p: @(1 < 2), @(p === p)) { n }
+fn argued() { let _t: fn(u32) -> u32 gives(@(1 < 2)) = about; }
+fn labelled() { let _t: fn(u32) -> u32 gives(@(1 < 2), @(1 < 2)) = earlier; }
+// accepted: a proof about the result, which both types name
+fn digit(n: u32) -> (r: u32) gives(@(r < 10)) { n % 10 }
+fn result_named() { let _t: fn(u32) -> (r: u32) gives(@(r < 10)) = digit; }
 // rejected: a closure where the type has entries
 fn closure() { let _t: fn(u32) -> u32 needs(&Abort) = |n: u32| n; }
 // rejected: too many entries, one by name, and one as an argument

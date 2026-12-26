@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: no fact in scope proves what this needs
+ --> app/main.prvb:2:53
+  |
+2 | fn call(p: fn(u32) -> u32 needs(@(4 < 3))) -> u32 { p(3) }
+  |                                                     ^ here
+  |
+  = the facts in scope do not imply it; state the step with `by` or as a named fact
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

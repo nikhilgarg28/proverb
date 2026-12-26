@@ -55,7 +55,10 @@ impl<'r> Fcx<'_, 'r> {
         let mut names: Vec<(u32, &str, &str)> = (f.params.iter())
             .map(|p| (p.decl, "parameter", p.name.as_str()))
             .collect();
-        for entry in crate::items::contract_entries(decl, K::Needs) {
+        for entry in [K::Needs, K::Gives]
+            .into_iter()
+            .flat_map(|clause| crate::items::contract_entries(decl, clause))
+        {
             if let Some(name) = entry.child(K::Ident) {
                 names.push((name.index(), "entry", name.text(text)));
             }

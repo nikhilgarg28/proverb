@@ -1854,6 +1854,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let mut error = CoreError::new(rule, detail());
         if apart_from_indices(actual, expected) {
             error = error.because(Cause::RecordIndices);
+        } else if apart_from_proofs(actual, expected) {
+            error = error.because(Cause::PointerProofs);
         }
         Err(error)
     }
@@ -5203,6 +5205,32 @@ fn apart_from_indices(a: &Ty, b: &Ty) -> bool {
         ) => r#trait == t && name == n && all(args, ys),
         (Ty::Tuple { elems, .. }, Ty::Tuple { elems: ys, .. }) => all(elems, ys),
         _ => a == b,
+    }
+}
+
+/// Two function pointer types that differ, if at all, in the propositions
+/// that their parameters and results prove.
+fn apart_from_proofs(a: &Ty, b: &Ty) -> bool {
+    fn all(xs: &[Ty], ys: &[Ty]) -> bool {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y))
+    }
+    fn same(x: &Ty, y: &Ty) -> bool {
+        match (x, y) {
+            (Ty::Logical { .. }, Ty::Logical { .. }) => true,
+            (Ty::Tuple { elems, .. }, Ty::Tuple { elems: ys, .. }) => all(elems, ys),
+            _ => x == y,
+        }
+    }
+    match (a, b) {
+        (
+            Ty::FnPtr { modes, params, ret },
+            Ty::FnPtr {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+        ) => modes == ms && all(params, ps) && same(ret, r),
+        _ => false,
     }
 }
 

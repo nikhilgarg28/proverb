@@ -1338,7 +1338,17 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                             };
                             params.push(self.mk(Kind::Lent(inner, mutable)));
                         }
-                        k if is_type_node(k) && after_arrow => result = Some(self.ty(c)),
+                        k if is_type_node(k) && after_arrow => {
+                            // `-> (r: u32)` is a `u32` with a name
+                            let mut parts = c.children().filter(|p| !p.is_token());
+                            let only = match (parts.next(), parts.next()) {
+                                (Some(p), None) if p.kind() == K::Param => {
+                                    p.children().find(|t| is_type_node(t.kind()))
+                                }
+                                _ => None,
+                            };
+                            result = Some(self.ty(only.unwrap_or(c)));
+                        }
                         k if is_type_node(k) => params.push(self.ty(c)),
                         _ => {}
                     }

@@ -3935,6 +3935,24 @@ impl<'w> R<'w> {
                 self.params(n, LocalKind::Component);
                 self.leave(scope);
             }
+            Kind::FnType => {
+                // only `gives` sees the names of the result (`fn.pointer`)
+                let mut arrow = false;
+                let (named, rest): (Vec<_>, Vec<_>) = n.children().partition(|c| {
+                    arrow |= c.kind() == Kind::Arrow;
+                    c.kind() == Kind::Gives
+                        || arrow && c.kind() == Kind::TupleType && c.child(Kind::Param).is_some()
+                });
+                rest.into_iter().for_each(|c| self.walk(c));
+                let scope = self.locals.len();
+                for c in named {
+                    match c.kind() {
+                        Kind::Gives => self.walk(c),
+                        _ => self.params(c, LocalKind::Component),
+                    }
+                }
+                self.leave(scope);
+            }
             Kind::ProofType => {
                 for c in n.children() {
                     if c.kind() == Kind::PathType {
