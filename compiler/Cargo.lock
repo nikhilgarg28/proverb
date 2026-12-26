@@ -1384,6 +1384,7 @@ dependencies = [
  "proverb-store",
  "proverb-target",
  "proverb-types",
+ "proverb-work",
  "rayon-core",
  "serde",
  "serde_json",

@@ -667,11 +667,21 @@ impl Env {
     /// stored library.
     pub fn freeze(&mut self) {
         // An image does not store these.
-        for def in self.logic_fns.local_mut() {
-            def.proof_sites = None;
-            def.adapter = None;
-            def.derived = None;
-            def.signature = vec![];
+        let left: Vec<_> = (self.logic_fns.local_mut())
+            .map(|def| {
+                (
+                    def.proof_sites.take(),
+                    def.adapter.take(),
+                    def.derived.take(),
+                    std::mem::take(&mut def.signature),
+                )
+            })
+            .filter(|(sites, adapter, derived, signature)| {
+                sites.is_some() || adapter.is_some() || derived.is_some() || !signature.is_empty()
+            })
+            .collect();
+        if !left.is_empty() {
+            proverb_work::free_aside(left);
         }
         self.share();
     }
