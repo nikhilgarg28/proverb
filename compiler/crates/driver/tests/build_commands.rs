@@ -12117,7 +12117,7 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // `Box` in a signature, and what claims a foreign struct's threads
+    // `Box` in a signature, what claims a foreign struct's threads, and roots by value
     let objects = [
         "box-after-it-was-given.reject.json",
         "box-may-be-null.accept.json",
@@ -12125,6 +12125,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "own-of-plain-data-without-a-claim.reject.json",
         "proverb-object.accept.json",
         "right-from-an-export.reject.json",
+        "roots-taken.accept.json",
     ];
     // `Option` and `Result` as results, `extern enum`, `CStr`
     let results = [
