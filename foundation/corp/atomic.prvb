@@ -720,6 +720,7 @@ pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
     h
 }
 
+#[attr(Lang { item: "mem.begin" })]
 pub trusted "The plain write of a place that no other thread can use yet"
 fn begin<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S, y: S>(
     p: Ptr<T>,
@@ -729,6 +730,7 @@ fn begin<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>,
 ) -> Holding<S, K, y>
     needs(@(begins<K, T>(x, p.loc(), T::word(snap!(v)), d, y)));
 
+#[attr(Lang { item: "mem.finish" })]
 pub trusted "The plain read of a place that no other thread can use any more"
 fn finish<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(
     p: Ptr<T>,
