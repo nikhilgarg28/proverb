@@ -8,7 +8,7 @@
 and adds `mach.value.size`, and
 [RFC 0118](../design/rfcs/0118-a-corp-says-who-owns-each-value.md) adds
 `corp.owns`, and
-[RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) (proposed) has
+[RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) (accepted, not built) has
 `mach.model` name the exact type.** Until they are
 built, chapter 9 stays in force.
 

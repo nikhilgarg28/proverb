@@ -1,7 +1,7 @@
 # 166. Proposed: exact types (RFC 0166)
 
 These rules are from [RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md),
-which is proposed. None is implemented yet. Once they are built, the `mach.*` rules move
+which the owner accepted on 2026-12-26. None is implemented yet. Once they are built, the `mach.*` rules move
 to chapter 82 and the `core.*` rules to chapter 13.
 
 r[mach.type]

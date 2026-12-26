@@ -1,7 +1,8 @@
 # A memory cell does not record the exact type of its value
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-26, who accepted RFC 0166 in the project thread "Design how consts should behave"
 - **Blocks:** nothing
 - **Rules:** `mach.model`, `mach.type`, `core.type.logical`
 
@@ -90,3 +91,9 @@ functions on a type without values are equal, so `Vec<(v: Void, S::Inside<{v}>)>
 have had one exact type for an `Inside` of `u32` and for one of `u64`. Now only the values
 among the arguments are such functions. A small model in Lean proves that different types
 then have different exact types.
+
+### 2026-12-26, RFC 0166 accepted
+The owner accepted it at 15:44Z, on a card that said what stops working: a claim that names
+a stake of the `Heap` can no longer go through generic functions such as `?`. The build is
+in two pull requests, first the record (`mach.type`) and then models as arguments
+(`core.type.logical`).

@@ -1,6 +1,6 @@
 # RFC 0166: A memory cell records the exact type of its value
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/cells-forget-the-exact-type.md
 - **Supersedes:** none
 
@@ -278,7 +278,7 @@ it first.
 
 ## Unresolved questions
 
-None for the owner but whether to accept it. If accepted, the build goes in this order,
+None. The owner accepted it on 2026-12-26. The build goes in this order,
 each step tested before the next:
 
 1. The Lean model: the value, its function, the proof that it keeps types apart, and the

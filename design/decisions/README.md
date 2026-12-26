@@ -251,6 +251,7 @@ when it is out of date.
 | [Map array fields in Core (M1-207)](map-array-fields-in-core.md) | 2026-12-16 06:08Z | Core | D107 |
 | [The block of bytes that a value holds and a `using` block lends is `MemBlock<N, ALIGN>`: two numbers give its size and alignment, and it is not tied to the stack](mem-block-takes-two-numbers.md) | 2026-12-24 00:34Z, 06:00Z | `mem.block` | — |
 | [A permission reaches memory through a claim to a state; two generic functions lend through it, and `Place`, `PlaceMut`, `stakes`, `frame` and `via` go](memory-access-goes-through-claims.md) | 2026-12-23 05:44Z | `corp.claim`, `ptr.borrow`, `ptr.offset`, `heap.grant` | — |
+| [The record that typed memory keeps of a stored value holds the exact type that it was stored with, all of its arguments included, and a type with records among its arguments can't be given to a type parameter of a function](memory-records-the-exact-type.md) | 2026-12-26 15:44Z | `mach.model`, `mach.type`, `mach.type.records`, `mach.type.arg`, `core.type.logical`, `core.type.exact` | — |
 | [Order of memory work: up to Heap (unlocking `Box`/`Vec`), then transmute and its relatives, then threads and atomics; the machine RFC carries the plan](memory-work-order.md) | 2026-12-18 06:10Z | RFC 0082 plan | D159 |
 | [Merges to main by squash or rebase only](merge-by-squash-or-rebase.md) | 2026-12-12 19:18Z | process | D67 |
 | [Agents proceed with the migration without waiting for RFC acceptance or merges; the owner accepts afterwards](migration-proceeds-before-acceptance.md) | 2026-12-17 19:12Z | process | D124 |
