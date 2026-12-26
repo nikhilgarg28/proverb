@@ -35,7 +35,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // Appends `x`, or gives `x` back if the allocator has no room.
     pub fn push(&mut self, x: T) -> (r: Result<(), T>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {
@@ -121,7 +121,13 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // Ends an empty vector and gives its block back. `drop` will do this
     // after dropping the elements, once it may take `needs`.
-    pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
+    pub fn deinit(self)
+        needs(
+            alloc: &mut A,
+            &A::Needs,
+            &mut A::NeedsMut,
+            @(Self::elems(snap!(self)) === List::Nil),
+        );
 }
 
 // Elements that can be copied.
@@ -129,7 +135,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
     // Appends a copy of each element of `xs`, or changes nothing if the
     // allocator has no room for all of them.
     pub fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {

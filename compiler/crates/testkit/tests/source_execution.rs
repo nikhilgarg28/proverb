@@ -66,6 +66,11 @@ fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
 }
 
 #[test]
+fn both_sides_of_a_merged_permission_are_one_arena() {
+    assert_source_returns_42(include_str!("source-runs/merged-sides.prvb"));
+}
+
+#[test]
 fn an_arena_takes_its_pages_from_any_allocator_and_uses_them_again() {
     assert_source_returns_42(include_str!("source-runs/arena-pages.prvb"));
 }

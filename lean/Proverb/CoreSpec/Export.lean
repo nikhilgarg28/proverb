@@ -128,6 +128,23 @@ instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
       pure { place, fields, var := ← Lean.fromJson? v, value := some (← Lean.fromJson? t) }
     | _ => throw "a listed place is not a pair or a triple"
 
+/-- A step of a shape is the number of components it joins, 0 for a place.
+An empty tuple and a `Merged` are written by name. -/
+instance : ToJson Join where
+  toJson
+    | .place => toJson 0
+    | .tuple 0 => .str "unit"
+    | .tuple n => toJson n
+    | .merged => .str "merged"
+
+instance : FromJson Join where
+  fromJson?
+    | .str "unit" => pure (.tuple 0)
+    | .str "merged" => pure .merged
+    | j => do
+      let n : Nat ← Lean.fromJson? j
+      pure (if n = 0 then .place else .tuple n)
+
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal
 
@@ -311,6 +328,7 @@ instance (priority := high) : ToJson TraitDecl where
       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
       let kvs := if t.superDicts.isEmpty then kvs.erase "superDicts" else kvs
+      let kvs := if t.lentAssocs.isEmpty then kvs.erase "lentAssocs" else kvs
       .obj (if t.assocBounds.isEmpty then kvs.erase "assocBounds" else kvs)
     | j => j
 
@@ -319,6 +337,7 @@ instance (priority := high) : FromJson TraitDecl where
     | .obj kvs =>
       let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])
+      let kvs := if kvs.contains "lentAssocs" then kvs else kvs.insert "lentAssocs" (.arr #[])
       let kvs := if kvs.contains "superDicts" then kvs else kvs.insert "superDicts" (.arr #[])
       instFromJsonTraitDecl.fromJson?
         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
@@ -333,6 +352,8 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
       let kvs := if s.align.isSome then kvs else kvs.erase "align"
+      let kvs := if s.merged then kvs else kvs.erase "merged"
+      let kvs := if s.derivedDrop then kvs else kvs.erase "derivedDrop"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -343,6 +364,8 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
+      let kvs := if kvs.contains "merged" then kvs else kvs.insert "merged" (.bool false)
+      let kvs := if kvs.contains "derivedDrop" then kvs else kvs.insert "derivedDrop" (.bool false)
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
@@ -353,6 +376,7 @@ instance : ToJson EnumDecl where
   toJson d := Json.mkObj ([("name", toJson d.name), ("typeParams", toJson d.typeParams),
     ("variants", toJson d.variants), ("plain", toJson d.plain), ("copy", toJson d.copy),
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
+    (if d.derivedDrop then [("derivedDrop", toJson true)] else []) ++
     (if d.linear then [("linear", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
     (if d.phantom then [("phantom", toJson true)] else []))
@@ -370,6 +394,7 @@ instance : FromJson EnumDecl where
              copy := ← opt "copy" false
              drop := ← opt "drop" none
              model := ← opt "model" none
+             derivedDrop := ← opt "derivedDrop" false
              linear := ← opt "linear" false
              union := ← opt "union" false
              phantom := ← opt "phantom" false }

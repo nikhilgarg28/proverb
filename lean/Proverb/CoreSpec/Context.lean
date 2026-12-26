@@ -583,6 +583,9 @@ structure Decls (Tm LT : Type) where
   /-- Implements `Drop` by itself: its `drop` takes the whole value, so an
   open place of it does not end (`values.open.owned`). -/
   dropImpl : CTy Tm LT → Bool := fun _ => false
+  /-- Every part of a value may be discarded, whatever the type's own `drop`
+  does (`core.check.drop-def`). -/
+  partsDiscard : CTy Tm LT → Bool := fun _ => true
   /-- The variants of an enum type with their payloads; `true` and `false`
   for `bool`. -/
   variants : CTy Tm LT → Option (List (String × List (CTy Tm LT)))
@@ -616,6 +619,16 @@ structure Decls (Tm LT : Type) where
   /-- A Phantom type (`types.class.phantom`): its
   values have no runtime representation (`erase.phantom`). -/
   phantom : CTy Tm LT → Prop := fun _ => False
+  /-- The type `Merged<A, B>`, if the program declares one
+  (`core.check.merged`). -/
+  merged : CTy Tm LT → CTy Tm LT → Option (CTy Tm LT) := fun _ _ => none
+  /-- The sides of a `Merged`. -/
+  sides : CTy Tm LT → Option (CTy Tm LT × CTy Tm LT) := fun _ => none
+  /-- The type may hold a `Merged`: it is one, or an associated type that an
+  implementation may define as one, or has such a part. A place of the type
+  is lent and nothing else: its two sides may be one place, so a value would
+  hold that place twice (`core.check.merged`). -/
+  lentOnly : CTy Tm LT → Prop := fun _ => False
   /-- A runtime type with its associated types replaced where they are
   known (`core.check.trait`): what `logic.transport` reads indices from. -/
   norm : CTy Tm LT → CTy Tm LT := id
@@ -967,10 +980,12 @@ a prefix of the other. Where they first differ at two fields they do not
 overlap. Where they first differ at an element or range of one array or
 slice, they are apart given the proposition the rule names. -/
 inductive PathSep : List (RProj Tm) → List (RProj Tm) → Sep LT → Prop
+  /-- The sides of a `Merged` may be one place (`core.check.merged`). -/
+  | sides {f g p q} : otherSide f = some g → PathSep (.field f :: p) (.field g :: q) .overlap
   | left {q} : PathSep [] q .overlap
   | right {p} : PathSep p [] .overlap
   | same {a p q s} : PathSep p q s → PathSep (a :: p) (a :: q) s
-  | fields {f g p q} : f ≠ g → PathSep (.field f :: p) (.field g :: q) .disjoint
+  | fields {f g p q} : f ≠ g → otherSide f ≠ some g → PathSep (.field f :: p) (.field g :: q) .disjoint
   | elems {i j p q} : i ≠ j → PathSep (.elem i :: p) (.elem j :: q) (.given (K.ne i j))
   | elemRange {i lo hi p q} :
       PathSep (.elem i :: p) (.range lo hi :: q) (.given (K.outside i lo hi))
@@ -987,22 +1002,40 @@ inductive PlaceSep : RPlace Tm → RPlace Tm → Sep LT → Prop
 /-- Two places overlap unless the rule shows they do not. -/
 def Overlaps (a b : RPlace Tm) : Prop := ¬ PlaceSep K a b .disjoint
 
+/-- A place that a call uses, how, and where it stands in the call's
+arguments: for a part of an argument lent by `&mut`, the parameter and the
+components and sides that lead to the part. -/
+structure Use (Tm : Type) where
+  place : RPlace Tm
+  mode : Mode
+  way : List String := []
+
+def Use.plain (u : RPlace Tm × Mode) : Use Tm := ⟨u.1, u.2, []⟩
+
+/-- The ways first part at the two sides of a `Merged`: the callee uses one
+of the places at a time (`core.check.merged`). -/
+def waysMerged : List String → List String → Bool
+  | f :: p, g :: q => if f = g then waysMerged p q else otherSide f = some g
+  | _, _ => false
+
 /-- One use against the uses after it. A pair that overlaps and is not both
 `&` takes the next proof of `apart` (`core.check.apart`). -/
 inductive ApartFrom (L : List (String × LT)) :
-    RPlace Tm × Mode → List (RPlace Tm × Mode) → List Tm → List Tm → Prop
+    Use Tm → List (Use Tm) → List Tm → List Tm → Prop
   | nil {a us} : ApartFrom L a [] us us
-  | shared {a b rest us us'} : a.2 = .shr → b.2 = .shr →
+  | shared {a b rest us us'} : a.mode = .shr → b.mode = .shr →
       ApartFrom L a rest us us' → ApartFrom L a (b :: rest) us us'
-  | disjoint {a b rest us us'} : PlaceSep K a.1 b.1 .disjoint →
+  | merged {a b rest us us'} : waysMerged a.way b.way = true →
       ApartFrom L a rest us us' → ApartFrom L a (b :: rest) us us'
-  | proved {a b rest P u us us'} : ¬ (a.2 = .shr ∧ b.2 = .shr) →
-      PlaceSep K a.1 b.1 (.given P) → K.hasType L u P →
+  | disjoint {a b rest us us'} : PlaceSep K a.place b.place .disjoint →
+      ApartFrom L a rest us us' → ApartFrom L a (b :: rest) us us'
+  | proved {a b rest P u us us'} : ¬ (a.mode = .shr ∧ b.mode = .shr) →
+      PlaceSep K a.place b.place (.given P) → K.hasType L u P →
       ApartFrom L a rest us us' → ApartFrom L a (b :: rest) (u :: us) us'
 
 /-- The uses of one call are apart, by the proofs `us` in the order of the
 pairs. -/
-inductive ApartAll (L : List (String × LT)) : List (RPlace Tm × Mode) → List Tm → Prop
+inductive ApartAll (L : List (String × LT)) : List (Use Tm) → List Tm → Prop
   | nil : ApartAll L [] []
   | cons {a rest us us'} : ApartFrom K L a rest us us' → ApartAll L rest us' →
       ApartAll L (a :: rest) us
@@ -1086,12 +1119,42 @@ def WritesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State
   ∃ x l c1, p.root = .loc x ∧ S.lookup x = some l ∧ Replace K D l.ty l.content p.path c c1 ∧
     S' = (S.setContent x c1).forget p
 
+/-- The type at a path of fields and elements in a type. -/
+def tyAt (T : CTy Tm LT) : List (RProj Tm) → Option (CTy Tm LT)
+  | [] => some T
+  | .any :: _ => none
+  | .field f :: π => do tyAt (← (← D.fieldsOf T).lookup f) π
+  | j :: π => tyAt (stepTy D T j) π
+
+/-- The sides of `Merged` places that may be the place at a path in a type
+`T`, or a part of it, or hold it, though they are no part of the path, each
+with its type (`core.check.merged`). -/
+def twins (T : CTy Tm LT) : List (RProj Tm) → List (RProj Tm) → Option (List (List (RProj Tm) × CTy Tm LT))
+  | _, [] => some []
+  | before, j :: π => do
+    let rest ← twins T (before ++ [j]) π
+    let .field f := j | return rest
+    let some g := otherSide f | return rest
+    let q := before ++ [.field g]
+    return (q, ← tyAt D T q) :: rest
+
+/-- Each place in `qs`, a side of a `Merged` in the local `x`, gets a
+content of which nothing is known (`core.check.merged`). -/
+inductive Unknown (x : String) : State Tm LT → List (List (RProj Tm) × CTy Tm LT) → State Tm LT → Prop
+  | nil {S} : Unknown x S [] S
+  | cons {S S1 S2 q T w rest} : S.fresh w →
+      WritesHere K D (S.addLogic [(w, K.snap T)]) ⟨.loc x, q⟩ (.whole (K.var w)) S1 →
+      Unknown x S1 rest S2 → Unknown x S ((q, T) :: rest) S2
+
 /-- `core.check.case`: a write through a payload a `case` fixed first sets
-the place to the arm's value of it. -/
+the place to the arm's value of it. `core.check.merged`: a write in one side
+of a `Merged` leaves nothing known of the other. -/
 def Writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State Tm LT) : Prop :=
-  match S.payloadUnder p with
-  | none => WritesHere K D S p c S'
-  | some e => ∃ S0, WritesHere K D S e.1 (.whole e.2.2) S0 ∧ WritesHere K D S0 p c S'
+  ∃ S1 x l qs, p.root = .loc x ∧ S.lookup x = some l ∧ twins D l.ty [] p.path = some qs ∧
+    (match S.payloadUnder p with
+    | none => WritesHere K D S p c S1
+    | some e => ∃ S0, WritesHere K D S e.1 (.whole e.2.2) S0 ∧ WritesHere K D S0 p c S1) ∧
+    Unknown K D x S1 qs S'
 
 inductive WritesAll : State Tm LT → List (RPlace Tm × Tm) → State Tm LT → Prop
   | nil {S} : WritesAll S [] S
@@ -1171,10 +1234,17 @@ def Target.ownEvidence (f : Target Tm LT) (typeParams : List (TyParam Tm LT)) : 
   | .member .. => f.evidence.drop (f.evidence.length - (typeParams.map (·.bounds.length)).sum)
   | .fn _ => f.evidence
 
+/-- The receiver and arguments of the trait whose member is called. -/
+def Callee.args : Callee Tm LT → List (CTy Tm LT)
+  | .member _ args _ _ => args
+  | .fn _ => []
+
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
   D.memberBounds f ∧
   f.types.length = typeParams.length ∧
+  -- a generic body may move a value of its type parameter (`core.check.merged`)
+  (∀ T ∈ f.callee.args ++ f.types, ¬ D.lentOnly T) ∧
   -- a const argument for a const parameter, and a type for any other
   kindsMatch typeParams f.types = true ∧
   -- one piece of evidence for each bound, in declaration order
@@ -1237,10 +1307,10 @@ whole value is not either: `Writes` moves out only a local or a field of an
 open place. -/
 inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → State Tm LT → Prop
   | copy {S p rp T t} :
-      PlaceOk S p rp T (.whole t) → D.copy T → T.unsized = false → S.canRead K rp →
+      PlaceOk S p rp T (.whole t) → D.copy T → T.unsized = false → ¬ D.lentOnly T → S.canRead K rp →
       OperandOk S (.copy p) T t S
   | move {S S' p rp T t} :
-      PlaceOk S p rp T (.whole t) → ¬ D.copy T → T.unsized = false → T.isLogical = false →
+      PlaceOk S p rp T (.whole t) → ¬ D.copy T → T.unsized = false → ¬ D.lentOnly T → T.isLogical = false →
       S.canWrite K rp → Writes K D S rp .moved S' →
       OperandOk S (.move p) T t S'
   | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S

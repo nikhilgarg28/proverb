@@ -1235,6 +1235,12 @@ impl Fx<'_, '_> {
             }
             CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
                 PlaceL::Whole(q, _) => q,
+                // the parts of a lent tuple, `()` or one of permissions
+                PlaceL::Split(parts, _) if parts.iter().all(Option::is_none) => {
+                    let b = self.no_bytes();
+                    out.push(Arg::Value(b));
+                    return Ok(());
+                }
                 _ => return Err(unsupported("lending a place that is not whole")),
             },
             _ => return Err(unsupported("a tuple of places of a generic type")),
@@ -1880,6 +1886,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             local: r,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         records.insert(p.name.clone(), r);
     }
@@ -1893,6 +1900,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
@@ -1909,6 +1917,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             dyn_params.push((x.clone(), l, t.clone()));
         } else {
@@ -1922,6 +1931,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             (Some((l, ret.clone())), RTy::unit())
         }
@@ -2537,6 +2547,7 @@ fn aborting_entry(cx: &Cx<'_>, name: String, sig: &c::FnSig) -> Result<Lowered> 
             local: fx.new_local(&format!("arg{i}"), ty),
             mode,
             limits: None,
+            apart: true,
         })
         .collect();
     let result = fx.type_id(*output);
@@ -2611,6 +2622,7 @@ pub(crate) fn lower_thunk(
             local: l,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         let rt = fx.rty(ct)?;
         if !rt.is_runtime() {
@@ -2651,6 +2663,7 @@ pub(crate) fn lower_thunk(
             local: out,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         // `ret_rt` is runtime: a logical result is `()` (`result_rty`).
         let dst = fx.typed_pointer(out, ret_rt);
@@ -2800,6 +2813,7 @@ fn lower_generic_thunk(
             local: r,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         records.insert(p.name.clone(), r);
     }
@@ -2813,6 +2827,7 @@ fn lower_generic_thunk(
                 local: l,
                 mode: Mode::Value,
                 limits: None,
+                apart: true,
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
@@ -2832,6 +2847,7 @@ fn lower_generic_thunk(
             local: l,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         if mentions_param(ct) {
             binds.push((x.clone(), Bind::Dyn(l, ct.clone())));
@@ -2857,6 +2873,7 @@ fn lower_generic_thunk(
             local: l,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
         Some(l)
     } else {
@@ -3060,6 +3077,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
             local,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         })
         .collect();
     let mark = fx.new_local("mark", cx.usize_rty());

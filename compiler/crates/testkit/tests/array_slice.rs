@@ -991,7 +991,8 @@ struct Counter { n: usize }
 impl Generate for Counter {
     type Output = usize;
     type Needs = ();
-    fn generate(&mut self) -> Option<usize> needs(&()) {
+    type NeedsMut = ();
+    fn generate(&mut self) -> Option<usize> needs(&(), &mut ()) {
         if self.n == 0 { return None; }
         self.n = self.n - 1;
         Some(self.n)
@@ -1019,8 +1020,9 @@ struct Cursor<k: Lifetime, R> {
 impl<k: Lifetime> Generate for Cursor<k, RefMut<k, [u32]>> {
     type Output = RefMut<k, u32>;
     type Needs = Alive<k>;
+    type NeedsMut = ();
 
-    fn generate(&mut self) -> Option<RefMut<k, u32>> needs(&Alive<k>) {
+    fn generate(&mut self) -> Option<RefMut<k, u32>> needs(&Alive<k>, &mut ()) {
         let rest = replace(&mut self.source, None);
         match rest {
             None => None,

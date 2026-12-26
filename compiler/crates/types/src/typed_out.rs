@@ -16,7 +16,7 @@
 //! declaration, so its bytes depend on the declaration and the signatures
 //! alone, never on the number of threads.
 
-use crate::check::{Body, CallImpl, exprs, is_place_tuple};
+use crate::check::{Body, CallImpl, exprs};
 use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
@@ -2425,16 +2425,16 @@ impl<'a> Emit<'a> {
         Ok((mode(e.mode), self.written_ty(at, ty)?))
     }
 
-    /// The tuple that the associated type `ty` is by the implementation
-    /// here, as `Needs = (A::Needs, B::Needs)` is: lookup finds its parts
-    /// (`perm.tuple.parts`). Any other type is itself.
+    /// What the associated type `ty` is by the implementation here, as
+    /// `Needs = (A::Needs, B::Needs)` or `Needs = B::Needs` says: lookup finds
+    /// a type by its form, and a tuple by its parts (`perm.tuple.parts`).
     fn combined(&mut self, at: Node<'_>, ty: Ty) -> R<Ty> {
         if self.extra.is_none() || !matches!(self.view.kind(ty), Kind::Associated(..)) {
             return Ok(ty);
         }
         let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
         let found = crate::founded::own_projection(self.sigs, &mut store, self.owner, ty);
-        if !matches!(store.kind(found), Kind::Tuple(_)) {
+        if found == ty {
             return Ok(ty);
         }
         self.read_more(at, store.into_local())?;
@@ -3175,17 +3175,8 @@ impl<'a> Emit<'a> {
         if m == Mode::Val {
             return self.value(a);
         }
-        if is_place_tuple(a) {
-            let places = exprs(a)
-                .into_iter()
-                .map(|part| self.lent_place(part))
-                .collect::<R<Vec<_>>>()?;
-            let ty = self.expr_ty(a)?;
-            let kind = t::ExprKind::PlaceTuple {
-                mode: mode(m),
-                places,
-            };
-            return Ok(self.node_expr(a, ty, kind));
+        if self.is_place_group(a) {
+            return self.place_group(a, m);
         }
         let place = self.lent_place(a)?;
         let ty = place.ty;
@@ -3197,6 +3188,50 @@ impl<'a> Emit<'a> {
                 place: Box::new(place),
             },
         ))
+    }
+
+    /// Whether the argument `a` is written as places, `(&a, &b)` or
+    /// `Merged(&a, &b)`. No call gives a value of the type `Merged`.
+    fn is_place_group(&self, a: Node<'_>) -> bool {
+        crate::check::is_place_tuple(a) || a.kind() == K::CallExpr && self.is_merged(a)
+    }
+
+    /// Whether the type of the expression `n` is a `Merged`.
+    fn is_merged(&self, n: Node<'_>) -> bool {
+        self.body.exprs.get(&n.index()).is_some_and(|&ty| {
+            let kind = match self.view.kind(ty) {
+                Kind::Std(Std::Snap, of) => self.view.kind(self.view.list(of)[0]),
+                kind => kind,
+            };
+            self.sigs.merged(kind)
+        })
+    }
+
+    /// The places that `(&a, &b)` or `Merged(&mut a, &mut b)` lends.
+    fn place_group(&mut self, a: Node<'a>, m: Mode) -> R<t::Expr> {
+        let merged = a.kind() == K::CallExpr;
+        let parts = if merged {
+            a.child(K::Args).map(exprs).unwrap_or_default()
+        } else {
+            exprs(a)
+        };
+        let places = parts
+            .into_iter()
+            .map(|part| {
+                if self.is_place_group(part) {
+                    self.place_group(part, m)
+                } else {
+                    self.lent_place(part)
+                }
+            })
+            .collect::<R<Vec<_>>>()?;
+        let ty = self.expr_ty(a)?;
+        let kind = t::ExprKind::PlaceTuple {
+            mode: mode(m),
+            places,
+            merged,
+        };
+        Ok(self.node_expr(a, ty, kind))
     }
 
     /// The place an argument lends, written with or without its borrow.
@@ -4599,7 +4634,13 @@ impl<'a> Emit<'a> {
             .filter(|c| matches!(c.kind(), K::Ident | K::Int))
             .last()
             .ok_or_else(|| Unsupported::new(n.index(), "a field with no name"))?;
-        Ok((base, field.text(self.text).to_string()))
+        let field = field.text(self.text);
+        let field = if self.is_merged(base) {
+            t::merged_side(field)
+        } else {
+            field
+        };
+        Ok((base, field.to_string()))
     }
 
     /// `n`, the field `field` of `base`, which is not a place
@@ -8078,6 +8119,7 @@ pub fn emit_adt(
                     e.declare(name, &f.name, ty, false);
                 }
             }
+            let merged = adt.merged;
             let mut out = Vec::new();
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
@@ -8095,7 +8137,11 @@ pub fn emit_adt(
                     _ => e.ty(decl, f.ty)?,
                 };
                 out.push(t::FieldDecl {
-                    name: f.name.clone(),
+                    name: if merged {
+                        t::merged_side(&f.name).to_string()
+                    } else {
+                        f.name.clone()
+                    },
                     ty,
                     public: matches!(f.vis, proverb_resolve::Vis::Public),
                 });
@@ -8115,6 +8161,7 @@ pub fn emit_adt(
                 ambient: adt.ambient,
                 align,
                 c_abi: decl.child(K::Extern).is_some(),
+                merged,
                 type_params,
                 indices,
                 fields,
@@ -8128,6 +8175,7 @@ pub fn emit_adt(
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
+                derived_drop: false,
                 phantom: adt.phantom,
                 sealed: sealed_scope(resolved, adt).map(|path| path.join("::")),
             })
@@ -8154,6 +8202,7 @@ pub fn emit_adt(
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
+                derived_drop: false,
                 union: adt.kind == crate::items::AdtKind::Union,
                 phantom: adt.phantom,
             })

@@ -257,6 +257,7 @@ impl TraitDecl {
             assocs: _,
             maybe_linear_assocs: _,
             copy_assocs: _,
+            lent_assocs: _,
             assoc_bounds,
             supers,
             super_dicts,

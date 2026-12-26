@@ -1,1 +1,11 @@
-fn keep(n:u32)->(r:u32) gives(@(r === n)) { n }  fn f(n:u32,c:bool) { assert(c); { prove(c); }; prove(c); }
+fn keep(n: u32) -> (r: u32) gives(@(r === n)) {
+    n
+}
+
+fn f(n: u32, c: bool) {
+    assert(c);
+    {
+        prove(c);
+    };
+    prove(c);
+}

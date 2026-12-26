@@ -14,6 +14,7 @@ use proverb_core::chapter13::terms::{Terms, View};
 use proverb_core::chapter13::{self as c, Len, LogicalTy, Ty, TyParam};
 use proverb_core::intern::{Interned, Interner, Name};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
@@ -490,6 +491,20 @@ impl<'p> Cx<'p> {
         self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
     }
 
+    /// Whether two parts of a place of type `t`, closed as [`Cx::close_ev`]
+    /// does, may be one place: it has a `Merged` in it (`core.check.merged`).
+    pub(crate) fn may_overlap(
+        &self,
+        t: &Ty,
+        s: &Subst,
+        evs: &EvSubst,
+        params: &[c::TyParam],
+    ) -> bool {
+        let merged = Cell::new(false);
+        self.norm_seeing(&self.subst_ty_ev(t, s, evs, params), &[], &[], &merged);
+        merged.get()
+    }
+
     /// [`Cx::close_ev`] before it normalizes
     /// (`Kernel.Program.substTyEv`).
     fn subst_ty_ev(&self, t: &Ty, s: &Subst, evs: &EvSubst, params: &[c::TyParam]) -> Ty {
@@ -684,26 +699,43 @@ impl<'p> Cx<'p> {
     /// `scope` fixes, `seen` the projections being replaced now
     /// (`Kernel::norm_ty`, without the logic the kernel carries).
     pub(super) fn norm(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty]) -> Ty {
+        self.norm_seeing(t, scope, seen, &Cell::new(false))
+    }
+
+    /// [`Cx::norm`], which also sets `merged` where it meets a `Merged`: its
+    /// result has a tuple there.
+    fn norm_seeing(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty], merged: &Cell<bool>) -> Ty {
         let all = |ts: &[Ty]| {
             ts.iter()
-                .map(|t| self.norm(t, scope, seen))
+                .map(|t| self.norm_seeing(t, scope, seen, merged))
                 .collect::<Vec<_>>()
         };
         match t {
             Ty::Ptr { target } => Ty::Ptr {
-                target: Box::new(self.norm(target, scope, seen)),
+                target: Box::new(self.norm_seeing(target, scope, seen, merged)),
             },
             Ty::Array { elem, len } => Ty::Array {
-                elem: Box::new(self.norm(elem, scope, seen)),
+                elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
                 len: len.clone(),
             },
             Ty::Slice { elem } => Ty::Slice {
-                elem: Box::new(self.norm(elem, scope, seen)),
+                elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
                 elems: all(elems),
                 proofs: proofs.clone(),
             },
+            // both sides of a `Merged` are lent as a tuple's components are
+            // (`core.check.merged`)
+            Ty::Named { name, args, .. }
+                if declared(&self.p.structs, name).is_some_and(|d| d.merged) =>
+            {
+                merged.set(true);
+                Ty::Tuple {
+                    elems: all(args),
+                    proofs: Default::default(),
+                }
+            }
             Ty::Named {
                 name,
                 args,
@@ -718,11 +750,11 @@ impl<'p> Cx<'p> {
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
                 params: all(params),
-                ret: Box::new(self.norm(ret, scope, seen)),
+                ret: Box::new(self.norm_seeing(ret, scope, seen, merged)),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
                 params: all(params),
-                ret: Box::new(self.norm(ret, scope, seen)),
+                ret: Box::new(self.norm_seeing(ret, scope, seen, merged)),
             },
             Ty::Assoc {
                 r#trait,
@@ -768,14 +800,14 @@ impl<'p> Cx<'p> {
                                 }
                             });
                         match fixed {
-                            Some(u) => self.norm(&u, scope, &seen),
+                            Some(u) => self.norm_seeing(&u, scope, &seen, merged),
                             None => kept,
                         }
                     }
                     // by the implementation its evidence names
                     Some(_) if matches!(evidence.0.first(), Some(c::Ev::Impl { .. })) => {
                         match self.ev_assoc(&evidence.0[0], name) {
-                            Some(u) => self.norm(&u, scope, seen),
+                            Some(u) => self.norm_seeing(&u, scope, seen, merged),
                             None => kept,
                         }
                     }

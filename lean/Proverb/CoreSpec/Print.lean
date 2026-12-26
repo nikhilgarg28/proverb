@@ -212,7 +212,8 @@ def arg : Arg KTm KTy → String
   | .shrs ps => "&" ++ places ps
   | .muts ps [] => "&mut " ++ places ps
   | .muts ps shape =>
-    "&mut " ++ ((groupPlaces shape [] (ps.map place)).map grouped).getD "?"
+    "&mut " ++ (groupFold (fun j as => some <|
+      (if j = .merged then "merged" else "") ++ "(" ++ commas as ++ ")") shape (ps.map place)).getD "?"
 
 def larg : LArg KTm KTy → String
   | .term t => term t

@@ -4642,7 +4642,7 @@ impl Types<'_> {
     /// The four terms of the associated type `n` of the implementation
     /// `path` at the arguments `args` ([`Env::assoc_terms`]), as
     /// [`Self::witness_selected`] instantiates its witness.
-    fn assoc_terms_selected(
+    pub(super) fn assoc_terms_selected(
         &self,
         node: t::NodeId,
         path: &str,

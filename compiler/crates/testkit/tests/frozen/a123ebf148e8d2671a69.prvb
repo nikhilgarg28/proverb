@@ -1,1 +1,16 @@
-trait Good { logic fn first(n:Nat)->@(n === n) { let call=Self::second; call(n) } logic fn second(n:Nat)->@(n === n); } struct S {} impl Good for S { logic fn second(n:Nat)->@(n === n) { _ } }
+trait Good {
+    logic fn first(n: Nat) -> @(n === n) {
+        let call = Self::second;
+        call(n)
+    }
+
+    logic fn second(n: Nat) -> @(n === n);
+}
+
+struct S {}
+
+impl Good for S {
+    logic fn second(n: Nat) -> @(n === n) {
+        _
+    }
+}

@@ -1515,7 +1515,7 @@ impl<T: Clone> [T] {
 
 impl<T> [T] {
     fn fill_with<F: Produce<Output = T>>(&mut self, mut f: F)
-        needs(&F::Needs)
+        needs(&F::Needs, &mut F::NeedsMut)
         gives(@(final!(self).len() === self.len()))
     {
         let n = self.len();
@@ -4910,7 +4910,9 @@ fn middle(lo: usize, hi: usize) -> (m: usize) needs(@(lo < hi)) gives(@(lo <= m)
 }
 
 impl<T> [T] {
-    fn partition_point<F: Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (i: usize)
+    fn partition_point<F: Predicate<T, Needs = (), NeedsMut = ()>>(&self, mut predicate: F) -> (
+        i: usize,
+    )
         gives(@(i <= self.len()))
     {
         let mut lo = 0usize;
@@ -4962,9 +4964,10 @@ impl<T: Copy> [T] {
         true
     }
 
-    fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(&self, mut key: F) -> (
-        ok: bool,
-    )
+    fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(
+        &self,
+        mut key: F,
+    ) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()))
     {
         if self.len() == 0 {
@@ -5379,9 +5382,10 @@ impl<T: ?Discard + Model + Ord> [T] {
 }
 
 impl<T: Copy> [T] {
-    fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
-        r: Result<usize, usize>,
-    )
+    fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = (), NeedsMut = ()>>(
+        &self,
+        mut compare: F,
+    ) -> (r: Result<usize, usize>)
         gives(
             @(
                 match r {
@@ -5422,11 +5426,10 @@ impl<T: Copy> [T] {
         Err(lo)
     }
 
-    fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
-        &self,
-        key: &K,
-        mut extract: F,
-    ) -> (r: Result<usize, usize>)
+    fn binary_search_by_key<
+        K: Ord + PartialEq,
+        F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>,
+    >(&self, key: &K, mut extract: F) -> (r: Result<usize, usize>)
         gives(
             @(
                 match r {
@@ -6395,7 +6398,11 @@ struct ByKey<T, K, F> {
     extract: F,
 }
 
-impl<T: Copy, K: Ord, F: Mapper<T, Output = K, Needs = ()>> SliceOrder<T> for ByKey<T, K, F> {
+impl<T: Copy, K: Ord, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>> SliceOrder<T> for ByKey<
+    T,
+    K,
+    F,
+> {
     fn compare(&mut self, x: &T, y: &T) -> Ordering {
         let a = self.extract.apply(x);
         let b = self.extract.apply(y);
@@ -6404,7 +6411,7 @@ impl<T: Copy, K: Ord, F: Mapper<T, Output = K, Needs = ()>> SliceOrder<T> for By
 }
 
 impl<T: Copy + Model> [T] {
-    fn sort_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    fn sort_by_key<K: Ord, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(&mut self, key: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -6451,7 +6458,10 @@ impl<T: ?Discard + Model> [T] {
 }
 
 impl<T: Copy + Model> [T] {
-    fn sort_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    fn sort_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(
+        &mut self,
+        key: F,
+    )
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -6765,7 +6775,7 @@ impl<T: ?Discard + Model> [T] {
 }
 
 impl<T: Copy + Model> [T] {
-    fn select_nth_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    fn select_nth_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(
         &mut self,
         i: usize,
         key: F,

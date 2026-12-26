@@ -170,8 +170,7 @@ struct Fx<'a, 'p> {
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
-    f.parse()
-        .map_err(|_| unsupported("a tuple component that is not a number"))
+    c::component_of(f).ok_or_else(|| unsupported("a tuple component that is not a number"))
 }
 
 /// The position of `i` among the runtime entries before it.
@@ -2516,6 +2515,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             local,
             mode: super::link::mode(mode),
             limits: None,
+            apart: true,
         });
         Ok(Bind::Place(Place::local(local), t.clone()))
     }
@@ -2549,6 +2549,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                             local,
                             mode: ir_mode,
                             limits: None,
+                            apart: true,
                         });
                         parts.push(Some(Place::local(local)));
                     } else {
@@ -2564,6 +2565,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                     local,
                     mode: ir_mode,
                     limits: None,
+                    apart: true,
                 });
                 self.names
                     .insert(x.to_string(), Bind::Place(Place::local(local), t.clone()));
@@ -2648,9 +2650,12 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     fx.evs = evs;
     let mut params = vec![];
     let limits = limits(cx.st, &sig.needs);
-    for (x, (mode, t)) in &closed.params {
+    for (written, (x, (mode, t))) in sig.params.iter().zip(&closed.params) {
         let first = params.len();
         fx.param(x, *mode, t, &mut params)?;
+        if *mode == CMode::Mut && cx.may_overlap(&written.1.1, &fx.s, &fx.evs, &sig.type_params) {
+            params[first..].iter_mut().for_each(|p| p.apart = false);
+        }
         if *mode == CMode::Val
             && let Some((_, limits)) = limits.iter().find(|(y, _)| y == x)
             && let RTyKind::Int {
@@ -2998,6 +3003,7 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         local: x,
         mode: super::link::mode(CMode::Mut),
         limits: None,
+        apart: true,
     }];
     let result = fx.type_id(RTy::unit());
     let work = fx.glue_body(Place::local(x), t)?;
@@ -3025,6 +3031,7 @@ fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             local,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         })
         .collect();
     let result = fx.type_id(RTy::unit());

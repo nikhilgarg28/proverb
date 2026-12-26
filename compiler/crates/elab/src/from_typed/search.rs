@@ -593,7 +593,11 @@ impl c::check::Search for FactSearch {
             return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
         }
         let why = why.or_else(|| stopped(id, kernel, st, &l, a));
-        Err(why.map(|why| note(&why)))
+        Err(match why {
+            Some(why) => Some(note(&why)),
+            None => super::strategy::wanted(kernel, st, &l, a)
+                .map(|goal| Why::Note(format!("nothing in scope proves `{goal}`").into())),
+        })
     }
 
     fn complete(

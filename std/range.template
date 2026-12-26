@@ -52,6 +52,7 @@ impl IntoIterator for Range<{T}> {
 impl Iterator for Range<{T}> {
     type Item = {T};
     type Needs = ();
+    type NeedsMut = ();
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.start >= self.end { return (0usize, Some(0usize)); }
         // The positive distance fits the unsigned type of the same width,
@@ -81,7 +82,7 @@ impl Iterator for Range<{T}> {
         if decide!(b.start < b.end) { _ } else { _ }
     }
     fn next(&mut self) -> (item: Option<{T}>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
@@ -97,7 +98,7 @@ impl Iterator for Range<{T}> {
 
 // The same half-open interval is shared by the front and back cursors.
 impl Back for Range<{T}> {
-    fn next_back(&mut self) -> Option<{T}> needs(&()) {
+    fn next_back(&mut self) -> Option<{T}> needs(&(), &mut ()) {
         if h: self.start < self.end {
             self.end = self.end - 1{T};
             Some(self.end)

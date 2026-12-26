@@ -809,7 +809,7 @@ def runtimePosition (rts : List RTy) (i : Nat) : Nat :=
   (rts.take i).countP RTy.isRuntime
 
 def tupleIndex (f : String) : Except String Nat :=
-  match f.toNat? with
+  match componentOf f with
   | some i => pure i
   | none => throw (unsupported "a tuple component that is not a number")
 
@@ -2288,7 +2288,13 @@ partial def lendPlaces (mode : Mode) : PlaceL → LM (List IArg)
     return []
   | _ => throwE (unsupported "a non-concrete leaf of a borrowed tuple")
 
-def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
+/-- An argument at run time: the `self` of a `drop`, passed by value, is lent
+where it is, since nothing uses it after (`core.check.drop-def`). -/
+def dropped : Mode → Arg KTm KTy → Arg KTm KTy
+  | .mut, .val (.move p) | .mut, .val (.copy p) => .mut p
+  | _, a => a
+
+def arg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := match dropped mode a with
   | .val o => do
     if mode != .val then throwE (unsupported "an argument of another mode than its parameter")
     match ← operand P o with
@@ -2773,6 +2779,7 @@ of the shared ABI: as `arg` where `decl` is concrete; by address where it
 is generic, a concrete argument spilled to a temporary first when passed
 by value. -/
 def declaredArg (mode : Mode) (decl t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := do
+  let a := dropped mode a
   if !mentionsParam decl then return ← arg P mode t a
   if mentionsParam t then return ← sharedArg P mode t a
   let rt ← liftE (rty P t)
@@ -4194,6 +4201,7 @@ def lowerRecordDrop (word : Nat) (inst : Instance) : Except EraseError Lowered :
 function at its type arguments is an adapter to its shared body. -/
 def lower (inst : Instance) (policy : Specialization) (forced : List String) (word : Nat) :
     Except EraseError Lowered :=
+  let P := { P with lentAsTuple := true }
   match inst.kind with
   | .shared => lowerShared P word inst
   | .thunk I m => lowerThunk P word inst I m

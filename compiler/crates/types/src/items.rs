@@ -137,6 +137,9 @@ pub struct AdtSig {
     /// May be constructed for an omitted contract entry.
     #[serde(default)]
     pub ambient: bool,
+    /// `foundation::perm::Merged` (`perm.merged`).
+    #[serde(default)]
+    pub merged: bool,
     /// declared `#[derive(Literal)]`: a constant may be of it
     /// (`types.class.literal`)
     #[serde(default)]
@@ -814,6 +817,11 @@ pub struct Sigs {
 const STATIC_MUT: &str = "mem.static_mut";
 
 impl Sigs {
+    /// Whether a type of this kind is a `Merged` (`perm.merged`).
+    pub(crate) fn merged(&self, kind: Kind) -> bool {
+        matches!(kind, Kind::Adt(id, _) if self.adts.get(&id).is_some_and(|adt| adt.merged))
+    }
+
     /// The default of a type parameter that a declaration of `file` lists.
     /// Only one that is written is a read of that declaration.
     pub(crate) fn default_of(&self, file: FileId, parameter: &Generic) -> Option<Ty> {
@@ -4851,6 +4859,7 @@ fn data(
             logical,
             phantom,
             ambient,
+            merged: reader.is_lang(id, "perm.merged"),
             literal,
             class_span: class_span.unwrap_or(item.name_span),
             logical_tys,

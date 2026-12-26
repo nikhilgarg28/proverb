@@ -873,6 +873,28 @@ impl Cx<'_> {
         })
     }
 
+    /// Whether the instance borrows a tuple of places that its caller may hold
+    /// apart: a `Merged`, or what an implementation says that a member borrows
+    /// (`gen.trait.perm.modes`). A shared body takes the address of one tuple,
+    /// and copying the places into one would make two places of each.
+    fn lends_apart(&self, sig: &c::FnSig, inst: &Instance) -> bool {
+        let Ok(s) = ty::bind(&sig.type_params, &inst.types) else {
+            return false;
+        };
+        let evs = c::kernel::evidence_for(&sig.type_params, &inst.evidence);
+        sig.params.iter().any(|(_, (mode, t))| {
+            let parts = matches!(t, c::Ty::Assoc { .. })
+                && *mode != c::Mode::Val
+                && match self.close_ev(t, &s, &evs, &sig.type_params, &[]) {
+                    c::Ty::Tuple { elems, .. } => {
+                        (elems.iter()).any(|t| self.rty(t).is_ok_and(|t| t.is_runtime()))
+                    }
+                    _ => false,
+                };
+            parts || self.may_overlap(t, &s, &evs, &sig.type_params)
+        })
+    }
+
     /// Whether a place of this type, or of a part of this tuple of places, is
     /// held as a descriptor.
     fn has_descriptor(&self, t: &c::Ty) -> bool {
@@ -896,6 +918,7 @@ impl Specialization {
         let fits = |sig: std::borrow::Cow<'_, c::FnSig>| {
             !sig.type_params.is_empty()
                 && cx.fits_shared(&sig.type_params, &inst.types, &inst.evidence)
+                && !cx.lends_apart(&sig, inst)
         };
         if cx.forced(name) || !cx.signature(name).is_some_and(fits) {
             return Compile::Specialized;

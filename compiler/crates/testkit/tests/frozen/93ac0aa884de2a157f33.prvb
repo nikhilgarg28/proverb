@@ -1,1 +1,4 @@
-fn f(x: u32) -> u32 { return x; let h: @(0 === 1) = _; }
+fn f(x: u32) -> u32 {
+    return x;
+    let h: @(0 === 1) = _;
+}

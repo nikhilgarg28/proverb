@@ -839,6 +839,8 @@ struct Solver<'s> {
     /// the implementation being checked: it never gives its own trait's
     /// requirements
     own: Option<crate::items::ImplId>,
+    /// what the bounds of the scope fix (`I: Iterator<Item = u32>`)
+    fixed: &'s [crate::items::Equality],
     assumed: Vec<TraitApplication>,
     /// whether the requirement being met lies at or under a projected bound,
     /// where the search counts what it follows
@@ -869,6 +871,7 @@ impl<'s> Solver<'s> {
         Self {
             sigs,
             own,
+            fixed: &[],
             assumed: Vec::new(),
             counting: false,
             depth: 0,
@@ -928,7 +931,9 @@ impl<'s> Solver<'s> {
             }
             _ => return t,
         };
-        store.mk(kind)
+        let t = store.mk(kind);
+        let fixed = self.fixed.iter().find(|e| e.projection == t);
+        fixed.map_or(t, |e| e.value)
     }
 
     /// The value the implementation whose head matches gives an associated
@@ -1038,28 +1043,44 @@ impl<'s> Solver<'s> {
         goal: &TraitApplication,
         validate: &impl Fn(&crate::ty::Types<'_>, crate::check::CallImpl) -> bool,
     ) -> bool {
-        if let Some(evidence) = self.evidence(store, goal) {
+        // A `Merged` is `Fungible` as a tuple is: its implementation asks
+        // nothing beyond that of its sides.
+        if !self.sigs.merged(store.kind(goal.receiver))
+            && let Some(evidence) = self.evidence(store, goal)
+        {
             return validate(store, evidence);
         }
         // Compiler-provided permissions have no source impl to select.
         if !goal.arguments.is_empty() || !reader.is_lang(goal.interface, "fungible") {
             return false;
         }
-        let goal = self.normal(store, goal);
-        match store.kind(goal.receiver) {
+        // The parts keep the spelling that the function's bounds use.
+        let written = store.kind(goal.receiver);
+        let goal = match written {
+            Kind::Tuple(_) => goal.clone(),
+            _ if self.sigs.merged(written) => goal.clone(),
+            _ => self.normal(store, goal),
+        };
+        let kind = store.kind(goal.receiver);
+        match kind {
             Kind::Proof => true,
-            Kind::Tuple(parts) => (0..store.len(parts)).all(|i| {
-                let receiver = store.at(parts, i);
-                self.requirement(
-                    reader,
-                    store,
-                    &TraitApplication {
-                        receiver,
-                        ..goal.clone()
-                    },
-                    validate,
-                )
-            }),
+            // a side of a `Merged` can be a tuple, as an entry can
+            Kind::Tuple(parts) | Kind::Adt(_, parts)
+                if matches!(kind, Kind::Tuple(_)) || self.sigs.merged(kind) =>
+            {
+                (0..store.len(parts)).all(|i| {
+                    let receiver = store.at(parts, i);
+                    self.requirement(
+                        reader,
+                        store,
+                        &TraitApplication {
+                            receiver,
+                            ..goal.clone()
+                        },
+                        validate,
+                    )
+                })
+            }
             _ => false,
         }
     }
@@ -1276,6 +1297,7 @@ pub(crate) fn requirement_in(
     goal: &TraitApplication,
 ) -> bool {
     let mut solver = Solver::new(sigs, scope.owner);
+    solver.fixed = &scope.equalities;
     solver.assume(store, &scope.bounds);
     solver.requirement(reader, store, goal, &|store, root| {
         crate::queries::contract_classes(reader, sigs, store, scope, root)

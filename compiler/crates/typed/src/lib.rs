@@ -374,6 +374,26 @@ pub struct FieldDecl {
     pub public: bool,
 }
 
+/// The fields `left` and `right` of a `Merged`, by names that no field of a
+/// program has.
+pub const LEFT_SIDE: &str = "%left";
+pub const RIGHT_SIDE: &str = "%right";
+
+/// The name of the field `field` of a `Merged` in a typed tree.
+pub fn merged_side(field: &str) -> &str {
+    match field {
+        "left" => LEFT_SIDE,
+        "right" => RIGHT_SIDE,
+        _ => field,
+    }
+}
+
+/// Whether an associated type of this name only says what a method borrows
+/// (`gen.trait.perm.modes`), so that it can be an unsized type.
+pub fn lent_assoc(name: &str) -> bool {
+    matches!(name, "Needs" | "NeedsMut")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
     /// A checked, public empty constructor for missing contract entries.
@@ -381,6 +401,10 @@ pub struct StructDecl {
     pub ambient: bool,
     #[serde(default)]
     pub c_abi: bool,
+    /// `foundation::perm::Merged` (`perm.merged`): its two fields,
+    /// [`LEFT_SIDE`] and [`RIGHT_SIDE`], may be one place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merged: bool,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,
@@ -405,6 +429,9 @@ pub struct StructDecl {
     /// The `drop` method of its `Drop` implementation.
     #[serde(default)]
     pub drop: Option<PathId>,
+    /// That implementation is derived (`values.drop.derive`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_drop: bool,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -436,6 +463,9 @@ pub struct EnumDecl {
     /// The `drop` method of its `Drop` implementation.
     #[serde(default)]
     pub drop: Option<PathId>,
+    /// That implementation is derived (`values.drop.derive`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_drop: bool,
     /// Declared `union` (`types.union`): its tag is logical.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub union: bool,
@@ -893,9 +923,13 @@ pub enum ExprKind {
         place: Box<Expr>,
     },
     /// `&(p, ..)` or `&mut (p, ..)` (RFC 0024).
+    /// With `merged`, the two sides of a `Merged` (`perm.merged`). A place
+    /// can be a `PlaceTuple` itself.
     PlaceTuple {
         mode: Mode,
         places: Vec<Expr>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        merged: bool,
     },
 
     /// A const parameter (`types.param.const.value`): its value, a `usize`,

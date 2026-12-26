@@ -1257,6 +1257,9 @@ structure EnumDecl where
   copy : Bool := false
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
+  /-- That implementation is derived: it only lets the parts go, so a value
+  may be taken apart instead (`values.drop.derive`). -/
+  derivedDrop : Bool := false
   /-- The inductive type elaboration declares as its structural model
   (`core.syntax.terms`), over each type argument's snapshot type and model
   type: what its values are in a trait's logical members
@@ -1304,6 +1307,9 @@ structure StructDecl where
   copy : Bool := false
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
+  /-- That implementation is derived: it only lets the fields go, so a value
+  may be taken apart instead (`values.drop.derive`). -/
+  derivedDrop : Bool := false
   /-- The inductive type elaboration declares as its structural model
   (`core.syntax.terms`), over each type argument's snapshot type and model
   type: what its values are in a trait's logical members
@@ -1315,6 +1321,8 @@ structure StructDecl where
   /-- Declared `Phantom` (`types.class.phantom`): every field is Phantom
   (`types.class.phantom`), so its values erase (`erase.phantom`). -/
   phantom : Bool := false
+  /-- `Merged<A, B>` (`core.check.merged`): the sides are its two fields. -/
+  merged : Bool := false
   /-- Sealed by a private field (RFC 0080 `perm.struct`): the path of the
   module that declares it. Code outside that module and its descendants
   neither builds it nor opens its fields (`perm.struct`). -/
@@ -1351,6 +1359,10 @@ structure TraitDecl where
   assocs : List String := []
   /-- Associated types explicitly declared `?Discard` (`gen.assoc.discard`). -/
   maybeLinearAssocs : List String := []
+  /-- Associated types that stand for permissions that a member borrows, so
+  an implementation may define one as a `Merged` (`gen.trait.perm.modes`).
+  A place of one is only lent (`core.check.merged`). -/
+  lentAssocs : List String := []
   /-- Associated types declared `Copy` (`gen.assoc.copy`). -/
   copyAssocs : List String := []
   /-- Bounds on the associated value, in the trait's type scope. -/
@@ -1602,6 +1614,10 @@ structure Program where
   /-- The snapshot types of the structs, enums and unions that have one
   (`Program.withSnapshots`). -/
   snaps : List SnapDecl := []
+  /-- A `Merged` is the tuple of its sides, as at run time
+  (`core.check.merged`): set where bodies are lowered, never where they are
+  checked. -/
+  lentAsTuple : Bool := false
 
 mutual
 /-- `T` is the pattern `pat` with each of `vars` replaced, extending `σ`
@@ -2118,10 +2134,41 @@ def Program.tupleScopeImpl (P : Program) (name : String) : Option Impl := do
     assocBinders := t.assocs.map fun N => (N, keys N)
     members := ["enter", "exit"].map fun m => (m, tupleScopeName n m) }
 
+/-- `Drop`: the trait whose member lets a value go (`core.ctx.drop`). -/
+def Program.dropTrait (P : Program) : Option TraitDecl :=
+  P.traits.find? (·.members.any (·.2.dropDef))
+
+/-- The name evidence gives to what proves `Drop` of a type that is `Discard`
+and has no implementation of its own (`values.drop.discard`): its values go
+with no permission, and give nothing. Its one type is the receiver. -/
+def discardImplName : String := "drop.discard"
+
+/-- The name of that implementation's function. -/
+def discardDropName : String := "drop.discard.drop"
+
+/-- The implementation `discardImplName` names. -/
+def Program.discardImpl (P : Program) (name : String) : Option Impl := do
+  guard (name == discardImplName)
+  let t ← P.dropTrait
+  pure {
+    name, ty := .param "T", trait := t.name, typeParams := [{ name := "T" }]
+    witness := .unrepresented "the dictionary of a built-in implementation"
+    assocTys := t.assocs.map (·, .tuple [])
+    members := t.members.map fun (m, _) => (m, discardDropName) }
+
 /-- The implementation evidence names (`core.check.evidence`): one the
-program declares, or the built-in one for tuples of scopes. -/
+program declares, or a built-in one, for tuples of scopes or for the `Drop`
+of a type that is `Discard`. -/
 def Program.implNamed (P : Program) (m : String) : Option Impl :=
-  P.tupleScopeImpl m <|> P.impls.find? (·.name == m)
+  P.tupleScopeImpl m <|> P.discardImpl m <|> P.impls.find? (·.name == m)
+
+/-- The program inside the body of a trait value type with these binders:
+each binder a type parameter so bounded (`gen.any.class`), the names of
+enclosing binders one level further out. -/
+def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) : Program :=
+  { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
+      bs.mapIdx fun i (bounds, maybeLinear) =>
+        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }, maybeLinear } }
 
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
@@ -2218,7 +2265,10 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
   | .array T n => .array (normTyIn P seen T) n
   | .slice T => .slice (normTyIn P seen T)
   | .tuple Ts ps => .tuple (Ts.map (normTyIn P seen)) ps
-  | .named n ts is es => .named n (ts.map (normTyIn P seen)) is es
+  | .named n ts is es =>
+    let ts := ts.map (normTyIn P seen)
+    if P.lentAsTuple && (P.structs.find? (·.name == n)).any (·.merged) then .tuple ts
+    else .named n ts is es
   | .fnPtr ms ps r => .fnPtr ms (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .externFn ps r => .externFn (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .any bs ls body => .any bs ls (normTyIn P seen body)
@@ -2234,7 +2284,12 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
           let seen := seen ++ [me]
           match fixedBy P seen recv I N args with
           | some T => normTyIn P seen T
-          | none => me
+          | none =>
+            -- a type parameter that is `Discard` has a built-in `Drop`
+            match es with
+            | [e@(.impl m types idx reqs)] => ((P.evAssoc e recv I args N is m types idx reqs).map
+                (normTyIn P seen)).getD me
+            | _ => me
       | _ =>
         match es with
         -- by its evidence (`core.check.evidence`): the implementation's
@@ -2285,6 +2340,109 @@ partial def Program.boundAlong (P : Program) (recv : Ty) (k : Nat) (via : List N
     let S := S.substAt types (paramRenaming types)
     pure { S with indices := S.indices.map (KTm.subst ι) }) b
 
+/-- A value of the type may be discarded with no action (`core.ctx`'s
+*plain*): a primitive, a pointer, a function pointer, a proof or a logical
+value, or a struct, enum, tuple or array of plain types, a struct or enum
+being plain only where its declaration says it has no cleanup and holds no
+permission. A type parameter is plain only when bounded `Copy`, and an
+abstract associated type only when its trait declares it `Copy`
+(`gen.assoc.copy`), since a Copy type has no cleanup and holds no permission
+(`types.class.copy`). A runtime
+type does not contain itself, so `fuel` only bounds a malformed program. -/
+partial def isPlainF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. | .never => true
+    | .tuple ts .. => ts.all (isPlainF P n)
+    | .array e _ => isPlainF P n e
+    | .any bs _ body => isPlainF (P.inAny bs) n body
+    | .logical _ => true
+    | .param x => (P.scope.find? (·.name == x)).any (·.copy)
+    | .assoc I N _ _ _ => (P.traits.find? (·.name == I)).any (·.copyAssocs.contains N)
+    | .named nm args _ es =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        d.plain && d.fields.all fun f => isPlainF P n (P.partTyAt d.typeParams args es f.2)
+      | none, some d =>
+        d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (P.partTyAt d.typeParams args es u)
+      | none, none => false
+    | _ => false
+
+/-- Such an entry asks for nothing (`perm.tuple.parts`): its type is `()`, or a
+tuple or a `Merged` of types that ask for nothing, or it is what the `drop`
+of a type that is `Discard` borrows. -/
+partial def isPartless (P : Program) (n : Nat) (t : Ty) : Bool :=
+  match normTy P t with
+  | .tuple ts .. => ts.all (isPartless P n)
+  | .named nm ts _ _ => (P.structs.find? (·.name == nm)).any (·.merged) && ts.all (isPartless P n)
+  | .assoc I _ (T :: _) _ _ => P.dropTrait.any (·.name == I) && isDiscardF P n T
+  | _ => false
+
+/-- A type with a `drop` of its own, or a derived one, is `Discard` when that
+asks for nothing and gives nothing (`values.drop.discard`). It applies where
+each type that it is written to let go is `Discard` too. -/
+partial def isDiscardByDrop (P : Program) (n : Nat) (params : List TyParam) (args : List Ty)
+    (es : List Ev) (f : String) : Bool :=
+  (P.fns.lookup f).any fun sig =>
+    -- the evidence the type holds, and for a bound that only `drop` has, the
+    -- built-in one, which `bounded` says holds
+    let own := evidenceFor params es
+    let evs := sig.typeParams.map fun q =>
+      let held := (own.lookup q.name).getD []
+      let arg := ((sig.typeParams.map (·.name)).zip args).lookup q.name
+      (q.name, held ++ (q.bounds.drop held.length).map fun _ =>
+        .impl discardImplName arg.toList [] [])
+    let bounded := (sig.typeParams.zip args).all fun (q, T) =>
+      let declared := ((params.find? (·.name == q.name)).map (·.bounds.length)).getD 0
+      q.bounds.length == declared || isDiscardF P n T
+    let at' (T : Ty) : Ty := P.partTyAt sig.typeParams args (evs.flatMap (·.2)) T
+    bounded && (sig.params.drop 1).all (fun q => isPartless P n (at' q.2.2)) &&
+      match sig.ret with
+      | .owned R => match normTy P (at' R) with
+        | .tuple [] .. => true
+        | _ => false
+      | .places _ => false
+
+/-- A value of the type may be discarded (`types.class.discard`,
+`values.drop.discard`): nothing in it is declared `!Discard`, is a type
+parameter marked `?Discard`, or has a `drop` that asks for a permission or
+gives one. A type's own `drop` consumes its fields, whatever they are. -/
+partial def isDiscardF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .assoc I N _ _ _ =>
+      (P.traits.find? (·.name == I)).any fun tr =>
+        tr.assocs.contains N && !tr.maybeLinearAssocs.contains N
+    | .tuple ts .. => ts.all (isDiscardF P n)
+    | .array e _ => isDiscardF P n e
+    | .any bs _ body => isDiscardF (P.inAny bs) n body
+    | .param x => (P.scope.find? (·.name == x)).any (!·.maybeLinear)
+    | .named nm args _ es =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        !d.linear && match d.drop with
+          | some f => isDiscardByDrop P n d.typeParams args es f
+          | none => d.fields.all fun f => isDiscardF P n (P.partTyAt d.typeParams args es f.2)
+      -- a union is dropped only where its variant is known
+      -- (`values.drop.union`): implicitly, only when it is plain
+      | none, some d =>
+        if d.linear then false
+        else if d.union then d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (P.partTyAt d.typeParams args es u)
+        else match d.drop with
+          | some f => isDiscardByDrop P n d.typeParams args es f
+          | none => d.variants.all fun v => v.2.all fun u => isDiscardF P n (P.partTyAt d.typeParams args es u)
+      | none, none => false
+    | _ => true
+
+/-- A type with a `drop` in the program: its own, or a derived one. -/
+partial def declaredDrop (P : Program) (t : Ty) : Option String :=
+  match normTy P t with
+  | .named nm _ _ _ =>
+    ((P.structs.find? (·.name == nm)).bind (·.drop)) <|> ((P.enums.find? (·.name == nm)).bind (·.drop))
+  | _ => none
+
 /-- The evidence proves that `T` meets the bound `b` (`core.check.evidence`):
 an implementation by name whose head, with its parameters at the evidence's
 types and its indices at its terms, is `T` and the bound's arguments, whose
@@ -2296,7 +2454,8 @@ a substitution and an equality. The receiver of implementation evidence is
 not a type parameter or an associated type of one: a bound is the evidence
 there, so a requirement has one dictionary. `Typed` holds of a concrete type
 by the type's structure, its parameters by the bounds in scope
-(`logic.typeid`). -/
+(`logic.typeid`), and `Drop` of any type that is `Discard` and has no `drop`
+in the program (`values.drop.discard`). -/
 partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
   let T := normTy P T
   let args := b.args.map (normTy P)
@@ -2305,7 +2464,13 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
     let abstract := match T with
       | .param _ | .assoc _ _ (.param _ :: _) _ _ => true
       | _ => false
-    if m == typedImplName then
+    if m == discardImplName then
+      -- a type with a `drop` in the program has that one alone
+      P.dropTrait.any (·.name == b.trait) && b.args.isEmpty && b.indices.isEmpty &&
+        types.map (normTy P) == [T] && idx.isEmpty && reqs.isEmpty &&
+        isDiscardF P 64 T && (declaredDrop P T).isNone &&
+        b.bindings.all fun (_, u) => normTy P u == .tuple []
+    else if m == typedImplName then
       !abstract && b.trait == "Typed" && b.args.isEmpty && b.indices.isEmpty && b.bindings.isEmpty &&
         types.map (normTy P) == [T] && idx.isEmpty && reqs.isEmpty &&
         typedBy (fun a => implementsTy P (.param a) "Typed" []) T
@@ -4280,14 +4445,6 @@ def logic (P : Program) : Logic KTm KTy where
   outside i lo hi := .ty (apps (c "Or") [natLt i lo, natLe hi i])
   rangesApart lo1 hi1 lo2 hi2 := .ty (apps (c "Or") [natLe hi1 lo2, natLe hi2 lo1])
 
-/-- The program inside the body of a trait value type with these binders:
-each binder a type parameter so bounded (`gen.any.class`), the names of
-enclosing binders one level further out. -/
-def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) : Program :=
-  { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
-      bs.mapIdx fun i (bounds, maybeLinear) =>
-        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }, maybeLinear } }
-
 /-- A value of the type may be copied (`core.check.copy`): a primitive, a
 pointer or a function pointer; a tuple or array of Copy types; a type
 parameter bounded `Copy` (`core.check.generic`); or a struct or enum
@@ -4318,65 +4475,7 @@ def isCopyF (P : Program) : Nat → Ty → Bool
 
 def isCopy (P : Program) (t : Ty) : Bool := isCopyF P 64 t
 
-/-- A value of the type may be discarded with no action (`core.ctx`'s
-*plain*): a primitive, a pointer, a function pointer, a proof or a logical
-value, or a struct, enum, tuple or array of plain types, a struct or enum
-being plain only where its declaration says it has no cleanup and holds no
-permission. A type parameter is plain only when bounded `Copy`, and an
-abstract associated type only when its trait declares it `Copy`
-(`gen.assoc.copy`), since a Copy type has no cleanup and holds no permission
-(`types.class.copy`). A runtime
-type does not contain itself, so `fuel` only bounds a malformed program. -/
-def isPlainF (P : Program) : Nat → Ty → Bool
-  | 0, _ => false
-  | n + 1, t =>
-    match normTy P t with
-    | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. | .never => true
-    | .tuple ts .. => ts.all (isPlainF P n)
-    | .array e _ => isPlainF P n e
-    | .any bs _ body => isPlainF (P.inAny bs) n body
-    | .logical _ => true
-    | .param x => (P.scope.find? (·.name == x)).any (·.copy)
-    | .assoc I N _ _ _ => (P.traits.find? (·.name == I)).any (·.copyAssocs.contains N)
-    | .named nm args _ es =>
-      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
-      | some d, _ =>
-        d.plain && d.fields.all fun f => isPlainF P n (P.partTyAt d.typeParams args es f.2)
-      | none, some d =>
-        d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (P.partTyAt d.typeParams args es u)
-      | none, none => false
-    | _ => false
-
 def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
-
-/-- A value of the type may be discarded (`types.class.discard`): nothing
-in it is declared `!Discard`, is a linear permission, or is a type
-parameter marked `?Discard`. A type with a `Drop` implementation is
-`Discard` whatever its fields are (`values.drop.discharges`): its `drop`
-consumes them. -/
-def isDiscardF (P : Program) : Nat → Ty → Bool
-  | 0, _ => false
-  | n + 1, t =>
-    match normTy P t with
-    | .assoc I N _ _ _ =>
-      (P.traits.find? (·.name == I)).any fun tr =>
-        tr.assocs.contains N && !tr.maybeLinearAssocs.contains N
-    | .tuple ts .. => ts.all (isDiscardF P n)
-    | .array e _ => isDiscardF P n e
-    | .any bs _ body => isDiscardF (P.inAny bs) n body
-    | .param x => (P.scope.find? (·.name == x)).any (!·.maybeLinear)
-    | .named nm args _ es =>
-      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
-      | some d, _ =>
-        !d.linear && (d.drop.isSome || d.fields.all fun f => isDiscardF P n (P.partTyAt d.typeParams args es f.2))
-      -- a union is dropped only where its variant is known
-      -- (`values.drop.union`): implicitly, only when it is plain
-      | none, some d =>
-        if d.linear then false
-        else if d.union then d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (P.partTyAt d.typeParams args es u)
-        else d.drop.isSome || d.variants.all fun v => v.2.all fun u => isDiscardF P n (P.partTyAt d.typeParams args es u)
-      | none, none => false
-    | _ => true
 
 /-- `core.ctx.drop`: a `drop` exists for the type: a type parameter of the
 function being checked that is not marked `?Discard`, or a type that may
@@ -4390,10 +4489,23 @@ def isLinearStruct (P : Program) : Ty → Bool
   | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
   | _ => false
 
-/-- A struct type with a `Drop` implementation. -/
+/-- A struct type with a `drop` of its own, which takes the whole value. -/
 def hasDropImpl (P : Program) : Ty → Bool
-  | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.drop.isSome)
+  | .named nm _ _ _ =>
+    (P.structs.find? (·.name == nm)).any fun d => d.drop.isSome && !d.derivedDrop
   | _ => false
+
+/-- `Decls.partsDiscard`. -/
+def partsDiscard (P : Program) (t : Ty) : Bool :=
+  match normTy P t with
+  | .named nm args _ es =>
+    let one (params : List TyParam) (T : Ty) : Bool :=
+      isDiscardF P 64 (P.partTyAt params args es T)
+    match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+    | some d, _ => d.fields.all fun f => one d.typeParams f.2
+    | none, some d => d.variants.all fun v => v.2.all (one d.typeParams)
+    | none, none => false
+  | t => isDiscardF P 64 t
 
 /-- Every signature of the program: its functions, the trusted erased
 functions, and the erased functions with bodies. -/
@@ -4402,6 +4514,31 @@ def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
 
 /-- A Phantom type (`isPhantomF`). -/
 def isPhantom (P : Program) (t : Ty) : Bool := isPhantomF P 64 t
+
+/-- `Decls.merged`. -/
+def mergedOf (P : Program) (A B : Ty) : Option Ty :=
+  (P.structs.find? (·.merged)).map fun d => .named d.name [A, B] [] []
+
+/-- `Decls.sides`. -/
+def sidesOf (P : Program) (T : Ty) : Option (Ty × Ty) :=
+  match normTy P T with
+  | .named nm [A, B] _ _ =>
+    if (P.structs.find? (·.name == nm)).any (·.merged) then some (A, B) else none
+  | _ => none
+
+/-- `Decls.lentOnly`, of a normalized type. A pointer to a function holds no
+value of the types in its signature. -/
+partial def lentOnlyN (P : Program) : Ty → Bool
+  | .ptr T | .slice T | .array T _ | .any _ _ T => lentOnlyN P T
+  | .tuple Ts .. => Ts.any (lentOnlyN P)
+  | .named nm Ts _ _ =>
+    (P.structs.find? (·.name == nm)).any (·.merged) || Ts.any (lentOnlyN P)
+  | .assoc I N _ _ _ => (P.traits.find? (·.name == I)).any (·.lentAssocs.contains N)
+  | _ => false
+
+def isLentOnly (P : Program) (T : Ty) : Bool :=
+  -- without either there is no such type
+  (P.structs.any (·.merged) || P.traits.any (!·.lentAssocs.isEmpty)) && lentOnlyN P (normTy P T)
 
 /-- The module path `m` is `p` or a descendant of it: `p` followed by
 `::` and more segments (`mod.vis.default`). -/
@@ -4547,13 +4684,35 @@ def Program.tupleScopeFn (P : Program) (g : String) : Option (FnSig KTm KTy × S
       (.ret (.const .unit) [])
     pure (sig, body)
 
-/-- A function's signature: declared, or the built-in tuple scope's. -/
-def Program.fnSig (P : Program) (g : String) : Option (FnSig KTm KTy) :=
-  (P.fns.lookup g) <|> (P.tupleScopeFn g).map (·.1)
+/-- The function `discardDropName` names: `drop<T>` (`core.ctx.drop`) of its
+`self`, which takes what the member lends, of types without parts. -/
+def Program.discardDropFn (P : Program) (g : String) : Option (FnSig KTm KTy × Stmt KTm KTy) := do
+  guard (g == discardDropName)
+  let t ← P.dropTrait
+  let (_, msig) ← t.members.find? (·.2.dropDef)
+  let (drop, _) ← P.fns.find? (·.2.intrinsic == some .drop)
+  let (self, _) ← msig.params.head?
+  let sig := { msig with
+    typeParams := [{ name := "T" }]
+    params := msig.params.zipIdx.map fun ((x, m, _), i) => (x, m, if i == 0 then .param "T" else .tuple [])
+    ret := .owned (.tuple []) }
+  pure (sig,
+    .var "done" (.tuple []) (.assign (.loc "done")
+      (.call { callee := .fn drop, types := [.param "T"] } [.val (.move (.loc self))] [] [] [])
+      (.ret (.const .unit) [])))
 
-/-- A function's body: declared, or the built-in tuple scope's. -/
+/-- A built-in implementation's function: a tuple scope's, or the `drop` of a
+type that is `Discard`. -/
+def Program.builtInFn (P : Program) (g : String) : Option (FnSig KTm KTy × Stmt KTm KTy) :=
+  P.tupleScopeFn g <|> P.discardDropFn g
+
+/-- A function's signature: declared, or a built-in implementation's. -/
+def Program.fnSig (P : Program) (g : String) : Option (FnSig KTm KTy) :=
+  (P.fns.lookup g) <|> (P.builtInFn g).map (·.1)
+
+/-- A function's body: declared, or a built-in implementation's. -/
 def Program.bodyOf (P : Program) (g : String) : Option (Stmt KTm KTy) :=
-  (P.bodies.lookup g) <|> (P.tupleScopeFn g).map (·.2)
+  (P.bodies.lookup g) <|> (P.builtInFn g).map (·.2)
 
 /-- The signature of `I::m` for a full trait application, receiver first,
 at the trait's indices `idx`: the member's declaration with `Self`, the
@@ -4766,8 +4925,8 @@ def staticValue (P : Program) (d : StaticDecl) : KTm :=
 
 def decls (P : Program) : Decls KTm KTy where
   sig
-    | .fn f, _ => P.sigs.lookup f
-    | .member I ts m idx, es => memberSig P I ts m idx (es.take 1)
+    | .fn f, _ => (P.sigs.lookup f).map (·.called)
+    | .member I ts m idx, es => (memberSig P I ts m idx (es.take 1)).map (·.called)
   memberBounds f := memberBounds P f = true
   implements T b := meets P T b = true
   proves e T b := checkEvidence P e T b = true
@@ -4780,6 +4939,7 @@ def decls (P : Program) : Decls KTm KTy where
   destructible T m := canDestruct P T m = true
   linear T := isLinearStruct P T
   dropImpl T := hasDropImpl P T
+  partsDiscard T := partsDiscard P T
   variants
     | .never => some []
     | .bool => some [("true", []), ("false", [])]
@@ -4802,6 +4962,9 @@ def decls (P : Program) : Decls KTm KTy where
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
+  merged := mergedOf P
+  sides := sidesOf P
+  lentOnly T := isLentOnly P T = true
   norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where
@@ -4823,10 +4986,12 @@ def oracle (P : Program) : Oracle KTm KTy where
   destructible := canDestruct P
   linear := isLinearStruct P
   dropImpl := hasDropImpl P
+  partsDiscard := partsDiscard P
   complete := foreignValue P P.structs.length
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
+  lentOnly := isLentOnly P
   norm := normTy P
   holes := KTm.holes
   holesTy := KTy.holes
@@ -5157,6 +5322,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
   -- A default body is a function over `Self: I` and the trait's
   -- parameters, then the member's own, with the member's signature.
   for t in P.traits do
+    unless t.lentAssocs.all (t.assocs.contains ·) do
+      throw { decl := t.name, rule := "core.check.trait", detail := "an associated type lent by a member is not the trait's" }
     unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
       throw (err "core.check.trait" s!"unknown associated type marked ?Discard in {t.name}")
     unless t.copyAssocs.all (t.assocs.contains ·) do
@@ -5256,6 +5423,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
       for N in t.assocs do
         let some value := i.assocTys.lookup N
           | throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
+        unless t.lentAssocs.contains N || !isLentOnly { P with scope := i.typeParams } value do
+          throw { decl := i.name, rule := "core.check.merged", detail := s!"the associated type {N} is only lent, and the trait does not declare it so" }
         unless t.maybeLinearAssocs.contains N || isDiscardF { P with scope := i.typeParams } 64 value do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Discard")
         unless !t.copyAssocs.contains N || isCopyF { P with scope := i.typeParams } 64 value do
@@ -5700,6 +5869,17 @@ def Program.check (P : Program) : Chk Unit := do
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
+  -- `Merged` is one struct of two sides, with no cleanup of its own.
+  for d in P.structs do
+    if d.merged then
+      let [a, b] := d.typeParams.map (·.name)
+        | throw { decl := d.name, rule := "core.check.merged", detail := "it does not take two types" }
+      unless d.fields == [(leftSide, .param a), (rightSide, .param b)] && d.indices.isEmpty &&
+          !d.copy && !d.cAbi && d.drop.isNone && d.own.isNone &&
+          (P.structs.filter (·.merged)).length == 1 do
+        throw { decl := d.name, rule := "core.check.merged", detail := "it is not the struct of its two sides" }
+    else if let some (f, _) := d.fields.find? fun f => (otherSide f.1).isSome then
+      throw { decl := d.name, rule := "core.check.merged", detail := s!"the field {f} is a side of no `Merged`" }
   -- A type declared Phantom has only Phantom fields or payloads, at its own
   -- type parameters, and an enum at most one variant (`types.class.phantom`).
   for d in P.structs do
@@ -5716,8 +5896,10 @@ def Program.check (P : Program) : Chk Unit := do
     if d.copy && (!d.plain || d.linear) then
       throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
   -- A `Drop` implementation's `drop` (`core.check.drop-def`): a function
-  -- written `fn drop(self: &mut T)` for the type at its own parameters,
-  -- with the same bounds, of a type declared with cleanup.
+  -- written `fn drop(self: &mut T, ..)` for the type at its own parameters,
+  -- with the same bounds, of a type declared with cleanup. It borrows what it
+  -- needs, and may ask `Drop` of a parameter marked `?Discard`
+  -- (`values.drop.param`).
   let drops := P.structs.map (fun d => (d.name, d.typeParams, d.drop, d.plain))
     ++ P.enums.map (fun d => (d.name, d.typeParams, d.drop, d.plain))
   for (name, ps, drop, plain) in drops do
@@ -5727,14 +5909,19 @@ def Program.check (P : Program) : Chk Unit := do
     if plain then bad "a type with a Drop implementation is declared with no cleanup"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (·.arg)) [] (boundsEv ps)
-    let binder := fun (q : TyParam) => (q.name, q.const, q.bounds, q.maybeLinear, q.copy)
-    unless sig.typeParams.map binder == ps.map binder do
+    let binder := fun (q : TyParam) => (q.name, q.const, q.maybeLinear, q.copy)
+    let bounds := (sig.typeParams.zip ps).all fun (q, p) =>
+      q.bounds.take p.bounds.length == p.bounds &&
+        (q.bounds.drop p.bounds.length).all fun b =>
+          q.maybeLinear && P.dropTrait.any (·.name == b.trait)
+    unless sig.typeParams.map binder == ps.map binder && bounds do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased
-        && sig.params.length == 1 && sig.params.all (·.2 == (.mut, self))
+        && (sig.params.head?.map (·.2)) == some (.mut, self)
+        && (sig.params.drop 1).all (·.2.1 != .val)
         && sig.needs.isEmpty && sig.gives.isEmpty
-        && (match sig.ret with | .owned (.tuple []) => true | _ => false) do
-      bad "its drop is not written `fn drop(self: &mut Self)`"
+        && (match sig.ret with | .owned _ => true | _ => false) do
+      bad "its drop is not written `fn drop(self: &mut Self)`, with what it borrows after"
   let paramLists := P.structs.map (fun d => (d.name, d.typeParams)) ++ P.enums.map (fun d => (d.name, d.typeParams))
     ++ P.sigs.map (fun (n, s) => (n, s.typeParams))
   for (name, ps) in paramLists do

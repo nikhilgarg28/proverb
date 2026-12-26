@@ -21,6 +21,7 @@ mod pointers;
 pub(crate) mod props;
 pub(crate) mod strategy;
 mod type_applications;
+mod unsized_types;
 mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
@@ -1085,7 +1086,6 @@ pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
     }
 }
 
-/// The first expression directly inside a node.
 /// The names a pattern binds, by their tokens.
 pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
     if p.kind() == K::IdentPat
@@ -1162,6 +1162,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.where_requirements(clause, &f.bounds);
     }
     fcx.signature_arguments();
+    fcx.signature_sized();
     fcx.result_modes(decl);
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
@@ -1618,6 +1619,7 @@ pub(crate) fn check_associated_constant(
 pub(crate) fn check_written_types(cx: &Cx<'_>, id: ItemId) -> FnResult {
     match cx.reader.item(id).kind {
         ItemKind::Struct => check_struct(cx, id),
+        ItemKind::Enum => check_enum(cx, id),
         ItemKind::Static => check_static_type(cx, id),
         ItemKind::Prop => props::check_prop(cx, id),
         _ => FnResult::default(),
@@ -1652,6 +1654,31 @@ fn check_static_type(cx: &Cx<'_>, id: ItemId) -> FnResult {
     result.logical = result.body.take();
     result.locals.clear();
     result
+}
+
+/// The values that an enum's variants hold.
+fn check_enum(cx: &Cx<'_>, item: ItemId) -> FnResult {
+    let adt = &cx.sigs.adts[&item];
+    let Some(&first) = adt.variants.iter().find_map(|v| v.payload.first()) else {
+        return FnResult::default();
+    };
+    let scope = FnSig {
+        name_span: adt.class_span,
+        generics: adt.generics.clone(),
+        bounds: adt.bounds.clone(),
+        logic: true,
+        ..item_scope(cx.reader.item(item), first)
+    };
+    let mut fcx = Fcx::new(cx, &scope);
+    for variant in &adt.variants {
+        for &ty in &variant.payload {
+            fcx.sized(ty, variant.span, "what a variant holds");
+        }
+    }
+    FnResult {
+        diags: fcx.diags,
+        ..FnResult::default()
+    }
 }
 
 /// The logical code of a struct's field types, `small: @(n < 100)`:
@@ -1694,6 +1721,7 @@ fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     let mut visited = Vec::new();
     for field in &adt.fields {
         fcx.type_application(field.ty, field.span, &mut visited);
+        fcx.sized(field.ty, field.span, "the type of a field");
     }
     if found.is_empty() {
         return FnResult {
@@ -4596,6 +4624,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // a variable's own type says more than a later call that needs it
         self.undetermined_locals();
+        self.locals_sized();
         self.ignored_values();
         for (node, fid, arguments) in &mut calls {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
@@ -4630,6 +4659,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
+            self.arguments_sized(span, callee, arguments);
             for &projection in &callee.projected_copy {
                 let ty = self.tys.subst(projection, arguments);
                 let ty = self.resolved_type(ty);
@@ -11668,33 +11698,73 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }),
         };
         let parameter = (pname, mode, span, file);
-        if mode == Mode::Val || !is_place_tuple(a) {
-            return self.lent_place(a, fname, parameter, Some(&exp));
+        self.lent_group(a, fname, parameter, Some(exp))
+    }
+
+    /// The argument `a`: a value or a place, or the places
+    /// `(&mut p, &mut q)` where one place of a tuple type is taken, or
+    /// `Merged(&mut p, &mut q)` where one of a `Merged` is (`perm.merged`).
+    /// Each part is lent as the parameter takes the whole
+    /// (`values.place.tuple`).
+    fn lent_group(
+        &mut self,
+        a: Node<'r>,
+        fname: &str,
+        parameter: (&'r str, Mode, Span, FileId),
+        exp: Option<Exp<'r>>,
+    ) -> Ty {
+        let merged = self.merged_call(a);
+        if parameter.1 == Mode::Val || merged.is_none() && !is_place_tuple(a) {
+            return self.lent_place(a, fname, parameter, exp.as_ref());
         }
-        // `(&mut p, &mut q)` where one place of tuple type is taken: each
-        // part a place, lent as the parameter takes the whole
-        // (`values.place.tuple`)
-        let parts = exprs(a);
-        let expected = match self.kind(self.shallow(ty)) {
-            Kind::Tuple(l) if self.tys.list(l).len() == parts.len() => self.tys.list(l).to_vec(),
+        let parts = match merged {
+            Some(_) => Self::args_of(a),
+            None => exprs(a),
+        };
+        let expected = match exp.as_ref().map(|e| self.kind(self.shallow(e.ty))) {
+            Some(Kind::Tuple(l)) if merged.is_none() => self.tys.list(l).to_vec(),
+            Some(Kind::Adt(id, l)) if merged == Some(id) => self.tys.list(l).to_vec(),
             _ => vec![],
         };
-        let mut tys = Vec::with_capacity(parts.len());
-        for (i, part) in parts.into_iter().enumerate() {
-            let exp = expected.get(i).map(|&ty| Exp {
-                ty,
-                why: exp.why.clone(),
-            });
-            tys.push(self.lent_place(part, fname, parameter, exp.as_ref()));
-        }
+        let known = expected.len() == parts.len();
+        let tys: Vec<Ty> = parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, part)| {
+                let exp = known.then(|| Exp {
+                    ty: expected[i],
+                    why: exp.as_ref().and_then(|e| e.why.clone()),
+                });
+                self.lent_group(part, fname, parameter, exp)
+            })
+            .collect();
         let l = self.tys.mk_list(&tys);
-        let t = self.mk(Kind::Tuple(l));
-        self.expect(a, t, Some(&exp));
+        let t = self.mk(match merged {
+            Some(id) => Kind::Adt(id, l),
+            None => Kind::Tuple(l),
+        });
+        self.expect(a, t, exp.as_ref());
         if self.cx.locals {
             let t = self.resolved_type(t);
             self.exprs.push((a.index(), t));
         }
         t
+    }
+
+    /// `Merged` where `a` is `Merged(p, q)`.
+    fn merged_call(&self, a: Node<'r>) -> Option<ItemId> {
+        if a.kind() != K::CallExpr || Self::args_of(a).len() != 2 {
+            return None;
+        }
+        let path = first_expr(a).filter(|p| p.kind() == K::PathExpr)?;
+        let Some(Def::Item(id)) = self
+            .cx
+            .reader
+            .def(self.file, segments(path).last()?.index())
+        else {
+            return None;
+        };
+        (self.cx.sigs.adts.get(&id)?.merged).then_some(id)
     }
 
     /// The argument `a`, or one part of it, for a parameter passed in `mode`:

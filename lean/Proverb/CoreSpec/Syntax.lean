@@ -260,30 +260,75 @@ def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (lea
   guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
+/-- A step of the shape of an argument lent by `&mut`, in postfix order:
+the next place, or a tuple or a `Merged` of the arguments before it
+(`core.check.place-tuple`, `core.check.merged`). -/
+inductive Join where
+  | place
+  | tuple (n : Nat)
+  | merged
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The names of the sides of a `Merged` (`core.check.merged`). No other
+struct has them. -/
+def leftSide : String := "%left"
+def rightSide : String := "%right"
+
+/-- The side that shares its state with the side `f` of a `Merged`. -/
+def otherSide (f : String) : Option String :=
+  if f = leftSide then some rightSide else if f = rightSide then some leftSide else none
+
+/-- The position of a component of a tuple, or of a side of a `Merged`. -/
+def componentOf (f : String) : Option Nat :=
+  if f = leftSide then some 0 else if f = rightSide then some 1 else f.toNat?
+
+/-- How many arguments the step joins, as `groupPlaces` reads it. -/
+def Join.arity : Join → Nat
+  | .place => 0
+  | .tuple n => n
+  | .merged => 2
+
+/-- The steps of a shape of tuples alone, 0 being a place. -/
+def joins (shape : List Nat) : List Join :=
+  shape.map fun n => if n = 0 then .place else .tuple n
+
+/-- The names of the parts of what the step joins. -/
+def Join.names : Join → List String
+  | .place => []
+  | .tuple n => (List.range n).map toString
+  | .merged => [leftSide, rightSide]
+
 /-- Joins `leaves` as `shape` says, in the order `groupPlaces` reads it. -/
-def groupFold {α : Type} (join : List α → α) (shape : List Nat) (leaves : List α) : Option α := do
+def groupFold {α : Type} (join : Join → List α → Option α) (shape : List Join) (leaves : List α) :
+    Option α := do
   let mut pending := leaves
   let mut stack : List α := []
-  for n in shape do
-    if n == 0 then
+  for j in shape do
+    if j = .place then
       let a :: rest := pending | return ← none
       pending := rest
       stack := a :: stack
     else
+      let n := j.arity
       if n > stack.length then return ← none
-      stack := join (stack.take n).reverse :: stack.drop n
+      stack := (← join j (stack.take n).reverse) :: stack.drop n
   let [a] := stack | none
-  guard (pending.isEmpty && shape.getLast? != some 0)
+  guard (pending.isEmpty && shape.getLast? != some .place)
   return a
 
 /-- The shape of a `&mut` tuple of `n` places: `shape`, or the tuple of all
 of them where none is given. -/
-def mutShape (n : Nat) (shape : List Nat) : List Nat :=
-  if shape.isEmpty then List.replicate n 0 ++ [n] else shape
+def mutShape (n : Nat) (shape : List Join) : List Join :=
+  if shape.isEmpty then List.replicate n .place ++ [.tuple n] else shape
 
-/-- For each leaf of `shape`, in order, the components that lead to it. -/
-def groupPaths (n : Nat) (shape : List Nat) : Option (List (List Nat)) :=
-  groupFold (fun ps => (ps.mapIdx fun i qs => qs.map (i :: ·)).flatten) shape
+/-- The tree of an argument lent by `&mut`, with `leaves` as its places. -/
+def mutGroup {Tm α : Type} (shape : List Join) (leaves : List α) : Option (Grouped Tm α) :=
+  groupFold (fun _ gs => some (.node gs [])) (mutShape leaves.length shape) (leaves.map .leaf)
+
+/-- For each leaf of `shape`, in order, the components and sides that lead
+to it. -/
+def groupPaths (n : Nat) (shape : List Join) : Option (List (List String)) :=
+  groupFold (fun j ps => some ((j.names.zip ps).flatMap fun e => e.2.map (e.1 :: ·))) shape
     (List.replicate n [[]])
 
 /-- `arg ::= o | &p | &mut p`. -/
@@ -297,9 +342,9 @@ inductive Arg (Tm LT : Type) where
   /-- `&((p, ..; t..), ..; t..)`: nested tuples of places, and tuples of
   places that carry proofs (`groupPlaces`). -/
   | group (ps : List (Place Tm LT)) (shape : List Nat) (proofs : List (List Tm) := [])
-  /-- `&mut (p, ..)`, or a nested tuple of places of the shape `shape`
-  (`mutShape`). -/
-  | muts (ps : List (Place Tm LT)) (shape : List Nat := [])
+  /-- `&mut (p, ..)`, or nested tuples and `Merged`s of places of the shape
+  `shape` (`mutShape`, `core.check.merged`). -/
+  | muts (ps : List (Place Tm LT)) (shape : List Join := [])
 
 /-- `a ::= t` (`core.syntax.places`): a logical argument is a term. A
 permission is an ordinary struct value passed as an argument (RFC 0080). -/
@@ -641,6 +686,20 @@ structure FnSig (Tm LT : Type) where
   /-- The type, const and logical parameters bounded `Closed`, and the
   logical results declared `Closed` (`core.any.witness`). -/
   closed : List String := []
+
+/-- The signature as a call sees it: a `drop` is written with `&mut self`, and
+takes the whole value away (`core.check.drop-def`). -/
+def FnSig.called {Tm LT : Type} (fs : FnSig Tm LT) : FnSig Tm LT :=
+  if fs.dropDef then
+    { fs with params := match fs.params with
+        | (x, _, T) :: rest => (x, .val, T) :: rest
+        | [] => [] }
+  else fs
+
+/-- The parameter is the `self` of a `drop`, whose own rule says how it ends
+(`core.check.drop-def`). -/
+def FnSig.dropsSelf {Tm LT : Type} (s : FnSig Tm LT) (x : String) : Bool :=
+  s.dropDef && s.params.head?.any (·.1 == x)
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x

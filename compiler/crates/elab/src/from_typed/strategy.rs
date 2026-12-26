@@ -338,6 +338,21 @@ struct Host<'a, 'p> {
     tried: Option<(&'static str, GoalId)>,
 }
 
+/// The goal `a` in the words of the program, unless too little of it can be
+/// written to tell what is missing.
+pub(super) fn wanted(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<String> {
+    let goal = prop_of(a)?;
+    let l = Rc::new(l.to_vec());
+    let mut logic = Logic::new(k, st, l.clone());
+    let goal = logic.read(&l, goal);
+    show::Show::new(&mut logic, Context::clone(&l), &[]).fact(goal)
+}
+
 /// The proof of `want` that the strategy of `hole` finds, a hole applied to
 /// its [`request`].
 pub(super) fn prove(

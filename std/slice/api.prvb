@@ -538,19 +538,25 @@ impl<T: Copy + Model> [T] {
             ),
         );
 
-    pub fn sort_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    pub fn sort_by_key<K: Ord, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(
+        &mut self,
+        key: F,
+    )
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         );
 
-    pub fn sort_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    pub fn sort_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(
+        &mut self,
+        key: F,
+    )
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         );
 
-    pub fn select_nth_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    pub fn select_nth_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(
         &mut self,
         i: usize,
         key: F,
@@ -591,10 +597,12 @@ impl<T: Clone> [T] {
 
 impl<T> [T] {
     pub fn fill_with<F: Produce<Output = T>>(&mut self, mut f: F)
-        needs(&F::Needs)
+        needs(&F::Needs, &mut F::NeedsMut)
         gives(@(final!(self).len() === self.len()));
 
-    pub fn partition_point<F: Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (i: usize)
+    pub fn partition_point<F: Predicate<T, Needs = (), NeedsMut = ()>>(&self, mut predicate: F) -> (
+        i: usize,
+    )
         gives(@(i <= self.len()));
 }
 
@@ -778,15 +786,16 @@ impl<T: Copy> [T] {
     pub fn is_sorted_by<F: Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()));
 
-    pub fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(
+    pub fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(
         &self,
         mut key: F,
     ) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()));
 
-    pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
-        r: Result<usize, usize>,
-    )
+    pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = (), NeedsMut = ()>>(
+        &self,
+        mut compare: F,
+    ) -> (r: Result<usize, usize>)
         gives(
             @(
                 match r {
@@ -796,11 +805,10 @@ impl<T: Copy> [T] {
             ),
         );
 
-    pub fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
-        &self,
-        key: &K,
-        mut extract: F,
-    ) -> (r: Result<usize, usize>)
+    pub fn binary_search_by_key<
+        K: Ord + PartialEq,
+        F: Mapper<T, Output = K, Needs = (), NeedsMut = ()>,
+    >(&self, key: &K, mut extract: F) -> (r: Result<usize, usize>)
         gives(
             @(
                 match r {

@@ -835,7 +835,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
     // Keep the capacity fact across the two paths to the write.
     fn reserve_one(&mut self) -> (ok: bool)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -853,7 +853,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 
     fn push(&mut self, x: T) -> (r: Result<(), T>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {
@@ -945,7 +945,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // so that appending bit by bit copies each element a bounded number of
     // times.
     fn reserve_to(&mut self, end: usize) -> (ok: bool)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> end <= snap!(final!(self)).c),
@@ -1386,7 +1386,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         }
     }
 
-    fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {
+    fn deinit(self)
+        needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut, @(Self::elems(snap!(self)) === List::Nil))
+    {
         let me = snap!(self);
         let measured = self.elems_len();
         let zero = zero_length(Self::elems(me), me.l, measured, _);
@@ -1416,7 +1418,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // the old block given back. False, and nothing changed, if the
     // allocator has no room or the size overflows.
     fn grow(&mut self) -> (ok: bool)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1433,7 +1435,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 
     fn grow_to(&mut self, cap: usize) -> (ok: bool)
-        needs(&Heap, alloc: &mut A, @(self.cap < cap))
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut, @(self.cap < cap))
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1452,7 +1454,14 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 
     fn reserve_bytes(&mut self, cap: usize, size: usize) -> (ok: bool)
-        needs(&Heap, alloc: &mut A, @(self.cap < cap), @(size === cap * layout_size<T>()))
+        needs(
+            &Heap,
+            alloc: &mut A,
+            &A::Needs,
+            &mut A::NeedsMut,
+            @(self.cap < cap),
+            @(size === cap * layout_size<T>()),
+        )
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
@@ -1482,6 +1491,8 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     fn move_into(&mut self, cap: usize, size: usize, a: Loc, n: Nat, block: Raw<a, n>)
         needs(
             alloc: &mut A,
+            &A::Needs,
+            &mut A::NeedsMut,
             @(self.cap < cap),
             product: @(size === cap * layout_size<T>()),
             @(n === size),
@@ -1544,7 +1555,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         capped: @(capacity === cap),
         free: @(every_is(fresh.slots(), snap!(Slot::Uninit))),
     ) -> (moved: MovedRun<T, a, capacity>)
-        needs(alloc: &mut A, grown: @(self.cap < cap))
+        needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut, grown: @(self.cap < cap))
         gives(@(moved.len <= cap), @(MovedRun::elems(snap!(moved)) === Self::elems(snap!(self))))
     {
         let Vec {
@@ -1614,7 +1625,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         carved: @(rest.size() === layout_size<T>() && rest.count() === c),
         empty: @(every_is(cells.slots(), snap!(Slot::Uninit))),
     )
-        needs(alloc: &mut A)
+        needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut)
     {
         let bytes = Bytes::from_grants(cells, rest);
         if cap == 0 {
@@ -3912,7 +3923,7 @@ logic fn copied_all<T: ?Discard>(
 // Elements that can be copied.
 impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
     fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {

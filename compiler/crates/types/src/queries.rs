@@ -93,14 +93,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
-        if self
-            .reader
-            .node(scope.file, scope.node)
-            .child(K::WhereClause)
-            .is_some()
-        {
-            return Err("unrepresented function requirements".into());
-        }
+        self.check_where_bounds(scope.file, self.reader.node(scope.file, scope.node))?;
         self.generic_bounds(scope.file, &scope.generics)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,

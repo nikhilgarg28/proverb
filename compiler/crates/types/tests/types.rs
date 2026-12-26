@@ -1678,13 +1678,13 @@ fn associated_permissions_require_the_interfaces_fungible_bound() {
     let std = "use std::perm::Fungible;";
     for (prefix, ty, contract, valid) in [
         ("", "Needs", "needs(&Needs)", false),
-        ("", "Needs", "gives(Needs)", false),
+        ("", "Kept", "gives(Kept)", false),
         ("", "Needs", "", true),
         (std, "Needs: Fungible", "needs(&Needs)", true),
         (
             "use std::perm::Fungible as F;",
-            "Needs: F",
-            "gives(Needs)",
+            "Kept: F",
+            "gives(Kept)",
             true,
         ),
         (
@@ -1714,7 +1714,7 @@ fn associated_permissions_require_the_interfaces_fungible_bound() {
         assert_eq!(checked.errors(), usize::from(!valid), "{text}: {report}");
         if !valid {
             assert!(
-                report.contains("Needs is not bounded by Fungible") && report.contains("P0225"),
+                report.contains("is not bounded by Fungible") && report.contains("P0225"),
                 "{text}: {report}"
             );
         }

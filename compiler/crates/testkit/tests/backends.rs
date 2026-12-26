@@ -221,6 +221,37 @@ pub fn main() -> u32 {{ kernel(7) }}"
     assert!(error.contains("two places overlap"), "{error}");
 }
 
+/// Both sides of a `Merged` may be one place (`perm.merged`), so LLVM is told
+/// nothing about where they lie. The other places are still exclusive.
+#[test]
+fn llvm_may_not_assume_that_the_sides_of_a_merged_differ() {
+    let source = "use std::perm::Merged;
+struct Ten { a: u32, rest: [u32; 9] }
+fn set(m: &mut Merged<Ten, (Ten, u32)>, to: &mut Ten) -> u32 {
+    m.left.a = to.a;
+    m.right.0.a
+}
+pub fn kernel(n: u32) -> u32 {
+    let mut p = Ten { a: n, rest: [5; 9] };
+    let mut q = Ten { a: 1, rest: [6; 9] };
+    let mut k = 3u32;
+    set(Merged(&mut p, (&mut p, &mut k)), &mut q)
+}
+pub fn main() -> u32 { kernel(7) }";
+    let text = llvm_kernel(source, false);
+    let set = text
+        .lines()
+        .find(|l| l.starts_with("define internal swiftcc i32") && l.contains("writable"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let params: Vec<&str> = set.split("ptr").skip(1).collect();
+    assert_eq!(params.len(), 4, "{set}");
+    for side in &params[..3] {
+        assert!(!side.contains("noalias"), "{set}");
+        assert!(side.contains("writable dereferenceable"), "{set}");
+    }
+    assert!(params[3].contains("noalias"), "{set}");
+}
+
 /// A value of up to four words travels as its words, and a larger one by
 /// address, both ways. An array of small numbers uses vector registers.
 #[test]

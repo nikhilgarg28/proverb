@@ -31,8 +31,8 @@ use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
-    Stmt, Target, Tm, Ty, TyParam, exactly,
+    Arg, Callee, Const, FnResult, FnSig, Join, LArg, LEFT_SIDE, Listed, LogicalTy, Mode, Operand,
+    Place, Program, RIGHT_SIDE, RVal, Stmt, Target, Tm, Ty, TyParam, exactly, other_side,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, LogicRows};
 
@@ -300,6 +300,39 @@ fn mut_params(sig: &FnSig) -> Vec<Listed> {
 }
 
 type Uses = Vec<(RPlace, Mode)>;
+
+/// A place that a call uses, how, and where it stands in the call's
+/// arguments: for a part of an argument lent by `&mut`, the parameter and
+/// the components and sides that lead to the part (`Use`).
+struct Use {
+    place: RPlace,
+    mode: Mode,
+    way: Vec<String>,
+}
+
+impl Use {
+    fn parts(&self) -> (&RPlace, Mode, &[String]) {
+        (&self.place, self.mode, &self.way)
+    }
+}
+
+impl From<(RPlace, Mode)> for Use {
+    fn from((place, mode): (RPlace, Mode)) -> Self {
+        Self {
+            place,
+            mode,
+            way: vec![],
+        }
+    }
+}
+
+/// The ways first part at the two sides of a `Merged`: the callee uses one
+/// of the places at a time (`core.check.merged`).
+fn ways_merged(a: &[String], b: &[String]) -> bool {
+    let parted = a.iter().zip(b).find(|(f, g)| f != g);
+    parted.is_some_and(|(f, g)| other_side(f) == Some(g))
+}
+
 type Writes = Vec<(RPlace, Tm)>;
 /// A join's listed places and parameters.
 type JoinShape = (Vec<Listed>, Vec<(String, LogicalTy)>);
@@ -862,6 +895,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
         let k = self.k;
         match (a, b) {
+            (RProj::Field(f), RProj::Field(g)) if other_side(f) == Some(g) => Some(Sep::Overlap),
             (RProj::Field(_), RProj::Field(_)) => Some(Sep::Disjoint),
             (RProj::Elem(i), RProj::Elem(j)) => Some(Sep::Given(k.ne(self.st, i, j))),
             (RProj::Elem(i), RProj::Range(lo, hi)) | (RProj::Range(lo, hi), RProj::Elem(i)) => {
@@ -925,12 +959,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn apart_from<'u, 'r>(
         &mut self,
         s: &State,
-        a: (&RPlace, Mode),
-        rest: impl Iterator<Item = (&'r RPlace, Mode)>,
+        a: (&RPlace, Mode, &[String]),
+        rest: impl Iterator<Item = (&'r RPlace, Mode, &'r [String])>,
         mut us: &'u [Tm],
     ) -> Chk<&'u [Tm]> {
         for b in rest {
-            if a.1 == Mode::Shr && b.1 == Mode::Shr {
+            if a.1 == Mode::Shr && b.1 == Mode::Shr || ways_merged(a.2, b.2) {
                 continue;
             }
             match (self.place_sep(a.0, b.0), us.split_first()) {
@@ -954,11 +988,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// `ApartAll`.
-    fn apart_all(&mut self, s: &State, uses: &[(RPlace, Mode)], us: &[Tm]) -> Chk<()> {
+    fn apart_all(&mut self, s: &State, uses: &[Use], us: &[Tm]) -> Chk<()> {
         let mut us = us;
         for (i, a) in uses.iter().enumerate() {
-            let later = uses[i + 1..].iter().map(|b| (&b.0, b.1));
-            us = self.apart_from(s, (&a.0, a.1), later, us)?;
+            let later = uses[i + 1..].iter().map(Use::parts);
+            us = self.apart_from(s, a.parts(), later, us)?;
         }
         need!(
             us.is_empty(),
@@ -1272,17 +1306,47 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
-    /// `Writes`.
     /// `Writes`: a write through a payload a `case` fixed first sets the
-    /// place to the arm's value of it.
+    /// place to the arm's value of it, and one in a side of a `Merged` leaves
+    /// nothing known of the other (`core.check.merged`).
     fn writes(&mut self, s: State, p: &RPlace, c: Content) -> Chk<State> {
-        match s.payload_under(p) {
-            None => self.writes_here(s, p, c),
+        let mut s = match s.payload_under(p) {
+            None => self.writes_here(s, p, c)?,
             Some((q, value)) => {
                 let s0 = self.writes_here(s, &q, Content::Whole(value))?;
-                self.writes_here(s0, p, c)
+                self.writes_here(s0, p, c)?
+            }
+        };
+        for i in 0..p.path.len() {
+            if let RProj::Field(f) = &p.path[i]
+                && let Some(g) = other_side(f)
+            {
+                s = self.unknown(s, p, i, g)?;
             }
         }
+        Ok(s)
+    }
+
+    /// `Unknown`: gives the side `g`, beside the step `i` of the path of `p`,
+    /// a content of which nothing is known.
+    fn unknown(&mut self, s: State, p: &RPlace, i: usize, g: &str) -> Chk<State> {
+        let mut path = p.path[..i].to_vec();
+        path.push(RProj::Field(g.into()));
+        let Root::Loc(x) = &p.root else {
+            fail!(Rule::CheckMerged, "a side of a static")
+        };
+        let mut ty = match s.lookup(x) {
+            Some(l) => l.ty.clone(),
+            None => fail!(Rule::Ctx, "no local {x}"),
+        };
+        for j in &path {
+            ty = self.step_ty(&ty, j);
+        }
+        let w = self.fresh(&s)?;
+        let s = s.add_logic([(w.clone(), self.k.snap(self.st, &ty))]);
+        let root = p.root.clone();
+        let content = Content::Whole(var(self.st, &w));
+        self.writes_here(s, &RPlace { root, path }, content)
     }
 
     fn writes_here(&mut self, mut s: State, p: &RPlace, c: Content) -> Chk<State> {
@@ -1348,6 +1412,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             f.types.len() == type_params.len(),
             Rule::CheckCall,
             "the number of type arguments differs"
+        );
+        let own = match &f.callee {
+            Callee::Member { args, .. } => &args[..],
+            Callee::Fn { .. } => &[],
+        };
+        need!(
+            own.iter()
+                .chain(&f.types)
+                .all(|t| !self.k.lent_only(self.st, t)),
+            Rule::CheckMerged,
+            "a type that is only lent is given for a type parameter"
         );
         need!(
             super::kinds_match(type_params, &f.types),
@@ -1717,6 +1792,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "an unsized place is not copied"
                 );
                 need!(
+                    !k.lent_only(self.st, &t),
+                    Rule::CheckMerged,
+                    "a place that is only lent is not copied"
+                );
+                need!(
                     self.can_read(&s, &rp),
                     Rule::CheckHold,
                     "the place is held by &mut"
@@ -1733,6 +1813,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     !t.unsized_(),
                     Rule::CtxUnsized,
                     "an unsized place is not moved"
+                );
+                need!(
+                    !k.lent_only(self.st, &t),
+                    Rule::CheckMerged,
+                    "a place that is only lent is not moved"
                 );
                 need!(
                     !t.is_logical(),
@@ -1890,7 +1975,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         args: &[Arg],
         params: &[(String, (Mode, Ty))],
         mut inst: Inst,
-    ) -> Chk<(State, Inst, Writes, Uses, Uses)> {
+    ) -> Chk<(State, Inst, Writes, Vec<Use>, Uses)> {
         let k = self.k;
         let mut ws = vec![];
         let mut used = vec![];
@@ -1911,7 +1996,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         format!("the argument for {x} has another type")
                     })?;
                     inst = inst.bind(x, v);
-                    used.extend(u);
+                    used.extend(u.into_iter().map(Use::from));
                 }
                 (Some(Arg::Shr { p: place }), Some((x, (Mode::Shr, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
@@ -1933,7 +2018,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         format!("the argument for {x} has another type")
                     })?;
                     inst = inst.bind(x, v);
-                    used.push((rp.clone(), Mode::Shr));
+                    used.push(Use::from((rp.clone(), Mode::Shr)));
                     held.push((rp, Mode::Shr));
                 }
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
@@ -1962,7 +2047,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let last = self.lent_final(&lent, new);
                     inst = inst.bind(x, v).bind(&final_name(x), last);
                     ws.push((lent.place, new));
-                    used.push((rp.clone(), Mode::Mut));
+                    used.push(Use::from((rp.clone(), Mode::Mut)));
                     held.push((rp, Mode::Mut));
                 }
                 (Some(Arg::Group { ps, shape, proofs }), Some((x, (Mode::Shr, p)))) => {
@@ -1974,7 +2059,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let w = k.subst_ty(self.st, &inst, p);
                     let v = self.grouped(&s, x, &g, &w)?;
                     inst = inst.bind(x, v);
-                    used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
+                    used.extend(parts.iter().map(|e| Use::from((e.0.clone(), Mode::Shr))));
                     held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
                 (Some(Arg::Shrs { ps: places }), Some((x, (Mode::Shr, p)))) => {
@@ -1986,7 +2071,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
                     inst = inst.bind(x, v);
-                    used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
+                    used.extend(parts.iter().map(|e| Use::from((e.0.clone(), Mode::Shr))));
                     held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
                 (Some(Arg::Muts { ps: places, shape }), Some((x, (Mode::Mut, p)))) => {
@@ -2010,15 +2095,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         .collect::<Chk<Vec<_>>>()?;
                     let fv = self.fresh(&s)?;
                     let fresh = lents.iter().map(|l| l.ty.clone());
-                    let fresh = super::group_fold(&shape, fresh, Ty::tuple)
+                    let fresh = super::group_fold(&shape, fresh, |j, ts| self.lent_ty(j, ts))
                         .expect("the parts have this shape");
                     s = s.add_logic([(fv.clone(), k.snap(self.st, &fresh))]);
                     let new = var(self.st, &fv);
                     let mut news = Vec::with_capacity(paths.len());
-                    for path in paths {
-                        news.push(path.iter().fold(new, |t, i| {
-                            k.part(self.st, &t, &RProj::Field(i.to_string()))
-                        }));
+                    for path in &paths {
+                        news.push(
+                            path.iter()
+                                .fold(new, |t, f| k.part(self.st, &t, &RProj::Field(f.clone()))),
+                        );
                     }
                     // the fresh tuple itself, unless a part covers an array
                     // (`lentFinal`)
@@ -2037,8 +2123,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     };
                     inst = inst.bind(x, v).bind(&final_name(x), last);
                     ws.extend(lents.into_iter().map(|l| l.place).zip(news));
-                    for (rp, _, _) in parts {
-                        used.push((rp.clone(), Mode::Mut));
+                    for ((rp, _, _), mut way) in parts.into_iter().zip(paths) {
+                        way.insert(0, x.clone());
+                        used.push(Use {
+                            place: rp.clone(),
+                            mode: Mode::Mut,
+                            way,
+                        });
                         held.push((rp, Mode::Mut));
                     }
                 }
@@ -2047,19 +2138,39 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
-    /// The type and the content of a tuple of places of the shape `shape`,
-    /// given those of its parts (`lentTuple`).
+    /// The type of what a step of a shape joins, given the types of its
+    /// parts (`lentTy`).
+    fn lent_ty(&self, join: Join, parts: Vec<Ty>) -> Option<Ty> {
+        match join {
+            Join::Place => None,
+            Join::Tuple(_) => Some(Ty::tuple(parts)),
+            Join::Merged => self.k.merged_of(parts),
+        }
+    }
+
+    /// The type and the content of a tuple or a `Merged` of places of the
+    /// shape `shape`, given those of its parts (`lentTuple`).
     fn lent_tuple(
         &mut self,
-        shape: &[usize],
+        shape: &[Join],
         parts: impl IntoIterator<Item = (Ty, Tm)>,
     ) -> Option<(Ty, Tm)> {
-        super::group_fold(shape, parts, |parts| {
-            let (tys, values) = parts.into_iter().unzip();
-            let t = Ty::tuple(tys);
-            let v = self.k.tuple(self.st, &t, values);
-            (t, v)
+        super::group_fold(shape, parts, |join, parts| {
+            let (tys, values): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+            let t = self.lent_ty(join, tys)?;
+            let v = match <[Tm; 2]>::try_from(values) {
+                Ok(sides) if join == Join::Merged => self.merged(&t, sides),
+                Ok(values) => self.k.tuple(self.st, &t, values.into()),
+                Err(values) => self.k.tuple(self.st, &t, values),
+            };
+            Some((t, v))
         })
+    }
+
+    /// A value of the `Merged` type `t`, given those of its sides.
+    fn merged(&mut self, t: &Ty, [left, right]: [Tm; 2]) -> Tm {
+        let sides = [(LEFT_SIDE.into(), left), (RIGHT_SIDE.into(), right)];
+        self.k.struct_(self.st, t, &sides)
     }
 
     /// How the place `p`, resolved to `rp` of type `ty`, is written after a
@@ -2124,6 +2235,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             }
             super::Grouped::Node { parts, proofs } => (parts, *proofs),
         };
+        if let Some([a, b]) = k.sides_of(self.st, u) {
+            let [g, h] = &parts[..] else {
+                fail!(
+                    Rule::CheckMerged,
+                    "the argument for {x} does not give the two sides"
+                )
+            };
+            need!(
+                given.is_empty(),
+                Rule::CheckMerged,
+                "proofs are passed for {x}, which has none"
+            );
+            let sides = [self.grouped(s, x, g, &a)?, self.grouped(s, x, h, &b)?];
+            return Ok(self.merged(u, sides));
+        }
         let t = k.norm_ty(self.st, u);
         let (Ty::Tuple { elems, proofs }, Some(fs)) = (&t, k.fields_of(self.st, &t)) else {
             fail!(Rule::CheckCall, "the argument for {x} has another type")
@@ -2294,6 +2420,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let Some(fs) = self.k.sig(self.st, &f.callee, &f.evidence) else {
             return Err(no_sig(&f.callee));
         };
+        let fs = fs.called();
         let f = &self.target_here(&s, &fs, f)?;
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         self.closed_args(&s, &fs, f)?;
@@ -2901,6 +3028,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         logic.extend(shape_vars);
         logic.extend(params.iter().cloned());
         let at = self.at_listed(base.clone(), listed)?;
+        need!(
+            at.logic.len() == base.logic.len(),
+            Rule::CheckMerged,
+            "a side of a `Merged` is listed apart from the other"
+        );
         Ok(State {
             locals: at
                 .locals
@@ -3191,6 +3323,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     ty,
                     "the struct is sealed: it is built only in its own module",
                 )?;
+                need!(
+                    !k.lent_only(self.st, ty),
+                    Rule::CheckMerged,
+                    "a type that is only lent has no values"
+                );
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
@@ -3929,12 +4066,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let Some((x, _)) = sig.params.first() else {
             return false;
         };
-        match s.lookup(x).map(|l| &l.content) {
-            Some(Content::Whole(_)) => true,
-            Some(Content::Opened(fs, _)) => fs.iter().all(|e| match &e.2 {
-                Content::Moved => true,
-                Content::Whole(_) => self.k.plain(self.st, &e.1) || self.k.droppable(self.st, &e.1),
-                Content::Opened(..) | Content::AnyOpen(..) => false,
+        match s.lookup(x).map(|l| (&l.ty, &l.content)) {
+            Some((_, Content::Moved)) => true,
+            Some((t, Content::Whole(_))) => self.k.parts_discard(self.st, t),
+            Some((_, Content::Opened(fs, _))) => fs.iter().all(|e| {
+                self.discardable(&e.1, &e.2)
+                    || matches!(e.2, Content::Whole(_)) && self.k.droppable(self.st, &e.1)
             }),
             _ => false,
         }
@@ -4028,9 +4165,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Err(if owed(c) { e.because(Cause::NoDrop) } else { e })
     }
 
-    fn locals_let_go(&mut self, s: &State, rule: Rule) -> Chk<()> {
-        for (_, l) in &s.locals {
-            if l.access == Access::Owned {
+    /// Each local that is owned is moved out or may be left, except, where a
+    /// function returns a `value`, the `self` of a `drop`, whose own rule
+    /// says how it ends.
+    fn locals_let_go(&mut self, value: Option<&FnSig>, s: &State, rule: Rule) -> Chk<()> {
+        for (x, l) in &s.locals {
+            if l.access == Access::Owned && !value.is_some_and(|sig| sig.drops_self(x)) {
                 self.let_go(&l.ty, &l.content, rule, "a local")?;
             }
         }
@@ -4126,6 +4266,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CtxUnsized,
                     "a local of an unsized type"
                 );
+                need!(
+                    !k.lent_only(self.st, ty),
+                    Rule::CheckMerged,
+                    "a local of a type that is only lent"
+                );
                 let s = s.add_local(
                     x.clone(),
                     Local {
@@ -4194,6 +4339,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 self.unsealed(&t, OPENED_SEALED)
                     .map_err(|e| e.because(Cause::SealedOpen))?;
+                need!(
+                    !k.lent_only(self.st, &t),
+                    Rule::CheckMerged,
+                    "a place that is only lent is not opened"
+                );
                 if !self.can_write(&s, &rp) {
                     let error =
                         CoreError::new(Rule::CheckHold, "the place is held, or is not exclusive");
@@ -4738,7 +4888,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::AnyExit,
                     "a trait value is still open at a return; pack it first"
                 );
-                self.locals_let_go(&s1, Rule::CheckReturn)?;
+                self.locals_let_go(Some(sig), &s1, Rule::CheckReturn)?;
                 need!(
                     self.drop_self(sig, &s1),
                     Rule::CheckDropDef,
@@ -4779,7 +4929,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::AnyExit,
                     "an owned trait value is still open at a return; pack it first"
                 );
-                self.locals_let_go(&s, Rule::CheckReturn)?;
+                self.locals_let_go(None, &s, Rule::CheckReturn)?;
                 let fvs = self.fresh_names(&s, cs.len())?;
                 let s0 = s.clone().add_logic(
                     fvs.iter()
@@ -4949,7 +5099,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckHold,
                     "a &mut hold of a place that is not exclusive"
                 );
-                let left = self.apart_from(&s, (&rp, mode_of(*exclusive)), s.held(), apart)?;
+                let left = self.apart_from(
+                    &s,
+                    (&rp, mode_of(*exclusive), &[]),
+                    s.held().map(|(p, m)| (p, m, &[][..])),
+                    apart,
+                )?;
                 need!(
                     left.is_empty(),
                     Rule::CheckApart,
@@ -5321,12 +5476,13 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
         locals: sig
             .params
             .iter()
-            .map(|q| {
+            .enumerate()
+            .map(|(i, q)| {
                 (
                     q.0.clone(),
                     Local {
                         ty: q.1.1.clone(),
-                        access: match q.1.0 {
+                        access: match sig.called_mode(i) {
                             Mode::Val => Access::Owned,
                             Mode::Shr => Access::Lent(false),
                             Mode::Mut => Access::Lent(true),
@@ -5438,6 +5594,12 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
         "unknown associated type marked Copy in {}",
+        t.name
+    );
+    need!(
+        t.lent_assocs.iter().all(|n| t.assocs.contains(n)),
+        Rule::CheckTrait,
+        "an associated type lent by a member is not that of {}",
         t.name
     );
     for (m, f) in &t.defaults {
@@ -5718,6 +5880,11 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 !t.copy_assocs.contains(n) || under.copy(st, value),
                 Rule::CheckTrait,
                 "the associated type {}::{n} requires Copy", i.r#trait
+            );
+            need!(
+                t.lent_assocs.contains(n) || !under.lent_only(st, value),
+                Rule::CheckMerged,
+                "the associated type {n} is only lent, and the trait does not declare it so"
             );
             let reqs = under.impls().assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices);
             let evs = lookup(&i.assoc_evidence, n.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
@@ -7650,6 +7817,32 @@ fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
 /// module.
 const OPENED_SEALED: &str = "the struct is sealed: its fields are opened only in its own module";
 
+/// `core.check.merged`: `Merged` is one struct of two sides, with no cleanup
+/// of its own, and no other struct has fields of their names.
+fn merged_ok(p: &Program) -> Chk<()> {
+    let mut seen = false;
+    for d in &p.structs {
+        let side = |(name, ty): &(String, Ty), side: &str, q: &TyParam| {
+            name == side && matches!(ty, Ty::Param { name } if *name == q.name)
+        };
+        let ok = if d.merged {
+            let sides = match (&d.type_params[..], &d.fields[..]) {
+                ([a, b], [left, right]) => side(left, LEFT_SIDE, a) && side(right, RIGHT_SIDE, b),
+                _ => false,
+            };
+            let plain = !d.copy && !d.c_abi && d.drop.is_none() && d.own.is_none();
+            sides && plain && d.indices.is_empty() && !std::mem::replace(&mut seen, true)
+        } else {
+            d.fields.iter().all(|f| other_side(&f.0).is_none())
+        };
+        if !ok {
+            let detail = "the sides of a `Merged` are its two fields, and those of no other struct";
+            return Err(CoreError::new(Rule::CheckMerged, detail).in_decl(&d.name));
+        }
+    }
+    Ok(())
+}
+
 /// `types.class.phantom`: a struct declared `Phantom` has only Phantom
 /// fields, under its own type parameters.
 fn struct_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
@@ -7719,9 +7912,11 @@ fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
 }
 
 /// A `Drop` implementation's `drop` (`core.check.drop-def`): a function
-/// written `fn drop(self: &mut T)` for the type at its own parameters, with
-/// the same bounds, of a type declared with cleanup (`Kernel.Program.check`).
-fn drop_ok(functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<()> {
+/// written `fn drop(self: &mut T, ..)` for the type at its own parameters,
+/// with the same bounds, of a type declared with cleanup. It borrows what it
+/// needs, and may ask `Drop` of a parameter marked `?Discard`
+/// (`values.drop.param`, `Kernel.Program.check`).
+fn drop_ok(p: &Program, functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<()> {
     let Some(f) = drop else { return Ok(()) };
     let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
     if plain {
@@ -7736,9 +7931,16 @@ fn drop_ok(functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<(
         indices: vec![],
         evidence: super::Evidence(ps.iter().flat_map(super::kernel::bound_evs).collect()),
     };
-    let unit =
-        matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } } if elems.is_empty());
-    if &sig.type_params != ps {
+    let drops = super::kernel::drop_trait(p);
+    let same = |(q, p): (&super::TyParam, &super::TyParam)| {
+        let binder = |q: &super::TyParam| (q.r#const, q.maybe_linear, q.copy);
+        q.name == p.name
+            && binder(q) == binder(p)
+            && q.bounds.starts_with(&p.bounds)
+            && (q.bounds[p.bounds.len()..].iter())
+                .all(|b| q.maybe_linear && drops.is_some_and(|t| t.name == b.r#trait))
+    };
+    if sig.type_params.len() != ps.len() || !sig.type_params.iter().zip(ps).all(same) {
         return bad(
             "its drop does not take the type's own type parameters, with the bounds the type declares",
         );
@@ -7746,13 +7948,15 @@ fn drop_ok(functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<(
     if !(sig.drop_def
         && sig.intrinsic.is_none()
         && !sig.erased
-        && sig.params.len() == 1
-        && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
+        && sig.params.first().is_some_and(|q| q.1 == (Mode::Mut, this))
+        && sig.params.iter().skip(1).all(|q| q.1.0 != Mode::Val)
         && sig.needs.is_empty()
         && sig.gives.is_empty()
-        && unit)
+        && matches!(sig.ret, FnResult::Owned { .. }))
     {
-        return bad("its drop is not written `fn drop(self: &mut Self)`");
+        return bad(
+            "its drop is not written `fn drop(self: &mut Self)`, with what it borrows after",
+        );
     }
     Ok(())
 }
@@ -7774,7 +7978,7 @@ fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
     p.enums.iter().try_for_each(enum_cleanup_ok)?;
     (p.structs.iter().map(dropped_struct))
         .chain(p.enums.iter().map(dropped_enum))
-        .try_for_each(|d| drop_ok(functions, d))?;
+        .try_for_each(|d| drop_ok(p, functions, d))?;
     // A permission record's functions have no type parameters.
     (p.structs.iter().map(|d| (d.name.as_str(), &d.type_params)))
         .chain(p.enums.iter().map(|d| (d.name.as_str(), &d.type_params)))
@@ -8603,6 +8807,7 @@ fn declaration_checks(
     p.structs
         .iter()
         .try_for_each(|d| struct_phantom_ok(k, st, d))?;
+    merged_ok(p)?;
     p.enums.iter().try_for_each(|d| enum_phantom_ok(k, st, d))?;
     let mut proved = 0;
     for (index, row) in k.functions().admission() {
@@ -8681,7 +8886,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
 /// [`declaration_checks`].
 fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     struct_cleanup_ok(d)?;
-    drop_ok(k.functions(), dropped_struct(d))?;
+    drop_ok(k.program(), k.functions(), dropped_struct(d))?;
     params_ok(&d.name, &d.type_params)?;
     struct_phantom_ok(k, st, d)?;
     own_model_ok(k, st, d)
@@ -8690,7 +8895,7 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
 /// The same for an enum.
 fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
     enum_cleanup_ok(d)?;
-    drop_ok(k.functions(), dropped_enum(d))?;
+    drop_ok(k.program(), k.functions(), dropped_enum(d))?;
     params_ok(&d.name, &d.type_params)?;
     enum_phantom_ok(k, st, d)
 }
@@ -9057,6 +9262,13 @@ impl Session {
                     checks.entry(b).or_insert(false);
                 }
             }
+        }
+        // What a `drop` asks for says whether its type is `Discard`, which
+        // any body may have used (`values.drop.discard`).
+        let drops = |sig: Option<&FnSig>| sig.is_some_and(|sig| sig.drop_def);
+        let stands = |name: &str| Some(&p.fns[directory.positions(name)?.0].1);
+        if (declared.iter()).any(|&name| drops(base.signature(name)) || drops(stands(name))) {
+            return None;
         }
         // The functions whose signature leads to a type that differs, and
         // the other rows to check again, where they stand now.
