@@ -160,19 +160,31 @@ macro_rules! exchange {
     }};
 }
 
+/// Exchange rows that can use each other, which stand after those that they
+/// use: from the first one that differs, those of `new` come last.
+macro_rules! exchange_ordered {
+    ($table:expr, $old:expr, $new:expr) => {{
+        let (table, old, new) = (&mut $table, &$old, &$new);
+        let same = |(a, b): &(_, _)| c::exactly(|| a == b);
+        let kept = old.iter().zip(new.iter()).take_while(same).count();
+        let gone: Vec<_> = old.iter().skip(kept).map(|d| &d.name).collect();
+        let from = table.iter().position(|d| gone.contains(&&d.name));
+        if let Some(from) = from {
+            let mut after = vec![];
+            while table.len() > from {
+                after.push(table.swap_remove(table.len() - 1));
+            }
+            let stay = after.into_iter().rev();
+            let stay = stay.filter(|d| !gone.contains(&&d.name));
+            stay.for_each(|d| table.push(d));
+        }
+        new.iter().skip(kept).for_each(|d| table.push(d.clone()));
+    }};
+}
+
 fn replace(all: &mut c::Program, old: &c::Program, new: &c::Program) {
-    exchange!(
-        all.inductives,
-        old.inductives,
-        new.inductives,
-        |d: &proverb_core::proof_kernel::Inductive| d.name.clone()
-    );
-    exchange!(
-        all.definitions,
-        old.definitions,
-        new.definitions,
-        |d: &proverb_core::proof_kernel::Definition| d.name.clone()
-    );
+    exchange_ordered!(all.inductives, old.inductives, new.inductives);
+    exchange_ordered!(all.definitions, old.definitions, new.definitions);
     exchange!(
         all.structs,
         old.structs,
@@ -180,6 +192,9 @@ fn replace(all: &mut c::Program, old: &c::Program, new: &c::Program) {
         |d: &c::StructDecl| d.name.clone()
     );
     exchange!(all.enums, old.enums, new.enums, |d: &c::EnumDecl| d
+        .name
+        .clone());
+    exchange!(all.snaps, old.snaps, new.snaps, |d: &c::snaps::SnapDecl| d
         .name
         .clone());
     exchange!(all.traits, old.traits, new.traits, |d: &c::TraitDecl| d
@@ -201,6 +216,32 @@ fn replace(all: &mut c::Program, old: &c::Program, new: &c::Program) {
         new.statics,
         |d: &c::StaticDecl| d.name.clone()
     );
+}
+
+/// The rows of `part` as elaboration gives them: with the snapshot types of
+/// its structs and enums, which a change of one of those changes too.
+fn completed(st: &mut Store, part: &c::Program) -> c::Program {
+    let library = c::prelude();
+    let done = part.clone().complete_after(st, library);
+    let mut own = c::Program::default();
+    macro_rules! own {
+        ($($table:ident),+) => {
+            $(own.$table.extend(done.$table.iter().skip(library.$table.len()).cloned());)+
+        };
+    }
+    own!(
+        inductives,
+        definitions,
+        structs,
+        enums,
+        snaps,
+        traits,
+        impls,
+        fns,
+        bodies,
+        statics
+    );
+    own
 }
 
 /// One small edit of a declaration, which most often is an error elsewhere.
@@ -284,15 +325,16 @@ const PROGRAMS: usize = 3;
 pub struct Edits {
     pub random: Random,
     corpus: Vec<Value>,
-    /// The programs that stand side by side, with names of their own.
-    parts: Vec<c::Program>,
+    /// The programs that stand side by side, with names of their own: each
+    /// as it is written, and as it is in `all`.
+    parts: Vec<(c::Program, c::Program)>,
     pub all: c::Program,
-    accepted: (Vec<c::Program>, c::Program),
+    accepted: (Vec<(c::Program, c::Program)>, c::Program),
 }
 
 impl Edits {
     pub fn new(seed: u64) -> Self {
-        let parts = vec![c::Program::default(); PROGRAMS];
+        let parts = vec![Default::default(); PROGRAMS];
         let all = c::Program::default().after(c::prelude());
         Self {
             random: Random(seed),
@@ -308,7 +350,7 @@ impl Edits {
         let random = &mut self.random;
         for _ in 0..1 + random.below(2) {
             let i = random.below(PROGRAMS);
-            let mut part = self.parts[i].clone();
+            let mut part = self.parts[i].0.clone();
             if random.chance(50) {
                 let p = &self.corpus[random.below(self.corpus.len())];
                 let p = renamed(p, &format!("p{i}_"));
@@ -316,8 +358,9 @@ impl Edits {
             } else {
                 edit(&mut part, random);
             }
-            replace(&mut self.all, &self.parts[i], &part);
-            self.parts[i] = part;
+            let done = completed(st, &part);
+            replace(&mut self.all, &self.parts[i].1, &done);
+            self.parts[i] = (part, done);
         }
         macro_rules! share {
             ($($table:ident),+) => { $(self.all.$table.share_clients();)+ };
@@ -327,6 +370,7 @@ impl Edits {
             definitions,
             structs,
             enums,
+            snaps,
             traits,
             impls,
             fns,

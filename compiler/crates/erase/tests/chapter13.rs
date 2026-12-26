@@ -686,7 +686,7 @@ fn live_function_lists_match_clean_erasure() {
         .clone();
     p.fns.retain(|(n, _)| n != "main");
     p.bodies.retain(|(n, _)| n != "main");
-    let base = fixture.program.after(c::prelude());
+    let base = fixture.program.complete_after(&mut st, c::prelude());
     let call = |callee: &str| -> c::Stmt {
         serde_json::from_value(serde_json::json!({
             "var": {"x":"r","ty":{"int":{"width":64,"signed":true,"size":false}},"rest":{
