@@ -12696,12 +12696,10 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "imported-struct-with-an-array.accept.json",
         "right-from-an-export.reject.json",
     ];
-    // `extern enum`, `CStr`
+    // floats across the boundary, and literals of bytes
     let results = [
-        "c-string-lent-to-be-changed.reject.json",
         "c-string-with-a-zero-inside.reject.json",
         "enum-with-tag.accept.json",
-        "extern-tests-a-condition.accept.json",
         "plain-values.accept.json",
     ];
     // borrows in the types of callbacks, and callbacks of generic functions
@@ -12759,7 +12757,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        80
+        82
     );
 }
 
