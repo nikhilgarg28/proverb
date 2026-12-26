@@ -1,0 +1,16 @@
+{
+  "question": "Is a second constant of one name rejected in an impl for other arguments of the type?",
+  "spec": [
+    "const.impl"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct W<T> { v: T }\nimpl W<u32> { const K: u32 = 1; }\nimpl W<u64> { const K: u32 = 2; }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`W` already has a constant `K`"
+  }
+}
