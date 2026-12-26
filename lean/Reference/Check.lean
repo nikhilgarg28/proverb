@@ -61,6 +61,9 @@ structure BSt where
   asmCode : Bool := false
   /-- the architecture of that block -/
   asmArch : String := ""
+  /-- the place that a memory operand lends is being checked: its indices are
+  logical (`asm.mem.right`) -/
+  asmPlace : Bool := false
   vars : Array (Option Ty) := #[]
   vkinds : Array VKind := #[]
   /-- numerals of logical code that no arithmetic used: they may be values
@@ -2478,13 +2481,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- in logical code an array, a slice or std's `List` is indexed by a
     -- `Nat`, as `List`'s `get` (`logic.index`)
     let w := (← read).w
-    if (← get).logic && f.kind i != "RangeExpr" && w.lang.contains "list.get" then
+    if ((← get).logic || (← get).asmPlace) && f.kind i != "RangeExpr" && w.lang.contains "list.get" then
       let elem ← match ← shallow base with
         | .array e _ | .slice e => pure (some e)
         | .adt k [e] => pure (if w.lang.get? "list" == some k then some e else none)
         | _ => pure none
       if let some e := elem then
-        let _ ← expr i (some .nat)
+        let _ ← logical (expr i (some .nat))
         expect n e exp
         return e
     -- arrays and slices are indexed by `usize`; what else is indexed, and
@@ -3854,6 +3857,149 @@ partial def asmLogical (t : Ty) : B Bool := do
   | .assoc key .. => return w.lang.get? "model" == some key
   | _ => return false
 
+/-- A type that is known to have no bytes, and is no array (`core.place.ptr`). -/
+partial def noBytes (t : Ty) : B Bool := do
+  let t ← resolvedType t
+  if t matches .error | .unknown then return false
+  if ← asmLogical t then return true
+  match t with
+  | .never => return true
+  | .tuple ts => ts.allM noBytes
+  | .adt .. =>
+    let some (adt, args) ← adtOf t | return false
+    if adt.kind != "StructItem" then return false
+    adt.fields.toList.allM fun field => do
+      if field.logical then return true
+      noBytes (field.ty.subst args.toArray)
+  | _ => return false
+
+/-- `rdi = p.ptr()`: the register gets the address of the place `p`
+(`asm.input`), if its type has no method `ptr` of its own. -/
+partial def asmPointer (e : Nat) : B (Option Ty) := do
+  let f ← file
+  if f.kind e != "MethodCall" || (← methodName e) != "ptr" then return none
+  if (f.child e "Args").any fun a => !(f.nodes a).isEmpty then return none
+  let some place := (f.nodes e)[0]? | return none
+  let before ← get
+  let t ← resolvedType (← expr place none)
+  let own ← match t with
+    | .error | .unknown | .var _ => pure true
+    | .adt key _ => do
+      let w := (← read).w
+      pure ((w.methods[key]?.getD #[]).any fun i => w.fns[i]!.name == "ptr")
+    | _ => pure false
+  if own then
+    set before
+    return none
+  if !(← isPlaceExpr place) || (← registerHolds t).isSome || (← asmLogical t) || (← noBytes t) then
+    report "P0299" place
+  return some (.int "u64")
+
+/-- The number that a constant of an address is. -/
+partial def addressConstant (e : Nat) : B (Option Int) := do
+  let f ← file
+  match f.kind e with
+  | "ParenExpr" => addressConstant (f.nodes e)[0]!
+  | "PrefixExpr" =>
+    if !f.has e "Minus" then return none
+    return (← addressConstant (f.nodes e)[0]!).map (- ·)
+  | "Lit" => return (f.child e "Int").bind fun tok => (intValue (f.text tok)).map Int.ofNat
+  | _ => return none
+
+/-- `b.index(r, k).at(n).mem(&p)` (`asm.mem.address`): the register `b`, the
+calls after it without `mem`, and what `mem` lends. An address alone lends
+nothing. -/
+partial def memoryOperand (e : Nat) : B (Option (Nat × List Nat × Option Nat)) := do
+  let f ← file
+  if f.kind e != "MethodCall" then return none
+  let args := fun (n : Nat) => ((f.child n "Args").map f.nodes).getD #[]
+  let (inner, lent) ← match ← methodName e with
+    | "mem" => pure ((f.nodes e)[0]!, (args e)[0]?)
+    | "at" | "index" => pure (e, none)
+    | _ => return none
+  let mut steps := []
+  let mut base := inner
+  while f.kind base == "MethodCall" do
+    steps := base :: steps
+    base := (f.nodes base)[0]!
+  if !(← namesRegister base) then return none
+  return some (base, steps, lent)
+
+/-- A register that is part of an address: a general one. -/
+partial def addressRegister (e : Nat) : B Unit := do
+  let t ← expr e none
+  if ← namesRegister e then
+    if (← registerHolds t) != some (.int "u64") then report "P0299" e
+  else if !((← shallow t) matches .error) then report "P0299" e
+
+/-- The address of an operand that holds a `holds` (`asm.mem.address`). -/
+partial def addressOf (base : Nat) (steps : List Nat) (holds : Ty) : B Unit := do
+  let f ← file
+  let arm := (← get).asmArch == "aarch64"
+  let named := fun (n : Nat) => ((f.children n).find? (f.kind · == "Ident")).getD n
+  let within := fun (low n high : Int) => low ≤ n && n < high
+  addressRegister base
+  let mut scale : Option Int := none
+  let mut offset : Int := 0
+  let mut read := true
+  for (call, i) in steps.zipIdx do
+    let args := ((f.child call "Args").map f.nodes).getD #[]
+    match ← methodName call, args with
+    | "index", #[register, by_] =>
+      if i != 0 then report "P0299" (named call)
+      else
+        addressRegister register
+        scale ← addressConstant by_
+        let scales : List Int := if arm then [1, 2, 4, 8, 16] else [1, 2, 4, 8]
+        if !scale.any scales.contains then report "P0299" by_
+    | "at", #[by_] =>
+      if i + 1 != steps.length then report "P0299" (named call)
+      else match ← addressConstant by_ with
+        | some n =>
+          offset := n
+          if !within (-(2 ^ 31)) n (2 ^ 31) then report "P0299" by_
+        | none =>
+          read := false
+          report "P0299" by_
+    | _, _ => report "P0299" (named call)
+  -- what an aarch64 load or store has room for
+  if !arm || !read then return
+  let .int name := ← shallow holds | return
+  let size : Int := (((intBits name).getD 64) / 8 : Nat)
+  let room := match scale with
+    | some k => offset == 0 && (k == 1 || k == size)
+    | none => within (-256) offset 256 || (offset % size == 0 && within 0 offset (4096 * size))
+  if !room then report "P0299" ((steps.getLast?.map named).getD base)
+
+/-- A memory operand for a parameter of mode `m` and type `exp`. -/
+partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
+    (operand : Nat × List Nat × Option Nat) : B Ty := do
+  let f ← file
+  let (base, steps, lent) := operand
+  if f.kind g == "RefExpr" then report "P0299" g
+  let formal := exp.getD .unknown
+  let memory ← asmMemory formal
+  if m != .val && memory.isNone then
+    report "P0200" g
+    return formal
+  let holds := memory.getD formal
+  addressOf base steps holds
+  let some lent := lent.filter (f.kind · == "RefExpr") | do
+    report "P0299" g
+    return formal
+  let place := (f.nodes lent)[0]!
+  let mutable := f.has lent "Mut"
+  if mutable != (m == .mut) then report "P0299" place
+  if mutable then changesPlace place
+  let outside := (← get).asmPlace
+  modify fun st => { st with asmPlace := true }
+  let actual ← expr place none
+  modify fun st => { st with asmPlace := outside }
+  if !(← isPlaceExpr place) || (← namesRegister place) || !(← unify holds actual) then
+    report "P0200" place
+  if mutable then changeable place place
+  return if m == .val then formal else actual
+
 /-- `asm x86_64 [rax = e] { .. }`. -/
 partial def asmBlock (n : Nat) (exp : Option Ty) : B Ty := do
   if (← get).logic then
@@ -3871,7 +4017,9 @@ partial def asmBlock (n : Nat) (exp : Option Ty) : B Ty := do
     tf.standard && tf.src.dirs == ["arch", arch]
   for i in inputs do
     let some value := (f.nodes i)[0]? | continue
-    let found ← expr value none
+    let found ← match ← asmPointer value with
+      | some t => pure t
+      | none => expr value none
     if known && body.isSome then
       let some tok := f.child i "Ident" | continue
       let register ← asmRegister arch tok
@@ -4747,6 +4895,9 @@ a borrow of a place in that mode (`values.modes.call-site`). Its type. -/
 partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   let f ← file
   let code := (← get).asmCode && !(← get).logic
+  if code then
+    let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
+    if let some operand ← memoryOperand inner then return ← memoryArgument g m exp operand
   let place ← match exp with
     | some t => if code then asmMemory t else pure none
     | none => pure none

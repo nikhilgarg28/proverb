@@ -1,0 +1,29 @@
+use foundation::arch::x86_64::{mov, mov_mem};
+
+struct Pair { a: u64, b: u64 }
+
+struct Owner { at: u64 }
+impl Owner { fn ptr(&self) -> u64 { self.at } }
+
+fn loads(p: &Pair, xs: &[u64], i: u64) -> u64
+    needs(@(i < xs.len()), @(1 < xs.len()))
+{
+    asm x86_64 [rdi = xs.ptr(), rsi = p.b.ptr(), rcx = i] {
+        mov(&mut rax, rsi.mem(&p.b));
+        mov(&mut rax, rdi.at(8).mem(&xs[1]));
+        mov(&mut rax, rdi.index(rcx, 8).at(-0).mem(&xs[i]));
+        rax.get()
+    }
+}
+
+fn stores(y: &mut u64, xs: &mut [u64], owner: &Owner)
+    needs(@(0 < xs.len()))
+{
+    // a method of the type's own is called as ever
+    asm x86_64 [rdi = y.ptr(), rsi = xs.ptr(), rdx = owner.ptr()] {
+        mov_mem(rdi.mem(&mut y), rdx);
+        mov_mem(rsi.mem(&mut xs[0]), 5);
+    }
+}
+
+fn main() {}
