@@ -23,10 +23,11 @@
 //! tests and the `proverb` they run share one library.
 
 use proverb_core::chapter13 as c;
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
 use proverb_store::terms::{Frozen, Store};
-use proverb_target::{CModel, Endian, PointerWidth, Target};
+use proverb_target::{CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write as _;
@@ -116,11 +117,11 @@ pub struct Library {
 }
 
 impl Library {
-    /// The library of a program and view whose terms are in `st`, its
-    /// logical declarations admitted in a layer over `st`.
+    /// The library of a program and view whose terms are in `terms`, its
+    /// logical declarations admitted in a layer over it.
     fn new(
         target: Target,
-        st: Store,
+        terms: Arc<Store>,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
         trace: &Startup<'_>,
@@ -130,7 +131,6 @@ impl Library {
             env.freeze();
             program.freeze();
         });
-        let terms = Arc::new(st);
         let mut top = Store::over_sealed(terms.clone());
         let kernel = trace
             .measure("admit", 0, || {
@@ -163,7 +163,6 @@ impl Library {
         let terms = self.terms.write();
         let mut st = Store::over_sealed(self.terms.clone());
         let mut header = self.program.clone();
-        let definitions = std::mem::take(&mut header.definitions).write_image()?;
         let bodies = std::mem::take(&mut header.bodies);
         let (program, env) = c::terms::with_ids(&mut st, || {
             let signatures = std::mem::take(&mut header.fns).write_image()?;
@@ -182,7 +181,6 @@ impl Library {
                 (kind::FLAGS, &postcard::to_allocvec(&self.target)?),
                 (kind::TERMS, &terms),
                 (kind::CORE_PROGRAM, &program),
-                (kind::CORE_DEFINITIONS, &definitions),
                 (kind::ELAB_ENV, &env),
                 (kind::RESOLVED_PREFIX, &prefix(self.target).encode()?),
             ],
@@ -422,8 +420,14 @@ fn file(dir: &Path, target: Target) -> PathBuf {
         let sign = if target.c.char_signed { "s" } else { "u" };
         c = format!("-c{sign}{}", target.c.long.bits());
     }
+    // The alignment of scalars, too, is named only when it is not their size.
+    let mut align = String::new();
+    if target.scalar_align != ScalarAlign::NATURAL {
+        let ScalarAlign { u64, u128, f64 } = target.scalar_align;
+        align = format!("-a{u64}.{u128}.{f64}");
+    }
     dir.join(format!(
-        "std-{}-{order}{c}.core",
+        "std-{}-{order}{c}{align}.core",
         target.pointer_width.bits()
     ))
 }
@@ -489,7 +493,7 @@ fn load_or_make(
 /// `threads` is a worker count (0 uses every core).
 pub fn make(target: Target, threads: usize) -> Result<Library, String> {
     let (st, program, env) = made(target, threads)?;
-    Ok(Library::kept(target, &st, program, env))
+    Library::kept(target, &st, program, env)
 }
 
 /// Use exactly the same target for source selection and proof checking.
@@ -499,26 +503,34 @@ fn made(
     target: Target,
     threads: usize,
 ) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
-    let (resolved, checked) = checked_source(target)?;
+    let (resolved, checked) = checked_source(&prefix(target))?;
     let mut st = c::new_store();
-    let (program, env, logic) =
-        proverb_elab::from_source::std_library(&mut st, &resolved, &checked, threads)?;
+    let (program, env) =
+        proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked, threads)?;
     if let Some(found) = proverb_core::generics::instances::check(&program) {
         return Err(found.error().to_string());
     }
-    // Only erasure reads a library body again.
-    let program = program.stored_library(&mut st, logic)?;
     Ok((st, program, env))
 }
 
-fn checked_source(
-    target: proverb_target::Target,
-) -> Result<(proverb_resolve::Resolved, proverb_types::Checked), String> {
-    check_beside(target, &prefix(target))
+/// The library elaborated and checked, with the environment its logical
+/// declarations were admitted to. That one has their proofs, which the
+/// stored library leaves out.
+pub fn elaborated(
+    st: &mut Store,
+    target: Target,
+    threads: usize,
+) -> Result<(c::Program, proverb_elab::from_typed::Env, CheckedLogicEnv), String> {
+    let (resolved, checked) = checked_source(&prefix(target))?;
+    let (program, env, logic) =
+        proverb_elab::from_source::std_library(st, &resolved, &checked, threads)?;
+    if let Some(found) = proverb_core::generics::instances::check(&program) {
+        return Err(found.error().to_string());
+    }
+    Ok((program, env, logic))
 }
 
-fn check_beside(
-    target: Target,
+fn checked_source(
     prefix: &Prefix,
 ) -> Result<(proverb_resolve::Resolved, proverb_types::Checked), String> {
     // The library as every build resolves it (its own module tree), beside
@@ -530,6 +542,7 @@ fn check_beside(
         &Default::default(),
     )
     .map_err(|e| format!("the package beside the library: {e}"))?;
+    let target = prefix.resolved.target();
     let resolved = proverb_resolve::resolve_organized_beside(
         &prefix.resolved,
         vec![script.source],
@@ -556,12 +569,26 @@ impl Library {
         st: &Store,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
-    ) -> Library {
+    ) -> Result<Library, String> {
         let mut kept = c::new_store();
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        Library::new(target, kept, program, env, &Startup::default())
+        let models = env.model_inductives.iter().flat_map(|i| i.terms());
+        for t in program.shared().chain(models) {
+            t.intern(&mut kept)?;
+        }
+        for t in env.shared() {
+            t.intern(&mut kept)?;
+        }
+        let kept = Arc::new(kept);
+        Ok(Library::new(
+            target,
+            kept,
+            program,
+            env,
+            &Startup::default(),
+        ))
     }
 }
 
@@ -576,16 +603,21 @@ pub fn rebuild(target: Target) -> Result<(PathBuf, u64), String> {
     Ok((path, size))
 }
 
-/// Written whole, then moved in place, so no reader sees half a library
-/// (and a reader that mapped the old file keeps its contents).
 fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
     let bytes = library.write().map_err(std::io::Error::other)?;
-    let part = path.with_extension(format!("part{}", std::process::id()));
-    let mut f = File::create(&part)?;
-    f.write_all(&bytes)?;
-    f.sync_all()?;
-    std::fs::rename(&part, path)?;
+    replace(path, &bytes)?;
     Ok(bytes.len() as u64)
+}
+
+/// Written whole, then moved in place, so no reader sees half a file (and a
+/// reader that mapped the old one keeps its contents).
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".part{}", std::process::id()));
+    let mut f = File::create(&part)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&part, path)
 }
 
 /// The library at `path` if it is stored under this compiler's stamp,
@@ -596,10 +628,12 @@ fn load(path: &Path, target: Target, trace: &Startup<'_>) -> Option<Library> {
 }
 
 /// The library stored in `bytes`, or `None` when it is of another
-/// compiler or target or damaged. The term store is checked whole and must
-/// hold the prelude's terms at their ids; each term of the program and of
-/// the view is a checked id in it. Core bodies nest deeply: the decoding
-/// thread gets the stack that nesting needs.
+/// compiler or target or damaged. The term store is checked whole, and each
+/// term of the program and of the view is a checked id in it. It holds the
+/// prelude's terms at their ids, since [`Library::kept`] made it over the
+/// prelude's store and the stamp covers the prelude: a load need not read
+/// the prelude. Core bodies nest deeply: the decoding thread gets the stack
+/// that nesting needs.
 #[cfg(test)]
 fn decode(bytes: Bytes, target: Target) -> Option<Library> {
     decode_observed(bytes, target, &Startup::default())
@@ -617,7 +651,6 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         let start = file.offset(k)?;
         Some(start..start + file.section(k)?.len())
     };
-    let defs = at(kind::CORE_DEFINITIONS)?;
     let (terms, program, env) = (
         at(kind::TERMS)?,
         at(kind::CORE_PROGRAM)?,
@@ -634,22 +667,16 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
             })
             .ok()?,
     );
-    // Only the prefix check depends on the exported prelude. Decode
-    // against validated ids while that check runs. Neither result can
-    // reach admission until the check succeeds.
-    let mut st = Store::over(frozen.clone());
-    let prefix = Store::over(frozen.clone());
-    // Both decoders only accept ids in the same validated frozen layer.
-    // Give each its own empty overlay and thread-local id codec. No term
-    // produced while reading one section can validate the other section.
+    // Both decoders accept only ids in this validated layer, each with an
+    // overlay and an id codec of its own.
+    let st = Arc::new(Store::over(frozen.clone()));
     let (tables, runtime) = trace.join(
         || {
             let (mut header, signatures) =
                 trace.measure("decode-program", program.len(), || {
-                    c::terms::with_ids(&mut st, || decode_table::<(c::Program, &[u8])>(program))
+                    c::terms::with_stored(&st, || decode_table::<(c::Program, &[u8])>(program))
                 })?;
-            if !header.definitions.is_empty() || !header.bodies.is_empty() || !header.fns.is_empty()
-            {
+            if !header.bodies.is_empty() || !header.fns.is_empty() {
                 return None;
             }
             // The signature directory ends immediately before the body
@@ -658,17 +685,11 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
             header.fns = trace.measure("index-signatures", signatures.len(), || {
                 c::Signatures::read_image(&bytes, end - signatures.len()..end, &frozen)
             })?;
-            header.definitions = trace.measure("index-definitions", defs.len(), || {
-                proverb_core::proof_kernel::Definitions::read_image(&bytes, defs)
-            })?;
             Some(header)
         },
         || {
-            let mut ids = Store::over(frozen.clone());
             let env = trace.measure("decode-env", env.len(), || {
-                c::terms::with_ids(&mut ids, || {
-                    proverb_elab::from_typed::Env::read_image(&bytes, env)
-                })
+                proverb_elab::from_typed::Env::read_image(&bytes, env, &st)
             })?;
             let bodies = trace.measure("decode-bodies", bodies.len(), || {
                 c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &frozen)
@@ -676,10 +697,6 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
             Some((bodies, env))
         },
     )?;
-    let prelude = trace.measure("prelude", 0, c::prelude_store);
-    trace
-        .measure("prefix-check", 0, || prefix.extends(prelude))
-        .then_some(())?;
     let mut program = tables?;
     let (bodies, env) = runtime?;
     program.bodies = bodies;
@@ -714,7 +731,7 @@ mod tests {
     #[test]
     fn building_with_the_prefix_keeps_every_standard_library_body() {
         for target in TARGETS {
-            let (resolved, checked) = checked_source(target).unwrap();
+            let (resolved, checked) = checked_source(&prefix(target)).unwrap();
             assert_eq!(checked.sigs.target, target);
             let whole = proverb_types::check_for_target(&resolved, 1, true, target);
             assert_eq!(whole.errors(), 0, "{}", whole.render(&resolved));
@@ -761,7 +778,7 @@ mod tests {
             let client = restored.resolved.resolved().files.clone();
             assert_eq!(restored.resolved.use_image_work(), (rows, 0));
             let emit = |p: &Prefix| {
-                let (r, c) = check_beside(target, p).expect("check every library body");
+                let (r, c) = checked_source(p).expect("check every library body");
                 proverb_types::typed_out::emit_std_named(&r, &c)
             };
             assert_eq!(emit(&clean), emit(&restored));
@@ -788,6 +805,34 @@ mod tests {
         }
     }
 
+    // A missing admission position may be omitted in JSON. In the
+    // positional cache format it needs its own None tag, even when a
+    // second inductive (or the definition it follows) comes next.
+    #[test]
+    fn optional_program_fields_keep_their_binary_positions() {
+        use proverb_core::proof_kernel::{Inductive, Term};
+        let mut st = c::new_store();
+        for pointer_width in [Some(64), None] {
+            let mut p = c::Program {
+                pointer_width,
+                ..Default::default()
+            };
+            for (name, after) in [("First", None), ("Second", Some("first"))] {
+                p.inductives.push(Inductive {
+                    name: name.into(),
+                    params: 0,
+                    r#type: Term::Sort { level: 1 }.into(),
+                    ctors: vec![],
+                    after: after.map(str::to_owned),
+                });
+            }
+            c::terms::with_ids(&mut st, || {
+                let bytes = postcard::to_allocvec(&p).unwrap();
+                assert_eq!(postcard::from_bytes::<c::Program>(&bytes).unwrap(), p);
+            });
+        }
+    }
+
     fn round_trip(library: &Library) {
         let bytes = library.write().unwrap();
         assert!(
@@ -801,9 +846,6 @@ mod tests {
         let back =
             decode(Bytes::from(bytes.clone()), library.target).expect("the library reads back");
         assert!(back.kernel.is_some());
-        let (defs, loaded) = back.program.definitions.image_work();
-        assert!(defs > 0);
-        assert_eq!(loaded, 0);
         let (tables, loaded) = back.env.image_work();
         assert!(tables > 0);
         assert_eq!(loaded, 0);
@@ -838,11 +880,12 @@ mod tests {
         fork.bodies[0].0.push_str("_edited");
         assert_ne!(fork.bodies[0].0, clone.bodies[0].0);
         assert_eq!(clone.definitions[0], library.program.definitions[0]);
-        assert_eq!(back.program.definitions.image_work(), (defs, 1));
         assert_eq!(back.program, library.program);
         assert_eq!(back.program.bodies.image_work(), (rows, rows));
         assert_eq!(back.program.fns.image_work().2, signatures);
         assert_eq!(back.env, library.env);
+        // what a load relies on without checking it
+        assert!(back.terms.extends(c::prelude_store()));
         // written again from what was read: the same bytes
         assert_eq!(back.write().unwrap(), bytes);
         for other in TARGETS {
@@ -860,7 +903,7 @@ mod tests {
         // Rebuild a valid container with identical sections. A damaged
         // checksum would test corruption instead of stamp invalidation.
         let original = container::open(&bytes).unwrap();
-        for kind in [kind::CORE_PROGRAM, kind::CORE_DEFINITIONS, kind::ELAB_ENV] {
+        for kind in [kind::CORE_PROGRAM, kind::ELAB_ENV] {
             let mut bad = bytes.clone();
             bad[original.offset(kind).unwrap() + 32] ^= 1;
             assert!(decode(Bytes::from(bad), library.target).is_none());
@@ -934,18 +977,31 @@ mod tests {
         let _ = decode(Bytes::from(bad), library.target);
     }
 
+    /// Two targets that differ only in how they align scalars have two
+    /// libraries, since proofs know the sizes that follow from it.
+    #[test]
+    fn the_alignment_of_scalars_names_the_stored_library() {
+        let [linux, windows] = ["i686-unknown-linux-gnu", "i686-pc-windows-msvc"]
+            .map(|triple| Target::from_triple(triple).unwrap());
+        assert_eq!(linux.c, windows.c);
+        let name = |t| file(Path::new("."), t);
+        assert_eq!(name(windows), Path::new("./std-32-le.core"));
+        assert_eq!(name(linux), Path::new("./std-32-le-a4.16.4.core"));
+    }
+
     /// The stored bytes do not depend on how many workers made them.
     #[test]
     fn the_library_is_the_same_on_any_thread_count() {
         let bytes = |threads| {
             let target = Target::LITTLE_64;
             let (st, program, env) = made(target, threads).expect("the standard library is made");
-            Library::kept(target, &st, program, env).write().unwrap()
+            Library::kept(target, &st, program, env)
+                .unwrap()
+                .write()
+                .unwrap()
         };
-        let (one, many) = std::thread::scope(|s| {
-            let one = s.spawn(|| bytes(1));
-            (bytes(8), one.join().unwrap())
-        });
+        // one after the other: making it takes several gigabytes
+        let (one, many) = (bytes(1), bytes(8));
         assert!(one == many, "the library differs on eight workers");
     }
 
@@ -963,7 +1019,8 @@ mod tests {
                 .any(|s| s.name == "std::range::Range"),
             "the library is not named by its own module tree"
         );
-        let library = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let kept = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let library = kept.unwrap();
         assert!(library.terms.len() < st.len());
         assert!(library.kernel.is_some(), "the library is admitted");
         std::thread::scope(|s| {

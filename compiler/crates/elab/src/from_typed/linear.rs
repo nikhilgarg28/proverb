@@ -44,7 +44,7 @@ use num_traits::{One, Signed, Zero};
 use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::Store;
+use proverb_store::terms::{Store, Sym};
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
 /// above what ordinary code needs.
@@ -889,11 +889,18 @@ fn search(
 }
 
 /// The comparisons a fact states, over `Nat`: `s <= t` facts (with their
-/// proofs) and `!(s = t)`.
+/// proofs) and `!(s = t)`. A range (`uW.fits s`) states one too.
 fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
     let mut out = vec![];
     let refuted = term::negation(st, prop);
     let no = refuted.is_some();
+    // a range the prelude names: that a const parameter fits `usize`
+    if !no
+        && let View::App { f, a } = st.tm_view(prop)
+        && let Some(bound) = unsigned_range_bound(st, f)
+    {
+        return vec![Fact::Le(a, bound, h)];
+    }
     let Some((head, args)) = spine(st, refuted.unwrap_or(prop)) else {
         return out;
     };
@@ -1245,6 +1252,13 @@ impl<'a, 'k> Scope<'a, 'k> {
             // unfolds the fields under it.
             View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.read(st, t),
             View::Model { r, .. } if is_const(st, r, "Nat") => self.read(st, t),
+            // A variable defined as another one, as a captured local is, is
+            // that one: the kernel reads it so (zeta), and facts about either
+            // name one atom.
+            View::Var { x } => match alias(st, self.l, x) {
+                Some(y) => self.normal(st, y),
+                None => t,
+            },
             _ => t,
         };
         self.normal.insert(t, r);
@@ -1267,7 +1281,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         // wrapper. Its name only selects a candidate. Require conversion in
         // this context, without opening arbitrary client definitions.
         if let View::App { f, a } = st.tm_view(t)
-            && is_const(st, f, "std::logical::pow2")
+            && is_const(st, f, "foundation::logical::pow2")
             && let Some(value) = power_of_two(st, a)
         {
             let value = num(st, value);
@@ -1334,7 +1348,8 @@ impl<'a, 'k> Scope<'a, 'k> {
         Some(self.normal(st, value))
     }
 
-    /// A `Nat` atom's own facts: an integer snapshot's bound, what the
+    /// A `Nat` atom's own facts: an integer snapshot's bound and that of a
+    /// const parameter, what the
     /// natural of an `Int` is ([`to_nat_facts`]), and the model of a defined
     /// variable (`core.ctx`) equal to that of its value, one definition at a
     /// time (`Eq.refl`: the kernel unfolds the definition).
@@ -1345,6 +1360,15 @@ impl<'a, 'k> Scope<'a, 'k> {
         };
         if let Some(value) = self.definition(st, a) {
             same(st, value, taken);
+        }
+        if let View::Var { x } = st.tm_view(a) {
+            let name = st.name(x).to_owned();
+            if let Some((fits, range)) = self.k.const_param_fits(st, &name)
+                && let Some(bound) = unsigned_range_bound(st, range)
+            {
+                taken.push(Fact::Le(a, bound, fits));
+            }
+            return;
         }
         let Some((head, args)) = spine(st, a) else {
             return;
@@ -1437,7 +1461,9 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
 /// `t` one projection step on: `fst (mk x y)` is `x` and `snd (mk x y)` is
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
-/// conversion confirms).
+/// conversion confirms). So is a field read from a struct's snapshot written
+/// out, and case analysis on a snapshot type that mentions itself, each by its
+/// definition.
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
@@ -1447,13 +1473,25 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
     if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == head) {
         return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2 + part]);
     }
-    let name = head.strip_suffix(".rec")?;
+    let decl = c::snaps::owner(head).and_then(|name| k.types().snap(name));
+    if let Some(d) = decl
+        && let Some(i) = d.read_by(st, head)
+    {
+        let params = d.params.len();
+        let whole = args.len() == params + 1 && inner == d.ctor("mk");
+        return whole.then(|| inner_args.get(params + i).copied()).flatten();
+    }
+    let cases = decl.filter(|d| d.cases_by(head)).map(|d| d.type_name());
+    let name = match &cases {
+        Some(name) => name,
+        None => head.strip_suffix(".rec")?,
+    };
     let ind = k.inductive(name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
     if args.len() != params + 1 + ind.ctors.len() + 1
         || inner_args.len() < params
-        || recursive(ind, j)
+        || cases.is_none() && recursive(ind, j)
     {
         return None;
     }
@@ -1467,9 +1505,24 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
     Some(case)
 }
 
+/// What the variable `x` is defined as, where its definition is a path:
+/// a variable or a field of one, as a pattern's binders are.
+fn alias(st: &Store, l: &[(String, c::LogicalTy)], x: Sym) -> Option<Tm> {
+    let x = st.name(x);
+    let (_, a) = l.iter().rev().find(|(y, _)| y == x)?;
+    let c::LogicalTy::Defined { value, .. } = a else {
+        return None;
+    };
+    let mut p = *value;
+    while let View::Field { t, .. } = st.tm_view(p) {
+        p = t;
+    }
+    mk::as_var(st, p).map(|_| *value)
+}
+
 /// Whether a field of constructor `j` of `ind` mentions `ind` itself.
 fn recursive(ind: &Inductive, j: usize) -> bool {
-    let mut ty = &ind.ctors[j].r#type;
+    let mut ty: &Term = &ind.ctors[j].r#type;
     while let Term::Pi { domain, body } = ty {
         let mut found = false;
         let _ = binding::visit(&c::tree::embed(domain), 0, &mut |u, _| {

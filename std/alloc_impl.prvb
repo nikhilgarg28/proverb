@@ -1,0 +1,120 @@
+// Allocation: the implementation of alloc.prvb.
+
+use foundation::logical;
+use std::heap::{system_alloc, system_free};
+
+impl<a: Loc, n: Nat> Raw<a, n> {
+    fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Raw<a, n>)
+        needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
+        gives(
+            @(raw.ticket.issuer() === Issuer::Direct(from)),
+            @(raw.bytes.align() === al && raw.bytes.block_align() === al),
+        )
+    {
+        let (bytes, ticket) = Heap::adopt(p, f);
+        Raw { ptr: p, at: _, bytes, ticket, paired: _ }
+    }
+
+    fn release<al: Nat, from: AllocId>(self) -> (p: Ptr<u8>, f: Fresh<a, n, al, from>)
+        needs(
+            @(n > 0 && self.ticket.issuer() === Issuer::Direct(from)),
+            aligned: @(al === self.bytes.block_align()),
+        )
+        gives(@(p.loc() === a))
+    {
+        let Raw { ptr, at, bytes, ticket, paired } = self;
+        let f =
+            Heap::release<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+                {
+                    from
+                },
+            >(bytes, ticket);
+        (ptr, f)
+    }
+}
+
+impl Malloc {
+    logic fn id_is() -> @(<Malloc as Allocator>::id() === Issuer::Direct(SYS)) {
+        prove!(<Malloc as Allocator>::id() === unfold!(<Malloc as Allocator>::id()))
+    }
+}
+
+impl Fungible for Malloc {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl Allocator for Malloc {
+    logic fn id() -> Issuer {
+        Issuer::Direct(SYS)
+    }
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+    {
+        system_alloc(size, align)
+    }
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        system_free(raw)
+    }
+}
+
+impl Fungible for NoPages {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl NoPages {
+    logic fn is() -> @(<NoPages as Allocator>::id() === Issuer::Nobody) {
+        _
+    }
+}
+
+impl Allocator for NoPages {
+    logic fn id() -> Issuer {
+        Issuer::Nobody
+    }
+
+    fn alloc(&mut self, _size: usize, _align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === _size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= _align),
+        ),
+    >
+        needs(&Heap, @(_size > 0 && is_pow2(_align)))
+    {
+        None
+    }
+
+    // Nothing names `Nobody` as its issuer, so there is nothing to free.
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        let issued = Receipt::issued(snap!(raw.ticket));
+        let nobody: @(raw.ticket.issuer() === Issuer::Nobody) = logical::trans(_, NoPages::is());
+        unreachable(_)
+    }
+}

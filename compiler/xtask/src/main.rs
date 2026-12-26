@@ -15,6 +15,7 @@ mod package_matrix;
 mod parse_reference;
 mod pipeline;
 mod proof_kernel;
+mod proof_library;
 mod questions;
 mod reference;
 pub(crate) mod repo;
@@ -97,6 +98,10 @@ fn main() -> ExitCode {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
         ),
+        Some("diff-library") => proof_library::compare(&root),
+        Some("diff-programs") => {
+            proof_library::compare_programs(&root, flag(&args, "--only").as_deref())
+        }
         Some("diff-run") if args.iter().any(|a| a == "--fuzz") => {
             let number = |name: &str, default: u64| match flag(&args, name) {
                 None => Some(default),
@@ -171,6 +176,8 @@ fn usage() -> bool {
          \x20 package-matrix <compiler> [--script|--test] [prefix]   compare checks and errors\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
+         \x20 diff-library           every logical declaration of std, proofs included, checked by Lean's kernel\n\
+         \x20 diff-programs [--only <text>]  the same for each example program that checks, after std\n\
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\

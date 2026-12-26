@@ -1,0 +1,16 @@
+{
+  "question": "Is a logical constant of a type rejected as a run-time value?",
+  "spec": [
+    "const.logical.place"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Ring {}\nimpl Ring { const LIMIT: Nat = 64; }\nfn f() -> usize { Ring::LIMIT }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "expected `usize`"
+  }
+}

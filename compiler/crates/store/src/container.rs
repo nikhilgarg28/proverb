@@ -30,12 +30,12 @@ pub mod kind {
     pub const CORE_PROGRAM: u32 = 2;
     /// The elaborator's view of a library (`proverb_elab::from_typed::Env`).
     pub const ELAB_ENV: u32 = 3;
-    /// The resolver's and signature checker's prefix for a library.
+    /// A library resolved (`proverb_resolve::StdPrefix`).
     pub const RESOLVED_PREFIX: u32 = 4;
     /// Small flags about the file, such as that library bodies were checked.
     pub const FLAGS: u32 = 5;
-    /// Closed definitions in admission order, indexed separately from the program.
-    pub const CORE_DEFINITIONS: u32 = 6;
+    /// The signatures of a resolved library (`proverb_types::TypesPrefix`).
+    pub const SIGNATURES: u32 = 6;
 }
 const ENTRY: usize = 24;
 

@@ -1,0 +1,17 @@
+{
+  "question": "Does an equation of structs make one field of them equal to another?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.hole.principle"
+  ],
+  "rfc": "0141",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Point { x: u32, y: u32, tag: Nat }\n\nfn mixed(p: &Point, q: &Point) needs(@(p === q)) gives(@(p.x === q.y)) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the function's guarantee at this return"
+  }
+}

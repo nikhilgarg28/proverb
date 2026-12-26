@@ -32,7 +32,7 @@ mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
-    erase_attr, lang_attr,
+    erase_attr, lang_attr, open_declaration,
 };
 /// Later stages share it.
 pub use proverb_work::map_items as in_parallel;
@@ -204,6 +204,9 @@ impl StdPrefix {
         for f in &mut resolved.files {
             f.diags.retain(|d| !d.code.is_warning());
         }
+        // nor its files' imports of a trait no name used, which type
+        // checking would report
+        resolved.trait_imports.retain(|t| t.within.is_some());
         StdPrefix {
             identity: std::sync::Arc::new(()),
             resolved,

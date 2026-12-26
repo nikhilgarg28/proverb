@@ -1,0 +1,18 @@
+{
+  "question": "May a place that a block lends with `&mut` be read inside the block?",
+  "spec": [
+    "ops.using.period",
+    "core.check.enter.key"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn total(a: u32, b: u32) -> u32 {\n    let mut sum = b;\n    let mut seen = 0u32;\n    using (a.lend(), sum.lend_mut()) as (x, mut y) {\n        seen = sum;\n    }\n    seen\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "held by &mut"
+  }
+}

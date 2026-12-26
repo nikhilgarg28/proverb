@@ -699,7 +699,7 @@ impl<'a, 'p> Linker<'a, 'p> {
             let item = &mut self.image().statics[slot];
             item.ty = types[item.ty.0];
             for word in &mut item.init {
-                if let Operand::SizeOf(t) | Operand::AlignOf(t) = word {
+                if let Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) = word {
                     *t = types[t.0];
                 }
             }
@@ -773,6 +773,9 @@ fn to_ty(t: &RTy) -> Ty {
             ret: Box::new(to_ty(r)),
         },
         RTyKind::Never => Ty::Never,
+        RTyKind::Const(n) => Ty::Const {
+            arg: c::Len::Lit { n: *n },
+        },
         RTyKind::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
@@ -871,6 +874,7 @@ impl Linker<'_, '_> {
             discard: false,
             has_erased_fields: false,
             fields: vec![],
+            align: None,
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -909,6 +913,9 @@ impl Linker<'_, '_> {
             RTyKind::Char => Type::Char,
             RTyKind::Float(w) => Type::Float(*w),
             RTyKind::Never => Type::Unit,
+            RTyKind::Const(_) => {
+                return Err(unsupported("a const argument where a type is needed"));
+            }
             RTyKind::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTyKind::Ptr(e) => Type::Pointer(self.runtime(e)?),
             RTyKind::Array(e, n) => Type::Array(self.runtime(e)?, *n),
@@ -975,6 +982,7 @@ impl Linker<'_, '_> {
                     discard: true,
                     has_erased_fields: false,
                     fields: vec![],
+                    align: None,
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -994,6 +1002,10 @@ impl Linker<'_, '_> {
                     Field {
                         name: "drop".into(),
                         ty: drop,
+                    },
+                    Field {
+                        name: "pointer".into(),
+                        ty: self.runtime(&RTy::bool())?,
                     },
                 ];
                 if *n > 0 {
@@ -1015,6 +1027,7 @@ impl Linker<'_, '_> {
                     discard: true,
                     has_erased_fields: false,
                     fields: vec![],
+                    align: None,
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -1031,7 +1044,13 @@ impl Linker<'_, '_> {
                     RTy::unit(),
                 ))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
-                    for (w, ty) in [("size", word), ("align", word), ("drop", drop)] {
+                    let record = [
+                        ("size", word),
+                        ("align", word),
+                        ("drop", drop),
+                        ("pointer", self.runtime(&RTy::bool())?),
+                    ];
+                    for (w, ty) in record {
                         fields.push(Field {
                             name: format!("{a}.{w}"),
                             ty,
@@ -1043,9 +1062,15 @@ impl Linker<'_, '_> {
             }
             RTyKind::Named { name, .. } => {
                 let ty = to_ty(t);
+                if let Ty::Named { args, .. } = &ty
+                    && too_large(args)
+                {
+                    return Err(ever_larger(format!("{name} is used at ever larger types")));
+                }
                 if let Some(decl) = declared(&self.cx.p.structs, name) {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
+                    let align = self.cx.declared_align(&ty);
                     self.image().structs.push(Struct {
                         name: t.to_string(),
                         // A checked C layout survives direct Core erasure.
@@ -1059,6 +1084,7 @@ impl Linker<'_, '_> {
                         discard: decl.plain,
                         has_erased_fields: false,
                         fields: vec![],
+                        align,
                     });
                     let decl_fields = self.cx.struct_fields(&ty)?;
                     let mut fields = vec![];
@@ -1118,4 +1144,60 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
         c::Mode::Shr => Mode::Shared,
         c::Mode::Mut => Mode::Mutable,
     }
+}
+/// The deepest type argument that a declared type may take, and the most
+/// types one may be made of. A struct that holds itself at ever larger types
+/// has no end. The type checker rejects it (`gen.recursion`), but Core does
+/// not, so erasure stops here. The depth alone is no bound: `(T, T)` doubles
+/// a type and nests it only once more.
+const ARGUMENT_DEPTH: usize = 128;
+const ARGUMENT_SIZE: usize = 1 << 16;
+
+/// Whether a type argument is over either limit. It visits no more types
+/// than the limits allow.
+pub(super) fn too_large(args: &[Ty]) -> bool {
+    /// Whether `t` is within `depth`, taking the types it is made of from
+    /// `size`.
+    fn fits(t: &Ty, depth: usize, size: &mut usize) -> bool {
+        if depth == 0 || *size == 0 {
+            return false;
+        }
+        *size -= 1;
+        let mut part = |t: &Ty| fits(t, depth - 1, size);
+        match t {
+            Ty::Ptr { target } => part(target),
+            Ty::Any { body, .. } => part(body),
+            Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
+            Ty::Tuple { elems, .. } => elems.iter().all(part),
+            Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().all(part),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                part(ret) && params.iter().all(part)
+            }
+            _ => true,
+        }
+    }
+    args.iter()
+        .any(|t| !fits(t, ARGUMENT_DEPTH, &mut { ARGUMENT_SIZE }))
+}
+
+/// The error of a program with a declared type at ever larger types.
+fn ever_larger(what: String) -> crate::Error {
+    crate::Error {
+        kind: crate::ErrorKind::Unsupported,
+        function: None,
+        message: format!("{what}, so it cannot be compiled once per type"),
+        path: vec![],
+    }
+}
+
+#[test]
+fn type_arguments_are_bounded_in_depth_and_in_size() {
+    let nested = |n, grow: fn(Ty) -> Ty| [(0..n).fold(Ty::Bool, |t, _| grow(t))];
+    let slice = |t| Ty::Slice { elem: Box::new(t) };
+    assert!(!too_large(&nested(ARGUMENT_DEPTH - 1, slice)));
+    assert!(too_large(&nested(ARGUMENT_DEPTH, slice)));
+    // A pair of pairs: 2^n values under 2^n - 1 pairs.
+    let pair = |t: Ty| Ty::tuple(vec![t.clone(), t]);
+    assert!(!too_large(&nested(15, pair)));
+    assert!(too_large(&nested(16, pair)));
 }

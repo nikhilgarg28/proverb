@@ -22,6 +22,7 @@ perm.charter	proved	Ledger.lean Charter
 perm.invariant	proved	Ledger.lean step_inv
 perm.rules	proved	Ledger.lean step_inv, validate
 perm.rules.validate-two	proved	Ledger.lean validate_two
+perm.rules.validate-two.borrowed	proved	Ledger.lean one_or_two, validate_two_borrowed
 ops.split	modelled	Check.lean evalR (division)
 ops.assert	modelled	Check.lean checkStmt
 logic.prove	modelled	Check.lean checkStmt

@@ -77,8 +77,8 @@ pub struct TypeId(pub usize);
 /// and fibers it is one per thread or fiber.
 pub const SLOT_STACK_BYTES: u64 = 8 << 20;
 
-/// The alignment of the slot stack's base, and the largest alignment a slot
-/// may ask for.
+/// The alignment of the slot stack's base. A slot aligned to more is placed
+/// by its address.
 pub const SLOT_ALIGN: u64 = 16;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Type {
@@ -109,6 +109,10 @@ pub struct Struct {
     /// The backend must not qualify a layout by silently losing logical fields.
     pub has_erased_fields: bool,
     pub fields: Vec<Field>,
+    /// The alignment in bytes that the struct is declared with, a power of
+    /// two (`layout.repr.align`). It counts where a value has bytes and its
+    /// fields would align it to less.
+    pub align: Option<u64>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Variant {
@@ -350,6 +354,10 @@ impl Program {
     pub fn pointer_bits(&self) -> u32 {
         self.target.map_or(64, |t| t.pointer_width.bits())
     }
+    /// How the target aligns scalars.
+    pub fn scalar_align(&self) -> proverb_target::ScalarAlign {
+        self.target.map(|t| t.scalar_align).unwrap_or_default()
+    }
     /// The IR type of `usize`: `u32` on a 32-bit target, as every `u32` is.
     pub fn usize_type(&self) -> Type {
         match self.pointer_bits() {
@@ -462,6 +470,9 @@ pub enum Operand {
     SizeOf(TypeId),
     /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
+    /// Whether a value of a concrete type is one pointer and nothing else
+    /// ([`Program::is_pointer`]), as a `bool`.
+    IsPointer(TypeId),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Arg {
@@ -545,7 +556,7 @@ pub enum Value {
     /// offset it computes from witnesses.
     Offset(Operand, Operand),
     /// A slot of the slot stack of a size and an alignment (both `usize`,
-    /// the alignment at most [`SLOT_ALIGN`]), as a pointer of the
+    /// the alignment a power of two), as a pointer of the
     /// destination's type: storage for a value whose size a shared generic
     /// body knows only from a witness. Aborts when the stack is full.
     Slot(Operand, Operand),
@@ -557,6 +568,17 @@ pub enum Value {
     Range(Place, Index, Index),
     Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),
+    /// Runtime representation of a synthetic zero-byte region. All identity
+    /// is logical. No byte may be accessed through this pointer.
+    EmptyPtr,
+    /// System allocation of a positive byte count at power-of-two alignment
+    /// (both usize). Rounding overflow and allocation failure return null.
+    TryAlloc(Operand, Operand),
+    /// Test the raw result before constructing the success variant.
+    IsNull(Operand),
+    /// The null pointer, which no source `Ptr` is (`types.ptr`): a variant
+    /// of an enum stored as a pointer ([`Program::nullable`]).
+    NullPtr,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Arm {
@@ -607,6 +629,8 @@ pub enum Stmt {
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
+    /// Return a whole allocation to System, at its original address.
+    Free(Operand),
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -644,7 +668,9 @@ macro_rules! globals {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) => visit(GlobalRef::Type(t)),
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                        visit(GlobalRef::Type(t))
+                    }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
                     | Operand::Char(_) | Operand::Unit => Ok(()),
                 }
@@ -667,12 +693,12 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::IsNull(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
                         }
-                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b) => {
                             operand(a, &mut visit)?;
                             operand(b, &mut visit)?;
                         }
@@ -698,14 +724,14 @@ macro_rules! globals {
                         Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                             place(p, &mut visit)?;
                         }
-                        Value::SlotMark | Value::Load(_) => {}
+                        Value::EmptyPtr | Value::NullPtr | Value::SlotMark | Value::Load(_) => {}
                     }
                 }
                 Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
                     place(p, &mut visit)?;
                 }
                 Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
-                | Stmt::Assert(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
                     operand(o, &mut visit)?;
                 }
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
@@ -744,8 +770,12 @@ impl Stmt {
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
+                | Value::IsNull(o)
                 | Value::ArrayRepeat(o) => visit(o),
-                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                Value::Prim(_, _, a, b)
+                | Value::Offset(a, b)
+                | Value::Slot(a, b)
+                | Value::TryAlloc(a, b) => {
                     visit(a);
                     visit(b);
                 }
@@ -761,6 +791,8 @@ impl Stmt {
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)
+                | Value::EmptyPtr
+                | Value::NullPtr
                 | Value::SlotMark => {}
             },
             Stmt::If(o, ..)
@@ -773,7 +805,7 @@ impl Stmt {
                 visit(b);
                 visit(n);
             }
-            Stmt::SlotRelease(o) => visit(o),
+            Stmt::Free(o) | Stmt::SlotRelease(o) => visit(o),
             Stmt::Block(_)
             | Stmt::CasePlace(..)
             | Stmt::CaseMove(..)
@@ -877,20 +909,109 @@ impl Program {
         let mut path = vec![];
         let mut t = ty;
         while let Type::Struct(s) = self.types[t.0] {
-            let mut live = self.structs[s]
-                .fields
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| !self.zero_sized(f.ty));
-            let (i, f) = live.next()?;
-            if live.next().is_some() || path.len() > self.structs.len() {
+            let (i, field) = self.sole_field(self.structs[s].fields.iter().map(|f| f.ty))?;
+            if path.len() > self.structs.len() {
                 return None;
             }
             path.push(Proj::Field(i));
-            t = f.ty;
+            t = field;
         }
         Some((path, t))
     }
+    /// The one field that is not zero-sized, with its position.
+    fn sole_field(&self, fields: impl Iterator<Item = TypeId>) -> Option<(usize, TypeId)> {
+        let mut live = fields.enumerate().filter(|&(_, t)| !self.zero_sized(t));
+        let sole = live.next()?;
+        live.next().is_none().then_some(sole)
+    }
+    /// Whether a value of the type is one pointer and nothing else: a
+    /// pointer, alone or in structs whose other fields have no bytes.
+    pub fn is_pointer(&self, ty: TypeId) -> bool {
+        self.sole_pointer(ty).is_some()
+    }
+    /// The pointer that a value of the type is, with the path to it. It is
+    /// none in a struct declared with more than a pointer's alignment, which
+    /// has bytes besides the pointer's.
+    fn sole_pointer(&self, ty: TypeId) -> Option<(Vec<Proj>, TypeId)> {
+        let (path, pointer) = self.sole_payload(ty)?;
+        let word = u64::from(self.pointer_bits() / 8);
+        let mut t = ty;
+        for part in &path {
+            if let (Type::Struct(s), Proj::Field(i)) = (&self.types[t.0], part) {
+                let s = &self.structs[*s];
+                if s.align.is_some_and(|n| n > word) {
+                    return None;
+                }
+                t = s.fields[*i].ty;
+            }
+        }
+        matches!(self.types[pointer.0], Type::Pointer(_)).then_some((path, pointer))
+    }
+    /// How an enum of two variants is stored when one has no runtime
+    /// payload and the other's runtime payload is one pointer: as that
+    /// pointer, which is null for the variant without one. A pointer is
+    /// never null (`types.ptr`), so no tag is needed, and `Option<Ptr<T>>`
+    /// is a nullable C pointer (`trust.layout`).
+    pub fn nullable(&self, e: usize) -> Option<Nullable> {
+        let Enum {
+            variants,
+            untagged: false,
+            ..
+        } = &self.enums[e]
+        else {
+            return None;
+        };
+        let [a, b] = variants.as_slice() else {
+            return None;
+        };
+        let holds_nothing = |v: &Variant| v.fields.iter().all(|&t| self.zero_sized(t));
+        let (null, variant) = match (holds_nothing(a), holds_nothing(b)) {
+            (true, false) => (0, 1),
+            (false, true) => (1, 0),
+            _ => return None,
+        };
+        let (field, held) = self.sole_field(variants[variant].fields.iter().copied())?;
+        let (rest, pointer) = self.sole_pointer(held)?;
+        let mut path = vec![Proj::Payload { variant, field }];
+        path.extend(rest);
+        Some(Nullable {
+            null,
+            path,
+            pointer,
+        })
+    }
+    /// The value C sees for a parameter or result of type `ty` of an
+    /// imported function, and the path to it (`trust.import.types`): a
+    /// tuple with one part that has a runtime form is that part, and an
+    /// enum stored as a nullable pointer is that pointer. A struct that an
+    /// import block declares is itself a C type.
+    pub fn c_value(&self, ty: TypeId) -> (Vec<Proj>, TypeId) {
+        if let Type::Enum(e) = self.types[ty.0]
+            && let Some(n) = self.nullable(e)
+        {
+            return (n.path, n.pointer);
+        }
+        if let Type::Struct(s) = self.types[ty.0]
+            && self.structs[s].linkage.is_internal()
+            && let Some((i, field)) = self.sole_field(self.structs[s].fields.iter().map(|f| f.ty))
+        {
+            let (rest, t) = self.c_value(field);
+            let mut path = vec![Proj::Field(i)];
+            path.extend(rest);
+            return (path, t);
+        }
+        (vec![], ty)
+    }
+}
+
+/// An enum stored as a pointer (`Program::nullable`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nullable {
+    /// The variant stored as the null pointer.
+    pub null: usize,
+    /// From the enum to the pointer, which starts at offset 0.
+    pub path: Vec<Proj>,
+    pub pointer: TypeId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]

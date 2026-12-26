@@ -12,16 +12,13 @@ pub(super) type List = u32;
 pub(super) const NONE: List = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Size {
-    Known(u64),
-    Param(Sym),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Head {
     Named(Sym),
     Tuple,
-    Array(Size),
+    /// The parts are the type of the elements, then the length.
+    Array,
+    /// A const argument that is a number.
+    Const(u64),
     Slice,
     Ptr,
     /// The parts are the parameters, then the result.
@@ -165,8 +162,8 @@ impl Types {
     }
 
     /// Whether the type `t` is one of the types `formal` stands for, with what
-    /// its type parameters are then. An associated type and an array length
-    /// that is a parameter match anything.
+    /// its type parameters are then. An associated type
+    /// matches anything.
     pub fn matches(&self, formal: Id, t: Id, env: &mut [Option<Id>]) -> bool {
         let f = self.node(formal);
         match f.head {
@@ -185,12 +182,8 @@ impl Types {
             return true;
         }
         let n = self.node(t);
-        let heads = match (f.head, n.head) {
-            (Head::Array(Size::Param(_)), Head::Array(_)) => true,
-            (f, n) => f == n,
-        };
         let (fs, ts) = (self.parts(f.parts), self.parts(n.parts));
-        heads
+        f.head == n.head
             && fs.len() == ts.len()
             && fs
                 .iter()
@@ -286,14 +279,14 @@ impl Types {
                 list(parts, out);
                 out.push_str(if parts.len() == 1 { ",)" } else { ")" });
             }
-            Head::Array(size) => {
+            Head::Array => {
                 out.push('[');
-                list(parts, out);
-                match size {
-                    Size::Known(n) => out.push_str(&format!("; {n}]")),
-                    Size::Param(s) => out.push_str(&format!("; {}]", last(s))),
-                }
+                self.write(parts[0], levels - 1, out);
+                out.push_str("; ");
+                self.write(parts[1], levels - 1, out);
+                out.push(']');
             }
+            Head::Const(n) => out.push_str(&n.to_string()),
             Head::Slice => {
                 out.push('[');
                 list(parts, out);

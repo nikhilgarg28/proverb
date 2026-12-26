@@ -1,6 +1,6 @@
 //! Explicit configuration inputs and selection over parsed source.
 
-use crate::codes::{BAD_CONFIGURATION, OLD_SPELLING, SIGNATURE_GATE, UNKNOWN_ATTRIBUTE};
+use crate::codes::{BAD_CONFIGURATION, OLD_SPELLING, REPR, SIGNATURE_GATE, UNKNOWN_ATTRIBUTE};
 use crate::lex::{Tok, lex};
 use crate::tree::Elem;
 use crate::{Diagnostic, Kind, Node, Parsed, Span, Tree};
@@ -386,7 +386,7 @@ impl Selector<'_> {
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
-            "test" | "path" | "decreases" | "decidable" | "attr" => {
+            "test" | "path" | "decreases" | "decidable" | "repr" | "attr" => {
                 if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
@@ -418,6 +418,27 @@ impl Selector<'_> {
                     "path" if active && !position.is_module_declaration() => {
                         return Err("path applies to a module".into());
                     }
+                    "repr" if !align_argument(tokens.text, payload) => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                REPR,
+                                "`repr` takes `align(n)` and nothing else",
+                                name_span,
+                                "no other layout can be asked for",
+                            )
+                            .help("write `#[repr(align(n))]`, with a power of two for `n`"),
+                        );
+                        return Ok(true);
+                    }
+                    "repr" if active && position != Kind::StructItem => {
+                        self.diags.push(Diagnostic::new(
+                            REPR,
+                            "`repr` is for a struct",
+                            name_span,
+                            "not on a struct",
+                        ));
+                        return Ok(true);
+                    }
                     _ => {}
                 }
                 if active {
@@ -440,7 +461,7 @@ impl Selector<'_> {
                     )
                     .note(
                         "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
-                         `decreases`, `decidable` and `attr`",
+                         `decreases`, `decidable`, `repr` and `attr`",
                     ),
                 );
                 Self::skip_payload(tokens)?;
@@ -545,6 +566,7 @@ impl Selector<'_> {
         // a derive list seen so far, and whether a `cfg_attr` supplied it; the
         // parser reports a second list written directly
         let mut saw_derive: Option<bool> = None;
+        let mut saw_repr = false;
         if node.kind() == Kind::CfgExpr {
             let text = node.text(self.text);
             let result = text
@@ -646,8 +668,22 @@ impl Selector<'_> {
                     }
                     // `#[decreases(e)]` keeps its measure as the parser
                     // read it, an expression over the parameters
-                    // (`logic.fn.total`), and `#[decidable(p)]` its name
+                    // (`logic.fn.total`), `#[decidable(p)]` its name, and
+                    // `#[repr(align(e))]` its alignment (`layout.repr.align`)
                     if self.elems.len() > start && child.children().any(|c| !c.is_token()) {
+                        if child.child(Kind::ReprAlign).is_some()
+                            && std::mem::replace(&mut saw_repr, true)
+                        {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    REPR,
+                                    "a struct has one `repr`",
+                                    attr_span,
+                                    "the second one",
+                                )
+                                .help("remove one of the two"),
+                            );
+                        }
                         self.elems.truncate(start);
                         self.node(child, selected, Some(node.kind()), parent);
                     }
@@ -772,6 +808,29 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         comments: parsed.comments,
         ordinals: Some(ordinals),
     }
+}
+
+/// Whether `repr` has the argument `(align(..))` (`layout.repr.align`).
+fn align_argument(text: &str, payload: &[Tok]) -> bool {
+    let [open, word, inner, .., close, end] = payload else {
+        return false;
+    };
+    // the first `(` inside is closed by the `)` before the last one
+    let mut depth = 0;
+    let closed_early = payload[2..payload.len() - 2].iter().any(|t| {
+        match t.kind {
+            Kind::LParen => depth += 1,
+            Kind::RParen => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    });
+    open.kind == Kind::LParen
+        && &text[word.start as usize..word.end as usize] == "align"
+        && inner.kind == Kind::LParen
+        && close.kind == Kind::RParen
+        && end.kind == Kind::RParen
+        && !closed_early
 }
 
 /// Whether the payload of `#[test..]` is empty, `(ignore)` or

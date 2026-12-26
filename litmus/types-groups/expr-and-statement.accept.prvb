@@ -7,13 +7,13 @@ use std::boxed::Box;
 #[derive(!Discard)]
 enum Expr {
     Lit(u32),
-    Block(Box<Statement>, Box<Expr>),
+    Block(Box<Statement, Malloc>, Box<Expr, Malloc>),
 }
 
 #[derive(!Discard)]
 struct Statement {
     line: u32,
-    value: Option<Box<Expr>>,
+    value: Option<Box<Expr, Malloc>>,
 }
 
 fn empty(line: u32) -> (s: Statement) gives(@(s.line === line), @(s.value === None)) {

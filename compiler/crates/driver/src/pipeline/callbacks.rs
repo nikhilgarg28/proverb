@@ -9,8 +9,8 @@ use proverb_syntax::{
     quote,
 };
 use proverb_types::{
-    ArrayLen, Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std,
-    View, closure_inputs, takes_closure,
+    Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std, View,
+    closure_inputs, takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -153,6 +153,7 @@ fn indexed_type(
     let (mut out, list, end) = match kind {
         Kind::ScopedIndex(key, id) => return index(key, id),
         Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
+        // an array's length or a const argument
         Kind::Numeral(n) => return Some(Tokens::index(n.try_into().ok()?)),
         Kind::Adt(id, l) => {
             let mut out = site.item(id)?;
@@ -198,12 +199,9 @@ fn indexed_type(
             let member = site.member(interface, member);
             return Some(quote!("<" [receiver] "as" [bound] ">::" [member]));
         }
-        Kind::Array(elem, Some(len)) => {
+        Kind::Array(elem, len) => {
             let elem = indexed_type(view, elem, scope, site, index)?;
-            let len = match len {
-                ArrayLen::Param(i) => Tokens::ident(&scope.get(i as usize)?.name),
-                _ => Tokens::index(len.literal()?.try_into().ok()?),
-            };
+            let len = indexed_type(view, len, scope, site, index)?;
             return Some(quote!("[" [elem] ";" [len] "]"));
         }
         Kind::Std(std, l) => {

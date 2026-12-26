@@ -10,6 +10,7 @@
 
 use super::{ContextId, Id, fork::ForkMap};
 use std::hash::Hash;
+use std::sync::Arc;
 
 /// A key or a value of a [`Memo`].
 pub(super) trait Reach {
@@ -25,6 +26,11 @@ impl Reach for Id {
 impl<T: Reach> Reach for Option<T> {
     fn reach(&self) -> u32 {
         self.as_ref().map_or(0, T::reach)
+    }
+}
+impl<T: Reach> Reach for Arc<T> {
+    fn reach(&self) -> u32 {
+        (**self).reach()
     }
 }
 macro_rules! names_no_node {
@@ -61,6 +67,8 @@ pub(super) struct Memo<K, V> {
     /// stays in one store need not keep the keys.
     settled: Option<u32>,
     new: Vec<K>,
+    /// The key of every entry made since [`Memo::mark`].
+    since: Option<Vec<K>>,
 }
 
 impl<K, V> Default for Memo<K, V> {
@@ -70,6 +78,7 @@ impl<K, V> Default for Memo<K, V> {
             reach: 0,
             settled: None,
             new: vec![],
+            since: None,
         }
     }
 }
@@ -88,7 +97,22 @@ impl<K: Reach + Hash + Eq + Clone, V: Reach + Clone> Memo<K, V> {
         if self.settled.is_some_and(|s| reach > s) {
             self.new.push(k.clone());
         }
+        if let Some(since) = &mut self.since {
+            since.push(k.clone());
+        }
         self.map.insert(k, v);
+    }
+
+    /// Note each entry made from here on, for [`Self::back`].
+    pub fn mark(&mut self) {
+        self.since = Some(vec![]);
+    }
+
+    /// Forget every entry made since [`Self::mark`].
+    pub fn back(&mut self) {
+        for k in self.since.take().into_iter().flatten() {
+            self.map.remove(&k);
+        }
     }
 
     pub fn remove<Q>(&mut self, k: &Q) -> Option<V>

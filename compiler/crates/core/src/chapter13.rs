@@ -157,14 +157,17 @@ pub enum ShapeTree {
     Proof {
         prop: Box<TmTree>,
     },
+    /// A tuple's or a variant's payload: its components' snapshots.
     Record {
         name: String,
         fields: Vec<(String, ShapeTree)>,
     },
-    /// An enum: each variant with the record shape of its payload.
-    Enum {
+    /// The snapshot type of the struct, enum or union `name`, which has a
+    /// declaration of its own ([`SnapDecl`]), at the arguments for its
+    /// parameters (`core.check.snapshot.inductive`).
+    Named {
         name: String,
-        variants: Vec<(String, ShapeTree)>,
+        args: Vec<TmTree>,
     },
 }
 
@@ -197,13 +200,35 @@ pub enum Mode {
     Mut,
 }
 
-/// The length of an array type: a literal or a const parameter.
+/// A const argument (`core.syntax.const`), which is also what the length of
+/// an array type is: a number, or a const parameter by its name. Every const
+/// parameter is a `usize`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
-    Word { name: String, width: u32 },
     Lit { n: u64 },
     Param { name: String },
+}
+
+impl Len {
+    /// The argument with const parameters replaced (`Len.subst`).
+    pub fn subst(&self, types: &[(String, Ty)]) -> Len {
+        match self {
+            Len::Param { name } => match types.iter().find(|(a, _)| a == name) {
+                Some((_, Ty::Const { arg })) => arg.clone(),
+                _ => self.clone(),
+            },
+            Len::Lit { .. } => self.clone(),
+        }
+    }
+
+    /// The const parameter it is.
+    pub fn param(&self) -> Option<&str> {
+        match self {
+            Len::Param { name } => Some(name),
+            Len::Lit { .. } => None,
+        }
+    }
 }
 
 /// `T` of `core.syntax.types`.
@@ -276,6 +301,12 @@ pub enum Ty {
     Never,
     Param {
         name: String,
+    },
+    /// A const argument among the arguments of a declaration
+    /// (`core.syntax.const`). It is the type of nothing: it stands only
+    /// where the declaration has a const parameter.
+    Const {
+        arg: Len,
     },
     /// A logical type in a field or parameter position.
     Logical {
@@ -477,6 +508,10 @@ pub enum Operand {
     },
     Const {
         c: Const,
+    },
+    /// The value of a const parameter, a `usize` (`core.syntax.const`).
+    Param {
+        n: String,
     },
     FnAddr {
         g: String,
@@ -691,7 +726,7 @@ pub enum RVal {
     },
     Repeated {
         o: Operand,
-        n: u64,
+        n: Len,
     },
     Len {
         p: Place,
@@ -1149,6 +1184,10 @@ impl<'de> Deserialize<'de> for Bound {
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,
+    /// `const name: usize`, whose argument is a number (`core.syntax.const`).
+    /// It has no bounds and none of the marks below.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub r#const: bool,
     pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
@@ -1161,6 +1200,29 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+}
+
+impl TyParam {
+    /// The parameter as an argument: what its declaration is applied to at
+    /// its own parameters (`TyParam.arg`).
+    pub fn arg(&self) -> Ty {
+        let name = self.name.clone();
+        match self.r#const {
+            true => Ty::Const {
+                arg: Len::Param { name },
+            },
+            false => Ty::Param { name },
+        }
+    }
+}
+
+/// Each argument is of its parameter's kind: a const one for a const
+/// parameter, a type for any other (`core.check.const`, `kindsMatch`).
+pub fn kinds_match(params: &[TyParam], args: &[Ty]) -> bool {
+    params
+        .iter()
+        .zip(args)
+        .all(|(q, t)| q.r#const == matches!(t, Ty::Const { .. }))
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -1262,9 +1324,9 @@ pub enum OpMode {
 /// - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
 ///   `T`s to `b`;
 /// - `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
-///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.via`).
+///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.borrow`).
 ///
-/// The core checks the runtime shape only; the contract is `foundation`'s
+/// Core checks the runtime shape only. The contract is `foundation`'s
 /// declaration's, which the Lean machine model justifies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1275,12 +1337,26 @@ pub enum MemOp {
     Copy,
     Move,
     WriteBytes,
+    Offset,
+    PtrCast,
     Via,
     ViaMut,
     /// `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`):
     /// constants of the target, opaque to proofs (D167).
     SizeOf,
     AlignOf,
+    /// A fresh block of no bytes, and a fresh block from the system and
+    /// back. Giving a block to a Corp and taking it back have no run-time
+    /// part, so they are not operations.
+    FreshEmpty,
+    ReserveSystem,
+    ReturnSystem,
+    /// The bytes of a mem block, and back (`mem.block`). Both take
+    /// the block by `&mut`: entering gives the address of that place, whose
+    /// bytes are uninitialized from then on, and leaving has no run-time
+    /// part.
+    EnterInline,
+    LeaveInline,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -1423,7 +1499,9 @@ pub struct StructDecl {
     pub c_abi: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
-    pub indices: Vec<String>,
+    /// Its logical parameters, each with its type over the type parameters
+    /// and those before it.
+    pub indices: Vec<(String, LogicalTy)>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1465,6 +1543,30 @@ pub struct StructDecl {
     /// (`core.check.sealed`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub sealed: Option<String>,
+    /// Declared `#[repr(align(n))]` (`layout.repr.align`): its values are
+    /// aligned to `n`, where that is a [`proverb_target::alignment`] and they would be
+    /// aligned to less. A const parameter may stand for `n`.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub align: Option<Len>,
+}
+
+impl StructDecl {
+    /// The number that the struct is declared aligned to, at the type
+    /// arguments `types`, where it is known.
+    pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
+        match self.align.as_ref()?.subst(types) {
+            Len::Lit { n } => Some(n),
+            Len::Param { .. } => None,
+        }
+    }
+
+    /// The alignment in bytes that the struct is declared with, at the type
+    /// arguments `types`: that number if it is a
+    /// [`proverb_target::alignment`]. No program is built with a value of
+    /// the type if it is not.
+    pub fn declared_align(&self, types: &[(String, Ty)]) -> Option<u64> {
+        self.align_number(types).and_then(proverb_target::alignment)
+    }
 }
 
 /// A struct's own model: its model type, a term over the logical
@@ -1606,16 +1708,10 @@ fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::St
         std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let mut program: Program = terms::with_store(&mut st, || {
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/prelude.json")))
+        let program: Program = terms::with_store(&mut st, || {
+            serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
         })
         .expect("the exported prelude reads as a program");
-        let image = proverb_store::Bytes::embedded(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/definitions.bin"
-        )));
-        program.definitions = crate::proof_kernel::Definitions::read_image(&image, 0..image.len())
-            .expect("the embedded prelude definitions");
         (program, std::sync::Arc::new(st))
     })
 }
@@ -1636,13 +1732,23 @@ pub fn new_store() -> proverb_store::terms::Store {
 #[serde(rename_all = "camelCase")]
 pub struct Program {
     /// Width in bits. Headerless legacy inputs use the 64-bit model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub pointer_width: Option<u32>,
+    /// How the target aligns scalars (`Kernel.ScalarAlign`).
+    #[serde(default, skip_serializing_if = "terms::omit_natural")]
+    pub scalar_align: proverb_target::ScalarAlign,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
     pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
     pub definitions: crate::proof_kernel::Definitions,
+    /// The snapshot types of the structs, enums and unions that have one
+    /// (`Kernel.Program.snaps`). `inductives` and `definitions` have what the
+    /// proof kernel admits for each ([`snaps::SnapDecl`]). A stored library
+    /// has them. A portable program is written without, since they follow
+    /// from its declarations ([`Program::without_snapshots`]).
+    #[serde(default, skip_serializing_if = "terms::omit_derived")]
+    pub snaps: LayeredVec<snaps::SnapDecl>,
     pub structs: LayeredVec<StructDecl>,
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
@@ -1681,7 +1787,7 @@ pub struct Program {
 #[serde(rename_all = "camelCase")]
 pub enum BoundDecl {
     Inductive { d: crate::proof_kernel::Inductive },
-    Trait { d: TraitDecl },
+    Trait { d: Box<TraitDecl> },
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
@@ -1712,8 +1818,9 @@ impl Program {
             .filter_map(|(n, fs)| Some((functions.get(n)?.body?.0, fs)))
             .collect();
         drop(functions);
+        let snaps = self.snaps.clone();
         for (slot, fs) in writes {
-            slot.body_mut(&mut self).fill(st, fs);
+            slot.body_mut(&mut self).fill(st, &snaps, fs);
         }
         self
     }
@@ -1766,6 +1873,40 @@ impl Program {
         Ok(out)
     }
 
+    /// The program's own declarations ([`Self::declarations_after`] a
+    /// library whose last definition is `last`) without what follows from
+    /// them: its snapshot types, with the kernel's declarations for each.
+    /// [`Self::complete_after`] adds them again.
+    pub fn without_snapshots(mut self, last: Option<&str>) -> Program {
+        let names: std::collections::HashSet<String> = std::mem::take(self.snaps.make_mut())
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        let derived = |c: &str| snaps::owner(c).is_some_and(|n| names.contains(n));
+        // An inductive type placed after a definition that goes is placed
+        // after the last one before it that stays.
+        let mut stays = last.map(str::to_owned);
+        let mut moved = std::collections::HashMap::new();
+        self.definitions.retain(|d| {
+            let own = !derived(&d.name);
+            if own {
+                stays = Some(d.name.clone());
+            } else {
+                moved.insert(d.name.clone(), stays.clone());
+            }
+            own
+        });
+        let mut inductives = std::mem::take(self.inductives.make_mut());
+        inductives.retain(|i| !derived(&i.name));
+        for i in &mut inductives {
+            if let Some(to) = i.after.as_ref().and_then(|a| moved.get(a)) {
+                i.after = to.clone();
+            }
+        }
+        self.inductives = inductives.into();
+        self
+    }
+
     /// Export only the program's own declarations. The consumer
     /// reconstructs the exact checked prefix from the toolchain.
     pub fn declarations_after(self, base: &Program) -> Option<Program> {
@@ -1774,8 +1915,10 @@ impl Program {
         }
         Some(Program {
             pointer_width: self.pointer_width,
+            scalar_align: self.scalar_align,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
             definitions: self.definitions.suffix(base.definitions.len()),
+            snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
@@ -1801,6 +1944,7 @@ impl Program {
     pub fn freeze(&mut self) {
         self.inductives.freeze();
         self.definitions.freeze();
+        self.snaps.freeze();
         self.structs.freeze();
         self.enums.freeze();
         self.traits.freeze();
@@ -1817,8 +1961,10 @@ impl Program {
     pub fn share_clients(&mut self) {
         let Program {
             pointer_width: _,
+            scalar_align: _,
             inductives,
             definitions,
+            snaps,
             structs,
             enums,
             traits,
@@ -1834,6 +1980,7 @@ impl Program {
         } = self;
         inductives.share_clients();
         definitions.share_clients();
+        snaps.share_clients();
         structs.share_clients();
         enums.share_clients();
         traits.share_clients();
@@ -1851,11 +1998,15 @@ impl Program {
     pub(super) fn extends_library(&self, base: &Program) -> bool {
         let keeps = |mine: &Option<String>, base: &Option<String>| base.is_none() || mine == base;
         let extends = || {
-            (base.pointer_width.is_none() || self.pointer_width == base.pointer_width)
+            // a base that names no width, as the prelude, is for every target
+            (base.pointer_width.is_none()
+                || (self.pointer_width == base.pointer_width
+                    && self.scalar_align == base.scalar_align))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
                 && self.inductives.starts_with(&base.inductives)
                 && self.definitions.starts_with(&base.definitions)
+                && self.snaps.starts_with(&base.snaps)
                 && self.structs.starts_with(&base.structs)
                 && self.enums.starts_with(&base.enums)
                 && self.traits.starts_with(&base.traits)
@@ -1887,8 +2038,10 @@ impl Program {
     pub fn after(self, prelude: &Program) -> Program {
         Program {
             pointer_width: self.pointer_width.or(prelude.pointer_width),
+            scalar_align: self.scalar_align,
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
+            snaps: self.snaps.after(&prelude.snaps),
             structs: self.structs.after(&prelude.structs),
             enums: self.enums.after(&prelude.enums),
             traits: self.traits.after(&prelude.traits),
@@ -1905,6 +2058,20 @@ impl Program {
                 .scope_trait_mut
                 .or_else(|| prelude.scope_trait_mut.clone()),
         }
+    }
+}
+
+impl Program {
+    /// [`Self::after`] for a program that nothing has elaborated, such as
+    /// one read from the Lean model's export, which leaves out what follows
+    /// from the declarations: with the snapshot types of its structs and
+    /// enums ([`snaps::with_snapshots`]).
+    pub fn complete_after(
+        self,
+        st: &mut proverb_store::terms::Store,
+        prelude: &Program,
+    ) -> Program {
+        snaps::with_snapshots(st, &self.after(prelude), prelude)
     }
 }
 
@@ -1932,7 +2099,7 @@ impl Fixture {
     /// The fixture's program after `prelude`, with what its fill resolves
     /// written in: the program a later stage receives.
     pub fn whole(self, st: &mut proverb_store::terms::Store, prelude: &Program) -> Program {
-        let p = self.program.after(prelude);
+        let p = self.program.complete_after(st, prelude);
         match &self.fills {
             Some(fs) => p.filled(st, fs),
             None => p,
@@ -2071,6 +2238,7 @@ impl<'de> Deserialize<'de> for Integer {
 
 pub mod any;
 pub mod check;
+mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
@@ -2080,6 +2248,7 @@ mod functions;
 pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
+pub mod layout;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;
@@ -2087,8 +2256,10 @@ mod names;
 mod naming;
 pub mod print;
 mod retyped;
+pub mod snaps;
 pub mod terms;
 pub mod tree;
+pub mod typeid;
 
 #[cfg(test)]
 mod tests;

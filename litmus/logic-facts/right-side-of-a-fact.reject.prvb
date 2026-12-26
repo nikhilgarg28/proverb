@@ -1,0 +1,10 @@
+//~ question: Does a fact `p ==> q` give `q` where `p` is not known?
+//~ spec: logic.hole.fact, logic.facts.flow
+
+logic fn sub(a: Nat, b: Nat) -> Nat needs(@(b <= a)) { a - b }
+
+fn other(a: u32, b: u32, c: u32) needs(@(c <= a), @(b <= a ==> sub(a, b) === sub(a, c))) {
+    prove!(sub(a, c) === 1); //~ error[P0312]: cannot prove `(sub(a, c) === 1)`
+}
+
+fn main() {}

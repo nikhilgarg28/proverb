@@ -6,8 +6,10 @@
 //! and `absurd`; every term of a statement is written here, so a site the
 //! pass resolves later needs no change.
 
+use super::snaps::SnapDecl;
 use super::terms::{Terms, View};
 use super::{Arg, Callee, Ev, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
+use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
 
 /// What [`Stmt::map`] does to each term and to each parameter's logical
@@ -39,15 +41,16 @@ pub trait Map {
 /// Writing the fills `fs` in, in a store.
 struct Fill<'a> {
     st: &'a mut Store,
+    snaps: &'a LayeredVec<SnapDecl>,
     fs: &'a [(u32, Tm)],
 }
 
 impl Map for Fill<'_> {
     fn tm(&mut self, t: Tm) -> Tm {
-        t.fill(self.st, self.fs)
+        t.fill_values(self.st, self.snaps, self.fs)
     }
     fn lty(&mut self, a: &LogicalTy) -> LogicalTy {
-        a.fill(self.st, self.fs)
+        a.fill_values(self.st, self.snaps, self.fs)
     }
 }
 
@@ -99,7 +102,7 @@ impl Operand {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
             Operand::Copy { p } | Operand::Move { p } => p.map(m),
-            Operand::Const { .. } => {}
+            Operand::Const { .. } | Operand::Param { .. } => {}
             Operand::FnAddr {
                 g: _,
                 types: ts,
@@ -215,8 +218,8 @@ fn largs(args: &mut [LArg], m: &mut dyn Map) {
 
 impl Stmt {
     /// The body with the fills `fs` written in.
-    pub fn fill(&mut self, st: &mut Store, fs: &[(u32, Tm)]) {
-        self.map(&mut Fill { st, fs });
+    pub fn fill(&mut self, st: &mut Store, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, Tm)]) {
+        self.map(&mut Fill { st, snaps, fs });
     }
 
     /// The body with each of its terms, and each logical type of its

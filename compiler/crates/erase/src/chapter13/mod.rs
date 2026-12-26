@@ -58,6 +58,19 @@ pub(crate) fn unsupported(what: &str) -> Error {
     }
 }
 
+/// The error of a program with a run-time type `t`, declared aligned to a
+/// number `n` that is no alignment (`layout.repr.align`).
+fn misaligned(t: &ty::RTy, n: u64) -> Error {
+    Error {
+        kind: ErrorKind::Refused,
+        function: None,
+        message: format!(
+            "`{t}` cannot be built: its alignment {n} is not a power of two of at most 2^28"
+        ),
+        path: vec![],
+    }
+}
+
 fn rejected(e: c::error::CoreError) -> Error {
     Error {
         kind: ErrorKind::Rejected,
@@ -169,6 +182,20 @@ impl<'p> Checked13<'p> {
         &self.functions
     }
 
+    /// The target the program was checked for, little-endian and with the
+    /// pointer-sized C model, which Core does not state.
+    pub fn target(&self) -> proverb_target::Target {
+        use proverb_target::{Endian, PointerWidth, Target};
+        let width = match self.program.pointer_width {
+            Some(32) => PointerWidth::W32,
+            _ => PointerWidth::W64,
+        };
+        Target {
+            scalar_align: self.program.scalar_align,
+            ..Target::new(width, Endian::Little)
+        }
+    }
+
     /// The store the program's terms are in.
     pub fn store(&self) -> &'p proverb_store::terms::Store {
         self.st
@@ -194,6 +221,8 @@ pub(crate) struct Cx<'p> {
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
     prebuilt: usize,
+    /// [`Cx::may_misalign`], once it is asked for.
+    may_misalign: std::sync::OnceLock<std::collections::HashSet<&'p str>>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -288,6 +317,23 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The number that a struct type is declared aligned to
+    /// (`Kernel.Program.alignNumber`).
+    fn align_number(&self, t: &c::Ty) -> Option<u64> {
+        let c::Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let d = declared(&self.p.structs, name)?;
+        d.align.as_ref()?;
+        d.align_number(&ty::bind(&d.type_params, args).ok()?)
+    }
+
+    /// The alignment in bytes that a struct type is declared with
+    /// (`layout.repr.align`, `Kernel.Program.declaredAlign`).
+    pub(crate) fn declared_align(&self, t: &c::Ty) -> Option<u64> {
+        self.align_number(t).and_then(proverb_target::alignment)
+    }
+
     fn new(
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
@@ -304,6 +350,7 @@ impl<'p> Cx<'p> {
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
             prebuilt: 0,
+            may_misalign: Default::default(),
         };
         for decl in &p.statics {
             let storage = match &decl.init {
@@ -505,7 +552,7 @@ impl Instance {
         match &*self.key {
             InstanceKey::Thunk { r#trait: name, .. }
             | InstanceKey::Uncalled { r#trait: name, .. }
-            | InstanceKey::SharedNamedGlue(name) => each(name),
+            | InstanceKey::SharedNamedGlue(name, _) => each(name),
             // Their types are among those of the instance.
             InstanceKey::Function { .. }
             | InstanceKey::Shared(_)
@@ -544,7 +591,8 @@ pub enum InstanceKey {
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
-    SharedNamedGlue(Name),
+    /// A struct or enum and its const arguments.
+    SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
 }
 
@@ -705,8 +753,8 @@ pub(crate) fn own_bound(cx: &Cx<'_>, b: &c::Bound, scope: &[c::TyParam]) -> c::B
 }
 
 /// The runtime members of a trait, in declaration order: the first entries
-/// of its member table. A size and an alignment per associated type follow
-/// them.
+/// of its member table. The words of a type record follow them for each
+/// associated type.
 pub(crate) fn runtime_members<'p>(
     cx: &Cx<'p>,
     r#trait: &str,
@@ -771,22 +819,78 @@ impl From<Specialization> for Policy {
     }
 }
 
+impl Cx<'_> {
+    /// Whether a shared body can have `types` for `params`, whose bounds they
+    /// meet by `evidence`. The body also holds places of their associated
+    /// types: a closure that borrows a slice has one that is the slice.
+    pub(crate) fn fits_shared(
+        &self,
+        params: &[c::TyParam],
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        if types.iter().any(|t| self.has_descriptor(t)) {
+            return false;
+        }
+        if !params.iter().any(|p| self.brings_slices(&p.bounds)) {
+            return true;
+        }
+        let Ok(s) = ty::bind(params, types) else {
+            return false;
+        };
+        let evs = c::kernel::evidence_for(params, evidence);
+        params.iter().zip(types).all(|(p, t)| {
+            let own = c::kernel::lookup(&evs, p.name.as_str()).map_or(&[][..], |own| own);
+            bound_refs(self, p).iter().all(|b| {
+                let Ok(decl) = trait_decl(self, &b.r#trait) else {
+                    return false;
+                };
+                if decl.maybe_linear_assocs.is_empty() {
+                    return true;
+                }
+                let e: Vec<_> = self.brought_ev(p, own, b).into_iter().collect();
+                let b = bound_at(self, b, params, &s, &evs, &[]);
+                (decl.maybe_linear_assocs.iter())
+                    .all(|a| !self.has_descriptor(&data::assoc_at(self, &b, t, &e, a)))
+            })
+        })
+    }
+
+    /// Whether one of these traits, or of their supertraits, has an associated
+    /// type that can be a slice: one declared `?Discard`.
+    fn brings_slices(&self, bounds: &[c::Bound]) -> bool {
+        bounds.iter().any(|b| {
+            trait_decl(self, &b.r#trait).is_ok_and(|decl| {
+                !decl.maybe_linear_assocs.is_empty() || self.brings_slices(&decl.supers)
+            })
+        })
+    }
+
+    /// Whether a place of this type, or of a part of this tuple of places, is
+    /// held as a descriptor.
+    fn has_descriptor(&self, t: &c::Ty) -> bool {
+        match t {
+            c::Ty::Tuple { elems, .. } => elems.iter().any(|t| self.has_descriptor(t)),
+            _ => self.descriptor(t).unwrap_or(true),
+        }
+    }
+}
+
 impl Specialization {
     /// How an instance of a generic function is compiled.
     /// A function forced by [`Cx::constraints`] is compiled once per argument
     /// whatever the policy, and so is one without type parameters, whose
     /// instances differ only in the lengths of arrays. So is an instance at a
-    /// slice, text, or a struct around one, and one whose bounds give such an
-    /// associated type: a shared body holds a place of its parameter's type as
-    /// one address, and such a place is an address and a length.
+    /// slice, text, or a struct around one ([`Cx::fits_shared`]): a shared
+    /// body holds a place of its parameter's type as one address, and such a
+    /// place is an address and a length.
     pub(crate) fn compile(self, cx: &Cx<'_>, inst: &Instance) -> Compile {
-        let name = &*inst.name;
-        let generic = |sig: std::borrow::Cow<'_, c::FnSig>| !sig.type_params.is_empty();
-        if !cx.signature(name).is_some_and(generic)
-            || cx.forced(name)
-            || inst.types.iter().any(|t| cx.descriptor(t).unwrap_or(true))
-            || (inst.evidence.iter()).any(|e| cx.assoc_descriptor(e).unwrap_or(true))
-        {
+        let name = &inst.name;
+        let fits = |sig: std::borrow::Cow<'_, c::FnSig>| {
+            !sig.type_params.is_empty()
+                && cx.fits_shared(&sig.type_params, &inst.types, &inst.evidence)
+        };
+        if cx.forced(name) || !cx.signature(name).is_some_and(fits) {
             return Compile::Specialized;
         }
         match self {

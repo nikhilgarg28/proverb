@@ -69,7 +69,7 @@ fn elaborate_source(
     {
         return Err(("typed trees", format!("{}: {}", d.code, d.message)));
     }
-    chapter13_program(st, &resolved, &checked, 64)
+    chapter13_program(st, &resolved, &checked)
         .map(|(p, _)| p)
         .map_err(|s| {
             if s.stage != "typed trees" {

@@ -3,6 +3,7 @@
 //! another one, and adds what the declaration says now.
 use super::*;
 use proverb_core::chapter13::lookup::Named;
+use proverb_core::chapter13::snaps::SnapDecl;
 use std::collections::HashSet;
 
 /// Every table of [`Env`], by what its rows are filed under. A new table
@@ -54,6 +55,7 @@ said! {
     maps {
         members: Member,
         structs: StructFields,
+        snap_shapes: SnapShape,
         enums: Vec<(String, usize)>,
         logical_adts: LogicalAdt,
         models: LogicalAdt,
@@ -66,26 +68,31 @@ said! {
         bound_traits: Vec<Vec<String>>,
         interfaces: Interface,
         impl_members: BTreeMap<String, String>,
-        member_indices: Vec<String>,
-        witness_snapshots: Vec<String>,
-        index_slots: Vec<Option<IndexSlot>>,
+        impl_indices: Vec<ImplIndex>,
+        runtime_params: Vec<String>,
         param_indices: Vec<Option<ParamIndices>>,
-        dependent_results: (Vec<String>, c::Ty),
+        dependent_results: DependentResult,
         result_tuples: results::ResultTuple,
         source_logic: bool,
-        law_calls: restate::Calls<c::TmTree>,
+        law_calls: (String, String, restate::Calls<c::TmTree>),
         runtime_calls: restate::Calls<restate::Input>,
         witnesses: (c::TmTree, Vec<c::TmTree>),
         super_witnesses: Vec<(String, c::TmTree)>,
+        assoc_terms: Vec<(String, [c::TmTree; 4])>,
+        logic_wheres: Vec<(String, String)>,
+        field_keys: String,
         fn_proofs: (Vec<String>, Vec<c::TmTree>),
         logic_generics: Vec<LogicGeneric>,
         trait_assocs: Vec<String>,
+        indexed_assocs: Vec<String>,
+        refused_supers: String,
         copy_assocs: Vec<String>,
         logical_assocs: Vec<String>,
-        logical_fields: Vec<(String, c::TmTree)>,
+        logical_args: Vec<(c::Tm, c::TmTree)>,
         own_models: OwnModel,
         props: props::PropInfo,
         decided_by: String,
+        statics: Static,
     }
     sets {
         perms,
@@ -97,18 +104,28 @@ said! {
         logic_decls,
         restated,
         own_model_fns,
+        own_holders,
+        large_types,
+        semantic_access,
+        semantic_traits,
         decidable,
     }
-    // The ordered rows, and what only language items say, which no session
-    // follows.
+    // The ordered rows, what goes with `field_keys`, and what only language
+    // items say, which no session follows.
     rest {
         pointer_width,
+        scalar_align,
+        field_witnesses,
+        awaited,
+        lifted_models,
+        funext_fn,
+        memory_bound,
         adts,
+        snaps,
         model_inductives,
         pow_fn,
         decidable_eq,
         list_get,
-        slice_snapshots,
         fungible,
         scope_trait,
         scope_trait_mut,
@@ -127,6 +144,7 @@ pub(super) struct Withdrawn {
     pub said: Vec<(String, Said)>,
     structs: Vec<c::StructDecl>,
     enums: Vec<c::EnumDecl>,
+    snaps: Vec<SnapDecl>,
     models: Vec<proverb_core::proof_kernel::Inductive>,
 }
 
@@ -134,6 +152,11 @@ impl Withdrawn {
     /// The models of run-time structs and enums among them.
     pub fn models(&self) -> impl Iterator<Item = &proverb_core::proof_kernel::Inductive> {
         self.models.iter()
+    }
+
+    /// The snapshot types among them.
+    pub fn snaps(&self) -> impl Iterator<Item = &SnapDecl> {
+        self.snaps.iter()
     }
 }
 
@@ -156,11 +179,18 @@ impl Env {
         }
         let mut structs = HashSet::new();
         let mut enums = HashSet::new();
+        let mut snaps = HashSet::new();
         let mut models = HashSet::new();
         let said = names.iter().map(|name| {
             let said = self.take(name);
+            if let Some(key) = &said.field_keys {
+                self.field_witnesses.remove(key);
+            }
             if said.models.is_some() {
                 models.insert(model_name(name));
+            }
+            if said.snap_shapes.is_some() {
+                snaps.insert(name.clone());
             }
             if said.structs.is_some() {
                 structs.insert(name.clone());
@@ -174,6 +204,7 @@ impl Env {
             said: said.collect(),
             structs: rows(&mut self.adts.0, &structs),
             enums: rows(&mut self.adts.1, &enums),
+            snaps: rows(&mut self.snaps, &snaps),
             models: rows(&mut self.model_inductives, &models),
         }
     }
@@ -181,10 +212,14 @@ impl Env {
     /// Say again what [`Env::withdraw`] took back.
     pub(super) fn restore(&mut self, withdrawn: Withdrawn) {
         for (name, said) in withdrawn.said {
+            if let Some(key) = &said.field_keys {
+                self.field_witnesses.insert(key.clone(), name.clone());
+            }
             self.put(name, said);
         }
         self.adts.0.extend(withdrawn.structs);
         self.adts.1.extend(withdrawn.enums);
+        self.snaps.extend(withdrawn.snaps);
         self.model_inductives.extend(withdrawn.models);
     }
 
@@ -198,6 +233,7 @@ impl Env {
             let mut env = env.clone();
             by_name(&mut env.adts.0);
             by_name(&mut env.adts.1);
+            by_name(&mut env.snaps);
             by_name(&mut env.model_inductives);
             env
         }

@@ -1,0 +1,33 @@
+//~ question: Can a struct hold itself through `Box`, as a linked list does?
+//~ spec: mem.containers
+//~ rfc: 0090
+
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+#[derive(!Discard)]
+struct Node { value: u32, next: Option<Box<Node, Malloc>> }
+
+fn cons(value: u32, next: Option<Box<Node, Malloc>>) -> Box<Node, Malloc> needs(&Heap, &Abort) {
+    Box::new(Node { value, next })
+}
+
+fn free(list: Option<Box<Node, Malloc>>) needs(&Heap) {
+    match list {
+        Some(node) => {
+            let Node { value: _, next } = node.into_inner();
+            free(next);
+        }
+        None => {}
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let tail = cons(1, None);
+    let list = cons(7, Some(tail));
+    let first = list.get().value;
+    free(Some(list));
+    first
+}
+
+//~ run: main() => 7

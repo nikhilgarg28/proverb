@@ -6,7 +6,7 @@ use std::logical::List;
 use std::vec::Vec;
 
 #[derive(!Discard)]
-struct NonEmpty<T: ?Discard> { items: Vec<T>, ok: @(!(Vec::elems(snap!(items)) === List::Nil)) }
+struct NonEmpty<T: ?Discard> { items: Vec<T, Malloc>, ok: @(!(Vec::elems(snap!(items)) === List::Nil)) }
 
 #[derive(!Discard)]
 struct Tree { value: u32, kids: Option<NonEmpty<Tree>> }

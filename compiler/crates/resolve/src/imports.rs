@@ -369,7 +369,7 @@ pub(crate) struct ImportIndex {
 
 /// An import entry that is reported if nothing uses it (U1): the warning,
 /// ready to report.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportNote {
     pub(crate) file: FileId,
     /// the trait it imports, if it imports one: a method call through the
@@ -781,6 +781,20 @@ impl<'w> Direct<'w> {
             found(Binding {
                 def: Def::Module(child),
                 audience,
+            });
+        }
+        // a standard crate's re-export, where it is loaded without its
+        // module roots (RFC 0085 `mod.foundation.basics`); with them, the
+        // index binds it
+        if !any
+            && !world.organized_modules.contains_key(&self.module)
+            && let Some(&def) = world.reexports.get(&(self.module, self.name.to_string()))
+            && crate::resolve::in_namespace(world, def, ty)
+        {
+            any = true;
+            found(Binding {
+                def,
+                audience: Audience::Public,
             });
         }
         if !any

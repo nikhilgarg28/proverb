@@ -19,6 +19,7 @@ pub(super) enum Table {
     Definition,
     Struct,
     Enum,
+    Snap,
     Trait,
     Impl,
     Fn,

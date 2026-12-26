@@ -1,0 +1,66 @@
+//~ exit 42
+// An arena whose first page is a local of the running function. Its later
+// pages come from the heap on demand, and one `Vec` after another takes its
+// memory from either. The `using` block has the whole page again before the
+// frame ends (`mem.block`, `ops.using.deed`).
+use foundation::logical;
+use foundation::logical::Nat;
+
+use std::alloc::{Allocator, Arena, Issuer, Raw};
+use std::heap::{Bytes, Receipt};
+use std::mem::{INLINE, MemBlock};
+use std::ops::{abort, assert};
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+// Lists of growing length, written into and read back.
+fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+    let mut list: Vec<u32, A> = Vec::new();
+    let mut i: u32 = 0;
+    while i < count {
+        assert(list.try_push(i).is_ok());
+        i = i + 1;
+    }
+    let mut sum: u32 = 0;
+    while let Some(x) = list.pop() {
+        sum = sum.wrapping_add(x);
+    }
+    list.clear();
+    list.deinit();
+    sum
+}
+
+// The page is in this frame, so every call pays for a megabyte of stack.
+fn work() -> bool needs(&Heap, &Abort) {
+    let mut page = MemBlock<1048576, 4096>::new();
+    using <a> &mut page as p {
+        let raw = Raw<a, 1048576>::adopt<4096, INLINE>(p);
+        let issuer: Issuer = Receipt::issuer(snap!(raw.ticket));
+        let align: Nat = Bytes::block_align(snap!(raw.bytes));
+        let from: @(issuer === Issuer::Direct(INLINE)) = _;
+        let of: @(align === 4096) = _;
+        let (k, arena) = Arena::start_in(raw, 1048576, 4096, Malloc {});
+        let source: @(k.source === Issuer::Direct(INLINE)) = logical::trans(_, from);
+        let whole: @(k.align === 4096) = logical::trans(_, of);
+        let mut arena = arena;
+        let small = fill<Arena<k, Malloc>>(1000);
+        // more than the page holds
+        let large = fill<Arena<k, Malloc>>(140000);
+        if !arena.is_unused() {
+            abort()
+        }
+        let (raw, _global) = arena.finish_in<a, 1048576>();
+        let issued: @(raw.ticket.issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);
+        let aligned: @(raw.bytes.block_align() === 4096) = logical::trans(_, whole);
+        let (_q, back) = raw.release<4096, INLINE>();
+        small == 499500 && large == 1209995408
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    if work() && work() {
+        42
+    } else {
+        1
+    }
+}

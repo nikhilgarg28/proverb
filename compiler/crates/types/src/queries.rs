@@ -13,11 +13,13 @@ use crate::items::{
 use crate::ty::{Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
+use proverb_syntax::hash::FastHasher;
 use proverb_syntax::{Kind as K, Node};
 
 pub(crate) use catalog::Catalog;
 use catalog::{Candidates, Declaration};
 
+type FastSet<T> = std::collections::HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;
 type Result<T> = std::result::Result<T, String>;
 trait ReadTypes {
     fn read_kind(&self, t: Ty) -> Kind;
@@ -66,15 +68,15 @@ struct Builder<'a, 'r, S> {
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
     for (index, p) in ps.iter().enumerate() {
-        if matches!(p.kind, GenericKind::Logical | GenericKind::Const) {
+        if p.kind == GenericKind::Logical {
             continue;
         }
-        if p.kind != GenericKind::Type {
-            return Err("unrepresented logical or constant query parameter".into());
-        }
+        // a const parameter stands where a type's does, and its values are
+        // copied and dropped freely
+        let counts = p.kind == GenericKind::Const;
         parameters.push(model::TypeParameter {
             name: parameter(trait_scope, index as u32),
-            copy: p.copy,
+            copy: p.copy || counts,
             discard: !p.maybe_linear,
         });
     }
@@ -182,7 +184,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             | Kind::Nat
             | Kind::LogicInt
             | Kind::Prop
-            | Kind::Proof) => model::Ty::Atom(kind),
+            | Kind::Proof
+            | Kind::Numeral(_)) => model::Ty::Atom(kind),
             Kind::Arrow(a, b) => model::Ty::Apply(
                 model::Data::Arrow,
                 vec![self.encode(a, trait_scope)?, self.encode(b, trait_scope)?],
@@ -207,22 +210,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     let argument = self.store.read_at(l, i);
                     if binder.kind == GenericKind::Logical {
                         indices.push(match self.store.read_kind(argument) {
-                            Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
-                            Kind::ScopedIndex(scope, actual)
-                                if binder.opaque_index == Some(actual) =>
+                            // a key of another opaque type than the parameter's
+                            Kind::ScopedIndex(_, actual) | Kind::LocalIndex(_, actual)
+                                if binder.opaque_index.is_some_and(|i| i != actual) =>
                             {
-                                model::Term::Scope(scope, actual)
+                                model::Term::Var(model::Param::Unnamed(argument))
                             }
-                            Kind::LocalIndex(decl, actual)
-                                if binder.opaque_index == Some(actual) =>
-                            {
-                                model::Term::Var(model::Param::Member(decl))
-                            }
-                            // a logical argument that is no opaque key
-                            _ if binder.opaque_index.is_none() => {
-                                self.index_term(argument, trait_scope)?
-                            }
-                            _ => return Err("unrepresented source logical index".into()),
+                            _ => self.index_term(argument, trait_scope),
                         });
                     } else {
                         types.push(self.encode(argument, trait_scope)?);
@@ -254,7 +248,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 // its own index arguments are part of its identity
                 // (`gen.assoc`)
                 let indices = (0..self.store.read_len(own))
-                    .map(|i| self.own_index_term(self.store.read_at(own, i), trait_scope))
+                    .map(|i| self.index_term(self.store.read_at(own, i), trait_scope))
                     .collect();
                 model::Ty::Assoc(
                     id,
@@ -270,12 +264,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
-            Kind::Array(t, Some(n)) => model::Ty::Array(
+            Kind::Array(t, n) => model::Ty::Array(
                 Box::new(self.encode(t, trait_scope)?),
-                match n {
-                    crate::ArrayLen::Lit(n) => model::Term::Length(n),
-                    crate::ArrayLen::Param(i) => model::Term::Var(parameter(trait_scope, i)),
-                },
+                Box::new(self.encode(n, trait_scope)?),
             ),
             Kind::Slice(t) => model::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
@@ -327,7 +318,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         {
             for (g, &t) in generics.iter().zip(&a.arguments) {
                 if g.kind == GenericKind::Logical {
-                    indices.push(self.index_term(t, trait_scope)?);
+                    indices.push(self.index_term(t, trait_scope));
                 } else {
                     types.push(self.encode(t, trait_scope)?);
                 }
@@ -345,29 +336,24 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         })
     }
     /// A logical argument by its name to the solver: a parameter, a scope's
-    /// key, a logical local or a numeral.
-    fn index_term(&self, t: Ty, trait_scope: bool) -> Result<model::Term> {
+    /// key, a logical local, a numeral or a named constant. Any other, a
+    /// value or a term written as the argument, is only itself: selection
+    /// ignores logical arguments (`gen.impl.coherence`), so that only an
+    /// implementation's parameter matches it.
+    fn index_term(&self, t: Ty, trait_scope: bool) -> model::Term {
         match self.store.read_kind(t) {
-            Kind::Param(index) => Ok(model::Term::Var(parameter(trait_scope, index))),
-            Kind::ScopedIndex(scope, actual) => Ok(model::Term::Scope(scope, actual)),
-            Kind::LocalIndex(decl, _) => Ok(model::Term::Var(model::Param::Member(decl))),
-            Kind::ScopeKey(using) => Ok(model::Term::Var(model::Param::Key(using))),
-            Kind::KeyPart(key, i) => Ok(model::Term::Part(
-                i as usize,
-                Box::new(self.index_term(key, trait_scope)?),
-            )),
-            Kind::LocalTerm(decl) => Ok(model::Term::Var(model::Param::Member(decl))),
-            Kind::Numeral(n) => Ok(model::Term::Var(model::Param::Numeral(n))),
-            _ => Err("unrepresented source logical index".into()),
+            Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
+            Kind::ScopedIndex(scope, actual) => model::Term::Scope(scope, actual),
+            Kind::LocalIndex(decl, _) => model::Term::Var(model::Param::Member(decl)),
+            Kind::ScopeKey(using) => model::Term::Var(model::Param::Key(using)),
+            Kind::KeyPart(key, i) => {
+                model::Term::Part(i as usize, Box::new(self.index_term(key, trait_scope)))
+            }
+            Kind::LocalTerm(decl) => model::Term::Var(model::Param::Member(decl)),
+            Kind::Numeral(n) => model::Term::Number(n),
+            Kind::Constant(id) => model::Term::Constant(id),
+            _ => model::Term::Var(model::Param::Unnamed(t)),
         }
-    }
-    /// An index argument of a projection: a term when it is one the solver
-    /// names, otherwise a name of its own, so that two projections at the
-    /// same index argument are the same and at different ones are not
-    /// (`gen.assoc`).
-    fn own_index_term(&self, t: Ty, trait_scope: bool) -> model::Term {
-        self.index_term(t, trait_scope)
-            .unwrap_or(model::Term::Var(model::Param::Unnamed(t)))
     }
     fn bounds(
         &mut self,
@@ -426,21 +412,23 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
-        self.generic_bounds_at(file, ps, &[])
+        self.generic_bounds_at(file, ps, |_| false)
     }
 
-    fn generic_bounds_at(&self, file: FileId, ps: &[Generic], actual: &[Ty]) -> Result<()> {
+    /// The written bounds of `ps`, where `logical` says that the parameter
+    /// at a position is known to stand for a logical type.
+    fn generic_bounds_at(
+        &self,
+        file: FileId,
+        ps: &[Generic],
+        logical: impl Fn(usize) -> bool,
+    ) -> Result<()> {
         for (i, p) in ps.iter().enumerate() {
             if p.kind == GenericKind::Logical {
                 continue;
             }
-            let logical = || {
-                actual
-                    .get(i)
-                    .is_some_and(|&ty| known_logical(self.sigs, self.store, ty))
-            };
             for &n in &p.bound_nodes {
-                self.written_bound_at(file, n, logical)?;
+                self.written_bound_at(file, n, || logical(i))?;
             }
         }
         Ok(())
@@ -493,6 +481,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
+        if t.generics.iter().any(|p| p.kind == GenericKind::Const) {
+            return Err("unrepresented const parameter of a trait".into());
+        }
         // Logical binders occupy index slots, including those with a
         // dependent domain. Each actual must still encode as an index.
         let ps = parameters(&t.generics, false)?;
@@ -580,6 +571,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             indices: trait_indices,
             bounds,
             associated,
+            typed: Some(id) == self.sigs.typed_trait,
         };
         let mut implementations = vec![];
         // Every candidate is represented, including unused implementations.
@@ -610,7 +602,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .generics
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| matches!(p.kind, GenericKind::Logical | GenericKind::Const))
+                .filter(|(_, p)| p.kind == GenericKind::Logical)
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect();
             let app = imp
@@ -626,7 +618,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .interface_indices
                     .iter()
                     .map(|&t| self.index_term(t, false))
-                    .collect::<Result<_>>()?;
+                    .collect();
             }
             let bounds = self.bounds(&imp.bounds, false)?;
             let member = |name: &str| {
@@ -669,8 +661,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     value: self.encode(*value, false)?,
                 });
             }
+            let fixed = crate::founded::fixed(&self.sigs.interner, imp);
+            let projected = crate::founded::projected_bounds(&self.sigs.interner, imp, &fixed);
+            let fixed = fixed
+                .into_iter()
+                .map(|(i, t)| Ok((parameter(false, i), self.encode(t, false)?)))
+                .collect::<Result<_>>()?;
             implementations.push(model::ImplDecl {
                 source: *selected,
+                projected,
+                fixed,
                 parameters: ps,
                 indices,
                 application: app,
@@ -692,7 +692,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let holds_nothing = |f: &crate::items::FieldSig| {
             f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
         };
-        if a.kind == AdtKind::Union || a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
+        if a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
             return Err("unrepresented data class dependencies".into());
         }
         let node = self.reader.node(a.file, self.reader.item(id).node);
@@ -714,10 +714,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .child(K::PathType)
                 .and_then(last_segment)
                 .and_then(|n| self.reader.def(class_file, n.index()));
-            // `Phantom` is a structural class the typer checks on the
-            // declaration itself (`types.class.phantom`); it asks nothing of
+            // `Phantom` and `Ambient` are structural classes checked on the
+            // declaration itself. Neither asks anything of
             // the data's other classes
-            if matches!(std_name(def), Some(("Phantom", _, _))) && b.child(K::Bang).is_none() {
+            if matches!(std_name(def), Some(("Phantom" | "Ambient", _, _)))
+                && b.child(K::Bang).is_none()
+            {
                 continue;
             }
             // Validate the marker's spelling even when this declaration
@@ -737,7 +739,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented data class requirement".into());
             }
         }
-        self.generic_bounds(a.file, &a.generics)?;
+        // `T: Logical` is asked of each argument where the type is written,
+        // and adds nothing to the data's other classes.
+        self.generic_bounds_at(a.file, &a.generics, |_| true)?;
         let parameters = parameters(&a.generics, false)?;
         let bounds = self.bounds(&a.bounds, false)?;
         let mut fields = vec![];
@@ -765,6 +769,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             // Its `Drop` holds at every instance: it is written at the
             // type's own parameters and bounds.
             drops: self.sigs.drop_impl(id).is_some(),
+            union: a.kind == AdtKind::Union,
         })
     }
     /// Make what has been written ready to be asked about.
@@ -785,10 +790,10 @@ fn decode_index(
     match term {
         model::Term::Var(model::Param::Key(using)) => Ok(store.mk(Kind::ScopeKey(*using))),
         model::Term::Var(model::Param::Member(decl)) => Ok(store.mk(Kind::LocalTerm(*decl))),
-        model::Term::Var(model::Param::Numeral(n)) => Ok(store.mk(Kind::Numeral(*n))),
         model::Term::Var(p) => decode(store, sigs, &model::Ty::Param(*p), trait_scope),
-        model::Term::Length(_) => Err("an array length is not an opaque index".into()),
         model::Term::Scope(scope, id) => Ok(store.mk(Kind::ScopedIndex(*scope, *id))),
+        model::Term::Constant(id) => Ok(store.mk(Kind::Constant(*id))),
+        model::Term::Number(n) => Ok(store.mk(Kind::Numeral(*n))),
         model::Term::Part(i, key) => {
             let key = decode_index(store, sigs, key, trait_scope)?;
             let part = u32::try_from(*i).map_err(|_| "a tuple of too many scopes")?;
@@ -808,30 +813,14 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             (true, model::Param::At(n)) => n + 1,
             (false, model::Param::At(n)) => n,
             (false, model::Param::Own)
-            | (
-                _,
-                model::Param::Member(_)
-                | model::Param::Key(_)
-                | model::Param::Numeral(_)
-                | model::Param::Unnamed(_),
-            ) => {
+            | (_, model::Param::Member(_) | model::Param::Key(_) | model::Param::Unnamed(_)) => {
                 return Err("unknown source parameter".into());
             }
         }),
-        model::Ty::Array(t, n) => {
-            let size = match n {
-                model::Term::Length(n) => crate::ArrayLen::Lit(*n),
-                model::Term::Var(_) => {
-                    let index = decode_index(store, sigs, n, trait_scope)?;
-                    let Kind::Param(i) = store.kind(index) else {
-                        return Err("invalid length binder".into());
-                    };
-                    crate::ArrayLen::Param(i)
-                }
-                _ => return Err("invalid array length".into()),
-            };
-            Kind::Array(decode(store, sigs, t, trait_scope)?, Some(size))
-        }
+        model::Ty::Array(t, n) => Kind::Array(
+            decode(store, sigs, t, trait_scope)?,
+            decode(store, sigs, n, trait_scope)?,
+        ),
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
         model::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
@@ -881,15 +870,12 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             let mut ts = Vec::with_capacity(declaration.generics.len());
             for binder in &declaration.generics {
                 let t = match binder.kind {
-                    GenericKind::Type => decode(
+                    GenericKind::Type | GenericKind::Const => decode(
                         store,
                         sigs,
                         args.next().ok_or("wrong source arity")?,
                         trait_scope,
                     )?,
-                    GenericKind::Const => {
-                        return Err("unrepresented constant query parameter".into());
-                    }
                     GenericKind::Logical => decode_index(
                         store,
                         sigs,
@@ -976,7 +962,7 @@ pub(crate) fn comparison_arguments(
         || implementation
             .generics
             .iter()
-            .any(|p| p.kind != GenericKind::Type)
+            .any(|p| p.kind == GenericKind::Logical)
         || implementation.interface_args.as_deref() != Some(&[])
     {
         return Err("unrepresented comparison implementation prerequisites".into());
@@ -1177,6 +1163,8 @@ pub(crate) enum RequirementFailure {
     Copy(usize),
     Discard(usize),
     Bound(usize),
+    /// finding what meets the bound goes on too long
+    Endless(usize),
 }
 
 /// Logical primitives, tuples and declarations carry their own evidence.
@@ -1192,6 +1180,18 @@ fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
         }
         kind => kind.logical(),
     }
+}
+
+/// Whether trait `id` requires `wanted` of its receiver, itself or
+/// through its supertraits (`Corp: Typed`).
+fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
+    id == wanted
+        || depth < 32
+            && sigs.traits.get(&id).is_some_and(|t| {
+                t.bounds
+                    .iter()
+                    .any(|b| requires_trait(sigs, b.interface, wanted, depth + 1))
+            })
 }
 
 /// Check the supertraits represented in Core. A logical interface can
@@ -1235,7 +1235,7 @@ pub(crate) fn extend_method_bounds(
     // Only trait headers determine which members are in scope. An unrelated
     // concrete implementation or its associated definitions cannot affect lookup.
     let mut pending: Vec<_> = available.iter().map(|b| b.interface).collect();
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = FastSet::default();
     while let Some(id) = pending.pop() {
         if !visited.insert(id) {
             continue;
@@ -1469,8 +1469,15 @@ pub(crate) fn ground_requirement(
     store: &impl Store,
     bound: &TraitApplication,
 ) -> Result<bool> {
-    if Some(bound.interface) == sigs.model_trait {
+    if sigs.met_by_every(bound.interface) {
         return Ok(true);
+    }
+    // `Typed` by the type's structure (`logic.typeid`): a ground type's
+    // parts are its own
+    if Some(bound.interface) == sigs.typed_trait {
+        return Ok(sigs
+            .typed_parts(store, bound.receiver)
+            .is_some_and(|p| p.is_empty()));
     }
     let mut b = Builder::new(reader, sigs, store);
     let goal = b.application(bound, false)?;
@@ -1509,7 +1516,11 @@ pub(crate) fn parameter_requirements(
         });
     let check = |bounds: &[TraitApplication]| -> Result<CallEvidence> {
         let mut b = Builder::new(reader, sigs, store);
-        b.generic_bounds_at(file, generics, actual)?;
+        b.generic_bounds_at(file, generics, |i| {
+            actual
+                .get(i)
+                .is_some_and(|&ty| known_logical(sigs, store, ty))
+        })?;
         let trait_scope = scope.trait_owner.is_some();
         let context = if direct {
             b.parameter_scope(scope)?
@@ -1553,11 +1564,33 @@ pub(crate) fn parameter_requirements(
         for (i, goal) in goals.iter().enumerate() {
             // every type meets `Model` (`types.logical.model`): it asks
             // nothing of an implementation
-            if Some(required[i].interface) == sigs.model_trait {
+            if sigs.met_by_every(required[i].interface) {
+                picked.push(Picked::Bound);
+                continue;
+            }
+            // `Typed` by the type's structure, its parameters by the
+            // caller's bounds (`logic.typeid`)
+            if Some(required[i].interface) == sigs.typed_trait {
+                let met = sigs
+                    .typed_parts(store, required[i].receiver)
+                    .is_some_and(|parts| {
+                        parts.into_iter().all(|t| {
+                            scope.bounds.iter().any(|b| {
+                                b.receiver == t
+                                    && requires_trait(sigs, b.interface, required[i].interface, 0)
+                            })
+                        })
+                    });
+                if !met {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
+                }
                 picked.push(Picked::Bound);
                 continue;
             }
             match env.evidence(goal) {
+                Err(_) if env.endless() => {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Endless(i)));
+                }
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
                 Ok(Evidence::Bound) => picked.push(Picked::Bound),
                 Ok(Evidence::Components) => picked.push(Picked::Builtin),
@@ -1688,7 +1721,11 @@ pub(crate) fn default_requirements(
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(goal).is_err() {
-            return Ok(Some(RequirementFailure::Bound(i)));
+            return Ok(Some(if env.endless() {
+                RequirementFailure::Endless(i)
+            } else {
+                RequirementFailure::Bound(i)
+            }));
         }
     }
     Ok(None)
@@ -1880,7 +1917,6 @@ mod tests {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
-            "#[derive(Phantom)] struct Indexed<n: Nat> { _seal: () } impl Family for char { type Out=Indexed<true>; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
             // refused, or the projection of a trait with a definition

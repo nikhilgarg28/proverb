@@ -1,12 +1,146 @@
-// Allocation (`mem.alloc`).
+// Allocation (`mem.alloc`, as RFC 0090 revises it): the spec. The bodies
+// are in alloc_impl.prvb.
 //
-// Still to be written here: `Allocator`, `System`, `SYS`, `Block`,
-// `Raw` and `aligned_alloc`. Until then the compiler finds these names here
-// with no declaration (`issues/compiler-reads-std.md`).
+// An allocator hands out Heap `Bytes` with a receipt naming the allocator
+// that takes them back. Its issuer may differ from the backing origin. Containers do not store their allocator: each
+// call that allocates or frees takes it through `needs(&mut A)`, so an
+// allocator is `Fungible` and its identity is a property of its type.
+//
+// Malloc reserves and returns storage through the Heap protocol. It is an
+// ambient entry (`fn.contract.ambient`), and its name needs no import.
 
-// An allocator's identity (`mem.alloc.id`): an opaque logical type, since
-// its field is visible only here (`types.logical.opaque`).
+use foundation::logical::Nat;
+use foundation::mem::Loc;
+use foundation::corp::Fresh;
+use foundation::perm::{Asset, Fungible};
+use foundation::marker::{Ambient, Copy, Logical};
+use std::heap::{Bytes, Receipt};
+use std::loans::Loans;
+use std::perm::Heap;
+
+pub use foundation::corp::AllocId;
+pub use std::arena::{Arena, ArenaKey};
+
+// The C library's allocator, as the source of a `Fresh`.
+pub const SYS: AllocId = AllocId::named(0);
+
+// Who takes a block back: the C allocator that a `Fresh` names, or the
+// allocator written in Proverb that keeps this ledger. `Nobody` hands out
+// nothing, so no receipt names it (`Receipt::issued`).
 #[derive(Logical, Copy)]
-pub struct AllocId {
-    key: Nat,
+pub enum Issuer {
+    Direct(AllocId),
+    Ledger(Asset<Loans>),
+    Nobody,
+}
+
+// `n` is a power of two (foundation's).
+pub use foundation::mem::is_pow2;
+
+// The indices pair the base and size. The erased proof pairs the alignment.
+#[derive(!Discard)]
+pub struct Raw<a: Loc, n: Nat> {
+    pub ptr: Ptr<u8>,
+    pub at: @(ptr.loc() === a),
+    pub bytes: Bytes<a, n>,
+    pub ticket: Receipt<a, n>,
+    pub paired: @(ticket.align() === bytes.block_align()),
+}
+
+impl<a: Loc, n: Nat> Raw<a, n> {
+    // A fresh block at `p`, taken into the Heap (`Heap::adopt`).
+    pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Raw<a, n>)
+        needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
+        gives(
+            @(raw.ticket.issuer() === Issuer::Direct(from)),
+            @(raw.bytes.align() === al && raw.bytes.block_align() === al),
+        );
+
+    // The block back out of the Heap, for the allocator that its receipt
+    // names (`Heap::release`).
+    pub fn release<al: Nat, from: AllocId>(self) -> (p: Ptr<u8>, f: Fresh<a, n, al, from>)
+        needs(
+            @(n > 0 && self.ticket.issuer() === Issuer::Direct(from)),
+            aligned: @(al === self.bytes.block_align()),
+        )
+        gives(@(p.loc() === a));
+}
+
+// An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one
+// allocator type never exist together, so `needs(&mut A)` finds the one.
+pub trait Allocator: Fungible {
+    // the identity every block this allocator hands out records
+    logic fn id() -> Issuer;
+
+    // `size` bytes aligned to `align`, or none if there is no room; the
+    // block comes with what is known of it
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)));
+
+    // gives a block back to the allocator that handed it out
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+}
+
+// The C library's allocator (`mem.alloc.malloc`). A call without one in
+// scope constructs it for the duration of the call.
+#[derive(Ambient)]
+pub struct Malloc {}
+
+impl Malloc {
+    // Its blocks go back to the C library.
+    pub logic fn id_is() -> @(<Malloc as Allocator>::id() === Issuer::Direct(SYS));
+}
+
+impl Fungible for Malloc {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl Allocator for Malloc {
+    logic fn id() -> Issuer;
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)));
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+}
+
+// An allocator that never has memory. An arena over it lends the page it was
+// given and no more.
+pub struct NoPages {}
+
+impl Fungible for NoPages {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl Allocator for NoPages {
+    logic fn id() -> Issuer;
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)));
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
 }
