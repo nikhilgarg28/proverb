@@ -3071,7 +3071,8 @@ fn abstract_outside_proofs(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Opt
 }
 
 /// `t` with each field of a value that is written out, whole or by the fields
-/// that were assigned, replaced by that field's value.
+/// that were assigned, replaced by that field's value, and each value whose
+/// field was assigned the value it had replaced by that value.
 pub(super) fn written_fields(
     snaps: &LayeredVec<SnapDecl>,
     st: &mut Store,
@@ -3088,8 +3089,10 @@ pub(super) fn written_fields(
         Ok::<_, std::convert::Infallible>(written_fields(snaps, st, x, memo))
     })
     .unwrap_or_else(|never| match never {});
-    if let View::Field { t: of, f } = st.tm_view(r) {
-        r = field(snaps, st, of, f);
+    match st.tm_view(r) {
+        View::Field { t: of, f } => r = field(snaps, st, of, f),
+        View::SetField { t: of, f, v } if field(snaps, st, of, f) == v => r = of,
+        _ => {}
     }
     memo.insert(t, r);
     r
@@ -6727,6 +6730,36 @@ mod comparison_tests {
         assert!(has_type(&k, st, &l, proof, &super::prop(first)));
         assert!(field_writeback(&k, st, &l[..3], first).is_none());
         assert!(field_writeback(&k, st, &l, second).is_none());
+    }
+
+    #[test]
+    fn a_field_assigned_the_value_it_had_is_no_change() {
+        let st = &mut c::new_store();
+        let field = |t: &T, f: &str| T::Field {
+            t: Box::new(t.clone()),
+            f: f.into(),
+        };
+        let set = |t: T, f: &str, v: T| T::SetField {
+            t: Box::new(t),
+            f: f.into(),
+            v: Box::new(v),
+        };
+        let old = var("old");
+        let kept = set(old.clone(), "0", field(&old, "0"));
+        let both = set(kept.clone(), "1", field(&old, "1"));
+        let other = set(old.clone(), "0", field(&old, "1"));
+        let changed = set(set(old.clone(), "0", var("new")), "0", field(&old, "0"));
+        let whole = id(st, &old);
+        for (t, expected) in [
+            (&kept, whole),
+            (&both, whole),
+            (&other, id(st, &other)),
+            (&changed, id(st, &changed)),
+        ] {
+            let t = id(st, t);
+            let read = written_fields(&LayeredVec::default(), st, t, &mut FxMap::default());
+            assert_eq!(read, expected);
+        }
     }
 
     #[test]
