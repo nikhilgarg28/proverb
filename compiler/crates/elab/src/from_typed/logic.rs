@@ -4925,23 +4925,27 @@ pub(super) fn project_field(
     b: c::TmTree,
 ) -> c::TmTree {
     use super::holes::{shift, subst_under};
-    let inst: Vec<(String, c::TmTree)> = params.iter().cloned().zip(args.iter().cloned()).collect();
+    // The parameters at `args`, moved under `by` binders.
+    let under = |by| -> Vec<(String, c::TmTree)> {
+        let args = args.iter().map(|a| shift(a, by));
+        params.iter().cloned().zip(args).collect()
+    };
     let mut minor = c::TmTree::Bound {
         i: (fields.len() - 1 - at) as u32,
     };
-    for (name, ty) in fields.iter().rev() {
+    for (i, (name, ty)) in fields.iter().enumerate().rev() {
         let body = super::trees::abstract_var(&minor, &field_var(name), 0).unwrap_or(minor);
         minor = c::TmTree::Lam {
-            domain: Arc::new(subst_under(ty, &inst)),
+            // under the fields before it
+            domain: Arc::new(subst_under(ty, &under(i as u32))),
             body: Arc::new(body),
         };
     }
     let whole = t_::apps(t_::c(path, &[]), args.iter().cloned());
     // The field's type at the motive's value: the earlier fields it names
     // projected from that value.
-    let under: Vec<c::TmTree> = args.iter().map(|a| shift(a, 1)).collect();
-    let mut at_d: Vec<(String, c::TmTree)> =
-        params.iter().cloned().zip(under.iter().cloned()).collect();
+    let mut at_d = under(1);
+    let shifted: Vec<c::TmTree> = args.iter().map(|a| shift(a, 1)).collect();
     let ty = &fields[at].1;
     for (i, (name, _)) in fields[..at].iter().enumerate() {
         let x = field_var(name);
@@ -4951,7 +4955,7 @@ pub(super) fn project_field(
                 (path, params),
                 fields,
                 proofs,
-                &under,
+                &shifted,
                 i,
                 c::TmTree::Bound { i: 0 },
             );
@@ -4989,7 +4993,7 @@ pub(super) fn project_interface(
 impl super::Interface {
     /// The member `at` of the witness `w` of the interface at `args`: its
     /// projection over the interface's parameters, made once, at `args`.
-    fn projection(
+    pub(super) fn projection(
         &self,
         env: &super::Env,
         args: &[c::TmTree],
