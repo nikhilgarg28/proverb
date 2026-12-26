@@ -11166,24 +11166,58 @@ fn direct_scope_calls_are_reserved_for_using() {
     check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
 }
 
-/// `needs` begins a closure's list only where a body in braces follows
-/// (`syntax.closure.needs`). Expansion refuses the list: it must not
-/// compile the closure as if nothing were written.
+/// The entries of a closure's `needs` go where the one that calls it can
+/// supply them (`fn.closure.needs.type`, `fn.closure.needs.lent`).
 #[test]
-fn needs_on_a_closure_is_refused_until_it_is_compiled() {
-    check_package_case("closure-needs/needs-is-a-name.accept", false, None);
-    let w = Workspace::new();
-    let source = "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
-fn main() needs(&Abort) { let _ok = both(|x| needs(&Abort) { assert!(x < 9); true }); }";
-    w.write("main.prvb", source);
-    let out = w.run(&["check", "main.prvb", "--json"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(d["code"], "P0300", "{d}");
-    assert_eq!(
-        d["primary"]["start"],
-        source.rfind("needs(&Abort)").unwrap()
-    );
+fn entries_that_no_call_supplies_are_refused() {
+    let call = "fn call(f: |u32| -> u32) -> u32 { f(7) }\n";
+    let pointer = "fn call(f: fn(u32) -> u32) -> u32 { f(7) }\n";
+    let task = "use std::perm::Fungible;
+trait Task {
+    type N: ?Discard + Fungible;
+    type M: ?Discard + Fungible;
+    fn run(&self, x: u32) -> u32 needs(&Self::N, &Self::M);
+}
+fn call<F: Task + Discard>(f: F) -> u32 needs(&F::N, &F::M) { f.run(1) }
+";
+    let cases = [
+        (
+            call,
+            "Abort",
+            "P0202",
+            "`call` can call this closure many times",
+        ),
+        (pointer, "&Abort", "P0226", "a function pointer cannot say"),
+        (
+            task,
+            "&Abort",
+            "P0202",
+            "`Task::run` takes more than one type by `&`",
+        ),
+        (
+            task,
+            "&mut Abort",
+            "P0202",
+            "`Task::run` takes nothing by `&mut`",
+        ),
+    ];
+    for (declared, entry, code, message) in cases {
+        let w = Workspace::new();
+        let main =
+            format!("fn main() needs(Abort) {{ let _n = call(|x| needs({entry}) {{ x }}); }}");
+        w.write("main.prvb", format!("{declared}{main}"));
+        let out = w.run(&["check", "main.prvb", "--json"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(d["code"], code, "{d}");
+        assert!(d["message"].as_str().unwrap().contains(message), "{d}");
+        // a pointer supplies no entry at all
+        let at = if code == "P0226" { "needs(" } else { entry };
+        assert_eq!(
+            d["primary"]["start"],
+            declared.len() + main.rfind(at).unwrap()
+        );
+    }
 }
 
 fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
@@ -11723,6 +11757,24 @@ fn closure_list_packages_reach_their_verdicts() {
     // refused, with the older wording of today's rule for stored closures
     let pending = ["stored-exclusive.reject.json"];
     assert_eq!(packages_reach_their_verdicts("closure-lists", &pending), 25);
+}
+
+/// RFC 0133.
+#[test]
+fn closure_needs_packages_reach_their_verdicts() {
+    let pending = [
+        // refused, with messages that don't name the condition or the type
+        "fact-not-of-the-method.reject.json",
+        "lent-while-used.reject.json",
+        // a closure as the subject of a `match`, or in an `Option`
+        "match-on-a-closure.accept.json",
+        "key-leaves.reject.json",
+        // one local closure as a closure type and as a trait's implementation
+        "one-closure-two-ways.accept.json",
+        // what a stored closure uses is still inferred where it has no list
+        "stored-unlisted.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("closure-needs", &pending), 18);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
@@ -13979,6 +14031,34 @@ fn closures_list_values_by_type() {
     for backend in backends() {
         for profile in ["dev", "release"] {
             let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// A closure's `needs` in each mode, stored and lent (`fn.closure.needs`).
+#[test]
+fn closures_have_what_they_need_from_each_call() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        include_str!("../../elab/tests/closure-needs.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
             assert_eq!(
                 out.status.code(),
                 Some(42),

@@ -4,7 +4,7 @@
 use super::{Edit, K, Node, Tokens, input_type, parameters::arity};
 use proverb_resolve::{Def, Resolved, captures};
 use proverb_syntax::quote;
-use proverb_types::{Body, Selected, View};
+use proverb_types::{Body, Mode, Selected, View};
 use std::collections::HashSet;
 
 pub(super) struct Sites<'a> {
@@ -436,8 +436,20 @@ pub(super) fn lower(
         let cb = made("F");
         // The binding creates the environment. The permission is borrowed
         // on each invocation, including calls through forwarded aliases.
-        let power = made("Power");
-        let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] "type" [power] ": ?Discard + std::perm::Fungible; fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "needs(&Self::" [power] "); }");
+        let mut powers = Tokens::default();
+        let mut needs = Tokens::default();
+        for (mode, part, takes) in [
+            (Mode::Shr, "Power", "&"),
+            (Mode::Mut, "PowerMut", "&mut"),
+            (Mode::Val, "PowerOwned", ""),
+        ] {
+            if mode == Mode::Shr || super::needs::modes(c).any(|(m, _)| m == mode) {
+                let power = made(part);
+                powers.splice(&quote!("type" [power] ": ?Discard + std::perm::Fungible;"));
+                needs.splice(&quote!([Tokens::literal(takes)] "Self::" [power] ","));
+            }
+        }
+        let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] [powers] "fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "needs(" [needs] "); }");
         // Supply explicit type evidence without giving the caller a name
         // for the callback type. The witness has zero runtime fields.
         let mut witness = Tokens::default();
@@ -467,7 +479,13 @@ pub(super) fn lower(
         let replacement = Tokens::capture_with(block, src, |at| {
             if forwards.contains(&at) {
                 let target = Tokens::capture(tree.node(at), src);
-                let forward = quote!("[" [borrow] [target] "," [args] "] |" [forward_params] "|" [target] "." [invoke] "(" [args] [forward_args] ")");
+                let call = quote!([target] "." [invoke] "(" [args] [forward_args] ")");
+                let body = match c.child(K::Needs) {
+                    Some(needs) => quote!([Tokens::capture(needs, src)] "{" [call] "}"),
+                    None => call,
+                };
+                let forward =
+                    quote!("[" [borrow] [target] "," [args] "] |" [forward_params] "|" [body]);
                 return Some(quote!([forward]));
             }
             if at == start {

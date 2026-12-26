@@ -1,0 +1,72 @@
+use std::perm::Fungible;
+
+struct T1 {}
+
+impl Fungible for T1 {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+fn one(x: u32) -> u32 needs(&mut T1) {
+    x
+}
+
+fn two() -> u32 needs(&mut Abort) {
+    2
+}
+
+trait Task {
+    type N: ?Discard + Fungible;
+
+    type O: ?Discard + Fungible;
+
+    fn run(&self, x: &u32) -> u32 needs(@(x > 2), &mut Self::N, Self::O);
+}
+
+fn go<F: Task + Discard>(f: F) -> u32 needs(&mut F::N, F::O) {
+    let y = 5;
+    f.run(&y)
+}
+
+fn call(f: |u32| -> u32) -> u32 {
+    f(7)
+}
+
+// Each closure says what its calls supply, in each mode a trait or a
+// function type takes it (`fn.closure.needs`).
+fn main() -> u32 needs(mut a: Abort) {
+    let k = 1u32;
+    let r = go(
+        [k] |x| needs(&mut Abort, own: T1) {
+            let T1 {} = own;
+            let y = x - 2;
+            assert!(y < 9);
+            two().wrapping_add(k).wrapping_add(y)
+        },
+    )
+        # (&mut a, T1 {});
+    let mut t2 = T1 {};
+    let f =
+        |x: u32| needs(p: &mut T1) {
+            one(x) # (&mut p)
+        };
+    let s = f(1).wrapping_add(f(2)).wrapping_add(call(f));
+    let c =
+        call(
+            [&mut t2] |x| {
+                one(x) # (&mut t2)
+            },
+        );
+    let d =
+        call(
+            |x| needs(q: &mut T1) {
+                one(x) # (&mut q)
+            },
+        );
+    if r == 6 && s == 10 && c == 7 && d == 7 {
+        42
+    } else {
+        1
+    }
+}
