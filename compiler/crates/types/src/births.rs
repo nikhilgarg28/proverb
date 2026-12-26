@@ -21,7 +21,7 @@ const SHARE: &str = "share";
 /// The origin of a `MemBlock`'s bytes, which no allocator takes back.
 const INLINE: &str = "mem.inline_origin";
 /// The function that names an allocator.
-const NAMED: &str = "mem.alloc_id.named";
+const OF: &str = "mem.alloc_id.of";
 /// `trust.import.roots.give` says who may give and change these.
 const ROOTS: [&str; 3] = ["root.abort", "root.heap", "root.globals"];
 
@@ -141,7 +141,8 @@ fn taken(at: Span, open: &Open) -> Diagnostic {
     let label = match open {
         Open::Name(x) => format!("`{x}` can be any allocator"),
         Open::Term => "the allocator here is not a named constant".to_string(),
-        Open::Constant(x) => format!("`{x}` is not defined by `AllocId::named`"),
+        Open::Constant(x) => format!("`{x}` is not defined by `AllocId::of`"),
+        Open::Foreign(x) => format!("`{x}` names a type that its own crate does not declare"),
         Open::Inline => {
             return Diagnostic::new(
                 codes::FOREIGN_PERMISSION,
@@ -160,8 +161,8 @@ fn taken(at: Span, open: &Open) -> Diagnostic {
         label,
     )
     .help(
-        "declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as \
-         the last argument of `Fresh`",
+        "name the allocator by a type of this crate, `const POOL: AllocId = AllocId::of<Pool>();`, \
+         and write `POOL` as the last argument of `Fresh`",
     )
 }
 
@@ -250,7 +251,8 @@ struct Block<'a, 'r> {
 
 impl Block<'_, '_> {
     /// Why the constant `id` names no allocator, unless it does: its value is
-    /// a call of `AllocId::named`, or another constant that names one.
+    /// a call of `AllocId::of` with a type of the constant's own crate, or
+    /// another constant that names one.
     fn unnamed(self, id: ItemId) -> Option<Open> {
         let mut at = id;
         let mut seen = vec![];
@@ -269,7 +271,8 @@ impl Block<'_, '_> {
                 .find_map(bare);
             match value {
                 Some(v) if v.kind() == K::CallExpr && self.names_allocator(item.file, v) => {
-                    return None;
+                    return (!self.names_own_type(item.file, v))
+                        .then(|| Open::Foreign(self.reader.item(at).name.clone()));
                 }
                 Some(v) if v.kind() == K::PathExpr => match self.def(item.file, v) {
                     Some(Def::Item(next)) if self.reader.item(next).kind == ItemKind::Const => {
@@ -291,7 +294,28 @@ impl Block<'_, '_> {
         self.reader.def(file, last_segment(path)?.index())
     }
 
-    /// Whether `call` is `AllocId::named(..)`.
+    /// Whether the type that `call`, an `AllocId::of<T>()`, is given is a
+    /// struct or an enum that the crate of `file` declares.
+    fn names_own_type(self, file: FileId, call: Node<'_>) -> bool {
+        let world = &self.reader.resolved().world;
+        let package = |f: FileId| world.module(world.file(f).module).package;
+        call.children()
+            .find(|c| !c.is_token())
+            .and_then(|path| path.children().filter(|c| c.kind() == K::PathSeg).last())
+            .and_then(|of| of.child(K::GenericArgs))
+            .and_then(|args| args.children().find(|c| !c.is_token()))
+            .and_then(|ty| self.def(file, ty))
+            .is_some_and(|def| match def {
+                Def::Item(id) => {
+                    let item = self.reader.item(id);
+                    matches!(item.kind, ItemKind::Struct | ItemKind::Enum)
+                        && package(item.file) == package(file)
+                }
+                _ => false,
+            })
+    }
+
+    /// Whether `call` is `AllocId::of<..>()`.
     fn names_allocator(self, file: FileId, call: Node<'_>) -> bool {
         let world = &self.reader.resolved().world;
         let Some(path) = call.children().find(|c| !c.is_token()) else {
@@ -319,7 +343,7 @@ impl Block<'_, '_> {
                 world.in_std(world.file(f.file).module)
                     && lang_attr(self.reader.node(f.file, f.node), self.reader.text(f.file))
                         .as_deref()
-                        == Some(NAMED)
+                        == Some(OF)
             })
     }
 }
@@ -341,6 +365,8 @@ enum Open {
     Term,
     /// a constant that does not say which allocator it is
     Constant(String),
+    /// a constant that names its allocator by another crate's type
+    Foreign(String),
     /// a `MemBlock`'s
     Inline,
 }

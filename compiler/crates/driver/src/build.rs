@@ -164,7 +164,7 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
 }
 
 /// The reference checks the identical unfilled program in the same term
-/// store serially, with no retained judgments or stored search plans.
+/// store serially, with no retained judgments.
 pub(crate) fn proof_reference(
     source: &Chapter13Source,
     options: &Options,
@@ -222,7 +222,6 @@ pub(crate) fn check_chapter13<'p>(
     // it stands (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
     let reference = proof_reference(source, options, timings, st, joined);
-    let search = crate::cache::proof_search(loaded.cache.as_ref());
     let checked = timings.measure("chapter13-check", || {
         if options.core {
             return Checked13::verifying_parallel(
@@ -235,12 +234,11 @@ pub(crate) fn check_chapter13<'p>(
         Checked13::filling_parallel(
             st,
             joined,
-            &search,
+            &proverb_elab::from_typed::FactSearch,
             source.library_kernel.as_deref(),
             options.threads,
         )
     });
-    timings.proof_plans(&search);
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
     if options.core {

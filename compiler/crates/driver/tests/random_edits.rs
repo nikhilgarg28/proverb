@@ -905,6 +905,17 @@ pub fn passed<T>(n: u32) -> u32 needs(@(outer<T>(0))) { told<T>(n) }
 ";
     const SIZED: &str = "n === layout_size<T>() }";
     const WHOLE: &str = "forall |x: Snap<T>| x === x }";
+    // `Item` holds itself in a way that proofs cannot follow, or does not,
+    // and so does what holds one.
+    const ITEMS: &str = "
+pub struct Item { pub n: u32, pub get: fn(u32) -> u32 }
+pub struct Held { pub item: Item }
+pub fn keep(h: Held) -> Held { h }
+";
+    const TOLD: &str = "keep(h: Held) -> (r: Held) gives(@(r === h)) {";
+    const MORE: &str = "pub struct More { pub held: Held }
+pub fn more(m: More) -> (r: More) gives(@(r === m)) { m }
+pub fn keep";
     const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
     let lead = [("OWN", OWN), ("LENT", LENT), ("BACK", BACK)]
         .iter()
@@ -959,13 +970,27 @@ pub fn passed<T>(n: u32) -> u32 needs(@(outer<T>(0))) { told<T>(n) }
         ("sizes", "n === n }", SIZED, true),
         ("sizes", SIZED, WHOLE, true),
         ("sizes", WHOLE, "n === n }", true),
+        ("items", "fn(u32)", "fn(Item)", true),
+        ("items", "keep(h: Held) -> Held {", TOLD, false),
+        ("items", TOLD, "keep(h: Held) -> Held {", true),
+        ("items", "pub fn keep", MORE, false),
+        ("items", "fn(Item)", "fn(u32)", true),
+        ("items", "fn(u32)", "fn(Item)", false),
+        ("items", "fn(Item)", "fn(u32)", true),
+        (
+            "values",
+            "BOTH: (u32, u32) = (5, 60)",
+            "BOTH: (u32, u32) = (5 + 1, 60)",
+            true,
+        ),
+        ("values", "(8, 90)", "(8, 45 * 2)", true),
     ];
     let warm = directory("constants-live");
     let cold = directory("constants-alone");
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\n"
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\n"
                 .to_owned(),
         ),
         ("values", VALUES.to_owned()),
@@ -973,6 +998,7 @@ pub fn passed<T>(n: u32) -> u32 needs(@(outer<T>(0))) { told<T>(n) }
         ("lead", lead),
         ("uses", USES.to_owned()),
         ("sizes", SIZES.to_owned()),
+        ("items", ITEMS.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {
         fs::create_dir_all(root.join("src")).unwrap();

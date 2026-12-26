@@ -300,7 +300,6 @@ pub struct NeedSlot {
     pub label: Option<String>,
     pub span: Span,
     pub proof: bool,
-    pub conditional: bool,
     /// Index in FnSig::contract_tys. Absent for proof entries and for
     /// entries whose type could not be lowered by this stage.
     pub permission: Option<usize>,
@@ -1536,8 +1535,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let b = self.ty(b);
                 self.mk(Kind::Arrow(a, b))
             }
-            // `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its
-            // mode; the result is a value, `()` when it is not written
+            // `fn(P1, .., Pn) -> R needs(..) gives(..)` (`fn.pointer`): a
+            // parameter and an entry keep their mode; the result is a
+            // value, `()` when it is not written
             K::FnType => {
                 let ext = n.child(K::Extern).is_some();
                 let mut params = Vec::new();
@@ -1568,6 +1568,25 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         self.mk(Kind::Tuple(l))
                     }
                 };
+                for (clause, gives) in [(K::Needs, false), (K::Gives, true)] {
+                    for entry in contract_entries(n, clause) {
+                        let Some(written) = entry.children().find(|c| is_type_node(c.kind()))
+                        else {
+                            continue;
+                        };
+                        let (mode, inner) = mode_of(written);
+                        let ty = match inner {
+                            Some(inner) => self.ty(inner),
+                            None => self.unknown(),
+                        };
+                        let ty = match mode {
+                            Mode::Val => ty,
+                            Mode::Shr => self.mk(Kind::Lent(ty, false)),
+                            Mode::Mut => self.mk(Kind::Lent(ty, true)),
+                        };
+                        params.push(self.mk(Kind::Entry(ty, gives)));
+                    }
+                }
                 let l = self.interner.mk_list(&params);
                 self.mk(Kind::FnPtr(l, result, ext))
             }
@@ -6236,7 +6255,7 @@ fn function(
                 .map(move |(position, entry)| (clause, position, entry))
         })
         .filter_map(|(clause, position, entry)| {
-            if entry.proof_annotation().is_some() || entry.child(K::If).is_some() {
+            if entry.proof_annotation().is_some() {
                 return None;
             }
             let annotation = entry.children().find(|n| is_type_node(n.kind()))?;
@@ -6263,7 +6282,6 @@ fn function(
             label: entry.child(K::Ident).map(|l| l.text(text).to_owned()),
             span: entry.span(),
             proof: entry.proof_annotation().is_some(),
-            conditional: entry.child(K::If).is_some(),
             permission: contract_tys.iter().position(|e| e.node == entry.index()),
         })
         .collect();
@@ -6349,7 +6367,7 @@ fn occurs(
         | Kind::Trait(_, l)
         | Kind::Hidden(l, _) => list(l, depth, inside, found),
         Kind::Associated(_, _, l, _) => list(l, depth, true, found),
-        Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
+        Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
             occurs(store, t, depth, i, inside, found)
         }
         Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => {
@@ -6402,6 +6420,7 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         Kind::Slice(t) => Kind::Slice(shift(store, t, by, cutoff)),
         Kind::HiddenValue(t) => Kind::HiddenValue(shift(store, t, by, cutoff)),
         Kind::Lent(t, m) => Kind::Lent(shift(store, t, by, cutoff), m),
+        Kind::Entry(t, m) => Kind::Entry(shift(store, t, by, cutoff), m),
         Kind::FnPtr(l, r, ext) => {
             Kind::FnPtr(list(store, l, by, cutoff), shift(store, r, by, cutoff), ext)
         }
@@ -6455,6 +6474,7 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         Kind::Slice(t) => Kind::Slice(instantiate(store, t, witnesses, depth)),
         Kind::HiddenValue(t) => Kind::HiddenValue(instantiate(store, t, witnesses, depth)),
         Kind::Lent(t, m) => Kind::Lent(instantiate(store, t, witnesses, depth), m),
+        Kind::Entry(t, m) => Kind::Entry(instantiate(store, t, witnesses, depth), m),
         Kind::FnPtr(l, r, ext) => Kind::FnPtr(
             list(store, l, witnesses, depth),
             instantiate(store, r, witnesses, depth),

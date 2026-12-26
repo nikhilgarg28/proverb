@@ -4,7 +4,7 @@ use super::{Bridges, HarnessOptions, Options, TestList, Timings, backend_error, 
 use crate::pipeline::{self, Chapter13, Metadata, Result};
 use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
-use proverb_elab::from_typed::{FnOrigins, ProofSearch};
+use proverb_elab::from_typed::{FactSearch, FnOrigins};
 use proverb_erase::chapter13::{Erasure, LibraryInstances, LiveSession, Revision};
 use proverb_sysroot::Library;
 use std::collections::{BTreeMap, BTreeSet};
@@ -292,12 +292,10 @@ pub(super) struct Target<'lib> {
 }
 
 struct Admission<'lib> {
-    search: ProofSearch,
-    session: LiveSession<FillingSession<'lib, ProofSearch>>,
+    session: LiveSession<FillingSession<'lib, FactSearch>>,
     /// The unused proofs and permissions, and what was printed of them.
     unused: (proverb_elab::from_typed::Unused, pipeline::Reports),
 }
-
 #[derive(Default)]
 struct Published {
     direct: DirectPublication,
@@ -348,20 +346,13 @@ impl Target<'_> {
             },
         };
         let reference = crate::build::proof_reference(source, options, timings, st, program);
-        // The first load supplies this target's cache context. A live
-        // target retains one search policy for the lifetime of its fills.
-        let live = self.live.get_or_insert_with(|| {
-            let search = crate::cache::proof_search(loaded.cache.as_ref());
-            Admission {
-                session: LiveSession::with_search(search.clone(), self.library.kernel.as_deref()),
-                search,
-                unused: Default::default(),
-            }
+        let live = self.live.get_or_insert_with(|| Admission {
+            session: LiveSession::with_search(FactSearch, self.library.kernel.as_deref()),
+            unused: Default::default(),
         });
         let result = timings.measure("chapter13-check", || {
             live.session.check_and_fill(st, program, plan)
         });
-        timings.proof_plans(&live.search);
         crate::build::compare_proofs(
             result.as_ref().map(|actual| actual.checked().program()),
             reference,

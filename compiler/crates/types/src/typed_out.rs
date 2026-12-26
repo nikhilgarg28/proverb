@@ -28,9 +28,12 @@ use std::collections::{BTreeMap, HashSet};
 
 mod admission;
 mod logic;
+mod passed_on;
+mod pointers;
 mod props;
 pub use admission::{DeclarationSession, declaration_errors};
 use logic::Evidence;
+use passed_on::Passing;
 
 /// The output vector is already a lookup table for small declarations.
 /// Build the reverse index only when the fifth distinct entry arrives.
@@ -274,6 +277,9 @@ fn emit_function(
     let path = e.path(fn_path(resolved, sigs, id));
     if !f.logic {
         e.returning = Some(decl);
+        if let Some(body) = decl.child(K::Block) {
+            e.note_returns(body);
+        }
     }
     let (mut kind, end) = e.fn_decl(decl, f)?;
     // the types evidence names may be indexed by the declaration's locals
@@ -681,6 +687,11 @@ struct Emit<'a> {
     ty_index: FastMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
     locals: Vec<t::LocalDecl>,
+    /// What each block or form with branches that no other one has passed
+    /// on hands on, by the form's node (`fn.contract.tail`).
+    passing: BTreeMap<u32, Vec<Passing>>,
+    /// Those whose locals are declared.
+    passed_on: Vec<t::PassedOn>,
     /// The bindings of each run-time `matches!` whose guard is being stated,
     /// with the logical ones that its proposition has in their place.
     stated_bindings: Vec<(t::LocalId, t::LocalId)>,
@@ -703,6 +714,9 @@ struct Emit<'a> {
     /// The `# (..)` names of a `let` around a loop, by the loop's node
     /// (`ops.loop.gives`).
     loop_binds: Option<(u32, Node<'a>)>,
+    /// The names that a `let` gives what a call through a pointer gives,
+    /// and the call's node.
+    pointer_binds: Option<(u32, Node<'a>)>,
     /// Only written contracts can carry facts out of a loop (RFC 0040).
     loop_gives_nodes: Vec<Option<Node<'a>>>,
     /// The labels of the try blocks around, innermost last: where a `?`
@@ -720,11 +734,13 @@ struct Emit<'a> {
     exit_entries: Vec<t::Entry>,
     /// A run-time function's declaration, whose results `v # (p)` pass
     /// its `gives` (`fn.contract.return`).
+    returning: Option<Node<'a>>,
     /// the type of each entry of its `gives`
     given_tys: Vec<t::TyId>,
-    returning: Option<Node<'a>>,
-    /// The value of the `return` being emitted.
-    return_value: Option<u32>,
+    /// Each `v # (p)` of the body that returns from the function.
+    return_tails: Vec<u32>,
+    /// Each last expression of a branch that returns by itself.
+    returns: Vec<u32>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
     /// the declaration's bounds, under which what meets a bounded type
@@ -850,6 +866,8 @@ impl<'a> Emit<'a> {
             ty_index: FastMap::default(),
             terms: Vec::new(),
             locals: Vec::new(),
+            passing: BTreeMap::new(),
+            passed_on: Vec::new(),
             stated_bindings: Vec::new(),
             local_index: FastMap::default(),
             scope_keys: FastMap::default(),
@@ -858,6 +876,7 @@ impl<'a> Emit<'a> {
             mentions_final: false,
             givens: None,
             loop_binds: None,
+            pointer_binds: None,
             loop_gives_nodes: Vec::new(),
             try_labels: Vec::new(),
             continued: Vec::new(),
@@ -866,7 +885,8 @@ impl<'a> Emit<'a> {
             exit_entries: Vec::new(),
             given_tys: Vec::new(),
             returning: None,
-            return_value: None,
+            return_tails: Vec::new(),
+            returns: Vec::new(),
             equalities: &[],
             assumed: &[],
             projected: Vec::new(),
@@ -1390,28 +1410,13 @@ impl<'a> Emit<'a> {
             Kind::Lent(..) => {
                 return unsupported(at, "a lent parameter outside a function pointer");
             }
+            Kind::Entry(..) => {
+                return unsupported(at, "an entry outside a function pointer");
+            }
             Kind::FnPtr(_, _, true) => {
                 return unsupported(at, "an `extern fn` pointer type");
             }
-            Kind::FnPtr(l, r, false) => {
-                let parts = self.view.list(l).to_vec();
-                let mut modes = Vec::with_capacity(parts.len());
-                let mut params = Vec::with_capacity(parts.len());
-                for p in parts {
-                    let (m, p) = match self.view.kind(p) {
-                        Kind::Lent(p, true) => (t::Mode::Mut, p),
-                        Kind::Lent(p, false) => (t::Mode::Shr, p),
-                        _ => (t::Mode::Val, p),
-                    };
-                    modes.push(m);
-                    params.push(self.ty_in(at, p, args)?);
-                }
-                t::Ty::FnPtr {
-                    modes,
-                    params,
-                    ret: self.ty_in(at, r, args)?,
-                }
-            }
+            Kind::FnPtr(l, r, false) => self.pointer_ty(at, l, r, args)?,
             Kind::Tuple(l) => {
                 // its parts' `Component(0, _)` name its own components,
                 // which have no declarations here
@@ -2117,6 +2122,7 @@ impl<'a> Emit<'a> {
                 .iter()
                 .filter_map(|n| self.local_index.get(n).copied())
                 .collect(),
+            passed_on: self.take_passed_on(),
             locals: std::mem::take(&mut self.locals),
             body,
         };
@@ -2223,15 +2229,44 @@ impl<'a> Emit<'a> {
     /// rem: u32)`: locals the `gives` entries may use.
     fn result(&mut self, decl: Node<'a>, f: &'a FnSig, written: Option<Node<'a>>) -> R<Results> {
         let ret = f.ret;
-        // a result list with an unnamed part is one dependent tuple type,
-        // its names seen only by its later parts (`types.tuple.dependent`)
-        if let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet))
-            && named
-                .children()
-                .any(|p| p.kind() == K::Param && p.child(K::Ident).is_none())
+        let parts = |list: Node<'a>| -> Vec<ResultPart<'a>> {
+            let ty = |p: Node<'a>| p.children().find(|c| crate::items::is_type_node(c.kind()));
+            match list.kind() {
+                K::NamedRet => list
+                    .children()
+                    .filter(|c| c.kind() == K::Param)
+                    .map(|p| (p, p.child(K::Ident), ty(p).map(Node::unparenthesized_type)))
+                    .collect(),
+                _ => list
+                    .children()
+                    .filter(|c| crate::items::is_type_node(c.kind()))
+                    .map(|t| (t, None, Some(t.unparenthesized_type())))
+                    .collect(),
+            }
+        };
+        let list = decl.child(K::Ret).and_then(|r| {
+            r.child(K::NamedRet)
+                .or_else(|| r.child(K::TupleType).map(Node::unparenthesized_type))
+                .filter(|l| matches!(l.kind(), K::NamedRet | K::TupleType))
+        });
+        let params = list.map(parts).unwrap_or_default();
+        let named = params.iter().all(|(_, name, _)| name.is_some());
+        // One proof beside other parts is given as an entry of `gives` is
+        // (`fn.contract.final`), whether or not the parts have names. Any
+        // other list with an unnamed part is one dependent tuple type, its
+        // names seen only by its later parts (`types.tuple.dependent`).
+        let proofs = params
+            .iter()
+            .filter(|(_, _, ty)| ty.is_some_and(|t| t.kind() == K::ProofType))
+            .count();
+        let given = !f.logic && proofs == 1 && params.len() > 1;
+        if let Some(list) = list
+            && list.kind() == K::NamedRet
+            && !named
+            && !given
             && let Kind::Tuple(l) = self.view.kind(ret)
         {
-            let ret = self.dependent_tuple_ty(named, l)?;
+            let ret = self.dependent_tuple_ty(list, l)?;
             return Ok(Results {
                 logical: Vec::new(),
                 ret,
@@ -2239,7 +2274,7 @@ impl<'a> Emit<'a> {
                 parts: Vec::new(),
             });
         }
-        let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
+        let Some(list) = list.filter(|l| l.kind() == K::NamedRet || given) else {
             let ret = match written {
                 Some(w) => self.written_ty(w, ret)?,
                 None => self.ty(decl, ret)?,
@@ -2251,24 +2286,18 @@ impl<'a> Emit<'a> {
                 parts: Vec::new(),
             });
         };
-        let params: Vec<(Node<'a>, Option<Node<'a>>)> = named
-            .children()
-            .filter(|c| c.kind() == K::Param)
-            .filter_map(|p| {
-                let ty = p
-                    .children()
-                    .find(|c| crate::items::is_type_node(c.kind()))
-                    .map(Node::unparenthesized_type);
-                p.child(K::Ident).map(|name| (name, ty))
-            })
-            .collect();
         let mut logical = Vec::new();
-        self.components = vec![params.iter().map(|(name, _)| name.index()).collect()];
+        self.components = vec![
+            params
+                .iter()
+                .map(|(at, name, _)| name.unwrap_or(*at).index())
+                .collect(),
+        ];
         let part = |e: &mut Self, at: Node<'a>, w: Option<Node<'a>>, ty: Ty| match w {
             Some(w) => e.written_ty(w, ty),
             None => e.ty(at, ty),
         };
-        if let [(name, w)] = params[..] {
+        if let [(_, Some(name), w)] = params[..] {
             let ty = part(self, decl, w, ret)?;
             let local = self.declare(name, name.text(self.text), ty, false);
             self.components.clear();
@@ -2284,15 +2313,18 @@ impl<'a> Emit<'a> {
             _ => {
                 // the result's own type says first why it is not emitted
                 self.ty(decl, ret)?;
-                return unsupported(named, "a result with names for parts it does not have");
+                return unsupported(list, "a result with names for parts it does not have");
             }
         };
         let leading = self.leading_results(f)?;
         let mut tys = Vec::new();
         let mut locals = Vec::new();
-        for (r, ((name, w), ty)) in params.into_iter().zip(parts).enumerate() {
+        for (r, ((at, name, w), ty)) in params.into_iter().zip(parts).enumerate() {
             let ty = part(self, decl, w, ty)?;
-            let local = self.declare(name, name.text(self.text), ty, false);
+            let local = match name {
+                Some(name) => self.declare(name, name.text(self.text), ty, false),
+                None => self.declare(at, "part", ty, false),
+            };
             // a logical result's type is logical, which elaboration checks
             if r < leading {
                 logical.push(local);
@@ -2409,9 +2441,6 @@ impl<'a> Emit<'a> {
         entry: Node<'a>,
         f: &'a FnSig,
     ) -> R<(t::LocalId, t::Mode, t::TyId)> {
-        if entry.child(K::If).is_some() {
-            return unsupported(entry, "a conditional entry");
-        }
         let Some(written) = entry
             .children()
             .find(|c| crate::items::is_type_node(c.kind()))
@@ -3110,8 +3139,6 @@ impl<'a> Emit<'a> {
                 && entry.proof
             {
                 out.push(t::Entry::Given(Box::new(self.expr(given)?)));
-            } else if entry.conditional {
-                return unsupported(n, "a call of a function with a conditional entry");
             } else if entry.proof {
                 out.push(t::Entry::Hole);
             } else {
@@ -3148,14 +3175,8 @@ impl<'a> Emit<'a> {
                 };
                 let explicit = written.and_then(|arg| self.permission_local(arg));
                 if let (Some(arg), None) = (written, explicit) {
-                    let passed = self.argument(arg, e.mode)?;
-                    let mut paths = vec![];
-                    if e.mode == Mode::Shr && entry.label.is_none() {
-                        self.shared_parts(e.ty, ty, &mut vec![], &mut |ty, path| {
-                            paths.push((ty, path.to_vec()))
-                        });
-                    }
-                    self.pass_parts(passed, &paths, &mut out)?;
+                    let parts = (e.mode == Mode::Shr && entry.label.is_none()).then_some(e.ty);
+                    self.pass_written(arg, e.mode, ty, parts, &mut out)?;
                     continue;
                 }
                 let mut emit = |ty, path: &[(t::TyId, u32)]| {
@@ -3187,6 +3208,26 @@ impl<'a> Emit<'a> {
             return None;
         };
         self.local_index.get(&local.decl).copied()
+    }
+
+    /// Pass the written entry `arg` in mode `m`, which is no local. `parts`
+    /// is the declared type of the entry whose shared parts the callee takes.
+    fn pass_written(
+        &mut self,
+        arg: Node<'a>,
+        m: Mode,
+        ty: t::TyId,
+        parts: Option<Ty>,
+        out: &mut Vec<t::Entry>,
+    ) -> R<()> {
+        let passed = self.argument(arg, m)?;
+        let mut paths = vec![];
+        if let Some(declared) = parts {
+            self.shared_parts(declared, ty, &mut vec![], &mut |ty, path| {
+                paths.push((ty, path.to_vec()))
+            });
+        }
+        self.pass_parts(passed, &paths, out)
     }
 
     /// Pass the written entry `arg`, or, where the callee takes the parts
@@ -3472,6 +3513,13 @@ impl<'a> Emit<'a> {
         {
             self.loop_binds = Some((e.index(), list));
         }
+        // `let r # (e) = p(x);` names what the call through `p` gives
+        if let (Some(e), Some(list)) = (init, s.child(K::PermBinds))
+            && let call = crate::check::outermost_call(e)
+            && self.pointer_callee(call).is_some()
+        {
+            self.pointer_binds = Some((call.index(), list));
+        }
         let (pat, init) = if let Some(b) = els {
             let value =
                 init.ok_or_else(|| Unsupported::new(b.index(), "a let-else without a value"))?;
@@ -3480,6 +3528,9 @@ impl<'a> Emit<'a> {
         } else {
             self.plain_let(s, pattern, init)?
         };
+        if let Some(e) = &init {
+            self.name_passed_on(e.node.0)?;
+        }
         let els = match els {
             Some(b) => Some(self.block(b)?),
             None => None,
@@ -4420,6 +4471,20 @@ impl<'a> Emit<'a> {
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if let Some(at) = self.returns.iter().position(|&r| r == n.index()) {
+            self.returns.swap_remove(at);
+            let value = self.value(n)?;
+            let never = self.intern(t::Ty::Never);
+            if value.ty == never {
+                return Ok(value);
+            }
+            return Ok(t::Expr {
+                node: value.node,
+                ty: never,
+                role: t::Role::Runtime,
+                kind: t::ExprKind::Return(Some(Box::new(value))),
+            });
+        }
         // parentheses change nothing of what stands in them
         if n.kind() == K::ParenExpr
             && let Some(inner) = n.children().find(|c| !c.is_token())
@@ -4440,7 +4505,7 @@ impl<'a> Emit<'a> {
         {
             return self.expr(inner);
         }
-        if crate::check::is_entries_after_value(n) && self.returns(n) {
+        if self.return_tails.contains(&n.index()) {
             return self.giving(n);
         }
         // `v # (p)` ending a loop's `else` block: `v`, and the loop's
@@ -4825,7 +4890,14 @@ impl<'a> Emit<'a> {
                         .get(&n.index())
                         .is_some_and(|&t| matches!(self.view.kind(t), Kind::FnPtr(..))) =>
                 {
-                    t::ExprKind::FnItem(self.any_callee(n)?.1)
+                    let (sig, callee) = self.any_callee(n)?;
+                    if !self.addressable(sig) {
+                        return unsupported(
+                            n,
+                            "the address of a function that names one entry of several permissions",
+                        );
+                    }
+                    t::ExprKind::FnItem(callee)
                 }
                 _ => match self.variant_def(n) {
                     Some(Def::Item(id))
@@ -4877,7 +4949,11 @@ impl<'a> Emit<'a> {
                     self.operator_member_call(n, &[base, index])?
                 }
             }
-            K::MatchExpr => self.match_expr(n)?,
+            K::MatchExpr => {
+                let kind = self.match_expr(n)?;
+                self.branches_pass_on(n.index(), &kind);
+                kind
+            }
             K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
                 let (base, field) = self.field_step(n)?;
@@ -4915,8 +4991,12 @@ impl<'a> Emit<'a> {
                 };
                 t::ExprKind::Repeat { value, len }
             }
-            K::Block => t::ExprKind::Block(self.block(n)?),
-            K::IfExpr => self.if_expr(n)?,
+            K::Block => t::ExprKind::Block(self.passing_block(n)?),
+            K::IfExpr => {
+                let kind = self.if_expr(n)?;
+                self.branches_pass_on(n.index(), &kind);
+                kind
+            }
             K::WhileExpr => {
                 let Some((cond, body, els)) = n.conditional_parts() else {
                     return unsupported(n, "a `while` with no body");
@@ -5008,10 +5088,8 @@ impl<'a> Emit<'a> {
             K::ReturnExpr => {
                 let value = match n.children().find(|c| !c.is_token()) {
                     Some(v) => {
-                        let was = self.return_value.replace(v.index());
-                        let v = self.value(v);
-                        self.return_value = was;
-                        Some(Box::new(v?))
+                        self.note_returns(v);
+                        Some(Box::new(self.value(v)?))
                     }
                     None => None,
                 };
@@ -5204,13 +5282,20 @@ impl<'a> Emit<'a> {
         if !matches!(call.kind(), K::CallExpr | K::MethodCall) {
             return unsupported(n, "`#` after something that is not a call");
         }
-        let Some(target) = self.body.calls.get(&call.index()).map(|c| c.function) else {
-            return unsupported(call, "a call the compiler could not resolve");
-        };
-        let sig = &self.sigs.fns[target.0 as usize];
-        let slots = match crate::check::contract_inputs(n, self.text, sig) {
-            Ok(slots) => slots,
-            Err(why) => return unsupported(n, why),
+        let slots = if self.pointer_callee(call).is_some() {
+            let Some(list) = n.child(K::Args) else {
+                return unsupported(n, "`#` entries with wrong labels");
+            };
+            crate::check::exprs(list).into_iter().map(Some).collect()
+        } else {
+            let Some(target) = self.body.calls.get(&call.index()).map(|c| c.function) else {
+                return unsupported(call, "a call the compiler could not resolve");
+            };
+            let sig = &self.sigs.fns[target.0 as usize];
+            match crate::check::contract_inputs(n, self.text, sig) {
+                Ok(slots) => slots,
+                Err(why) => return unsupported(n, why),
+            }
         };
         let was = self.givens.replace((call.index(), slots));
         let e = self.expr(call);
@@ -5321,7 +5406,7 @@ impl<'a> Emit<'a> {
             let name = self.named_links(n, &links)?;
             return Ok(t::ExprKind::IfLet {
                 links,
-                then: self.block(then)?,
+                then: self.passing_block(then)?,
                 els: match els {
                     Some(e) => Some(Box::new(self.expr(e)?)),
                     None => None,
@@ -5340,7 +5425,7 @@ impl<'a> Emit<'a> {
         };
         Ok(t::ExprKind::If {
             cond: Box::new(cond_e),
-            then: self.block(then)?,
+            then: self.passing_block(then)?,
             els: match els {
                 Some(e) => Some(Box::new(self.expr(e)?)),
                 None => None,
@@ -5366,6 +5451,7 @@ impl<'a> Emit<'a> {
     /// key `K` names, the pattern and the body. Only the outer parentheses
     /// of the head make a tuple of places, as the typer reads it.
     fn using_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let first = self.locals.len();
         let values = crate::check::exprs(n);
         let [head, body, ..] = values[..] else {
             return unsupported(n, "a `using` block with no head or body");
@@ -5488,8 +5574,11 @@ impl<'a> Emit<'a> {
             Some(p) => Some(self.pattern(p)?),
             None => None,
         };
-        let mut body = self.block(body)?;
+        let mut body = self.passing_block(body)?;
         body.stmts.splice(0..0, named);
+        let mut list = self.passing.remove(&body.node.0).unwrap_or_default();
+        list.retain(|p| self.outlives(p.ty, first));
+        self.pass_on(n.index(), list);
         Ok(t::ExprKind::Using { heads, pat, body })
     }
 
@@ -6048,21 +6137,35 @@ impl<'a> Emit<'a> {
         Ok(entries)
     }
 
-    /// Whether `v # (..)` at `n` returns `v` from the function: the body's
-    /// tail or the value of a `return` (`fn.contract.return`).
-    fn returns(&self, n: Node<'a>) -> bool {
-        self.return_value == Some(n.index())
-            || self
-                .returning
-                .and_then(|d| d.child(K::Block))
-                .and_then(crate::check::exit_tail)
-                .is_some_and(|t| t.index() == n.index())
+    /// Note each `v # (..)` that returns from the function where `e` does
+    /// (`fn.contract.return`). Where one stands inside `e`, each last
+    /// expression of `e` returns by itself, as they may give the entries in
+    /// different ways (`fn.contract.tail.branches`).
+    fn note_returns(&mut self, e: Node<'a>) {
+        let direct = if e.kind() == K::Block {
+            crate::check::block_tail(e)
+        } else {
+            Some(e)
+        };
+        let direct = direct.map(|d| d.index());
+        let mut last = Vec::new();
+        let mut inside = false;
+        crate::check::each_last(e, &mut |v| {
+            last.push(v.index());
+            if crate::check::is_entries_after_value(v) {
+                inside |= direct != Some(v.index());
+                self.return_tails.push(v.index());
+            }
+        });
+        if inside {
+            self.returns.extend(last);
+        }
     }
 
     /// `v # (p, ..)` returning `v`: one entry for each of the function's
     /// `gives`, a hole where none is written (`fn.contract.return`).
     fn giving(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let decl = self.returning.expect("returns() holds");
+        let decl = self.returning.expect("only a function returns");
         let entries: Vec<Node<'a>> = crate::items::contract_entries(decl, K::Gives).collect();
         let slots: Vec<Option<Node<'a>>> = if let Some(list) = n.child(K::Args) {
             list.children()
@@ -7391,39 +7494,11 @@ impl<'a> Emit<'a> {
             });
         }
         // through a function pointer (`fn.pointer.call`)
-        if let Some(f) = n.children().find(|c| !c.is_token())
-            && let Some(&ty) = self.body.exprs.get(&f.index())
-            && let Kind::FnPtr(params, _, ext) = self.view.kind(ty)
-        {
+        if let Some((f, params, ext)) = self.pointer_callee(n) {
             if ext {
                 return unsupported(n, "a call through an `extern fn` pointer");
             }
-            let modes: Vec<Mode> = self
-                .view
-                .list(params)
-                .iter()
-                .map(|&p| match self.view.kind(p) {
-                    Kind::Lent(_, true) => Mode::Mut,
-                    Kind::Lent(_, false) => Mode::Shr,
-                    _ => Mode::Val,
-                })
-                .collect();
-            let written: Vec<Node<'a>> = match n.child(K::Args) {
-                Some(list) => list.children().filter(|c| !c.is_token()).collect(),
-                None => Vec::new(),
-            };
-            if written.len() != modes.len() {
-                return unsupported(n, "a call with a different number of arguments");
-            }
-            let args = written
-                .into_iter()
-                .zip(modes)
-                .map(|(a, m)| self.argument(a, m))
-                .collect::<R<Vec<_>>>()?;
-            return Ok(t::ExprKind::CallPtr {
-                f: Box::new(self.value(f)?),
-                args,
-            });
+            return self.call_pointer(n, f, params);
         }
         let (sig, callee) = self.callee(n)?;
         let args_node = n
@@ -8673,7 +8748,9 @@ fn mentions_field(view: &View<'_>, t: Ty) -> bool {
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
             view.list(l).iter().any(|&t| mentions_field(view, t))
         }
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions_field(view, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            mentions_field(view, e)
+        }
         _ => false,
     }
 }
@@ -8707,12 +8784,15 @@ fn mentions_component(view: &View<'_>, t: Ty, depth: u32, r: u32) -> bool {
             .into_iter()
             .flat_map(|l| view.list(l))
             .any(|&t| mentions_component(view, t, depth, r)),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
             mentions_component(view, e, depth, r)
         }
         _ => false,
     }
 }
+
+/// A part of a written result list: the part, its name and its type.
+type ResultPart<'a> = (Node<'a>, Option<Node<'a>>, Option<Node<'a>>);
 
 struct Results {
     logical: Vec<t::LocalId>,

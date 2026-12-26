@@ -1544,6 +1544,7 @@ pub(crate) struct CheckedBody {
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
+    passed_names: Vec<crate::check::PassedName>,
     builtins: Vec<(u32, (crate::BuiltinOp, u32))>,
     /// each name of a `names!`, by position among the names
     strategy_names: Vec<(u32, FnId)>,
@@ -1710,6 +1711,18 @@ pub(crate) fn encode_body(
         .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
         .collect::<Option<_>>()?;
+    let passed_names = body
+        .passed_names
+        .iter()
+        .map(|p| {
+            Some(crate::check::PassedName {
+                form: node(p.form)?,
+                call: node(p.call)?,
+                position: p.position,
+                token: node(p.token)?,
+            })
+        })
+        .collect::<Option<_>>()?;
     let builtins = sorted(&body.builtins)
         .into_iter()
         .map(|(&call, &(op, arg))| Some((node(call)?, (op, node(arg)?))))
@@ -1812,6 +1825,7 @@ pub(crate) fn encode_body(
         calls,
         implementations,
         call_input_indices,
+        passed_names,
         builtins,
         strategy_names,
         props,
@@ -1851,6 +1865,7 @@ pub(crate) fn decode_body(
         locals,
         calls,
         call_input_indices,
+        passed_names,
         builtins,
         strategy_names,
         props,
@@ -2008,6 +2023,17 @@ pub(crate) fn decode_body(
         .into_iter()
         .map(|(index, inputs)| Some((node(index)?, inputs)))
         .collect::<Option<_>>()?;
+    let passed_names = passed_names
+        .into_iter()
+        .map(|p| {
+            Some(crate::check::PassedName {
+                form: node(p.form)?,
+                call: node(p.call)?,
+                position: p.position,
+                token: node(p.token)?,
+            })
+        })
+        .collect::<Option<_>>()?;
     let builtins = builtins
         .into_iter()
         .map(|(call, (op, arg))| Some((node(call)?, (op, node(arg)?))))
@@ -2033,6 +2059,7 @@ pub(crate) fn decode_body(
         calls,
         implementations,
         call_input_indices,
+        passed_names,
         builtins,
         names: strategy_names,
         props,
