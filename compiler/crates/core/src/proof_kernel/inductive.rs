@@ -27,8 +27,8 @@
 //! `T.proj#i` is field `i` (Lean's `Expr.proj`), what the recursor gives on
 //! a value that is not known to be a constructor's.
 
-use super::memo::Reach;
-use super::{Context, Definition, HashMap, Id, Kernel, Node, Result, Values};
+use super::{Context, Definition, HashMap, Id, Kernel, Node, Reach, Result, Values};
+use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
 use proverb_store::terms::Sym;
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,10 @@ pub(super) struct Places<'d> {
 
 impl<'d> Places<'d> {
     /// Those of `definitions` and of the `inductives` declared with them.
-    pub(super) fn new(definitions: &'d [Arc<Definition>], inductives: &'d [Inductive]) -> Self {
+    pub(super) fn new(
+        definitions: &'d LayeredVec<Arc<Definition>>,
+        inductives: impl Iterator<Item = &'d Inductive>,
+    ) -> Self {
         let definitions = definitions.iter().map(|d| d.name.as_str());
         let mut places = Self {
             of: definitions.zip(1..).collect(),
@@ -522,20 +525,7 @@ impl Kernel {
 
     /// Whether an admitted inductive declaration is a proposition.
     pub(super) fn is_prop(&self, t: &str) -> bool {
-        self.inductives.get(t).is_some_and(|a| a.is_prop())
-    }
-
-    /// Admit, in order, those of `inductives` that follow the definition
-    /// `after`, or precede every definition.
-    pub(super) fn admit_inductives_after(
-        &mut self,
-        inductives: &[Inductive],
-        after: Option<&str>,
-    ) -> Result<()> {
-        inductives
-            .iter()
-            .filter(|i| i.after.as_deref() == after)
-            .try_for_each(|i| self.admit_inductive(i))
+        self.inductives.get(t).is_some_and(|i| i.is_prop())
     }
 
     /// Whether `n` is an admitted definition.
@@ -561,16 +551,6 @@ impl Kernel {
             let declaration = self.inductive_of(n).unwrap_or(n);
             (places.of.get(declaration)).is_some_and(|at| *at > place)
         })
-    }
-
-    /// Take out an admitted inductive declaration, from a kernel that has
-    /// checked nothing with it.
-    pub(super) fn forget_inductive(&mut self, i: &Inductive) {
-        self.inductives.remove(&i.name);
-        self.inductive_types.remove(&i.name);
-        for c in &i.ctors {
-            self.ctor_of.remove(&c.name);
-        }
     }
 
     /// Check and add an inductive declaration (RFC 0031, RFC 0070).
@@ -649,6 +629,16 @@ impl Kernel {
             }),
         );
         Ok(())
+    }
+
+    /// Take an admitted type away. Nothing that stays may name it, and no
+    /// table may hold anything worked out while it was there.
+    pub(super) fn withdraw_inductive(&mut self, i: &Inductive) {
+        self.inductive_types.remove(&i.name);
+        self.inductives.remove(&i.name);
+        for c in &i.ctors {
+            self.ctor_of.remove(&c.name);
+        }
     }
 
     /// The type's constructors and the auxiliary types of its nested

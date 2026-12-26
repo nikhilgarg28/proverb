@@ -1,68 +1,72 @@
-//! What a path through a body writes (`elab.join`): for each local of an
-//! enclosing scope, which part of it. A join point lists those parts, so
-//! that a field no path writes keeps its value and what is known of it.
+//! What a path through a body has written so far (`elab.loop.writes`,
+//! `elab.join`): for each local, which parts of it and when. The top of a
+//! loop and a join point list what the paths that get there wrote on the way
+//! to them, so that a place none of those writes keeps its value and what is
+//! known of it.
 
 use proverb_core::chapter13 as c;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-#[derive(Clone, Default)]
+/// The writes of one path, or of several that met.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Writes {
-    /// The locals written as a whole.
-    whole: BTreeSet<String>,
-    /// The locals a field is written of, with the paths to those fields,
-    /// none below another. A local may be in `whole` too.
-    fields: BTreeMap<String, Vec<Vec<String>>>,
+    /// By local, the path of fields to each part written, which is empty for
+    /// all of it, with the time of its last write. A part below another one
+    /// here was written after it.
+    parts: BTreeMap<String, Vec<(Vec<String>, Time)>>,
 }
 
-/// The path to all of a local.
-pub(super) const WHOLE: &[Vec<String>] = &[vec![]];
+/// When a write was elaborated: a later write has a later time, on whichever
+/// path it is.
+pub(super) type Time = u64;
 
 impl Writes {
-    /// All of the local `x` is written.
-    pub fn whole(&mut self, x: String) {
-        self.whole.insert(x);
+    /// The part of the local `x` that `path` leads to is written.
+    pub fn write(&mut self, x: String, path: Vec<String>, time: Time) {
+        let parts = self.parts.entry(x).or_default();
+        parts.retain(|(q, _)| !q.starts_with(&path));
+        parts.push((path, time));
     }
 
-    /// The place `p` is written, a part of the local `x`: a write below a
-    /// field, into an element or a variant's payload, writes the field.
-    pub fn place(&mut self, x: String, p: &c::Place) {
-        let path = fields(p);
-        if path.is_empty() {
-            self.whole(x);
-        } else {
-            self.field(x, path);
-        }
+    /// The local `x` has ended.
+    pub fn end(&mut self, x: &str) {
+        self.parts.remove(x);
     }
 
-    fn field(&mut self, x: String, path: Vec<String>) {
-        let paths = self.fields.entry(x).or_default();
-        if !paths.iter().any(|q| path.starts_with(q)) {
-            paths.retain(|q| !q.starts_with(&path));
-            paths.push(path);
-        }
-    }
-
+    /// Those of another path too, with which this one meets, or which ran
+    /// before it.
     pub fn extend(&mut self, other: &Writes) {
-        self.whole.extend(other.whole.iter().cloned());
-        for (x, paths) in &other.fields {
-            for path in paths {
-                self.field(x.clone(), path.clone());
+        for (x, theirs) in &other.parts {
+            let Some(parts) = self.parts.get_mut(x) else {
+                self.parts.insert(x.clone(), theirs.clone());
+                continue;
+            };
+            for (path, time) in theirs {
+                match parts.iter_mut().find(|(q, _)| q == path) {
+                    Some((_, known)) => *known = (*known).max(*time),
+                    None => parts.push((path.clone(), *time)),
+                }
             }
         }
     }
 
     pub fn contains(&self, x: &str) -> bool {
-        self.whole.contains(x) || self.fields.contains_key(x)
+        self.parts.contains_key(x)
     }
 
-    /// The paths to what is written of the local `x`: [`WHOLE`] where that
-    /// is all of it.
-    pub fn paths(&self, x: &str) -> &[Vec<String>] {
-        if self.whole.contains(x) {
-            WHOLE
-        } else {
-            self.fields.get(x).map_or(&[], |paths| paths)
+    /// The parts of the local `x` written since the point whose writes are
+    /// `before`, none below another.
+    pub fn since(&self, before: &Writes, x: &str) -> Vec<Vec<String>> {
+        let old = before.parts.get(x).map_or(&[][..], Vec::as_slice);
+        let mut out: Vec<Vec<String>> = vec![];
+        for part in self.parts.get(x).into_iter().flatten() {
+            let (path, _) = part;
+            if !old.contains(part) && !out.iter().any(|q| path.starts_with(q)) {
+                out.retain(|q| !q.starts_with(path));
+                out.push(path.clone());
+            }
         }
+        out
     }
 }
 

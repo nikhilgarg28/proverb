@@ -1,0 +1,21 @@
+{
+  "question": "Can fibers of a pool share data that is made for one thread?",
+  "spec": [
+    "fiber.local",
+    "fiber.pool"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\nuse std::sync::LocalMutex;\n\nfn wrong(hits: LocalMutex<u32>) needs(&mut Suspend, &Spawn, &Abort) {\n    using fiber::pool(8) as mut p {\n        let _ = p.spawn([hits] || needs(&mut Suspend) { hits.set(1) }).or_abort();\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0150: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Send"
+  }
+}

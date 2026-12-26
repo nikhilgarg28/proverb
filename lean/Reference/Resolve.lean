@@ -1332,7 +1332,8 @@ partial def generics (n : Nat) : M Unit := do
         ty := !(c.w.logicalType d || match d with | .member => true | _ => false)
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   -- `gen.param.default.order`: no default mentions its own parameter or a
-  -- later one, and none is missing after the first
+  -- later one, and none is missing after the first. No list of arguments
+  -- writes the type of a closure, so its hidden parameter needs none.
   let decls := params.filterMap (fun p => f.child p "Ident")
   let mut defaulted := false
   for p in f.nodes g do
@@ -1349,7 +1350,9 @@ partial def generics (n : Nat) : M Unit := do
           | _ => false
       if let some (tok, _) := later then report "P0116" tok
       defaulted := true
-    | none => if defaulted then report "P0116" p
+    | none =>
+      let closure := (f.child p "Ident").any (isClosureGeneric <| f.text ·)
+      if defaulted && !closure then report "P0116" p
 
 /-- Parameters in order: each type sees the parameters before it, and a
 name may not repeat (`P0101`). -/

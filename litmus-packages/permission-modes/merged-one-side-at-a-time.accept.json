@@ -1,0 +1,14 @@
+{
+  "question": "May a body use one side of a `Merged` after the other?",
+  "spec": [
+    "core.check.merged",
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\nfn write() needs(&mut Journal) {}\nfn clear() needs(&mut Cache) {}\npub fn each() needs(&mut Merged<Journal, Cache>) { write(); clear(); write(); }\n"
+  }
+}

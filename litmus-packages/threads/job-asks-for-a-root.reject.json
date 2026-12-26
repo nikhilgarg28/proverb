@@ -1,0 +1,20 @@
+{
+  "question": "Can a thread's job ask to be lent a permission that its starter only borrows?",
+  "spec": [
+    "thread.start"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::thread::{spawn, Thread};\n\nfn check(n: u32) needs(&Abort) { assert!(n < 9); }\n\nfn start(n: u32) -> Thread<()> needs(&Spawn, &Abort) {\n    spawn([n] || needs(&Abort) { check(n) }).or_abort()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0134: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Abort"
+  }
+}

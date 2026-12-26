@@ -6,39 +6,63 @@ use super::check::Chk;
 use super::error::{CoreError, Rule};
 use super::functions::Functions;
 use super::kernel::is_reserved;
-use super::{FnSig, Listed, LogicalTy, Program, Stmt, TyParam};
+use super::{
+    EnumDecl, FnSig, Impl, Listed, LogicalTy, Program, Stmt, StructDecl, TraitDecl, TyParam,
+};
 
 /// `Program.names`: refuses the first declaration that binds a kept name.
-pub(super) fn none_reserved(functions: &Functions, p: &Program) -> Chk<()> {
-    for (name, sig) in functions.signatures() {
-        check(name, |f| signature(sig, f))?;
+/// Those of a checked `library`, with which the program begins, are not
+/// looked at again.
+pub(super) fn none_reserved(
+    functions: &Functions,
+    p: &Program,
+    library: Option<&Program>,
+    threads: usize,
+) -> Chk<()> {
+    let known = |count: fn(&Program) -> usize| library.map_or(0, count);
+    for (name, sig) in functions.signatures(known(|p| p.fns.len())) {
+        function(name, sig)?;
     }
-    for (name, body) in functions.named_bodies() {
-        check(name, |f| statement(body, f))?;
-    }
-    for d in &p.structs {
-        check(&d.name, |f| {
-            type_params(&d.type_params, f);
-            typed(&d.indices, f);
-        })?;
-    }
-    for d in &p.enums {
-        check(&d.name, |f| type_params(&d.type_params, f))?;
-    }
-    for t in &p.traits {
-        check(&t.name, |f| {
-            t.params.iter().for_each(|x| f(x));
-            typed(&t.indices, f);
-            t.members.iter().for_each(|m| signature(&m.1, f));
-        })?;
-    }
-    for i in &p.impls {
-        check(&i.r#trait, |f| {
-            type_params(&i.type_params, f);
-            typed(&i.indices, f);
-        })?;
-    }
-    Ok(())
+    let bodies: Vec<_> = functions.named_bodies(library).collect();
+    proverb_work::try_for_each_index(bodies.len(), threads, |i| body(bodies[i].0, bodies[i].1))?;
+    (p.structs.iter().skip(known(|p| p.structs.len()))).try_for_each(structure)?;
+    (p.enums.iter().skip(known(|p| p.enums.len()))).try_for_each(enumeration)?;
+    (p.traits.iter().skip(known(|p| p.traits.len()))).try_for_each(interface)?;
+    (p.impls.iter().skip(known(|p| p.impls.len()))).try_for_each(implementation)
+}
+
+pub(super) fn function(name: &str, sig: &FnSig) -> Chk<()> {
+    check(name, |f| signature(sig, f))
+}
+
+pub(super) fn body(name: &str, body: &Stmt) -> Chk<()> {
+    check(name, |f| statement(body, f))
+}
+
+pub(super) fn structure(d: &StructDecl) -> Chk<()> {
+    check(&d.name, |f| {
+        type_params(&d.type_params, f);
+        typed(&d.indices, f);
+    })
+}
+
+pub(super) fn enumeration(d: &EnumDecl) -> Chk<()> {
+    check(&d.name, |f| type_params(&d.type_params, f))
+}
+
+pub(super) fn interface(t: &TraitDecl) -> Chk<()> {
+    check(&t.name, |f| {
+        t.params.iter().for_each(|x| f(x));
+        typed(&t.indices, f);
+        t.members.iter().for_each(|m| signature(&m.1, f));
+    })
+}
+
+pub(super) fn implementation(i: &Impl) -> Chk<()> {
+    check(&i.r#trait, |f| {
+        type_params(&i.type_params, f);
+        typed(&i.indices, f);
+    })
 }
 
 fn check(decl: &str, names: impl FnOnce(&mut dyn FnMut(&str))) -> Chk<()> {

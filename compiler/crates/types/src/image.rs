@@ -1,10 +1,11 @@
-//! The standard library's signatures as the toolchain stores them. Its
-//! types and declarations keep their numbers, which are the same in every
-//! program. A file's signatures stored between builds are another matter:
-//! they are renumbered when they are read, and hold less (`replay`).
-
-use super::*;
-use std::collections::HashSet;
+//! Per-file shards import their types into another interner. A shipped
+//! prefix instead resumes its own numbering and has already run the
+//! declaration passes. Keep those outputs together with its signatures.
+use super::{
+    DeclStart, Diagnostic, FastMap, FileId, GenericKind, ItemId, Sigs, Ty, TypesPrefix, associated,
+    finite, identity, items, record, replay, ty,
+};
+use proverb_resolve::StdPrefix;
 use std::sync::Arc;
 
 /// What [`Sigs`] leaves out where it is written: all but the indices by
@@ -12,8 +13,9 @@ use std::sync::Arc;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Rest {
     held_inline: finite::HeldInline,
-    invalid_associated_traits: HashSet<ItemId>,
+    invalid_associated_traits: std::collections::HashSet<ItemId>,
     short_heads: associated::HeadIndex,
+    identities: identity::Index,
     foreign_aliases: record::ItemTable<Ty>,
     model_trait: Option<ItemId>,
     list_adt: Option<ItemId>,
@@ -33,6 +35,7 @@ impl Rest {
             held_inline,
             invalid_associated_traits,
             short_heads,
+            identities,
             foreign_aliases,
             interner,
             model_trait,
@@ -43,7 +46,7 @@ impl Rest {
             aliases,
             defaults,
             diags,
-            // written with `Sigs`
+            // written with `Sigs`, the functions as rows of their own
             self_requiring_traits: _,
             target: _,
             typed_trait: _,
@@ -56,11 +59,13 @@ impl Rest {
             values: _,
             props: _,
             interface_fns: _,
-            // written beside it
-            identities: _,
             // set by `items::Merged::done`
-            checked_programs: _,
+            solver: _,
             done_files: _,
+            done_fns: _,
+            // of a session's program, never of a library
+            pending: _,
+            report_reads: _,
             // made by `items::index_impls`
             impls_of: _,
             adt_methods: _,
@@ -72,6 +77,7 @@ impl Rest {
             held_inline: held_inline.clone(),
             invalid_associated_traits: invalid_associated_traits.clone(),
             short_heads: (**short_heads).clone(),
+            identities: identities.library().clone(),
             foreign_aliases: foreign_aliases.clone(),
             model_trait: *model_trait,
             list_adt: *list_adt,
@@ -87,59 +93,62 @@ impl Rest {
 }
 
 impl TypesPrefix {
-    /// The bytes [`LibrarySignatures::read`] takes.
-    pub fn write(&self) -> Option<Vec<u8>> {
+    /// Written once when building the toolchain image. The secondary
+    /// method indices are cheap to derive from the stored impls.
+    pub fn encode_library(&self) -> Result<Vec<u8>, postcard::Error> {
         let sigs = self.merged.signatures();
-        let tables = postcard::to_allocvec(&(sigs, &self.reports, Rest::of(sigs))).ok()?;
-        let identities = postcard::to_allocvec(&*self.identities).ok()?;
-        postcard::to_allocvec(&(tables, identities)).ok()
+        let rest = Rest::of(sigs);
+        let mut header = sigs.clone();
+        let functions = std::mem::take(&mut header.fns);
+        let mut bytes = postcard::to_allocvec(&(header, &self.reports, rest))?;
+        functions.write_image(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub fn function_image_work(&self) -> (usize, usize) {
+        self.merged.signatures().fns.image_work()
     }
 }
 
-/// The signatures of a stored library, read without its resolution so that
-/// the two can be read at the same time.
+/// Signatures decoded in parallel with the corresponding resolution tables.
+/// Only the loader of the same checked library can pair the two halves.
 pub struct LibrarySignatures {
     sigs: Sigs,
     reports: Vec<(FileId, Diagnostic)>,
 }
 
 impl LibrarySignatures {
-    /// The signatures written as `bytes`, or `None` when they are damaged.
-    pub fn read(bytes: &[u8]) -> Option<Self> {
-        type Tables = (Sigs, Vec<(FileId, Diagnostic)>, Rest);
-        let (tables, identities): (&[u8], &[u8]) = postcard::from_bytes(bytes).ok()?;
-        let (tables, identities) = std::thread::scope(|s| {
-            let identities = s.spawn(|| postcard::from_bytes::<identity::Identities>(identities));
-            let tables = postcard::from_bytes::<Tables>(tables).ok();
-            (tables, identities.join().ok().and_then(Result::ok))
-        });
-        let (mut sigs, reports, rest) = tables?;
-        sigs.interner.resume(rest.arena)?;
-        sigs.identities = Arc::new(identities?);
-        sigs.held_inline = rest.held_inline;
-        sigs.invalid_associated_traits = rest.invalid_associated_traits;
-        sigs.short_heads = Arc::new(rest.short_heads);
-        sigs.foreign_aliases = rest.foreign_aliases;
-        sigs.model_trait = rest.model_trait;
-        sigs.list_adt = rest.list_adt;
-        sigs.drop_trait = rest.drop_trait;
-        sigs.unreachable = rest.unreachable;
-        sigs.coherence_parameters = rest.coherence_parameters;
-        sigs.aliases = rest.aliases;
-        sigs.defaults = rest.defaults;
-        sigs.diags = rest.diags;
+    pub fn decode(bytes: bytes::Bytes) -> Option<Self> {
+        let ((mut sigs, reports, t), tail): ((Sigs, _, Rest), _) =
+            postcard::take_from_bytes(&bytes).ok()?;
+        if !sigs.fns.is_empty() {
+            return None;
+        }
+        sigs.fns = crate::function_table::Functions::open(bytes.slice_ref(tail))?;
+        sigs.interner.resume(t.arena)?;
+        sigs.held_inline = t.held_inline;
+        sigs.invalid_associated_traits = t.invalid_associated_traits;
+        sigs.short_heads = Arc::new(t.short_heads);
+        sigs.identities = Arc::new(identity::Identities::from_library(t.identities));
+        sigs.foreign_aliases = t.foreign_aliases;
+        sigs.model_trait = t.model_trait;
+        sigs.list_adt = t.list_adt;
+        sigs.drop_trait = t.drop_trait;
+        sigs.unreachable = t.unreachable;
+        sigs.coherence_parameters = t.coherence_parameters;
+        sigs.aliases = t.aliases;
+        sigs.defaults = t.defaults;
+        sigs.diags = t.diags;
         items::index_impls(&mut sigs);
         Some(Self { sigs, reports })
     }
 
-    /// The prefix of these signatures and `std`, which must be the library
-    /// that they were collected from.
-    pub fn beside(self, std: &proverb_resolve::StdPrefix) -> Option<TypesPrefix> {
+    pub fn bind(self, std: &StdPrefix) -> Option<TypesPrefix> {
         let Self { sigs, reports } = self;
-        let resolved = std.resolved();
         if sigs.target != std.target() {
             return None;
         }
+        let resolved = std.resolved();
         Some(TypesPrefix {
             end: DeclStart {
                 items: resolved.world.items.len(),
@@ -147,8 +156,53 @@ impl LibrarySignatures {
                 fns: sigs.fns.len(),
             },
             identities: sigs.identities.clone(),
+            sources: replay::LibrarySources::new(resolved),
             merged: items::Merged::done(sigs, resolved),
             reports,
         })
     }
+}
+
+#[test]
+fn typed_image_keeps_ids_and_reads_only_requested_functions() {
+    use crate::{
+        FnId,
+        record::{Dep, scoped},
+    };
+    let std = StdPrefix::organized(proverb_target::Target::host(), 1);
+    let clean = TypesPrefix::new(&std, 1);
+    let bytes = bytes::Bytes::from(clean.encode_library().unwrap());
+    assert!(LibrarySignatures::decode(bytes.slice(..bytes.len() - 1)).is_none());
+    let decoded = LibrarySignatures::decode(bytes)
+        .unwrap()
+        .bind(&std)
+        .unwrap();
+    let original = &clean.merged.signatures().fns;
+    let mut client = decoded.merged.signatures().fns.clone();
+    let n = original.len();
+    assert!(n > 1);
+    assert!(client.locations().eq(original.locations()));
+    assert_eq!(client.name(n - 1), original[n - 1].name);
+    let row = original[0].clone();
+    let (id, deps) = scoped(|| client.push(row));
+    assert_eq!(id, FnId(n as u32));
+    assert!(deps.is_empty());
+    let mut suffix = client.indexed_from(n);
+    assert_eq!(suffix.next().unwrap().0, n);
+    assert!(suffix.next().is_none());
+    drop(suffix);
+    assert_eq!(decoded.function_image_work(), (n, 0));
+    for i in [n, n - 1] {
+        let (_, deps) = scoped(|| &client[i]);
+        assert_eq!(deps, vec![Dep::Fn(FnId(i as u32))]);
+    }
+    assert_eq!(decoded.function_image_work(), (n, 1));
+    client[n].name.push('!');
+    assert_eq!(client[n - 1].name, original[n - 1].name);
+    assert_eq!(decoded.function_image_work(), (n, 1));
+    let flat = postcard::to_allocvec(&client).unwrap();
+    let copy: crate::function_table::Functions = postcard::from_bytes(&flat).unwrap();
+    assert_eq!(copy.len(), n + 1);
+    assert_eq!(copy[n].name, client[n].name);
+    assert_eq!(decoded.function_image_work(), (n, n));
 }

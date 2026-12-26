@@ -1,8 +1,8 @@
 //! A host launcher must never infer eligibility from an erased signature.
 use crate::Result;
-use proverb_core::chapter13 as c;
+use proverb_core::chapter13::{self as c, kernel::LibraryKernel};
 use proverb_erase::Program;
-use proverb_erase::chapter13::{Checked13, Erasure, Foreign, Specialization};
+use proverb_erase::chapter13::{Checked13, Erasure, Foreign, Policy};
 
 /// The erased program and its entry remain owned together and immutable. A
 /// cloned or independently modified IR cannot reuse this program's entry token.
@@ -66,21 +66,23 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
     pub fn erase(
         self,
         target: proverb_target::Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
         threads: usize,
     ) -> std::result::Result<Executable, proverb_erase::Error> {
-        self.erase_foreign(target, policy, threads, &Foreign::default())
+        self.erase_foreign(target, policy, threads, None, &Foreign::default())
     }
     /// Publish before issuing the immutable program/entry pair.
     pub fn erase_foreign(
         self,
         target: proverb_target::Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
         threads: usize,
+        library: Option<&LibraryKernel>,
         foreign: &Foreign,
     ) -> std::result::Result<Executable, proverb_erase::Error> {
-        let program =
-            Erasure::new(self.checked, target, policy)?.collect_foreign(threads, foreign)?;
+        let program = Erasure::new(self.checked, target, policy)?
+            .beside(library)
+            .collect_foreign(threads, foreign)?;
         let id = program
             .functions
             .iter()
