@@ -265,7 +265,12 @@ impl Canon<'_> {
                         ]))
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                tagged("asm", json!([asm.arch, asm.lines, registers]))
+                let memory = asm
+                    .memory
+                    .iter()
+                    .map(|m| Ok(json!([self.place(&m.place)?, m.written])))
+                    .collect::<Result<Vec<_>, String>>()?;
+                tagged("asm", json!([asm.arch, asm.lines, registers, memory]))
             }
             Stmt::End(l) => tagged("end", json!(l.0)),
             Stmt::SlotRelease(o) => tagged("slotRelease", self.operand(o)?),
