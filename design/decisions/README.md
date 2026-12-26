@@ -8,16 +8,20 @@ when it is out of date.
 | Decision | Date (UTC) | Rules or area | Aliases |
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
+| [`&A` can be viewed as `&B` and `&mut A` as `&mut B` without a copy, when the alignment of the types allows it](a-borrow-can-be-viewed-at-another-type.md) | 2026-12-23 16:42Z | `transmute.view`, `transmute.view.mut`, `transmute.view.try` | — |
 | [A program may write its own Corp, and the Corp says which claim owns each stored value, so that no program loses a value that may not be lost](a-corp-says-who-owns-each-value.md) | 2026-12-24 05:31Z | `corp.trait`, `corp.owns` | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
 | [`adopt` and `release` are declared once in foundation, for every Corp, and any module may call them](adopt-is-declared-once-for-every-corp.md) | 2026-12-23 06:29Z | `corp.adopt`, `env.birth` | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
+| [`repr(align(N))` takes a `const` parameter as well as a number](align-takes-a-const-parameter.md) | 2026-12-24 03:43Z | `layout.repr.align` | — |
+| [`repr(align(N))` is in the language and `repr(packed)` is not](align-yes-packed-no.md) | 2026-12-23 16:42Z | `layout.repr.align` | — |
 | [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
 | [An allocator names the Corp that adopts its memory as an associated type, `type Corp: Corp = Heap`; a container's cells are Shares at `A::Corp`, so containers keep one allocator parameter. Built after Heap-only Box and Vec](allocator-names-its-corp.md) | 2026-12-19 19:52Z | `corp.trait`, `mem.containers` | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [An allocator is named by what it is, `Malloc`, `Mimalloc` or `Jemalloc`, and no allocator belongs to the whole program; `Malloc` needs no import](allocators-are-named.md) | 2026-12-25 09:15Z, 16:10Z | `mem.alloc.malloc`, `mem.containers.allocator`, `mod.prelude` | — |
+| [A program with a struct whose `align` parameter is no power of two is not built](an-align-that-is-no-power-of-two-is-not-built.md) | 2026-12-24 05:56Z | `layout.repr.align` | — |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
 | [A const usize length in an array receiver is fixed by the array type](array-trait-lengths.md) | 2026-12-21 | gen.impl.coherence, ops.index, core.check.trait | — |
@@ -105,6 +109,7 @@ when it is out of date.
 | [Elaboration does proof search and hole filling; the checker only checks; never run a costly analysis twice](elaboration-searches-checker-only-checks.md) | 2026-12-09 | elab, Core | D16 |
 | [Entry kind (perm or logical) computed after substitution; unknown kinds opaque (RFC 0071)](entry-kind-after-substitution.md) | 2026-12-13 01:32Z | Core | D70 |
 | [PROVISIONAL (agent, Worker C): an entry's exact type (`fn.contract.find`) is compared with the body's logical `let`s replaced by their values; `Deed::split` takes its proof `old === C::join(a, b)` in `needs`, as every litmus call writes it](entry-type-compared-with-logical-lets-replaced.md) | 2026-12-18 16:00Z | fn.contract.find, RFC 0080 D24 | — |
+| [An enum's tag is fixed with Rust's `repr(u8)` and `repr(C, u8)` and tag values; the two forms with an unclear layout are errors](enum-tags-are-fixed-with-rusts-reprs.md) | 2026-12-23 16:35Z | `layout.repr`, `layout.repr.tag` | — |
 | [A hole knows that equal snapshots have equal models: from `snap!(a) === snap!(b)`, `a === b` is a fact](equal-snapshots-give-equal-models.md) | 2026-12-23 09:59Z | `logic.hole.fact` | — |
 | [`_` knows that equal structs have equal fields: from `x === y`, `x.f === y.f` is a fact for a field that the goal or a fact reads](equal-structs-have-equal-fields.md) | 2026-12-25 17:30Z | `logic.hole.fact` (RFC 0141) | — |
 | [`==` faithful via `PartialEquiv`; custom `Model` impls honoured](equality-faithful-via-partial-equiv.md) | 2026-12-09 | ch07 | D23 |
@@ -231,7 +236,9 @@ when it is out of date.
 | [Numerals are values of bounded integer snapshot types in range (RFC 0068)](numerals-bounded-snapshot-values.md) | 2026-12-12 18:55Z | ch02 | D66 |
 | [`Place` and `Corp` obligations are logic members returning proofs (`load_ok`, `store_ok`, `books_empty`, ...), not contracts on hidden runtime members](obligations-are-logic-members.md) (superseded by [Access through claims](memory-access-goes-through-claims.md) (`Place` only)) | 2026-12-18 20:38Z | `corp.trait` | D165 |
 | [The decision register is one file per decision under `design/decisions/`, named by a descriptive slug instead of a sequential `Dn` number; the index is generated by `cargo xtask decisions` and checked; old numbers stay as aliases](one-file-per-decision.md) | 2026-12-18 20:40Z | process (AGENTS.md rule 10) | — |
+| [There is one `transmute`, which always needs the proof that the bytes are a value of the target; the compiler usually finds it, as from an integer to a float](one-transmute-that-always-needs-the-proof.md) | 2026-12-23 16:34Z | `transmute.value`, `transmute.proof` | — |
 | [The fields of `Goal` and `Proof` are private: a strategy reads a goal and combines steps, and only steps make a proof (for now)](only-steps-make-goals-and-proofs.md) | 2026-12-23 06:32Z | `logic.strategy.goal` (RFC 0101, S3) | — |
+| [A parameter that a contract names may be inferred from what the program writes, and never from the caller's scope](only-the-callers-scope-never-fixes-an-entry.md) | 2026-12-24 06:12Z | `fn.contract.determined`, `fn.contract.determined.gives` | — |
 | [Operator node is an explicit `Prim`](operator-node-is-explicit-prim.md) | 2026-12-09 | Core | D14 |
 | [Generic operators use RHS types to select a unique bound, preserve needs and gives, and bind only outermost proofs. Explicit proof arguments use method syntax.](operator-rhs.md) | 2026-12-19 06:05Z | Generic operators, method contracts | — |
 | [A proof of `p \|\| q` is split by hand with a match on `Or::Left @ a` and `Or::Right @ b`](or-is-split-by-a-match.md) | 2026-12-23 08:06Z | logic.prop.or | — |
@@ -250,6 +257,7 @@ when it is out of date.
 | [`Proof` class dropped; `Assurance` has `logic fn bound(p) -> Prop`; keep `@p` only](proof-class-dropped-assurance-bound.md) | 2026-12-09 | ch05 | D20 |
 | [An unannotated proof-closure parameter takes its type from the goal's `forall`](proof-closure-parameter-type-from-goal.md) | 2026-12-16 07:34Z | ch05 | D112 |
 | [Proofs at each exit; check std once as a package; Lean states Core rules as relations before code](proofs-at-each-exit-std-checked-once.md) | 2026-12-08 | ch13, Lean | D5 |
+| [Proofs know the target's byte order, as they know its pointer width](proofs-know-the-byte-order.md) | 2026-12-23 16:43Z | `bytes.order`, `types.target.proofs` | — |
 | [A proof of a declared proposition is used only to prove propositions, never to compute a value](proofs-only-prove-propositions.md) | 2026-12-13 02:41Z | core.decl.prop, logic.prop.match.proof | — |
 | [A proposition refers to itself only as a whole `&&` part of an arm, possibly under `forall` or on the right of `==>`](proposition-self-reference-is-a-whole-part.md) | 2026-12-13 02:46Z | logic.prop.decl.recursive | — |
 | [`prove!(_) by e` proves whatever is due at its place](prove-of-a-hole-asks-for-what-is-due.md) | 2026-12-23 06:17Z | `logic.prove.due` (RFC 0101, S2) | — |
@@ -261,6 +269,7 @@ when it is out of date.
 | [Nikhil: `RefMut<k, T>` has a model: the model of its referent when it was made (a logical field, like `Ref`'s `captured`), so `LendingMut`'s `entered` says the reference began as the lent place](refmut-keeps-its-starting-model.md) | 2026-12-19 06:33Z | ch10 `life.lend`, `life.shared-model`; `std::lifetime::RefMut`, `begin_mutable`, `LendingMut::entered` | — |
 | [Decision 7: reject unreachable statements everywhere (P0255, `ops.reachable`)](reject-unreachable-statements.md) | 2026-12-15 19:05Z | ch06 | D87 |
 | [The compiler has no optimization layer of its own between checked Core and the backends; lowering gives LLVM the proved facts, and complexity is added later](release-pipeline-has-no-shared-rewrite-layer.md) | 2026-12-23 06:56Z | compiler pipeline, release optimization | — |
+| [`#[repr(C)]` fixes a type's layout only; `extern struct` has that layout and says that values may cross to C](repr-c-fixes-layout-extern-struct-crosses-to-c.md) | 2026-12-23 10:10Z | `layout.repr`, `layout.repr.c`, `trust.layout` | — |
 | [PROVISIONAL (agent): Keep a linear allocation receipt separate from the interval of bytes](return-receipt.md) | 2026-12-21 | `heap.bytes`, `corp.adopt`, `mem.alloc.trait`, `heap.grants` | — |
 | [Once the statement is gone, `rewrite` is a reserved word, and using it is P0017 with what to write instead; it can become a name later](rewrite-becomes-a-reserved-word.md) | 2026-12-24 07:38Z | `syntax.lex.rewrite`, `syntax.lex.names` (RFC 0120, W3) | — |
 | [`rewrite` goes at once: the repository is converted first and one build removes the statement, with no period in which both ways work](rewrite-goes-without-a-transition.md) | 2026-12-24 07:38Z | `logic.rewrite`, `syntax.stmt` (RFC 0120, W4) | — |
@@ -350,11 +359,14 @@ when it is out of date.
 | [Three trusted functions with checked bodies make references to parts: `project_ref`, `project_mut` and `split_mut`; no others](three-trusted-projections.md) | 2026-12-23 04:26Z | `life.rules`, `life.project`, `life.project.exclusive`, `life.split`, `mod.std.trusted.checked`, `core.check.accessor-def` | — |
 | [Nikhil: a trait value that carries a permission is an ordinary trait value whose hidden type is Phantom (built with AnyMk, opened with OpenAny, Phantom when its body and every binder bound are Phantom, so it erases). Core's held trait-value forms (AnyHold, take/put of an Any) are deleted and the dyn-held litmus cases rewritten](trait-value-carrying-permission-is-phantom.md) | 2026-12-18 08:29Z | Core core.any.held; RFC 0080 slice 5 | — |
 | [Trait values: RFCs 0012, 0053, 0022, 0057, 0059 accepted; one bound per trait sorted by declaration; Core carries hidden types](trait-values-rfcs-accepted.md) | 2026-12-10 | ch23, ch25 | D51 |
+| [A type is transmuted only when its author derives `IntoBytes`, `TryFromBytes` or `FromBytes`, and the compiler checks that the layout allows it](transmute-needs-a-derive.md) | 2026-12-23 10:11Z | `bytes.class`, `bytes.class.derive` | — |
+| [`transmute` is a method whose target type is written or inferred](transmute-target-is-written-or-inferred.md) | 2026-12-24 06:12Z | `transmute.value`, `transmute.view` | — |
 | [RFC 0002 try blocks and `?` built together; char snapshot carries `n <= 0x10FFFF` (RFC 0078)](try-blocks-and-char-range.md) | 2026-12-13 23:45Z | ch18, ch02 | D79 |
 | [Try's view is `ModelOf<Self> -> ModelOf<Branch<..>>`; logic reads values as models, no snapshot constructors](try-view-over-models.md) (superseded by [each-type-states-what-try-proves](each-type-states-what-try-proves.md) (the `view` member only)) | 2026-12-14 01:10Z | ch18, ch05 | D80 |
 | [Tuple comparison impls written in std for a fixed arity range; no per-build generation (RFC 0064)](tuple-comparisons-written-in-std.md) | 2026-12-12 07:05Z | std | D62 |
 | [Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast](tuple-partial-cmp-written-proofs.md) | 2026-12-13 17:34Z | search, std | D78 |
 | [A tuple of borrowed places may carry proofs about them](tuples-of-places-carry-proofs.md) | 2026-12-25 | values.place.tuple, core.check.place-tuple | — |
+| [A hole has two steps for a goal that bytes are valid: any bytes for a `FromBytes` type, and the condition on the number for `bool`, `char` and tag-only enums](two-steps-of-a-hole-prove-that-bytes-are-valid.md) | 2026-12-23 16:45Z | `transmute.proof`, `logic.hole.laws` | — |
 | [Type records (Swift-style) for drop glue](type-records-for-drop-glue.md) | 2026-12-09 | erase | D17 |
 | [Proofs know the size and alignment of every type without type parameters, computed from its fields; field order and offsets stay unknown without a `repr` (reverses [D150](default-layout-opaque.md) for size and alignment)](type-sizes-are-computed-in-proofs.md) | 2026-12-23 09:30Z | `mach.value`, `mach.value.size` | — |
 | [The typed-memory layer of the machine model is written as definitions in Proverb logic inside `foundation`, and its laws are proved there; no memory lemma is trusted](typed-memory-in-proverb-logic.md) | 2026-12-19 01:00Z | `mach.model`, `corp.trait`, `place.trait` | — |

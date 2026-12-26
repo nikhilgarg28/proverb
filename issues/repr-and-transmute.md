@@ -222,3 +222,10 @@ without it (`transmute/two-bools-by-hand`, `transmute/view-slice` and the packag
 `transmute/enum-value`). Nothing of RFC 0111 is built, so their new proofs were
 tried with stand-ins: the strategies on main's compiler at 72ff69a1c, and the steps
 that compute a size on the compiler of PR 463. No rule or choice changes.
+
+### 2026-12-26, `foundation` and `align(..)` are on main
+Every rule that RFC 0111 amends still has the text it quotes. One thing for the
+build: `array_part` and `transmute/two-bools-by-hand` index the snapshot of an array,
+`s[0]` with `s: Snap<[u8; 2]>`, for the snapshot of an element. Main's type checker
+gives that the type `<Snap<[u8; 2]> as Index<usize>>::Output` and refuses it as a
+`Snap<u8>` (P0200).
