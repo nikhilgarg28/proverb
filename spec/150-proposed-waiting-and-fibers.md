@@ -268,9 +268,10 @@ permission or a tuple of them, and `()` where a scope needs nothing:
 | `NeedsMut` | with `&mut` | the body may use it too |
 | `Holds` | with `&mut` | the block holds it, so the body cannot use it |
 
-`During` and `DuringMut` also have a type `Body`, since their `Held` is that of the key. `enter`
-gives a `Body` after the `Held`, and `exit` takes it back in that place. The block keeps it in
-between as it keeps a `Held` (`ops.using.deed`), and lends it to the body with `&mut` only.
+`During` and `DuringMut` also have a type `Body`, since the permission of their block is that of
+the key (`ops.using.period`). A `Body` is the first entry that `enter` gives and the first that
+`exit` needs. The block keeps it in between as it keeps a `Held` (`ops.using.deed`), and lends it
+to the body with `&mut` only.
 
 `enter` and `exit` list the three of the table after what they have today, in the order given
 here. An implementation states each type and repeats it in the two signatures

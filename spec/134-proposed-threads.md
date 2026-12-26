@@ -36,9 +36,10 @@ r[corp.apart]
 A Corp says which accesses each stake allows: `allows(x, l, a)` holds when the stake `x` allows
 the access `a`, a plain read, a plain write or an atomic step, at the location `l`. An
 implementation proves that `reads`, `writes` and `stores` (`corp.trait`) hold only for accesses
-that the stake allows, and that no exchange adds an access: what a stake is exchanged for allows
-no access that the stake does not. It also states the type `Corp::Reach`, which every Holding and
-Claim of the Corp has as a part:
+that the stake allows, that the stake which a retire takes back allows a plain write of every byte
+of the block, and that no exchange adds an access: what a stake is exchanged for allows no access
+that the stake does not. It also states the type `Corp::Reach`, which every Holding and Claim of
+the Corp has as a part:
 
 - With `Reach = ()` it proves that two stakes which are valid together never allow two conflicting
   accesses. Its claims may then move to another thread, and nothing else is asked of a Corp for
@@ -68,36 +69,43 @@ when the stake `d` may lie with the value `v` at `l`. Every atomic write leaves 
 there, its *deposit*, which no thread has until a step takes it. The books say nothing of the
 value at such a location, because a thread learns it only by a step of its own.
 
-An atomic step at `l` takes a claim to a stake `x` that allows it, and leaves a claim to a stake
-`y`. The caller proves what follows for every value `v` of the location's type and every deposit
-`d` with `brings(l, v, d)` that is valid together with `x`. It may assume nothing else of the
-value there, and nothing of the value at another such location.
+Where a deposit at `l` owns something (`corp.owns`), an implementation proves that the books have
+a stake which is in no deposit and allows a step at `l`. So nobody can give up the last right to a
+place in the same step that leaves something of value there.
+
+An atomic step at `l` uses a claim to a stake `x` that allows it. The claim is given to the step,
+or only lent to it with `&`. The caller proves what follows for every value `v` of the location's
+type and every deposit `d` with `brings(l, v, d)` that is valid together with `x`. It may assume
+nothing else of the value there, and nothing of the value at another such location.
 
 - Before the step, an exchange that the Corp allows (`corp.trait`) makes of `x` a part that is
-  *kept* and a part that is *sent*.
+  *kept* and a part that is *sent*. Of a claim that is only lent, all is kept.
 - A step that reads and writes in one, and writes `w`, makes of `d` and what is sent a part that
   is *taken* and a new deposit `d2` with `brings(l, w, d2)`, again by such an exchange.
 - A `store` of `w` makes its deposit of what is sent alone and takes nothing. Nobody can take `d`
-  any more, so the caller proves that `d` owns nothing (`corp.owns`).
+  any more, so the caller proves that `d` owns nothing.
 - A step that only loads sends nothing and leaves `d` as it is. What it takes is a copy of the
   part of `d` that is equal to itself joined with itself.
-- `y` is what is kept, joined with what is taken.
+- The caller then has a claim to what is kept, joined with what is taken. If its claim was only
+  lent, it gets a new one, to what is taken.
 
 What the threads pass on this way needs an order:
 
-- If something is sent, the step is a release: `Release`, `AcqRel` or `SeqCst`, or a `Relaxed` one
+- If something is sent, the step is a release: `Release`, `AcqRel` or `SeqCst`, or a weaker one
   after a `fence` with one of these orders by the same thread, which had what it sends at the
   fence and has not used it since.
-- If something is taken, the step is an acquire: `Acquire`, `AcqRel` or `SeqCst`, or a `Relaxed`
-  one, where what is taken can be used only after a `fence` with one of these orders by the same
-  thread.
-- What goes from `d` straight to `d2` needs neither. Nor does a stake that *adds no access*:
-  joined with any stake that is valid with it, it allows only what that stake allows alone. So a
-  count may be changed with `Relaxed`, as `Arc::clone` does.
+- If something is taken, the step is an acquire: `Acquire`, `AcqRel` or `SeqCst`, or a weaker one,
+  where what is taken can be used, in a step or in a proof, only after a `fence` with one of these
+  orders by the same thread.
+- What is taken needs no order if it says nothing that `x` does not. That is so when, joined with
+  `x`, it allows only what `x` allows, and each stake that may lie at another location of the Corp
+  and is valid together with `x` is valid together with both. So `Arc::clone`, which is lent one
+  owner's claim and takes another one, is `Relaxed`.
+- What goes from `d` straight to `d2` needs no order.
 
-A thread whose stake leaves no valid stake beside it that allows an access to `l` may use `l` with
-plain accesses, and with no order takes and leaves the deposit as a step that reads and writes in
-one does.
+A thread whose stake allows a plain write of `l` may use `l` with plain accesses. It takes and
+leaves the deposit as a step that reads and writes in one does, and needs no order for it, since
+every other thread has given up its right to `l` before.
 
 `SeqCst` gives a proof what `AcqRel` gives. A protocol that rests on one order of the steps at
 several locations, such as a lock of two flags where each thread sets one and then reads the
@@ -176,17 +184,26 @@ of a lent thread could leave its block inside one. Code that is given a job back
 `job.run<t>()`, with a `Current<t>` and a `Suspend` of its own.
 
 r[fn.closure.generics]
-A closure may name the generic parameters of the method that it implements, in angle brackets at
-the start of its parameter list: `|<t>|`, or `|<t>, x|`. There are as many names as the method has
-parameters, in the same order, and each has the kind and the bounds that the method states. The
-body may use them, and so may the types of the closure's entries. Where no bound says which trait
-the closure implements, such names are an error, as they are in a closure type.
+A closure may name the generic parameters of the method that it implements, in angle brackets
+between its captures and its parameters: `[n]<t> |x| ..`. The list of captures is then always
+written, as `[]` where there are none, because an expression that begins with `<` is a qualified
+path. Where a list, such names and a complete list of parameters follow each other at the start of
+an expression, they are read as a closure, before any reading as an array and comparisons
+(`syntax.closure.direct`). There are as many names as the method has parameters, in the same
+order, and each has the kind and the bounds that the method states. A bound may be written too,
+and is then the method's. The body may use the names, and so may the types of the closure's
+parameters and the entries of its `needs`. Where no bound says which trait the closure implements,
+such names are an error, as they are in a closure type.
 
 ```proverb
 fn draw<t: ThreadId>(n: u32) needs(&Current<t>) { .. }
 
-spawn([n] |<t>| draw<t>(n))          // the `t` of the new thread
+spawn([n]<t> || draw<t>(n))          // the `t` of the new thread
 ```
+
+Each call of the closure says anew what they stand for. They are no part of the closure's type, so
+what is lent for a call alone, as in `[ten]<k> |x: Ref<k, u32>| x.get() < ten`, does not keep the
+closure in any block.
 
 r[thread.current]
 `std::thread::Current<t>` is the right to do what has to be done on thread `t`, a logical value of
@@ -209,8 +226,9 @@ the process (`ops.abort`), with no destructor run on any thread, so `join` has n
 and a lock is never found held by a thread that is gone.
 
 When `main` returns, the process ends. A thread that still runs then is one that was given its own
-handle, by way of something shared. It can only keep that handle or wait for itself, so it never
-ends, and nothing that it holds is dropped or freed early.
+handle, by way of something shared. Its own result cannot hold the handle (`types.owner.circle`),
+so it can only keep it or wait for itself. It never ends, and nothing that it holds is dropped or
+freed early.
 
 r[thread.scoped]
 `spawn_scoped<k>(job)` starts a thread whose job may use what is lent for a lifetime `k`: the
@@ -271,8 +289,9 @@ static STATS: Stats = Stats { hits: 0, misses: 0 };     // each field is an `Ato
 The storage exists for the whole run, at one address, and nothing is allocated. `NAME` is the
 handle. It never changes, so `types.borrow.still` holds of it. A struct, a tuple or an array that
 has parts, all of which implement `Global`, does so too, and its `Start` has the parts' `Start`s.
-No code runs before `main` or at exit. An implementation outside std is `trusted` for the claim
-that its handle is all that reaches the storage.
+No code runs before `main` or at exit. Only the use of a static calls `at`, as only `using` calls
+`enter` (`ops.using.only`), so there is one handle to each storage. An implementation outside std
+is `trusted` for the claim that its handle is all that reaches the storage.
 
 r[static.shared.globals]
 Code that names a static of such a type needs `&Globals`, as `acquire` of a `static mut` does. A
@@ -282,11 +301,11 @@ r[static.shared.class]
 What a shared static or a `static mut` holds has a type with `Send` that may be dropped with no
 permission or with those of an allocator, as a `Vec` may once a `drop` can need one (RFC 0049). It
 is never dropped at exit. Any other type that is not `Discard`, such as a `Thread<R>` or a guard,
-is refused: nobody would be there to end it. It leads to no root permission (`types.owner`), so a
-function that lists only `&Globals` finds no `Abort` in a static. What a hidden type owns does not
-count here, where no method of its bounds gives something that leads to a root: a stored closure
-may own an `Abort`, which whoever stored it gave away, and nobody gets it out. The type of a plain
-static has `Send` too.
+is refused: nobody would be there to end it. It reaches no root permission (`types.class.send`),
+not even by a `Weak`, so a function that lists only `&Globals` finds no `Abort` in a static. What
+a hidden type reaches does not count here, where no method of its bounds gives or lends something
+that reaches a root: a stored closure may own an `Abort`, which whoever stored it gave away, and
+nobody gets it out. The type of a plain static has `Send` too.
 
 r[static.mut.shared]
 `static mut NAME: T = e;` is the static of RFC 0128, whose name stands for a `StaticMut<T>`.
@@ -322,8 +341,9 @@ element, and to every type that a permission in it is *over*. These are the type
 permission's type arguments. A `Holding` and a `Claim` (`corp.claim`) name what they own only in a
 logical argument. So each of them, and each permission that has one as a part, is over every type,
 unless the permission implements `foundation::marker::Over`. The one member of that trait is a
-proof that every value which the permission's stake owns (`corp.owns`) has a type among its type
-arguments.
+proof that every value to which the permission's stake *has a way* has a type among its type
+arguments. A stake has a way to a value that it owns (`corp.owns`), and to one that a deposit may
+own at a location where it allows a step (`mach.atomic.step`).
 
 A permission over a type is taken to be
 
@@ -332,13 +352,16 @@ A permission over a type is taken to be
   `foundation::marker::Still`.
 
 One that implements `foundation::marker::Bare` owns none of what it names and is left out. Each of
-the three has one member, a proof about the permission's Corp: that no other stake that is valid
-together with this one owns the value, that no claim lets its holder write the value while this
-one is lent, and that the stake owns nothing (`corp.owns`).
+the three has one member, a proof about the permission's Corp. For `Sole` it is that no other
+stake that is valid together with this one has a way to the value. For `Still` it is that while
+this one is lent, no claim lets its holder write or take the value. For `Bare` it is that the
+stake owns nothing, and that no deposit does either when every stake that is in no deposit belongs
+to a permission with `Bare`.
 
 `Box<T, A>` and `Vec<T, A>` are neither shared nor open. `Arc<T>` and `Rc<T>` are shared.
 `Mutex<T>`, `LocalMutex<T>`, `Once<T>` and an arena that is filled through `&` are open.
-`Receiver<T>` is both. `Weak<T>` and `Sender<T>` are bare.
+`Receiver<T>` and the handles `Thread<R>`, `ScopedThread<k, R>`, `Fiber<R>` and `ScopedFiber<k,
+R>` are both, over what they give. `Weak<T>` and `Sender<T>` are bare.
 
 r[types.owner.circle]
 A struct, an enum or a union is an error if a way leads from its declaration back to it that
@@ -348,11 +371,11 @@ declaration more than once.
 The check runs once over the declarations, as that of `types.decl.finite` does. A generic type
 holds its arguments as its declaration holds its parameters, and a parameter itself leads to
 nothing. An associated type leads to what the implementation for its type defines. One of a type
-parameter, such as `S::Link`, is looked up where a declaration fills `S` in. If looking up leads
-to itself with arguments that grow, the associated type leads to every type that an implementation
-of its trait defines for it. An implementation is a declaration too, and is an error if the type
-that it defines closes the way. So a type is refused if it could own itself, and there is nothing
-left to check in the code that uses it.
+parameter, such as `S::Link`, is looked up where a declaration fills `S` in. The associated type
+of a hidden type, and one whose look-up leads to itself with arguments that grow, leads to every
+type that an implementation of its trait defines for it. An implementation is a declaration too,
+and is an error if the type that it defines closes the way. So a type is refused if it could own
+itself, and there is nothing left to check in the code that uses it.
 
 ```proverb
 struct Node { next: Option<Arc<Mutex<Node>>> }                   // error: a node could own itself
@@ -472,7 +495,7 @@ parts of a location have no declaration, so asm code cannot use them.
 | Rule | Revision |
 |---|---|
 | `mach.model` | "Memory is sequential: one thread, no atomics" goes; `mach.thread` and `mach.race` say what holds instead |
-| `corp.trait` | an implementation also proves `corp.apart`, and states `brings` for the locations that atomic steps use |
+| `corp.trait` | an implementation also proves `corp.apart`, and for the locations that atomic steps use states `brings` and proves what `mach.atomic.step` asks of its books |
 | `corp.owns` | a store into a place that others own is allowed where the stored type does not lead back (`types.owner.circle`) |
 | `corp.claim` | a Holding and a Claim have the Corp's `Reach` as a part |
 | `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |
@@ -482,7 +505,7 @@ parts of a location have no declaration, so asm code cannot use them.
 | `static.mut.handle`, `static.mut.init` (RFC 0128) | "The program is sequential" goes, and `static.mut.shared` says why `acquire` is one step; the class is that of `static.shared.class` |
 | `fn.entry.roots`, `test.permissions` | an entry may have a logical parameter `t: ThreadId` and list `&Current<t>` and `&mut Suspend` |
 | `trust.abi.definition` | a defined `extern fn` may have such a parameter and these entries, and may take a root by value, a new one at each call |
-| `syntax.closure.needs`, `fn.closure.needs.about` (chapter 133) | the parameter list may begin with names in angle brackets, and an entry may mention them (`fn.closure.generics`) |
+| `syntax.closure.direct`, `fn.closure.needs.about` (chapters 91 and 133) | names in angle brackets may stand between the captures and the parameters, and an entry may mention them (`fn.closure.generics`) |
 | `gen.any.class` | a hidden type has `Send` unless its bound includes `?Send` |
 | `gen.any.construct` | the witness of a hidden type also satisfies `types.owner.hidden` |
 | the grammar of bounds (chapter 30) | `?Send` is written where `?Discard` is |

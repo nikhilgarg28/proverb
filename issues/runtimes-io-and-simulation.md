@@ -34,8 +34,10 @@ The owner hasn't seen these before the pull request:
 7. The machines of a simulation share the program's statics.
 8. `Driver`, `Read` and `Write` state `Needs` beside `NeedsMut`, for what is lent with `&`, such as the lifetime of bytes in memory.
 9. A policy keeps its fibers in `std::fiber::Queue`, which takes no memory of its own, so running out of it can't lose one.
-10. The job of `rt.start` and its result lead to no `Runtime`. Otherwise a runtime could be owned by its own fiber and be lost.
+10. The job of `rt.start` and its result reach no `Runtime`, not even by a weak handle, and no `ThreadLocal` holds one. Otherwise a runtime
+    could be owned by its own fiber and be lost.
 11. In a simulation each thread of a program is a real one, and one runs at a time.
+12. `sim::check` gives a failure that names the seed. Only a run that aborts ends the process.
 
 ### 2026-12-26, open
 

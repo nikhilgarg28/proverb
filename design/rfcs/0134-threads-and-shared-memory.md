@@ -17,7 +17,7 @@ fn both(a: u32, b: u32) -> (u32, u32) needs(&Spawn, &mut Suspend, &Abort) {
 }
 ```
 
-The language itself gains five things: steps of several threads in the machine model, a condition that every Corp proves, the class `Send`, a check that no type can own itself through a shared handle, and names for the generic parameters of a closure's method, `|<t>|`. `Mutex`, `Atomic`, `Arc` and the rest are std types that the language doesn't know.
+The language itself gains five things: steps of several threads in the machine model, a condition that every Corp proves, the class `Send`, a check that no type can own itself through a shared handle, and names for the generic parameters of a closure's method, `[n]<t> |x| ..`. `Mutex`, `Atomic`, `Arc` and the rest are std types that the language doesn't know.
 
 This is the first of three RFCs. [0150](0150-waiting-and-fibers.md) adds waiting, fibers and
 cancelling, [0151](0151-runtimes-io-and-simulation.md) runtimes, I/O and simulation. This one uses `Suspend` of 0150, the right
@@ -49,7 +49,7 @@ The cost is one allocation for each lock or atomic that is a field of something.
 ### What may go to another thread
 
 Nearly everything may. A type lacks `Send` only if it reaches `OneThread`, a std type without bytes, through its fields or through what
-it points to. So a `Box<Rc<u32>>` lacks it too. A library author who counts without atomics gets one in the handle by saying that the handle's rules hold on one thread only. One who writes a handle with a permission of their own says which types it may own (`Over`), since otherwise it is taken to own anything. Nobody else writes anything.
+it points to. So a `Box<Rc<u32>>` lacks it too. A library author who counts without atomics gets one in the handle by saying that the handle's rules hold on one thread only. One who writes a handle with a permission of their own says which types it may own or get at (`Over`), since otherwise it is taken to own anything. Nobody else writes anything.
 
 Generic code takes only types with `Send`, unless its parameter says `T: ?Send`. std says so nearly everywhere: a `Vec` holds
 anything, a `Mutex` only what may go to another thread.
@@ -63,10 +63,16 @@ has it is on that thread. Values stay free to travel, and only the calls that ca
 A job that makes such a call has to name its own thread, because the language never guesses a parameter that only a permission mentions:
 
 ```proverb-loose
-spawn([n] |<t>| draw<t>(n))
+spawn([n]<t> || draw<t>(n))
 ```
 
-`t` stands for the parameter of the method that the closure implements. The closure is generic in it, as a function `fn f<t>(..)` is, and each call says what it is. This works for every such trait.
+`t` stands for the parameter of the method that the closure implements. The closure is generic in it, as a function `fn f<t>(x)` is, and each call says what it is. This works for every such trait, and also gives closures that can be kept anywhere, because what a call lends them is no part of their type:
+
+```proverb-loose
+let b = Button { on_click: [ten]<k> |x: Ref<k, u32>| x.get() < ten };     // each click lends for that call only
+```
+
+A closure that captures nothing is then written `[]<t> || ..`, because `<t> ..` would begin as `<T as Trait>::f` does.
 
 ### Starting and joining
 
@@ -113,14 +119,16 @@ A Corp may instead leave out this proof. Then its claims lack `Send`, and stay w
 A right to memory that is no claim of a Corp is either the whole place, or a lent handle whose loan ends before the whole is used again. So
 a checked program has no race, for every type and every library, if the trusted functions listed below keep their contracts.
 
-An atomic step moves claims. When a thread unlocks, the claim to the value goes *with* the write, and the thread that reads that write gets it. The proof of a step has to hold for every value that the step may find, since other threads change it at any time. It says what goes and what comes, and asks for an order that is strong enough:
+An atomic step moves claims. When a thread unlocks, the claim to the value goes *with* the write, and the thread that reads that write gets it. The proof of a step has to hold for every value that the step may find, since other threads change it at any time. It says what goes and what comes. What goes always needs a release, and what comes an acquire:
 
 ```proverb-loose
 self.state.swap(0, Release)      // gives the value's claim up: fine
 self.state.swap(0, Relaxed)      // error in the lock's own proof: nothing carries the claim over
 ```
 
-Whoever writes a lock-free structure proves this once. Whoever uses it sees no proofs. For an `Atomic<u64>` on its own there is nothing to move, and every order is accepted. The same goes for a count of owners that goes up, so `Arc::clone` is `Relaxed`, while the last owner needs an acquire.
+Whoever writes a lock-free structure proves this once. Whoever uses it sees no proofs. For an `Atomic<u64>` on its own there is nothing to move, and every order is accepted. A new owner of an `Arc` gets a claim, but one that tells its thread nothing new, since the thread was already lent an owner's. So `Arc::clone` is `Relaxed`. Whoever gives an owner's claim up needs a release, and the last one an acquire.
+
+A Corp also proves that whatever lies with an atomic can still be taken by somebody. Otherwise a thread could leave a value that must not be lost there, together with the last right to get at it.
 
 The rule looks at one location at a time. A lock made of two flags, where each thread sets its own and then reads the other's, is correct only because all `SeqCst` steps have one order. It has no proof here, and has to be `trusted`.
 
@@ -241,21 +249,21 @@ table.
 | `mach.atomic.size` | `litmus-packages/threads/asm-half-of-an-atomic.reject.json`, `litmus-packages/threads/plain-access-to-an-atomic.accept.json` |
 | `types.class.send` | `litmus-packages/threads/claim-that-does-not-say-what-it-owns.reject.json`, `litmus-packages/threads/counted-without-atomics.reject.json`, `litmus-packages/threads/generic-code-takes-a-local-handle.accept.json`, `litmus-packages/threads/generic-code-without-the-mark.reject.json`, `litmus-packages/threads/local-handle-in-a-box.reject.json`, `litmus-packages/threads/marked-parameter-goes-to-a-thread.reject.json`, `litmus-packages/threads/spawn-and-join.accept.json`, `litmus-packages/threads/thread-local-goes-to-another-thread.reject.json` |
 | `thread.start` | `litmus-packages/threads/current-of-the-new-thread.accept.json`, `litmus-packages/threads/current-of-the-starter.reject.json`, `litmus-packages/threads/job-asks-for-a-root.reject.json`, `litmus-packages/threads/job-owns-a-duplicate.accept.json`, `litmus-packages/threads/scoped-job-in-a-plain-spawn.reject.json`, `litmus-packages/threads/spawn-and-join.accept.json`, `litmus-packages/threads/start-fails.accept.json` |
-| `fn.closure.generics` | `litmus-packages/threads/current-of-the-new-thread.accept.json`, `litmus-packages/threads/job-that-names-too-much.reject.json` |
+| `fn.closure.generics` | `litmus-packages/threads/closure-for-any-loan.accept.json`, `litmus-packages/threads/closure-parameter-without-a-list.reject.json`, `litmus-packages/threads/current-of-the-new-thread.accept.json`, `litmus-packages/threads/job-that-names-too-much.reject.json` |
 | `thread.current` | `litmus-packages/threads/current-by-value.reject.json`, `litmus-packages/threads/current-of-the-new-thread.accept.json`, `litmus-packages/threads/current-of-the-starter.reject.json`, `litmus-packages/threads/start-fails.accept.json` |
-| `thread.join` | `litmus-packages/threads/forgotten-join.reject.json`, `litmus-packages/threads/spawn-and-join.accept.json` |
+| `thread.join` | `litmus-packages/threads/forgotten-join.reject.json`, `litmus-packages/threads/result-holds-its-own-thread.reject.json`, `litmus-packages/threads/spawn-and-join.accept.json` |
 | `thread.scoped` | `litmus-packages/threads/lent-to-a-thread.accept.json`, `litmus-packages/threads/lent-value-in-two-threads.reject.json`, `litmus-packages/threads/scoped-handle-goes-to-another-thread.reject.json`, `litmus-packages/threads/scoped-job-of-another-block.reject.json`, `litmus-packages/threads/scoped-thread-leaves-its-block.reject.json` |
 | `perm.root.spawn` | `litmus-packages/threads/spawn-and-join.accept.json`, `litmus-packages/threads/spawn-without-the-right.reject.json` |
 | `perm.root.deadlock` | `litmus-packages/threads/guard-without-deadlock.reject.json`, `litmus-packages/threads/guard.accept.json` |
 | `perm.root.duplicate` | `litmus-packages/threads/duplicate-of-a-shared-loan.reject.json`, `litmus-packages/threads/job-owns-a-duplicate.accept.json` |
-| `static.shared` | `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-another-handle.reject.json` |
+| `static.shared` | `litmus-packages/threads/second-handle-to-a-storage.reject.json`, `litmus-packages/threads/static-atomic.accept.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-another-handle.reject.json` |
 | `static.shared.globals` | `litmus-packages/threads/static-atomic-unmarked.reject.json`, `litmus-packages/threads/static-atomic.accept.json` |
-| `static.shared.class` | `litmus-packages/threads/static-holds-a-permission.reject.json`, `litmus-packages/threads/static-holds-a-thread.reject.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-a-local-handle.reject.json` |
+| `static.shared.class` | `litmus-packages/threads/static-holds-a-permission.reject.json`, `litmus-packages/threads/static-holds-a-thread.reject.json`, `litmus-packages/threads/static-lock-around-a-vec.accept.json`, `litmus-packages/threads/static-of-a-local-handle.reject.json`, `litmus-packages/threads/static-with-a-way-to-an-abort.reject.json` |
 | `static.mut.shared` | `litmus-packages/threads/static-mut-from-two-threads.accept.json`, `litmus-packages/threads/static-mut-held-elsewhere.reject.json` |
 | `static.lazy` | `litmus-packages/threads/lazy-that-reads-a-global.reject.json`, `litmus-packages/threads/lazy-without-suspend.reject.json`, `litmus-packages/threads/lazy.accept.json` |
 | `static.thread` | `litmus-packages/threads/thread-local-given-back-to-another.reject.json`, `litmus-packages/threads/thread-local-goes-to-another-thread.reject.json`, `litmus-packages/threads/thread-local-without-current.reject.json`, `litmus-packages/threads/thread-local.accept.json` |
-| `types.owner` | `litmus-packages/threads/claim-that-does-not-say-what-it-owns.reject.json`, `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/node-owns-itself.reject.json` |
-| `types.owner.circle` | `litmus-packages/threads/callback-keeps-its-owner.reject.json`, `litmus-packages/threads/circle-in-a-union.reject.json`, `litmus-packages/threads/circle-through-a-parameter.reject.json`, `litmus-packages/threads/circle-through-an-associated-type.reject.json`, `litmus-packages/threads/circle-through-once.reject.json`, `litmus-packages/threads/circle-through-two-fields.reject.json`, `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/node-owns-itself.reject.json`, `litmus-packages/threads/orders-both-ways.reject.json` |
+| `types.owner` | `litmus-packages/threads/claim-that-does-not-say-what-it-owns.reject.json`, `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/node-owns-itself.reject.json`, `litmus-packages/threads/result-holds-its-own-thread.reject.json` |
+| `types.owner.circle` | `litmus-packages/threads/callback-keeps-its-owner.reject.json`, `litmus-packages/threads/circle-in-a-union.reject.json`, `litmus-packages/threads/circle-through-a-hidden-type.reject.json`, `litmus-packages/threads/circle-through-a-parameter.reject.json`, `litmus-packages/threads/circle-through-an-associated-type.reject.json`, `litmus-packages/threads/circle-through-once.reject.json`, `litmus-packages/threads/circle-through-two-fields.reject.json`, `litmus-packages/threads/links-that-cannot-close.accept.json`, `litmus-packages/threads/node-owns-itself.reject.json`, `litmus-packages/threads/orders-both-ways.reject.json`, `litmus-packages/threads/result-holds-its-own-thread.reject.json` |
 | `types.owner.hidden` | `litmus-packages/threads/callback-keeps-its-owner.reject.json`, `litmus-packages/threads/callback-keeps-more.reject.json`, `litmus-packages/threads/callback-of-any-type.reject.json`, `litmus-packages/threads/callback-that-says-what-it-keeps.accept.json` |
 | `std.lock.block` | `litmus-packages/threads/lock-block.accept.json`, `litmus-packages/threads/lock-in-a-lock-block.reject.json`, `litmus-packages/threads/lock-in-a-try-lock-block.reject.json`, `litmus-packages/threads/wait-in-a-lock-block.reject.json` |
 | `std.lock.guard` | `litmus-packages/threads/guard-not-released.reject.json`, `litmus-packages/threads/guard-without-deadlock.reject.json`, `litmus-packages/threads/guard.accept.json` |
@@ -275,7 +283,7 @@ take the place of std's types. They test whether the types and permissions refus
 | a lock block that holds `Suspend` | a wait, a second lock, and a function that locks inside are refused, P0224 |
 | `duplicate`, and `Thread`/`ScopedThread` handles | run; a forgotten join is P0311 |
 | `lock_in` and `MayLock`, with the order written by hand as trait implementations | run; a wrong or missing order is refused, P0224 and P0225 |
-| the same lock blocks with `q.*` and `\|<t>\|` | not run: neither is built |
+| the same lock blocks with `q.*`, and `[n]<t> \|x\| ..` | not run: neither is built. The form for closures was added to a copy of the parser. The 6,109 programs and tests in the repository then give the same trees and messages as before |
 | a `Vec` freed by its owner's `drop` | runs with the default allocator, refused with another |
 
 Not tried: the check for circles, `Send` and the shared statics, which need the compiler, and every proof about atomic steps.
@@ -283,7 +291,7 @@ Not tried: the check for circles, `Send` and the shared statics, which need the 
 For atomic steps there is a Lean spike (PR 260). It proves that threads whose claims fit together have no race. Of the hardware this
 assumes only that no two accesses each happen before the other, so it covers C++20 and `mach.thread`. It proves a lock, reference counts, a
 stack without locks, and two ways to free memory that others may still read. Those last three also use facts about the order of reads and writes
-that C++20 states less strictly, and the proofs have to be looked at again for `mach.thread`. Three parts of `mach.atomic.step` go beyond the spike: that a stake which adds no access needs no order, as when an `Arc` is cloned, that a sole owner may use plain accesses, and that a plain `store` may only cover a deposit that owns nothing. They are proved in the model before anything is built on them. The spike is a model on its own, and isn't connected to Core.
+that C++20 states less strictly, and the proofs have to be looked at again for `mach.thread`. Three parts of `mach.atomic.step` go beyond the spike: that a stake which tells its thread nothing new needs no order, as when an `Arc` is cloned, that a sole owner may use plain accesses, and that a plain `store` may only cover a deposit that owns nothing. They are proved in the model before anything is built on them. The spike is a model on its own, and isn't connected to Core.
 
 I also counted in the source of 111 popular Rust crates, by names, so roughly:
 
@@ -324,7 +332,8 @@ compiler is changed.
 - **Locks and atomics that change behind `&`, as in Rust.** Saves an allocation for each. Then `&x` promises nothing about `x`
   unless one knows its type, `Sync` is needed, and the compiler can't rely on `&` for its optimizations.
 - **Only `SeqCst` at first.** Simpler proofs. Everyone who writes a counter would pay for it on Arm and RISC-V.
-- **A struct with its own `impl Job` in place of `|<t>|`.** No new syntax, and about five more lines for each job that calls something tied to its thread.
+- **A struct with its own `impl Job` in place of `[n]<t> || ..`.** No new syntax, and about five more lines for each job that calls something tied to its thread.
+- **Other places for the names of a closure:** between the bars, `|<t>, x|`, where nobody expects them, or in front, `for<t> [n] |x| ..` as in Rust, where `for` begins a loop. C++20 has them where they are here.
 - **Leaving hidden types out of the check for circles.** Shorter types for callbacks, but a list of callbacks is where circles are most common.
 - **An allocator for each `Arc` and `Mutex`.** `Arc<T, A>` in every signature, for a choice that hardly anyone would make. A type of its own can offer it later.
 - **`detach`.** A thread whose handle is dropped can't be waited for, so `main` returns while it works. A program that wants such a thread keeps the handle in a list.
@@ -347,8 +356,7 @@ compiler is changed.
 ## Unresolved questions
 
 The owner has answered every choice in this text, one at a time, on 2026-12-25 and 26. The
-[issue](../../issues/threads-and-shared-memory.md) lists them, with the points that came up only while the rules were written and reviewed. One of
-these is a question to the owner that is still open: whether closures get `|<t>|` (`fn.closure.generics`).
+[issue](../../issues/threads-and-shared-memory.md) lists them, with the points that came up only while the rules were written and reviewed.
 
 Left for later, and refused until then: `ldxr`/`stxr` pairs, atomic accesses to parts of a location, ranks for locks of one type, proofs that use the order of all `SeqCst` steps, and a `Lazy` whose function has `needs`. `Vec` in a static waits for RFC 0049, and `Lazy` for
 traits on structs with a function pointer.

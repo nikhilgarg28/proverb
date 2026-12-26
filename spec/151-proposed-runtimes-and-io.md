@@ -44,9 +44,9 @@ that one. `std::fiber::Queue<F>` is a queue for policies, with `push_back`, `pus
 `pop_front`. It links the fibers through their own memory, so none of these allocates or fails.
 `end(self, back)` ends a queue and gives `back` what is left in it.
 
-`end` takes the policy apart when no fiber is left. An `F` that it finds in a queue even so goes
-to `back.take(f)`, which ends the process, since no policy that got its fibers from `ready` can
-have one. A fiber of a pool is run by std's own policy.
+`end` takes the policy apart when every fiber of its scheduler has ended. An `F` that it finds in
+a queue even so belongs to another scheduler of the thread, which cannot have ended before that
+fiber has. `back.take(f)` gives it to that one. A fiber of a pool is run by std's own policy.
 
 r[rt.driver]
 ```proverb
@@ -107,9 +107,10 @@ Suspend`, although `run_for` does not wait. Other fibers run meanwhile, and a bl
 `Suspend` relies on it that none does. Outside of these two nothing runs the fibers, so a `join`
 there of one that has not ended never returns.
 
-The types of a job of `rt.start` and of its result lead to no `Runtime` (`types.owner`), where a
-type parameter or a hidden type without `Send` counts as one that does. Otherwise a runtime could
-be owned by its own fiber, and be lost with all that its fibers hold.
+The types of a job of `rt.start` and of its result reach no `Runtime` (`types.class.send`), not
+even by a bare handle, and what a `ThreadLocal` holds reaches none either. A type parameter or a
+hidden type without `Send` counts as one that does. Otherwise a fiber could come to own the
+runtime that runs it, and all that its fibers hold would be lost.
 
 r[rt.io]
 A function of std that reads, writes, accepts or connects is one function for threads and fibers
@@ -194,10 +195,12 @@ tell only by its speed. Settings of the ring are methods of the driver, for `fib
 r[sim.check]
 `std::sim::check(runs, |world| ..)` runs its closure `runs` times, as the first fiber of a
 scheduler whose policy and driver take every choice from a number, the *seed*, that differs from
-run to run. A run fails if it aborts, as by an `assert!`, or if it can never go on (`sim.world`).
-The seed is then reported, and `check` ends the process. `sim::replay(seed, ..)` does that run
-again. The program under test is not changed for it. A run is over when the closure has returned.
-What still runs on a machine then stops as by a `restart` that starts nothing.
+run to run. A run fails if its closure gives a failure, if it can never go on (`sim.world`) or if
+it aborts, as by an `assert!`. `check` does no run after one that failed, and gives a failure that
+names the seed. An abort ends the process, as everywhere (`ops.abort`), after the seed was
+reported. `sim::replay(seed, ..)` does that run again. The program under test is not changed for
+it. A run is over when the closure has returned. What still runs on a machine then stops as by a
+`restart` that starts nothing.
 
 The closure is `Closed` and `Copy`, as is the job of each machine, since both run more than once.
 `check` needs `&mut Suspend`, as everything does that runs fibers. What it lends to the closure
@@ -253,8 +256,8 @@ lists that root. So code that lists no `&Host` has no effect on the world that a
 see.
 
 An import that lists `&mut Suspend` and no `&Host` waits only for something in its own process. In
-a simulation it runs on the simulation's thread, and time stands still until it returns. If it
-waits for another thread of the program, it never does, since that one has no turn.
+a simulation time stands still until it returns, and no other thread has a turn meanwhile. So it
+never returns if it waits for another thread of the program.
 
 ## Existing rules this chapter would revise
 
