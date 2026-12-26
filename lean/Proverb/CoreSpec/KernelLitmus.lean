@@ -3818,7 +3818,11 @@ def foreignCases : List TraitCase :=
       pair "ok",
     case_ "a right lent twice" (taking [(.shr, named "Abort"), (.shr, named "Abort")]),
     case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]),
-    case_ "a right given away" (taking [(.val, named "Abort")]),
+    case_ "a right of its own" (taking [(.val, named "Abort"), (.shr, named "Heap")]) (expect := "ok"),
+    case_ "a right of its own and lent" (taking [(.val, named "Abort"), (.shr, named "Abort")]),
+    case_ "a right given back" { taking [(.val, named "Abort")] with ret := .owned (named "Abort") }
+      (ends := .ret (.move (loc "a0")) []),
+    case_ "a claim of its own" (taking [(.val, named "Claim")]),
     case_ "a right that anyone can build" (taking [(.shr, named "Open")]),
     case_ "a right that holds a claim" (taking [(.shr, named "Claim")]),
     case_ "a fact about what a borrow holds at the end"

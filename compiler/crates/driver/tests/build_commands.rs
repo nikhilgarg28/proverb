@@ -12688,11 +12688,10 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // arrays in imported structs, the message for a right, and roots by value
+    // arrays in imported structs, and the message for a right
     let objects = [
         "imported-struct-with-an-array.accept.json",
         "right-from-an-export.reject.json",
-        "roots-taken.accept.json",
     ];
     // `extern enum`, `CStr`
     let results = [
@@ -12757,7 +12756,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        79
+        80
     );
 }
 

@@ -4686,7 +4686,7 @@ private def foreignValue (P : Program) : Nat → Ty → Bool
       | none => false
   | _, _ => false
 
-/-- A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
+/-- A right that a call from foreign code may lend or bring (`foreign.roots`): a `Phantom` struct
 sealed by its module, as the roots are. It has no parameters and its fields
 hold only `()`, so having one claims nothing that a proof could use. -/
 private def foreignRight (P : Program) : Ty → Bool
@@ -5856,7 +5856,7 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
     | .str => !exclusive
     | t => ok t || (oracle P).object t
   let param : Mode × Ty → Bool
-    | (.val, t) => ok t || (oracle P).owner t
+    | (.val, t) => ok t || (oracle P).owner t || lent t
     | (.mut, t) => loan true t
     | (.shr, t) => loan false t || lent t
   unless sig.params.all (fun (_, q) => param q) do

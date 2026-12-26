@@ -87,14 +87,15 @@ private def crosses (w : World) : Mode → Ty → Bool
   | _, .adt key args => value w (.adt key args) || (args.isEmpty && (object w key).isSome)
   | _, t => value w t
 
-/-- An entry of `needs` that foreign code can lend: a root, with `&`. -/
+/-- An entry of `needs` in a defined extern function: a root, lent with `&` or, by
+value, brought by the call (`foreign.roots`). -/
 private def lentRoot (w : World) (s : FnSig) (item : Nat) : Option Ty := do
   let f := w.files[s.file]!.src
   if f.has item "If" then none
   let t ← (f.nodes item).find? (fun t => isType (f.kind t))
   let (mode, ty) := modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t
   let .adt key [] := ty | none
-  if mode == .shr && ["root.abort", "root.heap", "root.globals"].any (isLang w (.item key))
+  if mode != .mut && ["root.abort", "root.heap", "root.globals"].any (isLang w (.item key))
     then some ty else none
 
 /-- First obstruction in a defined extern signature, in declaration order.
