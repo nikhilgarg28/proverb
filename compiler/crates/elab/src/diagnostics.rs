@@ -68,7 +68,7 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceTex
         d = d.also(tree.node(by.0).span(), "this used the permission up");
     }
     if let SourceMessage::MissingEntry { ty, mode, indexed } = &error.message
-        && in_closure(tree, text, at)
+        && in_closure(text, at)
     {
         let mode = match mode {
             Mode::Val => "",
@@ -88,7 +88,7 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceTex
 
 /// Whether `at` is in the body of a closure. Its function is in an
 /// implementation for a type that the compiler made up for the closure.
-fn in_closure(tree: &Tree, text: &SourceText, at: Node<'_>) -> bool {
+fn in_closure(text: &SourceText, at: Node<'_>) -> bool {
     let mut around = std::iter::successors(Some(at), |n| n.parent());
     let function = around.find(|n| n.kind() == Kind::FnItem);
     let item = around.find(|n| n.kind() == Kind::ImplItem);
@@ -240,9 +240,7 @@ pub fn rejection<'a>(
         let node = f.origins.strategies.get(&e.hole).unwrap_or(&f.decl);
         return Ok((f.file, unfound(e, tree.node(node.0))));
     }
-    if failure.code == crate::codes::PROOF_NOT_FOUND.0
-        && in_closure(tree, text, tree.node(f.decl.0))
-    {
+    if failure.code == crate::codes::PROOF_NOT_FOUND.0 && in_closure(text, tree.node(f.decl.0)) {
         let note = "a closure knows only the facts that it lists, as `[@(..)] |x| ..`";
         failure.notes.push(note.into());
     }
