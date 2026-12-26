@@ -1,0 +1,16 @@
+{
+  "question": "Is a float rejected as the type of a const parameter?",
+  "spec": [
+    "types.param.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "struct Scale<const F: f32> {}\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`f32` is not `Structural`"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is a type that holds a proof rejected as the type of a const parameter?",
+  "spec": [
+    "types.param.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Literal)]\nstruct NonZero { v: u32, ok: @(v != 0) }\nstruct Split<const N: NonZero> {}\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot be the type of a const parameter"
+  }
+}
