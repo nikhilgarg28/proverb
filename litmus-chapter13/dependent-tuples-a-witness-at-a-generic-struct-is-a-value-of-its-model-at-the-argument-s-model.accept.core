@@ -1,3 +1,5 @@
+def wrap_model: @7c079c77 := @a51088ca
+
 #[plain]
 struct Pair { a: bool, b: bool }
 
@@ -26,10 +28,20 @@ trait Flag {
     fn get(x: &Self) -> (result: val bool);
 }
 
+trait Pick<R> {
+    interface := fun _: Sort 1 => fun _: Sort 1 => #0;
+    fn pick(x: &Self) -> (result: val bool);
+}
+
 impl Flag for Pair {
     witness := Bool.true;
     type Out = bool;
     get = pair_get;
+}
+
+impl Pick<Wrap<u8>> for Pair {
+    witness := WrapM.mk Nat 0;
+    pick = pair_get;
 }
 
 fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
@@ -52,6 +64,18 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: Wrap<u8>) -> (result: val bool; pf: Eq.{1} (WrapM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (WrapM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (WrapM (PSigma.{1, 0} Nat u8.fits) Nat)) {
-    return (true; Eq.refl.{1} (WrapM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (WrapM (PSigma.{1, 0} Nat u8.fits) Nat))
+fn main(p: Pair) -> (result: val bool) {
+    var r: bool;
+    r := Pick<Pair, Wrap<u8>>::pick(&p);
+    return (copy r)
 }
+
+@e0a9cbfd := (_: Layout 9223372036854775807) -> (_: (_: Sort 1) -> ExactType) -> (_: Wrap.snap #4) -> #4
+@15c807a7 := (_: (_: #1) -> #1) -> @e0a9cbfd
+@93277527 := (_: Sort 1) -> @15c807a7
+@7c079c77 := (_: Sort 1) -> @93277527
+@52766b7e := fun _: (_: Sort 1) -> ExactType => fun _: Wrap.snap #4 => #3 (Wrap.snap.get#v #5 #0)
+@2c40f9dc := fun _: Layout 9223372036854775807 => @52766b7e
+@022a5248 := fun _: (_: #1) -> #1 => @2c40f9dc
+@b16143bd := fun _: Sort 1 => @022a5248
+@a51088ca := fun _: Sort 1 => @b16143bd
