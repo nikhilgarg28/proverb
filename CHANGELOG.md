@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### `Static<T>` in the core, and the order of `x += e` (RFC 0161, proposed)
+
+- Every assignment runs its right side first, `x += e` too (`ops.assign.order`).
+- The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static
+  may hold the address of one declared before it.
+
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 
 - The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for

@@ -37,6 +37,7 @@ r[core.syntax.types]
 ```
 T ::= int(w, sign, size) | bool | char | float(w)   primitive; w is a concrete supported bit width
     | Ptr T                                   non-null pointer
+    | static T                                the address of a value of type T in the program's data
     | [T; n]                                  array; n a literal or const parameter
     | [T] | str                               slice, text: unsized (core.ctx.unsized)
     | (T, ..)                                 tuple
@@ -68,6 +69,11 @@ most `0x10FFFF` and either at most `0xD7FF` or at least `0xE000`.
 A character constant carries a decided proof of both conditions. Its model is the value,
 the snapshot's first part. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
+
+`static T` is the `Static<T>` of [chapter 52](52-proposed-static-data.md). `T` may also be `[U]`
+or `str`, and the value is then the address with the length. `Snap (static T)` is `Snap T`, so the
+logic has the value and nothing of its address. The size of a `static T` where `T` is a type
+parameter or an associated type is not known, since `T` may stand for `[U]` or `str`.
 
 r[core.syntax.terms]
 Logical terms `t`, propositions `P` and proof terms are those of the logic
@@ -113,6 +119,7 @@ p ::= x                                       a local, or a name bound by `hold`
 
 o ::= copy p | move p | c                     operands; c a constant
     | fn g<T..; t..>                          the address of a function
+    | &static p                               the address of a place in a static (core.check.static-addr)
 
 arg ::= o | &p | &mut p                     arguments
 
@@ -259,6 +266,10 @@ impl<a..> I<T..> for T { type N = U; m = f<..>; l = h<..>; }
 static X: T = t;                              t a constant term
 static mut X: T = t;
 ```
+
+Where `t` has a part of type `static U`, that part is `&static Y`, with `Y` a static declared before
+`X`. The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`, and the part's snapshot is that of `Y`'s
+initializer.
 
 r[core.check.bound]
 Some declarations of the prelude have a readable declaration in `std`,
@@ -1203,6 +1214,14 @@ of `move`, the target of `:=`, opened, passed or held by `&mut`, the place
 of a `take` or `put`, or ended. A static holds no permission
 ([static.class](03-values-and-places.md)).
 
+r[core.check.static-addr]
+`&static p` is an operand of type `static T`, where `p` is a whole place of type `T` whose root is
+a static that is not a `static mut`, and `T` is not logical. Its snapshot is the content of `p`. The
+trusted function `static_get<T>(h: static T) -> &T` yields the place that `h` is the address of,
+with content `h`. It takes no permission and its result borrows nothing, so the place may be used
+for the rest of the run. These two and a static's own data are all that the core has for the type:
+nothing else forms a `static T`, and nothing turns one into a `Ptr`.
+
 r[core.check.static-mut]
 A `static mut X: T` declares in `D` the logical constant `X.addr : Addr`
 and two trusted declarations, `X::acquire` and `X::release`, with the
@@ -1280,7 +1299,9 @@ a tag are stuck. Stuck states are Proverb's undefined behaviour.
 
 r[core.dyn.static]
 At the start of a run the heap holds a block for each static and each
-`static mut`, holding its initializer's value, and no other block. The
+`static mut`, holding its initializer's value, and no other block. A constant
+that a program places by `types.static.form` is a static with no name in the source. The value of
+`&static p` is the address of `p` in the block of its static. The
 ledger is valid and agrees with the heap, and the permission of each
 `static mut` is with the static.
 

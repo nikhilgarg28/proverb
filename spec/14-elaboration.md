@@ -201,8 +201,9 @@ On a built-in array or slice, `v[i]` is the element place `v[i; t]` and
 `v[a..b]` the range place `v[a..b; t]`, each with a hole for its bound.
 Where two element or range places of one array or slice are arguments of
 one call, or held at once, each `apart` proof is a hole. Assigning
-`v[i] = e` is `replace(&mut v[i; t], e)` and the drop of the value it
-returns.
+`v[i] = e` is `replace(&mut v[i; t], r)` and the drop of the value it
+returns, where `r` is the value of `e`, evaluated before `i`
+([ops.assign.order](06-operations.md)).
 
 r[elab.drop-order]
 At the end of a block, locals are dropped newest first. Inside a `Drop`

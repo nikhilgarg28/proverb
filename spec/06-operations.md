@@ -118,6 +118,23 @@ permissions that `deref` needs are found as for any call.
 In this section an unsigned integer is read as its model, a `Nat`, and a
 signed one as an `Int`. `W` is the width in bits of the type concerned.
 
+r[ops.assign.order]
+An assignment `p = e;` and a compound assignment such as `p += e;` evaluate
+`e` first. Then the indices in `p` are evaluated from left to right, and
+after them the steps in it are made ([ops.deref](148-proposed-deref.md)). A
+compound assignment reads `p` last, once, right before it writes it. So `e` may
+write what `p` names, and `p` then has the new value. Both operands of a plain
+operator are still evaluated from left to right.
+
+```
+let mut x = 40u32;
+x += { x = 100; 2 };                // x is 102: the right side runs first, and then x is read
+let mut i = 0usize;
+let mut a = [1u32, 2];
+a[i] += { i = 1; 5 };               // a is [1, 7]: `i` is read after the right side has written it
+let y = x + { x = 0; 1 };           // y is 103: the left operand is read first
+```
+
 r[ops.statement.result]
 A non-tail block-form expression used as a statement without `;` has
 unit result on every normally completing path. With `;`, it may produce
