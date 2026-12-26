@@ -8461,6 +8461,7 @@ impl Types<'_> {
                 if matches!(
                     item.as_str(),
                     "ref.deref"
+                        | "ref_mut.deref"
                         | "ref_mut.deref_mut"
                         | "ref_mut.freeze"
                         | "mem.range_slice"

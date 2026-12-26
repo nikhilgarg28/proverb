@@ -351,10 +351,10 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
 
 mutual
 /-- Each projection in a type whose implementation is a single
-non-generic one, or the one the function is in, replaced by the value
-that implementation gives it: what the trait solver cannot represent (a
-logical associated type) still has the value of an exactly known
-implementation. -/
+non-generic one, the one the function is in, or one that this requires by a
+supertrait, replaced by the value that implementation gives it: what the
+trait solver cannot represent (a logical associated type) still has the
+value of an exactly known implementation. -/
 partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
   | 0, t => t
   | fuel+1, t =>
@@ -367,7 +367,13 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
         let goal : TraitApplication := {key, receiver, arguments := rest.toArray}
         let own (i : TraitInstance) : Bool := i.file == s.file && i.node < s.node &&
           s.node < w.files[i.file]!.src.elems[i.node]!.next
-        let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
+        -- `impl DerefMut for T` requires `impl Deref for T` at its parameters
+        let required (i : TraitInstance) : Bool := rest.isEmpty && w.instances.any fun o =>
+          own o && o.application.receiver == receiver &&
+          o.generics.map (·.kind) == i.generics.map (·.kind) &&
+          (traitRequirements w o.application.key).contains {goal with receiver := .param 0}
+        let heads := w.instances.filter fun i =>
+          i.application == goal && (i.generics.isEmpty || own i || required i)
         let value := match heads.toList with
           | [i] => implAssociatedValue w i member
           | _ => none

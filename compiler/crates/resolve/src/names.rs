@@ -168,8 +168,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Lent", "lifetime", Standing::Type),
     ("Iterate", "iter", Standing::Trait),
     ("IterateMut", "iter", Standing::Trait),
-    ("Deref", "ops", Standing::Trait),
-    ("DerefMut", "ops", Standing::Trait),
     ("Hash", "hash", Standing::Trait),
     ("Debug", "fmt", Standing::Trait),
     ("ModelOf", "logical", Standing::Trait),

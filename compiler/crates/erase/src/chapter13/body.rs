@@ -2754,6 +2754,7 @@ impl Fx<'_, '_> {
         const BEGIN_MUT: &str = "std::lifetime::begin_mutable";
         const END_MUT: &str = "std::lifetime::end_mutable";
         const DEREF_MUT: &str = "$ref_mut.deref_mut";
+        const READ_MUT: &str = "$ref_mut.deref";
         const FREEZE: &str = "$ref_mut.freeze";
         if self.lend_view(name)? {
             // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
@@ -2783,8 +2784,10 @@ impl Fx<'_, '_> {
                 (start..self.stmts.len()).map(StmtId).collect(),
             ))));
         }
-        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
-        let deref = matches!(name, DEREF | DEREF_MUT);
+        // Whether the reference is a `RefMut`. One held by `&` yields a
+        // read-only place.
+        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | READ_MUT | FREEZE);
+        let deref = matches!(name, DEREF | DEREF_MUT | READ_MUT);
         if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
             return Ok(None);
         }
@@ -2795,7 +2798,7 @@ impl Fx<'_, '_> {
                 let [(mutable, ty)] = components.as_slice() else {
                     return Err(invalid());
                 };
-                if *mutable != exclusive {
+                if *mutable != (name == DEREF_MUT) {
                     return Err(invalid());
                 }
                 ty
@@ -2836,7 +2839,10 @@ impl Fx<'_, '_> {
                 }
                 (reference, *input, true)
             }
-            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
+            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)])
+            | (READ_MUT, [(CMode::Shr, input), (CMode::Shr, a)])
+                if alive(a) =>
+            {
                 (*input, output, false)
             }
             (FREEZE, [(CMode::Val, input)]) => {
