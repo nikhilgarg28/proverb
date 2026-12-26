@@ -1,8 +1,8 @@
 # 49. Proposed: borrowed permissions in two modes, and `drop` with a contract (RFC 0049)
 
-**Every rule in this chapter is proposed by
-[RFC 0049](../design/rfcs/0049-drop-contracts.md). None is accepted and
-none is implemented.** If the RFC is accepted, `perm.tuple.parts` and
+**Every rule in this chapter is from
+[RFC 0049](../design/rfcs/0049-drop-contracts.md), which the owner accepted
+on 2026-12-26. None is implemented yet.** With the build, `perm.tuple.parts` and
 `perm.merged` move to chapter 8, `gen.trait.perm.modes` to chapter 7, the
 `values.drop.` rules to chapter 3, `mem.alloc.needs` and
 `mem.containers.drop` to chapter 9 and `core.check.merged` to chapter 13. The existing rules listed at the end of
@@ -468,5 +468,5 @@ until the owner decides the RFC.
 | `core.ctx.drop` | `drop` exists also for a type that implements `Drop` and is not `Discard`, a tuple, an array or a closure included, and for a parameter marked `?Discard` and bounded by `Drop`. In each it is the call with its needs passed |
 | `gen.trait.contract` | Unchanged, and relied on: an implementation restates `needs(&Needs, &mut NeedsMut)` exactly |
 | `fn.closure.move.class` | A closure with a capture that is not `Discard` is not `Discard`. It may still be dropped, by `values.drop.discard`, where each such capture may be |
-| `static.class` | Unchanged: the type of a static is `Discard`. [RFC 0134](https://github.com/nikhilgarg28/proverb/pull/824), a proposal, lets a static hold a container too |
+| `static.class` | Unchanged: the type of a static is `Discard`. [RFC 0134](https://github.com/nikhilgarg28/proverb/pull/824), accepted, lets a static hold a container too |
 | `mod.prelude` | `Drop` stays where it is listed. `Merged` is not in the prelude |

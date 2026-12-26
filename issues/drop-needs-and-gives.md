@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** acceptance of RFC 0049; a `Drop` for `Vec`, `Box` and whatever holds one; a `Drop` that waits (RFC 0150); handles in the Rust bridge (RFC 0048 draft)
+- **Blocks:** a `Drop` for `Vec`, `Box` and whatever holds one; a `Drop` that waits (RFC 0150); handles in the Rust bridge (RFC 0048 draft)
 - **Rules:** `perm.tuple.parts`, `perm.merged`, `core.check.merged`, `gen.trait.perm.modes`, `values.drop.contract`, `values.drop.call`, `values.drop.order`, `values.drop.before-gives`, `values.drop.discard`, `values.drop.fields`, `values.drop.derive`, `values.drop.param`, `mem.containers.drop`, `perm.tuple.mut`, `gen.trait.perm`, `gen.std.iter`, `fn.closure.needs.type`, `ops.using.deed`, `mem.containers`, `mem.alloc.heap`, `values.drop.trait`, `values.drop.discharges`, `types.class.discard`, `types.class.discard.fields`, `fn.contract.ambient`
 
 ## Question
@@ -222,3 +222,8 @@ The text of 2026-12-26 had left `Allocator` out of the traits with the two types
 [RFC 0152](../design/rfcs/0152-arenas-over-any-allocator.md) had argued against an inner allocator in the trait, because generic code would list one permission more for each arena inside an arena. With the two types it lists two entries at any depth. An arena still owns the allocator of its pages.
 
 Without having asked the owner, the derive now writes a side of a `Merged` as its parts, so that a struct with a vector over `Malloc` needs `Malloc` and not `(Malloc, ())`.
+
+### 2026-12-26, accepted
+
+The owner accepted RFC 0049 (08:30 UTC, [decision](../design/decisions/rfc-0049-accepted.md)). The issue stays open until it is built. N4 is
+still to be decided.

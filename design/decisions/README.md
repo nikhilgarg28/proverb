@@ -9,7 +9,6 @@ when it is out of date.
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
 | [A program may write its own Corp, and the Corp says which claim owns each stored value, so that no program loses a value that may not be lost](a-corp-says-who-owns-each-value.md) | 2026-12-24 05:31Z | `corp.trait`, `corp.owns` | — |
-| [A `drop` may list `&mut Suspend`, and std does not use that where cleanup can fail in a way that matters](a-drop-may-wait.md) | 2026-12-26 01:15Z | `values.drop.contract`, `drop.waits` (proposed) | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
@@ -20,7 +19,6 @@ when it is out of date.
 | [An allocator names the Corp that adopts its memory as an associated type, `type Corp: Corp = Heap`; a container's cells are Shares at `A::Corp`, so containers keep one allocator parameter. Built after Heap-only Box and Vec](allocator-names-its-corp.md) | 2026-12-19 19:52Z | `corp.trait`, `mem.containers` | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [An allocator is named by what it is, `Malloc`, `Mimalloc` or `Jemalloc`, and no allocator belongs to the whole program; `Malloc` needs no import](allocators-are-named.md) | 2026-12-25 09:15Z, 16:10Z | `mem.alloc.malloc`, `mem.containers.allocator`, `mod.prelude` | — |
-| [The compiler goes on making a missing `&mut Malloc` at a call for now, and an issue keeps the question whether to remove it](ambient-permissions-stay-for-now.md) | 2026-12-26 05:23Z | `fn.contract.ambient` | — |
 | [An arena owns the allocator its pages come from and gives it back at the end; `finish` ends one that was given no page and `finish_in` one that was, so that page is never lost; `reset` keeps the newest page and the caller's](an-arena-owns-its-page-allocator.md) | 2026-12-26 04:15Z | `mem.alloc.arena` | — |
 | [An allocator's identity is an `Issuer`: `Direct` for a C allocator, `Ledger` for one written in Proverb, `Nobody` for one that never has memory; bytes no longer name their source, only their receipt does](an-issuer-says-who-takes-memory-back.md) | 2026-12-26 04:15Z | `mem.alloc.id`, `mem.alloc.trait`, `heap.bytes` | — |
 | [An arena takes its pages from any allocator its caller gives it, `Arena<k, B>`; it can start in a page of the caller's, and has a fixed size when `B` never has a page](arenas-take-pages-from-any-allocator.md) | 2026-12-24 01:07Z | `mem.alloc.arena` | — |
@@ -110,6 +108,7 @@ when it is out of date.
 | [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) (superseded by [An implementation of `Drop` may bound a parameter by `Drop`](drop-impls-may-bound-a-parameter-by-drop.md)) | 2026-12-09 | Core | D21 |
 | [An implementation of `Drop` may bound by `Drop` a parameter that its type marks `?Discard`](drop-impls-may-bound-a-parameter-by-drop.md) | 2026-12-10 09:42Z | `values.drop.param` (proposed), `core.check.drop-def` | — |
+| [A `drop` may list `&mut Suspend`, and std does not use that where cleanup can fail in a way that matters](drop-may-wait.md) | 2026-12-26 01:15Z | `values.drop.contract`, `drop.waits` (proposed) | — |
 | [`drop` may take `needs`; all collections generic on allocator from day 0](drop-needs-collections-take-allocator.md) | 2026-12-10 06:00Z | ch03, mem | D45 |
 | [**Drop the unnamed post-loop `!C`** (built a88e29f4)](drop-unnamed-post-loop-negation.md) (superseded by [facts-every-exit-has-are-known-after](facts-every-exit-has-are-known-after.md)) | 2026-12-09 20:10Z | ch40 | D35 |
 | [Each type states what `?` proves of it: `Try` has logic members `took` and `made`, which `branch` and the two constructors prove, in place of `view`](each-type-states-what-try-proves.md) | 2026-12-23 01:21Z | `ops.try.fact`, `ops.try.trait`, `ops.try.laws`, `ops.try.standard` | — |
@@ -229,6 +228,7 @@ when it is out of date.
 | [Order of memory work: up to Heap (unlocking `Box`/`Vec`), then transmute and its relatives, then threads and atomics; the machine RFC carries the plan](memory-work-order.md) | 2026-12-18 06:10Z | RFC 0082 plan | D159 |
 | [Merges to main by squash or rebase only](merge-by-squash-or-rebase.md) | 2026-12-12 19:18Z | process | D67 |
 | [Agents proceed with the migration without waiting for RFC acceptance or merges; the owner accepts afterwards](migration-proceeds-before-acceptance.md) | 2026-12-17 19:12Z | process | D124 |
+| [The compiler goes on making a missing `&mut Malloc` at a call for now, and an issue keeps the question whether to remove it](missing-malloc-is-still-made.md) | 2026-12-26 05:23Z | `fn.contract.ambient` | — |
 | [An implementation's bound on `ModelOf<T>` is a hidden proof parameter in Core: its witness, stated about the `==` that `T`'s own bounds give](model-bound-as-hidden-proof.md) | 2026-12-23 08:39Z | `core.check.impl.founded`, `core.check.trait` (RFC 0099) | — |
 | [A `&mut` tuple of permissions is found from separate permissions, one for each part](mut-tuples-of-permissions-are-found-by-parts.md) | 2026-12-10 09:10Z | `perm.tuple.mut`, `perm.tuple.parts` (proposed) | — |
 | [A named proof is captured once where written (`logic.capture`) and stays valid after the value moves](named-proof-captured-once.md) | 2026-12-16 07:33Z | ch05 | D111 |
@@ -249,7 +249,6 @@ when it is out of date.
 | [Numerals are values of bounded integer snapshot types in range (RFC 0068)](numerals-bounded-snapshot-values.md) | 2026-12-12 18:55Z | ch02 | D66 |
 | [`Place` and `Corp` obligations are logic members returning proofs (`load_ok`, `store_ok`, `books_empty`, ...), not contracts on hidden runtime members](obligations-are-logic-members.md) (superseded by [Access through claims](memory-access-goes-through-claims.md) (`Place` only)) | 2026-12-18 20:38Z | `corp.trait` | D165 |
 | [The decision register is one file per decision under `design/decisions/`, named by a descriptive slug instead of a sequential `Dn` number; the index is generated by `cargo xtask decisions` and checked; old numbers stay as aliases](one-file-per-decision.md) | 2026-12-18 20:40Z | process (AGENTS.md rule 10) | — |
-| [Two parts that need the same permission are combined with `Merged<A, B>`, which one permission satisfies](one-permission-may-serve-two-parts.md) | 2026-12-26 01:19Z | `perm.merged`, `core.check.merged` (proposed) | — |
 | [The fields of `Goal` and `Proof` are private: a strategy reads a goal and combines steps, and only steps make a proof (for now)](only-steps-make-goals-and-proofs.md) | 2026-12-23 06:32Z | `logic.strategy.goal` (RFC 0101, S3) | — |
 | [Operator node is an explicit `Prim`](operator-node-is-explicit-prim.md) | 2026-12-09 | Core | D14 |
 | [Generic operators use RHS types to select a unique bound, preserve needs and gives, and bind only outermost proofs. Explicit proof arguments use method syntax.](operator-rhs.md) | 2026-12-19 06:05Z | Generic operators, method contracts | — |
@@ -293,6 +292,7 @@ when it is out of date.
 | [RFC 0019 host roots (Abort, Heap, Globals, Stdio, Fs, …) proposed; all roots in prelude](rfc-0019-host-roots-in-prelude.md) | 2026-12-08 | ch11, ch18 | D9 |
 | [RFC 0039 (`matches!`, named arms) accepted; naming forms "name before let"; a guarded arm's `h` proves `matches && G`](rfc-0039-matches-accepted.md) | 2026-12-09 | ch39 | D26 |
 | [RFC 0040 (loop `gives`/`else`, in-place `for`) accepted](rfc-0040-loop-gives-accepted.md) | 2026-12-09 18:39Z | ch40 | D29 |
+| [RFC 0049 accepted: `drop` has a contract, borrowed permissions are stated as `Needs` and `NeedsMut`, `Merged` serves two parts with one permission, and `Vec` and `Box` have a `drop`](rfc-0049-accepted.md) | 2026-12-26 08:30Z | `perm.tuple.parts`, `perm.merged`, `core.check.merged`, `gen.trait.perm.modes`, `values.drop.contract`, `values.drop.call`, `values.drop.order`, `values.drop.before-gives`, `values.drop.discard`, `values.drop.fields`, `values.drop.derive`, `values.drop.param`, `mem.alloc.needs`, `mem.containers.drop` | — |
 | [RFC 0050 accepted: no globs; unused imports warn](rfc-0050-no-glob-imports.md) | 2026-12-10 | ch16 | D47 |
 | [RFC 0051 module specs (`spec mod`/`impl mod`) accepted](rfc-0051-module-specs-accepted.md) | 2026-12-10 | ch51 | D48 |
 | [RFC 0052 static data accepted; macros: `macro fn`, `#[cfg_attr]`, derive only on types, wrap in place](rfc-0052-static-data-and-macro-forms.md) | 2026-12-10 | macros | D49 |
@@ -382,6 +382,7 @@ when it is out of date.
 | [Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast](tuple-partial-cmp-written-proofs.md) | 2026-12-13 17:34Z | search, std | D78 |
 | [A tuple of borrowed places may carry proofs about them](tuples-of-places-carry-proofs.md) | 2026-12-25 | values.place.tuple, core.check.place-tuple | — |
 | [The trusted rule about two borrowed Shares says that their stakes are equal or their join is valid; the old rule, which asks for a proof that the stakes differ, is derived from it](two-borrowed-shares-are-one-or-two.md) | 2026-12-23 | `perm.rules.validate-two.borrowed`, `perm.fungible` | — |
+| [Two parts that need the same permission are combined with `Merged<A, B>`, which one permission satisfies](two-parts-may-need-one-permission.md) | 2026-12-26 01:19Z | `perm.merged`, `core.check.merged` (proposed) | — |
 | [Type records (Swift-style) for drop glue](type-records-for-drop-glue.md) | 2026-12-09 | erase | D17 |
 | [Proofs know the size and alignment of every type without type parameters, computed from its fields; field order and offsets stay unknown without a `repr` (reverses [D150](default-layout-opaque.md) for size and alignment)](type-sizes-are-computed-in-proofs.md) | 2026-12-23 09:30Z | `mach.value`, `mach.value.size` | — |
 | [The typed-memory layer of the machine model is written as definitions in Proverb logic inside `foundation`, and its laws are proved there; no memory lemma is trusted](typed-memory-in-proverb-logic.md) | 2026-12-19 01:00Z | `mach.model`, `corp.trait`, `place.trait` | — |

@@ -1,6 +1,6 @@
 # RFC 0049: Borrowed permissions in two modes, and `drop` with a contract
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/drop-needs-and-gives.md
 - **Supersedes:** none
 
@@ -45,7 +45,7 @@ Today `drop` is `fn drop(&mut self)`. A signature says what a function may do to
 written, and it can say nothing. So whatever cleans up with the help of something else is linear, and is ended by hand on every path:
 
 - **`Vec` and `Box`** need their allocator to free their block. Today each ends with `clear` and `deinit`, also before every `return` and every `?`.
-- **A file or a socket** has to be closed, and closing may wait. With fibers that needs `&mut Suspend` ([RFC 0150](https://github.com/nikhilgarg28/proverb/pull/824), proposed).
+- **A file or a socket** has to be closed, and closing may wait. With fibers that needs `&mut Suspend` ([RFC 0150](https://github.com/nikhilgarg28/proverb/pull/824), accepted).
 - **A value that borrows**, such as an iterator of a Rust library, reads through its borrows when it is dropped. It has to be dropped while they are alive, and nothing can say so.
 - **A guard** should give back the permission that it holds.
 
