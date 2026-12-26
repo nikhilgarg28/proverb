@@ -78,7 +78,7 @@ These types of `std` implement `Deref`. Those with a "yes" implement
 |---|---|---|---|---|
 | `Box<T, A>` | `T` | `()` | `v === Box::value(p)` | yes |
 | `Vec<T, A>` | `[T]` | `()` | `snapshots<T>(v) === Vec::elems(p)` | yes |
-| `Static<T>` | `T` | `()` | `v === Static::value(p)` | no |
+| `Static<T>` | `T` | `()` | `v === p` | no |
 | `Ref<k, T>` | `T` | `Alive<k>` | the model of `v` is the model of `p` | no |
 | `RefMut<k, T>` | `T` | `Alive<k>` | nothing | yes |
 

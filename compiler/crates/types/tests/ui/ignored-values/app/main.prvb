@@ -1,0 +1,33 @@
+// A statement may not ignore a value (`ops.statement.value`).
+fn store(x: u32) -> Result<(), u32> {
+    if x < 10 { Ok(()) } else { Err(x) }
+}
+
+fn next(x: &mut u32) -> u32 {
+    x = x + 1;
+    x
+}
+
+fn all(x: &mut u32) -> Result<(), u32> needs(&Abort) {
+    store(40);
+    store(1)?;
+    store(2).or_abort();
+    let _ = store(41);
+    next(&mut x);
+    let _ = next(&mut x);
+    if x > 3 { next(&mut x) } else { 0 };
+    Ok(())
+}
+
+fn generic<T>(x: T, y: T) {
+    x;
+    let _ = y;
+}
+
+fn first(x: u32) -> Option<u32> {
+    if x < 10 { Some(x) } else { None }
+}
+
+fn maybe() {
+    first(3);
+}

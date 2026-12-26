@@ -26,7 +26,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
-use proverb_store::terms::{Frozen, Store};
+use proverb_store::terms::Store;
 use proverb_target::{CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::collections::HashMap;
 use std::fs::File;
@@ -154,24 +154,47 @@ impl Library {
         Store::over_sealed(self.store.clone())
     }
 
+    /// The library as programs are elaborated after it.
+    pub fn base(&self) -> c::kernel::Base<'_> {
+        c::kernel::Base {
+            program: &self.program,
+            kernel: self.kernel.as_deref(),
+        }
+    }
+
+    /// What `write` makes, each term as its id in the library's store.
+    fn with_ids<T>(&self, write: impl FnOnce() -> T) -> T {
+        let mut st = Store::over_sealed(self.terms.clone());
+        c::terms::with_ids(&mut st, write)
+    }
+
     /// The library as it is stored, for its target: a container
     /// (`proverb_store::container`) filed under [`STAMP`] whose sections
     /// are the library's term store (the prelude's terms included, at their
     /// ids), and its program and elaboration's view in postcard, each term
     /// written as its id in that store ([`c::terms::with_ids`]).
     fn write(&self) -> Result<Vec<u8>, postcard::Error> {
-        let terms = self.terms.write();
-        let mut st = Store::over_sealed(self.terms.clone());
         let mut header = self.program.clone();
         let bodies = std::mem::take(&mut header.bodies);
-        let (program, env) = c::terms::with_ids(&mut st, || {
-            let signatures = std::mem::take(&mut header.fns).write_image()?;
-            let program = pair(
-                &postcard::to_allocvec(&(&header, signatures))?,
+        let signatures = std::mem::take(&mut header.fns);
+        let program = || {
+            Ok::<_, postcard::Error>(pair(
+                &postcard::to_allocvec(&(&header, signatures.write_image()?))?,
                 &bodies.write_image()?,
-            );
-            Ok::<_, postcard::Error>((program, self.env.write_image()?))
-        })?;
+            ))
+        };
+        let (terms, program, env) = std::thread::scope(|s| {
+            let terms = s.spawn(|| self.terms.write());
+            // Core bodies nest deeply
+            let program = std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn_scoped(s, || self.with_ids(program))
+                .expect("a thread to write the program");
+            let env = self.with_ids(|| self.env.write_image());
+            let done = "a part of the library is written";
+            (terms.join().expect(done), program.join().expect(done), env)
+        });
+        let (program, env) = (program?, env?);
         Ok(container::write(
             Header {
                 key: STAMP,
@@ -493,7 +516,9 @@ fn load_or_make(
 /// `threads` is a worker count (0 uses every core).
 pub fn make(target: Target, threads: usize) -> Result<Library, String> {
     let (st, program, env) = made(target, threads)?;
-    Library::kept(target, &st, program, env)
+    let library = Library::kept(target, &st, program, env);
+    proverb_work::free_aside(st);
+    library
 }
 
 /// Use exactly the same target for source selection and proof checking.
@@ -507,6 +532,7 @@ fn made(
     let mut st = c::new_store();
     let (program, env) =
         proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked, threads)?;
+    proverb_work::free_aside((resolved, checked));
     if let Some(found) = proverb_core::generics::instances::check(&program) {
         return Err(found.error().to_string());
     }
@@ -620,8 +646,7 @@ fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&part, path)
 }
 
-/// The library at `path` if it is stored under this compiler's stamp,
-/// mapped: its terms are read in place.
+/// The library at `path` if it is stored under this compiler's stamp.
 fn load(path: &Path, target: Target, trace: &Startup<'_>) -> Option<Library> {
     let bytes = trace.measure("map", 0, || Bytes::map(path))?;
     decode_observed(bytes, target, trace)
@@ -652,7 +677,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         Some(start..start + file.section(k)?.len())
     };
     let (terms, program, env) = (
-        at(kind::TERMS)?,
+        file.section(kind::TERMS)?,
         at(kind::CORE_PROGRAM)?,
         at(kind::ELAB_ENV)?,
     );
@@ -660,16 +685,10 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
     let (program, bodies) = trace.measure("validate-program", program.len(), || {
         split_pair(&bytes[program])
     })?;
-    let frozen = Arc::new(
-        trace
-            .measure("frozen-terms", terms.len(), || {
-                Frozen::open(bytes.clone(), terms)
-            })
-            .ok()?,
-    );
-    // Both decoders accept only ids in this validated layer, each with an
-    // overlay and an id codec of its own.
-    let st = Arc::new(Store::over(frozen.clone()));
+    let st = trace.measure("terms", terms.len(), || Store::read(terms).ok())?;
+    // Both decoders accept only ids of this checked store, each with a
+    // store over it and an id codec of its own.
+    let st = Arc::new(st);
     let (tables, runtime) = trace.join(
         || {
             let (mut header, signatures) =
@@ -683,7 +702,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
             // records, under the same checked section digest.
             let end = program_end - bodies.len();
             header.fns = trace.measure("index-signatures", signatures.len(), || {
-                c::Signatures::read_image(&bytes, end - signatures.len()..end, &frozen)
+                c::Signatures::read_image(&bytes, end - signatures.len()..end, &st)
             })?;
             Some(header)
         },
@@ -692,7 +711,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
                 proverb_elab::from_typed::Env::read_image(&bytes, env, &st)
             })?;
             let bodies = trace.measure("decode-bodies", bodies.len(), || {
-                c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &frozen)
+                c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &st)
             })?;
             Some((bodies, env))
         },
@@ -735,8 +754,8 @@ mod tests {
             assert_eq!(checked.sigs.target, target);
             let whole = proverb_types::check_for_target(&resolved, 1, true, target);
             assert_eq!(whole.errors(), 0, "{}", whole.render(&resolved));
-            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole);
-            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked);
+            let every = proverb_types::typed_out::emit_std_named(&resolved, &whole, 1);
+            let prefix = proverb_types::typed_out::emit_std_named(&resolved, &checked, 0);
             assert!(!every.is_empty());
             assert_eq!(every.len(), prefix.len());
             for (expected, actual) in every.into_iter().zip(prefix) {
@@ -779,7 +798,7 @@ mod tests {
             assert_eq!(restored.resolved.use_image_work(), (rows, 0));
             let emit = |p: &Prefix| {
                 let (r, c) = checked_source(p).expect("check every library body");
-                proverb_types::typed_out::emit_std_named(&r, &c)
+                proverb_types::typed_out::emit_std_named(&r, &c, 0)
             };
             assert_eq!(emit(&clean), emit(&restored));
             assert_eq!(restored.types.function_image_work(), (functions, functions));

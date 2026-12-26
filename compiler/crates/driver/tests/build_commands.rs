@@ -5401,12 +5401,19 @@ fn chapter13_checks_unused_initializers() {
 #[test]
 fn chapter13_constructor_facts_require_sameness_across_edits() {
     let w = Workspace::new();
+    // `==` on a `May` is not known to be sameness, as it is on an `Option`
+    // (`logic.hole.laws`)
     let run = |op: &str, cache: &str| {
         w.write(
             "main.prvb",
             format!(
-                "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {{ 1 }}
-                 fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m {op} Some(x))) {{ get(m) }}"
+                "use std::logical::PartialEquiv;
+                 #[derive(Model(derive(PartialEquiv)))]
+                 enum May {{ No, Yes(u32) }}
+                 fn get(m: May) -> u32 needs(@(matches!(m, May::Yes(_)))) {{ 1 }}
+                 fn wrap(m: May, x: u32) -> u32 needs(h: @(m {op} May::Yes(x))) {{ get(m) }}
+                 fn some(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {{ 1 }}
+                 fn both(m: Option<u32>, x: u32) -> u32 needs(h: @(m == Some(x))) {{ some(m) }}"
             ),
         );
         w.command(&["check", "main.prvb"])
@@ -12043,7 +12050,8 @@ fn a_strategys_error_writes_arithmetic_as_the_program_does() {
 }
 
 /// What `search` finds, one way of reasoning to a lemma. Where two calls may
-/// be equal, it does not find that they differ.
+/// be equal, it does not find that they differ, nor that two are the same
+/// where they may differ.
 #[test]
 fn search_reasons_about_values_and_functions() {
     let source = include_str!("../../elab/tests/proof-search.prvb");
@@ -12054,19 +12062,26 @@ fn search_reasons_about_values_and_functions() {
     let out = w.run(&["check"]);
     assert!(out.status.success(), "{}", text(&out));
 
-    let wrong = source.replace(
-        "none: @(f(a) === Option::None)",
-        "none: @(f(a) === Option::Some(n))",
-    );
-    assert_ne!(wrong, source);
-    w.write("src/main.prvb", wrong);
-    let out = w.run(&["check"]);
-    let errors = text(&out);
-    assert!(!out.status.success(), "{errors}");
-    assert!(
-        errors.contains("`search` could not prove `!(a === b)`"),
-        "{errors}"
-    );
+    let cases = [
+        (
+            "none: @(f(a) === Option::None)",
+            "none: @(f(a) === Option::Some(n))",
+            "!(a === b)",
+        ),
+        // one past the last element that is known
+        ("here: @(j < i + 1)", "here: @(j < i + 2)", "!(a[j] === 0)"),
+        ("low: @(j <= i)", "low: @(j <= i + 1)", "=== 0)"),
+    ];
+    for (from, to, goal) in cases {
+        let wrong = source.replace(from, to);
+        assert_ne!(wrong, source);
+        w.write("src/main.prvb", wrong);
+        let out = w.run(&["check"]);
+        let errors = text(&out);
+        assert!(!out.status.success(), "{errors}");
+        let says = "`search` could not prove `!(";
+        assert!(errors.contains(says) && errors.contains(goal), "{errors}");
+    }
 }
 
 /// An equation between two claims is in a higher universe than one between
@@ -14616,5 +14631,66 @@ fn main() -> u32 {
             "{name}: {out}"
         );
         assert!(out.contains(at), "{name}: {out}");
+    }
+}
+
+/// `Box`, `Ref` and `RefMut` implement `Deref`, and `DerefMut` where their
+/// value may be written (`ops.deref.std`).
+#[test]
+fn std_types_lead_to_their_values() {
+    let w = Workspace::new();
+    let source = r#"
+use std::boxed::Box;
+use std::lifetime::{Alive, Lifetime, Ref, RefMut};
+use std::ops::{Deref, DerefMut};
+use std::perm::{Abort, Heap};
+
+struct Point { x: u32, y: u32 }
+fn read<k: Lifetime>(r: Ref<k, Point>) -> u32 needs(&Alive<k>) {
+    <Ref<k, Point> as Deref>::deref(&r).x
+}
+fn write<k: Lifetime>(m: RefMut<k, Point>) -> u32 needs(&Alive<k>) {
+    let mut m = m;
+    <RefMut<k, Point> as DerefMut>::deref_mut(&mut m) = Point { x: 8, y: 9 };
+    <RefMut<k, Point> as DerefMut>::deref_mut(&mut m).x = 6;
+    <RefMut<k, Point> as Deref>::deref(&m).x
+}
+fn first<D: ?Discard + Deref<Target = Point>>(d: &D) -> u32 needs(&D::Needs) { d.deref().x }
+fn main() -> u32 needs(Heap, Abort) {
+    let mut b: Box<u32, Malloc> = Box::new(3u32).or_abort();
+    b.deref_mut() = 5;
+    let held: @(Box::value(snap!(b)) === snap!(5u32)) = _;
+    let n = b.deref();
+    prove!(n === 5);
+    let mut p = Point { x: 1, y: 2 };
+    let a = using p.lend() as r { read(r) };
+    let c = using p.lend_mut() as r { write(r) };
+    let d: Box<Point, Malloc> = Box::new(Point { x: 7, y: 2 }).or_abort();
+    let e = first(&d);
+    let p2 = d.into_inner();
+    if b.into_inner() == n && a == 1 && c == 6 && p.y == 9 && e == 7 && p2.y == 2 { 42 } else { 1 }
+}
+"#;
+    w.write("main.prvb", source);
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+
+    // A shared reference is read only, and a dead one is not read at all.
+    for (from, to, message) in [
+        (
+            "<RefMut<k, Point> as Deref>::deref(&m).x",
+            "{ let mut r = m.freeze(); r.deref_mut().x = 1; 0 }",
+            "has no method `deref_mut`",
+        ),
+        (
+            "fn read<k: Lifetime>(r: Ref<k, Point>) -> u32 needs(&Alive<k>)",
+            "fn read<k: Lifetime>(r: Ref<k, Point>) -> u32",
+            "no local of type `Alive",
+        ),
+    ] {
+        w.write("main.prvb", source.replace(from, to));
+        let bad = w.run(&["check", "main.prvb"]);
+        assert!(!bad.status.success());
+        assert!(text(&bad).contains(message), "{}", text(&bad));
     }
 }

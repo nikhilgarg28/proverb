@@ -10,8 +10,20 @@ only the current rules; the history lives here.
 - Every assignment runs its right side first, `x += e` too (`ops.assign.order`).
 - The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static
   may hold the address of one declared before it.
-- In a proof, a `Static<T>` has a type of its own that holds the value (`types.static`). With the one type of RFC
-  0052 for both, a proof about a number in memory was a proof about a handle.
+
+### A memory cell records the exact type of its value (RFC 0166, accepted, not built)
+
+- The record of a stored value also says which type it was stored with, logical arguments included (`mach.type`). This
+  closes a soundness hole: a claim to a cell of one type could become one to a cell of another.
+- A type with a value among its arguments that holds typed records, such as `Holding<HeapStake, Heap, x>`, can't be given
+  to a type parameter of a function (`mach.type.arg`, P0336).
+- The core compares a model that is an argument by the type it is the model of (`core.type.logical`).
+
+### Generic code works at `Heap` (RFC 0159, accepted, not built)
+
+- A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
+  (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
 
 ### Pointers in memory in asm code (RFC 0158, accepted, not built)
 
@@ -43,11 +55,21 @@ only the current rules; the history lives here.
 - `sim::check` runs a test with made-up time, network and disk, and replays it from its seed
   ([chapter 151](spec/151-proposed-runtimes-and-io.md)).
 
-### What is known after a loop (RFC 0155, accepted, not on main yet)
+### What is known after a loop (RFC 0155, accepted, built)
 
 - After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).
 - So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
   loses it (`logic.facts.loop-exit`). Chapters 5 and 40 no longer disagree.
+
+### `x & y` is at most each operand (RFC 0156, accepted, built)
+
+- An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
+  proved for an array of 16.
+
+### `linear` counts only facts that can help (RFC 0165, accepted, not on main yet)
+
+- A fact that holds for some value of an unknown, whatever the others say, no longer counts towards the
+  limit of 64 facts (`logic.hole.linear.facts`). A function can mask one variable many times.
 
 ### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
 
@@ -121,6 +143,11 @@ only the current rules; the history lives here.
 
 - From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
   goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
+### Ignored values (RFC 0146, accepted, not built)
+
+- A statement `e;` that gives anything but `()`, `!` or a proof is the error
+  `P0289`. `let _ = e;` ignores a value on purpose.
 
 ### What `needs` and `gives` are
 

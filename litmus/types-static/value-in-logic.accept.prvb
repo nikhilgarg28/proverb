@@ -13,7 +13,7 @@ fn read(h: Static<u32>) -> (r: u32)
 fn main() -> u32 {
     let h: Static<u32> = LARGE;
     prove!(model!(h) === 40);
-    prove!(Static::value(h) === snap!(LARGE));
+    prove!(snap!(h) === snap!(LARGE));
     read(h)
 }
 //~ run: main() => 40

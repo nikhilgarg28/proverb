@@ -1,0 +1,18 @@
+//~ question: Is an argument of a call on the left evaluated completely before the next one?
+//~ spec: ops.assign.order
+//~ rfc: 0161
+
+struct Pair { a: u32, b: u32 }
+
+fn pick(p: &mut Pair, second: bool) -> (r: &mut u32) {
+    if second { p.b } else { p.a }
+}
+fn is_nine(n: u32) -> bool { n == 9 }
+
+fn main() -> u32 {
+    let mut p = Pair { a: 1, b: 2 };
+    let mut n = 0u32;
+    pick(&mut p, is_nine(n)) = { n = 9; 9 };
+    p.b
+}
+//~ run: main() => 9

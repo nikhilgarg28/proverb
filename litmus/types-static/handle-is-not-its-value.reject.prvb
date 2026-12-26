@@ -1,7 +1,0 @@
-//~ question: Is a handle the same as its value in a proof?
-//~ spec: types.static, types.logical.snapshot
-//~ rfc: 0161
-
-fn f(h: Static<u32>, n: u32) {
-    prove!(snap!(h) === snap!(n)); //~ error[P0200]: these are two types
-}

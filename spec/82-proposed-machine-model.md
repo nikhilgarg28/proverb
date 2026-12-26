@@ -7,7 +7,9 @@
 [RFC 0112](../design/rfcs/0112-sizes-known-to-proofs.md) changes `mach.value`
 and adds `mach.value.size`, and
 [RFC 0118](../design/rfcs/0118-a-corp-says-who-owns-each-value.md) adds
-`corp.owns`.** Until they are
+`corp.owns`, and
+[RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) (accepted, not built) has
+`mach.model` name the exact type.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
@@ -21,8 +23,8 @@ its range leaves the block, its address is not aligned as the operation
 says, or, for a copy, its ranges overlap. Layer 0 knows no types, logical
 data or Corps. Layer 1, typed memory, adds to each block the Corp it
 belongs to and a ghost record holding, for each location where a value was
-stored, that value's logical part; the ghost record erases, and the
-records are shared by every Corp. Records are keyed by location: `Loc`
+stored, that value's logical part and its exact type ([mach.type](166-proposed-exact-types.md)); the
+ghost record erases, and the records are shared by every Corp. Records are keyed by location: `Loc`
 pairs an address (`mem.model`, a block and an offset) with the cell
 identity a pointer carries (`mem.cell.identity`), and `p.loc` is a
 pointer's location. Distinct zero-sized cells have equal addresses and
@@ -59,10 +61,10 @@ the backends lay values out with ([mach.value.size]), so two types whose
 layouts are known have provably equal sizes exactly where their sizes are
 equal. Four kinds of type have a layout that is not known: a type
 parameter and an associated type of one, which have one layout each, equal
-to that of a type the bounds fix them to; a `Static` of one of these, since it
-may stand for a slice or a text; a hidden type of a trait value;
-and a trait value itself, whose layout is one for the same payload type
-under the same bounds. A type made of these has a layout computed from
+to that of a type the bounds fix them to; a hidden type of a trait value;
+a `Static` of any of these, since `Static`'s own members have it for a slice or
+a text too; and a trait value itself, whose layout is one for the same payload
+type under the same bounds. A type made of these has a layout computed from
 theirs. No proof sees the order or the offsets of a type's fields. The
 compiler generates for every type an encoding of its runtime part into
 abstract bytes and a decoding back. A value's ghost part (the tags of its

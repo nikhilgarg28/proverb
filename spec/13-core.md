@@ -71,12 +71,10 @@ the snapshot's first part. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
 `static T` is the `Static<T>` of [chapter 52](52-proposed-static-data.md). `T` may also be `[U]`
-or `str`, and the value is then the address with the length. `Snap (static T)` is a type of its own,
-an inductive type with one constructor over the one field `value : Snap T`, as that of a struct with
-one field is. So the logic has the value and nothing of its address, and what is known of a `T` in
-memory is never what is known of a handle. The model of a handle is the model of its `value`. No
-declared type may have the name that the core gives this one. The layout of a `static T` is in
-[mach.value.size](82-proposed-machine-model.md).
+or `str`, and the value is then the address with the length. `Snap (static T)` is `Snap T`, so the
+logic has the value and nothing of its address. What tells a handle in memory from its value is the
+exact type in the record of its cell ([mach.type](166-proposed-exact-types.md)). The layout of a
+`static T` is in [mach.value.size](82-proposed-machine-model.md).
 
 r[core.syntax.terms]
 Logical terms `t`, propositions `P` and proof terms are those of the logic
@@ -272,8 +270,7 @@ static mut X: T = t;
 
 Where `t` has a part of type `static U`, that part is `&static Y`, with `Y` a static declared before
 `X` that is not a `static mut`. The type of `Y` is `U`, or `[V; n]` where `U` is `[V]`. The part's
-snapshot is the handle's, whose `value` is the snapshot of `Y`'s initializer, or for a slice that of
-the range `Y[0..n]`. A static that a text constant is placed in has the type `str`.
+snapshot is that of `Y`'s initializer, or for a slice that of the range `Y[0..n]`. A static that a text constant is placed in has the type `str`.
 
 r[core.check.bound]
 Some declarations of the prelude have a readable declaration in `std`,
@@ -1220,9 +1217,9 @@ of a `take` or `put`, or ended. A static holds no permission
 
 r[core.check.static-addr]
 `&static p` is an operand of type `static T`, where `p` is a whole place of type `T` whose root is
-a static that is not a `static mut`, and `T` is not logical. Its snapshot is the handle's whose
-`value` is the content of `p`. The trusted function `static_get<T>(h: static T) -> &T` yields the
-place that `h` is the address of, with content `h.value`. It takes no permission, and the place
+a static that is not a `static mut`, and `T` is not logical. Its snapshot is the content of `p`. The
+trusted function `static_get<T>(h: static T) -> &T` yields the place that `h` is the address of,
+with content `h`. It takes no permission, and the place
 borrows neither `h` nor anything else, so an accessor may return it. A handle is also part of a
 static's initializer ([core.syntax.decls](#syntax)) and of a constant's
 ([core.syntax.const.item](138-proposed-constants.md)). Nothing else forms a `static T`. Only

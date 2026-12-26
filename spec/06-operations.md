@@ -87,6 +87,7 @@ r[ops.result-facts]
 Built-in operators give the obvious facts about their results: for unsigned
 `r = x % y`, `r < y`; for `r = x / y` with `y > 0`, `r <= x`; for
 `r = x >> n`, `r * 2^n <= x < (r + 1) * 2^n`, so `r <= x` when `x >= 0`;
+for unsigned `r = x & y`, the one fact `r <= x && r <= y`;
 and similarly for `min` and `max`. The result of `x << n` is the product
 `x * 2^n` (`logic.runtime-arith`).
 
@@ -121,11 +122,12 @@ signed one as an `Int`. `W` is the width in bits of the type concerned.
 r[ops.assign.order]
 An assignment `p = e;` and a compound assignment such as `p += e;` evaluate
 `e` first. Then the indices in `p` and the arguments of calls in it are evaluated from left to
-right, and after them the calls and the steps in it are made
-([ops.deref](148-proposed-deref.md)). A
+right, each one completely, with the calls and steps inside it. After them the calls and the steps
+of `p` itself are made ([ops.deref](148-proposed-deref.md)). A
 compound assignment reads `p` last, once, right before it writes it. So `e` may
-write what `p` names, and `p` then has the new value. Where `e` moves out of a part of `p`, or a
-whole that `p` is a part of, that part has to be filled again before `p` is used. Where `e` doesn't
+write what `p` names, and `p` then has the new value. Every use of a place in `p` comes after `e`,
+so it is an error where `e` has moved that place away and not filled it again. A plain assignment
+to a field that `e` moved out fills it ([values.open.assign](03-values-and-places.md)). Where `e` doesn't
 finish, as with `return` or `break`, nothing in `p` is evaluated and nothing is written. Both operands of a plain
 operator are still evaluated from left to right.
 

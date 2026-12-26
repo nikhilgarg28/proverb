@@ -1,5 +1,5 @@
 //~ question: May a type lead to another value of itself through a handle?
-//~ spec: core.syntax.types, core.syntax.decls, types.static, types.snapshot.recursive.held
+//~ spec: core.syntax.types, core.syntax.decls, types.static, types.snapshot.recursive.held, mach.type
 //~ rfc: 0161
 
 #[derive(Copy, Literal)]

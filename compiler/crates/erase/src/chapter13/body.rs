@@ -55,9 +55,9 @@ pub(crate) struct LocalSlots {
     pub(crate) callees: Vec<Instance>,
     /// The member tables it refers to.
     pub(crate) tables: Vec<TableAt>,
-    /// The runtime type of the concrete type of each of `tables`, computed
-    /// by the lowering worker too.
-    pub(crate) receivers: Vec<RTy>,
+    /// What tells the concrete type of each of `tables` apart, computed by
+    /// the lowering worker too.
+    pub(crate) receivers: Vec<super::ClosedType>,
     /// The members it calls through a table given at run time, each once:
     /// the trait and the entry's position.
     pub(crate) members: Vec<(Name, usize)>,
@@ -233,13 +233,11 @@ impl Fx<'_, '_> {
                 "a primitive operation used as a function value",
             ));
         }
-        let rts = types
-            .iter()
-            .map(|t| self.rty(t))
-            .collect::<Result<Vec<_>>>()?;
+        let (arguments, chosen) = self.cx.instance_at(&types, &evidence)?;
         let key = InstanceKey::Function {
             name: name.into(),
-            arguments: rts,
+            arguments,
+            chosen,
         };
         Ok(self.callee_id(name, types, evidence, key))
     }
@@ -830,7 +828,7 @@ impl Fx<'_, '_> {
 
     /// The instance of the drop glue of the closed type `t`.
     fn glue(&mut self, t: &Ty) -> Result<usize> {
-        let key = InstanceKey::Glue(self.rty(t)?);
+        let key = InstanceKey::Glue(self.cx.closed_type(t, &[])?);
         Ok(self.callee_id(super::GLUE, vec![t.clone()], vec![], key))
     }
 
@@ -2609,12 +2607,12 @@ impl<'a, 'p> Fx<'a, 'p> {
 
 /// The name of a function at type arguments.
 pub(crate) fn instance_name(inst: &Instance) -> String {
-    let types = inst.key.displayed_arguments();
+    let (types, chosen) = inst.key.displayed_arguments();
     if types.is_empty() {
         inst.name.to_string()
     } else {
-        let args: Vec<String> = types.iter().map(|t| t.to_string()).collect();
-        format!("{}<{}>", inst.name, args.join(", "))
+        let shown = std::fmt::from_fn(|f| super::ty::arguments(f, types, chosen));
+        format!("{}<{shown}>", inst.name)
     }
 }
 
@@ -2756,6 +2754,7 @@ impl Fx<'_, '_> {
         const BEGIN_MUT: &str = "std::lifetime::begin_mutable";
         const END_MUT: &str = "std::lifetime::end_mutable";
         const DEREF_MUT: &str = "$ref_mut.deref_mut";
+        const READ_MUT: &str = "$ref_mut.deref";
         const FREEZE: &str = "$ref_mut.freeze";
         if self.lend_view(name)? {
             // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
@@ -2785,8 +2784,10 @@ impl Fx<'_, '_> {
                 (start..self.stmts.len()).map(StmtId).collect(),
             ))));
         }
-        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
-        let deref = matches!(name, DEREF | DEREF_MUT);
+        // Whether the reference is a `RefMut`. One held by `&` yields a
+        // read-only place.
+        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | READ_MUT | FREEZE);
+        let deref = matches!(name, DEREF | DEREF_MUT | READ_MUT);
         if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
             return Ok(None);
         }
@@ -2797,7 +2798,7 @@ impl Fx<'_, '_> {
                 let [(mutable, ty)] = components.as_slice() else {
                     return Err(invalid());
                 };
-                if *mutable != exclusive {
+                if *mutable != (name == DEREF_MUT) {
                     return Err(invalid());
                 }
                 ty
@@ -2838,7 +2839,10 @@ impl Fx<'_, '_> {
                 }
                 (reference, *input, true)
             }
-            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
+            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)])
+            | (READ_MUT, [(CMode::Shr, input), (CMode::Shr, a)])
+                if alive(a) =>
+            {
                 (*input, output, false)
             }
             (FREEZE, [(CMode::Val, input)]) => {

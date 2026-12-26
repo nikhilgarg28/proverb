@@ -1,18 +1,17 @@
-//~ question: Is a proof that memory holds a number a proof that it holds a handle?
-//~ spec: core.syntax.types, types.static
+//~ question: Is the record of a number in memory the record of a handle to that number?
+//~ spec: core.syntax.types, types.static, mach.type
 //~ rfc: 0161
 
-use foundation::corp::reads;
-use foundation::mem::Loc;
-use foundation::typed::copyable;
-use std::heap::{Heap, HeapStake};
-use std::logical::Snap;
+use foundation::logical::Snap;
+use foundation::typed::rec_of;
 
-logic fn same(
-    x: HeapStake,
-    a: Loc,
-    v: Snap<u64>,
-    h: @(reads<Heap, u64>(x, a, v, copyable<u64>())),
-) -> @(reads<Heap, Static<u64>>(x, a, v, copyable<Static<u64>>())) { //~ error[P0200]: `v` is a number
-    h
+// to proofs a handle is the value that it leads to
+logic fn same(v: Snap<u64>, h: Snap<Static<u64>>, e: @(v === h)) -> @(
+    rec_of<u64>(v, false) === rec_of<Static<u64>>(h, false)
+) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
 }
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a program could take the number 20 out of memory as a handle, and read address 20

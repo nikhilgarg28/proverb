@@ -1,0 +1,17 @@
+//~ question: May the right side move out the part that the left side fills again?
+//~ spec: ops.assign.order, values.open.assign
+//~ rfc: 0161
+
+struct Token { n: u32 }
+struct Pair { a: Token, b: u32 }
+
+fn next(_t: Token) -> (r: Token) gives(@(r.n === 41)) {
+    Token { n: 41 }
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: Token { n: 1 }, b: 1 };
+    p.a = next(p.a);
+    p.a.n + p.b
+}
+//~ run: main() => 42
