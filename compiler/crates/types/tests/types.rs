@@ -109,7 +109,11 @@ fn packages_check_as_recorded() {
         codes::SPEC_FIELDS,
         codes::SPEC_INCOMPLETE,
     ];
-    for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
+    // Found after the types are checked
+    // (`foreign_call_errors_survive_releasing_the_type_maps`).
+    let later = [codes::UNTRUSTED_FOREIGN];
+    let other = |c: &&_| !organized.contains(c) && !later.contains(c);
+    for code in codes::ALL.iter().filter(other) {
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }
 }
