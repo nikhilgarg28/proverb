@@ -55,7 +55,10 @@ impl<T: Model> Stack<T> {
     }
 
     fn top(&self) -> (e: &T) needs(@(self.len() > 0)) gives(@(e === self.first())) {
-        match &self.head { Some(b) => (*b).elem, None => unreachable(_) }
+        match &self.head {
+            Some(b) => (*b).elem,
+            None => unreachable(_),
+        }
     }
 }
 

@@ -63,7 +63,10 @@ fn taken_apart(n: usize, mid: usize, prefix: bool) -> bool needs(@(n <= 4)) {
                 return false;
             }
             let ends =
-                match first { None => none, Some(x) => lo < 4 && x.get() == start[lo] }
+                match first {
+                    None => none,
+                    Some(x) => lo < 4 && x.get() == start[lo],
+                }
                     && match last {
                         None => none || one,
                         Some(x) => 0 < hi && hi <= 4 && x.get() == start[hi - 1],

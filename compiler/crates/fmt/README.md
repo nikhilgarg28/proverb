@@ -41,15 +41,22 @@ permissions as `let x # share = read(ptr) # { own: permission };`.
 Quantifiers can break after the binders. Long expressions can break before
 binary operators, `by`, `#` and the parts of a rewrite.
 
-A match stays on one line when it fits, including indentation and closing
-punctuation. Otherwise each arm gets a line and a trailing comma. Keep the
-proof wrapper and comparison with the match header when the arms break.
+Give each match arm its own line, including in proofs. Keep the proof
+wrapper and comparison with the match header.
 
 ```proverb
 fn choose(value: Option<u32>, fallback: u32) -> (r: u32)
-    gives(@(r === match value { Some(x) => x, None => fallback }))
+    gives(
+        @(r === match value {
+            Some(x) => x,
+            None => fallback,
+        }),
+    )
 {
-    match value { Some(x) => x, None => fallback }
+    match value {
+        Some(x) => x,
+        None => fallback,
+    }
 }
 ```
 

@@ -271,7 +271,11 @@ fn nested_permissions_and_witnesses() {
         "fn run(){let v#{own:h}=get<T>(xs[i])#{own:p};match v{Some(x)=>Ctor(x)@h,Via(m)@(a,_,)=>k(a),None=>fallback()#(h)}}",
         "fn run() {
     let v # { own: h } = get<T>(xs[i]) # { own: p };
-    match v { Some(x) => Ctor(x) @ h, Via(m) @ (a, _) => k(a), None => fallback() # (h) }
+    match v {
+        Some(x) => Ctor(x) @ h,
+        Via(m) @ (a, _) => k(a),
+        None => fallback() # (h),
+    }
 }
 ",
     );
@@ -358,7 +362,10 @@ fn contracts_keep_the_match_with_its_comparison() {
         "impl<T> Option<T> {
     fn get_or_insert(&mut self, value: T) -> (r: &mut T)
         gives(
-            @(r === match self { Some(x) => x, None => value }),
+            @(r === match self {
+                Some(x) => x,
+                None => value,
+            }),
             @(final!(self) === Some(final!(r))),
         )
     {
@@ -384,25 +391,6 @@ fn contracts_keep_the_match_with_its_comparison() {
 }
 
 #[test]
-fn match_width_counts_proof_suffix_and_indent() {
-    for width in [100, 101] {
-        let value = "v".repeat(width - "        @(match x { A => a, B =>  }),".len());
-        let input = format!("fn f() gives(@(match x {{ A => a, B => {value}, }})) {{}}");
-        let entry = if width == 100 {
-            format!("        @(match x {{ A => a, B => {value} }}),")
-        } else {
-            format!(
-                "        @(match x {{\n            A => a,\n            B => {value},\n        }}),"
-            )
-        };
-        golden(
-            &input,
-            &format!("fn f()\n    gives(\n{entry}\n    )\n{{}}\n"),
-        );
-    }
-}
-
-#[test]
 fn match_comments_and_omitted_block_commas_keep_arms_separate() {
     golden(
         "fn f(){match x { A => a, // keep\n B => b } match y { A => {} B => {} }}",
@@ -414,6 +402,27 @@ fn match_comments_and_omitted_block_commas_keep_arms_separate() {
     match y {
         A => {}
         B => {},
+    }
+}
+",
+    );
+}
+
+#[test]
+fn short_matches_expand_in_proofs_and_executable_code() {
+    golden(
+        "fn f(x:T) gives(@(match x {A=>a,B=>b})) {match x {A=>a,B=>b}}",
+        "fn f(x: T)
+    gives(
+        @(match x {
+            A => a,
+            B => b,
+        }),
+    )
+{
+    match x {
+        A => a,
+        B => b,
     }
 }
 ",

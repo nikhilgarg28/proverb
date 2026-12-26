@@ -187,9 +187,15 @@ fn cloning_during_a_loan() needs(Abort) {
     let x = Number { n: 42u32 };
     using x.lend() as r {
         let mut back = once(r).cloned().rev();
-        match back.next() { Some(y) => assert(y.n == 42u32), None => assert(false) }
+        match back.next() {
+            Some(y) => assert(y.n == 42u32),
+            None => assert(false),
+        }
         let mut it = once(r).cloned();
-        match it.next() { Some(y) => assert(y.n == 42u32), None => assert(false) }
+        match it.next() {
+            Some(y) => assert(y.n == 42u32),
+            None => assert(false),
+        }
         assert(it.next().is_none());
     }
 }
@@ -260,7 +266,10 @@ fn borrowed_items_on_generic_sources() needs(Abort) {
     }
     let y = Number { n: 23u32 };
     using y.lend() as r {
-        match clone_out(once(r), r) { Some(v) => assert(v.n == 23u32), None => assert(false) }
+        match clone_out(once(r), r) {
+            Some(v) => assert(v.n == 23u32),
+            None => assert(false),
+        }
     }
 }
 
@@ -288,7 +297,10 @@ fn comparison_keeps_non_copy_items() needs(Abort) {
                     a.n < b.n
                 },
             );
-    match best { Some(v) => assert(v.n == 3u32), None => assert(false) }
+    match best {
+        Some(v) => assert(v.n == 3u32),
+        None => assert(false),
+    }
     assert(calls == 1u32);
 }
 
@@ -382,10 +394,16 @@ fn peek_and_inspect_keep_non_copy_items() needs(Abort) {
             .peekable();
     {
         let slot = &xs.peek_ref();
-        match &slot { Some(item) => assert(item.n == 42u32), None => assert(false) }
+        match &slot {
+            Some(item) => assert(item.n == 42u32),
+            None => assert(false),
+        }
     }
     assert(xs.next_if(|item| item.n == 0u32).is_none());
-    match xs.next_back() { Some(item) => assert(item.n == 42u32), None => assert(false) }
+    match xs.next_back() {
+        Some(item) => assert(item.n == 42u32),
+        None => assert(false),
+    }
     assert(xs.next().is_none());
 }
 

@@ -371,7 +371,12 @@ impl i128 {
     pub fn wrapping_shr(self, n: u32) -> (r: i128) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i128>)
-        gives(@(match r { Some(v) => v === self >> n, None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -1536,7 +1541,12 @@ impl i16 {
     }
 
     pub fn checked_neg(self) -> (r: Option<i16>)
-        gives(@(match r { Some(v) => v === 0 - self, None => self === -32768 }))
+        gives(
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -32768,
+            }),
+        )
     {
         ..
     }
@@ -1597,7 +1607,12 @@ impl i16 {
     pub fn wrapping_shr(self, n: u32) -> (r: i16) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i16>)
-        gives(@(match r { Some(v) => v === self >> n, None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -2719,7 +2734,12 @@ impl i32 {
     }
 
     pub fn checked_neg(self) -> (r: Option<i32>)
-        gives(@(match r { Some(v) => v === 0 - self, None => self === -2147483648 }))
+        gives(
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -2147483648,
+            }),
+        )
     {
         ..
     }
@@ -2785,7 +2805,12 @@ impl i32 {
     pub fn wrapping_shr(self, n: u32) -> (r: i32) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i32>)
-        gives(@(match r { Some(v) => v === self >> n, None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -3933,7 +3958,12 @@ impl i64 {
     }
 
     pub fn checked_neg(self) -> (r: Option<i64>)
-        gives(@(match r { Some(v) => v === 0 - self, None => self === -9223372036854775808 }))
+        gives(
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -9223372036854775808,
+            }),
+        )
     {
         ..
     }
@@ -3999,7 +4029,12 @@ impl i64 {
     pub fn wrapping_shr(self, n: u32) -> (r: i64) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i64>)
-        gives(@(match r { Some(v) => v === self >> n, None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -5164,7 +5199,12 @@ impl i8 {
     }
 
     pub fn checked_neg(self) -> (r: Option<i8>)
-        gives(@(match r { Some(v) => v === 0 - self, None => self === -128 }))
+        gives(
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -128,
+            }),
+        )
     {
         ..
     }
@@ -5219,7 +5259,12 @@ impl i8 {
     pub fn wrapping_shr(self, n: u32) -> (r: i8) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i8>)
-        gives(@(match r { Some(v) => v === self >> n, None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -6336,7 +6381,12 @@ impl isize {
     }
 
     pub fn checked_neg(self) -> (r: Option<isize>)
-        gives(@(match r { Some(v) => v === 0 - self, None => self === -9223372036854775808 }))
+        gives(
+            @(match r {
+                Some(v) => v === 0 - self,
+                None => self === -9223372036854775808,
+            }),
+        )
     {
         ..
     }
@@ -6402,7 +6452,12 @@ impl isize {
     pub fn wrapping_shr(self, n: u32) -> (r: isize) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<isize>)
-        gives(@(match r { Some(v) => v === self >> n, None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === self >> n,
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -7394,7 +7449,12 @@ impl u128 {
     pub fn wrapping_add(self, b: u128) -> (r: u128) gives(@(r === (self + b) % pow(2, 128)));
 
     pub fn checked_add(self, b: u128) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 128) }))
+        gives(
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 128),
+            }),
+        )
     {
         if b > 340282366920938463463374607431768211455u128 - self {
             None
@@ -7427,7 +7487,12 @@ impl u128 {
         gives(@(r === (self + pow(2, 128) - b) % pow(2, 128)));
 
     pub fn checked_sub(self, b: u128) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => v + b === self, None => self < b }))
+        gives(
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
+        )
     {
         if self < b {
             None
@@ -7454,7 +7519,12 @@ impl u128 {
     pub fn wrapping_mul(self, b: u128) -> (r: u128) gives(@(r === (self * b) % pow(2, 128)));
 
     pub fn checked_mul(self, b: u128) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 128) }))
+        gives(
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 128),
+            }),
+        )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -7507,7 +7577,12 @@ impl u128 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 128) }))
+        gives(
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 128),
+            }),
+        )
     {
         ..
     }
@@ -7537,7 +7612,12 @@ impl u128 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
+        gives(
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
+        )
     {
         if self == 0u128 {
             Some(0u128)
@@ -7580,7 +7660,12 @@ impl u128 {
     pub fn wrapping_shl(self, n: u32) -> (r: u128) gives(@(r === shl(self, n) % pow(2, 128)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 128) }))
+        gives(
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 128),
+            }),
+        )
     {
         ..
     }
@@ -7593,7 +7678,12 @@ impl u128 {
     pub fn wrapping_shr(self, n: u32) -> (r: u128) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -8546,7 +8636,12 @@ impl u16 {
     pub fn wrapping_add(self, b: u16) -> (r: u16) gives(@(r === (self + b) % pow(2, 16)));
 
     pub fn checked_add(self, b: u16) -> (r: Option<u16>)
-        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 16) }))
+        gives(
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 16),
+            }),
+        )
     {
         if b > 65535u16 - self {
             None
@@ -8579,7 +8674,12 @@ impl u16 {
         gives(@(r === (self + pow(2, 16) - b) % pow(2, 16)));
 
     pub fn checked_sub(self, b: u16) -> (r: Option<u16>)
-        gives(@(match r { Some(v) => v + b === self, None => self < b }))
+        gives(
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
+        )
     {
         if self < b {
             None
@@ -8606,7 +8706,12 @@ impl u16 {
     pub fn wrapping_mul(self, b: u16) -> (r: u16) gives(@(r === (self * b) % pow(2, 16)));
 
     pub fn checked_mul(self, b: u16) -> (r: Option<u16>)
-        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 16) }))
+        gives(
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 16),
+            }),
+        )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -8659,7 +8764,12 @@ impl u16 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u16>)
-        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 16) }))
+        gives(
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 16),
+            }),
+        )
     {
         ..
     }
@@ -8686,7 +8796,12 @@ impl u16 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u16>)
-        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
+        gives(
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
+        )
     {
         if self == 0u16 {
             Some(0u16)
@@ -8729,7 +8844,12 @@ impl u16 {
     pub fn wrapping_shl(self, n: u32) -> (r: u16) gives(@(r === shl(self, n) % pow(2, 16)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u16>)
-        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 16) }))
+        gives(
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 16),
+            }),
+        )
     {
         ..
     }
@@ -8742,7 +8862,12 @@ impl u16 {
     pub fn wrapping_shr(self, n: u32) -> (r: u16) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u16>)
-        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -9575,7 +9700,12 @@ impl u32 {
     pub fn wrapping_add(self, b: u32) -> (r: u32) gives(@(r === (self + b) % pow(2, 32)));
 
     pub fn checked_add(self, b: u32) -> (r: Option<u32>)
-        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 32) }))
+        gives(
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 32),
+            }),
+        )
     {
         if b > 4294967295u32 - self {
             None
@@ -9608,7 +9738,12 @@ impl u32 {
         gives(@(r === (self + pow(2, 32) - b) % pow(2, 32)));
 
     pub fn checked_sub(self, b: u32) -> (r: Option<u32>)
-        gives(@(match r { Some(v) => v + b === self, None => self < b }))
+        gives(
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
+        )
     {
         if self < b {
             None
@@ -9635,7 +9770,12 @@ impl u32 {
     pub fn wrapping_mul(self, b: u32) -> (r: u32) gives(@(r === (self * b) % pow(2, 32)));
 
     pub fn checked_mul(self, b: u32) -> (r: Option<u32>)
-        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 32) }))
+        gives(
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 32),
+            }),
+        )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -9688,7 +9828,12 @@ impl u32 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u32>)
-        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 32) }))
+        gives(
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 32),
+            }),
+        )
     {
         ..
     }
@@ -9715,7 +9860,12 @@ impl u32 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u32>)
-        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
+        gives(
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
+        )
     {
         if self == 0u32 {
             Some(0u32)
@@ -9758,7 +9908,12 @@ impl u32 {
     pub fn wrapping_shl(self, n: u32) -> (r: u32) gives(@(r === shl(self, n) % pow(2, 32)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u32>)
-        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 32) }))
+        gives(
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 32),
+            }),
+        )
     {
         ..
     }
@@ -9771,7 +9926,12 @@ impl u32 {
     pub fn wrapping_shr(self, n: u32) -> (r: u32) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u32>)
-        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -10606,7 +10766,12 @@ impl u64 {
     pub fn wrapping_add(self, b: u64) -> (r: u64) gives(@(r === (self + b) % pow(2, 64)));
 
     pub fn checked_add(self, b: u64) -> (r: Option<u64>)
-        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 64) }))
+        gives(
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 64),
+            }),
+        )
     {
         if b > 18446744073709551615u64 - self {
             None
@@ -10639,7 +10804,12 @@ impl u64 {
         gives(@(r === (self + pow(2, 64) - b) % pow(2, 64)));
 
     pub fn checked_sub(self, b: u64) -> (r: Option<u64>)
-        gives(@(match r { Some(v) => v + b === self, None => self < b }))
+        gives(
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
+        )
     {
         if self < b {
             None
@@ -10666,7 +10836,12 @@ impl u64 {
     pub fn wrapping_mul(self, b: u64) -> (r: u64) gives(@(r === (self * b) % pow(2, 64)));
 
     pub fn checked_mul(self, b: u64) -> (r: Option<u64>)
-        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 64) }))
+        gives(
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 64),
+            }),
+        )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -10719,7 +10894,12 @@ impl u64 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u64>)
-        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 64) }))
+        gives(
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 64),
+            }),
+        )
     {
         ..
     }
@@ -10746,7 +10926,12 @@ impl u64 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u64>)
-        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
+        gives(
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
+        )
     {
         if self == 0u64 {
             Some(0u64)
@@ -10789,7 +10974,12 @@ impl u64 {
     pub fn wrapping_shl(self, n: u32) -> (r: u64) gives(@(r === shl(self, n) % pow(2, 64)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u64>)
-        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 64) }))
+        gives(
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 64),
+            }),
+        )
     {
         ..
     }
@@ -10802,7 +10992,12 @@ impl u64 {
     pub fn wrapping_shr(self, n: u32) -> (r: u64) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u64>)
-        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -11704,7 +11899,12 @@ impl u8 {
     pub fn wrapping_add(self, b: u8) -> (r: u8) gives(@(r === (self + b) % pow(2, 8)));
 
     pub fn checked_add(self, b: u8) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 8) }))
+        gives(
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 8),
+            }),
+        )
     {
         if b > 255u8 - self {
             None
@@ -11731,7 +11931,12 @@ impl u8 {
     pub fn wrapping_sub(self, b: u8) -> (r: u8) gives(@(r === (self + pow(2, 8) - b) % pow(2, 8)));
 
     pub fn checked_sub(self, b: u8) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v + b === self, None => self < b }))
+        gives(
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
+        )
     {
         if self < b {
             None
@@ -11758,7 +11963,12 @@ impl u8 {
     pub fn wrapping_mul(self, b: u8) -> (r: u8) gives(@(r === (self * b) % pow(2, 8)));
 
     pub fn checked_mul(self, b: u8) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 8) }))
+        gives(
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 8),
+            }),
+        )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -11806,7 +12016,12 @@ impl u8 {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 8) }))
+        gives(
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 8),
+            }),
+        )
     {
         ..
     }
@@ -11833,7 +12048,12 @@ impl u8 {
     }
 
     pub fn checked_neg(self) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
+        gives(
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
+        )
     {
         if self == 0u8 {
             Some(0u8)
@@ -11876,7 +12096,12 @@ impl u8 {
     pub fn wrapping_shl(self, n: u32) -> (r: u8) gives(@(r === shl(self, n) % pow(2, 8)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 8) }))
+        gives(
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 8),
+            }),
+        )
     {
         ..
     }
@@ -11889,7 +12114,12 @@ impl u8 {
     pub fn wrapping_shr(self, n: u32) -> (r: u8) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }
@@ -12714,7 +12944,12 @@ impl usize {
     pub fn wrapping_add(self, b: usize) -> (r: usize) gives(@(r === (self + b) % pow(2, 64)));
 
     pub fn checked_add(self, b: usize) -> (r: Option<usize>)
-        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 64) }))
+        gives(
+            @(match r {
+                Some(v) => v === self + b,
+                None => self + b >= pow(2, 64),
+            }),
+        )
     {
         if b > 18446744073709551615usize - self {
             None
@@ -12747,7 +12982,12 @@ impl usize {
         gives(@(r === (self + pow(2, 64) - b) % pow(2, 64)));
 
     pub fn checked_sub(self, b: usize) -> (r: Option<usize>)
-        gives(@(match r { Some(v) => v + b === self, None => self < b }))
+        gives(
+            @(match r {
+                Some(v) => v + b === self,
+                None => self < b,
+            }),
+        )
     {
         if self < b {
             None
@@ -12774,7 +13014,12 @@ impl usize {
     pub fn wrapping_mul(self, b: usize) -> (r: usize) gives(@(r === (self * b) % pow(2, 64)));
 
     pub fn checked_mul(self, b: usize) -> (r: Option<usize>)
-        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 64) }))
+        gives(
+            @(match r {
+                Some(v) => v === self * b,
+                None => self * b >= pow(2, 64),
+            }),
+        )
     {
         let (_wrapped, overflow) = self.overflowing_mul(b);
         if overflow {
@@ -12827,7 +13072,12 @@ impl usize {
     }
 
     pub fn checked_pow(self, exp: u32) -> (r: Option<usize>)
-        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 64) }))
+        gives(
+            @(match r {
+                Some(v) => v === pow(self, exp),
+                None => pow(self, exp) >= pow(2, 64),
+            }),
+        )
     {
         ..
     }
@@ -12854,7 +13104,12 @@ impl usize {
     }
 
     pub fn checked_neg(self) -> (r: Option<usize>)
-        gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
+        gives(
+            @(match r {
+                Some(v) => self === 0 && v === 0,
+                None => self > 0,
+            }),
+        )
     {
         if self == 0usize {
             Some(0usize)
@@ -12897,7 +13152,12 @@ impl usize {
     pub fn wrapping_shl(self, n: u32) -> (r: usize) gives(@(r === shl(self, n) % pow(2, 64)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<usize>)
-        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 64) }))
+        gives(
+            @(match r {
+                Some(v) => v === shl(self, n),
+                None => shl(self, n) >= pow(2, 64),
+            }),
+        )
     {
         ..
     }
@@ -12910,7 +13170,12 @@ impl usize {
     pub fn wrapping_shr(self, n: u32) -> (r: usize) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<usize>)
-        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
+        gives(
+            @(match r {
+                Some(v) => v === shr(self, n),
+                None => false,
+            }),
+        )
     {
         Some(self >> n)
     }

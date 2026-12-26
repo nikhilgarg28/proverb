@@ -37,7 +37,11 @@ impl Ord for () {
 
 impl<A0: ?Discard + PartialOrd> PartialOrd for (A0,) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self { (a0,) => match &other { (b0,) => a0.partial_cmp(&b0) } }
+        match &self {
+            (a0,) => match &other {
+                (b0,) => a0.partial_cmp(&b0),
+            },
+        }
     }
 }
 
@@ -1680,7 +1684,10 @@ logic fn lex_total(
 ) -> @((p && (q ==> r)) || (q && (p ==> s))) {
     match u {
         Or::Left @ hp => match v {
-            Or::Left @ hq => match y { Or::Left @ hr => _, Or::Right @ hs => _ },
+            Or::Left @ hq => match y {
+                Or::Left @ hr => _,
+                Or::Right @ hs => _,
+            },
             Or::Right @ nq => _,
         },
         Or::Right @ np => _,
@@ -1692,7 +1699,10 @@ logic fn lex_decidable(p: Prop, q: Prop, r: Prop, u: @(p || !p), v: @(q || !q), 
 ) {
     match u {
         Or::Left @ hp => match v {
-            Or::Left @ hq => match w { Or::Left @ hr => _, Or::Right @ nr => _ },
+            Or::Left @ hq => match w {
+                Or::Left @ hr => _,
+                Or::Right @ nr => _,
+            },
             Or::Right @ nq => _,
         },
         Or::Right @ np => _,

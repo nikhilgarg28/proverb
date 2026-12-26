@@ -26,7 +26,12 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     // `x` in a new box, or `x` back if the allocator has no room.
     pub fn new(x: T) -> (r: Result<Self, T>)
         needs(&Heap, alloc: &mut A)
-        gives(@(match snap!(r) { Ok(b) => Self::value(b) === snap!(x), Err(y) => y === snap!(x) }));
+        gives(
+            @(match snap!(r) {
+                Ok(b) => Self::value(b) === snap!(x),
+                Err(y) => y === snap!(x),
+            }),
+        );
 
     // The value, out of the box; the block goes back to the allocator.
     pub fn into_inner(self) -> (x: T)

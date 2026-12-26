@@ -65,7 +65,10 @@ pub logic fn digits_value(text: List<Nat>, radix: Nat, sofar: Option<Nat>) -> Op
 
 // The value of at least one digit, with no sign.
 pub logic fn numeral_value(text: List<Nat>, radix: Nat) -> Option<Nat> {
-    match text { List::Nil => None, List::Cons(_b, _rest) => digits_value(text, radix, Some(0)) }
+    match text {
+        List::Nil => None,
+        List::Cons(_b, _rest) => digits_value(text, radix, Some(0)),
+    }
 }
 
 // The value of a numeral that may start with `+`.
@@ -81,11 +84,17 @@ pub logic fn unsigned_value(text: List<Nat>, radix: Nat) -> Option<Nat> {
 }
 
 pub logic fn plus(v: Option<Nat>) -> Option<Int> {
-    match v { Some(n) => Some(widen(n)), None => None }
+    match v {
+        Some(n) => Some(widen(n)),
+        None => None,
+    }
 }
 
 pub logic fn minus(v: Option<Nat>) -> Option<Int> {
-    match v { Some(n) => Some(-n), None => None }
+    match v {
+        Some(n) => Some(-n),
+        None => None,
+    }
 }
 
 // The value of a numeral that may start with `+` or `-`.
@@ -102,12 +111,18 @@ pub logic fn signed_value(text: List<Nat>, radix: Nat) -> Option<Int> {
 
 // There is no value, or it is above `most`.
 pub logic fn above(v: Option<Nat>, most: Nat) -> Prop {
-    match v { Some(n) => most < n, None => true }
+    match v {
+        Some(n) => most < n,
+        None => true,
+    }
 }
 
 // There is no value, or it is not from `least` to `most`.
 pub logic fn outside(v: Option<Int>, least: Int, most: Int) -> Prop {
-    match v { Some(n) => n < least || most < n, None => true }
+    match v {
+        Some(n) => n < least || most < n,
+        None => true,
+    }
 }
 
 // What reading digits needs of an unsigned type: its values as numbers,

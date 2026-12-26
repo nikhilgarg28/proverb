@@ -59,7 +59,10 @@ impl PartMut<Option<u32>> for Payload {
                 === unfold!(<Self as Part<Option<u32>>>::ok(self, whole))
         );
         let some: @(matches!(whole, Some(_))) = subst(e, |p: Prop| p, h);
-        match &mut whole { Some(x) => x, None => unreachable(_) }
+        match &mut whole {
+            Some(x) => x,
+            None => unreachable(_),
+        }
     }
 }
 
@@ -89,6 +92,9 @@ fn main() -> u32 {
         }
     }
     using slot.lend() as r {
-        match find_ref(r, Payload {}) { Some(item) => item.get(), None => 0u32 }
+        match find_ref(r, Payload {}) {
+            Some(item) => item.get(),
+            None => 0u32,
+        }
     }
 }

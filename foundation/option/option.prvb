@@ -14,31 +14,56 @@ pub enum Option<T: ?Discard> {
 
 impl<T: ?Discard> Option<T> {
     pub fn is_some(&self) -> (r: bool)
-        gives(@(r <==> match self { Some(_) => true, None => false }))
+        gives(
+            @(r <==> match self {
+                Some(_) => true,
+                None => false,
+            }),
+        )
     {
-        match &self { Some(_) => true, None => false }
+        match &self {
+            Some(_) => true,
+            None => false,
+        }
     }
 
     pub fn is_none(&self) -> (r: bool)
-        gives(@(r <==> match self { Some(_) => false, None => true }))
+        gives(
+            @(r <==> match self {
+                Some(_) => false,
+                None => true,
+            }),
+        )
     {
-        match &self { Some(_) => false, None => true }
+        match &self {
+            Some(_) => false,
+            None => true,
+        }
     }
 
     // proved: the precondition is about the shape of the value (`ops.split`)
     pub fn unwrap(self) -> (x: T) needs(@(matches!(self, Some(_)))) gives(@(self === Some(x))) {
-        match self { Some(x) => x, None => unreachable(_) }
+        match self {
+            Some(x) => x,
+            None => unreachable(_),
+        }
     }
 
     // the value inside, as a place
     pub fn get(&self) -> (r: &T) needs(@(matches!(self, Some(_)))) gives(@(self === Some(r))) {
-        match &self { Some(x) => x, None => unreachable(_) }
+        match &self {
+            Some(x) => x,
+            None => unreachable(_),
+        }
     }
 }
 
 impl<T: ?Discard> Option<T> {
     pub fn inspect(self, f: |&T|) -> (r: Self) where T: Discard gives(@(r === self)) {
-        match &self { Some(x) => f(&x), None => {} }
+        match &self {
+            Some(x) => f(&x),
+            None => {},
+        }
         self
     }
 
@@ -59,9 +84,17 @@ impl<T: ?Discard> Option<T> {
 
 impl<T: ?Discard> Option<Option<T>> {
     pub fn flatten(self) -> (r: Option<T>)
-        gives(@(r === match self { Some(inner) => inner, None => None }))
+        gives(
+            @(r === match self {
+                Some(inner) => inner,
+                None => None,
+            }),
+        )
     {
-        match self { Some(inner) => inner, None => None }
+        match self {
+            Some(inner) => inner,
+            None => None,
+        }
     }
 }
 
@@ -82,26 +115,41 @@ impl<T> Option<T> {
         gives(@(r === value), @(final!(self) === Some(final!(r))))
     {
         self = Some(value);
-        match &mut self { Some(x) => x, None => unreachable(_) }
+        match &mut self {
+            Some(x) => x,
+            None => unreachable(_),
+        }
     }
 
     pub fn get_or_insert(&mut self, value: T) -> (r: &mut T)
         gives(
-            @(r === match self { Some(x) => x, None => value }),
+            @(r === match self {
+                Some(x) => x,
+                None => value,
+            }),
             @(final!(self) === Some(final!(r))),
         )
     {
-        match &mut self { Some(x) => x, None => self.insert(value) }
+        match &mut self {
+            Some(x) => x,
+            None => self.insert(value),
+        }
     }
 
     pub fn get_or_insert_with(&mut self, f: || -> T) -> (r: &mut T)
         gives(@(final!(self) === Some(final!(r))))
     {
-        match &mut self { Some(x) => x, None => self.insert(f()) }
+        match &mut self {
+            Some(x) => x,
+            None => self.insert(f()),
+        }
     }
 
     pub fn take_if(&mut self, f: |&mut T| -> bool) -> Self {
-        let remove = match &mut self { Some(x) => f(&mut x), None => false };
+        let remove = match &mut self {
+            Some(x) => f(&mut x),
+            None => false,
+        };
         if remove {
             self.take()
         } else {
@@ -110,45 +158,87 @@ impl<T> Option<T> {
     }
 
     pub fn unwrap_or(self, fallback: T) -> (r: T)
-        gives(@(r === match self { Some(x) => x, None => fallback }))
+        gives(
+            @(r === match self {
+                Some(x) => x,
+                None => fallback,
+            }),
+        )
     {
-        match self { Some(x) => x, None => fallback }
+        match self {
+            Some(x) => x,
+            None => fallback,
+        }
     }
 
     pub fn or(self, other: Self) -> (r: Self)
-        gives(@(r === match self { Some(x) => Some(x), None => other }))
+        gives(
+            @(r === match self {
+                Some(x) => Some(x),
+                None => other,
+            }),
+        )
     {
-        match self { Some(x) => Some(x), None => other }
+        match self {
+            Some(x) => Some(x),
+            None => other,
+        }
     }
 
     pub fn and<U>(self, other: Option<U>) -> (r: Option<U>)
-        gives(@(r === match self { Some(_) => other, None => None }))
+        gives(
+            @(r === match self {
+                Some(_) => other,
+                None => None,
+            }),
+        )
     {
-        match self { Some(_) => other, None => None }
+        match self {
+            Some(_) => other,
+            None => None,
+        }
     }
 
     pub fn map<U = T>(self, f: |T| -> U) -> Option<U> {
-        match self { Some(x) => Some(f(x)), None => None }
+        match self {
+            Some(x) => Some(f(x)),
+            None => None,
+        }
     }
 
     pub fn map_or_else<U = T>(self, fallback: || -> U, f: |T| -> U) -> U {
-        match self { Some(x) => f(x), None => fallback() }
+        match self {
+            Some(x) => f(x),
+            None => fallback(),
+        }
     }
 
     pub fn map_or<U>(self, fallback: U, f: |T| -> U) -> U {
-        match self { Some(x) => f(x), None => fallback }
+        match self {
+            Some(x) => f(x),
+            None => fallback,
+        }
     }
 
     pub fn and_then<U>(self, f: |T| -> Option<U>) -> Option<U> {
-        match self { Some(x) => f(x), None => None }
+        match self {
+            Some(x) => f(x),
+            None => None,
+        }
     }
 
     pub fn is_some_and(self, f: |T| -> bool) -> bool {
-        match self { Some(x) => f(x), None => false }
+        match self {
+            Some(x) => f(x),
+            None => false,
+        }
     }
 
     pub fn is_none_or(self, f: |T| -> bool) -> bool {
-        match self { Some(x) => f(x), None => true }
+        match self {
+            Some(x) => f(x),
+            None => true,
+        }
     }
 
     pub fn filter(self, f: |&T| -> bool) -> Self {
@@ -163,20 +253,35 @@ impl<T> Option<T> {
     }
 
     pub fn unwrap_or_else(self, fallback: || -> T) -> T {
-        match self { Some(x) => x, None => fallback() }
+        match self {
+            Some(x) => x,
+            None => fallback(),
+        }
     }
 
     pub fn or_else(self, fallback: || -> Self) -> Self {
-        match self { Some(x) => Some(x), None => fallback() }
+        match self {
+            Some(x) => Some(x),
+            None => fallback(),
+        }
     }
 
     pub fn xor(self, other: Self) -> Self {
-        match self { Some(x) => match other { Some(_) => None, None => Some(x) }, None => other }
+        match self {
+            Some(x) => match other {
+                Some(_) => None,
+                None => Some(x),
+            },
+            None => other,
+        }
     }
 
     pub fn zip<U>(self, other: Option<U>) -> Option<(T, U)> {
         match self {
-            Some(x) => match other { Some(y) => Some((x, y)), None => None },
+            Some(x) => match other {
+                Some(y) => Some((x, y)),
+                None => None,
+            },
             None => None,
         }
     }
@@ -185,8 +290,14 @@ impl<T> Option<T> {
 impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         match a {
-            None => match b { None => true === true, Some(_) => False },
-            Some(x) => match b { None => False, Some(y) => x == y },
+            None => match b {
+                None => true === true,
+                Some(_) => False,
+            },
+            Some(x) => match b {
+                None => False,
+                Some(y) => x == y,
+            },
         }
     }
 
@@ -296,8 +407,14 @@ impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>> where ModelOf<T>: Exact
 impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         match &self {
-            None => match &other { None => true, Some(_) => false },
-            Some(a) => match &other { None => false, Some(b) => a == b },
+            None => match &other {
+                None => true,
+                Some(_) => false,
+            },
+            Some(a) => match &other {
+                None => false,
+                Some(b) => a == b,
+            },
         }
     }
 }

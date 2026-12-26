@@ -360,7 +360,10 @@ impl Charter for State {
     logic fn join(a: Self, b: Self) -> Self {
         match a {
             State::Empty => b,
-            State::Live => match b { State::Empty => State::Live, _ => State::Conflict },
+            State::Live => match b {
+                State::Empty => State::Live,
+                _ => State::Conflict,
+            },
             State::Ended => match b {
                 State::Empty => State::Ended,
                 State::Ended => State::Ended,
@@ -371,7 +374,10 @@ impl Charter for State {
     }
 
     logic fn valid(a: Self) -> Prop {
-        match a { State::Conflict => False, _ => (0 === 0) }
+        match a {
+            State::Conflict => False,
+            _ => (0 === 0),
+        }
     }
 
     logic fn empty() -> Self {

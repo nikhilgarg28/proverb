@@ -1423,7 +1423,10 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         if self.cap == 0 {
             self.grow_to(4)
         } else {
-            match self.cap.checked_mul(2) { Some(c) => self.grow_to(c), None => false }
+            match self.cap.checked_mul(2) {
+                Some(c) => self.grow_to(c),
+                None => false,
+            }
         }
     }
 
@@ -1994,7 +1997,10 @@ logic fn prefix_fits(
 }
 
 logic fn slot_or<T: ?Discard>(s: Snap<Slot<T>>, fallback: Snap<T>) -> Snap<T> {
-    match s { Slot::Uninit => fallback, Slot::Init(x) => x }
+    match s {
+        Slot::Uninit => fallback,
+        Slot::Init(x) => x,
+    }
 }
 
 logic fn slot_or_of<T: ?Discard>(
@@ -3106,7 +3112,10 @@ fn pop_run<T: ?Discard, a: Loc, n: Nat, k: Nat>(
 
 // The slots that hold `vs`.
 logic fn full<T: ?Discard>(vs: List<Snap<T>>) -> List<Snap<Slot<T>>> {
-    match vs { List::Nil => List::Nil, List::Cons(v, rest) => List::Cons(filled<T>(v), full(rest)) }
+    match vs {
+        List::Nil => List::Nil,
+        List::Cons(v, rest) => List::Cons(filled<T>(v), full(rest)),
+    }
 }
 
 logic fn full_nil<T: ?Discard>() -> @(full<T>(List::Nil) === List::Nil) {

@@ -8,18 +8,32 @@ use std::ops::{Branch, Try};
 
 // Option belongs to foundation, which cannot depend on std::result.
 pub fn ok_or<T: ?Discard, E>(value: Option<T>, error: E) -> (r: Result<T, E>)
-    gives(@(r === match value { Some(x) => Ok(x), None => Err(error) }))
+    gives(
+        @(r === match value {
+            Some(x) => Ok(x),
+            None => Err(error),
+        }),
+    )
 {
-    match value { Some(x) => Ok(x), None => Err(error) }
+    match value {
+        Some(x) => Ok(x),
+        None => Err(error),
+    }
 }
 
 pub fn ok_or_else<T: ?Discard, E>(value: Option<T>, error: || -> E) -> Result<T, E> {
-    match value { Some(x) => Ok(x), None => Err(error()) }
+    match value {
+        Some(x) => Ok(x),
+        None => Err(error()),
+    }
 }
 
 pub fn transpose<T: ?Discard, E: ?Discard>(value: Option<Result<T, E>>) -> Result<Option<T>, E> {
     match value {
-        Some(inner) => match inner { Ok(x) => Ok(Some(x)), Err(e) => Err(e) },
+        Some(inner) => match inner {
+            Ok(x) => Ok(Some(x)),
+            Err(e) => Err(e),
+        },
         None => Ok(None),
     }
 }
@@ -34,15 +48,24 @@ impl<T: ?Discard> Try for Option<T> {
     type Residual = NoneResidual;
 
     logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<T, NoneResidual>>) -> Prop {
-        match b { Branch::Continue(x) => s === Some(x), Branch::Break(_) => s === None }
+        match b {
+            Branch::Continue(x) => s === Some(x),
+            Branch::Break(_) => s === None,
+        }
     }
 
     logic fn made(b: ModelOf<Branch<T, NoneResidual>>, r: ModelOf<Self>) -> Prop {
-        match b { Branch::Continue(x) => r === Some(x), Branch::Break(_) => r === None }
+        match b {
+            Branch::Continue(x) => r === Some(x),
+            Branch::Break(_) => r === None,
+        }
     }
 
     fn branch(self) -> (b: Branch<T, NoneResidual>) gives(@(unfold!(Self::took(self, b)))) {
-        match self { Some(x) => Branch::Continue(x), None => Branch::Break(NoneResidual {}) }
+        match self {
+            Some(x) => Branch::Continue(x),
+            None => Branch::Break(NoneResidual {}),
+        }
     }
 
     fn from_output(x: T) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {

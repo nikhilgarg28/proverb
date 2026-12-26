@@ -71,21 +71,33 @@ logic fn both_swap(x: HeapStake, y: HeapStake, z: HeapStake) -> @(
 }
 
 logic fn kept_of(s: Slot) -> HeapStake {
-    match s { Slot::Out(_x) => no_bytes(), Slot::Kept(x) => bytes_of(x) }
+    match s {
+        Slot::Out(_x) => no_bytes(),
+        Slot::Kept(x) => bytes_of(x),
+    }
 }
 
 logic fn all_of(s: Slot) -> HeapStake {
-    match s { Slot::Out(x) => bytes_of(x), Slot::Kept(x) => bytes_of(x) }
+    match s {
+        Slot::Out(x) => bytes_of(x),
+        Slot::Kept(x) => bytes_of(x),
+    }
 }
 
 // The bytes of the pieces the arena still has.
 logic fn kept(l: List<Slot>) -> HeapStake {
-    match l { List::Nil => no_bytes(), List::Cons(s, rest) => both(kept_of(s), kept(rest)) }
+    match l {
+        List::Nil => no_bytes(),
+        List::Cons(s, rest) => both(kept_of(s), kept(rest)),
+    }
 }
 
 // The bytes of every piece.
 logic fn all(l: List<Slot>) -> HeapStake {
-    match l { List::Nil => no_bytes(), List::Cons(s, rest) => both(all_of(s), all(rest)) }
+    match l {
+        List::Nil => no_bytes(),
+        List::Cons(s, rest) => both(all_of(s), all(rest)),
+    }
 }
 
 // How many pieces are out.
@@ -100,7 +112,10 @@ logic fn count(l: List<Slot>) -> Nat {
 }
 
 logic fn loan_of(s: Slot) -> Option<Span> {
-    match s { Slot::Out(x) => Option::Some(x), Slot::Kept(_x) => Option::None }
+    match s {
+        Slot::Out(x) => Option::Some(x),
+        Slot::Kept(_x) => Option::None,
+    }
 }
 
 // The loan with number `i`, if it is out. A piece's number is how many
@@ -117,7 +132,10 @@ logic fn loan(l: List<Slot>, i: Nat) -> Option<Span> {
 }
 
 logic fn held(s: Slot) -> Slot {
-    match s { Slot::Out(x) => Slot::Kept(x), Slot::Kept(x) => Slot::Kept(x) }
+    match s {
+        Slot::Out(x) => Slot::Kept(x),
+        Slot::Kept(x) => Slot::Kept(x),
+    }
 }
 
 // `l` once the piece with number `i` is kept.
@@ -235,7 +253,10 @@ logic fn kept_cons(s: Slot, rest: List<Slot>) -> @(
 }
 
 logic fn all_held(s: Slot) -> @(all_of(held(s)) === all_of(s)) {
-    match s { Slot::Out(_x) => _, Slot::Kept(_x) => _ }
+    match s {
+        Slot::Out(_x) => _,
+        Slot::Kept(_x) => _,
+    }
 }
 
 // The pieces are the same ones.
@@ -743,7 +764,10 @@ impl Model for Page {
 // about it take any type of page, so that none of them repeats what a page
 // holds.
 logic fn pages<P: Logical + Copy>(l: List<P>, x: P -> Span) -> HeapStake {
-    match l { List::Nil => no_bytes(), List::Cons(p, more) => both(bytes_of(x(p)), pages(more, x)) }
+    match l {
+        List::Nil => no_bytes(),
+        List::Cons(p, more) => both(bytes_of(x(p)), pages(more, x)),
+    }
 }
 
 logic fn pages_nil<P: Logical + Copy>(x: P -> Span) -> @(pages<P>(List::Nil, x) === no_bytes()) {
@@ -851,7 +875,10 @@ logic fn later_push(
 // Every page of a list is from the allocator `from`, `by` giving each one's.
 // The proofs take any type of page, as those about `pages` do.
 logic fn all_by<P: Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
-    match l { List::Nil => true, List::Cons(p, more) => by(p) === from && all_by(more, by, from) }
+    match l {
+        List::Nil => true,
+        List::Cons(p, more) => by(p) === from && all_by(more, by, from),
+    }
 }
 
 logic fn all_by_nil<P: Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
@@ -1008,7 +1035,10 @@ logic fn sourced_pop(
 
 // So is the page an arena lends from, if it is one of these.
 logic fn top_by(top: Snap<Option<Page>>, from: Issuer) -> Prop {
-    match top { Option::None => true, Option::Some(p) => p.source === from }
+    match top {
+        Option::None => true,
+        Option::Some(p) => p.source === from,
+    }
 }
 
 logic fn top_by_none(top: Snap<Option<Page>>, from: Issuer, none: @(top === Option::None)) -> @(
@@ -1848,7 +1878,10 @@ logic fn sixteen() -> @(is_pow2(16)) {
 // that there are few of them, at least 1024, and enough for the loan that
 // asks for it.
 fn next_len(end: usize, size: usize) -> (len: usize) gives(@(size <= len)) {
-    let twice = match end.checked_mul(2) { Some(n) => n, None => end };
+    let twice = match end.checked_mul(2) {
+        Some(n) => n,
+        None => end,
+    };
     let len = if twice < 1024 {
         1024
     } else {
@@ -1990,13 +2023,19 @@ fn free_page<B: ?Discard + Allocator>(
 // The bytes of the page an arena lends from, if it took that page from its
 // allocator, and of the pages it has left.
 logic fn taken(top: Snap<Option<Page>>, l: List<Snap<Page>>) -> HeapStake {
-    match top { Some(p) => both(bytes_of(place(p)), later_pages(l)), None => later_pages(l) }
+    match top {
+        Some(p) => both(bytes_of(place(p)), later_pages(l)),
+        None => later_pages(l),
+    }
 }
 
 // The page an arena lends from: the one it took last, or `root`, the one it
 // was made with.
 logic fn front(root: Span, top: Snap<Option<Page>>) -> Span {
-    match top { Some(p) => place(p), None => root }
+    match top {
+        Some(p) => place(p),
+        None => root,
+    }
 }
 
 logic fn taken_some(
@@ -2224,7 +2263,10 @@ logic fn opened_by<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
 
 // No page is left where there was none.
 fn no_page(top: Option<Page>, none: @(snap!(top) === Option::None)) {
-    match top { None => (), Some(_page) => unreachable(_) }
+    match top {
+        None => (),
+        Some(_page) => unreachable(_),
+    }
 }
 
 // What a new page does, in the words of the new books `b`.
@@ -2518,7 +2560,10 @@ logic fn taken_apart(
 // The pieces of an arena that was emptied: the page it was made with, if it
 // lends from another.
 logic fn spare(root: Span, top: Snap<Option<Page>>) -> List<Slot> {
-    match top { Some(_p) => List::Cons(Slot::Kept(root), List::Nil), None => List::Nil }
+    match top {
+        Some(_p) => List::Cons(Slot::Kept(root), List::Nil),
+        None => List::Nil,
+    }
 }
 
 logic fn spare_some(root: Span, p: Snap<Page>) -> @(
@@ -3572,7 +3617,11 @@ logic fn meet_bad(y: State) -> @(meet(State::Bad, y) === State::Bad) {
 }
 
 logic fn meet_unit(x: State) -> @(meet(x, State::Nothing) === x) {
-    match x { State::Nothing => _, State::Is(_b) => _, State::Bad => _ }
+    match x {
+        State::Nothing => _,
+        State::Is(_b) => _,
+        State::Bad => _,
+    }
 }
 
 logic fn meet_two(b: Seen, c: Seen) -> @(meet(State::Is(b), State::Is(c)) === State::Bad) {
@@ -3580,7 +3629,11 @@ logic fn meet_two(b: Seen, c: Seen) -> @(meet(State::Is(b), State::Is(c)) === St
 }
 
 logic fn meet_clash(x: State) -> @(meet(x, State::Bad) === State::Bad) {
-    match x { State::Nothing => _, State::Is(_b) => _, State::Bad => _ }
+    match x {
+        State::Nothing => _,
+        State::Is(_b) => _,
+        State::Bad => _,
+    }
 }
 
 logic fn meet_comm(x: State, y: State) -> @(meet(x, y) === meet(y, x)) {
@@ -3635,7 +3688,11 @@ logic fn meet_assoc(x: State, y: State, z: State) -> @(
 }
 
 logic fn good(x: State) -> Prop {
-    match x { State::Nothing => true, State::Is(_b) => true, State::Bad => false }
+    match x {
+        State::Nothing => true,
+        State::Is(_b) => true,
+        State::Bad => false,
+    }
 }
 
 logic fn good_none() -> @(good(State::Nothing)) {
@@ -3665,7 +3722,9 @@ logic fn book_of(x: State, y: State, e: @(x === y)) -> @(
 }
 
 logic fn book_unit(x: ArenaBook) -> @(ArenaBook { of: meet(x.of, State::Nothing) } === x) {
-    match x { ArenaBook { of } => book_of(meet(of, State::Nothing), of, meet_unit(of)) }
+    match x {
+        ArenaBook { of } => book_of(meet(of, State::Nothing), of, meet_unit(of)),
+    }
 }
 
 impl Charter for ArenaBook {
@@ -4657,7 +4716,11 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
         // an arena is its data: what its proofs and its share hold follows
         let one: Snap<Self> = snap!(a);
         let two: Snap<Self> = snap!(b);
-        let same: @(one === two) = match one { Arena { .. } => match two { Arena { .. } => _ } };
+        let same: @(one === two) = match one {
+            Arena { .. } => match two {
+                Arena { .. } => _,
+            },
+        };
         same
     }
 }
@@ -4684,7 +4747,10 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
         let sizes: @(s === size && al === align) = _;
         let (next, r) = self.alloc_from(size, align, s, al, loans);
         self = next;
-        match r { Some(Lease { a, n, raw, h }) => Some((a, n, raw, _)), None => None }
+        match r {
+            Some(Lease { a, n, raw, h }) => Some((a, n, raw, _)),
+            None => None,
+        }
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)

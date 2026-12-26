@@ -787,14 +787,24 @@ impl<T: Copy> [T] {
     pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
         r: Result<usize, usize>,
     )
-        gives(@(match r { Ok(i) => i < self.len(), Err(i) => i <= self.len() }));
+        gives(
+            @(match r {
+                Ok(i) => i < self.len(),
+                Err(i) => i <= self.len(),
+            }),
+        );
 
     pub fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
         &self,
         key: &K,
         mut extract: F,
     ) -> (r: Result<usize, usize>)
-        gives(@(match r { Ok(i) => i < self.len(), Err(i) => i <= self.len() }));
+        gives(
+            @(match r {
+                Ok(i) => i < self.len(),
+                Err(i) => i <= self.len(),
+            }),
+        );
 }
 
 impl<T: ?Discard + Model + Ord> [T] {

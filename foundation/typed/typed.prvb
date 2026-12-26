@@ -327,7 +327,10 @@ pub logic fn with_rec(m: Mem, a: Loc, r: Option<Rec>) -> Mem {
 
 // `a` is in a live block.
 pub logic fn alive(m: Mem, a: Loc) -> bool {
-    match live(m.raw, a.addr.blk) { Option::Some(_) => true, Option::None => false }
+    match live(m.raw, a.addr.blk) {
+        Option::Some(_) => true,
+        Option::None => false,
+    }
 }
 
 // Divisibility in the form a caller can prove by supplying a factor.
@@ -1298,7 +1301,11 @@ pub logic fn same_refl(a: Loc) -> @(same(a, a) === true) {
 logic fn loc_eta(a: Loc) -> @(
     a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
 ) {
-    match a { Loc { addr: x, cell: _i } => match x { Addr { blk: _p, off: _o } => _ } }
+    match a {
+        Loc { addr: x, cell: _i } => match x {
+            Addr { blk: _p, off: _o } => _,
+        },
+    }
 }
 
 // Locations built from equal parts are equal.
