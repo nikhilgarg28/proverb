@@ -3305,6 +3305,18 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if has_dynamic_slice(&sig) {
         return Some(Requirement::concrete());
     }
+    // A lent tuple arrives as separate places. The shared adapter packs
+    // them into a temporary for a parameter-dependent tuple. Copying it
+    // back cannot preserve a reference to one of its fields after return.
+    if matches!(sig.ret, FnResult::Places { .. })
+        && sig.params.iter().any(|(_, (mode, t))| {
+            matches!(mode, CMode::Shr | CMode::Mut)
+                && matches!(t, Ty::Tuple { .. })
+                && mentions_param(t)
+        })
+    {
+        return Some(Requirement::concrete());
+    }
     // A shared adapter expects pointers, not descriptors by value.
     if let FnResult::Places { components } = &sig.ret
         && components
