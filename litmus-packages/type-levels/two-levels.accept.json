@@ -1,0 +1,13 @@
+{
+  "question": "May one call use an ordinary type for one parameter and `HeapStake` for another?",
+  "spec": [
+    "logic.level.param",
+    "core.kernel.level"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::Corp;\nuse foundation::perm::Charter;\nuse std::heap::HeapStake;\n\nlogic fn both<A: Charter, B: Charter>(a: A, b: B) -> @(\n    <A as Charter>::join(a, <A as Charter>::empty()) === a\n        && <B as Charter>::join(b, <B as Charter>::empty()) === b\n) {\n    let first = <A as Charter>::unit(a);\n    let second = <B as Charter>::unit(b);\n    _\n}\n\nlogic fn mixed<S: Charter>(a: HeapStake, b: S) -> @(\n    <HeapStake as Charter>::join(a, <HeapStake as Charter>::empty()) === a\n        && <S as Charter>::join(b, <S as Charter>::empty()) === b\n) {\n    both<HeapStake, S>(a, b)\n}\n"
+  }
+}

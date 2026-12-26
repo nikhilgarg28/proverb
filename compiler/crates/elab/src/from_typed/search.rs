@@ -3668,15 +3668,25 @@ fn order(
     // Both propositions have the same inductive head and right side.
     // Compare their left operands by conversion, without building two
     // candidate applications for each premise. Strictness is tried second.
+    // Each side is compared with all the premises at once, since asking the
+    // kernel costs the length of the scope.
     let strict = tm!(st, ["Nat.succ" x]);
+    let premises: Vec<(Tm, Tm, Tm)> = known
+        .iter()
+        .rev()
+        .filter_map(|&(h, t)| args_of(st, t, "Nat.le").map(|[a, m]| (a, m, h)))
+        .collect();
+    let lefts: Vec<Tm> = premises.iter().map(|p| p.0).collect();
+    let weak = k.same_each(st, l, x, &lefts);
+    let rest: Vec<Tm> = (lefts.iter().zip(&weak))
+        .filter_map(|(a, weak)| (!weak).then_some(*a))
+        .collect();
+    let mut less = k.same_each(st, l, strict, &rest).into_iter();
     let mut steps = vec![];
-    for &(h, t) in known.iter().rev() {
-        let Some([a, m]) = args_of(st, t, "Nat.le") else {
-            continue;
-        };
-        if k.same(st, l, &a, &x) {
+    for (&(_, m, h), weak) in premises.iter().zip(weak) {
+        if weak {
             steps.push((m, h));
-        } else if k.same(st, l, &a, &strict) {
+        } else if less.next() == Some(true) {
             // `x < m`, written so or by computation (`len(Cons(_, r))`
             // is `len(r) + 1`)
             steps.push((m, tm!(st, ["Nat.lt_le" x m h])));
@@ -6970,6 +6980,34 @@ mod comparison_tests {
         assert_eq!(solve_id(hole, &k, st, &l, &goal), Ok(given));
         l[0].1 = prop(st, &konst("Nat"));
         assert_eq!(solve_id(hole, &k, st, &l, &goal), Err(None));
+    }
+
+    #[test]
+    fn terms_compared_together_are_equal_as_they_are_one_by_one() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = prop(st, &konst("Nat"));
+        let alias = c::LogicalTy::Defined {
+            r#type: nat.clone().into(),
+            value: id(st, &var("x")),
+        };
+        let l = [
+            ("x".into(), nat.clone()),
+            ("alias".into(), alias),
+            ("y".into(), nat),
+        ];
+        // `z` is not in scope, and `True` has another type
+        let terms = ["x", "alias", "y", "z"].map(|v| id(st, &var(v)));
+        let mut us = terms.to_vec();
+        us.push(id(st, &konst("True")));
+        let mut found = vec![];
+        for t in terms {
+            let one_by_one: Vec<bool> = us.iter().map(|u| k.same(st, &l, &t, u)).collect();
+            assert_eq!(k.same_each(st, &l, t, &us), one_by_one);
+            found.push(one_by_one);
+        }
+        assert_eq!(found[0], [true, true, false, false, false]);
+        assert_eq!(found[3], [false, false, false, true, false]);
     }
 
     #[test]
