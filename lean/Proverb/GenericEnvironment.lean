@@ -238,6 +238,112 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
     throw s!"unknown generic type {n}"
 end
 
+/-! ## `Send` (`types.class.send`)
+
+A type lacks `Send` where it reaches `OneThread`. A pointer reaches its target,
+so a type may reach itself, and with other arguments each time. So what a
+declaration reaches is worked out once for all its instances, over the
+declarations, and an instance puts its arguments in. -/
+
+/-- What every instance of a declaration reaches: `OneThread`, some of its
+parameters by position, and associated types of what it is given. -/
+structure Reached where
+  oneThread : Bool := false
+  parameters : List Nat := []
+  projections : List Ty := []
+  deriving Repr, BEq, Inhabited
+
+abbrev ReachTable := List (String × Reached)
+
+/-- How many nodes an associated type in the table may have, and how many of
+them a declaration may reach. A declaration that goes past this, because it
+names itself with arguments that grow, counts as one that reaches `OneThread`. -/
+def reachLimit : Nat := 64
+
+partial def nodes : Ty → Nat
+  | .assoc _ r ts _ _ _ => 1 + nodes r + (ts.map nodes).sum
+  | .apply _ ts _ => 1 + (ts.map nodes).sum
+  | .ptr t | .array t _ | .slice t => 1 + nodes t
+  | .fnPtr ps r => 1 + nodes r + (ps.map (nodes ·.2)).sum
+  | .externFn ps r => 1 + nodes r + (ps.map nodes).sum
+  | _ => 1
+
+/-- What a type written in a declaration reaches, by what `table` says of the
+others. The declaration's own parameters are `names`. -/
+private partial def reach (p : Program) (table : ReachTable) (names : List String) : Ty → Reached
+  | .param n => match names.findIdx? (· == n) with
+    | some i => {parameters := [i]}
+    | none => {}
+  | t@(.assoc ..) => if nodes t > reachLimit then {oneThread := true} else {projections := [t]}
+  | .ptr t | .array t _ | .slice t => reach p table names t
+  | .apply n args is => Id.run do
+    let some own := table.lookup n | return {}
+    let some d := p.genericStructs.find? (·.definition.name == n) | return {}
+    let ts := (d.parameters.map (·.name)).zip args
+    let inside := own.parameters.filterMap (args[·]?) ++
+      own.projections.map (subst ts (d.indices.zip is))
+    inside.foldl (init := {oneThread := own.oneThread}) fun all t =>
+      let r := reach p table names t
+      {oneThread := all.oneThread || r.oneThread
+       parameters := (all.parameters ++ r.parameters).eraseDups
+       projections := (all.projections ++ r.projections).eraseDups}
+  -- a function owns nothing, and the other types have no parts
+  | _ => {}
+
+/-- One round: what each declaration reaches by what is known of the others. -/
+private def reachRound (p : Program) (table : ReachTable) : ReachTable :=
+  p.genericStructs.map fun d =>
+    let names := d.parameters.map (·.name)
+    let old := (table.lookup d.definition.name).getD {}
+    let parts := d.definition.fields.map (·.2) ++
+      (if d.over == .arguments then names.map Ty.param else [])
+    let found := parts.foldl (init := old) fun all t =>
+      let r := reach p table names t
+      {oneThread := all.oneThread || r.oneThread
+       parameters := (all.parameters ++ r.parameters.filter (!all.parameters.contains ·)).eraseDups
+       projections := (all.projections ++ r.projections.filter (!all.projections.contains ·)).eraseDups}
+    let found := {found with
+      oneThread := found.oneThread || d.oneThread || d.over == .everyType ||
+        found.projections.length > reachLimit}
+    -- nothing more is asked of one that reaches `OneThread` in every instance
+    (d.definition.name, if found.oneThread then {oneThread := true} else found)
+
+/-- What each declaration reaches: the least answer. Each round but the last
+adds something, and each declaration has finitely much to add. -/
+partial def reachTable (p : Program) (table : ReachTable := []) : ReachTable :=
+  let next := reachRound p table
+  if next == table then table else reachTable p next
+
+/-- Whether a type has `Send`. A parameter and an associated type that nothing
+fixes have it unless they are marked. `seen` has the associated types that are
+being looked up, and one that leads to itself this way adds nothing. -/
+partial def hasSend (p : Program) (table : ReachTable) (s : Scope) (t : Ty)
+    (seen : List Ty := []) : Except String Bool := do
+  match ← normalize p s t with
+  | .param n =>
+    let some d := s.parameters.find? (·.name == n) | throw s!"unbound type parameter {n}"
+    return d.send
+  | .assoc name _ _ _ member _ =>
+    let some tr := p.traits.find? (·.name == name) | throw s!"unknown trait {name}"
+    let some a := tr.associated.find? (·.name == member) | throw s!"unknown associated type {member}"
+    return a.send
+  | .ptr u | .array u _ | .slice u => hasSend p table s u seen
+  | .apply n args is =>
+    let some own := table.lookup n | throw s!"unknown generic type {n}"
+    if own.oneThread then return false
+    let some d := p.genericStructs.find? (·.definition.name == n) | throw s!"unknown generic type {n}"
+    if args.length != d.parameters.length then throw s!"{n}: wrong generic argument count"
+    for i in own.parameters do
+      if let some a := args[i]? then
+        if !(← hasSend p table s a seen) then return false
+    for t in own.projections do
+      let t := subst ((d.parameters.map (·.name)).zip args) (d.indices.zip is) t
+      if seen.contains t then continue
+      if nodes t > reachLimit then return false
+      if !(← hasSend p table s t (t :: seen)) then return false
+    return true
+  | _ => return true
+
 def checkArguments (p : Program) (s : Scope) (parameters : List TypeParameter) (args : List Ty) : Except String Types := do
   if parameters.length != args.length then throw "wrong type argument count"
   for (parameter,arg) in parameters.zip args do
