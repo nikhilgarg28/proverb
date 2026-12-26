@@ -143,12 +143,13 @@ the core only if their exact types are, where they have one, and otherwise if th
 in what [mach.type] compares.
 
 A type parameter that [mach.type.arg] keeps from naming records brings the exact types of
-`a`, of `Snap a` and of `ModelOf a` as logical variables, next to those of
-[core.check.trait](13-core.md), and so does an associated type of one. For an associated
-type with logical parameters each is a function of them. All are functions of the type that
-holds the named parts of the tuple types around a use. For a parameter that
-takes types of the logic the three are one. A use puts in the exact types of its argument
-`T`, of `Snap T` and of `ModelOf T`, each in the form of [core.type.logical], and is
+`a`, of `Snap a`, of `ModelOf a` and of `a` as an argument of a type of the logic, as in
+`List<a>`, as logical variables, next to those of [core.check.trait](13-core.md), and so
+does an associated type of one. For an associated type with logical parameters each is a
+function of them. All are functions of the type that holds the named parts of the tuple
+types around a use. For a parameter that takes types of the logic the four are one. A use
+puts in the exact types of its argument `T`, of `Snap T`, of `ModelOf T` and of `T` as an
+argument of a type of the logic, the last three in the form of [core.type.logical], and is
 rejected if `T` names records. A declaration takes only those that it mentions.
 
 ## Existing rules this chapter would revise

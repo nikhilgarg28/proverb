@@ -192,11 +192,11 @@ kernel learns nothing new. What is new and trusted is the function from a type t
 value. It has to give different values for different types, and Lean proves that of its
 version, as it did for the key behind `TypeId`.
 
-A type parameter brings up to three more hidden logical values, next to its snapshot type,
-its model and its layout: the exact types of `T`, of `Snap<T>` and of `ModelOf<T>`. The
-last two can't be computed from the first, because `Snap<usize>` is `Snap<u64>` on a
-64-bit target and `usize` is not `u64`. A use puts in only those that the function
-mentions.
+A type parameter brings up to four more hidden logical values, next to its snapshot type,
+its model and its layout: the exact types of `T`, of `Snap<T>`, of `ModelOf<T>` and of the
+`T` in a type of the logic such as `List<T>`. The last three can't be computed from the
+first, because `Snap<usize>` is `Snap<u64>` on a 64-bit target and `usize` is not `u64`. A
+use puts in only those that the function mentions.
 
 ### Models as arguments
 
