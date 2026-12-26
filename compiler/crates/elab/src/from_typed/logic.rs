@@ -3121,6 +3121,17 @@ impl Types<'_> {
         args: Option<&[t::Expr]>,
         s: &mut Scope,
     ) -> R<(c::TmTree, Option<c::TmTree>)> {
+        // A function of a run-time argument takes its snapshots, which the
+        // fields of a logical type don't store as such.
+        if let t::Ty::Adt { args, .. } = self.d.ty(of)
+            && self.env.logical(self.d, of)
+            && args.iter().any(|&a| {
+                let open = matches!(self.d.ty(a), t::Ty::Param(_) | t::Ty::Tuple(_));
+                !open && !self.env.logical(self.d, a)
+            })
+        {
+            return unsupported(node, "the measure of a logical type at a run-time type");
+        }
         let ty = self.snapshot_type(node, of)?;
         let (name, params) = match &ty {
             c::TmTree::ShapeTy {
