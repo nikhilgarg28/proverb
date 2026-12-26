@@ -532,6 +532,23 @@ fn conditions_state_what_they_read_of_elements() {
     assert!(error.contains("no fact in scope proves"), "{error}");
 }
 
+/// Proofs read `v[i][j]` as the code does, and need `j` in bounds.
+#[test]
+fn proofs_read_elements_of_elements() {
+    assert_source_returns_42(include_str!("source-runs/elements-of-elements.prvb"));
+    let f = |j: u32| {
+        format!(
+            "fn f(v: &[[u32; 3]], i: usize) needs(@(i < v.len()), @(v[i][{j}] < 5)) {{ }}
+            fn main() -> u32 {{ 42 }}"
+        )
+    };
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(&f(2)).unwrap();
+    assert!(check(&f(3)).is_err());
+}
+
 /// A contract that fixes a slice's length to a number leaves the bounds of
 /// `s[k..]` provable, and still refuses one past the end.
 #[test]
