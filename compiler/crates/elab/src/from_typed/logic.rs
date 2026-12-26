@@ -28,7 +28,7 @@ use proverb_core::shared::SharedTm;
 use proverb_typed as t;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3467,22 +3467,7 @@ impl Types<'_> {
             }
             Some(t::ImplRef::Bound(by, ty)) => {
                 let (args, dict) = self.bound_witness(node, by, *ty, interface)?;
-                let laws: Vec<bool> = iface
-                    .members
-                    .iter()
-                    .map(|(n, _)| iface.laws.contains(n))
-                    .collect();
-                let field = |j| {
-                    project_field(
-                        self.env,
-                        (&iface.name, &iface.params),
-                        &iface.members,
-                        &laws,
-                        &args,
-                        j,
-                        dict.clone(),
-                    )
-                };
+                let field = |j| iface.projection(self.env, &args, j, dict.clone());
                 // its type: the interface's at the arguments, the members
                 // it names projected from the same witness
                 let written = &iface.members[at].1;
@@ -3786,16 +3771,8 @@ impl Types<'_> {
             let Some(at) = owner.members.iter().position(|(n, _)| *n == field) else {
                 return unsupported(node, "a `where` bound whose trait has no interface");
             };
-            let laws: Vec<bool> = owner
-                .members
-                .iter()
-                .map(|(n, _)| owner.laws.contains(n))
-                .collect();
-            let dict = project_field(
+            let dict = owner.projection(
                 self.env,
-                (&owner.name, &owner.params),
-                &owner.members,
-                &laws,
                 &vals,
                 at,
                 c::TmTree::Var {
@@ -5005,20 +4982,44 @@ pub(super) fn project_interface(
     w: c::TmTree,
 ) -> Option<c::TmTree> {
     let at = interface.members.iter().position(|(n, _)| n == name)?;
-    let laws: Vec<bool> = interface
-        .members
-        .iter()
-        .map(|(n, _)| interface.laws.contains(n))
-        .collect();
-    Some(project_field(
-        env,
-        (&interface.name, &interface.params),
-        &interface.members,
-        &laws,
-        args,
-        at,
-        w,
-    ))
+    Some(interface.projection(env, args, at, w))
+}
+
+impl super::Interface {
+    /// The member `at` of the witness `w` of the interface at `args`: its
+    /// projection over the interface's parameters, made once, at `args`.
+    fn projection(
+        &self,
+        env: &super::Env,
+        args: &[c::TmTree],
+        at: usize,
+        w: c::TmTree,
+    ) -> c::TmTree {
+        let of = |args: &[c::TmTree], w| {
+            let laws: Vec<bool> = (self.members.iter())
+                .map(|(n, _)| self.laws.contains(n))
+                .collect();
+            let whole = (self.name.as_str(), &self.params[..]);
+            project_field(env, whole, &self.members, &laws, args, at, w)
+        };
+        if args.len() != self.params.len() {
+            return of(args, w);
+        }
+        const WITNESS: &str = "$witness";
+        let made = (self.projections.0)
+            .get_or_init(|| self.members.iter().map(|_| OnceLock::new()).collect());
+        let projection = made[at].get_or_init(|| {
+            let vars: Vec<_> = (self.params.iter())
+                .map(|x| c::TmTree::Var { x: x.clone() })
+                .collect();
+            of(&vars, c::TmTree::Var { x: WITNESS.into() })
+        });
+        let mut inst: Vec<_> = (self.params.iter().cloned())
+            .zip(args.iter().cloned())
+            .collect();
+        inst.push((WITNESS.into(), w));
+        super::holes::subst_under(projection, &inst)
+    }
 }
 
 impl Types<'_> {
@@ -8612,25 +8613,12 @@ impl Types<'_> {
             .iter()
             .map(|x| T::Var { x: x.clone() })
             .collect();
-        let laws: Vec<_> = iface
-            .members
-            .iter()
-            .map(|(n, _)| iface.laws.contains(n))
-            .collect();
         let fields: Vec<_> = iface
             .members
             .iter()
             .enumerate()
             .map(|(j, (n, _))| {
-                let projection = project_field(
-                    self.env,
-                    (&iface.name, &iface.params),
-                    &iface.members,
-                    &laws,
-                    &args,
-                    j,
-                    T::Var { x: dict.clone() },
-                );
+                let projection = iface.projection(self.env, &args, j, T::Var { x: dict.clone() });
                 (projection, field_var(n))
             })
             .collect();

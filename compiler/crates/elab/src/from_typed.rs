@@ -19,7 +19,7 @@
 //! [`Unsupported`]; nothing is guessed.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
 use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
@@ -893,6 +893,34 @@ pub struct Interface {
     /// them (`gen.assoc`).
     #[serde(default)]
     families: BTreeMap<String, c::TmTree>,
+    #[serde(skip)]
+    projections: Projections,
+}
+
+/// The projection of each member of an [`Interface`] over the interface's
+/// parameters, made when first asked for. A copy starts empty, since its
+/// members may be changed.
+#[derive(Default)]
+struct Projections(OnceLock<Vec<OnceLock<c::TmTree>>>);
+
+impl Clone for Projections {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for Projections {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Projections {}
+
+impl std::fmt::Debug for Projections {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("..")
+    }
 }
 
 /// A trait's bound `where X: J<..>` on a type that is not one of its
@@ -4134,6 +4162,7 @@ fn build_interface(
         wheres: vec![],
         supers: vec![],
         families,
+        projections: Projections::default(),
     };
     let built = (|| -> Option<()> {
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {
