@@ -4458,7 +4458,7 @@ def exactCases (P : Program) : List TraitCase :=
 /-- Types of the logic as parts of other types, told apart by their forms
 where they are one to proofs (`core.type.logical`). A form is a mark that
 proofs do not see, so most of these are marks on `Nat`. -/
-def formCases (P : Program) : List TraitCase :=
+def logicFormCases (P : Program) : List TraitCase :=
   let nat := c "Nat"
   let nat8 := intTy 8 false
   let usize : Ty := .int 64 false true
@@ -5392,7 +5392,7 @@ def programs (base : Program) : List (String × Program) :=
   arrayLengthCases.map (fun t => (s!"array lengths, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   (exactCases P).map (fun t => (s!"exact types, {t.name}", traitProgram P t)) ++
-  (formCases P).map (fun t => (s!"forms, {t.name}", traitProgram P t)) ++
+  (logicFormCases P).map (fun t => (s!"forms, {t.name}", traitProgram P t)) ++
   (unknownCases P).map (fun t => (s!"unknown types, {t.name}", traitProgram P t)) ++
   sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
   lengthCases.map (fun t => (s!"size at a length, {t.name}", traitProgram P t)) ++
