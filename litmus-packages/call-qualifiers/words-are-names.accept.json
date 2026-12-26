@@ -1,0 +1,14 @@
+{
+  "question": "May a function and a variable be called `inline` and `become`?",
+  "spec": [
+    "call.word",
+    "syntax.lex.contextual"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn become(inline: u64) -> u64 { inline }\nfn f(x: u64) -> u64 { become(x) }\n"
+  }
+}

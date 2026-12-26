@@ -1,0 +1,16 @@
+{
+  "question": "May a function that calls itself be inlined elsewhere?",
+  "spec": [
+    "call.inline.cycle"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn down(n: u64) -> u64 { if n == 0 { 0 } else { down(n - 1) } }\nfn f(n: u64) -> u64 { inline down(n) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "May `inline` stand before something that is not a call?",
+  "spec": [
+    "call.word"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 { inline x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`inline` stands before a call, and `x` is none"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

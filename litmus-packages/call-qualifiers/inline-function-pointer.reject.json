@@ -1,0 +1,20 @@
+{
+  "question": "May a call through a function pointer be inlined?",
+  "spec": [
+    "call.known"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(g: fn(u64) -> u64, x: u64) -> u64 { inline g(x) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`g` is a function pointer, so which function runs is not known here"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

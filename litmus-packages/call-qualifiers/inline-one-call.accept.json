@@ -1,0 +1,17 @@
+{
+  "question": "May one call of a function be inlined, and another not?",
+  "spec": [
+    "call.word",
+    "call.inline"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn square(x: u64) -> u64 { x.wrapping_mul(x) }\nfn f(x: u64) -> u64 {\n    let hot = inline square(x);\n    hot.wrapping_add(square(3))\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

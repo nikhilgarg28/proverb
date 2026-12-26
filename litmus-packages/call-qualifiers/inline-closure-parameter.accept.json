@@ -1,0 +1,16 @@
+{
+  "question": "May a call of a closure that is a parameter be inlined?",
+  "spec": [
+    "call.known"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn twice(x: u64, h: |u64| -> u64) -> u64 { inline h(inline h(x)) }\nfn f(x: u64) -> u64 { twice(x, |y| y.wrapping_mul(3)) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

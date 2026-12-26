@@ -1,9 +1,9 @@
-# `inline f(..)` and `jump f(..)` in ordinary code: how one call is made
+# `inline f(..)` and `become f(..)` in ordinary code: how one call is made
 
-- **Kind:** design
-- **Status:** later
+- **Kind:** decision
+- **Status:** open
 - **Blocks:** fast state machines and interpreters in ordinary code; inlining at one call
-- **Rules:** `ops.reachable`, `fn.contract.return`
+- **Rules:** `call.word`, `call.known`, `call.inline`, `call.become`
 
 ## Scope
 
@@ -11,7 +11,7 @@ Two words before a call, each a promise about how it is made. Where the compiler
 program is not accepted. Neither changes what the program means, and proofs go on seeing only the
 contract of the function called.
 
-### `jump f(..)`
+### `become f(..)`
 
 A call that is the last thing a function does and gives its stack frame to the function it calls:
 
@@ -20,7 +20,7 @@ fn word(xs: &[u8], i: usize, n: u64) -> u64
     needs(@(i <= xs.len()))
 {
     ..
-    jump start(&xs, i + 1, n);
+    become start(&xs, i + 1, n);
 }
 ```
 
@@ -30,8 +30,9 @@ is the state, and each says what it needs in its own contract. With plain calls 
 stack: a scanner with three states did on a million bytes, in the development build and in a release
 build with the C backend.
 
-What it saves, as measured by others: 59% of the time of a Rust parser with
-[133 states](https://trifectatech.org/blog/improving-state-machine-code-generation/), 13% for
+What it saves, as measured by others: 59% less time for a Rust parser with
+[133 states](https://trifectatech.org/blog/improving-state-machine-code-generation/), whose states jump to
+each other inside one function, 13% for
 [Zig's tokenizer](https://ziglang.org/download/0.14.0/release-notes.html), and
 [1 to 5%](https://blog.nelhage.com/post/cpython-tail-call/) for Python's interpreter. The scanner
 with three states, written in C with labels, took about 13% less time than as a loop.
@@ -46,19 +47,17 @@ body, so not that of a C function, a function pointer or a trait value, and the 
 reach itself through such calls. The caller is compiled again where the body changes. So the
 proposal is that a development build checks the restrictions and makes an ordinary call.
 
-## Questions
+## Choices for the owner
 
-1. What has to happen before the jump: destructors, the end of borrows, blocks that clean up.
-2. A borrow of the function's own variables cannot be passed on. Which message says so?
-3. The guarantee of the function called has to prove that of the caller. Where does a proof that
-   needs a line go, as nothing stands after the jump?
-4. Which arguments are allowed? Those on the stack may not fit where the caller's were.
-5. Which backends can promise it? LLVM and Cranelift have a form for it. In C only some compilers
-   do.
-6. Would it be enough that the compiler goes straight to the next state where a loop sets a known
-   one?
-7. What does `inline` gain in Proverb? Only C has been measured.
-8. How does each backend keep the promise of `inline`? GCC has no form for one call.
+[RFC 0126](../design/rfcs/0126-inline-and-become.md) is written for the recommended answers.
+
+| # | Choice | Recommended | Otherwise |
+|---|---|---|---|
+| Q1 | What is `inline` before a call, beside `#[hint(inline(always))]` on a function? | A promise about one call, and an error where it cannot be kept. The hint stays advice about all calls | No word: `#[hint(inline(always))]` may also stand before a call, as advice. Asm code in small helpers may then be slow without a message |
+| Q2 | What does a tail call do with values that still have to be dropped? | **Decided 2026-12-25: [an error](../design/decisions/a-become-with-drops-left-is-an-error.md)** that names them | They are dropped before the tail call, as Rust's `become` does. Then `become f(..)` and `return f(..)` differ in what runs first |
+| Q3 | Does a development build inline at `inline`? | **Decided 2026-12-25: [it checks every rule and makes a call](../design/decisions/development-builds-check-inline.md)**, so an edit of `f` does not compile its callers again. A `become` is a real tail call in every build | Yes, and development builds are slower to make |
+| Q4 | May a tail call go to a function pointer? | Later. A `match` with a tail call in each arm gives each step of an interpreter its own dispatch | Now: every function whose address is taken then needs a second entry |
+| Q5 | Are the two words two features to build? | `become` and `inline` are accepted together and built apart, `inline` first | One of them alone |
 
 ## Log
 
@@ -77,3 +76,10 @@ RFC 0121 has only `asm` blocks now, and no calls in them. So the word is about o
 alone, and matters more: a small helper with asm code is an ordinary function. In a test in C, eight
 such helpers in a row took 23 ns inlined and 96 ns called, since their 32-byte numbers went through
 memory. The hint `inline(always)` covers a function that is always small. The word covers one call.
+
+RFC 0126 is drafted. The questions that stood here are answered in it: what is left to do at a jump
+is an error (Q2), no storage of the function may be lent, a fact about every result is proved before
+the jump, and arguments may have any number and size.
+
+On 2026-12-25 the owner settled Q3, and the word is [`become`](../design/decisions/tail-calls-are-written-become.md)
+where drafts said `jump`: Rust reserves it for this, and `jump` is what asm code does with labels.

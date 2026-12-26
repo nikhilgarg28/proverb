@@ -1,0 +1,20 @@
+{
+  "question": "May a tail call leave behind a value of an associated type that says nothing of `Drop`?",
+  "spec": [
+    "call.become.rest"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Make { type Out; fn make(&self) -> Self::Out; }\nfn done(n: u64) -> u64 { n }\nfn f<M: Make>(m: &M) -> u64 {\n    let _x = m.make();\n    become done(1)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`_x` may have to be dropped after `done`, as `M::Out` may implement `Drop`, and nothing runs after a `become`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

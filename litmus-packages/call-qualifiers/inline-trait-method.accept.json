@@ -1,0 +1,16 @@
+{
+  "question": "In generic code, may a method that the type argument decides be inlined?",
+  "spec": [
+    "call.known"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Score { fn score(&self) -> u64; }\nstruct A { n: u64 }\nimpl Score for A { fn score(&self) -> u64 { self.n } }\nfn best<T: Score>(x: &T) -> u64 { inline x.score() }\nfn f(a: &A) -> u64 { best(&a) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}
