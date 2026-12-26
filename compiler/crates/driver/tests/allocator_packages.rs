@@ -8,7 +8,6 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
 #[path = "common/workspace.rs"]
-#[allow(dead_code)]
 mod workspace;
 
 use std::{fs, path::Path, process::Command};
