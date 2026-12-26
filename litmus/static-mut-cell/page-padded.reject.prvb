@@ -1,0 +1,13 @@
+//~ question: Can a page be handed out as a block smaller than its storage?
+//~ spec: mem.block.raw
+//~ rfc: 0128
+
+use foundation::corp::Fresh;
+use foundation::mem::Loc;
+use std::mem::{INLINE, MemBlock, StaticCell};
+
+fn bytes(cell: StaticCell<MemBlock<10, 16>>) -> (a: Loc, q: Ptr<u8>)
+    gives(Fresh<a, 10, 16, INLINE>)
+{
+    MemBlock::into_raw(cell) //~ error[P0312]: a MemBlock<10, 16> takes 16 bytes
+}
