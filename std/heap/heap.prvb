@@ -611,6 +611,11 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         m: @(typed::multiple(k, d)),
     ) -> @(d <= Self::align_at(s, k));
 
+    // The block's alignment is a power of two, and no less than theirs.
+    pub logic fn block_align_least(s: Snap<Self>) -> @(
+        is_pow2(Self::block_align(s)) && Self::align(s) <= Self::block_align(s)
+    );
+
     // The first `k` bytes, and the rest.
     pub fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
         needs(@(0 < k && k < n))

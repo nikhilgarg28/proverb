@@ -588,12 +588,14 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
 /// write that comes later (`mach.thread`), which C allows a step that reads
 /// and is no acquire. After each of those stands `PV_READ_FIRST` with the
 /// value read: the compiler moves no store across it, and where the CPU could
-/// do a later store first, it branches on the value. A target without such a
-/// form reads with an acquire instead.
+/// do a later store first, it branches on the value. x86 never does, so there
+/// the fence is for the compiler alone and leaves the value unused, which
+/// lets a count go up with `lock inc`. A target without such a form reads
+/// with an acquire instead.
 const ATOMICS: &str = r#"#if !defined(__clang__) && !defined(__GNUC__)
 # error Proverb atomics need a compiler with the __atomic builtins
 #elif defined(__x86_64__) || defined(__i386__)
-# define PV_READ_FIRST(v) __asm__ __volatile__("" : : "r"(v) : "memory")
+# define PV_READ_FIRST(v) ((void)(v), __atomic_signal_fence(__ATOMIC_ACQUIRE))
 #elif defined(__aarch64__)
 # define PV_READ_FIRST(v) __asm__ __volatile__("cbnz %x0, 1f\n1:" : : "r"((uint64_t)(v)) : "memory")
 #elif defined(__riscv) && __riscv_xlen == 64

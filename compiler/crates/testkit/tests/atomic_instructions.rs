@@ -310,6 +310,38 @@ fn the_native_backends_lock_the_same_steps() {
     }
 }
 
+/// What keeps later stores behind a step doesn't ask for the value it found.
+/// So a count whose old value isn't wanted, or is only tested, goes up and
+/// down without a register for it.
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn a_count_needs_no_register_for_what_it_was() {
+    let steps = [
+        (AtomicOp::Add, Order::Relaxed, Order::Relaxed),
+        (AtomicOp::Sub, Order::Release, Order::Release),
+    ];
+    let mut p = program(&steps);
+    let mut functions: Vec<_> = p.functions.iter().cloned().collect();
+    for f in &mut functions {
+        f.statements[1] = Stmt::Return(Operand::Read(Place::local(LocalId(1))));
+    }
+    p.functions = functions.into();
+    let plain = |_: Step, code: &str| {
+        let in_place = missing(code, &[&["lock add"], &["lock sub"]]);
+        in_place.or_else(|| code.contains("xadd").then(|| "reads the old value".into()))
+    };
+    let native = proverb_backend_llvm::NativeOptions {
+        optimize: true,
+        ..Default::default()
+    };
+    let out = proverb_backend_llvm::emit(&p, &Default::default(), &native).unwrap();
+    check("LLVM", &steps, &disassembled(&steps, &out.object), plain);
+    let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    let flags = ["-O2", "-S", "-fno-pic"];
+    let code = clang::compile("x86_64-unknown-linux-gnu", &flags, &c).unwrap();
+    assert!(!code.contains("xadd"), "{code}");
+}
+
 /// The step with an order that covers the one of the case where it only
 /// loads: some C compilers refuse an exchange whose failure is the stronger,
 /// so the C backend raises the whole step to it.

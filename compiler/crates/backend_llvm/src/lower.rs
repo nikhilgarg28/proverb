@@ -955,14 +955,13 @@ impl Lower<'_> {
         (t, self.layouts[ty.0].align)
     }
     /// After a step that reads and is no acquire, keep every later store
-    /// after it (`mach.thread`): the assembly takes the value read and may
-    /// write memory. This backend builds for x86-64 only, where the CPU
-    /// does no later store before a read, so it holds no instruction.
-    fn read_first(&mut self, t: &str, found: &str, orders: &[Order]) {
+    /// after it (`mach.thread`). This backend builds for x86-64 only, where
+    /// the CPU does no later store before a read, so a fence for the compiler
+    /// alone is enough. It takes no value, unlike inline assembly would, so
+    /// a count can still go up with `lock inc` and test the flags.
+    fn read_first(&mut self, orders: &[Order]) {
         if (orders.iter()).any(|o| matches!(o, Order::Relaxed | Order::Release)) {
-            self.ins(format!(
-                "call void asm sideeffect \"\", \"r,~{{memory}}\"({t} {found})"
-            ));
+            self.ins("fence syncscope(\"singlethread\") acquire");
         }
     }
     /// Store the value that an atomic step found.
@@ -1014,7 +1013,7 @@ impl Lower<'_> {
                 let to = llvm_order(order);
                 let Some(value) = value else {
                     let found = self.expr(format!("load atomic {t}, ptr {ptr} {to}, align {align}"));
-                    self.read_first(&t, &found, &[order]);
+                    self.read_first(&[order]);
                     self.store_old(old, ty, found);
                     return true;
                 };
@@ -1043,7 +1042,7 @@ impl Lower<'_> {
                 let found = self.expr(format!(
                     "atomicrmw {rmw} ptr {ptr}, {t} {value} {to}, align {align}"
                 ));
-                self.read_first(&t, &found, &[order]);
+                self.read_first(&[order]);
                 self.store_old(old, ty, found);
             }
             Stmt::CompareExchange {
@@ -1066,7 +1065,7 @@ impl Lower<'_> {
                 ));
                 let found = self.expr(format!("extractvalue {{ {t}, i1 }} {pair}, 0"));
                 let same = self.expr(format!("extractvalue {{ {t}, i1 }} {pair}, 1"));
-                self.read_first(&t, &found, &[order, failed]);
+                self.read_first(&[order, failed]);
                 let (to, bool) = self.place(&done);
                 let same = Val {
                     ty: bool,

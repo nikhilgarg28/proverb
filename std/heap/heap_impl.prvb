@@ -1702,6 +1702,15 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         typed::common_align_further(s.al, a.addr().off, k, d, s.power, power, _, m)
     }
 
+    logic fn block_align_least(s: Snap<Self>) -> @(
+        is_pow2(Self::block_align(s)) && Self::align(s) <= Self::block_align(s)
+    ) {
+        let own = Self::parts(s);
+        let power: @(is_pow2(s.al)) = s.power;
+        let within = typed::common_align_ok(s.al, a.addr().off, power);
+        _
+    }
+
     fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
         needs(@(0 < k && k < n))
         gives(
