@@ -1,0 +1,27 @@
+name: stderr trial
+on:
+  push:
+    branches: [claude/stderr-trial]
+permissions: {}
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - run: |
+          curl -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/posix.c
+          sw_vers; uname -m
+          cc -O1 -w posix.c -o posix && ./posix
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - shell: bash
+        run: |
+          curl -sSfLO https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/win.c
+          cmd //c ver
+          gcc -O1 -w win.c -o win.exe -luser32 && ./win.exe
