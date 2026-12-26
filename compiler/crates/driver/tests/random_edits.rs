@@ -908,12 +908,16 @@ pub fn passed<T>(n: u32) -> u32 needs(@(outer<T>(0))) { told<T>(n) }
     // `Item` holds itself in a way that proofs cannot follow, or does not,
     // and so does what holds one.
     const ITEMS: &str = "
-pub struct Item { pub n: u32, pub get: fn(u32) -> u32 }
+use std::boxed::Box;
+#[derive(!Discard)]
+pub struct Item { pub n: u32, pub next: [Option<Box<u32, Malloc>>; 2] }
+#[derive(!Discard)]
 pub struct Held { pub item: Item }
 pub fn keep(h: Held) -> Held { h }
 ";
     const TOLD: &str = "keep(h: Held) -> (r: Held) gives(@(r === h)) {";
-    const MORE: &str = "pub struct More { pub held: Held }
+    const MORE: &str = "#[derive(!Discard)]
+pub struct More { pub held: Held }
 pub fn more(m: More) -> (r: More) gives(@(r === m)) { m }
 pub fn keep";
     const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
@@ -970,13 +974,13 @@ pub fn keep";
         ("sizes", "n === n }", SIZED, true),
         ("sizes", SIZED, WHOLE, true),
         ("sizes", WHOLE, "n === n }", true),
-        ("items", "fn(u32)", "fn(Item)", true),
+        ("items", "Box<u32", "Box<Item", true),
         ("items", "keep(h: Held) -> Held {", TOLD, false),
         ("items", TOLD, "keep(h: Held) -> Held {", true),
         ("items", "pub fn keep", MORE, false),
-        ("items", "fn(Item)", "fn(u32)", true),
-        ("items", "fn(u32)", "fn(Item)", false),
-        ("items", "fn(Item)", "fn(u32)", true),
+        ("items", "Box<Item", "Box<u32", true),
+        ("items", "Box<u32", "Box<Item", false),
+        ("items", "Box<Item", "Box<u32", true),
         (
             "values",
             "BOTH: (u32, u32) = (5, 60)",
