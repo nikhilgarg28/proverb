@@ -515,6 +515,8 @@ pub extern fn mode_new() -> Box<Mode, Malloc> needs(&Heap, &Abort) { Box::new(Mo
 pub extern fn mode_free(m: Box<Mode, Malloc>) -> u64 {
     match m.into_inner() { Mode::Fast => { 0 } Mode::Slow(n) => { n } }
 }
+fn put(x: u32) -> Box<Point, Malloc> needs(own: Heap, &Abort) { Box::new(Point { x, y: 2 }) }
+pub extern fn point_put(x: u32) -> Box<Point, Malloc> needs(Heap, &Abort) { put(x) }
 pub extern fn same_address(p: Option<Ptr<Point>>) -> Option<Ptr<Point>> { p }
 pub extern fn has_address(p: Option<Ptr<u8>>) -> bool {
     match p { Some(_) => { true } None => { false } }
@@ -546,6 +548,9 @@ int main(void) {
   if (same_address(at) != at || same_address(NULL)) return 6;
   if (point_free(at) != 6) return 7;
   if (mode_free(mode_new()) != 3) return 8;
+  // each call has a `Heap` of its own
+  Point *one = point_put(1), *two = point_put(2);
+  if (one->x != 1 || two->y != 2 || point_free(one) + point_free(two) != 3) return 10;
   uint8_t byte = 0;
   if (!has_address(&byte) || has_address(NULL)) return 9;
   return 0;
@@ -560,6 +565,7 @@ int main(void) {
             "struct Parser *parser_try(bool ok);",
             "uint32_t parser_drop(struct Parser *p);",
             "Point *point_new(uint32_t x);",
+            "Point *point_put(uint32_t x);",
             "uint64_t mode_free(struct Mode *m);",
             "Point *same_address(Point *p);",
         ] {

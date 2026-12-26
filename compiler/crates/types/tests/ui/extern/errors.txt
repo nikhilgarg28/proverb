@@ -219,7 +219,7 @@ error[P0221]: `root_to_change` cannot have an extern interface
    |
 32 | extern fn root_to_change() needs(&mut Abort) { }
    | ------ C ABI requested here
-   |                                  ^^^^^^^^^^ a defined extern function borrows a root with `&`
+   |                                  ^^^^^^^^^^ a defined extern function borrows a root with `&`, or takes one by value
    |
    = the rule applies to every defined extern function; no validation checks are inserted
 help: C passes plain values, `extern` structs, `Own`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function

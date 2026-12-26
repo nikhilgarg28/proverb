@@ -284,7 +284,8 @@ impl<'a> Values<'a> {
             _ => None,
         }
     }
-    /// `foreign.roots`: foreign code lends the entries of `needs`.
+    /// `foreign.roots`: foreign code lends an entry of `needs`, or the call
+    /// brings a new one.
     fn right(&self, mode: Mode, t: Ty) -> Result<(), String> {
         let root = matches!(self.sigs.interner.global_kind(t), Kind::Adt(id, _)
             if roots(&self.reader, self.sigs).any(|(root, _)| root == id));
@@ -294,8 +295,10 @@ impl<'a> Values<'a> {
                 self.show(t)
             ));
         }
-        if mode != Mode::Shr {
-            return Err("a defined extern function borrows a root with `&`".into());
+        if mode == Mode::Mut {
+            return Err(
+                "a defined extern function borrows a root with `&`, or takes one by value".into(),
+            );
         }
         Ok(())
     }

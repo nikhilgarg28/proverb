@@ -1238,15 +1238,15 @@ def ForeignLoanOk (exclusive : Bool) (T : CTy Tm LT) : Prop :=
 
 /-- What foreign code may pass for one parameter: a plain value, the right to
 one of its own objects or a box (`foreign.own.cross`), a borrow, or a right that the
-signature lists, always lent with `&` (`foreign.roots`). -/
+signature lists: lent with `&`, or a new one for the call (`foreign.roots`). -/
 def ForeignParamOk : Mode → CTy Tm LT → Prop
-  | .val, T => D.complete T ∨ D.owner T
+  | .val, T => D.complete T ∨ D.owner T ∨ D.lendable T
   | .mut, T => ForeignLoanOk D true T
   | .shr, T => ForeignLoanOk D false T ∨ D.lendable T
 
 /-- `core.check.foreign`: the entry rules for a defined C-ABI function. It has
-no logical parameters and no `needs`: foreign code proves nothing. It lends
-each right at most once. -/
+no logical parameters and no `needs`: foreign code proves nothing. The function
+has each right at most once, lent or its own. -/
 def ForeignEntryOk : Prop :=
   sig.typeParams = [] ∧ sig.generic = [] ∧ sig.needs = [] ∧
   (∀ q ∈ sig.params, ForeignParamOk D q.2.1 q.2.2) ∧

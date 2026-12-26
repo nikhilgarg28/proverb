@@ -8478,8 +8478,8 @@ fn foreign_loan(
     }
 }
 
-/// `core.check.foreign`: foreign code gives plain values and borrows, and
-/// lends rights with `&`, each at most once. It gets a plain value, or a
+/// `core.check.foreign`: foreign code gives plain values and borrows. The
+/// function has each right at most once, lent with `&` or its own. It gets a plain value, or a
 /// borrow of one place.
 fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
@@ -8495,7 +8495,7 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     let mut known = std::collections::HashMap::new();
     let mut rights: Vec<&Ty> = vec![];
     for (_, (m, t)) in &sig.params {
-        if *m == Mode::Shr && foreign_right(k.program, t) {
+        if *m != Mode::Mut && foreign_right(k.program, t) {
             need!(
                 !rights.contains(&t),
                 Rule::CheckForeign,
