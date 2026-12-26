@@ -18,13 +18,13 @@ use crate::bytes::{pad16, u32_at, u64_at};
 
 pub const MAGIC: [u8; 8] = *b"PRVBSTOR";
 /// Changes whenever any stored layout changes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const HEADER: usize = 64;
 
 /// The kinds of section a file may hold. A reader asks for the kinds it
 /// knows; a file may hold others.
 pub mod kind {
-    /// A term store (`terms::Frozen`).
+    /// A term store (`terms::Store::write`).
     pub const TERMS: u32 = 1;
     /// A checked Core program over the term store in the same file.
     pub const CORE_PROGRAM: u32 = 2;
@@ -173,7 +173,7 @@ mod tests {
     fn damage_is_refused() {
         let f = write(h(), &[(1, b"abc")]);
         let mut bad = f.clone();
-        bad[8] = 2; // another version
+        bad[8] += 1; // another version
         assert!(open(&bad).is_none());
         let mut bad = f.clone();
         bad[48] = 200; // a table past the end

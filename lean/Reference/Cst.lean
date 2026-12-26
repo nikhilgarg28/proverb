@@ -220,4 +220,8 @@ def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Exce
   let files ← files.mapM (fileOfJson kinds tokens)
   return { name, standard, files }
 
+/-- Whether a type parameter is the hidden one that stands for the type of a
+closure parameter. No list of arguments writes it. -/
+def isClosureGeneric (name : String) : Bool := name.startsWith "$Closure"
+
 end Reference

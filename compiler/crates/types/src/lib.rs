@@ -6,6 +6,8 @@
 //! are checked in parallel. What this stage does and leaves to later
 //! stages is written out in `TYPES.md`.
 
+mod advance;
+mod arithmetic;
 mod associated;
 mod births;
 mod check;
@@ -18,11 +20,13 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
+mod function_table;
 mod growth;
 pub mod identity;
 mod image;
 pub mod items;
 pub mod keys;
+mod live;
 pub mod logical_access;
 mod members;
 mod projection;
@@ -30,6 +34,8 @@ mod queries;
 pub mod record;
 mod recursive;
 pub mod replay;
+mod revise;
+mod select;
 mod specs;
 pub use specs::closure_restatement;
 pub mod ty;
@@ -42,13 +48,18 @@ pub use items::{
 };
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
+pub use select::{Selected, check_selected, provisional_body};
 pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
 use crate::ty::{FastMap, Store};
 use items::Reader;
+use live::Snapshot;
+use proverb_layered::Pages;
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Kind as K, Span};
+use proverb_syntax::{Diagnostic, Kind as K, Span, hash::FastSet};
 use replay::BodyKeys;
+use revise::{ReportReads, Row};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -62,9 +73,10 @@ pub struct FileTypes {
 
 pub struct Checked {
     /// one per file of the resolved world
-    pub files: Vec<FileTypes>,
+    pub files: Arc<Vec<FileTypes>>,
+    export_revision: ExportRevision,
     /// the signatures every body was checked against
-    pub sigs: Sigs,
+    pub sigs: std::sync::Arc<Sigs>,
     /// one per function of `sigs`: the types found in its body, if they
     /// were kept and it has a body that was checked. Empty when the
     /// workers exported function trees directly.
@@ -72,12 +84,12 @@ pub struct Checked {
     /// Client declaration trees already exported by the workers. Retain
     /// their order and defer reporting any export failure until after all
     /// type and declaration diagnostics.
-    exported: Option<Vec<typed_out::SharedExport>>,
+    exported: Option<Pages<typed_out::SharedExport>>,
     exported_functions: usize,
     reused_exports: usize,
     /// Export workers drop their type maps. Keep the same call sites used
     /// for trait-import warnings for the later foreign declaration check.
-    exported_calls: Option<Vec<Vec<(u32, FnId)>>>,
+    exported_calls: Option<Pages<Vec<(u32, FnId)>>>,
     /// one per function of `sigs`: for a function whose body is not checked
     /// as runtime code, the types found in its signature's logical code,
     /// if they were kept and it has any. Empty on direct export.
@@ -94,7 +106,7 @@ pub struct Checked {
     /// found in it (`for Grant<T, a, {full()}>`), if they were kept
     pub impl_headers: FastMap<usize, Body>,
     /// Present for bodies checked with source artifact reuse.
-    pub revisions: Vec<Option<replay::Revision>>,
+    pub revisions: Pages<Option<replay::Revision>>,
     /// The identities stored results are filed under, when checked with
     /// source artifact reuse.
     pub identities: Option<std::sync::Arc<identity::Identities>>,
@@ -105,16 +117,141 @@ pub struct Checked {
 
 /// The revisions of this build and, for each function, the keys its typed
 /// body's stored entry recorded.
+#[derive(Clone)]
 pub struct Incremental {
-    revisions: replay::Revisions,
+    locations: Arc<keys::LocationIndex>,
+    revisions: std::sync::Arc<replay::Revisions>,
     layouts: replay::Revision,
     impl_equalities: bool,
-    body_keys: Vec<Option<BodyKeys>>,
+    body_keys: Pages<Option<BodyKeys>>,
     /// each function's content hash, where its body was checked
-    contents: Vec<Option<replay::Revision>>,
+    contents: Pages<Option<replay::Revision>>,
+}
+
+/// Identifies the actual worker output, independently of source and
+/// declaration generations. A consumer can be behind after a rejection.
+#[derive(Clone, Default)]
+pub struct ExportVersion {
+    /// the complete export that every later revision edits
+    base: Arc<()>,
+    revision: u32,
+}
+
+/// An export that is new or another one than before.
+#[derive(Clone)]
+pub struct Replacement {
+    site: (FileId, u32),
+    /// what the export is filed under
+    pub key: identity::Identity,
+    pub tree: Arc<proverb_typed::TypedDecl>,
+    /// of a function
+    pub end: Option<typed_out::SignatureEnd>,
+    /// of a function whose body was checked
+    pub inputs: Option<replay::BodyInputs>,
+}
+
+/// What each revision changed of the complete export that they all edit, so
+/// that a consumer can go on from any of them.
+#[derive(Clone, Default)]
+struct ExportRevision {
+    version: ExportVersion,
+    /// the last revision in which more than bodies of functions changed
+    declared: u32,
+    /// the declarations that changed, with none for one that is gone, and
+    /// since which revision
+    changes: FastMap<identity::Identity, (u32, Option<Replacement>)>,
+}
+
+/// What became of an export since a revision that a consumer knows.
+pub struct Edits<'a> {
+    /// whether more than bodies of functions changed
+    pub declared: bool,
+    /// those that are new or other ones, in the order of the source
+    pub changed: Vec<&'a Replacement>,
+    /// Those that are gone. One can be new since that revision too, so that
+    /// the consumer never knew it.
+    pub gone: Vec<identity::Identity>,
+}
+
+impl ExportRevision {
+    /// The revision after this one.
+    fn next(
+        &self,
+        declared: bool,
+        changes: impl IntoIterator<Item = Replacement>,
+        gone: impl IntoIterator<Item = identity::Identity>,
+    ) -> Self {
+        let mut next = self.clone();
+        next.version.revision += 1;
+        let revision = next.version.revision;
+        if declared {
+            next.declared = revision;
+        }
+        let gone = gone.into_iter().map(|key| (key, (revision, None)));
+        next.changes.extend(gone);
+        let changes = changes.into_iter().map(|c| (c.key, (revision, Some(c))));
+        next.changes.extend(changes);
+        next
+    }
 }
 
 impl Checked {
+    pub fn export_version(&self) -> ExportVersion {
+        self.export_revision.version.clone()
+    }
+
+    /// Whether this edits the revision `parent`.
+    fn edits(&self, parent: &ExportVersion) -> bool {
+        let version = &self.export_revision.version;
+        Arc::ptr_eq(&version.base, &parent.base) && parent.revision <= version.revision
+    }
+
+    /// Whether this edits only bodies of the revision `parent`.
+    pub fn follows(&self, parent: &ExportVersion) -> bool {
+        self.edits(parent) && self.export_revision.declared <= parent.revision
+    }
+
+    /// The declarations that are not those of the revision `parent`. None
+    /// if any can differ.
+    pub fn edits_since(&self, parent: &ExportVersion) -> Option<Edits<'_>> {
+        if !self.edits(parent) {
+            return None;
+        }
+        let since = parent.revision;
+        let mut edits = Edits {
+            declared: self.export_revision.declared > since,
+            changed: Vec::new(),
+            gone: Vec::new(),
+        };
+        for (&key, (revision, change)) in &self.export_revision.changes {
+            match change {
+                _ if *revision <= since => {}
+                Some(change) => edits.changed.push(change),
+                None => edits.gone.push(key),
+            }
+        }
+        edits
+            .changed
+            .sort_unstable_by_key(|c| (c.site.0.0, c.site.1));
+        edits.gone.sort_unstable();
+        Some(edits)
+    }
+
+    /// The numbers of the functions among [`Self::edits_since`]. None if any
+    /// function can differ.
+    fn edited_functions(&self, resolved: &Resolved, parent: &ExportVersion) -> Option<Vec<usize>> {
+        let locations = &self.incremental.as_ref()?.locations;
+        let mut functions = Vec::new();
+        for change in self.edits_since(parent)?.changed {
+            let (file, node) = change.site;
+            let node = resolved.world.file(file).parsed.tree.node(node);
+            if node.kind() == proverb_syntax::Kind::FnItem {
+                functions.push(locations.function_at(&self.sigs, change.site)?.0 as usize);
+            }
+        }
+        Some(functions)
+    }
+
     /// Function trees handed off by the checking workers for this revision.
     pub fn exported_functions(&self) -> usize {
         self.exported_functions
@@ -135,6 +272,7 @@ impl Checked {
             &self.sigs,
             incremental.layouts,
             incremental.impl_equalities,
+            incremental.locations.clone(),
         ))
     }
 
@@ -222,6 +360,7 @@ pub fn check_beside_checked_std(
 /// program from: its declarations' identities and merged signatures. The
 /// library is loaded first, so they are a prefix of every program's.
 pub struct TypesPrefix {
+    sources: replay::LibrarySources,
     end: DeclStart,
     identities: std::sync::Arc<identity::Identities>,
     merged: items::Merged,
@@ -245,12 +384,14 @@ impl TypesPrefix {
         let resolved = std.resolved();
         let mut sigs = items::collect(resolved, threads);
         sigs.target = std.target();
+        std::sync::Arc::make_mut(&mut sigs.identities).freeze();
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(&sigs);
-        let reports = reports(&reader, &sigs, &foreign);
+        let reports = reports(&reader, &sigs, &foreign, threads);
         TypesPrefix {
+            sources: replay::LibrarySources::new(resolved),
             end: DeclStart {
                 items: resolved.world.items.len(),
                 impls: sigs.impls.len(),
@@ -305,6 +446,18 @@ pub fn check_with_prefix(
         Some(prefix),
     )
     .0
+}
+
+/// The declared propositions with arms in the files that `within` admits.
+fn declared_props(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    within: impl Fn(FileId) -> bool,
+) -> impl Iterator<Item = ItemId> {
+    let props = sigs.props.iter().filter(|(_, p)| p.arms.is_some());
+    props
+        .map(|(&id, _)| id)
+        .filter(move |&id| within(resolved.world.item(id).file))
 }
 
 /// Coordinates for handing off a worker product within one export only.
@@ -430,14 +583,6 @@ pub struct SourceReuse {
     pub signatures_differ: Vec<FileId>,
 }
 
-/// Recover a single body omitted by prefix checking for a provisional
-/// source transformation. The expanded program still requires a full check.
-pub fn provisional_body(resolved: &Resolved, checked: &Checked, id: FnId) -> Option<Body> {
-    let foreign = foreign::Values::new(&checked.sigs);
-    let cx = body_context(Reader::new(resolved), &checked.sigs, &foreign, true);
-    check::check_fn(&cx, id).body
-}
-
 fn body_context<'r>(
     reader: Reader<'r>,
     sigs: &'r Sigs,
@@ -460,7 +605,42 @@ fn body_context<'r>(
 enum Bodies<'a> {
     All,
     Client,
+    Selected(&'a (dyn Fn(&Sigs) -> Vec<FnId> + Sync)),
     Export(Option<ExportRequests<'a>>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Job {
+    Header(typed_out::Header),
+    Function(usize),
+    Associated(usize, usize),
+    Types(ItemId),
+    ImplHeader(usize),
+}
+
+/// What a job finds.
+#[derive(Default)]
+struct Found {
+    result: check::FnResult,
+    status: Option<(replay::Revision, Outcome)>,
+    used: Option<BodyKeys>,
+    text: Option<replay::Revision>,
+    tree: Option<typed_out::SharedTree>,
+    /// the export of a function's body, and whether it was there before
+    output: Option<(Arc<replay::Export>, bool)>,
+    /// where the signature of an exported function ends
+    signature: Option<typed_out::SignatureEnd>,
+    /// in a session, what the job read where no such export tells
+    reads: Option<Arc<[keys::Key]>>,
+}
+
+impl Found {
+    fn of(result: check::FnResult) -> Self {
+        Self {
+            result,
+            ..Self::default()
+        }
+    }
 }
 
 fn run(
@@ -485,92 +665,158 @@ fn run(
     // every declaration's identity: what stored results are filed under
     // and what keeps the names of nested functions and implementations
     // apart (RFC 0056)
-    let identities = std::sync::Arc::new(match prefix {
-        Some(p) => {
-            let mut identities = (*p.identities).clone();
-            identities.extend(&resolved.world);
-            identities
-        }
-        None => identity::Identities::new(&resolved.world),
+    let prior = cache.and_then(|c| c.resident());
+    let mut resident = prior.map(|_| replay::ResidentBodies::default());
+    let scope = resolved
+        .declaration_epoch()
+        .zip(prefix)
+        .filter(|_| export && prior.is_some());
+    let saved = scope.and_then(|(epoch, prefix)| {
+        let saved = prior?.declarations.as_ref()?;
+        (!verify
+            && epoch.same(&saved.epoch)
+            && target == saved.sigs.target
+            && std::sync::Arc::ptr_eq(&prefix.identities, &saved.prefix))
+        .then_some(saved)
     });
+    let identities = match saved {
+        Some(saved) => saved.revisions.identities.clone(),
+        None => std::sync::Arc::new(match prefix {
+            Some(p) => {
+                let mut identities = (*p.identities).clone();
+                identities.extend(&resolved.world, threads);
+                identities
+            }
+            None => identity::Identities::new(&resolved.world, threads),
+        }),
+    };
     if let Some(indexed) = stream.and_then(|s| s.indexed) {
         indexed(&identities);
     }
-    let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
-    let incremental = cache.zip(table.as_ref());
-    let prior = cache.and_then(|c| c.resident());
-    let mut resident = prior.map(|_| replay::ResidentBodies::default());
-    let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
-        resolved,
-        identities.clone(),
-        threads,
-        incremental,
-        verify,
-        prefix.map(|p| &p.merged),
-        resident.as_mut(),
-    );
-    sigs.target = target;
+    let table = cache.map(|_| match saved {
+        Some(saved) => saved.revisions.clone(),
+        None => std::sync::Arc::new(replay::Revisions::new(
+            resolved,
+            target,
+            identities.clone(),
+            prefix.map(|p| &p.sources),
+            threads,
+        )),
+    });
+    let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);
-    derive(&reader, &mut sigs);
+    let (sigs, signatures, signatures_differ) = if let Some(saved) = saved {
+        let next = resident.as_mut().unwrap();
+        next.signatures = prior.unwrap().signatures.clone();
+        next.signature_hits = saved.files;
+        next.declarations_reused = true;
+        (
+            saved.sigs.clone(),
+            replay::Reuse {
+                reused: saved.files,
+                recomputed: 0,
+            },
+            Vec::new(),
+        )
+    } else {
+        let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
+            resolved,
+            identities.clone(),
+            threads,
+            incremental,
+            verify,
+            prefix.map(|p| &p.merged),
+            resident.as_mut(),
+        );
+        sigs.target = target;
+        if scope.is_some() {
+            sigs.report_reads = ReportReads::kept();
+        }
+        derive(&reader, &mut sigs);
+        (std::sync::Arc::new(sigs), signatures, signatures_differ)
+    };
+    if let (Some((epoch, prefix)), Some(next), Some(revisions)) = (scope, &mut resident, &table) {
+        next.declarations = Some(replay::Declarations {
+            positions: saved.map_or_else(
+                || {
+                    let (fns, impls) = (prefix.end.fns, prefix.end.impls);
+                    Arc::new(revise::PositionIndex::new(&sigs, fns, impls, resolved))
+                },
+                |d| d.positions.clone(),
+            ),
+            epoch: epoch.clone(),
+            prefix: prefix.identities.clone(),
+            sigs: sigs.clone(),
+            revisions: revisions.clone(),
+            files: signatures.reused + signatures.recomputed,
+        });
+    }
     let foreign = foreign::Values::new(&sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
+    // Only a retained signature table certifies identical numbering.
+    // Fresh collections (even relocatable ones) need a fresh directory.
+    let parent = saved.and_then(|_| prior?.snapshot.as_ref());
+    let locations = parent
+        .map(|p| p.incremental.locations.clone())
+        .unwrap_or_default();
     let current = incremental.map(|(_, revisions)| {
-        keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
+        keys::Current::new(
+            resolved,
+            revisions,
+            &sigs,
+            layouts,
+            cx.impl_equalities,
+            locations.clone(),
+        )
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
-    // Export jobs are sorted by construction. The two remaining variants
-    // only occur in batch mode, which never does a reverse lookup.
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum Job {
-        Header(typed_out::Header),
-        Function(usize),
-        Associated(usize, usize),
-        Types(ItemId),
-        ImplHeader(usize),
-    }
+    // Export jobs are sorted by construction. The other variants only occur
+    // in batch mode, which never does a reverse lookup.
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
-    let mut jobs = Vec::new();
-    if export {
-        // Publication follows the same order as batch export, regardless
-        // of which declaration a subscriber asks for first.
-        jobs.extend(
-            typed_out::headers(resolved, &sigs, start, |file| !skipped(file))
-                .into_iter()
-                .map(Job::Header),
-        );
-    }
-    for (i, f) in sigs.fns.iter().enumerate().skip(start.fns) {
-        if !skipped(f.file) {
-            jobs.push(Job::Function(i));
-        }
-    }
-    if !export {
-        for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
-            if !skipped(bound.file) {
-                jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
-                jobs.push(Job::ImplHeader(i));
+    let jobs = parent.map_or_else(
+        || {
+            if let Bodies::Selected(wanted) = plan {
+                let wanted = wanted(&sigs).into_iter();
+                return Arc::new(wanted.map(|id| Job::Function(id.0 as usize)).collect());
             }
-        }
-        let mut items: Vec<ItemId> = sigs
-            .adts
-            .iter()
-            .map(|(&id, _)| id)
-            .chain(sigs.values.iter().map(|(&id, _)| id))
-            .filter(|&id| !skipped(resolved.world.item(id).file))
-            .chain(
-                sigs.props
-                    .iter()
-                    .filter(|&(&id, p)| p.arms.is_some() && !skipped(resolved.world.item(id).file))
-                    .map(|(&id, _)| id),
-            )
-            .collect();
-        items.sort_by_key(|id| id.0);
-        jobs.extend(items.into_iter().map(Job::Types));
-    }
+            let mut jobs = Vec::new();
+            if export {
+                // Publication follows the same order as batch export, regardless
+                // of which declaration a subscriber asks for first.
+                jobs.extend(
+                    typed_out::headers(resolved, &sigs, start, |file| !skipped(file))
+                        .into_iter()
+                        .map(Job::Header),
+                );
+            }
+            for (i, f) in sigs.fns.indexed_from(start.fns) {
+                if !skipped(f.file) {
+                    jobs.push(Job::Function(i));
+                }
+            }
+            if !export {
+                for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
+                    if !skipped(bound.file) {
+                        jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+                        jobs.push(Job::ImplHeader(i));
+                    }
+                }
+                let mut items: Vec<ItemId> = (sigs.adts.iter().map(|(&id, _)| id))
+                    .chain(sigs.values.iter().map(|(&id, _)| id))
+                    .filter(|&id| !skipped(resolved.world.item(id).file))
+                    .chain(declared_props(resolved, &sigs, |file| !skipped(file)))
+                    .collect();
+                items.sort_by_key(|id| id.0);
+                jobs.extend(items.into_iter().map(Job::Types));
+            }
+            Arc::new(jobs)
+        },
+        |p| p.jobs.clone(),
+    );
     let route = |index: usize| {
         let (file, node) = match jobs[index] {
             Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
@@ -598,9 +844,7 @@ fn run(
         identities.of(f.file, f.node)
     };
     let notify = |index,
-                  tree: &Option<
-        Result<std::sync::Arc<proverb_typed::TypedDecl>, typed_out::Unsupported>,
-    >,
+                  tree: &Option<typed_out::SharedTree>,
                   signature,
                   used: Option<&replay::BodyKeys>,
                   calls: &[(u32, FnId)]| {
@@ -625,30 +869,42 @@ fn run(
         .iter()
         .map(|_| FileTypes::default())
         .collect();
-    for (file, d) in &sigs.diags {
-        files[file.0 as usize].diags.push(d.clone());
-    }
-    // the prefix's, found once
-    let found = prefix.map_or(&[][..], |p| &p.reports);
-    for (file, d) in reports(&cx.reader, &sigs, &foreign)
-        .into_iter()
-        .chain(found.iter().cloned())
-    {
-        files[file.0 as usize].diags.push(d);
+    if parent.is_none() && !matches!(plan, Bodies::Selected(_)) {
+        for (file, d) in &sigs.diags {
+            files[file.0 as usize].diags.push(d.clone());
+        }
+        // the prefix's, found once
+        let found = prefix.map_or(&[][..], |p| &p.reports);
+        for (file, d) in reports(&cx.reader, &sigs, &foreign, threads)
+            .into_iter()
+            .chain(found.iter().cloned())
+        {
+            files[file.0 as usize].diags.push(d);
+        }
     }
     // Body checking recovers from invalid signatures for diagnostics.
     // Export relies on their invariants, so do not attempt it in that case.
     let has_errors =
         |files: &[FileTypes]| files.iter().flat_map(|f| &f.diags).any(|d| !d.is_warning());
     let emit = export && !has_errors(&files);
+    // After projection only the direct, checked parent can supply exports.
+    // Do not compute a file-wide portable key just to run the sparse path.
     let namespace = prior
         .filter(|_| emit)
         .and(table.as_ref())
-        .map(|table| table.export_namespace(resolved, &sigs));
+        .and_then(|table| {
+            if saved.is_some() {
+                prior?.namespace
+            } else {
+                Some(table.export_namespace(resolved, &sigs))
+            }
+        });
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
     // Only a fully validated live export avoids the worker. Portable
     // decoding, storage and differential checks stay off the dispatcher.
-    let live_export = |i: usize| previous?.live_export(resolved, &sigs.fns[i], current.as_ref()?);
+    let live_export =
+        |i: usize| previous?.live_export(resolved, i, &sigs.fns[i], current.as_ref()?);
+    let unchecked = parent.and_then(|_| prior?.unchecked.as_ref());
     let replay_export = |index: usize| {
         let Job::Function(i) = jobs[index] else {
             return None;
@@ -663,74 +919,91 @@ fn run(
         let tree = Some(Ok(old.tree.clone()));
         let summary = old.summary();
         notify(index, &tree, Some(old.end), used.as_ref(), &summary.callees);
-        Some((
-            summary,
-            Some((content, Outcome::Reused)),
+        Some(Found {
+            result: summary,
+            status: Some((content, Outcome::Reused)),
             used,
-            Some(content),
+            text: Some(content),
             tree,
-            Some((old.clone(), true)),
-        ))
+            output: Some((old.clone(), true)),
+            signature: Some(old.end),
+            reads: None,
+        })
     };
-    let work = |index: usize| {
+    // The functions whose bodies a job read besides its own, for a session
+    // to know which edits reach further. None once a read has no identity.
+    let read = std::sync::Mutex::new(prior.map(|_| FastSet::default()));
+    let note_read = |bodies: Option<Vec<(FileId, u32)>>| {
+        if bodies.as_ref().is_none_or(|bodies| !bodies.is_empty()) {
+            let mut read = read.lock().unwrap();
+            match bodies {
+                Some(bodies) => read.iter_mut().for_each(|r| r.extend(&bodies)),
+                None => *read = None,
+            }
+        }
+    };
+    let noted = |(file, node): (FileId, u32), check: &mut dyn FnMut()| {
+        let Some(current) = current.as_ref().filter(|_| prior.is_some()) else {
+            check();
+            return None;
+        };
+        let ((), deps) = record::scoped(check);
+        note_read(current.bodies_at(&deps));
+        let decl = resolved.world.file(file).parsed.tree.node(node);
+        // a read that has no name can be of anything
+        let keys = current.keys(&deps, file, decl);
+        Some(keys.unwrap_or_else(|| vec![keys::Key::Whole]))
+    };
+    let compute = |index: usize, publish: bool, mut batch: Option<replay::Prefetched>| {
         let i = match jobs[index] {
             Job::Header(header) => {
                 let mut result = check::FnResult::default();
                 let mut associated = Vec::new();
-                match header {
-                    typed_out::Header::Adt(id)
-                    | typed_out::Header::Static(id)
-                    | typed_out::Header::Prop(id) => result = check::check_written_types(&cx, id),
-                    typed_out::Header::Impl(i) => {
-                        result = check::check_impl_header(&cx, ImplId(i as u32));
-                        for k in 0..sigs.impls[i].associated.len() {
-                            let r = check::check_associated(&cx, ImplId(i as u32), k);
-                            result.diags.extend(r.diags);
-                            associated.push(r.logical);
+                let mut tree = None;
+                let reads = noted(header.source(resolved, &sigs), &mut || {
+                    match header {
+                        typed_out::Header::Adt(id)
+                        | typed_out::Header::Static(id)
+                        | typed_out::Header::Prop(id) => {
+                            result = check::check_written_types(&cx, id);
                         }
+                        typed_out::Header::Impl(i) => {
+                            for k in 0..sigs.impls[i].associated.len() {
+                                let r = check::check_associated(&cx, ImplId(i as u32), k);
+                                result.diags.extend(r.diags);
+                                associated.push(r.logical);
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                }
-                let tree = (emit && result.diags.iter().all(|(_, d)| d.is_warning())).then(|| {
-                    header
-                        .emit(resolved, &sigs, result.logical.as_ref(), &associated)
-                        .map(std::sync::Arc::new)
+                    let checked = result.diags.iter().all(|(_, d)| d.is_warning());
+                    tree = (emit && checked).then(|| {
+                        header
+                            .emit(resolved, &sigs, result.logical.as_ref(), &associated)
+                            .map(std::sync::Arc::new)
+                    });
                 });
                 result.logical = None;
                 drop(associated);
-                notify(index, &tree, None, None, &[]);
-                return (result, None, None, None, tree, None);
+                if publish {
+                    notify(index, &tree, None, None, &[]);
+                }
+                return Found {
+                    result,
+                    tree,
+                    reads: reads.map(Arc::from),
+                    ..Found::default()
+                };
             }
             Job::Function(i) => i,
             Job::Associated(i, k) => {
-                return (
-                    check::check_associated(&cx, ImplId(i as u32), k),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                );
+                return Found::of(check::check_associated(&cx, ImplId(i as u32), k));
             }
             Job::Types(id) => {
-                return (
-                    check::check_written_types(&cx, id),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                );
+                return Found::of(check::check_written_types(&cx, id));
             }
             Job::ImplHeader(i) => {
-                return (
-                    check::check_impl_header(&cx, ImplId(i as u32)),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                );
+                return Found::of(check::check_impl_header(&cx, ImplId(i as u32)));
             }
         };
         // the keys of the stored entry this body was reused from or added
@@ -738,6 +1011,8 @@ fn run(
         let retained = if verify { live_export(i) } else { None };
         let mut used = None;
         let mut text: Option<replay::Revision> = None;
+        // what the check of a function without a body read
+        let mut bodyless = None;
         let mut body = || {
             let id = FnId(i as u32);
             let Some((cache, revisions)) = incremental else {
@@ -747,9 +1022,18 @@ fn run(
             let file = resolved.world.file(signature.file);
             let decl = file.parsed.tree.node(signature.node);
             let Some(block) = decl.child(proverb_syntax::Kind::Block) else {
-                return (check::check_fn(&cx, id), None);
+                let mut result = check::FnResult::default();
+                let at = (signature.file, signature.node);
+                bodyless = noted(at, &mut || result = check::check_fn(&cx, id));
+                return (result, None);
             };
-            let content = revisions.content(resolved, signature.file, decl);
+            let content = batch.as_ref().map_or_else(
+                || revisions.content(resolved, signature.file, decl),
+                |r| match r {
+                    replay::Prefetched::Restart(e) => e.content,
+                    replay::Prefetched::History(r) => r.content,
+                },
+            );
             text = Some(content);
             // the key of the stages still keyed by numbering
             // what the stages after this one find the body by
@@ -765,7 +1049,7 @@ fn run(
             let (Some(slot), Some(current)) = (slot, current.as_ref()) else {
                 return (check::check_fn(&cx, id), None);
             };
-            let decode = |wire: &[u8]| {
+            let decode = |wire: replay::CheckedBody| {
                 let result = replay::decode_body(
                     &sigs,
                     &resolved.world,
@@ -788,7 +1072,10 @@ fn run(
                             content,
                             keys,
                             revision,
-                            wire: wire.into_owned(),
+                            wire: std::sync::Arc::new(replay::Payload::new(
+                                wire.into_owned(),
+                                false,
+                            )),
                         }),
                         false,
                     )
@@ -801,25 +1088,42 @@ fn run(
             // remapping, under the complete numbered namespace.
             let mut lists: Vec<Vec<keys::Key>> = Vec::new();
             let hit = prior
-                .and_then(|p| p.lookup(archive, slot, content, current))
+                .and_then(|p| p.lookup(i, archive, slot, content, current))
                 .and_then(|entry| {
-                    let body = decode(&entry.wire)?;
+                    let body = decode(entry.wire.read()?)?;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
                 })
                 .or_else(|| {
-                    lists = cache
-                        .read("typed-body", archive, slot, replay::lists_at(content))
-                        .and_then(|wire| postcard::from_bytes(&wire).ok())
-                        .unwrap_or_default();
+                    // A restart page has already validated this read set.
+                    // Decode once in the worker. An unusable wire goes
+                    // through the historical directory, just like a miss.
+                    if let Some(replay::Prefetched::Restart(entry)) = &batch
+                        && let Some(body) = entry.wire.read().and_then(decode)
+                    {
+                        return Some((body, BodyKeys::Resident(entry.clone(), false)));
+                    }
+                    let mut first = None;
+                    if let Some(replay::Prefetched::History(row)) = batch.take() {
+                        lists = row.lists;
+                        first = row.first;
+                    } else {
+                        lists = cache
+                            .read("typed-body", archive, slot, replay::lists_at(content))
+                            .and_then(|wire| postcard::from_bytes(&wire).ok())
+                            .unwrap_or_default();
+                    }
                     lists.iter().find_map(|list| {
                         let revision = current.list(list)?;
-                        let wire = cache.read(
-                            "typed-body",
-                            archive,
-                            slot,
-                            replay::entry_at(content, revision),
-                        )?;
-                        let body = decode(&wire)?;
+                        let wire = match first.take() {
+                            Some((expected, wire)) if expected == revision => wire,
+                            _ => cache.read(
+                                "typed-body",
+                                archive,
+                                slot,
+                                replay::entry_at(content, revision),
+                            ),
+                        }?;
+                        let body = decode(postcard::from_bytes(&wire).ok()?)?;
                         Some((
                             body,
                             record(list.clone(), revision, std::borrow::Cow::Owned(wire)),
@@ -892,24 +1196,47 @@ fn run(
             (body, counted.then_some((key, Outcome::Computed)))
         };
         let (mut result, mut status) = body();
+        // A live export consumer needs the typed expressions, but never
+        // the display-only local summaries for --types. Their absolute spans
+        // would tie every retained export to an unrelated edit earlier in
+        // the file. Portable replay above still records the full result.
+        if scope.is_some() {
+            result.locals.clear();
+        }
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
         let mut signature = None;
+        let mut reads = Vec::new();
         let tree = (emit
             && sigs.fns[i].restated_by.is_none()
             && result.diags.iter().all(|(_, d)| d.is_warning()))
         .then(|| {
-            typed_out::function(
-                resolved,
-                &sigs,
-                FnId(i as u32),
-                result.body.as_ref().or(result.logical.as_ref()),
-            )
-            .map(|(tree, end)| {
+            let export = || {
+                typed_out::function(
+                    resolved,
+                    &sigs,
+                    FnId(i as u32),
+                    result.body.as_ref().or(result.logical.as_ref()),
+                )
+            };
+            let exported = match current.as_ref().filter(|_| scope.is_some()) {
+                None => export(),
+                Some(current) => {
+                    let (exported, deps) = record::scoped(export);
+                    let f = &sigs.fns[i];
+                    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                    let keys = current.keys(&deps, f.file, decl);
+                    // a read that has no name can be of anything
+                    reads = keys.unwrap_or_else(|| vec![keys::Key::Whole]);
+                    exported
+                }
+            };
+            exported.map(|(tree, end)| {
                 signature = Some(end);
                 std::sync::Arc::new(tree)
             })
         });
+        let mut exported_reads = Vec::new();
         let output = if let Some(old) = retained {
             if text != Some(old.entry.content)
                 || !old.agrees(&result)
@@ -922,7 +1249,6 @@ fn run(
         } else if let (Some(BodyKeys::Resident(entry, _)), Some(Ok(tree)), Some(end)) =
             (&used, &tree, signature)
             && (result.body.is_some() || result.logical.is_some())
-            && result.diags.is_empty()
         {
             Some((
                 std::sync::Arc::new(replay::Export::capture(
@@ -931,10 +1257,12 @@ fn run(
                     &result,
                     tree,
                     end,
+                    reads,
                 )),
                 false,
             ))
         } else {
+            exported_reads = reads;
             None
         };
         if export {
@@ -943,8 +1271,340 @@ fn run(
             result.body = None;
             result.logical = None;
         }
-        notify(index, &tree, signature, used.as_ref(), &result.callees);
-        (result, status, used, text, tree, output)
+        if publish {
+            notify(index, &tree, signature, used.as_ref(), &result.callees);
+        }
+        let reads = bodyless.map(|mut own| {
+            own.extend(exported_reads);
+            own.sort_unstable();
+            own.dedup();
+            own.into()
+        });
+        Found {
+            result,
+            status,
+            used,
+            text,
+            tree,
+            output,
+            signature,
+            reads,
+        }
+    };
+    // What was left to check is usable only with the declarations of this
+    // revision. If anything else is needed, run ordinary reduction before
+    // publishing anything.
+    let patch = || {
+        let source = resolved.body_revision()?;
+        let current = current.as_ref()?;
+        let (old, base, unchecked) = (prior?, parent?, unchecked?);
+        if !source.same(&base.source) {
+            return None;
+        }
+        let readers = unchecked.readers.iter();
+        let readers = readers.filter(|reader| !old.holds(current, reader));
+        let left = (unchecked.written.iter().copied()).chain(readers.map(|reader| reader.job));
+        let index = |job: Job| {
+            let at = match job {
+                Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+                Job::Header(header) => header.source(resolved, &sigs),
+                Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => return None,
+            };
+            base.positions.get(&at).copied()
+        };
+        let edits: Vec<usize> = left.map(index).collect::<Option<_>>()?;
+        // The jobs find what they do on their own, so that an edit of what
+        // many functions use has every core.
+        let found = proverb_resolve::in_parallel(edits.len(), threads, |k| {
+            Some(compute(edits[k], false, None))
+        });
+        let mut found: Vec<Found> = found.into_iter().collect::<Option<_>>()?;
+        let mut next = base.clone();
+        next.incremental.revisions = table.as_ref()?.clone();
+        let mut memo = old.fork();
+        memo.namespace = namespace;
+        let mut reused = 0;
+        let mut functions = 0;
+        let mut failed = false;
+        let mut calls = Vec::new();
+        let mut changes = Vec::new();
+        for (&index, found) in edits.iter().zip(&mut found) {
+            next.reports.jobs.remove(&index);
+            let given = std::mem::take(&mut found.result.diags);
+            failed |= given.iter().any(|(_, d)| !d.is_warning());
+            if !given.is_empty() {
+                next.reports.jobs.insert(index, given);
+            }
+            if let Job::Header(_) = jobs[index] {
+                let made = std::mem::take(&mut found.result.callees);
+                next.reports.header_calls(index, base.sites[index].0, made);
+            }
+            if let Job::Function(i) = jobs[index] {
+                let at = (sigs.fns[i].file, sigs.fns[i].node);
+                calls.push((at, i));
+                next.calls[i] = std::mem::take(&mut found.result.callees);
+                let exposure = std::mem::take(&mut found.result.exposure);
+                next.expose(FnId(i as u32), exposure);
+            }
+        }
+        let gone = unchecked.gone.iter();
+        let edited: Vec<_> = (calls.iter())
+            .map(|&(at, i)| (at, &base.calls[i][..], &next.calls[i][..]))
+            .chain(gone.map(|(at, calls)| (*at, &calls[..], &[][..])))
+            .collect();
+        let imports = &base.reports.imports;
+        let headers = &next.reports.header_calls;
+        next.reports.imports = if *headers == base.reports.header_calls {
+            imports.revise(resolved, &sigs, &edited, &next.calls, headers)
+        } else {
+            live::TraitImports::new(resolved, &sigs, next.calls.iter(), headers)
+        };
+        let changed: Vec<_> = calls.iter().map(|&(_, i)| FnId(i as u32)).collect();
+        failed |= !next.exposures.allows(resolved, &sigs, &changed);
+        if failed {
+            // The next revision goes on from the last one without errors,
+            // with all of this still to check.
+            let mut files = next.reports.files(resolved);
+            next.exposures.check(resolved, &sigs, &mut files);
+            files.iter_mut().for_each(FileTypes::order);
+            memo.visited = edits.len();
+            memo.sparse = true;
+            memo.snapshot = Some(base.clone());
+            memo.unchecked = Some(unchecked.clone());
+            memo.readers = old.readers.lock().unwrap().take().into();
+            let checked = Checked {
+                files: Arc::new(files),
+                export_revision: ExportRevision::default(),
+                sigs: sigs.clone(),
+                bodies: vec![],
+                exported: Some(Pages::default()),
+                exported_functions: 0,
+                reused_exports: 0,
+                exported_calls: Some(next.calls),
+                logical: vec![],
+                associated: vec![],
+                written_types: FastMap::default(),
+                impl_headers: FastMap::default(),
+                revisions: next.revisions,
+                identities: Some(identities.clone()),
+                incremental: Some(next.incremental),
+            };
+            return Some((checked, memo, replay::Reuse::default()));
+        }
+        for (&index, found) in edits.iter().zip(found) {
+            let tree = found.tree?;
+            if tree.is_err() {
+                return None;
+            }
+            // One can read what is another now, and say the same.
+            let mut replace = |site, tree: &typed_out::SharedTree, end, inputs| {
+                let old = next.trees[index].1.as_ref().ok();
+                let new = tree.as_ref().ok().filter(|_| old != tree.as_ref().ok());
+                changes.extend(new.map(|tree| Replacement {
+                    site,
+                    key: route(index),
+                    tree: tree.clone(),
+                    end,
+                    inputs,
+                }));
+            };
+            let Job::Function(i) = jobs[index] else {
+                replace(base.sites[index], &tree, None, None);
+                next.trees[index].1 = tree;
+                next.reads[index] = found.reads;
+                continue;
+            };
+            functions += 1;
+            let at = (sigs.fns[i].file, sigs.fns[i].node);
+            if base.read.contains(&at) {
+                return None;
+            }
+            let prior = old.exports[i].as_ref();
+            let bytes = |export: &Arc<replay::Export>| export.entry.wire.bytes.len();
+            memo.bytes -= prior.map_or(0, bytes);
+            let Some((export, _)) = found.output else {
+                // It has no body, so that what follows reads its header.
+                if found.status.is_some() {
+                    return None;
+                }
+                replace(at, &tree, found.signature, None);
+                next.trees[index].1 = tree;
+                memo.entries[i] = None;
+                memo.exports[i] = None;
+                next.reads[index] = found.reads;
+                next.revisions[i] = None;
+                next.incremental.body_keys[i] = None;
+                next.incremental.contents[i] = None;
+                continue;
+            };
+            let (key, outcome) = found.status?;
+            let bodies = current.bodies(&export.entry.keys)?;
+            if !bodies.is_empty() {
+                Arc::make_mut(&mut next.read).extend(bodies);
+            }
+            reused += usize::from(matches!(outcome, Outcome::Reused));
+            memo.bytes += bytes(&export);
+            memo.entries[i] = Some(export.entry.clone());
+            // The tree can be the same as before, and yet name a function
+            // that declares something else now.
+            changes.push(Replacement {
+                site: at,
+                key: route(index),
+                tree: export.tree.clone(),
+                end: Some(export.end),
+                inputs: Some(replay::BodyInputs::of(found.used.as_ref()?)?),
+            });
+            next.trees[index].1 = tree;
+            memo.exports[i] = Some(export);
+            memo.update_source(resolved, at.0);
+            next.reads[index] = None;
+            next.revisions[i] = Some(key);
+            next.incremental.body_keys[i] = found.used;
+            next.incremental.contents[i] = found.text;
+        }
+        let gone = unchecked.gone_keys.iter().copied();
+        next.revision = (base.revision).next(unchecked.declared, changes, gone);
+        // The next revision asks who reads what. Nothing below fails.
+        let mut readers = old.readers.lock().unwrap().take();
+        if let Some(readers) = &mut readers {
+            for (index, job) in edits.iter().map(|&index| (index, jobs[index])) {
+                if let Some(reads) = &base.reads[index] {
+                    readers.remove(&identities, job, advance::header_reads(reads));
+                }
+                if let Some(reads) = &next.reads[index] {
+                    readers.add(&identities, job, advance::header_reads(reads));
+                }
+                let Job::Function(i) = job else { continue };
+                if let Some(prior) = &old.exports[i] {
+                    readers.remove(&identities, job, prior.read());
+                }
+                if let Some(export) = &memo.exports[i] {
+                    readers.add(&identities, job, export.read());
+                }
+            }
+        }
+        memo.readers = readers.into();
+        let reported = base.files.iter().any(|file| !file.diags.is_empty());
+        if reported || !next.reports.is_empty() {
+            next.files = Arc::new(next.reports.files(resolved));
+        }
+        let hits = next.functions - functions;
+        let recomputed = functions - reused;
+        let functions = next.functions;
+        memo.hits = hits + reused;
+        memo.visited = edits.len();
+        memo.relocated_exports = if unchecked.moved { hits } else { 0 };
+        memo.sparse = true;
+        memo.snapshot = Some(next.clone());
+        Some((
+            Checked {
+                files: next.files,
+                export_revision: next.revision,
+                sigs: sigs.clone(),
+                bodies: vec![],
+                exported: Some(next.trees),
+                exported_functions: functions,
+                reused_exports: hits,
+                exported_calls: Some(next.calls),
+                logical: vec![],
+                associated: vec![],
+                written_types: FastMap::default(),
+                impl_headers: FastMap::default(),
+                revisions: next.revisions,
+                identities: Some(identities.clone()),
+                incremental: Some(next.incremental),
+            },
+            memo,
+            replay::Reuse {
+                reused: hits + reused,
+                recomputed,
+            },
+        ))
+    };
+    if let Some((checked, mut memo, bodies)) = patch() {
+        let beyond = |left: &advance::Unchecked| left.declared || checked.errors() != 0;
+        if cfg!(debug_assertions) && unchecked.is_some_and(beyond) {
+            let plan = Bodies::Export(None);
+            let (fresh, _) = run(resolved, threads, locals, target, None, plan, prefix);
+            checked.assert_same(&fresh);
+        }
+        let initial = resident.take().unwrap();
+        memo.declarations = initial.declarations;
+        memo.signatures = initial.signatures;
+        memo.signature_hits = initial.signature_hits;
+        memo.declarations_reused = initial.declarations_reused;
+        return (
+            checked,
+            SourceReuse {
+                resident: Some(memo),
+                signatures,
+                bodies,
+                differs: vec![],
+                signatures_differ,
+            },
+        );
+    }
+    // Only a cold traversal batches. Keep the sparse dispatcher and live
+    // replay free of group allocation or speculative dependency lookups.
+    const WIDTH: usize = 128;
+    let batches = incremental.and_then(|(cache, revisions)| {
+        if prior.is_some_and(|p| !p.entries.is_empty()) || jobs.len() < 2 {
+            return None;
+        }
+        cache.body_reader()?;
+        let groups = jobs
+            .chunks(WIDTH)
+            .map(|_| std::sync::OnceLock::new())
+            .collect::<Vec<_>>();
+        Some((cache, revisions, current.as_ref()?, groups))
+    });
+    let work = |index: usize| {
+        let row = batches
+            .as_ref()
+            .and_then(|(cache, revisions, current, groups)| {
+                let Job::Function(i) = jobs[index] else {
+                    return None;
+                };
+                let member = |i: usize| {
+                    let f = &sigs.fns[i];
+                    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                    decl.child(proverb_syntax::Kind::Block)?;
+                    Some((
+                        revisions.identities.file(f.file),
+                        revisions.identities.of(f.file, f.node)?,
+                    ))
+                };
+                let content = |i: usize| {
+                    let f = &sigs.fns[i];
+                    revisions.content(
+                        resolved,
+                        f.file,
+                        resolved.world.file(f.file).parsed.tree.node(f.node),
+                    )
+                };
+                let group = groups[index / WIDTH].get_or_init(|| {
+                    let start = index / WIDTH * WIDTH;
+                    let jobs = &jobs[start..jobs.len().min(start + WIDTH)];
+                    let members = jobs
+                        .iter()
+                        .map(|job| match *job {
+                            Job::Function(i) => member(i),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    replay::page::Page::open(*cache, current, &members, |at| {
+                        let Job::Function(i) = jobs[at] else {
+                            unreachable!()
+                        };
+                        content(i)
+                    })
+                });
+                group.take(index % WIDTH, current, || {
+                    let (a, s) = member(i)?;
+                    Some((a, s, content(i)))
+                })
+            });
+        compute(index, true, row)
     };
     let count = sigs.fns.len();
     let slots = if export { 0 } else { count };
@@ -952,13 +1612,12 @@ fn run(
     let mut logical: Vec<_> = (0..slots).map(|_| None).collect();
     let mut exposures = exposure::Index::default();
     let mut callees = vec![vec![]; count];
-    // the calls written in the propositions of types and implementations
-    let mut header_calls: Vec<(FileId, Vec<(u32, FnId)>)> = Vec::new();
     let mut body_reuse = replay::Reuse::default();
-    if let (Some(old), Some(next)) = (prior, resident.as_mut()) {
-        next.entries.reserve(old.entries.len().min(count));
-        next.namespace = namespace;
-        next.exports.reserve(old.exports.len().min(count));
+    if let Some(next) = resident.as_mut() {
+        next.entries = vec![None; count].into();
+        next.namespace = namespace
+            .or_else(|| emit.then(|| table.as_ref().unwrap().export_namespace(resolved, &sigs)));
+        next.exports = vec![None; count].into();
     }
     let mut revisions = if incremental.is_some() {
         vec![None; count]
@@ -966,6 +1625,21 @@ fn run(
         vec![]
     };
     let mut differs = Vec::new();
+    let mut job_reads = if resident.is_some() {
+        vec![None; jobs.len()]
+    } else {
+        vec![]
+    };
+    let mut reports = live::Reports::default();
+    let mut failed = Vec::new();
+    let site = |job: Job| match job {
+        Job::Header(header) => header.source(resolved, &sigs),
+        Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+        Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => {
+            unreachable!("a job of an export")
+        }
+    };
+    let only_jobs_report = files.iter().all(|f| f.diags.is_empty());
     let mut body_keys: Vec<_> = (0..count).map(|_| None).collect();
     let mut contents = vec![None; count];
     let mut associated: Vec<Vec<_>> = if export {
@@ -987,6 +1661,7 @@ fn run(
     };
     // Reuse the declaration indices needed for replay. Binary search
     // handles holes left by the prefix and filtered declarations.
+    let places_of = std::sync::OnceLock::new();
     let locate = |key: &identity::Identity, offset: usize| {
         // Each declaration exports exactly one typed job.
         if offset != 0 {
@@ -1002,7 +1677,13 @@ fn run(
             let item = identities.item_at(at.0, at.1)?;
             Job::Header(typed_out::Header::item(resolved, &sigs, item)?)
         };
-        jobs.binary_search(&job).ok()
+        // A session adds new declarations at the end.
+        let places = || jobs.iter().copied().zip(0..).collect::<FastMap<_, _>>();
+        let places = || (!jobs.is_sorted()).then(places);
+        match places_of.get_or_init(places) {
+            Some(places) => places.get(&job).copied(),
+            None => jobs.binary_search(&job).ok(),
+        }
     };
     schedule
         .ordered_with_replay(
@@ -1015,15 +1696,34 @@ fn run(
             },
             replay_export,
             || || &work,
-            |index, (r, status, used, text, tree, output)| {
-                if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) = (&mut resident, &used) {
-                    memo.hits += usize::from(*hit);
-                    memo.bytes += entry.wire.len();
-                    memo.entries.insert(entry.slot, entry.clone());
-                    if let Some((tree, reused)) = output {
-                        memo.retain_export(resolved, prior, tree);
-                        reused_exports += usize::from(reused);
-                    }
+            |index, found: Found| {
+                let Found {
+                    result: r,
+                    status,
+                    used,
+                    text,
+                    tree,
+                    output,
+                    signature: _,
+                    reads,
+                } = found;
+                if let Some(slot) = job_reads.get_mut(index) {
+                    *slot = reads;
+                }
+                let mut tree = tree;
+                let mut refused = false;
+                if resident.is_some() && !r.diags.is_empty() {
+                    reports.jobs.insert(index, r.diags.clone());
+                    refused = r.diags.iter().any(|(_, d)| !d.is_warning());
+                }
+                if export && refused {
+                    // A session keeps the rest, and checks this again.
+                    failed.push(jobs[index]);
+                    let (_, node) = site(jobs[index]);
+                    tree = Some(Err(typed_out::Unsupported::new(
+                        node,
+                        "a declaration with an error",
+                    )));
                 }
                 for (file, d) in r.diags {
                     files[file.0 as usize].diags.push(d);
@@ -1031,28 +1731,47 @@ fn run(
                 match jobs[index] {
                     Job::Header(h) => {
                         let (file, _) = h.source(resolved, &sigs);
-                        header_calls.push((file, r.callees));
+                        reports.header_calls(index, file, r.callees);
                         if let Some(tree) = tree {
                             exported.as_mut().unwrap().push((file.0, tree));
                         }
                     }
                     Job::Associated(i, k) => associated[i][k] = r.logical,
                     Job::Types(item) => {
-                        header_calls.push((resolved.world.item(item).file, r.callees));
+                        reports.header_calls(index, resolved.world.item(item).file, r.callees);
                         if let Some(body) = r.logical {
                             written_types.insert(item, body);
                         }
                     }
                     Job::ImplHeader(i) => {
-                        header_calls.push((sigs.impls[i].file, r.callees));
+                        reports.header_calls(index, sigs.impls[i].file, r.callees);
                         if let Some(body) = r.logical {
                             impl_headers.insert(i, body);
                         }
                     }
                     Job::Function(i) => {
+                        if let (Some(memo), Some(BodyKeys::Resident(entry, hit))) =
+                            (&mut resident, &used)
+                        {
+                            memo.hits += usize::from(*hit);
+                            memo.bytes += entry.wire.bytes.len();
+                            memo.entries[i] = Some(entry.clone());
+                            if let Some((tree, reused)) = output {
+                                memo.retain_export(resolved, i, tree);
+                                reused_exports += usize::from(reused);
+                            }
+                        }
                         if let (Some(trees), Some(tree)) = (&mut exported, tree) {
                             trees.push((sigs.fns[i].file.0, tree));
                             exported_functions += 1;
+                        }
+                        if let (Some(_), Some(current), false) = (&resident, &current, refused) {
+                            match &used {
+                                Some(used) => note_read(current.bodies(used.keys())),
+                                // its reads were noted when it was checked
+                                None if text.is_none() => {}
+                                None => note_read(None),
+                            }
                         }
                         body_keys[i] = used;
                         contents[i] = text;
@@ -1081,53 +1800,120 @@ fn run(
             },
         )
         .unwrap();
-    exposures.check(resolved, &sigs, &mut files);
-    let calls = (sigs.fns.iter().map(|f| f.file).zip(&callees))
-        .chain(header_calls.iter().map(|(file, calls)| (*file, calls)));
-    for (file, d) in unused_trait_imports(resolved, &sigs, calls, skipped) {
+    if let (Some((cache, _, _, groups)), Some(memo)) = (batches, resident.as_mut()) {
+        for (group, jobs) in groups.into_iter().zip(jobs.chunks(WIDTH)) {
+            let Some(page) = group.into_inner() else {
+                continue;
+            };
+            memo.restart_pages += 1;
+            memo.restart_matches += page.matches();
+            let (available, loaded) = page.recipe_counts();
+            memo.restart_recipes += available;
+            memo.restart_loaded += loaded;
+            memo.restart_writes += page.publish(
+                cache,
+                jobs.iter().map(|job| match *job {
+                    Job::Function(i) => memo.entries[i].as_deref(),
+                    _ => None,
+                }),
+            );
+        }
+    }
+    let exposing = exposures.check(resolved, &sigs, &mut files);
+    failed.extend(exposing.into_iter().map(|id| Job::Function(id.0 as usize)));
+    reports.imports =
+        live::TraitImports::new(resolved, &sigs, callees.iter(), &reports.header_calls);
+    for (file, d) in reports.imports.unused(resolved, skipped) {
         files[file.0 as usize].diags.push(d);
     }
-    for f in &mut files {
-        f.diags.sort_by_key(|d| d.primary.span.start);
-        // a declaration's error is found at each use that expands it
-        f.diags.dedup();
-        f.locals.sort_by_key(|(s, _, _)| s.start);
-    }
+    files.iter_mut().for_each(FileTypes::order);
     // A provisional tree cannot admit a partial target. This includes
     // errors found only after exposure and import checking.
+    let functions = exported_functions;
+    let mut partial = None;
     if let Some(trees) = &mut exported
         && has_errors(&files)
     {
-        trees.clear();
+        partial = Some(Pages::from(std::mem::take(trees)));
         exported_functions = 0;
         reused_exports = 0;
     }
+    let sites: Vec<_> = match &resident {
+        Some(_) if export => jobs.iter().map(|job| site(*job)).collect(),
+        _ => Vec::new(),
+    };
     let impl_equalities = cx.impl_equalities;
+    let read = read.into_inner().unwrap();
     drop(current);
     drop(foreign);
-    (
-        Checked {
-            files,
-            sigs,
-            bodies,
-            exported,
-            exported_functions,
-            reused_exports,
-            exported_calls: export.then_some(callees),
-            logical,
-            associated,
-            written_types,
-            impl_headers,
+    let checked = Checked {
+        files: Arc::new(files),
+        export_revision: Default::default(),
+        sigs,
+        bodies,
+        exported: exported.map(Pages::from),
+        exported_functions,
+        reused_exports,
+        exported_calls: export.then(|| callees.into()),
+        logical,
+        associated,
+        written_types,
+        impl_headers,
+        revisions: revisions.into(),
+        identities: table.as_ref().map(|table| table.identities.clone()),
+        incremental: table.map(|revisions| Incremental {
+            locations,
             revisions,
-            identities: table.as_ref().map(|table| table.identities.clone()),
-            incremental: table.map(|revisions| Incremental {
-                revisions,
-                layouts,
-                impl_equalities,
-                body_keys,
-                contents,
-            }),
-        },
+            layouts,
+            impl_equalities,
+            body_keys: body_keys.into(),
+            contents: contents.into(),
+        }),
+    };
+    if let Some(memo) = &mut resident {
+        memo.visited = jobs.len();
+        failed.sort_unstable();
+        failed.dedup();
+        let trees = partial.as_ref().or(checked.exported.as_ref());
+        let known = trees.filter(|trees| {
+            let stands = |(job, (_, tree)): (&Job, &typed_out::SharedExport)| {
+                tree.is_ok() || failed.binary_search(job).is_ok()
+            };
+            trees.len() == jobs.len() && jobs.iter().zip(trees.iter()).all(stands)
+        });
+        let known = known.filter(|_| only_jobs_report && memo.declarations.is_some());
+        if let (Some(trees), Some(source), Some(calls), Some(inputs), Some(read)) = (
+            known,
+            resolved.body_revision(),
+            &checked.exported_calls,
+            &checked.incremental,
+            read,
+        ) {
+            memo.unchecked = (!failed.is_empty()).then(|| advance::Unchecked {
+                written: failed,
+                ..Default::default()
+            });
+            memo.snapshot = Some(Snapshot {
+                source: source.clone(),
+                revision: checked.export_revision.clone(),
+                files: checked.files.clone(),
+                positions: Arc::new(sites.iter().copied().zip(0..).collect()),
+                sites: Arc::new(sites),
+                jobs,
+                reads: job_reads.into(),
+                read: Arc::new(read),
+                reports,
+                exposures: Arc::new(exposures),
+                trees: trees.clone(),
+                calls: calls.clone(),
+                revisions: checked.revisions.clone(),
+                incremental: inputs.clone(),
+                functions,
+            });
+        }
+    }
+    (
+        checked,
         SourceReuse {
             resident,
             signatures,
@@ -1161,62 +1947,48 @@ enum Outcome {
     Differs,
 }
 
-/// The trait imports that neither a name nor a method call used (RFC 0050
-/// U1): resolution left them here, since only the checked calls show
-/// which methods went through which trait. Nothing is known of a `skipped`
-/// file, whose own check reported it.
-fn unused_trait_imports<'a>(
-    resolved: &Resolved,
-    sigs: &items::Sigs,
-    callees: impl Iterator<Item = (FileId, &'a Vec<(u32, FnId)>)>,
-    skipped: impl Fn(FileId) -> bool,
-) -> Vec<(FileId, Diagnostic)> {
-    if resolved.trait_imports.is_empty() {
-        return Vec::new();
-    }
-    let world = &resolved.world;
-    // each call of a trait's member, or of a member of its implementation:
-    // the trait, and the call's file and place
-    let mut through = Vec::new();
-    for (file, calls) in callees {
-        let tree = &world.file(file).parsed.tree;
-        for &(node, function) in calls {
-            let callee = &sigs.fns[function.0 as usize];
-            let trait_id = callee.trait_owner.or_else(|| {
-                let owner = &sigs.impls[callee.owner?.0 as usize];
-                match owner.interface {
-                    Some((proverb_resolve::Def::Item(id), _)) => Some(id),
-                    _ => None,
-                }
-            });
-            if let Some(trait_id) = trait_id {
-                through.push((trait_id, file, tree.node(node).span()));
-            }
-        }
-    }
-    let module = |file: FileId| world.file(file).module;
-    resolved
-        .trait_imports
-        .iter()
-        .filter(|import| {
-            !skipped(import.file)
-                && !through.iter().any(|&(trait_id, file, at)| {
-                    trait_id == import.trait_id
-                        && match import.within {
-                            Some(block) => {
-                                file == import.file
-                                    && block.start <= at.start
-                                    && at.end <= block.end
-                            }
-                            None => module(file) == module(import.file),
-                        }
-                })
-        })
-        .map(|import| (import.file, import.warning.clone()))
-        .collect()
-}
-
 impl Checked {
+    /// Panic unless this says of a program without errors what a check of
+    /// it that knows nothing of earlier revisions does. The two may number
+    /// the functions and order the exports differently.
+    fn assert_same(&self, fresh: &Self) {
+        let exports = |checked: &Self| {
+            let trees = checked.exported.iter().flat_map(|trees| trees.iter());
+            let tree = |(_, tree): &typed_out::SharedExport| {
+                let tree = tree.as_ref().expect("a program without errors").clone();
+                ((tree.file, tree.node.0), tree)
+            };
+            trees.map(tree).collect::<BTreeMap<_, _>>()
+        };
+        let (kept, new) = (exports(self), exports(fresh));
+        assert!(kept.keys().eq(new.keys()));
+        for (kept, new) in kept.values().zip(new.values()) {
+            assert_eq!(kept, new);
+        }
+        for (kept, new) in self.files.iter().zip(fresh.files.iter()) {
+            assert_eq!(kept.diags, new.diags);
+        }
+        let calls = |checked: &Self| {
+            let calls = checked.exported_calls.iter().flat_map(|calls| calls.iter());
+            let place = |f: usize| {
+                let f = &checked.sigs.fns[f];
+                (f.file.0, f.node)
+            };
+            let made = |(i, calls): (usize, &Vec<(u32, FnId)>)| {
+                let mut calls: Vec<_> = (calls.iter())
+                    .map(|&(at, f)| (at, place(f.0 as usize)))
+                    .collect();
+                calls.sort_unstable();
+                (!calls.is_empty()).then(|| (place(i), calls))
+            };
+            calls
+                .enumerate()
+                .filter_map(made)
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(calls(self), calls(fresh));
+    }
+
     /// Every error, as text, in the order of the files.
     pub fn render(&self, resolved: &Resolved) -> String {
         let mut out = String::new();
@@ -1267,9 +2039,6 @@ impl Checked {
     }
 }
 
-/// What a function's bounds fix through their traits: a bound `W: Words`
-/// with `trait Words: Source<Item = u32>` fixes `<W as Source>::Item` in
-/// the function too, through every supertrait in turn.
 /// What the passes over every declaration derive into `sigs`, and what
 /// they find wrong, of the declarations they have not been through
 /// (`Sigs::done`).
@@ -1279,9 +2048,10 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits.extend(founded.rejected);
     sigs.self_requiring_traits = founded.self_requiring;
-    let growing = growth::check(reader, sigs);
-    sigs.diags.extend(growing);
-    let (mut finite, inline) = finite::check(reader, sigs);
+    // these are part of what every query's declarations are checked for
+    sigs.solver = Default::default();
+    finite::hold_inline(sigs);
+    let mut finite = finite::check(reader, sigs);
     let written: Vec<_> = sigs
         .interner
         .written
@@ -1292,30 +2062,28 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     finite.extend(finite::trait_values(
         reader,
         &sigs.interner,
-        &inline,
+        &sigs.held_inline,
         &written,
     ));
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
-    sigs.held_inline = inline;
     sigs.diags.extend(recursive::check(sigs));
     implied_equalities(sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);
 }
 
-/// What the reporting passes over every declaration find of those they
-/// have not been through (`Sigs::done`). What they find of a done file's
-/// declarations reads only done files', and was found with them.
 /// Check both clauses, including unnamed entries and bodyless methods.
 /// Only the associated declaration check is independent of the caller's bounds.
 fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut checked = FastMap::default();
     let mut out = Vec::new();
-    for f in &sigs.fns {
-        if f.contract_tys.is_empty() || sigs.done(f.file) {
+    for i in sigs.pending_ids() {
+        let f = &sigs.fns[i];
+        if f.contract_tys.is_empty() {
             continue;
         }
+        let _row = sigs.report_reads.note(Row::Function(i));
         for entry in &f.contract_tys {
             if !matches!(
                 sigs.interner.global_kind(entry.ty),
@@ -1376,28 +2144,48 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
     out
 }
 
+/// What the reporting passes over every declaration find of those they
+/// have not been through (`Sigs::done`). What they find of a done file's
+/// declarations reads only done files', and was found with them.
 fn reports(
     reader: &Reader<'_>,
     sigs: &Sigs,
     foreign: &foreign::Values,
+    threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
-    classes(reader, sigs)
-        .into_iter()
-        .chain(own_clashes(reader, sigs))
-        .chain(coherence::check(reader, sigs))
-        .chain(drop_heads(reader, sigs))
-        .chain(const_heads(reader, sigs))
-        .chain(members::check(reader, sigs))
-        .chain(founded::requirements(reader, sigs))
-        .chain(defaults::check(reader, sigs))
-        .chain(foreign::types(reader, foreign))
-        .chain(foreign::trusted_roots(reader, sigs))
-        .chain(births::check(reader, sigs))
-        .chain(contract_permissions(reader, sigs))
-        .filter(|(file, _)| !sigs.done(*file))
-        .collect()
+    let mut found = declaration_reports(reader, sigs, threads);
+    found.extend(foreign::types(reader, foreign));
+    found.retain(|(file, _)| !sigs.done(*file));
+    found
 }
 
+/// Those of [`reports`] that take each declaration on its own terms.
+fn declaration_reports(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    threads: usize,
+) -> Vec<(FileId, Diagnostic)> {
+    type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
+    const PASSES: [Pass; 12] = [
+        classes,
+        growth::check,
+        own_clashes,
+        coherence::check,
+        drop_heads,
+        const_heads,
+        members::check,
+        founded::requirements,
+        defaults::check,
+        foreign::trusted_roots,
+        births::check,
+        contract_permissions,
+    ];
+    proverb_resolve::in_parallel(PASSES.len(), threads, |i| PASSES[i](reader, sigs)).concat()
+}
+
+/// What a function's bounds fix through their traits: a bound `W: Words`
+/// with `trait Words: Source<Item = u32>` fixes `<W as Source>::Item` in
+/// the function too, through every supertrait in turn.
 fn implied_equalities(sigs: &mut items::Sigs) {
     use ty::Store;
     // Only instantiate bounds that can contribute an associated equality.
@@ -1425,10 +2213,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
             pending.extend_from_slice(next);
         }
     }
-    for f in 0..sigs.fns.len() {
-        if sigs.done(sigs.fns[f].file) {
-            continue;
-        }
+    for f in sigs.pending_ids() {
         let mut todo: Vec<_> = sigs.fns[f]
             .bounds
             .iter()
@@ -1473,7 +2258,11 @@ fn implied_equalities(sigs: &mut items::Sigs) {
                 });
             }
         }
-        let own = &mut sigs.fns[f].equalities;
+        let own = &mut sigs
+            .fns
+            .original_mut(f)
+            .expect("a client's function")
+            .equalities;
         for e in found {
             if !own.iter().any(|o| o.projection == e.projection) {
                 own.push(e);
@@ -1534,6 +2323,74 @@ pub(crate) fn snap_of<S: ty::Store>(
             store.mk(Kind::Std(Std::Snap, l))
         }
     }
+}
+
+/// Whether a parameter has the anonymous type of a closure parameter. The
+/// two parameters after it take the places that the closure borrows
+/// (`proverb_syntax::expansion::closure_parameter`).
+pub fn takes_closure(sigs: &Sigs, f: &FnSig, position: usize) -> bool {
+    let Some(param) = f.params.get(position) else {
+        return false;
+    };
+    let Kind::Param(i) = sigs.interner.global_kind(param.ty) else {
+        return false;
+    };
+    (f.generics.get(i as usize))
+        .is_some_and(|g| proverb_syntax::expansion::is_closure_generic(&g.name))
+}
+
+/// The parameters of `f` that a call with these arguments, without the
+/// receiver, leaves out: the places that a closure borrows, while the call
+/// still has to be expanded.
+pub fn implied_places(
+    sigs: &Sigs,
+    f: &FnSig,
+    args: &[proverb_syntax::Node<'_>],
+    text: &proverb_syntax::SourceText,
+) -> Vec<usize> {
+    let mut implied = Vec::new();
+    let mut position = 0;
+    for (i, &arg) in args.iter().enumerate() {
+        let closure = takes_closure(sigs, f, position);
+        position += 1;
+        if closure
+            && !args
+                .get(i + 1)
+                .is_some_and(|&next| is_added(text, arg, next))
+        {
+            implied.extend([position, position + 1]);
+            position += 2;
+        }
+    }
+    implied
+}
+
+/// Whether expansion has added an argument, such as the places that a
+/// closure borrows. It has no place of its own in the program: it stands
+/// inside the argument before it.
+pub(crate) fn is_added(
+    text: &proverb_syntax::SourceText,
+    before: proverb_syntax::Node<'_>,
+    arg: proverb_syntax::Node<'_>,
+) -> bool {
+    text.map()
+        .is_some_and(|map| map.shown(arg.span()).start < map.shown(before.span()).end)
+}
+
+/// What a callback passed at `position` of `f` is called with by `method`,
+/// the one method of its interface, without the places that it borrows.
+pub fn closure_inputs<'a>(
+    sigs: &Sigs,
+    f: &FnSig,
+    position: usize,
+    method: &'a FnSig,
+) -> &'a [items::ParamSig] {
+    let places = if takes_closure(sigs, f, position) {
+        2
+    } else {
+        0
+    };
+    method.params.get(places..).unwrap_or_default()
 }
 
 /// Whether values of a type may be used by value any number of times.
@@ -1789,15 +2646,11 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
 /// (`types.class.copy`, `types.class.discard.fields`).
 /// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is
 /// always dropped freely (`types.class.copy`).
-fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+fn copy_parameters<'s>(
+    reader: &Reader<'_>,
+    lists: impl Iterator<Item = (FileId, &'s Vec<items::Generic>)>,
+) -> Vec<(FileId, Diagnostic)> {
     let mut seen = std::collections::BTreeSet::new();
-    let lists = sigs
-        .adts
-        .values()
-        .map(|a| (a.file, &a.generics))
-        .chain(sigs.traits.values().map(|t| (t.file, &t.generics)))
-        .chain(sigs.impls.iter().map(|i| (i.file, &i.generics)))
-        .chain(sigs.fns.iter().map(|f| (f.file, &f.generics)));
     for (file, generics) in lists {
         for g in generics {
             if g.copy && g.maybe_linear && g.decl != u32::MAX {
@@ -1825,10 +2678,21 @@ fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)
 }
 
 fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let mut out = copy_parameters(reader, sigs);
-    let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
-    adts.sort_by_key(|a| a.item.0);
+    let (adts, traits, impls) = (
+        sigs.pending_adts(),
+        sigs.pending_traits(),
+        sigs.pending_impls(),
+    );
+    let adts: Vec<&AdtSig> = adts.iter().map(|id| &sigs.adts[id]).collect();
+    let traits = traits.iter().map(|id| &sigs.traits[id]);
+    let impls = impls.iter().map(|&i| &sigs.impls[i]);
+    let lists = (adts.iter().map(|a| (a.file, &a.generics)))
+        .chain(traits.map(|t| (t.file, &t.generics)))
+        .chain(impls.map(|i| (i.file, &i.generics)))
+        .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
+    let mut out = copy_parameters(reader, lists);
     for adt in adts {
+        let _row = sigs.report_reads.note(Row::Adt(adt.item));
         out.extend(phantom_parts(reader, sigs, adt));
         out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and
@@ -2014,7 +2878,12 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// A reference to a `Phantom` value erases with it (`erase.phantom`).
 fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for f in sigs.fns.iter().filter(|f| f.erase) {
+    for i in sigs.pending_ids() {
+        let f = &sigs.fns[i];
+        if !f.erase {
+            continue;
+        }
+        let _row = sigs.report_reads.note(Row::Function(i));
         let runtime = |t: Ty| phantom(sigs, &f.generics, t) == Some(false);
         let mut parts: Vec<(String, Span, Ty)> = Vec::new();
         if let (Some(_), Some(t)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
@@ -2133,7 +3002,7 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
 /// methods and implementations are the same whatever its numbers are.
 fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
+    for imp in sigs.pending_impls().into_iter().map(|i| &sigs.impls[i]) {
         let node = reader.node(imp.file, imp.node);
         let written: Vec<_> = node
             .children()
@@ -2194,10 +3063,8 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// actual arity errors to the diagnostic at the type use.
 fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for imp in sigs.impls.iter() {
-        if sigs.done(imp.file) {
-            continue;
-        }
+    for i in sigs.pending_impls() {
+        let imp = &sigs.impls[i];
         let Some((def, _)) = &imp.interface else {
             continue;
         };
@@ -2300,7 +3167,9 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// discardable unless the trait declares it `?Discard`.
 fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
+    for i in sigs.pending_impls() {
+        let _row = sigs.report_reads.note(Row::Impl(i));
+        let imp = &sigs.impls[i];
         let Some((proverb_resolve::Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -2374,10 +3243,21 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
 fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;
     let mut out = Vec::new();
-    let mut adts: Vec<(&proverb_resolve::ItemId, &Vec<items::ImplId>)> =
-        sigs.impls_of.iter().collect();
-    adts.sort_by_key(|(id, _)| id.0);
-    for (adt, impls) in adts {
+    // Earlier methods still matter when a client adds another one.
+    let own = sigs.pending_impls().into_iter().filter_map(|i| {
+        let receiver = sigs.impls[i].self_ty;
+        match sigs.interner.global_kind(receiver) {
+            Kind::Adt(id, _) => Some(id),
+            _ => None,
+        }
+    });
+    let mut adts: Vec<_> = own.chain(sigs.pending_adts()).collect();
+    adts.sort_unstable_by_key(|id| id.0);
+    adts.dedup();
+    for adt in &adts {
+        let Some(impls) = sigs.impls_of.get(adt) else {
+            continue;
+        };
         let module = world.item(*adt).module;
         // each member's kind, name, file and the span of its name
         let mut seen: Vec<(&str, &str, FileId, Span)> = Vec::new();
@@ -2448,7 +3328,7 @@ fn declare_discard(reader: &Reader<'_>, adt: &AdtSig) -> (Span, String) {
         return (Span::at(open.span().end), "!Discard, ".into());
     }
     let start = decl.span().start;
-    let before = &reader.resolved().world.file(item.file).text[..start as usize];
+    let before = &reader.resolved().world.file(item.file).text[0..start as usize];
     let line = &before[before.rfind('\n').map_or(0, |n| n + 1)..];
     let gap = if line.trim().is_empty() {
         format!("\n{line}")
@@ -2460,6 +3340,23 @@ fn declare_discard(reader: &Reader<'_>, adt: &AdtSig) -> (Span, String) {
 
 fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> String {
     show_in(reader, &sigs.interner, generics, t)
+}
+
+/// A trait with its arguments. One that stands for a closure type, declared
+/// by std or by the expansion of closures, is shown as that type.
+pub(crate) fn show_bound(reader: &Reader<'_>, interface: ItemId, args: &[String]) -> String {
+    let item = reader.item(interface);
+    let closure = (reader.std())
+        .in_std(item.module)
+        .then(|| proverb_syntax::expansion::closure_type(&item.name, args))
+        .flatten();
+    if let Some(ty) = closure {
+        ty
+    } else if args.is_empty() || proverb_syntax::diag::Invented::spelled(&item.name) {
+        item.name.clone()
+    } else {
+        format!("{}<{}>", item.name, args.join(", "))
+    }
 }
 
 /// A type as it is written, read from `store`.
@@ -2510,15 +3407,16 @@ pub(crate) fn show_in(
         Kind::FnPtr(l, r, ext) => {
             let ret = match i.kind(r) {
                 Kind::Tuple(u) if i.len(u) == 0 => String::new(),
-                _ => format!(" -> {}", show_in(reader, i, generics, r)),
+                _ => show_in(reader, i, generics, r),
             };
             let ext = if ext { "extern " } else { "" };
-            format!("{ext}fn({}){ret}", list(l).join(", "))
+            ty::pointer_text(ext, i, l, &list(l), r, &ret)
         }
         Kind::Lent(t, m) => {
             let amp = if m { "&mut " } else { "&" };
             format!("{amp}{}", show_in(reader, i, generics, t))
         }
+        Kind::Entry(t, _) => show_in(reader, i, generics, t),
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),

@@ -11,6 +11,7 @@ use c::{ShapeTree, TmTree};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::snaps;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The size function of the type parameter `x`.
 fn function_var(x: &str) -> String {
@@ -56,7 +57,7 @@ impl Declared<'_> {
         let scalar = |t: &TmTree| match t {
             TmTree::ShapeTy { s } => s.clone(),
             t => ShapeTree::Scalar {
-                r#type: Box::new(t.clone()),
+                r#type: Arc::new(t.clone()),
             },
         };
         match self {
@@ -225,7 +226,7 @@ impl Env {
                 t => match (pair_at(t), type_at(t)) {
                     (Some(pair), _) => [pair.first, pair.second].into_iter().any(|t| {
                         let of = ShapeTree::Scalar {
-                            r#type: Box::new(t.clone()),
+                            r#type: Arc::new(t.clone()),
                         };
                         self.holds_value(&of, x, asked)
                     }),
@@ -249,7 +250,7 @@ impl Env {
     ) -> bool {
         (args.iter().enumerate()).any(|(i, a)| {
             let of = ShapeTree::Scalar {
-                r#type: Box::new((*a).clone()),
+                r#type: Arc::new((*a).clone()),
             };
             a.any_var(&|y| x == y) && self.holds_value(&of, x, asked) && self.stores(name, i, asked)
         })
@@ -384,7 +385,7 @@ fn value(i: usize) -> TmTree {
 
 fn field(t: &TmTree, f: &str) -> TmTree {
     TmTree::Field {
-        t: Box::new(t.clone()),
+        t: Arc::new(t.clone()),
         f: f.to_string(),
     }
 }

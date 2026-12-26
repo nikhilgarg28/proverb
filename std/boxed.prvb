@@ -4,10 +4,10 @@
 // A `Box<T, A>` owns one cell of `T` in the Heap, made from a block that
 // the allocator `A` handed out. It does not store its allocator: a call
 // that allocates or frees takes it through `needs(&mut A)`. Over `Malloc`
-// the caller can omit the allocator. Heap and Abort still come from the caller.
+// the caller can omit the allocator. Heap still comes from the caller.
 
-use std::alloc::{Allocator, Malloc};
-use std::perm::{Abort, Heap};
+use std::alloc::Allocator;
+use std::perm::Heap;
 use std::mem::representation::{Encode, Decode};
 use foundation::mem::{layout_align, layout_size};
 
@@ -29,7 +29,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     );
 
     // `x` in a new box, or `x` back if the allocator has no room.
-    pub fn try_new_in(x: T) -> (r: Result<Self, T>)
+    pub fn new(x: T) -> (r: Result<Self, T>)
         needs(&Heap, alloc: &mut A)
         gives(
             @(
@@ -58,14 +58,6 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     // Take the value, keeping the allocation for reuse or release.
     pub fn into_parts(self) -> (x: T, storage: VacantBox<T, A>)
         gives(@(snap!(x) === Self::value(snap!(self))));
-}
-
-impl<T: ?Discard> Box<T, Malloc> {
-    // `x` in a new box; ends the run if the system has no room
-    // (`mem.alloc.failure`).
-    pub fn new(x: T) -> (b: Self)
-        needs(&Heap, &Abort, alloc: &mut Malloc)
-        gives(@(Self::value(snap!(b)) === snap!(x)));
 }
 
 // An exclusive allocation between taking its old value and putting a

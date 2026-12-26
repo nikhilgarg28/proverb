@@ -6,13 +6,13 @@
 //! calls once they are elaborated (`proverb_unify::flow`).
 
 use crate::codes;
-use crate::items::{Generic, GenericKind, Reader, Sigs};
+use crate::items::{AssociatedSig, Generic, GenericKind, ImplSig, Reader, Sigs, TraitSig};
 use crate::ty::{Kind, List, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
 use proverb_unify::Pattern;
 use proverb_unify::flow::{Query, growing_edges, variable};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What a type is asked of.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,7 +64,9 @@ fn uses(sigs: &Sigs, t: Ty, out: &mut Vec<(Operation, List, Ty)>) {
             out.push((Operation::Associated(tr, member), l, t));
         }
         Kind::Tuple(l) | Kind::Std(_, l) => all(l),
-        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => uses(sigs, e, out),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
+            uses(sigs, e, out)
+        }
         Kind::FnPtr(l, r, _) => {
             all(l);
             uses(sigs, r, out);
@@ -127,6 +129,7 @@ impl Side<'_> {
             Kind::Array(e, n) => ("array".into(), vec![e, n]),
             Kind::Slice(e) => ("slice".into(), vec![e]),
             Kind::Lent(e, mutable) => (format!("lent:{mutable}"), vec![e]),
+            Kind::Entry(e, gives) => (format!("entry:{gives}"), vec![e]),
             Kind::FnPtr(l, r, ext) => {
                 let mut parts = store.global_list(l).to_vec();
                 parts.push(r);
@@ -165,73 +168,115 @@ impl Side<'_> {
     }
 }
 
+/// The answers of a struct, enum or union: its own declaration.
+fn declared(sigs: &Sigs, id: ItemId) -> Option<Node<'_>> {
+    let a = sigs.adts.get(&id).filter(|a| !a.logical)?;
+    let mut found = Vec::new();
+    for f in a.fields.iter().filter(|f| !f.logical) {
+        uses(sigs, f.ty, &mut found);
+    }
+    for &t in a.variants.iter().flat_map(|v| &v.payload) {
+        uses(sigs, t, &mut found);
+    }
+    Some(Node {
+        operation: Operation::Adt(id),
+        generics: &a.generics,
+        head: None,
+        scope: None,
+        uses: found,
+    })
+}
+
+/// The answer that an implementation of a trait gives for one of the
+/// trait's associated types.
+fn defined<'s>(
+    sigs: &'s Sigs,
+    imp: &'s ImplSig,
+    (id, tr): (ItemId, &'s TraitSig),
+    member: &'s AssociatedSig,
+) -> Option<Node<'s>> {
+    let own = imp.associated.iter().find(|a| a.name == member.name);
+    let value = own.map_or(member.value, |a| a.value)?;
+    let ordinary = |g: &&Generic| g.kind != GenericKind::Logical;
+    let count = tr.generics.iter().filter(ordinary).count();
+    let mut head = vec![Some(imp.self_ty)];
+    match &imp.interface_args {
+        Some(args) => head.extend(args.iter().copied().map(Some)),
+        None => head.resize(1 + count, None),
+    }
+    let scope = own.is_none().then(|| {
+        let mut args = head.iter().skip(1).copied();
+        let parameters = tr
+            .generics
+            .iter()
+            .map(|g| ordinary(&g).then(|| args.next().flatten()).flatten());
+        std::iter::once(Some(imp.self_ty))
+            .chain(parameters)
+            .collect()
+    });
+    let mut found = Vec::new();
+    uses(sigs, value, &mut found);
+    Some(Node {
+        operation: Operation::Associated(id, member.token),
+        generics: &imp.generics,
+        head: Some(head),
+        scope,
+        uses: found,
+    })
+}
+
+/// Everything that the declarations still to go through lead to: first the
+/// declared types, then what each implementation defines, in order.
 fn nodes(sigs: &Sigs) -> Vec<Node<'_>> {
-    let mut adts: Vec<ItemId> = sigs
-        .adts
-        .iter()
-        .filter(|(_, a)| !a.logical)
-        .map(|(id, _)| *id)
+    let mut todo: Vec<_> = (sigs.pending_adts().into_iter())
+        .map(Operation::Adt)
         .collect();
-    adts.sort_by_key(|id| id.0);
-    let mut out = Vec::new();
-    for id in adts {
-        let a = &sigs.adts[&id];
-        let mut found = Vec::new();
-        for f in a.fields.iter().filter(|f| !f.logical) {
-            uses(sigs, f.ty, &mut found);
+    for i in sigs.pending_impls() {
+        if let Some((Def::Item(id), _)) = &sigs.impls[i].interface {
+            let members = sigs.traits.get(id).into_iter().flat_map(|t| &t.associated);
+            todo.extend(members.map(|m| Operation::Associated(*id, m.token)));
         }
-        for &t in a.variants.iter().flat_map(|v| &v.payload) {
-            uses(sigs, t, &mut found);
-        }
-        out.push(Node {
-            operation: Operation::Adt(id),
-            generics: &a.generics,
-            head: None,
-            scope: None,
-            uses: found,
-        });
     }
-    for imp in &sigs.impls {
-        let Some((Def::Item(id), _)) = &imp.interface else {
+    let mut seen = HashSet::new();
+    let mut types = Vec::new();
+    let mut definitions = Vec::new();
+    while let Some(operation) = todo.pop() {
+        if !seen.insert(operation) {
             continue;
-        };
-        let Some(tr) = sigs.traits.get(id) else {
-            continue;
-        };
-        for member in tr.associated.iter().filter(|m| !m.logical) {
-            let own = imp.associated.iter().find(|a| a.name == member.name);
-            let Some(value) = own.map_or(member.value, |a| a.value) else {
-                continue;
-            };
-            let ordinary = |g: &&Generic| g.kind != GenericKind::Logical;
-            let count = tr.generics.iter().filter(ordinary).count();
-            let mut head = vec![Some(imp.self_ty)];
-            match &imp.interface_args {
-                Some(args) => head.extend(args.iter().copied().map(Some)),
-                None => head.resize(1 + count, None),
+        }
+        let follow = |node: &Node<'_>| node.uses.iter().map(|&(to, ..)| to).collect::<Vec<_>>();
+        match operation {
+            Operation::Adt(id) => {
+                if let Some(node) = declared(sigs, id) {
+                    todo.extend(follow(&node));
+                    types.push((id.0, node));
+                }
             }
-            let scope = own.is_none().then(|| {
-                let mut args = head.iter().skip(1).copied();
-                let parameters = tr
-                    .generics
-                    .iter()
-                    .map(|g| ordinary(&g).then(|| args.next().flatten()).flatten());
-                std::iter::once(Some(imp.self_ty))
-                    .chain(parameters)
-                    .collect()
-            });
-            let mut found = Vec::new();
-            uses(sigs, value, &mut found);
-            out.push(Node {
-                operation: Operation::Associated(*id, member.token),
-                generics: &imp.generics,
-                head: Some(head),
-                scope,
-                uses: found,
-            });
+            Operation::Associated(id, token) => {
+                let Some(tr) = sigs.traits.get(&id) else {
+                    continue;
+                };
+                let member = tr.associated.iter().position(|m| m.token == token);
+                let Some(at) = member.filter(|&at| !tr.associated[at].logical) else {
+                    continue;
+                };
+                let impls = sigs.impls_of_trait.get(&id);
+                for i in impls.into_iter().flat_map(|all| all.iter()) {
+                    let imp = &sigs.impls[i.0 as usize];
+                    if let Some(node) = defined(sigs, imp, (id, tr), &tr.associated[at]) {
+                        todo.extend(follow(&node));
+                        definitions.push(((i.0, at), node));
+                    }
+                }
+            }
         }
     }
-    out
+    types.sort_unstable_by_key(|(id, _)| *id);
+    definitions.sort_unstable_by_key(|(at, _)| *at);
+    let types = types.into_iter().map(|(_, node)| node);
+    types
+        .chain(definitions.into_iter().map(|(_, node)| node))
+        .collect()
 }
 
 /// Which operations are on a cycle with a declared type, by component.

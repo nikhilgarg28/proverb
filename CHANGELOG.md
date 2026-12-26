@@ -14,6 +14,47 @@ only the current rules; the history lives here.
 - `measure_by` asks for a function only for a type parameter whose values the type holds, and an array
   counts as the list of its elements.
 
+### Pointers in memory in asm code (RFC 0158, accepted, not built)
+
+- The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for
+  `rax.ptr(p)`, which takes a pointer out of a register ([chapter 158](spec/158-proposed-asm-pointers.md)).
+
+### Threads and shared memory (RFC 0134, accepted, not built)
+
+- `spawn` starts a thread with what its closure lists, and every thread is joined (`thread.start`, `thread.join`).
+- `&x` means for all threads that `x` doesn't change (`types.borrow.still`). `Send` is on by default, and `Current<t>`
+  is the right to what belongs to one thread.
+- Atomics have all orders, and one that is too weak for its proof is an error (`mach.atomic.step`).
+- `using m.lock() as mut x { .. }` can't deadlock with another lock block (`std.lock.block`, `std.lock.order`).
+- Statics may be shared, and there are `ThreadLocal<T>` and `Lazy<T>`. A type can't own itself through a handle that is
+  shared and open to change (`types.owner.circle`).
+- A closure may name type parameters, as in `[n]<t> |x| ..` ([chapter 134](spec/134-proposed-threads.md)).
+
+### Waiting, fibers and cancelling (RFC 0150, accepted, not built)
+
+- A function that may wait lists `&mut Suspend`, the same one for threads and fibers (`perm.suspend`).
+- Fibers, groups, pools, cancelling and a fair `select` are a library ([chapter 150](spec/150-proposed-waiting-and-fibers.md)).
+- What enters or leaves a `using` block may need permissions (`ops.using.needs`).
+
+### Runtimes, I/O and simulation (RFC 0151, accepted, not built)
+
+- A runtime is a `Policy` and a `Driver`, and std has the rest (`rt.parts`).
+- std gets files, sockets, time, processes and channels, with one `Read` and one `Write`. Printing lists `&mut Suspend`,
+  and `debug!` never waits (`std.io.print`, `text.debug.late`).
+- `sim::check` runs a test with made-up time, network and disk, and replays it from its seed
+  ([chapter 151](spec/151-proposed-runtimes-and-io.md)).
+
+### What is known after a loop (RFC 0155, accepted, built)
+
+- After any construct, a fact is known if every path that arrives there has it (`logic.facts.exits`).
+- So `!(a || b)` is known after `while a || b`, and in its `else` block, unless a `break` or the `else`
+  loses it (`logic.facts.loop-exit`). Chapters 5 and 40 no longer disagree.
+
+### `x & y` is at most each operand (RFC 0156, accepted, not on main yet)
+
+- An unsigned `r = x & y` gives the one fact `r <= x && r <= y` (`ops.result-facts`), so `xs[h & 15]` is
+  proved for an array of 16.
+
 ### Parts of registers and addresses as arguments (RFC 0153, accepted, not built)
 
 - The core gets a form for `rcx.u32()` as an input of an instruction, and for the address that `lea` takes
@@ -26,7 +67,22 @@ only the current rules; the history lives here.
 - An instruction reads and writes memory behind a borrow, as in `rdi.at(8).mem(&n)`, with a proof that
   the address is that of the place ([chapter 149](spec/149-proposed-asm-borrowed-memory.md)).
 
+### `drop` with a contract (RFC 0049, accepted, not built)
+
+- `Drop` states what `drop` borrows and gives, as `Needs`, `NeedsMut` and `Gives`. So `Vec` and `Box` get a `drop` that
+  takes their allocator, and a `drop` may wait (`values.drop.contract`, `mem.containers.drop`).
+- `Iterator`, the closure traits and `Allocator` state what they borrow in the same two types (`gen.trait.perm.modes`).
+- `Merged<A, B>` serves two parts that need the same permission with one of it (`perm.merged`).
+- A `&mut` tuple of permissions is found part by part (`perm.tuple.parts`, which replaces `perm.tuple.mut`).
+
 ## 2026-12-25
+
+### C allocators named by types (RFC 0143, accepted, not built)
+
+- `AllocId::of<T>()` replaces `AllocId::named(k)`, so two packages can't name
+  one allocator by accident.
+- `Vec::push` and `Box::new` return a `Result`, over every allocator, and
+  `or_abort()` ends the program instead. `try_push` and `try_new_in` go away.
 
 ### Following a type to its value (RFC 0148, accepted, not on main yet)
 
@@ -71,6 +127,11 @@ only the current rules; the history lives here.
 
 - From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
   goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
+### Ignored values (RFC 0146, accepted, not built)
+
+- A statement `e;` that gives anything but `()`, `!` or a proof is the error
+  `P0289`. `let _ = e;` ignores a value on purpose.
 
 ### What `needs` and `gives` are
 

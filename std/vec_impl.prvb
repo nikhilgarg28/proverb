@@ -8,7 +8,8 @@ use std::proof::Goal;
 use foundation::corp;
 use foundation::corp::State;
 use foundation::logical;
-use foundation::logical::{every_is, len_cons, len_nil, len_take, skip};
+use foundation::logical::{every_is, len_cons, len_nil, len_take, length, read_at, skip};
+use foundation::typed::copyable;
 use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};
 use std::alloc::Raw;
 use std::heap;
@@ -31,7 +32,8 @@ use std::heap::{
     filled,
     filled_is,
 };
-use std::ops::{abort, unreachable};
+use std::mem::{range_slice, range_slice_mut};
+use std::ops::unreachable;
 
 // Project a proof without moving fields out of the owning record.
 logic fn carry<p: Prop>(h: @(p)) -> @(p) {
@@ -40,11 +42,11 @@ logic fn carry<p: Prop>(h: @(p)) -> @(p) {
 
 // A proof under an equation of its proposition.
 logic fn carried<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn folded<p: Prop, q: Prop>(same: @(p === q), h: @(q)) -> @(p) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn vacuous(n: Nat, p: Prop, none: @(n === 0)) -> @(n > 0 ==> p) {
@@ -82,7 +84,7 @@ logic fn retyped_size(
     sized: @(n === count * old),
     width: @(old === next),
 ) -> @(n === count * next) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn zero_bytes(cap: Nat, size: Nat, zero: @(size === 0)) -> @(cap * size === 0) {
@@ -96,11 +98,11 @@ logic fn capacity_bytes(
     eq: @(c === cap),
     zero: @(cap * size === 0),
 ) -> @(c * size === 0) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn pushed<X: Logical + Copy>(
@@ -111,7 +113,7 @@ logic fn pushed<X: Logical + Copy>(
     kept: @(ready === before),
     step: @(after === append(ready, List::Cons(x, List::Nil))),
 ) -> @(after === append(before, List::Cons(x, List::Nil))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // One element more at the end of `before` is one more in the count.
@@ -122,7 +124,7 @@ logic fn grown_len<X: Logical + Copy>(
     step: @(after === append(before, List::Cons(x, List::Nil))),
 ) -> @(len(after) === len(before) + 1) {
     let found = logical::len_snoc(before, x);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn replaced_len<X: Logical + Copy>(
@@ -133,7 +135,7 @@ logic fn replaced_len<X: Logical + Copy>(
     step: @(after === set(before, i, x)),
 ) -> @(len(after) === len(before)) {
     let found = logical::len_set(before, i, x);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn spare_room(
@@ -145,7 +147,7 @@ logic fn spare_room(
     capped: @(c === cap),
     room: @(l < c),
 ) -> @(i < cap) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn below_capacity(
@@ -259,7 +261,7 @@ logic fn moved_prefix<T: ?Discard>(
     dst: @(after === ys),
     moved: @(logical::take(ys, k) === logical::take(xs, k)),
 ) -> @(logical::take(after, k) === logical::take(before, k)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn move_run<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat, k: Nat>(
@@ -325,7 +327,7 @@ logic fn aligned_for(
     measured: @(align === required),
     allocated: @(got >= align),
 ) -> @(required <= got) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn measured_bytes(
@@ -336,7 +338,7 @@ logic fn measured_bytes(
     measured: @(width === sz),
     product: @(size === cap * width),
 ) -> @(size === cap * sz) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn grown_bytes(
@@ -358,7 +360,7 @@ logic fn same_live<T: ?Discard>(
     same: @(xs === ys),
     live: @(all_init(ys)),
 ) -> @(all_init(xs)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn positive_block(
@@ -388,7 +390,7 @@ logic fn zst_block(c: Nat, sz: Nat, n: Nat, size: @(sz === 0), area: @(n === c *
 }
 
 logic fn same_loc(x: Loc, y: Loc, a: Loc, cast: @(x === y), at: @(y === a)) -> @(x === a) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // An empty model forces the initialized prefix to have length zero.
@@ -416,7 +418,7 @@ logic fn all_empty<X: Logical + Copy>(
     same: @(ys === xs),
     free: @(every_is(ys, v)),
 ) -> @(every_is(xs, v)) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn empty_slots<X: Logical + Copy>(
@@ -605,7 +607,7 @@ logic fn issued_to(
     was: @(n > 0 ==> i === a),
     same: @(a === b),
 ) -> @(n > 0 ==> i === b) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // The values the cells hold, in order.
@@ -750,7 +752,7 @@ logic fn prepend_step<X: Logical + Copy>(
     b: @(ys === before),
     step: @(after === append(before, List::Cons(v, List::Nil))),
 ) -> @(xs === append(ys, List::Cons(v, List::Nil))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn values_prepend<T: ?Discard>(
@@ -867,7 +869,7 @@ logic fn appended_values<T: ?Discard>(
     full: @(all_init(ys)),
 ) -> @(values(xs) === append(values(ys), List::Cons(x, List::Nil))) {
     let found = values_snoc<T>(ys, filled<T>(x), x, filled_is<T>(x), full);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 // Keep arithmetic on the run independent of the allocator and receipt.
@@ -928,7 +930,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         measured: @(len(Self::elems(v)) === v.l),
         counted: @(v.l === n),
     ) -> @(n === len(Self::elems(v))) {
-        prove!(_) by |g: Goal| g.search(names!())
+        prove!(_) by search
     }
 
     logic fn capacity_fits(
@@ -975,7 +977,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         self.grow()
     }
 
-    fn try_push(&mut self, x: T) -> (r: Result<(), T>)
+    fn push(&mut self, x: T) -> (r: Result<(), T>)
         needs(&Heap, alloc: &mut A)
         gives(
             @(
@@ -1062,6 +1064,34 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             from,
         };
         next
+    }
+
+    // Room for `end` elements in all. A buffer that grows at least doubles,
+    // so that appending bit by bit copies each element a bounded number of
+    // times.
+    fn reserve_to(&mut self, end: usize) -> (ok: bool)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(ok ==> end <= snap!(final!(self)).c),
+        )
+    {
+        let me = snap!(self);
+        let capped: @(me.c === self.cap) = carry(me.capped);
+        if end <= self.cap {
+            let unchanged = same_prefix(Self::elems(me));
+            return true;
+        }
+        let mut cap = end;
+        let mut enough: @(end <= cap && self.cap < cap) = _;
+        match self.cap.checked_mul(2) {
+            Some(twice) => if twice > end {
+                cap = twice;
+                enough = _;
+            },
+            None => {},
+        }
+        self.grow_to(cap)
     }
 
     fn pop(&mut self) -> (r: Option<T>)
@@ -1197,6 +1227,50 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
             },
         >(self.ptr, &mut self.run, i, me.spare)
             # (me.at, me.split, bound)
+    }
+
+    fn as_slice(&self) -> (s: &[T]) gives(@(snapshots<T>(snap!(s)) === Self::elems(snap!(self)))) {
+        let me = snap!(self);
+        let measured = self.elems_len();
+        let counted: @(len(Self::elems(me)) === self.len) = logical::trans(measured, me.counted);
+        run_slice<
+            T,
+            {
+                me.a
+            },
+            {
+                me.c
+            },
+            {
+                me.l
+            },
+        >(self.ptr, &self.run, self.len, me.spare)
+            # (me.at, me.split, counted)
+    }
+
+    fn as_mut_slice(&mut self) -> (s: &mut [T])
+        gives(
+            @(snapshots<T>(snap!(s)) === Self::elems(snap!(self))),
+            @(Self::elems(snap!(final!(self))) === snapshots<T>(snap!(final!(s)))),
+            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self)))),
+        )
+    {
+        let me = snap!(self);
+        let measured = self.elems_len();
+        let counted: @(len(Self::elems(me)) === self.len) = logical::trans(measured, me.counted);
+        run_slice_mut<
+            T,
+            {
+                me.a
+            },
+            {
+                me.c
+            },
+            {
+                me.l
+            },
+        >(self.ptr, &mut self.run, self.len, me.spare)
+            # (me.at, me.split, counted)
     }
 
     // Reuse an empty buffer without touching the allocator. Equal widths
@@ -1488,6 +1562,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
+            @(ok ==> snap!(final!(self)).c === cap),
         )
     {
         let width = size_of<T>();
@@ -1506,6 +1581,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
+            @(ok ==> snap!(final!(self)).c === cap),
         )
     {
         // Synthetic zero-byte buffers never go through Allocator::alloc.
@@ -1540,6 +1616,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
             @(snap!(final!(self)).l < snap!(final!(self)).c),
+            @(snap!(final!(self)).c === cap),
         )
     {
         let Raw { ptr: raw, at: raw_at, bytes, ticket, paired } = block;
@@ -1680,28 +1757,10 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 }
 
-impl<T: ?Discard> Vec<T, Malloc> {
-    fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Malloc)
-        gives(
-            @(
-                Self::elems(snap!(final!(self)))
-                    === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
-            ),
-            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1),
-        )
-    {
-        match self.try_push(x) {
-            Ok(_unit) => {}
-            Err(_returned) => abort(),
-        }
-    }
-}
-
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
     fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil)) {
         while self.len > 0 {
-            self.pop();
+            let _ = self.pop();
         }
         let me = snap!(self);
         let measured = self.elems_len();
@@ -2641,7 +2700,7 @@ logic fn made_slots<T: ?Discard>(
     e: @(c === live_state<T>(slots)),
 ) -> @(c.slots === slots) {
     let found = state_slots<T>(slots);
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn shape_at<T: ?Discard>(
@@ -2669,7 +2728,7 @@ logic fn full_is<T: ?Discard>(
     same: @(xs === ys),
     full: @(all_init(logical::take(ys, l))),
 ) -> @(all_init(logical::take(xs, l))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn empty_is<T: ?Discard>(
@@ -2679,7 +2738,7 @@ logic fn empty_is<T: ?Discard>(
     same: @(xs === ys),
     empty: @(every_is(skip(ys, l), snap!(Slot::Uninit))),
 ) -> @(every_is(skip(xs, l), snap!(Slot::Uninit))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 fn unpack_run<T: ?Discard, a: Loc, n: Nat, l: Nat>(run: LiveRun<T, a, n, l>) -> (
@@ -2800,6 +2859,82 @@ fn run_at<T: ?Discard, a: Loc, n: Nat, l: Nat>(
         },
     >(q, &g.claim, v)
         # (ok)
+}
+
+// Each of the first `l` cells can be read, so they are a slice.
+fn run_slice<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+    ptr: Ptr<T>,
+    g: &LiveRun<T, a, n, l>,
+    count: usize,
+    spare: Nat,
+) -> (s: &[T])
+    needs(
+        base: @(ptr.loc() === a),
+        split: @(n === l + spare),
+        counted: @(len(LiveRun::elems(snap!(g))) === count),
+    )
+    gives(@(snapshots<T>(snap!(s)) === LiveRun::elems(snap!(g))))
+{
+    let me = snap!(g);
+    let s = LiveRun::state(me);
+    let vs = LiveRun::elems(me);
+    let inv = g.shape();
+    let size = g.length(spare, split);
+    let slots = shape_count<T>(s, a, n, l, inv);
+    let full = shape_full<T>(s, a, n, l, inv);
+    let ok: @(
+        forall |j: Nat|
+            forall |b: @(j < len(vs))|
+                corp::may_read<T, HeapStake, Heap, (Loc, Nat, Nat), Live<T>>(
+                    s,
+                    (a, n, l),
+                    ptr.loc().elem<T>(j),
+                    get(vs, j) # (b),
+                )
+    ) =
+        |j, b| may_read_elem<T>(s, a, n, l, spare, ptr.loc(), base, split, size, slots, full, j, b);
+    range_slice<
+        T,
+        HeapStake,
+        Heap,
+        (Loc, Nat, Nat),
+        Live<T>,
+        {
+            (a, n, l)
+        },
+    >(ptr, &g.claim, count, vs)
+        # (counted, ok)
+}
+
+// Element `j` of a live run can be read where `p`, the start of the run,
+// says that it is.
+logic fn may_read_elem<T: ?Discard>(
+    c: Snap<Live<T>>,
+    a: Loc,
+    n: Nat,
+    l: Nat,
+    spare: Nat,
+    p: Loc,
+    base: @(p === a),
+    split: @(n === l + spare),
+    size: @(len(live_elems<T>(c, l)) === l),
+    count: @(len(c.slots) === n),
+    full: @(all_init(logical::take(c.slots, l))),
+    j: Nat,
+    bound: @(j < len(live_elems<T>(c, l))),
+) -> @(
+    corp::may_read<T, HeapStake, Heap, (Loc, Nat, Nat), Live<T>>(
+        c,
+        (a, n, l),
+        p.elem<T>(j),
+        get(live_elems<T>(c, l), j) # (bound),
+    )
+) {
+    let vs = live_elems<T>(c, l);
+    let index = capacity_bound(j, len(vs), len(c.slots), l, n, spare, bound, size, count, split);
+    let fits = prefix_fits(len(c.slots), l, n, spare, count, split);
+    let element = selected<T>(c.slots, l, vs, j, bound, index, size, fits, full, same_prefix(vs));
+    may_read_live<T>(c, a, n, l, p.elem<T>(j), j, get(vs, j) # (bound), _, index, element)
 }
 
 fn run_at_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(
@@ -2947,7 +3082,7 @@ logic fn live_at_length<T: ?Discard>(
     eq: @(i === j),
     live: @(all_init(logical::take(xs, j))),
 ) -> @(all_init(logical::take(xs, i))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn spare_at_length<T: ?Discard>(
@@ -2957,7 +3092,7 @@ logic fn spare_at_length<T: ?Discard>(
     eq: @(i === j),
     free: @(every_is(skip(xs, j), snap!(Slot::Uninit))),
 ) -> @(every_is(skip(xs, i), snap!(Slot::Uninit))) {
-    prove!(_) by |g: Goal| g.search(names!())
+    prove!(_) by search
 }
 
 logic fn one_more<T: ?Discard>(
@@ -3119,4 +3254,921 @@ fn pop_run<T: ?Discard, a: Loc, n: Nat, k: Nat>(
             added,
         );
     (x, next)
+}
+
+// Writing a whole row of elements.
+
+// The slots that hold `vs`.
+logic fn full<T: ?Discard>(vs: List<Snap<T>>) -> List<Snap<Slot<T>>> {
+    match vs {
+        List::Nil => List::Nil,
+        List::Cons(v, rest) => List::Cons(filled<T>(v), full(rest)),
+    }
+}
+
+logic fn full_nil<T: ?Discard>() -> @(full<T>(List::Nil) === List::Nil) {
+    prove!(full<T>(List::Nil) === unfold!(full<T>(List::Nil)))
+}
+
+logic fn full_cons<T: ?Discard>(v: Snap<T>, rest: List<Snap<T>>) -> @(
+    full(List::Cons(v, rest)) === List::Cons(filled<T>(v), full(rest))
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(full)).check()
+}
+
+logic fn full_len<T: ?Discard>(vs: List<Snap<T>>) -> @(len(full(vs)) === len(vs)) {
+    match vs {
+        List::Nil => prove!(_) by |g: Goal| g.simplify(names!(full_nil, logical::len_nil)).check(),
+        List::Cons(v, rest) => {
+            let ih = full_len(rest);
+            let step = full_cons(v, rest);
+            let size = logical::len_cons(filled<T>(v), full(rest));
+            let more = logical::len_cons(v, rest);
+            _
+        },
+    }
+}
+
+logic fn full_append<T: ?Discard>(a: List<Snap<T>>, v: Snap<T>) -> @(
+    full(append(a, List::Cons(v, List::Nil)))
+        === append(full(a), List::Cons(filled<T>(v), List::Nil))
+) {
+    match a {
+        List::Nil => prove!(_)
+            by |g: Goal| g.simplify(names!(full_nil, full_cons, logical::append_nil)).check(),
+        List::Cons(u, rest) => {
+            let ih = full_append(rest, v);
+            let last: List<Snap<Slot<T>>> = List::Cons(filled<T>(v), List::Nil);
+            let joined = logical::append_cons(filled<T>(u), full(rest), last);
+            prove!(_)
+                by |g: Goal| g.simplify(names!(full_cons, logical::append_cons)).substitute()
+                    .check()
+        },
+    }
+}
+
+// `xs` with the values `ws` written over its first `j` slots.
+logic fn over<T: ?Discard>(xs: List<Snap<Slot<T>>>, ws: List<Snap<T>>, j: Nat) -> List<
+    Snap<Slot<T>>,
+> {
+    append(full(logical::take(ws, j)), skip(xs, j))
+}
+
+logic fn over_start<T: ?Discard>(xs: List<Snap<Slot<T>>>, ws: List<Snap<T>>) -> @(
+    over(xs, ws, 0) === xs
+) {
+    let none: @(logical::take(ws, 0) === List::Nil) = match ws {
+        List::Nil => logical::take_nil<Snap<T>>(0),
+        List::Cons(y, ys) => logical::take_cons_zero(y, ys, 0, _),
+    };
+    let empty: @(full<T>(logical::take(ws, 0)) === List::Nil) =
+        logical::trans(logical::congr(none, |l: List<Snap<T>>| full<T>(l)), full_nil<T>());
+    let whole = logical::append_nil(xs);
+    let all = logical::skip_start(xs);
+    prove!(_) by |g: Goal| g.simplify(names!(over)).substitute().check()
+}
+
+// One step of writing: slot `j` gets element `j`, and the rest stays.
+logic fn over_step<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    ws: List<Snap<T>>,
+    j: Nat,
+    here: @(j < len(xs)),
+    there: @(j < len(ws)),
+) -> @(over(xs, ws, j + 1) === set(over(xs, ws, j), j, filled<T>(get(ws, j) # (there)))) {
+    let w = get(ws, j) # (there);
+    let x = get(xs, j) # (here);
+    let front = logical::take(ws, j);
+    let after = skip(xs, j + 1);
+    let size: @(len(full(front)) === j) =
+        logical::trans(full_len(front), logical::len_take(ws, j, _));
+    let suffix: @(skip(xs, j) === List::Cons(x, after)) = logical::suffix_at(xs, j, here);
+    let written =
+        set_after(full(front), skip(xs, j), x, after, j, filled<T>(w), logical::sym(size), suffix);
+    let longer: @(
+        full(logical::take(ws, j + 1)) === append(full(front), List::Cons(filled<T>(w), List::Nil))
+    ) =
+        logical::trans(
+            logical::congr(logical::prefix_step(ws, j, there), |l: List<Snap<T>>| full<T>(l)),
+            full_append(front, w),
+        );
+    let step: @(
+        append(full(logical::take(ws, j + 1)), after)
+            === set(append(full(front), skip(xs, j)), j, filled<T>(w))
+    ) =
+        logical::trans(
+            logical::congr(longer, |l: List<Snap<Slot<T>>>| append(l, after)),
+            logical::sym(written),
+        );
+    prove!(_) by |g: Goal| g.simplify(names!(over)).check()
+}
+
+logic fn set_after<X: Logical + Copy>(
+    front: List<X>,
+    back: List<X>,
+    x: X,
+    after: List<X>,
+    j: Nat,
+    v: X,
+    size: @(j === len(front)),
+    suffix: @(back === List::Cons(x, after)),
+) -> @(set(append(front, back), j, v) === append(append(front, List::Cons(v, List::Nil)), after)) {
+    let cut = logical::set_at_cut(front, x, after, v);
+    let joined = logical::append_step(front, v, after);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The slots after every element is written.
+logic fn over_all<T: ?Discard>(
+    xs: List<Snap<Slot<T>>>,
+    ws: List<Snap<T>>,
+    l: Nat,
+    size: @(len(ws) === l),
+) -> @(logical::take(over(xs, ws, l), l) === full(ws)) {
+    let whole: @(logical::take(ws, l) === ws) =
+        logical::subst(size, |n: Nat| logical::take(ws, n) === ws, logical::take_all(ws));
+    let count: @(len(full(ws)) === l) = logical::trans(full_len(ws), size);
+    let cut: @(logical::take(append(full(ws), skip(xs, l)), l) === full(ws)) =
+        logical::subst(
+            count,
+            |n: Nat| logical::take(append(full(ws), skip(xs, l)), n) === full(ws),
+            logical::take_front(full(ws), skip(xs, l)),
+        );
+    let same: @(logical::take(append(full(logical::take(ws, l)), skip(xs, l)), l) === full(ws)) =
+        logical::subst(
+            logical::sym(whole),
+            |z: List<Snap<T>>| logical::take(append(full(z), skip(xs, l)), l) === full(ws),
+            cut,
+        );
+    prove!(_) by |g: Goal| g.simplify(names!(over)).check()
+}
+
+logic fn values_full<T: ?Discard>(vs: List<Snap<T>>) -> @(values(full(vs)) === vs) {
+    match vs {
+        List::Nil => {
+            let none = full_nil<T>();
+            prove!(_) by |g: Goal| g.simplify(names!(full, values)).check()
+        }
+        List::Cons(v, rest) => {
+            let ih = values_full(rest);
+            let step = full_cons(v, rest);
+            let slot = filled_is<T>(v);
+            prove!(_) by |g: Goal| g.substitute().simplify(names!(values)).substitute().check()
+        },
+    }
+}
+
+// The state of a run after `ws` is written over its first `j` cells.
+logic fn row<T: ?Discard>(c: Snap<Live<T>>, ws: List<Snap<T>>, j: Nat) -> Snap<Live<T>> {
+    live_state<T>(over(c.slots, ws, j))
+}
+
+logic fn row_slots<T: ?Discard>(
+    c: Snap<Live<T>>,
+    ws: List<Snap<T>>,
+    j: Nat,
+    d: Snap<Live<T>>,
+    is: @(d === row<T>(c, ws, j)),
+) -> @(d.slots === over(c.slots, ws, j)) {
+    let made = state_slots<T>(over(c.slots, ws, j));
+    logical::trans(logical::congr(is, |x: Snap<Live<T>>| x.slots), made)
+}
+
+logic fn row_start<T: ?Discard>(c: Snap<Live<T>>, ws: List<Snap<T>>) -> @(row<T>(c, ws, 0) === c) {
+    let start = over_start<T>(c.slots, ws);
+    let back: @(live_state<T>(c.slots) === c) = _;
+    logical::trans(logical::congr(start, |s: List<Snap<Slot<T>>>| live_state<T>(s)), back)
+}
+
+// The state after element `j` is one write away from the state before it.
+logic fn row_step<T: ?Discard>(
+    c: Snap<Live<T>>,
+    ws: List<Snap<T>>,
+    j: Nat,
+    here: @(j < len(c.slots)),
+    there: @(j < len(ws)),
+    d: Snap<Live<T>>,
+    e: Snap<Live<T>>,
+    was: @(d === row<T>(c, ws, j)),
+    now: @(e === row<T>(c, ws, j + 1)),
+) -> @(e.slots === set(d.slots, j, filled<T>(get(ws, j) # (there)))) {
+    let step = over_step<T>(c.slots, ws, j, here, there);
+    let before = row_slots<T>(c, ws, j, d, was);
+    let after = row_slots<T>(c, ws, j + 1, e, now);
+    logical::trans(
+        logical::trans(after, step),
+        logical::congr(
+            logical::sym(before),
+            |s: List<Snap<Slot<T>>>| set(s, j, filled<T>(get(ws, j) # (there))),
+        ),
+    )
+}
+
+logic fn row_next<T: ?Discard>(
+    c: Snap<Live<T>>,
+    a: Loc,
+    n: Nat,
+    l: Nat,
+    ws: List<Snap<T>>,
+    m: Nat,
+    fit: @(l <= n),
+    size: @(len(ws) === l),
+    up: @(m + 1 <= l),
+    count: @(len(c.slots) === n),
+    ih: @(Live::holds(row<T>(c, ws, m), (a, n, l))),
+) -> @(Live::holds(row<T>(c, ws, m + 1), (a, n, l))) {
+    let d = row<T>(c, ws, m);
+    let e = row<T>(c, ws, m + 1);
+    let there: @(m < len(ws)) = _;
+    let here: @(m < len(c.slots)) = _;
+    write_shape<T>(
+        d,
+        e,
+        a,
+        n,
+        l,
+        m,
+        get(ws, m) # (there),
+        row_step<T>(c, ws, m, here, there, d, e, _, _),
+        _,
+        fit,
+        shape_count<T>(d, a, n, l, ih),
+        shape_full<T>(d, a, n, l, ih),
+        shape_empty<T>(d, a, n, l, ih),
+    )
+}
+
+logic fn row_holds<T: ?Discard>(
+    c: Snap<Live<T>>,
+    a: Loc,
+    n: Nat,
+    l: Nat,
+    ws: List<Snap<T>>,
+    j: Nat,
+    fit: @(l <= n),
+    size: @(len(ws) === l),
+    small: @(j <= l),
+    h: @(Live::holds(c, (a, n, l))),
+) -> @(Live::holds(row<T>(c, ws, j), (a, n, l))) {
+    let all: @(j <= l ==> Live::holds(row<T>(c, ws, j), (a, n, l))) =
+        logical::induction(
+            |k: Nat| k <= l ==> Live::holds(row<T>(c, ws, k), (a, n, l)),
+            j,
+            |_z: @(0 <= l)| logical::subst(
+                logical::sym(row_start<T>(c, ws)),
+                |x: Snap<Live<T>>| Live::holds(x, (a, n, l)),
+                h,
+            ),
+            |m, held, up: @(m + 1 <= l)| {
+                let ih: @(m <= l ==> Live::holds(row<T>(c, ws, m), (a, n, l))) = held;
+                let under: @(m <= l) = _;
+                let before: @(Live::holds(row<T>(c, ws, m), (a, n, l))) = ih(under);
+                row_next<T>(c, a, n, l, ws, m, fit, size, up, shape_count<T>(c, a, n, l, h), before)
+            },
+        );
+    all(small)
+}
+
+// Before element `j` is written, its cell still holds the old one.
+logic fn row_old<T: ?Discard>(
+    c: Snap<Live<T>>,
+    ws: List<Snap<T>>,
+    j: Nat,
+    here: @(j < len(c.slots)),
+    there: @(j < len(ws)),
+    d: Snap<Live<T>>,
+    is: @(d === row<T>(c, ws, j)),
+    bound: @(j < len(d.slots)),
+    s: Snap<Slot<T>>,
+    at: @(get(c.slots, j) # (here) === s),
+) -> @(get(d.slots, j) # (bound) === s) {
+    let front = full(logical::take(ws, j));
+    let size: @(len(front) === j) =
+        logical::trans(full_len(logical::take(ws, j)), logical::len_take(ws, j, _));
+    let cut: @(skip(over(c.slots, ws, j), j) === skip(c.slots, j)) =
+        logical::subst(
+            size,
+            |k: Nat| skip(append(front, skip(c.slots, j)), k) === skip(c.slots, j),
+            logical::skip_front(front, skip(c.slots, j)),
+        );
+    let same: @(skip(d.slots, j) === skip(c.slots, j)) =
+        logical::trans(
+            logical::congr(row_slots<T>(c, ws, j, d, is), |x: List<Snap<Slot<T>>>| skip(x, j)),
+            cut,
+        );
+    let rest = skip(c.slots, j + 1);
+    let shown: @(skip(d.slots, j) === List::Cons(s, rest)) =
+        logical::trans(
+            logical::trans(same, logical::suffix_at(c.slots, j, here)),
+            logical::congr(at, |x: Snap<Slot<T>>| List::Cons(x, rest)),
+        );
+    logical::get_from_suffix(d.slots, j, s, rest, bound, shown)
+}
+
+logic fn row_writes<T: ?Discard>(
+    c: Snap<Live<T>>,
+    a: Loc,
+    n: Nat,
+    l: Nat,
+    p: Loc,
+    base: @(p === a),
+    fit: @(l <= n),
+    h: @(Live::holds(c, (a, n, l))),
+    sized: @(len(live_elems<T>(c, l)) === l),
+    ws: List<Snap<T>>,
+    size: @(len(ws) === l),
+    j: Nat,
+    bound: @(j < len(live_elems<T>(c, l))),
+    there: @(j < len(ws)),
+) -> @(
+    corp::writes<Heap, T>(
+        Live::stake(row<T>(c, ws, j), (a, n, l)),
+        p.elem<T>(j),
+        get(live_elems<T>(c, l), j) # (bound),
+        get(ws, j) # (there),
+        copyable<T>(),
+        Live::stake(row<T>(c, ws, j + 1), (a, n, l)),
+    )
+) {
+    let d = row<T>(c, ws, j);
+    let e = row<T>(c, ws, j + 1);
+    let vs = live_elems<T>(c, l);
+    let old = get(vs, j) # (bound);
+    let w = get(ws, j) # (there);
+    let count = shape_count<T>(c, a, n, l, h);
+    let full = shape_full<T>(c, a, n, l, h);
+    let here: @(j < len(c.slots)) = _;
+    let known = selected<T>(c.slots, l, vs, j, bound, here, sized, _, full, same_prefix(vs));
+    let before = row_holds<T>(c, a, n, l, ws, j, fit, size, _, h);
+    let slots = shape_count<T>(d, a, n, l, before);
+    let small: @(j < n) = _;
+    let inside: @(j < len(d.slots)) = logical::subst(logical::sym(slots), |k: Nat| j < k, small);
+    let at = row_old<T>(c, ws, j, here, there, d, _, inside, Slot::Init(old), known);
+    let written =
+        heap::run_writes<T>(
+            a,
+            d.slots,
+            j,
+            old,
+            w,
+            inside,
+            logical::trans(at, logical::sym(filled_is<T>(old))),
+        );
+    let step = row_step<T>(c, ws, j, here, there, d, e, _, _);
+    let found: @(
+        corp::writes<Heap, T>(
+            heap::run_of<T>(a, d.slots),
+            a.elem<T>(j),
+            old,
+            w,
+            copyable<T>(),
+            heap::run_of<T>(a, e.slots),
+        )
+    ) =
+        logical::subst(
+            logical::sym(step),
+            |x: List<Snap<Slot<T>>>| corp::writes<Heap, T>(
+                heap::run_of<T>(a, d.slots),
+                a.elem<T>(j),
+                old,
+                w,
+                copyable<T>(),
+                heap::run_of<T>(a, x),
+            ),
+            written,
+        );
+    logical::subst(
+        logical::sym(base),
+        |q: Loc| corp::writes<Heap, T>(
+            Live::stake(row<T>(c, ws, j), (a, n, l)),
+            q.elem<T>(j),
+            old,
+            w,
+            copyable<T>(),
+            Live::stake(row<T>(c, ws, j + 1), (a, n, l)),
+        ),
+        found,
+    )
+}
+
+logic fn row_allowed<T: ?Discard>(
+    c: Snap<Live<T>>,
+    a: Loc,
+    n: Nat,
+    l: Nat,
+    p: Loc,
+    base: @(p === a),
+    fit: @(l <= n),
+    h: @(Live::holds(c, (a, n, l))),
+    sized: @(len(live_elems<T>(c, l)) === l),
+) -> @(
+    corp::may_write_row<T, HeapStake, Heap, (Loc, Nat, Nat), Live<T>>(
+        c,
+        (a, n, l),
+        p,
+        live_elems<T>(c, l),
+        |ws: List<Snap<T>>| |j: Nat| row<T>(c, ws, j),
+    )
+) {
+    let vs = live_elems<T>(c, l);
+    let start: @(forall |ws: List<Snap<T>>| row<T>(c, ws, 0) === c) = |ws| row_start<T>(c, ws);
+    let good: @(
+        forall |ws: List<Snap<T>>|
+            len(ws) === len(vs)
+                ==> forall |j: Nat| j < len(vs) ==> Live::holds(row<T>(c, ws, j + 1), (a, n, l))
+    ) =
+        |ws: List<Snap<T>>, same: @(len(ws) === len(vs)), j: Nat, b: @(j < len(vs))| {
+            let under: @(j < l) = logical::subst(sized, |k: Nat| j < k, b);
+            let next: @(j + 1 <= l) = _;
+            row_holds<T>(c, a, n, l, ws, j + 1, fit, logical::trans(same, sized), next, h)
+        };
+    let ok: @(
+        forall |ws: List<Snap<T>>|
+            len(ws) === len(vs)
+                ==> forall |j: Nat|
+                    forall |b: @(j < len(vs))|
+                        forall |w: @(j < len(ws))|
+                            corp::writes<Heap, T>(
+                                Live::stake(row<T>(c, ws, j), (a, n, l)),
+                                p.elem<T>(j),
+                                get(vs, j) # (b),
+                                get(ws, j) # (w),
+                                copyable<T>(),
+                                Live::stake(row<T>(c, ws, j + 1), (a, n, l)),
+                            )
+    ) =
+        |ws, same, j, b, w| row_writes<T>(
+            c,
+            a,
+            n,
+            l,
+            p,
+            base,
+            fit,
+            h,
+            sized,
+            ws,
+            logical::trans(same, sized),
+            j,
+            b,
+            w,
+        );
+    corp::may_write_row_of<T, HeapStake, Heap, (Loc, Nat, Nat), Live<T>>(
+        c,
+        (a, n, l),
+        p,
+        vs,
+        |ws: List<Snap<T>>| |j: Nat| row<T>(c, ws, j),
+        start,
+        good,
+        ok,
+    )
+}
+
+// A run whose first `l` cells were all written holds what was written.
+logic fn row_elems<T: ?Discard>(
+    c: Snap<Live<T>>,
+    d: Snap<Live<T>>,
+    l: Nat,
+    k: Nat,
+    ws: List<Snap<T>>,
+    end: @(d === row<T>(c, ws, k)),
+    last: @(k === l),
+    size: @(len(ws) === l),
+) -> @(live_elems<T>(d, l) === ws) {
+    let slots: @(d.slots === over(c.slots, ws, l)) =
+        logical::subst(
+            last,
+            |m: Nat| d.slots === over(c.slots, ws, m),
+            row_slots<T>(c, ws, k, d, end),
+        );
+    let front: @(logical::take(d.slots, l) === full(ws)) =
+        logical::trans(
+            logical::congr(slots, |x: List<Snap<Slot<T>>>| logical::take(x, l)),
+            over_all<T>(c.slots, ws, l, size),
+        );
+    logical::trans(logical::congr(front, |x: List<Snap<Slot<T>>>| values(x)), values_full<T>(ws))
+}
+
+logic fn row_ends<T: ?Discard>(
+    c: Snap<Live<T>>,
+    vs: List<Snap<T>>,
+    l: Nat,
+    size: @(len(vs) === l),
+) -> @(
+    forall |ws: List<Snap<T>>|
+        len(ws) === len(vs)
+            ==> live_elems<T>(row<T>(c, ws, len(vs)), l) === ws
+                && len(live_elems<T>(row<T>(c, ws, len(vs)), l)) === len(vs)
+) {
+    |ws: List<Snap<T>>, same: @(len(ws) === len(vs))| {
+        let filled: @(len(ws) === l) = logical::trans(same, size);
+        let whole: @(row<T>(c, ws, len(vs)) === row<T>(c, ws, len(vs))) =
+            same_prefix(row<T>(c, ws, len(vs)));
+        let held = row_elems<T>(c, row<T>(c, ws, len(vs)), l, len(vs), ws, whole, size, filled);
+        let kept: @(len(live_elems<T>(row<T>(c, ws, len(vs)), l)) === len(vs)) =
+            logical::trans(logical::congr(held, |x: List<Snap<T>>| len(x)), same);
+        _
+    }
+}
+
+// Each of the first `l` cells can be written, so they are an exclusive slice.
+fn run_slice_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+    ptr: Ptr<T>,
+    g: &mut LiveRun<T, a, n, l>,
+    count: usize,
+    spare: Nat,
+) -> (s: &mut [T])
+    needs(
+        base: @(ptr.loc() === a),
+        split: @(n === l + spare),
+        counted: @(len(LiveRun::elems(snap!(g))) === count),
+    )
+    gives(
+        @(snapshots<T>(snap!(s)) === LiveRun::elems(snap!(g))),
+        @(LiveRun::elems(snap!(final!(g))) === snapshots<T>(snap!(final!(s)))),
+        @(len(LiveRun::elems(snap!(final!(g)))) === len(LiveRun::elems(snap!(g)))),
+    )
+{
+    let me = snap!(g);
+    let c = LiveRun::state(me);
+    let vs = LiveRun::elems(me);
+    let inv = g.shape();
+    let size = g.length(spare, split);
+    let fit = length_fits(l, n, spare, split);
+    let ok = row_allowed<T>(c, a, n, l, ptr.loc(), base, fit, inv, size);
+    let ends = row_ends<T>(c, vs, l, size);
+    &mut range_slice_mut<
+        T,
+        HeapStake,
+        Heap,
+        (Loc, Nat, Nat),
+        Live<T>,
+        {
+            (a, n, l)
+        },
+    >(
+        ptr,
+        &mut g.claim,
+        count,
+        vs,
+        |ws: List<Snap<T>>, j: Nat| row<T>(c, ws, j),
+        |d: Snap<Live<T>>, ws: List<Snap<T>>| live_elems<T>(d, l) === ws
+            && len(live_elems<T>(d, l)) === len(vs),
+    )
+        # (counted, ok, ends)
+}
+
+// The elements of a run after one more is written behind them.
+logic fn copied_step<T: ?Discard>(
+    held: List<Snap<T>>,
+    now: List<Snap<T>>,
+    next: List<Snap<T>>,
+    vs: List<Snap<T>>,
+    j: Nat,
+    there: @(j < len(vs)),
+    before: @(now === append(held, logical::take(vs, j))),
+    added: @(next === append(now, List::Cons(get(vs, j) # (there), List::Nil))),
+) -> @(next === append(held, logical::take(vs, j + 1))) {
+    let last: List<Snap<T>> = List::Cons(get(vs, j) # (there), List::Nil);
+    let joined: @(
+        append(append(held, logical::take(vs, j)), last)
+            === append(held, append(logical::take(vs, j), last))
+    ) =
+        append_join(held, logical::take(vs, j), last);
+    logical::trans(
+        added,
+        logical::trans(
+            logical::congr(before, |l: List<Snap<T>>| append(l, last)),
+            logical::trans(
+                joined,
+                logical::congr(
+                    logical::sym(logical::prefix_step(vs, j, there)),
+                    |l: List<Snap<T>>| append(held, l),
+                ),
+            ),
+        ),
+    )
+}
+
+logic fn append_join<X: Logical + Copy>(a: List<X>, b: List<X>, c: List<X>) -> @(
+    append(append(a, b), c) === append(a, append(b, c))
+) {
+    match a {
+        List::Nil => prove!(_) by |g: Goal| g.simplify(names!(logical::append_nil)).check(),
+        List::Cons(_, rest) => {
+            let ih = append_join(rest, b, c);
+            prove!(_) by |g: Goal| g.simplify(names!(logical::append_cons)).substitute().check()
+        },
+    }
+}
+
+logic fn copied_none<T: ?Discard>(held: List<Snap<T>>, vs: List<Snap<T>>) -> @(
+    held === append(held, logical::take(vs, 0))
+) {
+    let none: @(logical::take(vs, 0) === List::Nil) = match vs {
+        List::Nil => logical::take_nil<Snap<T>>(0),
+        List::Cons(y, ys) => logical::take_cons_zero(y, ys, 0, _),
+    };
+    logical::sym(
+        logical::trans(logical::congr(none, |l: List<Snap<T>>| append(held, l)), append_none(held)),
+    )
+}
+
+logic fn append_none<X: Logical + Copy>(a: List<X>) -> @(append(a, List::Nil) === a) {
+    match a {
+        List::Nil => logical::append_nil<X>(List::Nil),
+        List::Cons(x, rest) => {
+            let ih = append_none(rest);
+            logical::trans(
+                logical::append_cons(x, rest, List::Nil),
+                logical::congr(ih, |l: List<X>| List::Cons(x, l)),
+            )
+        },
+    }
+}
+
+// The elements of a run, from the slots that it is known to have.
+logic fn held_by<T: ?Discard, a: Loc, n: Nat, l: Nat>(
+    run: Snap<LiveRun<T, a, n, l>>,
+    xs: List<Snap<Slot<T>>>,
+    is: @(xs === LiveRun::slots(run)),
+) -> @(values(logical::take(xs, l)) === LiveRun::elems(run)) {
+    let exact: @(values(logical::take(xs, l)) === values(logical::take(LiveRun::slots(run), l))) =
+        logical::congr(is, |x: List<Snap<Slot<T>>>| values(logical::take(x, l)));
+    exact
+}
+
+logic fn copied_start<T: ?Discard>(
+    slots: List<Snap<Slot<T>>>,
+    held: List<Snap<T>>,
+    vs: List<Snap<T>>,
+    i: Nat,
+    k: Nat,
+    eq: @(i === k),
+    is: @(values(logical::take(slots, k)) === held),
+) -> @(values(logical::take(slots, i)) === append(held, logical::take(vs, 0))) {
+    let front: @(values(logical::take(slots, i)) === values(logical::take(slots, k))) =
+        logical::congr(eq, |m: Nat| values(logical::take(slots, m)));
+    logical::trans(logical::trans(front, is), copied_none<T>(held, vs))
+}
+
+// One element more is written, for the lists that `extend_run` keeps.
+logic fn copied_more<T: ?Discard>(
+    old: List<Snap<Slot<T>>>,
+    new: List<Snap<Slot<T>>>,
+    held: List<Snap<T>>,
+    vs: List<Snap<T>>,
+    i: Nat,
+    j: Nat,
+    v: Snap<T>,
+    there: @(j < len(vs)),
+    read: @(v === get(vs, j) # (there)),
+    live: @(all_init(logical::take(old, i))),
+    step: @(
+        logical::take(new, i + 1)
+            === append(logical::take(old, i), List::Cons(filled<T>(v), List::Nil))
+    ),
+    before: @(values(logical::take(old, i)) === append(held, logical::take(vs, j))),
+) -> @(values(logical::take(new, i + 1)) === append(held, logical::take(vs, j + 1))) {
+    let added = appended_values<T>(logical::take(new, i + 1), logical::take(old, i), v, step, live);
+    let last =
+        logical::congr(
+            read,
+            |e: Snap<T>| append(values(logical::take(old, i)), List::Cons(e, List::Nil)),
+        );
+    copied_step<T>(
+        held,
+        values(logical::take(old, i)),
+        values(logical::take(new, i + 1)),
+        vs,
+        j,
+        there,
+        before,
+        logical::trans(added, last),
+    )
+}
+
+// Writes a copy of each element of `xs` behind the first `k` cells.
+fn extend_run<T: Copy, a: Loc, n: Nat, k: Nat>(
+    ptr: Ptr<T>,
+    run: LiveRun<T, a, n, k>,
+    start: usize,
+    end: usize,
+    xs: &[T],
+    at: @(ptr.loc() === a),
+    counted: @(k === start),
+    total: @(end === start + xs.len()),
+    l: Nat,
+    ended: @(l === end),
+    room: @(end <= n),
+) -> (out: LiveRun<T, a, n, l>)
+    gives(
+        @(
+            LiveRun::elems(snap!(out))
+                === append(LiveRun::elems(snap!(run)), snapshots<T>(snap!(xs)))
+        ),
+    )
+{
+    let before = snap!(run);
+    let held = LiveRun::elems(before);
+    let vs = snapshots<T>(snap!(xs));
+    let size = logical::length_is_len(vs);
+    let mut cells = unpack_run(run);
+    let first = snap!(cells);
+    let same: @(start === k) = logical::sym(counted);
+    let whole: @(values(logical::take(Grants::slots(first), k)) === held) =
+        held_by(before, Grants::slots(first), _);
+    let mut j = 0usize;
+    let mut i = start;
+    let mut place: @(i === start + j) = _;
+    let mut live: @(all_init(logical::take(cells.slots(), i))) =
+        live_at_length<T>(Grants::slots(first), start, k, same, _);
+    let mut free: @(every_is(skip(cells.slots(), i), snap!(Slot::Uninit))) =
+        spare_at_length<T>(Grants::slots(first), start, k, same, _);
+    let mut copied: @(
+        values(logical::take(cells.slots(), i)) === append(held, logical::take(vs, j))
+    ) =
+        copied_start<T>(Grants::slots(first), held, vs, start, k, same, whole);
+    let mut within: @(j <= xs.len()) = _;
+    while j < xs.len() gives(@(j === xs.len())) {
+        let short: @(j < length(vs)) = _;
+        let there: @(j < len(vs)) = logical::subst(size, |m: Nat| j < m, short);
+        let x = xs[j];
+        let v = snap!(x);
+        let same: @(v === read_at(vs, j, short)) = _;
+        let read: @(v === get(vs, j) # (there)) =
+            logical::trans(same, logical::read_is_get(vs, j, short, there));
+        let prior = snap!(cells);
+        let inside: @(i < n) = _;
+        let next = insert_cell(ptr, cells, i, i, x, at, _, inside, live, free);
+        let more =
+            copied_more<T>(
+                Grants::slots(prior),
+                Grants::slots(snap!(next)),
+                held,
+                vs,
+                i,
+                j,
+                v,
+                there,
+                read,
+                live,
+                _,
+                copied,
+            );
+        let longer: @(all_init(logical::take(Grants::slots(snap!(next)), i + 1))) = _;
+        let shorter: @(every_is(skip(Grants::slots(snap!(next)), i + 1), snap!(Slot::Uninit))) = _;
+        cells = next;
+        i += 1;
+        j += 1;
+        place = _;
+        within = _;
+        live = longer;
+        free = shorter;
+        copied = more;
+    }
+    let done: @(l === i) = _;
+    let last = snap!(cells);
+    let full = live_at_length<T>(Grants::slots(last), l, i, done, live);
+    let empty = spare_at_length<T>(Grants::slots(last), l, i, done, free);
+    let out = pack_run(cells, l, full, empty);
+    let packed = snap!(out);
+    let all = copied_all<T>(Grants::slots(last), held, vs, l, i, j, done, _, copied);
+    let kept = held_by(packed, Grants::slots(last), _);
+    let result: @(LiveRun::elems(packed) === append(held, vs)) =
+        logical::trans(logical::sym(kept), all);
+    out
+}
+
+logic fn copied_all<T: ?Discard>(
+    slots: List<Snap<Slot<T>>>,
+    held: List<Snap<T>>,
+    vs: List<Snap<T>>,
+    l: Nat,
+    i: Nat,
+    j: Nat,
+    done: @(l === i),
+    end: @(j === len(vs)),
+    copied: @(values(logical::take(slots, i)) === append(held, logical::take(vs, j))),
+) -> @(values(logical::take(slots, l)) === append(held, vs)) {
+    let count = logical::congr(done, |m: Nat| values(logical::take(slots, m)));
+    let whole: @(logical::take(vs, j) === vs) =
+        logical::trans(logical::congr(end, |m: Nat| logical::take(vs, m)), logical::take_all(vs));
+    logical::trans(
+        count,
+        logical::trans(copied, logical::congr(whole, |x: List<Snap<T>>| append(held, x))),
+    )
+}
+
+// Elements that can be copied.
+impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
+    fn extend_from_slice(&mut self, xs: &[T]) -> (r: Result<(), ()>)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(
+                match snap!(r) {
+                    Ok(_) => Self::elems(snap!(final!(self)))
+                        === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs))),
+                    Err(_) => Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
+                }
+            ),
+        )
+    {
+        let before = snap!(self);
+        let count = self.len();
+        let counted: @(count === len(Self::elems(before))) = _;
+        if xs.len() > usize::MAX - count {
+            return Err(());
+        }
+        let end = count + xs.len();
+        let sum: @(end === count + xs.len()) = _;
+        if !self.reserve_to(end) {
+            return Err(());
+        }
+        let ready = snap!(self);
+        let kept: @(Self::elems(ready) === Self::elems(before)) = _;
+        let total: @(end === len(Self::elems(ready)) + xs.len()) =
+            logical::trans(
+                sum,
+                logical::congr(
+                    logical::trans(
+                        counted,
+                        logical::congr(logical::sym(kept), |l: List<Snap<T>>| len(l)),
+                    ),
+                    |n: Nat| n + xs.len(),
+                ),
+            );
+        let next = self.append_copies(end, &xs) # (total, _);
+        let done: @(
+            Self::elems(snap!(next)) === append(Self::elems(before), snapshots<T>(snap!(xs)))
+        ) =
+            logical::trans(
+                _,
+                logical::congr(kept, |l: List<Snap<T>>| append(l, snapshots<T>(snap!(xs)))),
+            );
+        self = next;
+        Ok(())
+    }
+
+    fn append_copies(self, end: usize, xs: &[T]) -> (out: Self)
+        needs(
+            total: @(end === len(Self::elems(snap!(self))) + xs.len()),
+            room: @(end <= snap!(self).c),
+        )
+        gives(
+            @(
+                Self::elems(snap!(out))
+                    === append(Self::elems(snap!(self)), snapshots<T>(snap!(xs)))
+            ),
+        )
+    {
+        let measured = self.elems_len();
+        let Vec {
+            ptr,
+            a,
+            at,
+            len,
+            cap,
+            l: _k,
+            counted: old_counted,
+            c,
+            capped,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            from,
+            ..,
+        } = self;
+        let l: Nat = as_count(end);
+        let counted: @(l === end) = count_eq(end);
+        let spare: Nat = logical::to_nat(c - l);
+        let run = extend_run(ptr, run, len, end, &xs, at, old_counted, _, l, counted, room);
+        Vec {
+            ptr,
+            a,
+            at,
+            len: end,
+            cap,
+            fits: _,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split: _,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            from,
+        }
+    }
 }

@@ -1,0 +1,13 @@
+{
+  "question": "Can a fiber call as deep as its input asks, with a wait at each step?",
+  "spec": [
+    "fiber.memory"
+  ],
+  "rfc": "0150",
+  "issue": "issues/waiting-and-fibers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\n#[decreases(n)]\nfn sum(inbox: &mut Receiver<u32>, n: u32) -> Result<u32, Stop> needs(&mut Suspend) {\n    if n == 0 { return Ok(0); }\n    let first = inbox.recv()?;\n    let rest = sum(&mut inbox, n - 1)?;\n    Ok(first.wrapping_add(rest))\n}\n"
+  }
+}
