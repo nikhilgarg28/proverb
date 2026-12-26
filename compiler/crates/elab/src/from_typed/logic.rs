@@ -12942,8 +12942,6 @@ enum OwnPart {
 /// What a struct's field may name of an argument besides its first term, a
 /// type's snapshot type or a const argument's number, each where it is known
 /// (`Kernel.fieldsAt`).
-// one for each argument of the type at hand: not worth an allocation each
-#[expect(clippy::large_enum_variant)]
 enum ArgTerms {
     /// a type's model type, model function and layout, and what its
     /// parameter's bounds stand for, each by the end of its variable's name
