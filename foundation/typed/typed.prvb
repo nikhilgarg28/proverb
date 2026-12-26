@@ -25,7 +25,7 @@ use foundation::logical::{
     trans,
     zero_mul,
 };
-use foundation::marker::{Copy, Logical, TypeId};
+use foundation::marker::{Copy, Logical, TypeId, Typed, typeid};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
@@ -300,6 +300,20 @@ logic fn pack_record<T: ?Send + Logical + Copy>(v: T, copyable: bool, width: Nat
 
 pub logic fn rec_of<T: ?Discard + ?Send>(v: Snap<T>, copyable: bool) -> Rec {
     pack_record<Snap<T>>(v, copyable, layout_size<T>())
+}
+
+// A place that atomic steps use has a record that names its type and not its
+// value, which only a step can learn (`mach.atomic.step`). No value of a
+// program has this record, so no plain access of the place has a proof.
+pub logic fn atomic_rec<T: Typed>() -> Rec {
+    pack_record<TypeId>(typeid<T>(), false, layout_size<T>())
+}
+
+// What atomic steps read and write: a number, or a pointer.
+#[derive(Logical, Copy)]
+pub enum Word {
+    Bits(Nat),
+    Place(Loc),
 }
 
 pub logic fn record_width<T: ?Discard + ?Send>(v: Snap<T>, cp: bool) -> @(

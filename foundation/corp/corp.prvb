@@ -16,6 +16,7 @@ use foundation::typed::{
     Loc,
     Mem,
     Rec,
+    Word,
     copyable,
     store,
     stored,
@@ -26,6 +27,10 @@ use foundation::typed::{
     with_rec_other,
     same,
 };
+
+// Atomic steps (`mach.atomic`), which give and take claims of a Corp.
+#[path = "atomic.prvb"]
+pub mod atomic;
 
 // A Corp's view of memory: its own blocks and their records, nothing of
 // any other Corp's, so its books cannot depend on another Corp's blocks.
@@ -331,6 +336,18 @@ pub trait Corp: ?Send + Typed where Self::Stake: Charter {
         at: @((v.recs)(l) === Option::Some(r)),
         linear: @(r.copyable === false),
     ) -> @(Self::owns(x, l));
+
+    // May the stake `d` lie with the value `w` at `l`, for atomic steps to
+    // take and leave (`mach.atomic.step`)? Without an answer none may, and
+    // the Corp has no places for atomic steps.
+    logic fn brings(_l: Loc, _w: Word, _d: Self::Stake) -> Prop {
+        true === false
+    }
+
+    // May a thread write `l` with an atomic `store`, which takes nothing?
+    logic fn overwritten(_l: Loc) -> Prop {
+        true === false
+    }
 }
 
 // No claim that may be out beside `y` owns a part of `l`.
@@ -579,6 +596,17 @@ impl<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S> Holding<S, K, x> {
     pub trusted "Exchange keeps the Corp's books for every rest of its stakes"
     fn exchange(h: Holding<S, K, x>, y: S, ok: @(exchanges<K>(x, y))) -> Holding<S, K, y>;
 }
+
+// The claim to nothing, which anybody has.
+#[attr(Erase)]
+pub trusted "A claim to nothing leaves every join of stakes as it is"
+fn no_claim<S: ?Send + Charter, K: ?Send + Corp<Stake = S>>() -> (x: S, xt: @(x === S::empty()), h: Holding<S, K, x>);
+
+// A claim to nothing covers no cell, so nothing is lost with it.
+#[attr(Erase)]
+pub trusted "A claim to nothing leaves every join of stakes as it is"
+fn end_claim<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(h: Holding<S, K, x>)
+    needs(@(x === S::empty()));
 
 // ---------------------------------------------------------------------
 // Access through a Corp's claims (`corp.trait` access)

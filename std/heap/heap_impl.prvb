@@ -11334,6 +11334,14 @@ logic fn held_some(p: CellSides, h: @(cell_held(p) === true)) -> @(cell_some(p) 
 }
 
 impl Corp for Heap {
+    logic fn brings(_l: Loc, _w: Word, _d: HeapStake) -> Prop {
+        true === false
+    }
+
+    logic fn overwritten(_l: Loc) -> Prop {
+        true === false
+    }
+
     logic fn books(v: View, x: HeapStake) -> Prop {
         hbooks(v, x)
     }

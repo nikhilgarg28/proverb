@@ -69,6 +69,7 @@ use foundation::typed;
 use foundation::typed::{
     Mem,
     Rec,
+    Word,
     cell_at,
     copyable,
     eq_decide,
@@ -343,6 +344,12 @@ impl Corp for Heap {
         at: @((v.recs)(l) === Option::Some(r)),
         linear: @(r.copyable === false),
     ) -> @(Self::owns(x, l));
+
+    // The Heap has no places for atomic steps: a block that has some moves to
+    // a Corp of its own.
+    logic fn brings(l: Loc, w: Word, d: HeapStake) -> Prop;
+
+    logic fn overwritten(l: Loc) -> Prop;
 }
 
 // What a cell holds (replaces `Empty`/`Full`).

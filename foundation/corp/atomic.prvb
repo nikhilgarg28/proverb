@@ -1,0 +1,426 @@
+// Atomic steps (RFC 0134 `mach.atomic`, `mach.atomic.step`): what a thread
+// may do at a place that other threads use at the same time, and the order
+// that this needs. The Lean model is `lean/Proverb/Machine/Race.lean` and
+// `Protocols.lean`.
+//
+// Where a Corp allows it, a claim lies with the value there, its deposit.
+// A step takes the deposit and leaves another one, all at once.
+
+use foundation::corp::{Corp, Holding, View, exchanges, view};
+use foundation::logical::{Exists, Model, Nat, Snap, pow, to_nat};
+use foundation::marker::{Copy, Logical, Phantom, Typed, typeid};
+use foundation::mem::Ptr;
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::proof::Goal;
+use foundation::typed::{Loc, Rec, Word, atomic_rec, rec_of};
+
+// ---------------------------------------------------------------------
+// Orders
+// ---------------------------------------------------------------------
+
+// No promise about other places.
+#[derive(Copy)]
+pub struct Relaxed {}
+
+// What the step takes can be used after it.
+#[derive(Copy)]
+pub struct Acquire {}
+
+// What the step leaves was finished before it.
+#[derive(Copy)]
+pub struct Release {}
+
+// Both.
+#[derive(Copy)]
+pub struct AcqRel {}
+
+// Both, and in one order with all other `SeqCst` steps. A proof gets no more
+// from it than from `AcqRel`.
+#[derive(Copy)]
+pub struct SeqCst {}
+
+// An order for a step that reads and writes in one.
+pub trait StepOrder {
+    logic fn acquires() -> bool;
+
+    logic fn releases() -> bool;
+}
+
+impl StepOrder for Relaxed {
+    logic fn acquires() -> bool {
+        false
+    }
+
+    logic fn releases() -> bool {
+        false
+    }
+}
+
+impl StepOrder for Acquire {
+    logic fn acquires() -> bool {
+        true
+    }
+
+    logic fn releases() -> bool {
+        false
+    }
+}
+
+impl StepOrder for Release {
+    logic fn acquires() -> bool {
+        false
+    }
+
+    logic fn releases() -> bool {
+        true
+    }
+}
+
+impl StepOrder for AcqRel {
+    logic fn acquires() -> bool {
+        true
+    }
+
+    logic fn releases() -> bool {
+        true
+    }
+}
+
+impl StepOrder for SeqCst {
+    logic fn acquires() -> bool {
+        true
+    }
+
+    logic fn releases() -> bool {
+        true
+    }
+}
+
+// ---------------------------------------------------------------------
+// What a step may do
+// ---------------------------------------------------------------------
+
+// Two claims in one.
+pub logic fn both<S: ?Send + Charter>(x: S, y: S) -> S {
+    S::join(x, y)
+}
+
+// In every state of the books that `x` allows, `a` is a place of a `T` for
+// atomic steps, in a live block.
+pub logic fn steps_at<K: ?Send + Corp, T: Typed>(x: <K as Corp>::Stake, a: Loc) -> Prop {
+    forall |v: View|
+        forall |rest: <K as Corp>::Stake|
+            K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                ==> (
+                    matches!((v.blocks)(a.addr().blk), Option::Some(_))
+                        && (v.recs)(a) === Option::Some(atomic_rec<T>())
+                )
+}
+
+// A deposit that owns nothing (`corp.owns`), so that no stored value is
+// lost, or its own owner, by lying at a place that nobody can reach.
+pub logic fn bare<K: ?Send + Corp>(d: <K as Corp>::Stake) -> Prop {
+    forall |l: Loc| !K::owns(d, l)
+}
+
+// The step gives `s`, finds `d` and leaves `left` with `w`. It gets `late`,
+// which came from other threads, and `free`, which did not: whatever deposit
+// lay there, the lender of `x` could have had `free`, and some deposit `e`
+// could lie there afterwards, `d` itself where a `store` may be made.
+pub logic fn step<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    d: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+    e: <K as Corp>::Stake,
+) -> Prop {
+    K::brings(a, w, left)
+        && bare<K>(left)
+        && exchanges<K>(
+            <<K as Corp>::Stake as Charter>::join(s, d),
+            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(free, late), left),
+        )
+        && (
+            free === <<K as Corp>::Stake as Charter>::empty()
+                || (
+                    (exists |u: Word| K::brings(a, u, e))
+                        && (K::overwritten(a) ==> e === d)
+                        && exchanges<K>(
+                            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d),
+                            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, free), e),
+                        )
+                )
+        )
+}
+
+// The rule for a step that finds a number and leaves `next` of it: it holds
+// for every value and deposit that the books allow there.
+pub logic fn steps<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    next: Nat -> Nat,
+) -> Prop {
+    forall |v: Nat|
+        forall |d: <K as Corp>::Stake|
+            forall |m: View|
+                forall |rest: <K as Corp>::Stake|
+                    K::brings(a, Word::Bits(v), d)
+                        ==> K::books(
+                            m,
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d),
+                                rest,
+                            ),
+                        )
+                        ==> step<K>(a, x, s, d, free, late(v)(d), left(v)(d), Word::Bits(next(v)), e(v)(d))
+}
+
+// These rules from what they say, for Corps outside this module.
+pub logic fn bare_of<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(forall |l: Loc| !K::owns(d, l))) -> @(bare<K>(d)) {
+    h
+}
+
+pub logic fn steps_at_of<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    h: @(
+        forall |v: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        matches!((v.blocks)(a.addr().blk), Option::Some(_))
+                            && (v.recs)(a) === Option::Some(atomic_rec<T>())
+                    )
+    ),
+) -> @(steps_at<K, T>(x, a)) {
+    h
+}
+
+// A step that gets nothing except what came from other threads.
+pub logic fn step_late<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    d: <K as Corp>::Stake,
+    late: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+    e: <K as Corp>::Stake,
+    there: @(K::brings(a, w, left)),
+    owns: @(bare<K>(left)),
+    all: @(exchanges<K>(<<K as Corp>::Stake as Charter>::join(s, d), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::empty(), late), left))),
+) -> @(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e)) {
+    let opened: @(unfold!(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e))) = _;
+    opened
+}
+
+// A step that also gets `free`, which nobody else had to finish.
+pub logic fn step_free<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    d: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+    e: <K as Corp>::Stake,
+    u: Word,
+    there: @(K::brings(a, w, left)),
+    owns: @(bare<K>(left)),
+    all: @(exchanges<K>(<<K as Corp>::Stake as Charter>::join(s, d), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(free, late), left))),
+    after: @(K::brings(a, u, e)),
+    same: @(K::overwritten(a) ==> e === d),
+    alone: @(exchanges<K>(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, free), e))),
+) -> @(step<K>(a, x, s, d, free, late, left, w, e)) {
+    let some: @(exists |u: Word| K::brings(a, u, e)) = Exists::Witness(u) @ after;
+    let opened: @(unfold!(step<K>(a, x, s, d, free, late, left, w, e))) = _;
+    opened
+}
+
+pub logic fn steps_of<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    next: Nat -> Nat,
+    h: @(
+        forall |v: Nat|
+            forall |d: <K as Corp>::Stake|
+                forall |m: View|
+                    forall |rest: <K as Corp>::Stake|
+                        K::brings(a, Word::Bits(v), d)
+                            ==> K::books(m, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d), rest))
+                            ==> step<K>(a, x, s, d, free, late(v)(d), left(v)(d), Word::Bits(next(v)), e(v)(d))
+    ),
+) -> @(steps<K>(a, x, s, free, late, left, e, next)) {
+    h
+}
+
+// What a step took from other threads. It can be used once the step's order,
+// or a fence after it, makes sure that what they did is finished.
+#[derive(Phantom, !Discard)]
+pub struct Taken<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O, x: S> {
+    _seal: (),
+}
+
+logic fn apart(n: Nat, v: Nat, h: @(n <= v)) -> @(0 <= v - n) {
+    _
+}
+
+// `v - n` on numbers that wrap at `m`.
+pub logic fn back(v: Nat, n: Nat, m: Nat) -> Nat {
+    if h: decide!(n <= v) {
+        to_nat(v - n) # (apart(n, v, h))
+    } else if h: decide!(n <= v + m) {
+        to_nat(v + m - n) # (apart(n, v + m, h))
+    } else {
+        0
+    }
+}
+
+pub logic fn back_from(v: Nat, n: Nat, m: Nat, h: @(n <= v)) -> @(back(v, n, m) + n === v) {
+    if d: decide!(n <= v) {
+        let e: @(back(v, n, m) === to_nat(v - n) # (apart(n, v, d))) =
+            prove!(_) by |g: Goal| g.simplify(names!(back)).check();
+        _
+    } else {
+        unreachable(_)
+    }
+}
+
+pub logic fn back_round(v: Nat, n: Nat, m: Nat, low: @(v < n), h: @(n <= v + m)) -> @(back(v, n, m) + n === v + m) {
+    if decide!(n <= v) {
+        unreachable(_)
+    } else if d: decide!(n <= v + m) {
+        let e: @(back(v, n, m) === to_nat(v + m - n) # (apart(n, v + m, d))) =
+            prove!(_) by |g: Goal| g.simplify(names!(back)).check();
+        _
+    } else {
+        unreachable(_)
+    }
+}
+
+// The order of the step itself is enough, or nothing was taken.
+#[attr(Erase)]
+pub trusted "An acquire step sees what was finished before the claim was left"
+fn acquired<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, x: S>(t: Taken<S, K, O, x>) -> Holding<S, K, x>
+    needs(@(O::acquires() === true || x === S::empty()));
+
+// A fence after the step.
+pub trusted "A backend makes a fence of it that has this order"
+fn fence_acquiring<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, F: StepOrder, x: S>(
+    order: F,
+    t: Taken<S, K, O, x>,
+) -> Holding<S, K, x>
+    needs(@(F::acquires() === true));
+
+// The unsigned integers that steps count with. They wrap at `modulus`.
+pub trait Counter {
+    logic fn number(v: Snap<Self>) -> Nat;
+
+    logic fn modulus() -> Nat;
+}
+
+impl Counter for usize {
+    logic fn number(v: Snap<usize>) -> Nat {
+        usize::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 64)
+    }
+}
+
+pub trusted "A backend makes one instruction of it, which adds `n` and has this order"
+fn fetch_add<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (
+    l: S,
+    d: S,
+    old: T,
+    got: Holding<S, K, free>,
+    more: Taken<S, K, O, l>,
+)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(), x, s, free, late, left, e,
+                |v: Nat| (v + T::number(snap!(n))) % T::modulus(),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+pub trusted "A backend makes one instruction of it, which subtracts `n` and has this order"
+fn fetch_sub<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (
+    l: S,
+    d: S,
+    old: T,
+    got: Holding<S, K, free>,
+    more: Taken<S, K, O, l>,
+)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(), x, s, free, late, left, e,
+                |v: Nat| back(v, T::number(snap!(n)), T::modulus()),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );

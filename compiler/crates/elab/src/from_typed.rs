@@ -212,6 +212,11 @@ pub struct Env {
     #[serde(default)]
     pub(super) semantic_traits: BTreeSet<String>,
     pub lifted_models: BTreeMap<String, String>,
+    /// The permissions declared for a memory's owner, `R<S: Charter, K:
+    /// Owner<Stake = S>, ..>`, beside the memory primitive's own record.
+    /// Each has a copy at a large carrier, as that record has.
+    #[serde(default)]
+    pub(super) carrier_records: BTreeSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
     /// The models of runtime structs and enums, by the declaration's path:
@@ -542,10 +547,20 @@ impl Env {
         })
     }
 
+    /// Whether a type is declared for a memory's owner, `R<S: Charter, K:
+    /// Owner<Stake = S>, ..>`. A type's bounds are listed without what they
+    /// say of associated types; the core checks each use of the type.
+    fn carrier_first(&self, d: &t::TypedDecl, ps: &[t::TyParam]) -> bool {
+        matches!((self.memory_interface(), ps), (Some(owner), [s, k, ..])
+            if self.carrier(d, s)
+                && k.bounds.iter().any(|b| d.path_of(b.r#trait) == owner))
+    }
+
     fn memory_record(&self, path: &str) -> bool {
         self.memory_bound
             .as_ref()
             .is_some_and(|(_, _, record)| record == path)
+            || self.carrier_records.contains(path)
     }
 
     // Derive the dependency from the memory primitive's signature:
@@ -1364,6 +1379,7 @@ impl Env {
             semantic_access: BTreeSet::new(),
             semantic_traits: BTreeSet::new(),
             lifted_models: BTreeMap::new(),
+            carrier_records: BTreeSet::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
             awaited: BTreeSet::new(),
@@ -1747,18 +1763,26 @@ impl Env {
             }
         }
         env.classify_records(&aggregates);
-        // Only bodyless, erased rules on the primitive's record
-        // can reuse their authority at a concrete semantic carrier.
+        // Only bodyless rules on the primitive's record can reuse their
+        // authority at a concrete semantic carrier.
         for decl in decls {
             let d = decl.borrow();
             let path = d.path_of(d.path);
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.trusted
-                && (f.attrs.erase || f.attrs.erased)
                 && f.body.is_none()
                 && env.carrier_pair(d, &f.type_params).is_some()
             {
                 env.semantic_access.insert(path.to_owned());
+            }
+            if let t::DeclKind::Struct(s) = &d.kind
+                && s.phantom
+                && env.carrier_first(d, &s.type_params)
+                && !env.memory_record(path)
+            {
+                env.lifted_models
+                    .insert(format!("{path}.model"), format!("$semantic.{path}.model"));
+                env.carrier_records.insert(path.to_owned());
             }
         }
         for (d, tr) in &traits {
