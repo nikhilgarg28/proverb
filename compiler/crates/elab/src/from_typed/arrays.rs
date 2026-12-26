@@ -292,9 +292,17 @@ impl AtLengths {
     ) -> Option<AtLengths> {
         let mut moved: Vec<(Along, Tm)> = vec![];
         let mut at = goal;
-        while let Some(e) = find(kern, st, l, at) {
-            moved.push((e, put(st, at, e.t, |st, under| mk::bound(st, 1 + under))));
-            at = put(st, at, e.t, |_, _| e.v);
+        // the lengths that `put` leaves
+        let mut kept: Vec<Tm> = vec![];
+        while let Some(e) = find(kern, st, l, at, &kept) {
+            let next = put(st, at, e.t, |_, _| e.v);
+            if next == at || occurs(st, e.t, next) {
+                kept.push(e.t);
+            }
+            if next != at {
+                moved.push((e, put(st, at, e.t, |st, under| mk::bound(st, 1 + under))));
+                at = next;
+            }
         }
         (!moved.is_empty()).then_some(AtLengths { goal: at, moved })
     }
@@ -309,19 +317,57 @@ impl AtLengths {
 }
 
 /// `t` with `target` replaced where [`parts`] finds it, given the binders of
-/// `t` it is under.
+/// `t` it is under. The condition of `forall j, j < len(xs) ==> P(xs[j])`
+/// stays: it is the proof that `xs[j]` holds, which must be about `len(xs)`.
 fn put(st: &mut Store, t: Tm, target: Tm, by: impl Fn(&mut Store, u32) -> Tm) -> Tm {
-    replace(
-        st,
-        t,
-        &|st, id| lacks(st, id, target),
-        &mut |st, u, under| {
-            if u == target {
-                return Some(by(st, under));
-            }
-            fixes_its_parts(st, u).then_some(u)
-        },
-    )
+    fn go(st: &mut Store, t: Tm, target: Tm, by: &dyn Fn(&mut Store, u32) -> Tm, over: u32) -> Tm {
+        replace(
+            st,
+            t,
+            &|st, id| lacks(st, id, target),
+            &mut |st, u, under| {
+                let under = over + under;
+                if u == target {
+                    return Some(by(st, under));
+                }
+                if fixes_its_parts(st, u) {
+                    return Some(u);
+                }
+                let (domain, body, pi) = match st.tm_view(u) {
+                    View::Pi { domain, body } => (domain, body, true),
+                    View::Lam { domain, body } => (domain, body, false),
+                    _ => return None,
+                };
+                if lacks(st, domain.0, target) || !held_in(st, body) {
+                    return None;
+                }
+                let body = go(st, body, target, by, under + 1);
+                Some(match pi {
+                    true => mk::pi(st, domain, body),
+                    false => mk::lam(st, domain, body),
+                })
+            },
+        )
+    }
+    go(st, t, target, &by, 0)
+}
+
+/// Whether a term in `body` that [`fixes_its_parts`] names the binder that
+/// `body` is directly under.
+fn held_in(st: &mut Store, body: Tm) -> bool {
+    let closed = |st: &Store, id: Id| st.info(id).closed();
+    let mut held = false;
+    replace(st, body, &closed, &mut |st, u, under| {
+        if !fixes_its_parts(st, u) {
+            return None;
+        }
+        replace(st, u, &closed, &mut |st, v, inside| {
+            held |= matches!(st.tm_view(v), View::Bound { i } if i == under + inside);
+            None
+        });
+        Some(u)
+    });
+    held
 }
 
 /// The parts of `t` in which a length may be replaced.
@@ -340,13 +386,14 @@ fn fixes_its_parts(st: &Store, t: Tm) -> bool {
     matches!(head_const(st, t), Some("List.get" | "PSigma.mk"))
 }
 
-/// The first `len(..)` of an array's contents in `t` with no loose binder,
-/// with its length.
+/// The first `len(..)` of an array's contents in `t` with no loose binder
+/// that is not among `kept`, with its length.
 fn find(
     kern: &k::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     t: Tm,
+    kept: &[Tm],
 ) -> Option<Along> {
     // a length is a constant applied to an element type and a list
     let mut lengths = vec![];
@@ -354,6 +401,7 @@ fn find(
         if app(st, t).is_some_and(|(f, _)| app(st, f).is_some())
             && head_const(st, t).is_some()
             && !has_loose(st, t)
+            && !kept.contains(&t)
         {
             lengths.push(t);
         }
