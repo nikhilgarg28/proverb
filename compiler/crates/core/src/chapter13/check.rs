@@ -6235,11 +6235,7 @@ fn mem_op_ok(
 /// then only parameters with no run-time part. An order is a value of a type
 /// parameter of its own. What the step gives is the only part of the result
 /// with bytes.
-fn atomic_ok(
-    op: super::AtomicOp,
-    sig: &FnSig,
-    phantom: &mut dyn FnMut(&Ty) -> bool,
-) -> bool {
+fn atomic_ok(op: super::AtomicOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool) -> bool {
     use super::AtomicOp as A;
     let FnResult::Owned { ty: ret } = &sig.ret else {
         return false;

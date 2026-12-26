@@ -1012,7 +1012,8 @@ impl Lower<'_> {
                 let (t, align) = self.atomic_type(ty);
                 let to = llvm_order(order);
                 let Some(value) = value else {
-                    let found = self.expr(format!("load atomic {t}, ptr {ptr} {to}, align {align}"));
+                    let found =
+                        self.expr(format!("load atomic {t}, ptr {ptr} {to}, align {align}"));
                     self.read_first(&[order]);
                     self.store_old(old, ty, found);
                     return true;

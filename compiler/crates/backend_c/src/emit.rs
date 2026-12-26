@@ -416,7 +416,10 @@ impl Emit<'_> {
         let value = value.map(|v| format!("({ty})({})", self.operand(v)));
         let value = value.unwrap_or_default();
         let Some(old) = old else {
-            self.line(format!("__atomic_store_n({at}, {value}, {});", c_write_order(order)));
+            self.line(format!(
+                "__atomic_store_n({at}, {value}, {});",
+                c_write_order(order)
+            ));
             return;
         };
         let order = c_order(order);
@@ -456,7 +459,9 @@ impl Emit<'_> {
             }
         };
         let old = self.place(old);
-        self.line(format!("{old} = __atomic_{builtin}({at}, {value}, {order});"));
+        self.line(format!(
+            "{old} = __atomic_{builtin}({at}, {value}, {order});"
+        ));
         self.read_first(order, &old);
     }
     fn read_first(&mut self, order: &str, value: &str) {
@@ -667,7 +672,10 @@ impl Emit<'_> {
                 let order = with_failure(*order, *failed);
                 self.line("{");
                 self.depth += 1;
-                self.line(format!("{ty} pv_found = ({ty})({});", self.operand(expected)));
+                self.line(format!(
+                    "{ty} pv_found = ({ty})({});",
+                    self.operand(expected)
+                ));
                 self.line(format!(
                     "{} = __atomic_compare_exchange_n({at}, &pv_found, ({ty})({}), 0, {}, {});",
                     self.place(done),

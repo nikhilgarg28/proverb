@@ -2420,9 +2420,7 @@ impl<'a> Emit<'a> {
                                 crate::items::associated_logical(&reader, id, token)
                             }
                             // a type parameter bound `Logical` (`S: Charter`)
-                            Kind::Param(i) => {
-                                f.generics.get(i as usize).is_some_and(|g| g.logical)
-                            }
+                            Kind::Param(i) => f.generics.get(i as usize).is_some_and(|g| g.logical),
                             _ => false,
                         })
             })
