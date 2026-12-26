@@ -2,12 +2,13 @@
 
 **Every rule in this chapter is from
 [RFC 0090](../design/rfcs/0090-allocators-feed-the-heap.md), which the owner
-accepted on 2026-12-25. None is implemented yet.** Until it is built,
-`env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
-`mem.alloc.sys` and `mem.containers` keep their current text.
-`heap.bytes`, `mem.alloc.arena` and the last paragraph of `perm.fungible.held`
-are as [RFC 0152](../design/rfcs/0152-arenas-over-any-allocator.md) revises
-them.
+accepted on 2026-12-25, and std has the allocators, the arena, `Box` and `Vec`
+of it.** `env.birth` (chapter 82) and chapter 9's rules on allocators and
+containers still have the text from before; RFC 0090 says how each one changes.
+[RFC 0152](../design/rfcs/0152-arenas-over-any-allocator.md) revises `heap.bytes`,
+`mem.alloc.arena`, `heap.grants` and `perm.fungible.held` here, and says how
+`mem.alloc.id`, `mem.alloc.trait`, `mem.alloc.block`, `mem.alloc.ledger` and
+`mem.containers.release` read.
 
 r[env.fresh]
 `foundation::corp::Fresh<a, n, al, from>` is the right to a live block of `n`
@@ -67,11 +68,12 @@ An arena keeps its backing receipt. Lending a free positive interval
 enters an exclusive loan for its exact base and length in the arena's ledger
 `k`, under a number that no loan out has. The receipt for it has the issuer
 `Ledger(k)`. Returning a loan consumes its receipt and uncarved interval
-and clears only that entry. No receipt has both kinds of issuer.
+and clears only that entry. Loans do not overlap, because each one takes its
+`Bytes` out of what the arena holds. No receipt has both kinds of issuer.
 Backing release requires all loans returned and the whole interval rejoined.
 
 `nothing` creates a fresh aligned synthetic identity with a zero-length
-receipt, whose issuer nothing is known of. Only `forget_nothing` retires this
+receipt. Its issuer is not stated, so no allocator accepts it. Only `forget_nothing` retires this
 identity once the interval is uncarved. It cannot be freed, split or joined
 to another interval.
 
@@ -95,7 +97,7 @@ the caller's, returns every other page to `B`, and lends the current page from
 its start again. `finish` needs `k.room === 0`; it returns every page to `B`
 and gives back `B`. `finish_in` does the same for an arena from `start_in`,
 and also gives back its `Raw<page, room>` whole, with a receipt whose issuer
-is `k.source`. `std::alloc::NoPages` is an allocator whose every request
+is `k.source` and bytes whose block alignment is `k.align`. `std::alloc::NoPages` is an allocator whose every request
 fails; its identity is `Issuer::Nobody`, which no receipt names.
 
 r[fn.contract.ambient]
@@ -122,7 +124,7 @@ dividing both the backing block's alignment and the absolute byte offset
 `a.offset + k`. The left part keeps `self.align_at(0)`, the current
 alignment. Byte join requires adjacent positive intervals
 of one backing block, gives the whole the length its caller names, and
-restores the left alignment and common origin.
+restores the left alignment and the alignment of the block.
 
 For two disjoint whole runs of equal length, `move_cells` requires
 `count` equal to that length, an initialized source and an empty destination. It transfers each

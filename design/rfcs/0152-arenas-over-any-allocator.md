@@ -1,6 +1,6 @@
 # RFC 0152: An arena takes its pages from any allocator
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/arenas-over-any-allocator.md
 - **Supersedes:** none
 
@@ -17,13 +17,20 @@ trusted rule about two borrowed Shares now says what is true of any two, and
 the old rule is derived from it. A trait's logical member may name an index
 that the implementation's type fixes.
 
+One more change comes with it. An allocator's identity is an `Issuer`, which
+says whether it is a C allocator or one written in Proverb. RFC 0090 uses an
+`AllocId` with a separate mark.
+
 Accepting this authorizes the new text of `mem.alloc.arena`, `heap.bytes`,
-`perm.fungible.held`, `perm.rules.validate-two.borrowed` and
-`core.check.trait`. RFC 0090 is accepted and stays as it is; where the two
-differ, this one holds.
+`heap.grants`, `perm.fungible.held`, `perm.rules.validate-two.borrowed` and
+`core.check.trait`, and the revisions of chapter 9's rules listed under "Rules
+of chapter 9". RFC 0090 is accepted and stays as it is; where the two differ,
+this one holds.
 
 `std` and the compiler on main already work this way: the build of RFC 0090 (PR
-463) went ahead with the general arena. The examples below were run with the
+463) went ahead with the general arena. That includes one trusted declaration,
+`Share::one_or_two`, which has been on main since 2026-12-25 without an accepted
+RFC that names it. The examples below were run with the
 compiler of PR 723, whose std has the same arena. "Verification" says what each
 run showed.
 
@@ -117,10 +124,18 @@ starts again at that page's beginning. It returns every other page it took to
 holds a whole request, and calls `B` no more. A page of the caller's is kept as
 well, but an arena that has grown past it does not lend it again.
 
+The arena also keeps the buffer of its list of full pages, which is from `B`.
+In an arena over another arena, the pages that the inner one gives up are lent
+again only once the outer one is reset, and that has to wait until the inner one
+ends.
+
 **Proving that nothing is lent.** `reset` and both ways to end need
-`live() === 0`. Code that is generic over `A: Allocator` cannot say what it
-leaves in an arena, because it does not know that `A` is one. Its caller learns
-that nothing is left from `is_unused`, a test of the count at run time.
+`live() === 0`. `alloc` and `free` do not say what they do to `live()`: they are
+the trait's functions, and most code that calls them is generic over the
+allocator and does not know that it is an arena. So once an arena has lent
+anything, `is_unused` is the only way to that proof. It tests the count at run
+time, and a program needs a branch for the answer "no". As the arena is linear,
+that branch can do little but abort.
 
 **The arena owns `B`.** `Box` and `Vec` do not store their allocator and ask for
 it through `needs`. An arena cannot do the same. `Allocator::alloc` has one
@@ -178,7 +193,8 @@ pub struct Lent<k: Asset<Loans>, i: Nat, at: Loc, len: Nat, align: Nat> { ... } 
 `Ledger::lend` enters a loan under a free number, and `Ledger::settle` takes one
 back and shows that it is what the book says. `Receipt::of_loan` makes the
 receipt a borrower gets out of a `Lent`, and `Receipt::into_loan` is the way
-back. The Lean model of the ledger is `lean/Proverb/Machine/Arena.lean`.
+back. Two loans never overlap, but the ledger does not say so. It follows from the
+bytes: an arena can only lend a slice whose `Bytes` it holds.
 
 ### Two borrowed Shares (`perm.rules.validate-two.borrowed`)
 
@@ -229,14 +245,17 @@ known, so they stay arguments of the member.
 |---|---|
 | `mem.alloc.arena` | `litmus/allocator/arena-from-allocator.accept.prvb`, `litmus/allocator/arena-in-arena.accept.prvb`, `litmus/allocator/arena-fixed-size.accept.prvb`, `litmus/allocator/arena-reset.accept.prvb`, `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb`, `litmus/allocator/arena-reset-in-use.reject.prvb`, `litmus/allocator/arena-finish-keeps-page.reject.prvb` |
 | `heap.bytes` | `litmus/allocator/bytes-into-grant.accept.prvb`, `litmus/allocator/arena-slice-to-malloc.reject.prvb`, `litmus/allocator/zero-release.reject.prvb` |
+| `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb` |
 | `perm.fungible.held` | `litmus/perm-fungible/held-values-law.accept.prvb`, `litmus/perm-fungible/held-values-differ.reject.prvb` |
 | `perm.rules.validate-two.borrowed` | `litmus/allocator/borrowed-shares-one-or-two.accept.prvb`, `litmus/allocator/borrowed-shares-may-be-one.reject.prvb` |
-| `core.check.trait` | `litmus/allocator/id-names-type-index.accept.prvb`, `litmus/allocator/id-names-type-index.reject.prvb` |
+| `core.check.trait` | `litmus/allocator/id-names-type-index.accept.prvb`, `litmus/allocator/id-names-argument-index.accept.prvb`, `litmus/allocator/id-names-type-index.reject.prvb` |
 
 `id-names-type-index.reject` shows that two pools with different indices do not
 have one identity. A member that names an index of the trait has no
 example, because the compiler does not support a trait with an index of its own
-yet (`P0300`). The core refuses one, in Lean and in Rust.
+yet (`P0300`). The core refuses one, and
+`lean/Proverb/CoreSpec/KernelLitmus.lean` tests that ("an implementation whose
+witness uses an index only the trait's indices fix").
 
 ## Reworded rules
 
@@ -246,14 +265,27 @@ yet (`P0300`). The core refuses one, in Lean and in Rust.
 
 It names One-or-two where it named Validate-two.
 
+## Rules of chapter 9
+
+RFC 0090 revises these rules of chapter 9, and their text there is still the
+one from before it. With this RFC they read:
+
+| Rule | Revision | Examples |
+|---|---|---|
+| `mem.alloc.id` | An allocator's identity is an `Issuer`: `Direct(id)` for a C source, whose `AllocId` is a constant such as `SYS`, or `Ledger(k)` for an allocator written in Proverb, where `k` is the asset of the ledger it creates. `Nobody` issues nothing: it is the identity of an allocator that never has memory. | `litmus/allocator/page-allocator.accept.prvb`, `litmus/allocator/arena-slice-to-malloc.reject.prvb` |
+| `mem.alloc.trait` | As in RFC 0090, with `logic fn id() -> Issuer`. | `litmus/allocator/page-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
+| `mem.alloc.block` | An allocator written in Proverb gives `Lent<k, i, at, len, align>` in place of `Block`: loan `i` of its ledger. A C allocator's entry is the origin of its `Fresh`. The borrower holds either one in a `Receipt`. | as for `mem.alloc.id` |
+| `mem.alloc.ledger` | The record maps serial numbers to loans, each a location, a length and the alignment of its block. The allocator holds `Ledger<k, out>`; `lend` adds an entry and `settle` removes it. | `litmus/allocator/arena-from-allocator.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb` |
+| `mem.containers.release` | An arena is no example of an allocator whose `free` is a permission step: its `free` lowers a count at run time, so what it lent cannot be released without running code. | none: `Dissolve` is not built |
+
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Arena<k, a, n>` becomes `Arena<k, B>`. `Allocator::id` gives an `Issuer`. In the text of RFC 0090, `mem.alloc.id` and `mem.alloc.trait` read `Issuer` where they said `AllocId`, and `mem.alloc.block` and `mem.alloc.ledger` read `Lent` and `Ledger`. |
+| Types and interfaces | `Arena<k, a, n>` becomes `Arena<k, B>`. `Allocator::id` gives an `Issuer`. |
 | Contracts, logic and proofs | `Bytes::origin` and `Receipt::direct` go. `Receipt::issuer`, `Receipt::align` and `Bytes::block_align` take their place. |
 | Ownership and permissions | An arena owns its page allocator and gives it back. `Share::validate_two` keeps its signature. |
-| Erasure and runtime behavior | Ledger, key and receipts are erased. An allocation compares and adds. A return subtracts one from a count. |
+| Erasure and runtime behavior | Ledger, key and receipts are erased. An allocation takes the remainder of the position by the alignment, which is a mask when the alignment is a known power of two, then compares and adds. A return subtracts one from a count. |
 | Modules, compilation and caching | The arena's state and its proofs do not depend on `B`, so they are checked once. `Arena` names its allocator like every std type (RFC 0139). |
 | C interoperability | A C allocator is `Issuer::Direct` of the `AllocId` that its `Fresh` names. |
 | Diagnostics | None. |
@@ -267,6 +299,17 @@ It names One-or-two where it named Validate-two.
   inside a library call fills the last page, nobody there can hand over
   another, so the call fails.
 - **An arena that takes `B` through `needs`.** See "The arena owns `B`".
+- **`alloc` and `free` of an arena that say what they do to `live()`.** A program
+  that uses one arena by name could then reset it without a test. It needs
+  contracts of an implementation that say more than the trait's, or functions of
+  the arena's own beside the trait's. Containers would still need the test.
+  Functions of its own can be added later.
+- **Keep `AllocId` for every allocator, with a mark on the receipt.** That is
+  RFC 0090's form. Each proof about a receipt then has two facts to carry, and a
+  separate promise is needed that no arena's identity is a C allocator's. With
+  `Issuer` the constructors say it.
+- **Keep the source on `Bytes` too.** Every function that splits, joins or
+  retypes bytes would pass on a fact that only the receipt's holder uses.
 - **One `finish` for both kinds.** It would give an `Option` of the page, and
   every caller would have to handle the case that cannot happen.
 - **Let `reset` give every page back.** Each request would then ask `B` for its
@@ -296,15 +339,22 @@ ends, except Rust, whose borrow of the arena lasts as long as what it lent.
 With the compiler and std of PR 723 (12-26):
 
 - The four new accepting `arena-` examples run and return the numbers they
-  state, up to the exit code's 8 bits.
+  state, up to the exit code's 8 bits. Without its call of `reset`,
+  `arena-reset` returns another number.
 - Every new rejecting example is refused with the error and at the line it
   marks. `arena-slice-to-malloc` is accepted when the slice goes to the arena.
 - The arena's own tests in `compiler/crates/testkit/tests/source-runs/`
   (`arena-pages`, `arena-vec`, `arena-loans`, `arena-on-stack`,
   `arena-on-static`, `arena-in-using`) are part of main's suite.
 
-Not covered: no model relates the arena's code to the Lean ledger, and the
-arena's speed has not been compared with another one.
+Not covered:
+
+- `lean/Proverb/Machine/Arena.lean` models the loans of one block, by byte
+  offset. It has no serial numbers, no growth and no `reset`, and nothing
+  relates it to the arena's code. That code is checked by the compiler against
+  its contracts instead.
+- No test counts the pages that `reset` gives back.
+- The arena's speed has not been compared with another one.
 
 ## Unresolved questions
 

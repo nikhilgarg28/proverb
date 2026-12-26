@@ -2,7 +2,10 @@
 //~ spec: mem.alloc.arena
 //~ rfc: 0152
 
-use std::alloc::{Allocator, Arena};
+use foundation::logical::{Nat, sym, trans};
+use foundation::mem::{Loc, is_pow2};
+use foundation::perm::Fungible;
+use std::alloc::{Allocator, Arena, Issuer, Raw};
 use std::ops::abort;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
@@ -21,6 +24,49 @@ fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc
     sum
 }
 
+// Blocks of at most 4096 bytes.
+struct Pages {}
+
+impl Pages {
+    logic fn id_is() -> @(<Pages as Allocator>::id() === Malloc::id()) {
+        prove!(<Pages as Allocator>::id() === unfold!(<Pages as Allocator>::id()))
+    }
+}
+
+impl Fungible for Pages {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+impl Allocator for Pages {
+    logic fn id() -> Issuer { Malloc::id() }
+
+    fn alloc(&mut self, size: usize, align: usize)
+        -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size
+            && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align))>
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+    {
+        let mut malloc = Malloc {};
+        if size > 4096 { None } else { match malloc.alloc(size, align) {
+            None => None,
+            Some((a, n, raw, h)) => {
+                let from: @(raw.ticket.issuer() === Malloc::id()) = _;
+                let ours: @(raw.ticket.issuer() === <Pages as Allocator>::id()) = trans(from, sym(Pages::id_is()));
+                let sized: @(n === size && raw.bytes.align() >= align) = _;
+                Some((a, n, raw, _))
+            }
+        } }
+    }
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        let ours: @(raw.ticket.issuer() === <Pages as Allocator>::id()) = _;
+        let from: @(raw.ticket.issuer() === Malloc::id()) = trans(ours, Pages::id_is());
+        let mut malloc = Malloc {};
+        malloc.free(raw)
+    }
+}
+
 // 0 + 1 + .. + 299, with every page from `pages`
 fn with<B: Allocator>(pages: B) -> (sum: u32, pages: B) needs(&Heap, &Abort) {
     let (k, arena) = Arena::new(pages);
@@ -31,7 +77,7 @@ fn with<B: Allocator>(pages: B) -> (sum: u32, pages: B) needs(&Heap, &Abort) {
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let (sum, _system) = with(Malloc {});
+    let (sum, _pages) = with(Pages {});
     sum
 }
 

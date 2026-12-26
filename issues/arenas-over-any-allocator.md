@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** nothing; std on main has this arena
-- **Rules:** `mem.alloc.arena`, `heap.bytes`, `perm.fungible.held`, `perm.rules.validate-two.borrowed`, `core.check.trait`
+- **Rules:** `mem.alloc.arena`, `heap.bytes`, `heap.grants`, `mem.alloc.id`, `mem.alloc.trait`, `mem.alloc.block`, `mem.alloc.ledger`, `mem.containers.release`, `perm.fungible.held`, `perm.rules.validate-two.borrowed`, `core.check.trait`
 
 ## Question
 
@@ -31,6 +31,7 @@ Recommendation: accept.
 | A4 | Does an arena own its page allocator, or ask for it through `needs`? | Open. Recommended and built: it owns it |
 | A5 | What does `reset` keep? | Open. Recommended and built: the page it lends from, and the caller's |
 | A6 | How does an arena end that was given a page? | Open. Recommended and built: `finish_in`, which gives the page back; `finish` is refused |
+| A7 | How is an allocator identified? | Open. Recommended and built: by an `Issuer`, in place of RFC 0090's `AllocId` and `direct`; `Bytes` no longer names its source |
 
 ## Log
 
