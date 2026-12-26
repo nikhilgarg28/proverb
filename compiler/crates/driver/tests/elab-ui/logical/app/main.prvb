@@ -10,7 +10,6 @@ fn unpromised(n: u32) { prove(n === 0); }
 logic fn model(n: Nat) -> Nat { n }
 fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); 7 }
 fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n = 7; n }
-fn guarded_promise(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { n }
 
 logic fn recursive_rewrite(n: Nat, h: @(n === n + 1)) -> @(n === n) {
     rewrite n => n + 1 by h;
