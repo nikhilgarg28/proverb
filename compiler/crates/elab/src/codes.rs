@@ -53,6 +53,10 @@ pub const NO_PERMISSION_AT_EXIT: Code = Code(316);
 /// itself in a way proofs cannot follow
 pub const NO_SNAPSHOT: Code = Code(291);
 
+/// `mach.type.arg`: generic code is given a type with a value that holds
+/// typed records among its arguments
+pub const NAMES_RECORDS: Code = Code(336);
+
 /// `mem.block.uninit`: a program that lends the bytes of a mem block that has
 /// none. Erasure reports the other programs that are not built.
 pub const NOT_BUILT: Code = Code(901);
@@ -85,4 +89,5 @@ pub const ALL: &[Code] = &[
     RECURSIVE_PROP,
     NOT_AN_EQUALITY,
     NO_SNAPSHOT,
+    NAMES_RECORDS,
 ];

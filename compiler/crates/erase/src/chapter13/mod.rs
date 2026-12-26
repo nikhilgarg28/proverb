@@ -134,15 +134,15 @@ impl<'p> Checked13<'p> {
         })
     }
 
-    /// Check a program whose holes elaboration's `search` fills, in one
-    /// pass, and write what each resolved to in (`elab.hole`): the program
-    /// left is the one that pass checked.
+    /// Check a program whose holes elaboration's `search` fills, and write
+    /// what each resolved to in (`elab.hole`): the program left is checked
+    /// too.
     pub fn filling(
         st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        Self::filling_parallel(st, program, search, None, 1)
+        Self::filling_after(st, program, search, None)
     }
 
     /// [`Checked13::filling`] on a program after a library checked
@@ -155,18 +155,21 @@ impl<'p> Checked13<'p> {
         search: &dyn c::check::Search,
         library: Option<&c::kernel::LibraryKernel>,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        Self::filling_parallel(st, program, search, library, 1)
+        Self::filling_parallel(st, program, search, c::check::Passes::Two, library, 1)
     }
 
-    /// As filling_after, with a bounded worker count for body checks.
+    /// As filling_after, with a bounded worker count for body checks and
+    /// as many passes over each body as given.
     pub fn filling_parallel(
         st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
+        passes: c::check::Passes,
         library: Option<&c::kernel::LibraryKernel>,
         threads: usize,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let functions = c::check::check_and_fill_indexed(st, program, search, library, threads)?;
+        let functions =
+            c::check::check_and_fill_indexed(st, program, search, passes, library, threads)?;
         Ok(Checked13 {
             st,
             program,

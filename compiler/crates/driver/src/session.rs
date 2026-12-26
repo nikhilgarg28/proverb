@@ -337,7 +337,8 @@ impl Target {
         let threads = pipeline::projection_threads(options.threads, loaded.restored_declarations);
         let reference = crate::build::proof_reference(source, options, timings, st, program);
         let live = self.live.get_or_insert_with(|| Admission {
-            session: LiveSession::with_search(FactSearch, self.library.kernel.as_deref()),
+            session: LiveSession::with_search(FactSearch, self.library.kernel.as_deref())
+                .with_passes(options.passes()),
             unused: Default::default(),
         });
         live.session.start_from(input.logic.take());

@@ -1,4 +1,4 @@
-def wrap_model: @15dcc785 := @5c722f55
+def wrap_model: @7c079c77 := @a51088ca
 
 #[plain]
 struct Pair { a: bool, b: bool }
@@ -70,10 +70,12 @@ fn main(p: &Keeps) -> (result: val bool; pf: Eq.{1} KeepsM (KeepsM.mk p.n model 
     return (copy r; h)
 }
 
-@99866abf := (_: (_: #1) -> #1) -> (_: Layout 9223372036854775807) -> (_: Wrap.snap #3) -> #3
-@e4b8002e := (_: Sort 1) -> @99866abf
-@15dcc785 := (_: Sort 1) -> @e4b8002e
-@3688930a := fun _: Layout 9223372036854775807 => fun _: Wrap.snap #3 => #2 (Wrap.snap.get#v #4 #0)
-@77d97b29 := fun _: (_: #1) -> #1 => @3688930a
-@3ea71494 := fun _: Sort 1 => @77d97b29
-@5c722f55 := fun _: Sort 1 => @3ea71494
+@e0a9cbfd := (_: Layout 9223372036854775807) -> (_: (_: Sort 1) -> ExactType) -> (_: Wrap.snap #4) -> #4
+@15c807a7 := (_: (_: #1) -> #1) -> @e0a9cbfd
+@93277527 := (_: Sort 1) -> @15c807a7
+@7c079c77 := (_: Sort 1) -> @93277527
+@52766b7e := fun _: (_: Sort 1) -> ExactType => fun _: Wrap.snap #4 => #3 (Wrap.snap.get#v #5 #0)
+@2c40f9dc := fun _: Layout 9223372036854775807 => @52766b7e
+@022a5248 := fun _: (_: #1) -> #1 => @2c40f9dc
+@b16143bd := fun _: Sort 1 => @022a5248
+@a51088ca := fun _: Sort 1 => @b16143bd

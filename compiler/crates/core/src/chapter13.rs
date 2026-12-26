@@ -20,6 +20,7 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+mod block;
 pub(crate) mod bodies;
 pub use crate::intern::Name;
 use crate::layered::LayeredVec;
@@ -93,12 +94,12 @@ pub enum TmTree {
     },
     /// A struct value, its fields in declaration order.
     Record {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         values: Vec<TmTree>,
     },
     /// An enum value: the variant and its payload, in order.
     Variant {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         v: String,
         values: Vec<TmTree>,
     },
@@ -109,14 +110,14 @@ pub enum TmTree {
     },
     /// A snapshot type, as a type of the kernel.
     ShapeTy {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
     /// into `r`, a function of the shape's snapshots to types in `Sort u`:
     /// each arm, in variant order, a function of its variant's payload to
     /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
-        s: ShapeTree,
+        s: Arc<ShapeTree>,
         t: Arc<TmTree>,
         r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
@@ -943,36 +944,47 @@ impl<'de> Deserialize<'de> for Listed {
 pub type CaseArm = (Option<Vec<String>>, Stmt);
 
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+/// `block` copies, writes and reads it.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    remote = "Self",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Stmt {
     Var {
         x: String,
         ty: Ty,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Assign {
         p: Place,
         r: RVal,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     LetE {
         x: String,
         ty: LogicalTy,
         value: Tm,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Unpack {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Destruct {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Pack {
         p: Place,
         proofs: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `case o of { V(x..) => s | V => s | .. }`; `h` names the fact in each
@@ -993,6 +1005,7 @@ pub enum Stmt {
         p: Place,
         v: String,
         proof: Tm,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `select o as V(x..) using t as h; s`, by value: `t` fixes that the
@@ -1004,6 +1017,7 @@ pub enum Stmt {
         proof: Tm,
         h: String,
         binds: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Join {
@@ -1011,6 +1025,7 @@ pub enum Stmt {
         listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Jump {
@@ -1025,6 +1040,7 @@ pub enum Stmt {
         exit_listed: Vec<Listed>,
         exit_params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Continue {
@@ -1050,12 +1066,14 @@ pub enum Stmt {
     },
     EndE {
         x: String,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `clear p; s` (RFC 0032): the plain value in `p` ends, and `p` is
     /// moved-out.
     Clear {
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `bind x := p; s`: the logical value in the place `p`, at the type
@@ -1064,6 +1082,7 @@ pub enum Stmt {
     Bind {
         x: String,
         p: Place,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Hold {
@@ -1071,6 +1090,7 @@ pub enum Stmt {
         exclusive: bool,
         p: Place,
         apart: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     HoldCall {
@@ -1080,11 +1100,13 @@ pub enum Stmt {
         largs: Vec<LArg>,
         binds: Vec<String>,
         apart: Vec<Tm>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     Release {
         x: String,
         binds: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
@@ -1095,6 +1117,7 @@ pub enum Stmt {
         x: String,
         key: String,
         facts: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
     /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
@@ -1105,6 +1128,7 @@ pub enum Stmt {
         ty: Ty,
         types: Vec<String>,
         logicals: Vec<String>,
+        #[serde(with = "block::rest_of_block")]
         body: Box<Stmt>,
     },
 }
@@ -1599,11 +1623,13 @@ pub struct EnumDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// A union (`types.union`): its tag is logical, so it has no `case`
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -1626,6 +1652,11 @@ pub struct StructDecl {
     /// Its logical parameters, each with its type over the type parameters
     /// and those before it.
     pub indices: Vec<(String, LogicalTy)>,
+    /// The logical parameters whose types are propositions, which elaboration
+    /// knows from the source: what tells an exact type nothing is a proof
+    /// (`mach.type`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proof_indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1647,11 +1678,13 @@ pub struct StructDecl {
     /// (`core.check.drop-def`).
     #[serde(default)]
     pub drop: Option<String>,
-    /// The inductive type elaboration declares as its structural model
-    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// Its structural model type (`core.syntax.terms`): the inductive type
+    /// that elaboration declares for it, applied to those of its type
+    /// parameters' logical variables (each `a`'s snapshot type `a` and
+    /// model type `a::model`) that its fields' models mention. It is what
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<Tm>,
     /// Its own model, from its `Model` implementation, which replaces the
     /// structural one wherever the struct is modeled
     /// (`types.logical.model.replace`).
@@ -1675,6 +1708,13 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
+    /// The logical parameters that are no proofs, as positions
+    /// (`Kernel.valueArgs`).
+    pub fn values(&self) -> Vec<usize> {
+        let value = |i: &usize| !self.proof_indices.contains(&self.indices[*i].0);
+        (0..self.indices.len()).filter(value).collect()
+    }
+
     /// The number that the struct is declared aligned to, at the type
     /// arguments `types`, where it is known.
     pub fn align_number(&self, types: &[(Name, Ty)]) -> Option<u64> {
@@ -2367,6 +2407,7 @@ mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod exact;
 pub mod fill;
 pub mod founded;
 mod functions;
