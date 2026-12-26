@@ -1,6 +1,6 @@
 # RFC 0147: The kernel checks arithmetic certificates
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/arithmetic-certificates.md
 - **Supersedes:** none
 
