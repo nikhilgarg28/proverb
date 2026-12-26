@@ -5320,12 +5320,12 @@ fn chapter13_checks_unused_initializers() {
     for (src, code) in [
         ("const BAD: u32 = true;", "P0200"),
         ("static BAD: u32 = true;", "P0200"),
-        ("const BAD: u32 = 4u32 / 0u32;", "P0300"),
+        ("const BAD: u32 = 4u32 / 0u32;", "P0207"),
         (
             "#[derive(!Discard)] struct Ticket {} static T: Ticket = Ticket {};",
             "P0227",
         ),
-        ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
+        ("static NONE: u32 = 4u32 / 0u32;", "P0207"),
         ("static mut CELL: u32 = true;", "P0200"),
         ("static X: u32 = 3u32; const Y: u32 = X;", "P0330"),
     ] {
@@ -10744,6 +10744,164 @@ fn logical_constants_in_claim_indices_and_proofs() {
         } else {
             success(result);
         }
+    }
+}
+
+// `const.expr`, `const.eval`: operators in an initializer are worked out when
+// the program is compiled.
+#[test]
+fn constants_compute_with_operators() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+const BLOCK: usize = 4096;
+const MASK: usize = BLOCK - 1;
+const BIG: usize = 1 << 20;
+const PAGES: usize = BIG / BLOCK;
+const ALL: usize = !0;
+const LOW: i32 = -(5 + 3);
+const BYTE: u8 = (BLOCK >> 5) as u8 - 1;
+const WITHIN: bool = 1 < PAGES <= 256 && !(MASK != 4095);
+const GUARDED: bool = LOW == 0 || 40 / LOW == -5;
+const LETTER: u32 = 'a' as u32;
+const TABLE: [u32; 3] = [1 + 1, 2 * 2, LETTER];
+const PAIR: (u8, bool) = (200 + 55, 1 < PAGES);
+const FLIP: i8 = !-128;
+const SHR: i32 = -3 >> 1;
+
+#[derive(Literal)]
+struct Size<T> { wide: T, low: u16 }
+const SIZE: Size<u64> = Size { wide: 1 << 40, low: 256 * 2 - 1 };
+static PAIRS: [u32; 2] = [LETTER * 2, LETTER + 1];
+
+fn mask() -> (r: usize) gives(@(r === 4095)) { MASK }
+fn within(n: usize) -> (r: usize) gives(@(r < BLOCK)) { n % BLOCK }
+
+fn main() -> u32 {
+    let numbers = BIG == 1048576 && ALL == usize::MAX && LOW == -8 && BYTE == 127;
+    let truths = WITHIN && GUARDED && PAIR.1;
+    let rest = PAIR.0 == 255 && FLIP == 127 && SHR == -2 && PAIRS[0] == 194 && PAIRS[1] == 98;
+    let t = TABLE;
+    let table = t[0] == 2 && t[1] == 4 && t[2] == 97;
+    let s = SIZE;
+    let size = s.wide == 1099511627776 && s.low == 511;
+    if numbers && truths && rest && table && size && mask() == 4095 && within(4097) == 1 { 0 } else { 1 }
+}
+",
+    );
+    success(w.run(&["run", "main.prvb"]));
+
+    for (source, code, found) in [
+        (
+            "const A: u8 = 200 + 56;",
+            "P0207",
+            "`200 + 56` is not a value of `u8`",
+        ),
+        (
+            "const A: u8 = 200 + 100 - 100;",
+            "P0207",
+            "`200 + 100` is not a value of `u8`",
+        ),
+        (
+            "const A: usize = 1; const B: usize = A - 2;",
+            "P0207",
+            "less than 0",
+        ),
+        (
+            "const A: i32 = 0; const B: i32 = 5 / A;",
+            "P0207",
+            "a division by 0",
+        ),
+        (
+            "const A: i8 = -128; const B: i8 = A % -1;",
+            "P0207",
+            "the least `i8` divided by -1",
+        ),
+        (
+            "const A: u8 = 256u32 as u8;",
+            "P0207",
+            "out of the range of `u8`",
+        ),
+        (
+            "fn f() -> u32 { 1 } const A: u32 = f() + 1;",
+            "P0330",
+            "a call is not a constant",
+        ),
+        (
+            "const A: u8 = 1u32 + 1;",
+            "P0200",
+            "expected `u8`, found `u32`",
+        ),
+        // reported once, where it stands
+        (
+            "const A: u8 = 200 + 56; const B: u8 = A + 1; const C: u8 = A;",
+            "P0207",
+            "`200 + 56`",
+        ),
+    ] {
+        w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
+        let result = w.run(&["check", "main.prvb"]);
+        let shown = text(&result);
+        assert!(
+            !result.status.success() && shown.contains(found),
+            "{source}\n{shown}"
+        );
+        assert_eq!(shown.matches("error[").count(), 1, "{source}\n{shown}");
+        assert!(shown.contains(code), "{source}\n{shown}");
+    }
+}
+
+// `const.use`: a constant with parts in logical code, and an associated one.
+#[test]
+fn contracts_name_constants_with_parts() {
+    let accepted = "\
+const PRIMES: [u32; 3] = [2, 3, 5];
+const PAIR: (u32, bool) = (3, true);
+const NOTHING: () = ();
+
+#[derive(Literal)]
+struct Size { width: u32, open: bool }
+#[derive(Literal)]
+enum Shape { Empty, Square(u32) }
+const DOOR: Size = Size { width: 90, open: false };
+const TILE: Shape = Shape::Square(4);
+
+fn next(x: usize) -> (r: usize) needs(@(x < usize::MAX)) gives(@(r === x + 1)) { x + 1 }
+fn primes() -> (r: [u32; 3]) gives(@(r === PRIMES)) { PRIMES }
+fn first() -> (r: u32) gives(@(r === PAIR.0)) { PAIR.0 }
+fn nothing() -> (r: ()) gives(@(r === NOTHING)) { NOTHING }
+fn door() -> (r: Size) gives(@(r === DOOR)) { DOOR }
+fn narrow(x: u32) -> (r: u32) needs(@(x < DOOR.width)) gives(@(r === x)) { x }
+fn tile() -> (r: Shape) gives(@(r === TILE)) { TILE }
+
+fn main() -> u32 {
+    let d = door();
+    let same: @(d.width === DOOR.width) = _;
+    let w: @(d.width === 90) = _;
+    if next(6) == 7 && first() == 3 { narrow(89) - 89 } else { 1 }
+}
+";
+    let w = Workspace::new();
+    w.write("main.prvb", accepted);
+    success(w.run(&["run", "main.prvb"]));
+
+    for (from, to) in [
+        ("next(6)", "next(usize::MAX)"),
+        ("{ PRIMES }", "{ [2, 3, 7] }"),
+        ("{ PAIR.0 }", "{ 4 }"),
+        ("{ DOOR }", "{ Size { width: 90, open: true } }"),
+        ("narrow(89)", "narrow(90)"),
+        ("{ TILE }", "{ Shape::Empty }"),
+    ] {
+        assert_eq!(accepted.matches(from).count(), 1, "{from}");
+        w.write("main.prvb", accepted.replace(from, to));
+        let result = w.run(&["check", "main.prvb"]);
+        assert!(
+            !result.status.success() && text(&result).contains("P0312"),
+            "{to}\n{}",
+            text(&result)
+        );
     }
 }
 
