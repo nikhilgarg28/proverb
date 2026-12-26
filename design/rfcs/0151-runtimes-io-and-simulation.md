@@ -54,7 +54,7 @@ std keeps the rest: memory, switching, handles, groups, cancelling, timers. So t
 - An `F` is a fiber that can run and an `Op` an operation that a fiber waits for. Both must be used up. So a policy that drops a fiber or queues it twice doesn't compile, and neither
   does a driver that drops an operation. One can still keep them in a queue forever. `std::fiber::Queue` is such a queue, which needs no memory of its own.
 - A driver may hand an `Op` back, and std does it on a helper thread. So a driver can be tiny, and std can add operations later. What the driver itself opened, such as a connection of a made-up network, can be used only with it. It can be dropped anywhere: outside, the `drop` doesn't wait, and leaves the closing to the runtime's next turn. Otherwise the code that runs the turns could wait for itself.
-- `wait` also collects results that are there already. The scheduler calls it now and then while fibers run, so a busy program still gets its I/O. A `wake()` from another thread is never lost, also if it comes just before the driver sleeps.
+- `wait` also collects results that are there already. The scheduler calls it at the latest after 64 turns while fibers run, so a busy program still gets its I/O. A `wake()` from another thread is never lost, also if it comes just before the driver sleeps.
 - A program with its own loop calls `rt.run_for(Duration::millis(2))` in each frame, or `rt.run_turn()` if its clock stands still during a frame. Both need `&mut Suspend`, so they can't happen inside a lock block. A fiber that computes for longer isn't interrupted.
 - A driver for the real system is made with `&Host`. Otherwise `System::new().now()` would read the clock without `&Clock`.
 

@@ -100,6 +100,28 @@ using fiber::group() as mut g {
 
 Cancelling before the locals are dropped would help the second kind of value and break the first. With this order the program can choose, by where it opens the value.
 
+### No fiber keeps its thread to itself by waiting
+
+A fiber gives its thread up where it waits. But a fiber that finds the next message there each time never has to. So std counts: after 128 waits in a row that found what they wait for, the next one
+first lets the others run. Nothing shows in signatures, since each of these calls lists `&mut Suspend` anyway, and a program can't rely on it that one of them doesn't let others run.
+
+A long computation doesn't wait at all. It calls `yield_now()` now and then, and lists `&mut Suspend` for it:
+
+```proverb-loose
+fn checksum(bytes: &[u8]) -> u32 needs(&mut Suspend) {
+    let mut sum = 0u32;
+    for i in 0..bytes.len() {
+        sum = sum.rotate_left(5).wrapping_add(bytes[i] as u32);
+        if i % 65536 == 65535 { yield_now(); }
+    }
+    sum
+}
+```
+
+The count is of waits and not of time, so a simulated run (0151) can be repeated. In a simulation the seed decides before each wait whether others run first. So a run finds code that relied on the opposite, which 128 waits in a row would hide.
+
+`yield_now` is in `std::task`, with the other functions that threads and fibers share.
+
 ### What a block needs and holds
 
 A group's exit waits, and today an exit can need nothing but what the scope itself gave. So a scope states two more things, as types:
@@ -161,15 +183,27 @@ if let Err(back) = out.send(job) {        // cancelled while sending: here is th
 ### Waiting for the first of several things
 
 ```proverb-loose
-match select(&mut inbox, &mut tick)? {
-    First::A(Some(msg)) => deliver(msg)?,
-    First::A(None) => return Ok(()),
-    First::B(_) => ping()?,
+let mut turns = Turns::new();
+loop {
+    match turns.select((&mut inbox, &mut tick))? {
+        First::A(Some(msg)) => deliver(msg)?,
+        First::A(None) => return Ok(()),
+        First::B(_) => ping()?,
+    }
 }
 ```
 
-A receiver gives an `Option`, which is `None` once nobody can send any more. `select` takes from exactly one and leaves the others alone. If several are ready, the first listed wins, not the one that was ready first. So runs can be
-repeated, and the rare one should be listed first. A receiver that nobody can send to any more is always ready. To go on with the others, a loop has an `Option<Receiver<T>>` and sets it to `None`, which is never ready. Any type can take part through the trait `Source`. `select` tries all, lets each note who waits, tries all again and only then sleeps, so nothing that happens in between is missed. Whoever writes a source changes its state first and wakes after that. If a wake reaches a fiber that has meanwhile taken from another
+`select` takes from exactly one source and leaves the others alone. If several are ready, it takes the one that went longest ago, and `turns` remembers that. If only one is ready, it goes again. So a source that is always ready waits for each other one at most
+once, however busy they are, and runs can still be repeated. Nobody has gone yet in a new `Turns`, and then the order in the tuple decides:
+
+```proverb-loose
+Turns::new().select((&mut answer, &mut limit))?       // once: if both are there, the answer wins
+Turns::new().select((&mut urgent, &mut normal))?      // the same line in a loop: always the urgent one first
+```
+
+The sources stand in one tuple, as the locks do in `(&from, &to).lock()`, so there is one `select` for two to eight of them.
+
+A receiver gives an `Option`, which is `None` once nobody can send any more. Such a receiver is always ready. To go on with the others, a loop has an `Option<Receiver<T>>` and sets it to `None`, which is never ready. Any type can take part through the trait `Source`. `select` tries all, lets each note who waits, tries all again and only then sleeps, so nothing that happens in between is missed. Whoever writes a source changes its state first and wakes after that. If a wake reaches a fiber that has meanwhile taken from another
 source, the next one that waits there is woken in its place.
 
 ### What `Deadlock` covers
@@ -200,6 +234,7 @@ std doesn't use a `drop` where cleanup can fail and that matters. A buffered wri
 | `fiber.run` | `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/one-function-for-both.accept.json`, `litmus-packages/fibers/run-without-suspend.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
 | `fiber.schedule` | `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
 | `fiber.spawn` | `litmus-packages/fibers/fiber-asks-for-a-root.reject.json`, `litmus-packages/fibers/fiber-asks-for-its-starters-thread.reject.json`, `litmus-packages/fibers/fiber-forgotten.reject.json`, `litmus-packages/fibers/fiber-handle-to-a-thread.reject.json`, `litmus-packages/fibers/fiber-on-its-starters-thread.accept.json`, `litmus-packages/fibers/spawn-without-a-scheduler.reject.json`, `litmus-packages/fibers/two-fibers.accept.json` |
+| `fiber.yield` | `litmus-packages/fibers/yield-in-a-lock-block.reject.json`, `litmus-packages/fibers/yield-in-a-long-computation.accept.json`, `litmus-packages/fibers/yield-unmarked.reject.json` |
 | `fiber.group` | `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/group-handle-leaves.reject.json`, `litmus-packages/fibers/group-over-lent-data.accept.json`, `litmus-packages/fibers/group-result-that-must-be-used.reject.json`, `litmus-packages/fibers/group.accept.json`, `litmus-packages/fibers/scoped-group-handle-leaves.reject.json`, `litmus-packages/fibers/value-opened-before-its-group.accept.json` |
 | `fiber.pool` | `litmus-packages/fibers/pool-fiber-asks-for-its-thread.reject.json`, `litmus-packages/fibers/pool-job-shares-without-a-lock.reject.json`, `litmus-packages/fibers/pool.accept.json` |
 | `fiber.memory` | `litmus-packages/fibers/deep-calls-that-wait.accept.json` |
@@ -210,7 +245,8 @@ std doesn't use a `drop` where cleanup can fail and that matters. A buffered wri
 | `cancel.scopes` | `litmus-packages/fibers/time-limit-and-cleanup.accept.json`, `litmus-packages/fibers/time-limit-without-a-clock.reject.json` |
 | `cancel.abort` | `litmus-packages/fibers/end-the-process-if-stuck.accept.json`, `litmus-packages/fibers/end-the-process-unmarked.reject.json` |
 | `select.source` | `litmus-packages/fibers/join-with-a-limit.accept.json`, `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-after-the-senders-are-gone.accept.json`, `litmus-packages/fibers/select-on-a-number.reject.json`, `litmus-packages/fibers/select.accept.json` |
-| `select.first` | `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-after-the-senders-are-gone.accept.json`, `litmus-packages/fibers/select-without-suspend.reject.json`, `litmus-packages/fibers/select.accept.json` |
+| `select.first` | `litmus-packages/fibers/first-answer-wins.accept.json`, `litmus-packages/fibers/own-source.accept.json`, `litmus-packages/fibers/select-after-the-senders-are-gone.accept.json`, `litmus-packages/fibers/select-three.accept.json`, `litmus-packages/fibers/select-without-suspend.reject.json`, `litmus-packages/fibers/select.accept.json` |
+| `select.turns` | `litmus-packages/fibers/select-shares-between-busy-sources.accept.json`, `litmus-packages/fibers/select-urgent-first.accept.json`, `litmus-packages/fibers/select-with-turns-it-cannot-change.reject.json` |
 | `drop.waits` | `litmus-packages/fibers/drop-that-waits-in-a-lock-block.reject.json`, `litmus-packages/fibers/drop-that-waits.accept.json`, `litmus-packages/fibers/value-opened-before-its-group.accept.json`, `litmus-packages/fibers/writer-not-finished.reject.json` |
 | `ops.using.needs` | `litmus-packages/fibers/block-that-waits-holding-suspend.reject.json`, `litmus-packages/fibers/scope-exit-without-what-it-needs.reject.json`, `litmus-packages/fibers/scope-whose-exit-waits.accept.json` |
 
@@ -227,7 +263,7 @@ Nothing here is built. On 2026-12-25 and 26 I ran programs on today's compiler w
 | `?` on a cancelled wait, in a closure and in a function | leaves with the error |
 | a `send` that is cancelled | gives back a value that must be used up; losing it is P0311 |
 | `?` while a `Fiber` handle is held | refused, P0311, which is why groups exist |
-| `select`, and a timer of the user's own as a `Source` | run |
+| `select` over a tuple of any length, by the order of a `Turns`, and a timer of the user's own as a `Source` | run |
 | a writer that must be finished | forgetting it on one way out is P0311 |
 | a `spawn` that fails | the job is handed back and runs |
 
@@ -240,6 +276,7 @@ And these in other languages, on a virtual machine with 4 cores:
 | fibers that move against ones that stay, 8 simulated threads, half busy | the slowest 1% of 20 µs jobs take 26 µs against 87 µs, and 26 µs against 836 µs if one in 1,000 jobs takes 1 ms |
 | adding to a number without and with an uncontended mutex, in Rust | 2.3 ns and 15.5 ns |
 | handing a call to a helper thread and back | about 20 µs |
+| which source `select` takes, in a model: two that are always ready and one that is at every other call, 6,000 calls | 2,250, 2,250 and 1,500 by who went longest ago; 3,000, 3,000 and 0 if it goes on after the one that went last |
 
 Not tried: blocks that state what they need or hold, which today's `Scope` can't say, and everything about real switching.
 
@@ -279,6 +316,9 @@ release. That change is made and proved in the model first.
 - **A value `io` that is passed along, as in Zig.** It picks between threads and fibers explicitly. But every function that reads takes it, and code without it can still block.
 - **Pool fibers that stay where they started.** See the numbers above. One can still have it: `thread::group()` with a `fiber::run` in each thread.
 - **Dropping a cancelled fiber, as Rust does with futures.** Nothing to write, but what it held is gone.
+- **`select` that goes by the order as written.** One source that is always ready would keep the rest from ever being taken. The owner chose it at first and changed it on 2026-12-26.
+- **`select` that picks at random.** It is fair on average, but a program then can't be repeated without the seed, and no source has a limit to how long it waits.
+- **Stopping a fiber that computes, by a signal.** Then other code of its thread could run at any point, also in the middle of a `LocalMutex` block, and `Suspend` would mean nothing.
 - **Reserving the most that a fiber can ever need.** It could then never run out. 100,000 connections that each sometimes use a 64 KB buffer would take 6.4 GB in place of about 0.2 GB.
 - **A run-time check for shared data, as `RefCell` has.** It has no rule against waiting. If a fiber waits while it has the value, the program aborts as soon as another one asks for it.
 
@@ -288,7 +328,8 @@ release. That change is made and proved in the model first.
 - **Java's virtual threads:** the same code for both, at scale, with no mark in signatures.
 - **Rust before 1.0** had both behind one library, and [removed it](https://rust-lang.github.io/rfcs/0230-remove-runtime.html), since every program paid for the choice at each call of I/O and the two didn't fit together.
 - **Trio, Swift and Kotlin:** groups that own their tasks. They can tell an error from a normal return, and cancel only on an error.
-- **Go's `select`** picks at random among those that are ready.
+- **`select` in Go and Tokio** picks at random among those that are ready. Tokio has `biased` for the order as written.
+- **Tokio** gives each task a [budget](https://docs.rs/tokio/latest/tokio/task/coop/index.html) of 128 operations (in version 1.55.0) before it has to let others run. Go can also stop a goroutine that computes, by a signal.
 
 Languages with effect types, such as Koka, Flix and Unison, can show in a type that a function may wait. I know of no language for systems programming that does so and has one set of
 functions for threads and fibers.
@@ -309,5 +350,7 @@ The build, after steps 1 to 5 of RFC 0134:
 4. `fiber::run`, `spawn`, groups and `LocalMutex`.
 5. Cancelling, `select` and pools.
 6. `drop` that waits, after RFC 0049.
+
+Step 5 is tested with a source that is always ready beside others that are so now and then, with a fiber that finds a message at every `recv` beside one that sleeps, in one scheduler and in a scheduler that itself runs in a fiber, and with a request to stop that comes while a fiber lets the others run. Each wait must end after no more turns of the others than the rules allow.
 
 Each step is measured by its slowest 1% and by the memory that it keeps, not only by its average: many fibers that wait and are cancelled, a slow reader behind a fast writer, and more C calls that wait than there are helper threads.

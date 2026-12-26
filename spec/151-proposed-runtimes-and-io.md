@@ -24,7 +24,7 @@ not `Send`, so they stay with their scheduler.
 r[rt.policy]
 ```proverb
 trait Policy<F: ?Send + ?Discard + Runnable>: ?Send {
-    fn ready(&mut self, f: F);                 // `f` was started or woken
+    fn ready(&mut self, f: F);                 // `f` was started or woken, or let the others run
     fn next(&mut self) -> Option<F>;           // the one to run now
     fn end(self, back: &mut Returned<F>);      // every fiber has ended
 }
@@ -42,7 +42,8 @@ queues is an error. One that never gives an `F` out leaves that fiber waiting: i
 `None`, the scheduler waits for the next event. An `F` that belongs to another scheduler goes to
 that one. `std::fiber::Queue<F>` is a queue for policies, with `push_back`, `push_front` and
 `pop_front`. It links the fibers through their own memory, so none of these allocates or fails.
-`end(self, back)` ends a queue and gives `back` what is left in it.
+`end(self, back)` ends a queue and gives `back` what is left in it. std's own policy keeps no
+fiber that can run waiting forever, whatever the others do.
 
 `end` takes the policy apart when every fiber of its scheduler has ended. An `F` that it finds in
 a queue even so belongs to another scheduler of the thread, which cannot have ended before that
@@ -89,8 +90,8 @@ work, such as the `Current` of the thread whose event loop it uses, or `()`.
 `wait` first finishes the operations whose results have come. Then it returns if it finished one,
 if `until` has come, or if a `Waker` was used, and otherwise when one of these happens. It may
 return without a cause. So a `wait` until a time that has passed only collects what is there. The
-scheduler calls it so from time to time while fibers run, and always before it takes it that no
-fiber can run.
+scheduler calls it so at the latest after 64 turns (`rt.own.loop`), and always before it takes it
+that no fiber can run.
 
 A `wake()` is not lost: if no `wait` returns for it at the time, because none has begun or one is
 just returning, the next one returns at once. What a thread did before its `wake()` happens before
@@ -115,11 +116,12 @@ is linear, lacks `Send` and needs `&Spawn`. `rt.start(job)` starts a fiber, as `
 does, and `rt.start_on<t>(job)` one as `fiber::spawn_on<t>` does. `rt.finish()` runs the rest to
 its end, closes what was returned (`rt.io`), ends the policy, and gives back the driver.
 
-A *turn* runs one fiber until it waits or ends. `rt.run_turn() -> bool` collects the I/O that has
-come, takes one turn, and says whether a fiber could run. `rt.run_for(d)` takes turns until none
-can run or `d` has passed on the driver's clock, and collects I/O before the first and in between.
-Neither waits for more. A turn is not cut short, so one of a fiber that computes for long takes as
-long as it takes. A program whose clock stands still during a turn counts turns instead.
+A *turn* runs one fiber until it is set aside, lets the others run (`fiber.yield`, chapter 150) or
+ends. `rt.run_turn() -> bool` collects the I/O that has come, takes one turn, and says whether a
+fiber could run. `rt.run_for(d)` takes turns until none can run or `d` has passed on the driver's
+clock, and collects I/O before the first and in between. Neither waits for more. A turn is not cut
+short, so one of a fiber that computes for long takes as long as it takes. A program whose clock
+stands still during a turn counts turns instead.
 
 `start`, `run_turn`, `run_for` and `finish` borrow what the driver needs. The last three need
 `&mut Suspend`, although only `finish` waits. Other fibers run meanwhile, and a block that holds
@@ -370,7 +372,7 @@ It gives an error for another build, and says so if its run gives another number
 
 Threads of a simulation take turns only where one of them waits, so it finds no error that needs
 two threads to act at once between two waits. Code that runs until another thread changes an
-atomic never ends there.
+atomic never ends there, unless it calls `yield_now` meanwhile.
 
 r[trust.import.roots.direct]
 An import, or another trusted declaration outside std, that by itself has the operating system do

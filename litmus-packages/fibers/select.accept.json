@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::{select, First};\nuse std::time::Interval;\n\nfn next(inbox: &mut Receiver<u32>, tick: &mut Interval) -> Result<Option<u32>, Stop> needs(&mut Suspend) {\n    match select(&mut inbox, &mut tick)? {\n        First::A(Some(msg)) => Ok(Some(msg)),\n        First::A(None) => Err(Stop::Closed),          // nobody can send any more\n        First::B(_) => Ok(None),\n    }\n}\n"
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\nuse std::task::{First, Turns};\nuse std::time::Interval;\n\nfn next(turns: &mut Turns, inbox: &mut Receiver<u32>, tick: &mut Interval) -> Result<Option<u32>, Stop>\n    needs(&mut Suspend)\n{\n    match turns.select((&mut inbox, &mut tick))? {\n        First::A(Some(msg)) => Ok(Some(msg)),\n        First::A(None) => Err(Stop::Closed),          // nobody can send any more\n        First::B(_) => Ok(None),\n    }\n}\n"
   }
 }

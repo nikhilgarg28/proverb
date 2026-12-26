@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** fibers, cancelling, `select`, and cleanup that waits
-- **Rules:** `perm.suspend`, `suspend.primitive`, `suspend.where`, `suspend.foreign`, `fiber.run`, `fiber.spawn`, `fiber.group`, `fiber.pool`, `fiber.memory`, `fiber.local`, `cancel.report`, `select.first`, `drop.waits`, `ops.using.needs`
+- **Rules:** `perm.suspend`, `suspend.primitive`, `suspend.where`, `suspend.foreign`, `fiber.run`, `fiber.spawn`, `fiber.yield`, `fiber.group`, `fiber.pool`, `fiber.memory`, `fiber.local`, `cancel.report`, `select.first`, `select.turns`, `drop.waits`, `ops.using.needs`
 
 ## Question
 
@@ -67,3 +67,20 @@ The owner hasn't seen these before:
     they share among themselves needs no atomics.
 21. A group that is left without `g.wait()` cancels its fibers, on a normal way out as well. The owner chose this. No
     warning is planned, since the compiler doesn't know what a group is.
+
+### 2026-12-26, fairness
+
+The owner asked whether `select` can keep a source waiting forever, and answered two more questions:
+
+1. Of the sources that have something, `select` takes from the one that went longest ago. This replaces answer 10 above. The order as written decides only among those that have not gone yet.
+   So there is no second `select` for a fixed order: a new `Turns` for each call gives that.
+2. A fiber whose waits never have to wait lets the others run after 128 of them in a row, and a function lets a long computation do the same.
+
+Settled while writing it down, and not asked:
+
+3. The sources stand in one tuple, `turns.select((&mut a, &mut b))`. A function has a fixed number of parameters, so without the tuple there would be a `select` for each number of sources.
+4. `yield_now` is in `std::task` and not in `std::fiber`, since a function that calls it may also run on a plain thread, and a target may have no `std::fiber`.
+5. A scheduler that itself runs in a fiber lets the outer fibers run at the latest after 64 of its own turns, and any scheduler looks for finished I/O as often.
+6. In a simulation the seed decides before each wait whether the others run first.
+7. A waiting function that is written outside std counts only where it calls one of std's. One that mostly finds what it waits for before that calls `yield_now` now and then.
+   A function that only counts, as Tokio has, can come later.
