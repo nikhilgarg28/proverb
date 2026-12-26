@@ -1,7 +1,8 @@
 # May a `Relaxed` load see a write that comes later?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner chose 1 on 2026-12-26 (RFC 0163)
 - **Blocks:** atomics whose steps are proved (step 3 of RFC 0134's build)
 - **Rules:** `mach.thread`
 
@@ -33,3 +34,4 @@ Rust's library (ORC11). `mach.thread` excludes only the case where a value comes
 ## Log
 
 - 2026-12-26: found while proving RFC 0134's rules in the Lean model. RFC 0160 describes the gap.
+- 2026-12-26: the owner chose 1 ([record](../design/decisions/relaxed-loads-see-no-later-write.md)). RFC 0163 has the rule.

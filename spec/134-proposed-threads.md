@@ -2,7 +2,8 @@
 
 These rules are from [RFC 0134](../design/rfcs/0134-threads-and-shared-memory.md), which the owner
 accepted on 2026-12-26. What `mach.atomic.step` says of a step that takes something without an
-acquire, and which accesses `corp.apart` compares and asks for, is from [RFC 0160](../design/rfcs/0160-relaxed-steps-that-take.md). None
+acquire, and which accesses `corp.apart` compares and asks for, is from [RFC 0160](../design/rfcs/0160-relaxed-steps-that-take.md),
+and that no step sees a later write is from [RFC 0163](../design/rfcs/0163-relaxed-loads-see-no-later-write.md). None
 is implemented yet. They use closures that list their permissions ([chapter
 133](133-proposed-closure-needs.md)), lifetimes made by `using` ([chapter
 145](145-proposed-block-lifetimes.md)) and the permission `Suspend` of [chapter
@@ -23,8 +24,9 @@ r[mach.thread]
 A program runs on one or more threads that share the memory of chapter 82. Each operation there is
 a step of one thread. Its accesses are *plain*. An *atomic* step (`mach.atomic`) is indivisible.
 Which value an access reads, and which accesses *happen before* which, is what C++20 says of a
-program with the same accesses, where a plain access is a non-atomic one. Beyond C++20, which only
-recommends it, no value comes from a cycle of reads and writes that justify each other. Starting a
+program with the same accesses, where a plain access is a non-atomic one. Beyond C++20, no step sees
+a write that comes later: the order that has each step before the later ones of its thread, and each
+write before the steps that read from it, has no cycle, whatever orders the steps name. Starting a
 thread happens before its first step, and its last step happens before the return of its join.
 
 r[mach.race]
@@ -553,7 +555,9 @@ the value back in an `Err` when there is no memory.
 r[asm.instr.atomic]
 An instruction that reads or writes memory atomically has the contract of one function of
 `foundation::atomic`, its order included, and takes the same claim. Where an instruction set makes
-one ordering stronger than its name says, the contract does not. `pause`-like hints have no
+one ordering stronger than its name says, the contract does not. Where a CPU may do a later store
+before a `Relaxed` read, the read is declared together with a branch that keeps it from that
+(`mach.thread`). `pause`-like hints have no
 contract. Pairs such as `ldxr` and `stxr`, stores that bypass the cache, and atomic accesses to
 parts of a location have no declaration, so asm code cannot use them.
 
