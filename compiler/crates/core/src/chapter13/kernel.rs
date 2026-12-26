@@ -2035,6 +2035,9 @@ pub struct Kernel<'p> {
     /// What the proof search found for the hole it is at, `None` between
     /// holes ([`Kernel::keeping_found`]). No judgement reads it.
     found: RefCell<Option<Found>>,
+    /// What the proof search keeps from one goal to the next
+    /// ([`Kernel::keeping`]). No judgement reads it.
+    kept: RefCell<Kept>,
     /// The images of types found so far, under this `scope`.
     images: Images,
     pub scope: Vec<TyParam>,
@@ -2153,6 +2156,14 @@ fn image_once<T: Copy>(
 /// asked in: a proof, or that it has none.
 type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>;
 
+/// What a proof search keeps between goals, as the type it chose, and the
+/// type parameters that the goals were under.
+#[derive(Default)]
+struct Kept {
+    scope: Vec<TyParam>,
+    by_search: Option<Box<dyn std::any::Any>>,
+}
+
 /// The snapshots of the scalar constants met so far, each built once in the
 /// store numbered `store`. An integer or a `char` carries the proof that it
 /// is in range, which is large next to the constant it is for, and the same
@@ -2217,6 +2228,7 @@ impl<'p> Shared<'_, 'p> {
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
+            kept: RefCell::default(),
             images: Images::default(),
             scope: vec![],
         }
@@ -4266,6 +4278,7 @@ impl<'p> Admission<'p> {
     /// Admit an inductive type that waited, once the definitions it names
     /// are admitted (`core.syntax.decls`).
     pub fn admit_inductive(&mut self, st: &mut Store, i: Inductive) -> Result<(), Unadmitted> {
+        self.0.kept.take();
         self.0
             .with_env(st, |env| env.admit_inductive(i))
             .map_err(Unadmitted::inductive)
@@ -4285,6 +4298,7 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         d: Definition,
     ) -> Result<(), Unadmitted> {
+        self.0.kept.take();
         match &mut *self.0.env.borrow_mut() {
             Ok(env) => env.with_store(st, |env| admit_definition(env, &d, false)),
             Err(e) => Err(Unadmitted::definition(&d.name, e.why.clone(), None)),
@@ -4313,6 +4327,7 @@ impl<'p> Admission<'p> {
             env.end_trial();
         }
         *self.0.tele.borrow_mut() = Telescope::default();
+        self.0.kept.take();
         made
     }
 
@@ -4330,6 +4345,7 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         definition: &Certified,
     ) -> Result<(), Unadmitted> {
+        self.0.kept.take();
         match &mut *self.0.env.borrow_mut() {
             Ok(env) => env.with_store(st, |env| {
                 env.admit_certified(definition)
@@ -4428,6 +4444,7 @@ impl<'p> Kernel<'p> {
             tele: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
+            kept: RefCell::default(),
             images: Images::default(),
             scope: vec![],
         }
@@ -4520,6 +4537,7 @@ impl<'p> Kernel<'p> {
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
             found: RefCell::default(),
+            kept: RefCell::default(),
             images: Images::default(),
             scope,
         }
@@ -4534,6 +4552,23 @@ impl<'p> Kernel<'p> {
         let before = self.found.replace(Some(Found::default()));
         let out = search();
         self.found.replace(before);
+        out
+    }
+
+    /// `search` with what it kept the last time, or with a new `T`: that goes
+    /// when a definition is admitted, and under other type parameters.
+    pub fn keeping<T: Default + 'static, R>(&self, search: impl FnOnce(&mut T) -> R) -> R {
+        let kept = self.kept.take();
+        let same = kept.scope == self.scope;
+        let by_search = kept.by_search.filter(|_| same);
+        let mut mine: Box<T> = by_search
+            .and_then(|kept| kept.downcast().ok())
+            .unwrap_or_default();
+        let out = search(&mut mine);
+        self.kept.replace(Kept {
+            scope: if same { kept.scope } else { self.scope.clone() },
+            by_search: Some(mine),
+        });
         out
     }
 
