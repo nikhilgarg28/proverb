@@ -183,6 +183,7 @@ impl Replay<'_> {
         st: &mut Store,
         base: &Env,
         decls: &[impl std::borrow::Borrow<t::TypedDecl> + Sync],
+        threads: usize,
     ) -> Arc<Env> {
         let (prefix, env) = if let Some(old) = &mut self.cache.previous
             && let Some(stage) = &self.staged
@@ -197,7 +198,7 @@ impl Replay<'_> {
         } else {
             (
                 Box::new(base.clone()),
-                Arc::new(base.clone().source(decls).with_inputs(st, decls)),
+                Arc::new(base.clone().source(decls).with_inputs(st, decls, threads)),
             )
         };
         self.client = Some((prefix, env.clone()));

@@ -330,7 +330,7 @@ fn checked_library(
     String,
 > {
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    let env = Env::on(checked.sigs.target).with(st, &std);
+    let env = Env::on(checked.sigs.target).with_inputs(st, &std, threads);
     let render = |(file, diagnostic): (u32, proverb_syntax::Diagnostic)| {
         let f = &resolved.world.files[file as usize];
         let source = f.source();
@@ -596,7 +596,7 @@ fn assert_replaced(
     let Ok(own) = collect_trees(typed_out::into_shared(resolved, checked)) else {
         unreachable!("every declaration was exported");
     };
-    let env = std_env.clone().source(&own).with_inputs(st, &own);
+    let env = std_env.clone().source(&own).with_inputs(st, &own, threads);
     let whole = after_with_workers(st, &env, &own, library, threads, Some(&identities), None);
     match (whole, output) {
         (Ok((mut program, origins)), Ok(edited)) => {
@@ -618,11 +618,11 @@ fn elaborate_client(
     cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     if let Some(mut replay) = cache {
-        let env = replay.environment(st, std_env, &own);
+        let env = replay.environment(st, std_env, &own, threads);
         return after_with_workers(st, &env, &own, library, threads, identities, Some(replay))
             .map_err(elaboration_stop);
     }
-    let env = std_env.clone().source(&own).with_inputs(st, &own);
+    let env = std_env.clone().source(&own).with_inputs(st, &own, threads);
     after_with_workers(st, &env, &own, library, threads, identities, cache)
         .map_err(elaboration_stop)
 }

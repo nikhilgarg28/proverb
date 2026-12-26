@@ -1402,11 +1402,14 @@ fn check(
     // is still checked normally before we publish any entry.
     if let Some((session, key)) = live.zip(target.key.as_ref()) {
         let state = session.target(key);
+        let headers = Some(&*state.headers);
+        crate::build::check_headers(&input.source, loaded, options, timings, None, headers)?;
         let wanted = crate::session::Wanted::Tests(flags);
         let (verified, functions) = state.check(input, loaded, options, timings, wanted)?;
         target.functions = Some(functions);
         return Ok(verified);
     }
+    crate::build::check_headers(&input.source, loaded, options, timings, None, None)?;
     let mut bridges = Bridges::new(&loaded.tests, &input.program.fns, |_| None)?;
     let checked = crate::build::check_chapter13(
         &input.source,
@@ -1762,8 +1765,7 @@ fn build(
     }));
     timings.mark("runner-lookup");
     let interface = checked.interface();
-    let mut bindings = proverb_codegen::Options::model_memory();
-    bindings.threads = options.threads;
+    let bindings = crate::build::bindings(loaded, options);
     let roots = loaded.tests.roots(checked, tests);
     let prepared = timings
         .measure("test-native-prepare", || {

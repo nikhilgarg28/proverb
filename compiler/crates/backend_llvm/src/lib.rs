@@ -4,7 +4,10 @@ mod llvm;
 mod loops;
 mod lower;
 pub use llvm::llvm_major;
-use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
+use proverb_codegen::{
+    Options, Prepared, Result,
+    native_layout::{StaticPart, layouts, static_parts},
+};
 use proverb_erase::*;
 use std::fmt::Write as _;
 use std::{
@@ -192,24 +195,18 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         }
         let l = &layouts[s.ty.0];
         let mut bytes = vec![0u8; l.size as usize];
-        // Where each operand goes and its type: the elements of an array,
-        // the fields of a struct, or one constant.
-        let parts: Vec<(usize, TypeId)> = match p.types[s.ty.0] {
-            Type::Array(t, n) => (0..n as usize)
-                .map(|i| (i * layouts[t.0].size as usize, t))
-                .collect(),
-            Type::Struct(sid) => p.structs[sid]
-                .fields
-                .iter()
-                .zip(&l.fields)
-                .map(|(f, off)| (*off as usize, f.ty))
-                .collect(),
-            _ => vec![(0, s.ty)],
-        };
         // Addresses (a member table) split the bytes into a
         // packed struct of byte runs and pointers.
         let mut addresses = vec![];
-        for (v, &(at, ty)) in s.init.iter().zip(&parts) {
+        let visit = |at: u32, part: StaticPart<'_>| {
+            let at = at as usize;
+            let (v, ty) = match part {
+                StaticPart::Tag(v) => {
+                    bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+                    return Ok(());
+                }
+                StaticPart::Scalar(ty, v) => (v, ty),
+            };
             let size = layouts[ty.0].size as usize;
             let bits = match v {
                 Operand::U32(n) => u128::from(*n),
@@ -223,16 +220,18 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
                 Operand::Function(f) => {
                     addresses.push((at, format!("@pv_f{f}")));
-                    continue;
+                    return Ok(());
                 }
                 Operand::Address(s) => {
                     addresses.push((at, format!("@pv_s{s}")));
-                    continue;
+                    return Ok(());
                 }
                 _ => return Err("unsupported LLVM static initializer".into()),
             };
             bytes[at..at + size].copy_from_slice(&bits.to_le_bytes()[..size]);
-        }
+            Ok(())
+        };
+        static_parts(p, s, |t| layouts.get(t.0), visit)?;
         let run = |b: &[u8]| {
             (
                 format!("[{} x i8]", b.len()),
@@ -264,8 +263,13 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             .map(|(t, v)| format!("{t} {v}"))
             .collect::<Vec<_>>()
             .join(", ");
+        let kind = if p.writes_static(s) {
+            "global"
+        } else {
+            "constant"
+        };
         ir.push_str(&format!(
-            "@pv_s{id} = internal constant <{{ {types} }}> <{{ {values} }}>, align {}\n",
+            "@pv_s{id} = internal {kind} <{{ {types} }}> <{{ {values} }}>, align {}\n",
             l.align
         ));
     }

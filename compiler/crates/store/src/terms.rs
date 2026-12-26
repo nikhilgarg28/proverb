@@ -244,17 +244,42 @@ impl NodeIndex {
     }
 }
 
+/// Whether `n`'s operands are of the kinds that [`ops`] gives and among the
+/// first `counts` nodes, names and lists. Nearly every node made is one of the
+/// kernel's, and those are not worth a walk over the table.
+fn fits(n: &Node, counts: (u32, u32, u32)) -> bool {
+    let ((len, names, lists), [a, b, c]) = (counts, n.ops);
+    match n.tag {
+        tag::APP | tag::LAM | tag::PI => a < len && b < len && c == 0,
+        tag::LET_E => a < len && b < len && c < len,
+        tag::CONSTANT => a < names && b < lists && c == 0,
+        tag::VAR | tag::NAT => a < names && b == 0 && c == 0,
+        _ => fits_table(n, counts),
+    }
+}
+
+/// [`fits`], by the table alone.
+fn fits_table(n: &Node, (len, names, lists): (u32, u32, u32)) -> bool {
+    let Some(kinds) = ops(n.tag) else {
+        return false;
+    };
+    kinds.iter().zip(n.ops).all(|(k, o)| match k {
+        Op::Id(_) => o < len,
+        Op::Sym => o < names,
+        Op::List | Op::Ids(_) => o < lists,
+        Op::Bool => o <= 1,
+        Op::Unused => o == 0,
+        Op::Num => true,
+    })
+}
+
 impl Node {
-    /// Whether a store with these counts of nodes, names and lists has all
-    /// that this node names.
-    fn within(&self, (nodes, names, lists): (u32, u32, u32)) -> bool {
-        let kinds = ops(self.tag).into_iter().flatten();
-        kinds.zip(self.ops).all(|(kind, o)| match kind {
-            Op::Id(_) => o < nodes,
-            Op::Sym => o < names,
-            Op::List | Op::Ids(_) => o < lists,
-            Op::Unused | Op::Num | Op::Bool => true,
-        })
+    fn from_bytes(b: &[u8; 16]) -> Node {
+        let word = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        Node {
+            tag: word(0),
+            ops: [word(4), word(8), word(12)],
+        }
     }
 
     fn bytes(&self) -> [u8; 16] {
@@ -622,15 +647,10 @@ impl Frozen {
     pub fn lists(&self) -> u32 {
         self.l.lists as u32
     }
-    fn counts(&self) -> (u32, u32, u32) {
-        (self.len(), self.names(), self.lists())
-    }
     fn node(&self, i: u32) -> Node {
-        let at = self.l.node_data + 16 * i as usize;
-        Node {
-            tag: self.word(at),
-            ops: [self.word(at + 4), self.word(at + 8), self.word(at + 12)],
-        }
+        let at = self.start + self.l.node_data + 16 * i as usize;
+        let node = self.bytes[at..].first_chunk().expect("checked when read");
+        Node::from_bytes(node)
     }
     fn name_range(&self, i: u32) -> std::ops::Range<usize> {
         let end = self.word(self.l.name_ends + 4 * i as usize) as usize;
@@ -929,67 +949,62 @@ fn next_serial() -> u64 {
     NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// What a store may sit over: a frozen store read from a file, or a store
-/// sealed in memory (itself over a base, so stores layer: a library's file,
-/// a program's terms, one declaration's).
-#[derive(Clone)]
-enum Base {
-    Frozen(Arc<Frozen>),
-    Sealed(Arc<Store>),
+/// What a store sits over: a library's file, then stores sealed in memory
+/// (a program's terms, one declaration's), each over all before it.
+#[derive(Clone, Default)]
+struct Below {
+    file: Option<Arc<Frozen>>,
+    sealed: Vec<Arc<Store>>,
+    /// How many nodes, names and lists these hold.
+    counts: (u32, u32, u32),
 }
 
-impl Base {
-    fn node(&self, i: u32) -> Node {
-        match self {
-            Base::Frozen(f) => f.node(i),
-            Base::Sealed(s) => s.node(Id(i)),
+/// Where the thing of a number is: at a place in a store sealed in memory, or
+/// in the file.
+enum At<'a> {
+    Sealed(&'a Store, usize),
+    File(&'a Frozen),
+}
+
+impl Below {
+    /// Where the `i`th of the things that `of` counts is, one of these.
+    fn at(&self, i: u32, of: impl Fn(&(u32, u32, u32)) -> u32) -> At<'_> {
+        for s in self.sealed.iter().rev() {
+            if let Some(i) = i.checked_sub(of(&s.below.counts)) {
+                return At::Sealed(s, i as usize);
+            }
         }
+        At::File(self.file.as_ref().expect("an id of this store"))
     }
-    fn info(&self, i: u32) -> Info {
-        match self {
-            Base::Frozen(f) => f.infos[i as usize],
-            Base::Sealed(s) => s.info(Id(i)),
-        }
-    }
-    fn name(&self, i: u32) -> &str {
-        match self {
-            Base::Frozen(f) => f.name(i),
-            Base::Sealed(s) => s.name(Sym(i)),
-        }
-    }
-    fn list(&self, i: u32) -> Vec<u32> {
-        match self {
-            Base::Frozen(f) => f.list(i),
-            Base::Sealed(s) => s.items(List(i)),
-        }
-    }
+
+    /// The node `n`. It is not under its parts, and nearly every node that a
+    /// program makes has a new one, so few are looked up in the file.
     fn find_node(&self, n: &Node) -> Option<u32> {
-        match self {
-            Base::Frozen(f) => f.find_node(n),
-            Base::Sealed(s) => s.find_node(n),
+        let mut counts = self.counts;
+        for s in self.sealed.iter().rev() {
+            if !fits(n, counts) {
+                return None;
+            }
+            counts = s.below.counts;
+            if let Some(i) = s.index.get(&s.nodes, counts.0, n) {
+                return Some(i);
+            }
         }
+        (self.file.as_ref().filter(|_| fits(n, counts)))?.find_node(n)
     }
+
     fn find_name(&self, name: &str) -> Option<u32> {
-        match self {
-            Base::Frozen(f) => f.find_name(name),
-            Base::Sealed(s) => s.find_name(name),
-        }
+        let mut sealed = self.sealed.iter().rev();
+        sealed
+            .find_map(|s| s.name_index.get(name).copied())
+            .or_else(|| self.file.as_ref()?.find_name(name))
     }
+
     fn find_list(&self, items: &[u32]) -> Option<u32> {
-        match self {
-            Base::Frozen(f) => f.find_list(items),
-            Base::Sealed(s) => s.find_list(items),
-        }
-    }
-    /// Its lineage, bottom layer first.
-    fn lineage(&self, out: &mut Vec<Layer>) {
-        match self {
-            Base::Frozen(f) => out.push(Layer {
-                serial: f.serial,
-                counts: f.counts(),
-            }),
-            Base::Sealed(s) => s.lineage_into(out),
-        }
+        let mut sealed = self.sealed.iter().rev();
+        sealed
+            .find_map(|s| s.list_index.get(items).copied())
+            .or_else(|| self.file.as_ref()?.find_list(items))
     }
 }
 
@@ -1019,13 +1034,7 @@ impl Copying {
 pub struct Store {
     /// Which store this is ([`Layer`]).
     serial: u64,
-    base: Option<Base>,
-    /// The base's counts of nodes, names and lists.
-    base_counts: (u32, u32, u32),
-    /// The file at the bottom, if there is one, and how many nodes it has.
-    /// Most terms are the library's, however many layers are over it.
-    frozen: Option<Arc<Frozen>>,
-    frozen_nodes: u32,
+    below: Below,
     /// The layers that this one took in when it was sealed ([`Store::seal`]).
     merged: Vec<Layer>,
     nodes: Vec<Node>,
@@ -1042,10 +1051,7 @@ impl Default for Store {
     fn default() -> Store {
         Store {
             serial: next_serial(),
-            base: None,
-            base_counts: (0, 0, 0),
-            frozen: None,
-            frozen_nodes: 0,
+            below: Below::default(),
             merged: Vec::new(),
             nodes: Vec::new(),
             infos: Vec::new(),
@@ -1072,29 +1078,28 @@ impl Store {
 
     /// The layers of this store, bottom first, this store's own last.
     pub fn lineage(&self) -> Vec<Layer> {
-        let mut out = vec![];
-        self.lineage_into(&mut out);
-        out
-    }
-
-    fn lineage_into(&self, out: &mut Vec<Layer>) {
-        if let Some(b) = &self.base {
-            b.lineage(out);
-        }
-        out.extend(&self.merged);
-        out.push(Layer {
-            serial: self.serial,
-            counts: self.counts(),
+        let file = self.below.file.iter().map(|f| Layer {
+            serial: f.serial,
+            counts: (f.len(), f.names(), f.lists()),
         });
+        let sealed = self.below.sealed.iter().map(|s| &**s);
+        let own = |s: &Store| Layer {
+            serial: s.serial,
+            counts: s.counts(),
+        };
+        let stores = sealed.chain([self]);
+        file.chain(stores.flat_map(|s| s.merged.iter().copied().chain([own(s)])))
+            .collect()
     }
 
     /// An empty store over the frozen store `base`.
     pub fn over(base: Arc<Frozen>) -> Store {
         Store {
-            base_counts: base.counts(),
-            frozen_nodes: base.len(),
-            frozen: Some(base.clone()),
-            base: Some(Base::Frozen(base)),
+            below: Below {
+                counts: (base.len(), base.names(), base.lists()),
+                file: Some(base),
+                sealed: vec![],
+            },
             ..Store::default()
         }
     }
@@ -1102,11 +1107,11 @@ impl Store {
     /// An empty store over `base`, sealed: what `base` holds keeps its
     /// ids, and what this store adds is numbered after them.
     pub fn over_sealed(base: Arc<Store>) -> Store {
+        let mut below = base.below.clone();
+        below.counts = base.counts();
+        below.sealed.push(base);
         Store {
-            base_counts: base.counts(),
-            frozen_nodes: base.frozen_nodes,
-            frozen: base.frozen.clone(),
-            base: Some(Base::Sealed(base)),
+            below,
             ..Store::default()
         }
     }
@@ -1116,11 +1121,10 @@ impl Store {
     /// layers and not on one for each edit. Every id keeps its meaning, and
     /// the lineage still names every layer.
     pub fn seal(mut self) -> Arc<Store> {
-        while let Some(Base::Sealed(below)) = &self.base
-            && below.size() < 4 * self.size()
-        {
-            let Some(Base::Sealed(below)) = self.base.take() else {
-                unreachable!("just matched");
+        loop {
+            let size = self.size();
+            let Some(below) = (self.below.sealed).pop_if(|top| top.size() < 4 * size) else {
+                return Arc::new(self);
             };
             let above = std::mem::take(&mut self);
             self = Arc::try_unwrap(below).unwrap_or_else(|shared| shared.copied());
@@ -1133,7 +1137,6 @@ impl Store {
             self.serial = above.serial;
             self.append(above);
         }
-        Arc::new(self)
     }
 
     /// How much this layer holds itself.
@@ -1141,14 +1144,11 @@ impl Store {
         self.nodes.len() + self.names.len() + self.lists.len()
     }
 
-    /// A copy of a sealed layer, over the same base.
+    /// A copy of a sealed layer, over the same ones.
     fn copied(&self) -> Store {
         Store {
             serial: self.serial,
-            base: self.base.clone(),
-            base_counts: self.base_counts,
-            frozen: self.frozen.clone(),
-            frozen_nodes: self.frozen_nodes,
+            below: self.below.clone(),
             merged: self.merged.clone(),
             nodes: self.nodes.clone(),
             infos: self.infos.clone(),
@@ -1167,7 +1167,7 @@ impl Store {
         self.infos.append(&mut above.infos);
         self.names.append(&mut above.names);
         self.lists.append(&mut above.lists);
-        self.index.extend(&self.nodes, self.base_counts.0, from);
+        self.index.extend(&self.nodes, self.below.counts.0, from);
         self.name_index.extend(above.name_index);
         self.list_index.extend(above.list_index);
     }
@@ -1177,58 +1177,34 @@ impl Store {
     /// offsets. Append them to the original store once all workers let go.
     /// A retained snapshot or a different parent leaves the layers intact.
     pub fn rejoin(&mut self, parent: Arc<Store>) -> bool {
-        match &self.base {
-            Some(Base::Sealed(base)) if Arc::ptr_eq(base, &parent) => {}
-            _ => return false,
-        }
-        self.base = None;
-        match Arc::try_unwrap(parent) {
-            Ok(mut original) => {
-                original.append(std::mem::take(self));
-                *self = original;
-                true
-            }
+        let Some(_) = (self.below.sealed).pop_if(|top| Arc::ptr_eq(top, &parent)) else {
+            return false;
+        };
+        let mut original = match Arc::try_unwrap(parent) {
+            Ok(store) => store,
             Err(shared) => {
-                self.base = Some(Base::Sealed(shared));
-                false
+                self.below.sealed.push(shared);
+                return false;
             }
-        }
+        };
+        original.append(std::mem::take(self));
+        *self = original;
+        true
     }
 
-    /// How many nodes, names and lists the store holds, with its base's.
+    /// How many nodes, names and lists it holds, those below it included.
     fn counts(&self) -> (u32, u32, u32) {
+        let (nodes, names, lists) = self.below.counts;
         (
-            self.base_counts.0 + self.nodes.len() as u32,
-            self.base_counts.1 + self.names.len() as u32,
-            self.base_counts.2 + self.lists.len() as u32,
+            nodes + self.nodes.len() as u32,
+            names + self.names.len() as u32,
+            lists + self.lists.len() as u32,
         )
     }
 
-    // Each thing is in one layer only, and mostly it was made not long ago.
-    // So the search begins with this layer.
-
-    fn find_node(&self, n: &Node) -> Option<u32> {
-        if let Some(own) = self.index.get(&self.nodes, self.base_counts.0, n) {
-            return Some(own);
-        }
-        // What stands on something of this layer is not below it.
-        let base = self.base.as_ref().filter(|_| n.within(self.base_counts));
-        base?.find_node(n)
-    }
-
-    fn find_name(&self, name: &str) -> Option<u32> {
-        let own = self.name_index.get(name).copied();
-        own.or_else(|| self.base.as_ref()?.find_name(name))
-    }
-
-    fn find_list(&self, items: &[u32]) -> Option<u32> {
-        let own = self.list_index.get(items).copied();
-        own.or_else(|| self.base.as_ref()?.find_list(items))
-    }
-
-    /// How many nodes the store holds, with its base's.
+    /// How many nodes the store holds, those below it included.
     pub fn len(&self) -> u32 {
-        self.base_counts.0 + self.nodes.len() as u32
+        self.counts().0
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1237,39 +1213,49 @@ impl Store {
 
     /// The interned name `s`.
     pub fn sym(&mut self, s: &str) -> Sym {
-        if let Some(i) = self.find_name(s) {
+        if let Some(&i) = self.name_index.get(s) {
             return Sym(i);
         }
-        let i = self.base_counts.1 + self.names.len() as u32;
+        if let Some(i) = self.below.find_name(s) {
+            return Sym(i);
+        }
+        let (_, i, _) = self.counts();
         self.names.push(s.into());
         self.name_index.insert(s.into(), i);
         Sym(i)
     }
 
     pub fn name(&self, s: Sym) -> &str {
-        let (_, base, _) = self.base_counts;
-        match &self.base {
-            Some(b) if s.0 < base => b.name(s.0),
-            _ => &self.names[(s.0 - base) as usize],
+        if let Some(own) = s.0.checked_sub(self.below.counts.1) {
+            return &self.names[own as usize];
+        }
+        match self.below.at(s.0, |counts| counts.1) {
+            At::Sealed(store, i) => &store.names[i],
+            At::File(file) => file.name(s.0),
         }
     }
 
     /// The interned list `items`.
     pub fn list(&mut self, items: &[u32]) -> List {
-        if let Some(i) = self.find_list(items) {
+        if let Some(&i) = self.list_index.get(items) {
             return List(i);
         }
-        let i = self.base_counts.2 + self.lists.len() as u32;
+        if let Some(i) = self.below.find_list(items) {
+            return List(i);
+        }
+        let (_, _, i) = self.counts();
         self.lists.push(items.into());
         self.list_index.insert(items.into(), i);
         List(i)
     }
 
     pub fn items(&self, l: List) -> Vec<u32> {
-        let (_, _, base) = self.base_counts;
-        match &self.base {
-            Some(b) if l.0 < base => b.list(l.0),
-            _ => self.lists[(l.0 - base) as usize].to_vec(),
+        if let Some(own) = l.0.checked_sub(self.below.counts.2) {
+            return self.lists[own as usize].to_vec();
+        }
+        match self.below.at(l.0, |counts| counts.2) {
+            At::Sealed(store, i) => store.lists[i].to_vec(),
+            At::File(file) => file.list(l.0),
         }
     }
 
@@ -1282,46 +1268,15 @@ impl Store {
         self.mk_node(v.node())
     }
 
-    /// Whether `n`'s operands are of their kinds and in this store: what
-    /// [`Self::fits_table`] says without `items`. Nearly every node made is
-    /// one of the kernel's, and those are not worth a walk over the table.
-    fn fits(&self, n: &Node) -> bool {
-        let (len, names, lists) = self.counts();
-        let [a, b, c] = n.ops;
-        match n.tag {
-            tag::APP | tag::LAM | tag::PI => a < len && b < len && c == 0,
-            tag::LET_E => a < len && b < len && c < len,
-            tag::CONSTANT => a < names && b < lists && c == 0,
-            tag::VAR | tag::NAT => a < names && b == 0 && c == 0,
-            _ => self.fits_table(n, false),
-        }
-    }
-
-    /// Whether `n`'s operands are of the kinds that [`ops`] gives and in this
-    /// store; for a list of ids, whether its items are, when `items` is set.
-    fn fits_table(&self, n: &Node, items: bool) -> bool {
-        let (len, names, lists) = self.counts();
-        let Some(kinds) = ops(n.tag) else {
-            return false;
-        };
-        if n.tag == tag::CASES && n.ops[2] < lists && self.items(List(n.ops[2])).is_empty() {
-            return false;
-        }
-        kinds.iter().zip(n.ops).all(|(k, o)| match k {
-            Op::Id(s) => o < len && (!items || sort(self.node(Id(o)).tag) == Some(*s)),
-            Op::Sym => o < names,
-            Op::List => o < lists,
-            Op::Ids(s) => {
-                o < lists
-                    && (!items
-                        || self
-                            .items(List(o))
-                            .iter()
-                            .all(|&c| c < len && sort(self.node(Id(c)).tag) == Some(*s)))
-            }
-            Op::Bool => o <= 1,
-            Op::Unused => o == 0,
-            Op::Num => true,
+    /// Whether the nodes that `n` names are of the sorts that [`ops`] gives.
+    fn sorted(&self, n: &Node) -> bool {
+        let is = |id: u32, of: Sort| sort(self.node(Id(id)).tag) == Some(of);
+        ops(n.tag).is_some_and(|kinds| {
+            kinds.iter().zip(n.ops).all(|(k, o)| match k {
+                Op::Id(of) => is(o, *of),
+                Op::Ids(of) => self.items(List(o)).iter().all(|&id| is(id, *of)),
+                _ => true,
+            })
         })
     }
 
@@ -1332,19 +1287,20 @@ impl Store {
     /// # Panics
     /// When an operand is not of its kind or not in the store.
     pub fn mk_node(&mut self, n: Node) -> Id {
-        assert!(self.fits(&n), "a part of a term from another store");
-        debug_assert!(
-            self.fits_table(&n, true),
-            "a part of a term of the wrong sort"
+        let counts = self.counts();
+        assert!(fits(&n, counts), "a part of a term from another store");
+        assert!(
+            n.tag != tag::CASES || !self.items(List(n.ops[2])).is_empty(),
+            "a match without cases"
         );
-        let (base, _, _) = self.base_counts;
-        if let Some(i) = self.find_node(&n) {
+        debug_assert!(self.sorted(&n), "a part of a term of the wrong sort");
+        if let Some(i) = self.below.find_node(&n) {
             return Id(i);
         }
-        if let Some(own) = self.index.get_or_add(&self.nodes, base, &n) {
+        if let Some(own) = self.index.get_or_add(&self.nodes, self.below.counts.0, &n) {
             return Id(own);
         }
-        let i = base + self.nodes.len() as u32;
+        let (i, _, _) = counts;
         let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
@@ -1366,29 +1322,23 @@ impl Store {
 
     /// What the term `id` holds.
     pub fn info(&self, id: Id) -> Info {
-        if id.0 < self.frozen_nodes
-            && let Some(frozen) = &self.frozen
-        {
-            return frozen.infos[id.0 as usize];
+        if let Some(own) = id.0.checked_sub(self.below.counts.0) {
+            return self.infos[own as usize];
         }
-        let (base, _, _) = self.base_counts;
-        match &self.base {
-            Some(b) if id.0 < base => b.info(id.0),
-            _ => self.infos[(id.0 - base) as usize],
+        match self.below.at(id.0, |counts| counts.0) {
+            At::Sealed(store, i) => store.infos[i],
+            At::File(file) => file.infos[id.0 as usize],
         }
     }
 
     /// The node of `id`.
     pub fn node(&self, id: Id) -> Node {
-        if id.0 < self.frozen_nodes
-            && let Some(frozen) = &self.frozen
-        {
-            return frozen.node(id.0);
+        if let Some(own) = id.0.checked_sub(self.below.counts.0) {
+            return self.nodes[own as usize];
         }
-        let (base, _, _) = self.base_counts;
-        match &self.base {
-            Some(b) if id.0 < base => b.node(id.0),
-            _ => self.nodes[(id.0 - base) as usize],
+        match self.below.at(id.0, |counts| counts.0) {
+            At::Sealed(store, i) => store.nodes[i],
+            At::File(file) => file.node(id.0),
         }
     }
 
@@ -1628,15 +1578,11 @@ impl Store {
     /// The stored form of the whole store, its base's terms included, at
     /// their ids. The same store gives the same bytes.
     pub fn write(&self) -> Vec<u8> {
-        let (base, names, lists) = self.base_counts;
+        let (nodes, names, lists) = self.counts();
         let name_of = |i: u32| self.name(Sym(i)).as_bytes().to_vec();
-        let all_names: Vec<Vec<u8>> = (0..names + self.names.len() as u32).map(name_of).collect();
-        let all_lists: Vec<Vec<u32>> = (0..lists + self.lists.len() as u32)
-            .map(|i| self.items(List(i)))
-            .collect();
-        let all_nodes: Vec<Node> = (0..base + self.nodes.len() as u32)
-            .map(|i| self.node(Id(i)))
-            .collect();
+        let all_names: Vec<Vec<u8>> = (0..names).map(name_of).collect();
+        let all_lists: Vec<Vec<u32>> = (0..lists).map(|i| self.items(List(i))).collect();
+        let all_nodes: Vec<Node> = (0..nodes).map(|i| self.node(Id(i))).collect();
         let name_bytes: usize = all_names.iter().map(Vec::len).sum();
         let list_items: usize = all_lists.iter().map(Vec::len).sum();
         let bits = [
@@ -1740,23 +1686,15 @@ mod tests {
     /// both sides of each count.
     #[test]
     fn operands_are_checked_as_the_table_says() {
-        let mut below = Store::new();
-        let nat = below.constant("Nat", &[1]);
-        below.app(nat, nat);
-        let mut st = Store::over_sealed(Arc::new(below));
-        let x = st.constant("x", &[1, 2]);
-        st.lam(x, x);
-        let (nodes, names, lists) = st.counts();
-        let counts = [nodes, names, lists];
-        let mut tried: Vec<u32> = counts.iter().flat_map(|&n| [n - 1, n]).collect();
-        tried.extend([0, 1, u32::MAX]);
+        let counts = (5, 7, 9);
+        let tried = [0, 1, 4, 5, 6, 7, 8, 9, u32::MAX];
         for tag in 0..=u32::from(u8::MAX) {
-            for &a in &tried {
-                for &b in &tried {
-                    for &c in &tried {
+            for a in tried {
+                for b in tried {
+                    for c in tried {
                         let ops = [a, b, c];
                         let n = Node { tag, ops };
-                        assert_eq!(st.fits(&n), st.fits_table(&n, false), "{n:?}");
+                        assert_eq!(fits(&n, counts), fits_table(&n, counts), "{n:?}");
                     }
                 }
             }
@@ -1991,12 +1929,7 @@ mod tests {
             lineages.push(now);
         }
         assert_eq!(merged.lineage().len(), 202);
-        let mut layers = 0;
-        let mut below = &merged.base;
-        while let Some(Base::Sealed(s)) = below {
-            layers += 1;
-            below = &s.base;
-        }
+        let layers = merged.below.sealed.len();
         assert!(layers <= 6, "{layers} layers");
         assert_eq!(merged.write(), flat.write());
         assert!((0..flat.len()).all(|i| merged.info(Id(i)) == flat.info(Id(i))));

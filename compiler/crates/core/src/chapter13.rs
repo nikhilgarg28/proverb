@@ -469,6 +469,59 @@ pub enum Const {
     },
 }
 
+/// What a static starts with: a constant expression, evaluated
+/// (`const.expr`). It holds data only, and its type gives the types of its
+/// parts (`CoreSpec.Datum`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Datum {
+    Const {
+        c: Const,
+    },
+    /// A tuple's components or a struct's fields, in the type's order.
+    Fields {
+        xs: Vec<Datum>,
+    },
+    /// A variant of an enum or a union, with its payload.
+    Variant {
+        v: String,
+        xs: Vec<Datum>,
+    },
+    Array {
+        xs: Vec<Datum>,
+    },
+    /// An array of one value at every index.
+    Repeated {
+        x: Box<Datum>,
+    },
+    /// Data written in the module `m`, as a constant of that module is: it
+    /// builds the sealed structs of `m` (`core.check.sealed`).
+    Within {
+        m: String,
+        x: Box<Datum>,
+    },
+}
+
+impl Datum {
+    pub fn str(value: impl Into<String>) -> Datum {
+        Datum::Const {
+            c: Const::Str {
+                value: value.into(),
+            },
+        }
+    }
+
+    /// The text of a string literal's static.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Datum::Const {
+                c: Const::Str { value },
+            } => Some(value),
+            _ => None,
+        }
+    }
+}
+
 /// `p` of `core.syntax.places`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -768,14 +821,17 @@ pub enum RVal {
 }
 
 /// A place a join point or loop lists (`CoreSpec.Syntax.Listed`), `x -> v`:
-/// the variable `var` names the place's content in the join's body. Where
-/// every arrival leaves the place one value, `x -> v := t` defines the
-/// variable as that value, and each arrival's content must convert to it
-/// (`core.check.join`). It is written as the pair `[x, v]`, or `[x, v, t]`
-/// when defined.
+/// the variable `var` names the place's content in the join's body. The
+/// place is the local `place`, or with `fields` the field below it they lead
+/// to, `x.f -> v`: the rest of the local keeps what it holds at the
+/// statement. Where every arrival leaves the place one value, `x -> v := t`
+/// defines the variable as that value, and each arrival's content must
+/// convert to it (`core.check.join`). It is written as the pair `[x, v]`, or
+/// `[x, v, t]` when defined, with `[x, f..]` for `x` where there are fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub place: String,
+    pub fields: Vec<String>,
     pub var: String,
     pub value: Option<Tm>,
 }
@@ -784,9 +840,32 @@ impl From<(String, String)> for Listed {
     fn from((place, var): (String, String)) -> Listed {
         Listed {
             place,
+            fields: vec![],
             var,
             value: None,
         }
+    }
+}
+
+impl Listed {
+    /// The place that is listed.
+    pub fn at(&self) -> Place {
+        let x = self.place.clone();
+        self.fields
+            .iter()
+            .fold(Place::Loc { x }, |p, f| Place::Field {
+                p: Box::new(p),
+                f: f.clone(),
+            })
+    }
+
+    /// The place as printed, `x.f`.
+    pub fn shown(&self) -> String {
+        let steps: Vec<&str> = std::iter::once(&self.place)
+            .chain(&self.fields)
+            .map(String::as_str)
+            .collect();
+        steps.join(".")
     }
 }
 
@@ -795,49 +874,63 @@ impl Serialize for Listed {
         use serde::ser::SerializeTuple;
         if terms::as_ids() {
             // every field, in a format that is not self-describing
-            return (&self.place, &self.var, &self.value).serialize(s);
+            return (&self.place, &self.fields, &self.var, &self.value).serialize(s);
         }
-        match &self.value {
-            None => {
-                let mut t = s.serialize_tuple(2)?;
-                t.serialize_element(&self.place)?;
-                t.serialize_element(&self.var)?;
-                t.end()
-            }
-            Some(v) => {
-                let mut t = s.serialize_tuple(3)?;
-                t.serialize_element(&self.place)?;
-                t.serialize_element(&self.var)?;
-                t.serialize_element(v)?;
-                t.end()
-            }
+        let mut t = s.serialize_tuple(2 + usize::from(self.value.is_some()))?;
+        if self.fields.is_empty() {
+            t.serialize_element(&self.place)?;
+        } else {
+            let path: Vec<&String> = std::iter::once(&self.place).chain(&self.fields).collect();
+            t.serialize_element(&path)?;
         }
+        t.serialize_element(&self.var)?;
+        if let Some(v) = &self.value {
+            t.serialize_element(v)?;
+        }
+        t.end()
     }
 }
 
 impl<'de> Deserialize<'de> for Listed {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Listed, D::Error> {
         if terms::as_ids() {
-            let (place, var, value) = <(String, String, Option<Tm>)>::deserialize(d)?;
-            return Ok(Listed { place, var, value });
+            let (place, fields, var, value) = Deserialize::deserialize(d)?;
+            return Ok(Listed {
+                place,
+                fields,
+                var,
+                value,
+            });
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Path {
+            Local(String),
+            Field(Vec<String>),
         }
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Form {
-            Pair(String, String),
-            Defined(String, String, Tm),
+            Pair(Path, String),
+            Defined(Path, String, Tm),
         }
-        Ok(match Form::deserialize(d)? {
-            Form::Pair(place, var) => Listed {
-                place,
-                var,
-                value: None,
-            },
-            Form::Defined(place, var, t) => Listed {
-                place,
-                var,
-                value: Some(t),
-            },
+        let (path, var, value) = match Form::deserialize(d)? {
+            Form::Pair(path, var) => (path, var, None),
+            Form::Defined(path, var, t) => (path, var, Some(t)),
+        };
+        let mut fields = match path {
+            Path::Local(x) => vec![x],
+            Path::Field(path) => path,
+        };
+        if fields.is_empty() {
+            return Err(serde::de::Error::custom("a listed place names no local"));
+        }
+        let place = fields.remove(0);
+        Ok(Listed {
+            place,
+            fields,
+            var,
+            value,
         })
     }
 }
@@ -1364,6 +1457,27 @@ pub enum MemOp {
     /// part.
     EnterInline,
     LeaveInline,
+    /// The bytes of a mem block that a claim gives the right to, and back
+    /// (`mem.block.raw`): the block's pointer for its first byte's, and the
+    /// other way round. Neither has a run-time effect.
+    InlineBytes,
+    InlineBlock,
+    /// The storage of a `static mut` (`static.mut.handle`), whose place each
+    /// takes by `&`: mark the storage as held and tell whether it was free,
+    /// give its address, and mark it free again. A static's value does not
+    /// say what its storage holds, so a write to it through its address
+    /// contradicts no borrow.
+    StaticMark,
+    StaticStorage,
+    StaticUnmark,
+}
+
+impl MemOp {
+    /// The operation hands out the bytes of a mem block, so that a program is
+    /// not built if it does so to a block that has none (`mem.block.uninit`).
+    pub fn lends_bytes(self) -> bool {
+        matches!(self, MemOp::EnterInline | MemOp::InlineBytes)
+    }
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -1798,14 +1912,17 @@ pub enum BoundDecl {
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
-/// initializer is a constant. A string literal is a static of type `str`
+/// initializer is data. A string literal is a static of type `str`
 /// with no name in the source (`Kernel.StaticDecl`).
+///
+/// The type of a `static mut` is the one of its place, a `StaticMut<T>`
+/// ([`kernel::Kernel::static_mut_of`]), and its initializer is of type `T`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaticDecl {
     pub name: String,
     pub ty: Ty,
-    pub init: Const,
+    pub init: Datum,
     #[serde(default)]
     pub mutable: bool,
 }
@@ -1867,7 +1984,7 @@ impl Program {
         logic.with_store(st, |env| {
             let mut defs = std::mem::take(&mut out.definitions).into_vec();
             for d in &mut defs {
-                if env.is_proposition(&d.r#type)? {
+                if env.is_proof(d)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }

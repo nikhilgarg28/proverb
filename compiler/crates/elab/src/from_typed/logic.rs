@@ -7948,19 +7948,80 @@ impl Types<'_> {
         self.static_decl(self.d.path_of(x))
     }
 
-    /// What logic reads a static as whose initializer is `init`, of the type
-    /// `ty`. It never changes, so that is its literal.
-    pub(super) fn static_value(&self, ty: t::TyId, init: &t::Expr) -> Option<c::TmTree> {
-        match (&init.kind, self.d.ty(ty)) {
-            (t::ExprKind::Lit(t::Lit::Int(digits)), t::Ty::Int(i)) => {
+    /// The snapshot of a constant expression, evaluated (`const.expr`): what
+    /// logic reads a static as that starts with it, since a static never
+    /// changes.
+    pub(super) fn static_value(&self, e: &t::Expr) -> R<c::TmTree> {
+        use t::ExprKind as K;
+        let all = |es: &[t::Expr]| {
+            es.iter()
+                .map(|e| self.static_value(e))
+                .collect::<R<Vec<_>>>()
+        };
+        Ok(match &e.kind {
+            K::Lit(t::Lit::Int(digits)) if let t::Ty::Int(i) = self.d.ty(e.ty) => {
                 let (width, signed) = self.int(*i);
-                Some(t_::int_const(digits.parse().ok()?, width, signed))
+                let Ok(value) = digits.parse() else {
+                    return unsupported(e.node, "an integer literal beyond 128 bits");
+                };
+                t_::int_const(value, width, signed)
             }
-            (t::ExprKind::Lit(t::Lit::Bool(b)), _) => {
-                Some(t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[]))
+            K::Lit(t::Lit::Bool(b)) => t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[]),
+            K::Lit(t::Lit::Char(scalar)) => t_::char_const(u128::from(*scalar)),
+            K::Lit(t::Lit::Unit) => t_::c("PUnit.unit", &[1]),
+            K::Tuple(es) if es.is_empty() => t_::c("PUnit.unit", &[1]),
+            K::Tuple(es) => c::TmTree::Record {
+                s: self.snapshot_shape(e.node, e.ty)?,
+                values: all(es)?,
+            },
+            K::Struct { fields, base: None } => {
+                let s = self.snapshot_shape(e.node, e.ty)?;
+                let Some(parts) = self.env.fields_of(&s) else {
+                    return unsupported(e.node, "a struct of this type");
+                };
+                let values = parts
+                    .iter()
+                    .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
+                        Some((_, x)) => self.static_value(x),
+                        None => unsupported(e.node, "a struct with a field left out"),
+                    })
+                    .collect::<R<_>>()?;
+                c::TmTree::Record { s, values }
             }
-            _ => None,
-        }
+            K::Variant { variant, fields } => c::TmTree::Variant {
+                s: self.snapshot_shape(e.node, e.ty)?,
+                v: variant.clone(),
+                values: all(fields)?,
+            },
+            K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => {
+                t_::array_of(self.snapshot_type(e.node, *elem)?, all(es)?)
+            }
+            K::Repeat { value, len } => t_::array_repeated(
+                self.snapshot_type(e.node, value.ty)?,
+                len_tm(len),
+                self.static_value(value)?,
+            ),
+            _ => return unsupported(e.node, "this static initializer"),
+        })
+    }
+
+    /// The value of the `static mut` named `x`, of type `ty`
+    /// ([`c::kernel::static_mut_value`]).
+    pub(super) fn static_mut_value(
+        &self,
+        at: t::NodeId,
+        ty: t::TyId,
+        x: &str,
+    ) -> Option<c::TmTree> {
+        let s = self.snapshot_shape(at, ty).ok()?;
+        let fields: Vec<_> = (self.env.fields_of(&s)?.into_iter())
+            .map(|(_, field)| {
+                let first =
+                    (self.env.variants_of(&field)).and_then(|vs| Some(vs.first()?.0.clone()));
+                (field, first)
+            })
+            .collect();
+        Some(c::kernel::static_mut_value(s, fields, x))
     }
 
     /// The snapshot of a run-time place a signature names.
@@ -10665,6 +10726,7 @@ impl Types<'_> {
         }
         let mut adapter = (with_body && self.env.restated.contains(path)).then(|| {
             Box::new(super::restate::logical(
+                self.env,
                 path,
                 &binders,
                 &domains,

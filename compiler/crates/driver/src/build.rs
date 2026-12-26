@@ -306,20 +306,6 @@ pub(crate) fn finish_chapter13_check(
         eprintln!("{}", crate::denied_warnings(warnings));
         return Err(Failure::reported());
     }
-    // a build binds each import to its C symbol (`emit`); a test build
-    // does not yet
-    if options.test_build
-        && let Some((file, span)) = source.unbound_import
-    {
-        let d = proverb_syntax::Diagnostic::new(
-            proverb_elab::codes::NOT_YET,
-            "the compiler cannot translate a trusted C import without a validated runtime binding yet",
-            span,
-            "trusted declaration",
-        );
-        pipeline::report(&loaded.files, [(file, &d)], options.json);
-        return Err(Failure::reported());
-    }
     Ok(())
 }
 
@@ -342,7 +328,7 @@ pub(crate) fn unsupported(
 
 /// Each import block against its header, with the target's C compiler
 /// (`trust.import.check`).
-fn check_headers(
+pub(crate) fn check_headers(
     source: &Chapter13Source,
     loaded: &Metadata,
     options: &Options,
@@ -492,25 +478,16 @@ fn build(
     let entry = entry.transpose()?;
     #[cfg(jit)]
     let program = match entry {
-        Some(entry) if options.jit => link_in_memory(
-            &verified,
-            entry,
-            &source.imports,
-            loaded,
-            options,
-            timings,
-            live,
-        )?,
+        Some(entry) if options.jit => {
+            link_in_memory(&verified, entry, loaded, options, timings, live)?
+        }
         _ => None,
     };
     #[cfg(not(jit))]
     let program = None;
     let artifact = match program {
         Some(program) => Some(program),
-        None => {
-            let (target, imports) = (toolchain, &source.imports);
-            emit(&verified, entry, loaded, options, timings, target, imports)?.map(Artifact::File)
-        }
+        None => emit(&verified, entry, loaded, options, timings, toolchain)?.map(Artifact::File),
     };
     if let Some(path) = &options.trust_report {
         // Write only after the selected artifact passed backend validation.
@@ -531,7 +508,6 @@ fn build(
 fn link_in_memory(
     verified: &proverb_codegen::VerifiedProgram,
     entry: proverb_codegen::Entry<'_>,
-    imports: &[(String, String)],
     loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
@@ -546,7 +522,7 @@ fn link_in_memory(
     let db = loaded.cache.as_ref().and_then(|cache| cache.database());
     let threads = proverb_work::workers(options.threads);
     let started = std::time::Instant::now();
-    let entry = (entry.function(), imports);
+    let entry = (entry.function(), &loaded.imports[..]);
     let program = resources.link(db, verified, entry, &native, threads, timings);
     timings.add("jitter-program", started.elapsed().as_secs_f64() * 1000.);
     program
@@ -639,6 +615,14 @@ fn chapter13_report(
     })
 }
 
+/// The bindings of a build or a test build. An imported function is the
+/// C function its header declares, found when linking (`trust.import`).
+pub fn bindings(loaded: &Metadata, options: &Options) -> proverb_codegen::Options {
+    let mut bindings = proverb_codegen::Options::model_memory().with_imports(&loaded.imports);
+    bindings.threads = options.threads;
+    bindings
+}
+
 /// The backend half of a build: an IR program, and its entry for an
 /// executable, to the requested artifact.
 fn emit(
@@ -648,7 +632,6 @@ fn emit(
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
-    imports: &[(String, String)],
 ) -> Result<Option<PathBuf>> {
     if options.mode == Mode::Check || options.ahead {
         return Ok(None);
@@ -665,8 +648,7 @@ fn emit(
                 .map_err(backend_error)?;
             timings.measure("write-artifact", || scratch.write("program.h", header))?
         } else {
-            let mut bindings = proverb_codegen::Options::model_memory().with_imports(imports);
-            bindings.threads = options.threads;
+            let bindings = bindings(loaded, options);
             // An executable has what `main` reaches, and what C can call.
             let roots = entry.map(|entry| {
                 let exported = verified.exported_slots().iter().copied();

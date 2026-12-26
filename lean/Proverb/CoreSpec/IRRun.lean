@@ -281,18 +281,6 @@ def placeOf (P : IProgram) (fr : Frame) (p : IPlace) : M (Loc × IType) := do
     | _, _ => stuck "a projection the place's type does not have"
   pure (l, t)
 
-/-- The type of a constant operand. -/
-def constType (P : IProgram) : IOperand → Option IType
-  | .u32 _ => some .u32
-  | .integer w s _ => some (.int w s)
-  | .bool _ => some .bool
-  | .char _ => some .char
-  | .unit => some .unit
-  | .function _ | .address _ => some (.ptr .unit)
-  | .sizeOf _ | .alignOf _ => some (usize P)
-  | .isPointer _ => some .bool
-  | .read _ => none
-
 /-- An operand's image, and its type. -/
 def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
   | .read p => do
@@ -350,6 +338,21 @@ def null : M Loc := do
   let l ← alloc 0
   modify fun h => { h with nullBlock := some l.block }
   return l
+
+/-- The bytes of variant `v` of the enum or union `n`, from its payload's. -/
+def enumImage (P : IProgram) (n : String) (v : Nat) (parts : List Image) : M Image := do
+  let ly ← lay P (.enum n)
+  let some offs := ly.variants[v]? | stuck "no such variant"
+  -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
+  -- body reads and writes it as one. A union stores none, nor does an
+  -- enum stored as a pointer.
+  if P.untagged.contains n then return assemble ly.size (parts.zip offs)
+  if let some none_ := ly.null then
+    if v == none_ then
+      let p ← null
+      return scalar (.ptr p.block p.off) ly.size
+    return assemble ly.size (parts.zip offs)
+  pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
 
 def isNull (p : Loc) : M Bool := return (← get).nullBlock == some p.block && p.off == 0
 
@@ -500,20 +503,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let ly ← lay P (.struct n)
     let parts ← os.mapM fun o => return (← operand P fr o).1
     pure (assemble ly.size (parts.zip ly.fields))
-  | .enum n v os => do
-    let ly ← lay P (.enum n)
-    let some offs := ly.variants[v]? | stuck "no such variant"
-    let parts ← os.mapM fun o => return (← operand P fr o).1
-    -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
-    -- body reads and writes it as one. A union stores none, nor does an
-    -- enum stored as a pointer.
-    if P.untagged.contains n then return assemble ly.size (parts.zip offs)
-    if let some none_ := ly.null then
-      if v == none_ then
-        let p ← null
-        return scalar (.ptr p.block p.off) ly.size
-      return assemble ly.size (parts.zip offs)
-    pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
+  | .enum n v os => do enumImage P n v (← os.mapM fun o => return (← operand P fr o).1)
   | .address p => do let (l, _) ← placeOf P fr p; pure (scalar (.ptr l.block l.off) (ptrBytes P))
   | .array os => do
     let parts ← os.mapM fun o => return (← operand P fr o).1
@@ -638,39 +628,42 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
 
 end
 
-/-- Store every static before the run starts: its initializer's operands
-one after another (one constant, or the bytes of a text). One may hold the
-address of another, or its own, so all have their place first. -/
+/-- The bytes a static of type `t` starts with. -/
+partial def initImage (P : IProgram) (t : IType) : IInit → M Image
+  | .value (.address x) => do
+    let some l := (← get).statics.lookup x | stuck s!"no static {x}"
+    return scalar (.ptr l.block l.off) (ptrBytes P)
+  | .value o => do
+    let fr : Frame := { locals := #[], types := #[] }
+    return (← operand P fr o).1
+  | .parts xs => do
+    let ly ← lay P t
+    match t with
+    | .struct n => do
+      let some fs := P.structs.lookup n | stuck s!"no struct {n}"
+      if fs.length != xs.length then stuck "a static with other than its struct's fields"
+      let parts ← (xs.zip fs).mapM fun (x, f) => initImage P f.2 x
+      return assemble ly.size (parts.zip ly.fields)
+    | .array e n => do
+      if n != xs.length then stuck "a static with other than its array's elements"
+      return ((← xs.mapM (initImage P e)).foldl (· ++ ·) #[])
+    | _ => stuck "a static with parts its type does not have"
+  | .variant v xs => do
+    let .enum n := t | stuck "a static with a variant its type does not have"
+    let some vs := P.enums.lookup n | stuck s!"no enum {n}"
+    let some (_, ts) := vs[v]? | stuck "no such variant"
+    if ts.length != xs.length then stuck "a static with other than its variant's payload"
+    enumImage P n v (← (xs.zip ts).mapM fun (x, u) => initImage P u x)
+
+/-- Store every static before the run starts. One may hold the address of
+another, or its own, so all have their place first. -/
 def allocStatics (P : IProgram) : M Unit := do
   P.statics.forM fun (name, t, _) => do
     let l ← alloc (← size P t)
     modify fun h => { h with statics := h.statics ++ [(name, l)] }
-  P.statics.forM fun (name, _, init) => do
-    let static (x : String) : M Loc := do
-      let some l := (← get).statics.lookup x | stuck s!"no static {x}"
-      pure l
-    let l ← static name
-    let mut off := 0
-    for o in init do
-      let some ct := constType P o | stuck "a static initialized by a read"
-      let ly ← lay P ct
-      off := (off + ly.align - 1) / ly.align * ly.align
-      let img ← match o with
-        | .integer w _ v => pure (scalar (.int v) (w / 8))
-        | .u32 n => pure (scalar (.int n) 4)
-        | .bool b => pure (scalar (.bool b) 1)
-        | .char c => pure (scalar (.char c) 4)
-        | .function g => pure (scalar (.fn g []) (ptrBytes P))
-        | .address x => do
-          let l ← static x
-          pure (scalar (.ptr l.block l.off) (ptrBytes P))
-        -- A witness in a member table.
-        | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P))
-        | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P))
-        | .isPointer t => pure (scalar (.bool (isPointer P t)) 1)
-        | _ => pure #[]
-      writeImage (offsetBy l off) img
-      off := off + ly.size
+  P.statics.forM fun (name, t, init) => do
+    let some l := (← get).statics.lookup name | stuck s!"no static {name}"
+    writeImage l (← initImage P t init)
 
 /-- The scalars of a value of type `t`, in order: what `core-run` prints. -/
 partial def cells (P : IProgram) (t : IType) (img : Image) : M (List Cell) := do

@@ -210,6 +210,13 @@ fn check_types(
     Ok(())
 }
 
+fn differs(s: &Static) -> String {
+    format!(
+        "{}: static initializer length differs from its type",
+        s.name
+    )
+}
+
 fn verify_program(
     p: &Program,
     threads: usize,
@@ -313,20 +320,21 @@ fn verify_program(
             }
             return Ok(());
         }
-        // A static holds closed constants: one scalar, the elements of an
-        // array, or the fields of a struct, each a constant or the address of
-        // a function or static (a member table of a shared generic body).
+        // A static holds closed constants: each scalar in it is a constant or
+        // the address of a function or static (a member table of a shared
+        // generic body).
         if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
             return Err(format!(
                 "{}: static initializer is not a closed constant",
                 s.name
             ));
         }
-        match p.types[s.ty.0] {
-            Type::Array(t, n) => constants.initializer(s, std::iter::repeat_n(t, n as usize)),
-            Type::Struct(i) => constants.initializer(s, p.structs[i].fields.iter().map(|f| f.ty)),
-            _ => constants.initializer(s, std::iter::once(s.ty)),
+        let mut rest = (s.init.iter(), s.variants.iter());
+        constants.initializer(s, s.ty, &mut rest)?;
+        if rest.0.next().is_some() || rest.1.next().is_some() {
+            return Err(differs(s));
         }
+        Ok(())
     })?;
     // Keep the original diagnostic order.
     proverb_work::try_for_each_index(functions, threads, |job| {
@@ -495,27 +503,46 @@ impl Verify<'_> {
             ))
         }
     }
-    fn initializer(&self, s: &Static, parts: impl ExactSizeIterator<Item = TypeId>) -> Result<()> {
-        if s.init.len() != parts.len() {
-            return Err(format!(
-                "{}: static initializer length differs from its type",
-                s.name
-            ));
-        }
-        for (value, part) in s.init.iter().zip(parts) {
-            let Operand::Address(id) = *value else {
-                self.expect(self.operand(value)?, part)?;
-                continue;
-            };
-            self.static_ty(id)?;
-            let byte = Type::Integer {
-                bits: 8,
-                signed: false,
-            };
-            let bytes =
-                matches!(self.p.types[part.0], Type::Pointer(t) if self.p.types[t.0] == byte);
-            if !bytes {
-                return Err("the address of a static is a byte pointer".into());
+    /// Check the part of the static `s` of type `t` against the scalars and
+    /// the variants that are left.
+    fn initializer(
+        &self,
+        s: &Static,
+        t: TypeId,
+        rest: &mut (std::slice::Iter<'_, Operand>, std::slice::Iter<'_, usize>),
+    ) -> Result<()> {
+        match self.p.types[t.0] {
+            Type::Array(t, n) => {
+                for _ in 0..n {
+                    self.initializer(s, t, rest)?;
+                }
+            }
+            Type::Struct(i) => {
+                for f in &self.p.structs[i].fields {
+                    self.initializer(s, f.ty, rest)?;
+                }
+            }
+            Type::Enum(i) => {
+                let v = *rest.1.next().ok_or_else(|| differs(s))?;
+                let v = (self.p.enums[i].variants.get(v))
+                    .ok_or_else(|| format!("{}: static initializer has no such variant", s.name))?;
+                for t in &v.fields {
+                    self.initializer(s, *t, rest)?;
+                }
+            }
+            _ => {
+                let o = rest.0.next().ok_or_else(|| differs(s))?;
+                let Operand::Address(id) = *o else {
+                    return self.expect(self.operand(o)?, t);
+                };
+                self.static_ty(id)?;
+                let byte = Type::Integer {
+                    bits: 8,
+                    signed: false,
+                };
+                if !matches!(self.p.types[t.0], Type::Pointer(t) if self.p.types[t.0] == byte) {
+                    return Err("the address of a static is a byte pointer".into());
+                }
             }
         }
         Ok(())
@@ -813,10 +840,13 @@ impl Verify<'_> {
         Ok(())
     }
     fn writable(&self, p: &Place) -> Result<()> {
-        if matches!(p.root, Root::Static(_)) && !p.path.contains(&Proj::Deref) {
-            Err("static storage is read-only".into())
-        } else {
-            Ok(())
+        match p.root {
+            Root::Static(i)
+                if !p.path.contains(&Proj::Deref) && !self.p.writes_static(&self.p.statics[i]) =>
+            {
+                Err("static storage is read-only".into())
+            }
+            _ => Ok(()),
         }
     }
     fn body(&self) -> Result<()> {

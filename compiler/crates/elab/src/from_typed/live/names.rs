@@ -104,7 +104,9 @@ impl<'a> Tree<'a> {
     /// and those of what it declares itself to be about. A static says
     /// nothing: a body that names it has its type, and reads its value only
     /// when Core checks it. What meets a bound of a type that a snapshot's
-    /// type names is found by the receiver ([`Env::field_witnesses`]).
+    /// type names is found by the receiver ([`Env::field_witnesses`]). The
+    /// contracts of an implementation can open the logic members of those
+    /// that meet its supertraits.
     fn says(&self, env: &Env) -> impl Iterator<Item = Name> {
         let d = &**self.decl;
         let path = |&id: &t::PathId| d.name_of(id);
@@ -126,7 +128,16 @@ impl<'a> Tree<'a> {
             t::DeclKind::Enum(e) => (&[][..], e.drop.as_ref()),
             _ => (&[][..], None),
         };
+        let supers = match &d.kind {
+            t::DeclKind::Impl(i) => &i.super_impls[..],
+            _ => &[],
+        };
+        let supers = supers.iter().filter_map(move |(_, met)| match met {
+            t::ImplRef::Impl { path, .. } => Some(d.name_of(*path)),
+            _ => None,
+        });
         std::iter::once(self.path())
+            .chain(supers)
             .chain(members.iter().map(move |(_, member)| path(member)))
             .chain(other.map(path))
     }
