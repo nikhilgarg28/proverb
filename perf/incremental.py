@@ -45,7 +45,7 @@ def check_timeline(row):
         if "build-library" in names:
             required.add("prelude")
         else:
-            required.update(("map", "container", "frozen-terms",
+            required.update(("map", "container", "terms",
                              "validate-program", "decode-program", "decode-bodies",
                              "index-signatures", "decode-env",
                              "freeze-admit", "freeze", "admit",
