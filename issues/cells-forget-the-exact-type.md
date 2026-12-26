@@ -3,7 +3,7 @@
 - **Kind:** soundness
 - **Status:** open
 - **Blocks:** nothing
-- **Rules:** `mach.model`, `mach.type`
+- **Rules:** `mach.model`, `mach.type`, `core.type.logical`
 
 ## What is accepted
 
@@ -51,7 +51,7 @@ has one of each can store the `Token<5>`, exchange the claim, and take out a
 The same goes for two types that the type checker tells apart by an argument that is
 one type to proofs, such as `ModelOf<Wrap<usize>>` and `ModelOf<Wrap<u64>>` on a
 64-bit target
-([record-for-another-written-argument.reject.prvb](../litmus/machine/record-for-another-written-argument.reject.prvb)).
+([record-for-another-model.reject.prvb](../litmus/machine/record-for-another-model.reject.prvb)).
 
 std's `Grant` was not turned into one for another address this way. Its field is
 a claim whose type names the address, and the search finds no proof that two

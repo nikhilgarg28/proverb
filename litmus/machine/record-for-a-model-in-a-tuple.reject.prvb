@@ -1,0 +1,34 @@
+//~ question: Is the record one record when two types differ only in the model that a part of a tuple argument is?
+//~ spec: core.type.logical, mach.type
+//~ rfc: 0166
+
+use foundation::logical::{ModelOf, Snap};
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+
+#[derive(Copy)]
+struct Wrap<T: Copy> { value: T }
+
+trait Wrapped {}
+impl<T: Copy> Wrapped for (ModelOf<Wrap<T>>, u32) {}
+
+#[derive(Phantom, !Discard)]
+struct Right<A: Wrapped> { .. }
+
+impl Right<(ModelOf<Wrap<usize>>, u32)> { logic fn redeems() -> Nat { 5 } }
+impl Right<(ModelOf<Wrap<u64>>, u32)> { logic fn cancels() -> Nat { 7 } }
+
+// on a 64-bit target the two models are one type
+logic fn same(
+    v: Snap<Right<(ModelOf<Wrap<usize>>, u32)>>,
+    w: Snap<Right<(ModelOf<Wrap<u64>>, u32)>>,
+) -> @(
+    rec_of<Right<(ModelOf<Wrap<usize>>, u32)>>(v, false)
+        === rec_of<Right<(ModelOf<Wrap<u64>>, u32)>>(w, false)
+) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a right that can only cancel could be stored and taken out as one that redeems

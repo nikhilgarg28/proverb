@@ -1,0 +1,14 @@
+//~ question: May a claim to a stake be given to a generic function, in code generic over the stake type?
+//~ spec: mach.type.arg
+//~ rfc: 0166
+
+use foundation::corp::{Corp, Holding};
+use foundation::perm::Charter;
+
+fn id<T: ?Discard>(x: T) -> T { x }
+
+fn pass<S: Charter, K: Corp<Stake = S>, x: S>(claim: Holding<S, K, x>) -> Holding<S, K, x> {
+    id<Holding<S, K, x>>(claim) //~ error[P0336]: `Holding<S, K, x>` has an argument that may hold typed records
+}
+
+fn main() -> u32 { 0 }

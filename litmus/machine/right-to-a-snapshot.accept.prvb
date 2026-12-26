@@ -1,0 +1,50 @@
+//~ question: Does generic code that names `Snap<T>` or `ModelOf<T>` in a type work at `usize`?
+//~ spec: core.type.logical, core.type.exact
+//~ rfc: 0166
+
+use foundation::logical::{ModelOf, Snap};
+use foundation::marker::Phantom;
+use foundation::typed::rec_of;
+
+#[derive(Phantom, !Discard)]
+struct Right<A: Logical + Copy> {
+    ..,
+}
+
+fn pass<T: ?Discard>(right: Right<Snap<T>>) -> Right<Snap<T>> {
+    right
+}
+
+fn pass_model<T>(right: Right<ModelOf<T>>) -> Right<ModelOf<T>> {
+    right
+}
+
+// on a 64-bit target `Snap<usize>` is `Snap<u64>`
+fn at_usize(right: Right<Snap<usize>>) -> Right<Snap<usize>> {
+    pass<usize>(right)
+}
+
+// the snapshot of a snapshot is the snapshot
+fn at_snapshot(right: Right<Snap<u64>>) -> Right<Snap<u64>> {
+    pass<Snap<u64>>(right)
+}
+
+fn at_number(right: Right<Nat>) -> Right<Nat> {
+    pass_model<u64>(right)
+}
+
+logic fn one<T>(v: Snap<Right<Snap<T>>>) -> @(
+    rec_of<Right<Snap<T>>>(v, false) === rec_of<Right<Snap<T>>>(v, false)
+) {
+    _
+}
+
+logic fn one_at_usize(v: Snap<Right<Snap<usize>>>) -> @(
+    rec_of<Right<Snap<usize>>>(v, false) === rec_of<Right<Snap<usize>>>(v, false)
+) {
+    one<usize>(v)
+}
+
+fn main() -> u32 {
+    0
+}

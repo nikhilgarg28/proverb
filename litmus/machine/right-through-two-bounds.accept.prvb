@@ -1,5 +1,5 @@
 //~ question: Is a type one type in functions with other bounds on its argument?
-//~ spec: core.type.written, mach.type
+//~ spec: core.type.logical, mach.type
 //~ rfc: 0166
 
 use foundation::logical::Snap;

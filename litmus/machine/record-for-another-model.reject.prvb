@@ -1,5 +1,5 @@
-//~ question: Is the record one record when an argument is written as another type with the same model?
-//~ spec: mach.type, core.type.written
+//~ question: Is the record one record when an argument is the model of another type, and the two models are one type to proofs?
+//~ spec: mach.type, core.type.logical
 //~ rfc: 0166
 
 use foundation::logical::{ModelOf, Snap};

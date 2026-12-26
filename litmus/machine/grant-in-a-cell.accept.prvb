@@ -1,5 +1,5 @@
 //~ question: May a value be stored that holds a claim to another cell of the Heap?
-//~ spec: mach.type, logic.level.arg, core.level.check
+//~ spec: mach.type.records, mach.type.arg
 //~ rfc: 0166
 
 use foundation::mem::{FULL, Loc};
