@@ -1876,6 +1876,7 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            logical: false,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -2460,6 +2461,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            logical: false,
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -4261,4 +4263,193 @@ fn closing_frames_preserves_origin_order_across_a_guard() {
     assert_eq!(nodes(&origins), [1, 2, 3]);
     assert_eq!(nodes(&origins[2].children[0]), [4, 5]);
     assert_eq!(nodes(&origins[2].children[1]), [6, 7, 8]);
+}
+
+#[test]
+fn level_marks_follow_fields_and_bounds_but_ignore_bodies() {
+    let opt = generic_opt();
+    let t::DeclKind::Enum(e) = &opt.kind else {
+        unreachable!()
+    };
+    let mut ordinary = opt.clone();
+    ordinary.paths[ordinary.path.0 as usize] = "app::Ordinary".into();
+    ordinary.kind = t::DeclKind::Trait(t::TraitDecl {
+        logical: false,
+        type_params: vec![],
+        indices: vec![],
+        locals: vec![],
+        wheres: vec![],
+        supertraits: vec![],
+        assocs: vec![],
+        members: vec![],
+        assoc_decls: vec![],
+    });
+    let mut restricted = opt.clone();
+    restricted.paths[restricted.path.0 as usize] = "app::Restricted".into();
+    let path = t::PathId(restricted.paths.len() as u32);
+    restricted.paths.push("app::Ordinary".into());
+    let t::DeclKind::Enum(r) = &mut restricted.kind else {
+        unreachable!()
+    };
+    r.type_params[0].bounds.push(t::TraitRef {
+        r#trait: path,
+        args: vec![],
+        indices: vec![],
+        bindings: vec![],
+    });
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Restricted");
+    let ty = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let unit = b.unit();
+    let body = b.block(ty, vec![], None);
+    let mut f = b.func("app::use_it", vec![], unit, body);
+    let t::DeclKind::Fn(fun) = &mut f.kind else {
+        unreachable!()
+    };
+    fun.type_params = e.type_params.clone();
+    fun.type_params[0].logical = true;
+    let mut g = f.clone();
+    g.paths[g.path.0 as usize] = "app::returns_it".into();
+    let t::DeclKind::Fn(fun) = &mut g.kind else {
+        unreachable!()
+    };
+    fun.ret = ty;
+    let mut ds = vec![g, f, restricted, ordinary, opt];
+    for _ in 0..2 {
+        let mut table = LayeredMap::new();
+        type_levels::classify(&mut table, &ds);
+        let marked = |path: &str| table.get(path).unwrap().params[0].1;
+        assert!(marked("app::Opt"));
+        assert!(table.get("app::Opt").unwrap().fields.contains(&0));
+        assert!(!marked("app::Restricted"));
+        assert!(!marked("app::returns_it"));
+        assert!(marked("app::use_it"));
+        ds.reverse();
+    }
+}
+
+#[test]
+fn a_body_cannot_narrow_a_logical_parameter_to_call_an_ordinary_function() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let unit = b.unit();
+    let mut call = b.call("app::three", unit, vec![]);
+    let K::Call { callee, .. } = &mut call.kind else {
+        unreachable!()
+    };
+    callee.types.push(tp);
+    let at = call.node;
+    let body = b.block(unit, vec![], Some(call));
+    let mut f = b.func("app::wrap", vec![], unit, body);
+    let t::DeclKind::Fn(fun) = &mut f.kind else {
+        unreachable!()
+    };
+    fun.type_params.push(t::TyParam {
+        name: "T".into(),
+        r#const: false,
+        logical: true,
+        maybe_linear: false,
+        copy: true,
+        bounds: vec![],
+        default: None,
+    });
+    let mut g = f.clone();
+    g.paths[g.path.0 as usize] = "app::three".into();
+    let t::DeclKind::Fn(fun) = &mut g.kind else {
+        unreachable!()
+    };
+    fun.body = None;
+    for marked in [false, true] {
+        let t::DeclKind::Fn(fun) = &mut g.kind else {
+            unreachable!()
+        };
+        fun.type_params[0].logical = marked;
+        let mut table = LayeredMap::new();
+        type_levels::classify(&mut table, &[&f, &g]);
+        assert!(table.get("app::wrap").unwrap().params[0].1);
+        let result = type_levels::check(&table, &f);
+        if marked {
+            result.unwrap()
+        } else {
+            let e = result.unwrap_err();
+            assert_eq!(e.node, at);
+            assert_eq!(e.diagnostic.unwrap().code, 336);
+        }
+    }
+}
+
+#[test]
+fn associated_types_inherit_logical_from_their_bounds() {
+    fn trait_decl(name: &str, logical: bool) -> t::TypedDecl {
+        let mut d = generic_opt();
+        d.paths[d.path.0 as usize] = name.into();
+        d.kind = t::DeclKind::Trait(t::TraitDecl {
+            logical,
+            type_params: vec![],
+            indices: vec![],
+            locals: vec![],
+            wheres: vec![],
+            supertraits: vec![],
+            assocs: vec![],
+            members: vec![],
+            assoc_decls: vec![],
+        });
+        d
+    }
+    let mut corp = trait_decl("app::Corp", false);
+    let charter = trait_decl("app::Charter", true);
+    let path = t::PathId(corp.paths.len() as u32);
+    corp.paths.push("app::Charter".into());
+    let t::DeclKind::Trait(tr) = &mut corp.kind else {
+        unreachable!()
+    };
+    tr.assocs = vec!["Stake".into(), "Item".into()];
+    tr.assoc_decls.push(t::AssocDecl {
+        name: "Stake".into(),
+        copy: false,
+        maybe_linear: false,
+        logical: false,
+        indices: vec![],
+        bounds: vec![t::TraitRef {
+            r#trait: path,
+            args: vec![],
+            indices: vec![],
+            bindings: vec![],
+        }],
+    });
+    let mut table = LayeredMap::new();
+    type_levels::classify(&mut table, &[corp, charter]);
+    let sig = table.get("app::Corp").unwrap();
+    assert!(sig.assocs.contains("Stake"));
+    assert!(!sig.assocs.contains("Item"));
+    assert!(!sig.params[0].1);
+}
+
+#[test]
+fn a_generic_type_uses_only_its_stored_arguments_to_compute_its_level() {
+    use proverb_core::proof_kernel::Level;
+    let mut env = Env::empty(64);
+    env.type_levels.insert(
+        "Pair".into(),
+        type_levels::Signature {
+            params: vec![
+                ("A".into(), true),
+                ("B".into(), true),
+                ("Unused".into(), true),
+            ],
+            fields: [0, 1].into_iter().collect(),
+            ..Default::default()
+        },
+    );
+    let pair = c::tree::at_levels("Pair", [Level::param(0), Level::param(1), Level::param(2)]);
+    let mut st = c::new_store();
+    let actual = env.level_of(&pair).intern(&mut st).unwrap();
+    let x = st.level_param(0).unwrap();
+    let y = st.level_param(1).unwrap();
+    assert_eq!(actual, st.level_max(x, y).unwrap());
 }

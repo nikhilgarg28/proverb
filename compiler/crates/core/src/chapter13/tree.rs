@@ -35,6 +35,14 @@ pub fn lam(domain: Tm, body: Tm) -> Tm {
     }
 }
 
+/// A constant at the caller's level expressions.
+pub fn at_levels(name: &str, levels: impl Into<Vec<crate::proof_kernel::Level>>) -> Tm {
+    Tm::Const {
+        name: name.to_owned(),
+        levels: levels.into(),
+    }
+}
+
 pub fn c(name: &str, levels: &[u32]) -> Tm {
     Tm::Const {
         name: name.to_string(),

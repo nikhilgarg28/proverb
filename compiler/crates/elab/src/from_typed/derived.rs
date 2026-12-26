@@ -300,6 +300,29 @@ impl Shape {
         })
     }
 
+    /// In a data-valued match, even a nullary constructor must give
+    /// a function at the level of the whole type. Bind the scrutinee
+    /// once in addition to its fields. The test ignores it, and pick
+    /// supplies the reconstructed value. Proof-valued arms stay in Prop.
+    fn over_case(
+        &self,
+        u: u32,
+        fields: &[Field],
+        body: Tm,
+        bind: fn(&str, Tm, Tm) -> Option<Tm>,
+    ) -> Option<Tm> {
+        let over = self.over(fields, "y", body, bind)?;
+        if self.bind_scrutinee(u) {
+            bind("$scrutinee", self.whole(), over)
+        } else {
+            Some(over)
+        }
+    }
+
+    fn bind_scrutinee(&self, u: u32) -> bool {
+        u != 0 && !self.args.is_empty() && self.ctors.len() > 1
+    }
+
     /// The recursor into `Sort u` at `motive`, a function of the value, of
     /// `value`: each constructor's case is over its fields `$x0`, .. and an
     /// induction hypothesis `$ih0`, .. for each that has the type itself.
@@ -380,7 +403,7 @@ impl Shape {
             .map(|i| {
                 let fields = &self.ctors[i].1;
                 let at = app(var("$M"), self.ctor(i, &names("y", fields)));
-                self.over(fields, "y", at, pi)
+                self.over_case(u, fields, at, pi)
             })
             .collect::<Option<Vec<_>>>()?;
         let family = to(self.whole(), sort(u))?;
@@ -404,7 +427,13 @@ impl Shape {
         // a proof is in `Prop` whatever it is over, and `M` is not data
         let level = if u == 0 { 0 } else { u + 1 };
         let value = self.recursor(level, &of, var("$b"), &|i, fs| {
-            let at = apps(var("$k"), names("x", fs));
+            let xs = names("x", fs);
+            let k = if self.bind_scrutinee(u) {
+                app(var("$k"), self.ctor(i, &xs))
+            } else {
+                var("$k")
+            };
+            let at = apps(k, xs);
             lam("$M", family.clone(), lam("$k", given(nat(i as u128)), at)?)
         })?;
         self.define(
@@ -431,7 +460,7 @@ impl Shape {
         let value = self.recursor(1, &to_bool, var("$a"), &|i, fs| {
             // a field of the type itself is compared by its hypothesis
             let test = self.test(fs, &|k, y| app(var(&format!("$ih{k}")), y));
-            let test = self.over(fs, "y", test, lam)?;
+            let test = self.over_case(1, fs, test, lam)?;
             let check = apps(self.at(&check), [nat(i as u128), test, var("$b")]);
             lam("$b", whole.clone(), check)
         })?;
@@ -663,7 +692,7 @@ impl Shape {
                 self.at(&part("check")),
                 [
                     number,
-                    self.over(fs, "y", test, lam)?,
+                    self.over_case(1, fs, test, lam)?,
                     lam("$b", whole.clone(), equal(at, var("$b")))?,
                     self.over(fs, "y", proof, lam)?,
                 ],

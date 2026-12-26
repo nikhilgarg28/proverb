@@ -7870,7 +7870,7 @@ impl Types<'_> {
             };
             let ty = self.call_result(path, &lhs);
             s.openings.push(super::opening::Opening {
-                level: ty.as_ref().map_or(1, |t| self.env.level_of(t)),
+                level: ty.as_ref().map_or(1.into(), |t| self.env.level_of(t)),
                 ty,
                 call: lhs,
                 body: body.clone(),
@@ -10825,7 +10825,8 @@ impl Types<'_> {
                 // The constructor takes the small snapshot type followed by
                 // its value, copy flag and byte width. The kernel checks the
                 // application against the declared dependent telescope.
-                let (c::TmTree::Const { name, .. }, [(param, _)]) = (&ret, binders.as_slice())
+                let (c::TmTree::Const { name, .. }, [(param, _), _, _, _]) =
+                    (&ret, binders.as_slice())
                 else {
                     return unsupported(node, "the typed record constructor signature");
                 };
@@ -11944,7 +11945,7 @@ impl super::Env {
     }
 
     pub(super) fn eq(&self, ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
-        t_::apps(t_::c("Eq", &[self.level_of(&ty)]), [ty, a, b])
+        t_::apps(t_::at_levels("Eq", [self.level_of(&ty)]), [ty, a, b])
     }
 
     pub(super) fn large(&self, ty: &c::TmTree) -> bool {
@@ -11952,8 +11953,48 @@ impl super::Env {
     }
 
     /// The sort of a type of logical values.
-    pub(super) fn level_of(&self, ty: &c::TmTree) -> u32 {
-        1 + u32::from(self.large(ty))
+    pub(super) fn level_of(&self, ty: &c::TmTree) -> proverb_core::proof_kernel::Level {
+        use proverb_core::proof_kernel::Level;
+        match ty {
+            c::TmTree::Sort { u } => match u {
+                Level::Num(n) if *n < u32::MAX => Level::Num(n + 1),
+                _ => Level::Succ {
+                    u: Box::new(u.clone()),
+                },
+            },
+            c::TmTree::Pi { domain, body } => {
+                let u = self.level_of(body);
+                if u == Level::Num(0) {
+                    u
+                } else {
+                    self.level_of(domain).join(u)
+                }
+            }
+            c::TmTree::Const { name, levels } => {
+                let base = Level::Num(if name == LARGE_OPTION || self.large_types.contains(name) {
+                    2
+                } else {
+                    1
+                });
+                let Some(sig) = self
+                    .type_levels
+                    .get(name.strip_suffix(".model").unwrap_or(name))
+                else {
+                    return base;
+                };
+                // Only marked arguments have a slot. Only stored
+                // arguments can raise the level of the result.
+                sig.params
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, marked))| *marked)
+                    .zip(levels)
+                    .filter(|((i, _), _)| sig.fields.contains(i))
+                    .fold(base, |u, (_, v)| u.join(v.clone()))
+            }
+            c::TmTree::App { f, .. } => self.level_of(f),
+            _ => Level::Num(1),
+        }
     }
 
     /// [`Env::large`] under variables of which `carriers` are large types.

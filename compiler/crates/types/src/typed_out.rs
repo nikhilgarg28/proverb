@@ -398,6 +398,11 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     }
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Trait(t::TraitDecl {
+        logical: crate::items::trait_logical(
+            &crate::items::Reader::new(resolved),
+            id,
+            &mut Vec::new(),
+        ),
         type_params,
         indices,
         locals,

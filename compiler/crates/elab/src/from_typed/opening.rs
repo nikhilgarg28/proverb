@@ -11,7 +11,8 @@
 //! the same term; when no arm is taken nothing is folded.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::tree::apps;
+use proverb_core::chapter13::tree::{apps, at_levels};
+use proverb_core::proof_kernel::Level;
 use std::sync::Arc;
 
 use super::holes::{instantiate, unshift};
@@ -257,14 +258,14 @@ pub(super) fn recursive_equation(
     equation: c::TmTree,
     f: &c::TmTree,
     args: Vec<c::TmTree>,
-    (result, level): (c::TmTree, u32),
+    (result, level): (c::TmTree, Level),
     arm: &c::TmTree,
 ) -> Option<(c::TmTree, c::TmTree)> {
     use super::holes::shift;
     use c::TmTree::Bound;
     use c::tree::{app, c, lam, pi};
     let equal = apps(
-        c("Eq", &[level]),
+        at_levels("Eq", [level.clone()]),
         [result.clone(), apps(recursion(), args.clone()), arm.clone()],
     );
     let at_g = super::trees::abstract_term(&shift(&equal, 2), &recursion(), 1)?;
@@ -293,7 +294,7 @@ pub(super) fn recursive_equation(
         ],
     );
     let refl = apps(
-        c("Eq.refl", &[level]),
+        at_levels("Eq.refl", [level]),
         [result, apps((*def.value).clone(), args)],
     );
     Some((arm.subst(&at_f), app(back, refl)))
@@ -309,7 +310,7 @@ pub(super) struct Opening {
     /// The type of both, where it is known.
     pub ty: Option<c::TmTree>,
     /// The sort of that type, which its equations are stated at.
-    pub level: u32,
+    pub level: Level,
     pub proof: c::TmTree,
 }
 
@@ -351,7 +352,7 @@ impl Opening {
             call: at(&self.call),
             body: at(&self.body),
             ty: self.ty.as_ref().map(at),
-            level: self.level,
+            level: self.level.clone(),
             proof: at(&self.proof),
         }
     }
@@ -376,7 +377,7 @@ impl Opening {
         let [_, a, b] = args.as_slice() else {
             return None;
         };
-        (*level == self.level.into() && same_site(a, &self.call) && same_site(b, &self.body))
+        (*level == self.level && same_site(a, &self.call) && same_site(b, &self.body))
             .then(|| self.proof.clone())
     }
 
@@ -403,7 +404,7 @@ impl Opening {
             ty.clone(),
             lam(
                 apps(
-                    c("Eq", &[self.level]),
+                    at_levels("Eq", [self.level.clone()]),
                     [shift(ty, 1), shift(&self.call, 1), Bound { i: 0 }],
                 ),
                 eq(prop.clone(), shift(&call, 2), at(2)?),
@@ -411,7 +412,7 @@ impl Opening {
         );
         let refl = apps(c("Eq.refl", &[1]), [prop.clone(), call.clone()]);
         let proof = apps(
-            c("Eq.rec", &[0, self.level]),
+            at_levels("Eq.rec", [0.into(), self.level.clone()]),
             [
                 ty.clone(),
                 self.call.clone(),
@@ -425,7 +426,7 @@ impl Opening {
             call,
             body: goal.clone(),
             ty: Some(prop),
-            level: 1,
+            level: 1.into(),
             proof,
         })
     }

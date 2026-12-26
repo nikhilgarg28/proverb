@@ -83,6 +83,7 @@ mod strategy;
 mod telescope;
 mod term;
 mod trees;
+mod type_levels;
 mod unused;
 mod used_params;
 mod visit;
@@ -203,6 +204,8 @@ pub struct Env {
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: LayeredSet<String>,
+    /// Which parameters can vary in level, and which affect the result.
+    pub type_levels: LayeredMap<String, type_levels::Signature>,
     /// Proof-only aggregates containing a typed snapshot record, transitively.
     pub large_types: BTreeSet<String>,
     #[serde(default)]
@@ -707,6 +710,7 @@ impl Env {
         self.impl_members.freeze();
         self.impl_indices.freeze();
         self.runtime_params.freeze();
+        self.type_levels.freeze();
         self.used_params.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
@@ -1356,6 +1360,7 @@ impl Env {
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
+            type_levels: LayeredMap::new(),
             large_types: BTreeSet::new(),
             semantic_access: BTreeSet::new(),
             semantic_traits: BTreeSet::new(),
@@ -1738,6 +1743,7 @@ impl Env {
                 }
             }
         }
+        type_levels::classify(&mut env.type_levels, decls);
         env.classify_records(&aggregates);
         // Only bodyless, erased rules on the primitive's record
         // can reuse their authority at a concrete semantic carrier.
@@ -2631,9 +2637,9 @@ impl LogicDef {
         d: &proverb_core::proof_kernel::Definition,
     ) -> Result<Vec<proverb_core::proof_kernel::Definition>, String> {
         let (result, arity) = if self.recursive {
-            (self.level, 0)
+            (self.level.into(), 0)
         } else if self.level == 0 {
-            (0, self.parameters.len())
+            (0.into(), self.parameters.len())
         } else {
             let mut result: &c::TmTree = &self.ty;
             for _ in 0..self.parameters.len() {
@@ -3177,6 +3183,7 @@ fn elaborate_with_reads(
         ..Types::new(env, d)
     };
     env.sees_declared(d)?;
+    type_levels::check(&env.type_levels, d)?;
     let name = d.path_of(d.path).to_string();
     // logic takes the witness of a bound on a parameter's model as a proof
     // parameter; nothing that runs does yet
@@ -14019,7 +14026,7 @@ impl<'a> Body<'a> {
                     call: c::tree::apps(name.clone(), spine.iter().cloned()),
                     body: body.clone(),
                     ty: Some(c::TmTree::Sort { u: 0.into() }),
-                    level: 1,
+                    level: 1.into(),
                     proof: c::tree::apps(c::tree::c(&equation, &[]), spine.clone()),
                 };
                 site.open(&given)
