@@ -153,14 +153,17 @@ pub enum ShapeTree {
     Proof {
         prop: Box<TmTree>,
     },
+    /// A tuple's or a variant's payload: its components' snapshots.
     Record {
         name: String,
         fields: Vec<(String, ShapeTree)>,
     },
-    /// An enum: each variant with the record shape of its payload.
-    Enum {
+    /// The snapshot type of the struct, enum or union `name`, which has a
+    /// declaration of its own ([`SnapDecl`]), at the arguments for its
+    /// parameters (`core.check.snapshot.inductive`).
+    Named {
         name: String,
-        variants: Vec<(String, ShapeTree)>,
+        args: Vec<TmTree>,
     },
 }
 
@@ -455,6 +458,59 @@ pub enum Const {
     },
 }
 
+/// What a static starts with: a constant expression, evaluated
+/// (`const.expr`). It holds data only, and its type gives the types of its
+/// parts (`CoreSpec.Datum`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Datum {
+    Const {
+        c: Const,
+    },
+    /// A tuple's components or a struct's fields, in the type's order.
+    Fields {
+        xs: Vec<Datum>,
+    },
+    /// A variant of an enum or a union, with its payload.
+    Variant {
+        v: String,
+        xs: Vec<Datum>,
+    },
+    Array {
+        xs: Vec<Datum>,
+    },
+    /// An array of one value at every index.
+    Repeated {
+        x: Box<Datum>,
+    },
+    /// Data written in the module `m`, as a constant of that module is: it
+    /// builds the sealed structs of `m` (`core.check.sealed`).
+    Within {
+        m: String,
+        x: Box<Datum>,
+    },
+}
+
+impl Datum {
+    pub fn str(value: impl Into<String>) -> Datum {
+        Datum::Const {
+            c: Const::Str {
+                value: value.into(),
+            },
+        }
+    }
+
+    /// The text of a string literal's static.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Datum::Const {
+                c: Const::Str { value },
+            } => Some(value),
+            _ => None,
+        }
+    }
+}
+
 /// `p` of `core.syntax.places`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -538,31 +594,49 @@ pub enum Arg {
     Muts {
         ps: Vec<Place>,
     },
-    /// Nested shared places. The shape records leaf markers and tuple
-    /// arities in postfix order, preserving the type of a whole subtree.
+    /// Nested shared places, and shared places that carry proofs
+    /// (`core.check.place-tuple.proofs`). The shape records leaf markers and
+    /// tuple arities in postfix order, preserving the type of a whole
+    /// subtree. `proofs` has the proofs of each tuple in the same order, and
+    /// leaves out the empty lists at its end.
     Group {
         ps: Vec<Place>,
         shape: Vec<usize>,
+        #[serde(default)]
+        proofs: Vec<Vec<Tm>>,
+    },
+}
+
+/// The parts of a shared tuple of places: a place, or a tuple of parts with
+/// the proofs its type has, in order.
+enum Grouped<'a, T> {
+    Leaf(T),
+    Node {
+        parts: Vec<Grouped<'a, T>>,
+        proofs: &'a [Tm],
     },
 }
 
 /// Interpret a shared tuple shape. No leaf can be skipped or used twice
 /// by the encoding. Repeated loans are separate checked places.
-fn group_places<T>(
+fn group_places<'a, T>(
     shape: &[usize],
+    proofs: &'a [Vec<Tm>],
     mut leaves: impl Iterator<Item = T>,
-    mut join: impl FnMut(Vec<T>) -> T,
-) -> Option<T> {
+) -> Option<Grouped<'a, T>> {
+    let mut proofs = proofs.iter();
     let mut stack = Vec::new();
     for &n in shape {
         if n == 0 {
-            stack.push(leaves.next()?);
+            stack.push(Grouped::Leaf(leaves.next()?));
         } else {
             let parts = stack.split_off(stack.len().checked_sub(n)?);
-            stack.push(join(parts));
+            let proofs = proofs.next().map_or(&[][..], |ts| ts);
+            stack.push(Grouped::Node { parts, proofs });
         }
     }
-    if shape.last() == Some(&0) || stack.len() != 1 || leaves.next().is_some() {
+    let left = leaves.next().is_some() || proofs.next().is_some();
+    if shape.last() == Some(&0) || stack.len() != 1 || left {
         return None;
     }
     stack.pop()
@@ -1332,6 +1406,27 @@ pub enum MemOp {
     /// part.
     EnterInline,
     LeaveInline,
+    /// The bytes of a mem block that a claim gives the right to, and back
+    /// (`mem.block.raw`): the block's pointer for its first byte's, and the
+    /// other way round. Neither has a run-time effect.
+    InlineBytes,
+    InlineBlock,
+    /// The storage of a `static mut` (`static.mut.handle`), whose place each
+    /// takes by `&`: mark the storage as held and tell whether it was free,
+    /// give its address, and mark it free again. A static's value does not
+    /// say what its storage holds, so a write to it through its address
+    /// contradicts no borrow.
+    StaticMark,
+    StaticStorage,
+    StaticUnmark,
+}
+
+impl MemOp {
+    /// The operation hands out the bytes of a mem block, so that a program is
+    /// not built if it does so to a block that has none (`mem.block.uninit`).
+    pub fn lends_bytes(self) -> bool {
+        matches!(self, MemOp::EnterInline | MemOp::InlineBytes)
+    }
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -1474,7 +1569,9 @@ pub struct StructDecl {
     pub c_abi: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
-    pub indices: Vec<String>,
+    /// Its logical parameters, each with its type over the type parameters
+    /// and those before it.
+    pub indices: Vec<(String, LogicalTy)>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1715,6 +1812,13 @@ pub struct Program {
     #[serde(default)]
     pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
     pub definitions: LayeredVec<Definition>,
+    /// The snapshot types of the structs, enums and unions that have one
+    /// (`Kernel.Program.snaps`). `inductives` and `definitions` have what the
+    /// proof kernel admits for each ([`snaps::SnapDecl`]). A stored library
+    /// has them. A portable program is written without, since they follow
+    /// from its declarations ([`Program::without_snapshots`]).
+    #[serde(default, skip_serializing_if = "terms::omit_derived")]
+    pub snaps: LayeredVec<snaps::SnapDecl>,
     pub structs: LayeredVec<StructDecl>,
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
@@ -1757,14 +1861,17 @@ pub enum BoundDecl {
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
-/// initializer is a constant. A string literal is a static of type `str`
+/// initializer is data. A string literal is a static of type `str`
 /// with no name in the source (`Kernel.StaticDecl`).
+///
+/// The type of a `static mut` is the one of its place, a `StaticMut<T>`
+/// ([`kernel::Kernel::static_mut_of`]), and its initializer is of type `T`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaticDecl {
     pub name: String,
     pub ty: Ty,
-    pub init: Const,
+    pub init: Datum,
     #[serde(default)]
     pub mutable: bool,
 }
@@ -1784,8 +1891,9 @@ impl Program {
             .filter_map(|(n, fs)| Some((functions.get(n)?.body?.0, fs)))
             .collect();
         drop(functions);
+        let snaps = self.snaps.clone();
         for (slot, fs) in writes {
-            slot.body_mut(&mut self).fill(st, fs);
+            slot.body_mut(&mut self).fill(st, &snaps, fs);
         }
         self
     }
@@ -1836,6 +1944,40 @@ impl Program {
         Ok(out)
     }
 
+    /// The program's own declarations ([`Self::declarations_after`] a
+    /// library whose last definition is `last`) without what follows from
+    /// them: its snapshot types, with the kernel's declarations for each.
+    /// [`Self::complete_after`] adds them again.
+    pub fn without_snapshots(mut self, last: Option<&str>) -> Program {
+        let names: std::collections::HashSet<String> = std::mem::take(self.snaps.make_mut())
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        let derived = |c: &str| snaps::owner(c).is_some_and(|n| names.contains(n));
+        // An inductive type placed after a definition that goes is placed
+        // after the last one before it that stays.
+        let mut stays = last.map(str::to_owned);
+        let mut moved = std::collections::HashMap::new();
+        self.definitions.retain(|d| {
+            let own = !derived(&d.name);
+            if own {
+                stays = Some(d.name.clone());
+            } else {
+                moved.insert(d.name.clone(), stays.clone());
+            }
+            own
+        });
+        let mut inductives = std::mem::take(self.inductives.make_mut());
+        inductives.retain(|i| !derived(&i.name));
+        for i in &mut inductives {
+            if let Some(to) = i.after.as_ref().and_then(|a| moved.get(a)) {
+                i.after = to.clone();
+            }
+        }
+        self.inductives = inductives.into();
+        self
+    }
+
     /// Export only the program's own declarations. The consumer
     /// reconstructs the exact checked prefix from the toolchain.
     pub fn declarations_after(self, base: &Program) -> Option<Program> {
@@ -1850,6 +1992,7 @@ impl Program {
                 .definitions
                 .into_suffix(base.definitions.len())
                 .collect(),
+            snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
@@ -1875,6 +2018,7 @@ impl Program {
     pub fn freeze(&mut self) {
         self.inductives.freeze();
         self.definitions.freeze();
+        self.snaps.freeze();
         self.structs.freeze();
         self.enums.freeze();
         self.traits.freeze();
@@ -1893,6 +2037,7 @@ impl Program {
             || (self.pointer_width == base.pointer_width && self.scalar_align == base.scalar_align))
             && self.inductives.starts_with(&base.inductives)
             && self.definitions.starts_with(&base.definitions)
+            && self.snaps.starts_with(&base.snaps)
             && self.structs.starts_with(&base.structs)
             && self.enums.starts_with(&base.enums)
             && self.traits.starts_with(&base.traits)
@@ -1925,6 +2070,7 @@ impl Program {
             scalar_align: self.scalar_align,
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
+            snaps: self.snaps.after(&prelude.snaps),
             structs: self.structs.after(&prelude.structs),
             enums: self.enums.after(&prelude.enums),
             traits: self.traits.after(&prelude.traits),
@@ -1941,6 +2087,20 @@ impl Program {
                 .scope_trait_mut
                 .or_else(|| prelude.scope_trait_mut.clone()),
         }
+    }
+}
+
+impl Program {
+    /// [`Self::after`] for a program that nothing has elaborated, such as
+    /// one read from the Lean model's export, which leaves out what follows
+    /// from the declarations: with the snapshot types of its structs and
+    /// enums ([`snaps::with_snapshots`]).
+    pub fn complete_after(
+        self,
+        st: &mut proverb_store::terms::Store,
+        prelude: &Program,
+    ) -> Program {
+        snaps::with_snapshots(st, &self.after(prelude), prelude)
     }
 }
 
@@ -1968,7 +2128,7 @@ impl Fixture {
     /// The fixture's program after `prelude`, with what its fill resolves
     /// written in: the program a later stage receives.
     pub fn whole(self, st: &mut proverb_store::terms::Store, prelude: &Program) -> Program {
-        let p = self.program.after(prelude);
+        let p = self.program.complete_after(st, prelude);
         match &self.fills {
             Some(fs) => p.filled(st, fs),
             None => p,
@@ -2122,6 +2282,7 @@ pub mod lower;
 pub mod mentions;
 mod names;
 pub mod print;
+pub mod snaps;
 pub mod terms;
 pub mod tree;
 pub mod typeid;

@@ -338,7 +338,8 @@ divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
 since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
-def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bool :=
+def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
+    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   let ptr (T : String) : CTy Tm LT → Bool
     | .ptr (.param a) => a == T
     | _ => false
@@ -398,6 +399,26 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bo
     | .owned data => block data && (match data with | .tuple ts _ => ts.contains (.ptr (.int 8 false false)) | _ => false)
     | _ => false
   | .leaveInline, _, [(.mut, _), (.val, f)] => unit sig.ret && phantom f
+  | .inlineBytes, _, (.val, .ptr _) :: rest =>
+    rest.all (fun (m, t) => m == .val && phantom t) && (match sig.ret with
+      | .owned data@(.tuple ts _) => block data && ts.contains (.ptr (.int 8 false false))
+      | _ => false)
+  | .inlineBlock, _, (.val, .ptr (.int 8 false false)) :: rest =>
+    rest.all (fun (m, t) => m == .val && phantom t) && (match sig.ret with
+      | .owned data => block data
+      | _ => false)
+  | .staticMark, [T], [(.shr, s)] =>
+    (staticMut s).any (isParam T) && (match sig.ret with
+      -- the answer is the one part with bytes
+      | .owned (.tuple ts _) => ((ts.filter fun t => !phantom t) matches [.bool])
+      | _ => false)
+  | .staticStorage, [T], (.shr, s) :: rest =>
+    (staticMut s).any (isParam T) && rest.all (fun (m, t) => m == .val && phantom t) &&
+      (match sig.ret with
+        | .owned data@(.tuple ts _) => block data && ts.any (ptr T)
+        | _ => false)
+  | .staticUnmark, [T], [(.shr, s), (.val, f)] =>
+    (staticMut s).any (isParam T) && phantom f && unit sig.ret
   | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
   | .ptrCast, [T, U], [(.val, p)] =>
     ptr T p && (match sig.ret with | .owned q => ptr U q | _ => false)
@@ -413,11 +434,11 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bo
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
-def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false) :
-    Bool :=
+def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
+    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
-  if let .mem op := i then memOpOk op sig phantom else
+  if let .mem op := i then memOpOk op sig phantom staticMut else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then
@@ -789,6 +810,47 @@ def lent (S : State Tm LT) (p : Place Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) :
     pure { place := ra, ty := A, final := fun v => K.range A v lo hi f, whole := true }
   else pure part
 
+mutual
+/-- `GroupOk`: the value of a shared tuple of places passed for `x`. -/
+def grouped (S : State Tm LT) (x : String) : Grouped Tm (CTy Tm LT × Tm) → CTy Tm LT → M Tm LT Tm
+  | .leaf (T, t), U => do
+    need (O.convTy S.logic [] T U) (err "core.check.call" s!"the argument for {x} has another type")
+    pure t
+  | .node parts es, U => do
+    let T@(.tuple Us ps) := O.norm U
+      | throw (err "core.check.call" s!"the argument for {x} has another type")
+    let some fs := D.fieldsOf T
+      | throw (err "core.check.call" s!"the argument for {x} has another type")
+    let logical := (Us.filter (·.isLogical)).length
+    need (parts.length + logical == Us.length)
+      (err "core.check.call" s!"the argument for {x} has another type")
+    need (ps.length == logical)
+      (err "core.check.place-tuple" s!"the type of {x} has a logical component that is not a proof")
+    need (es.length == logical)
+      (err "core.check.place-tuple" s!"the proofs passed for {x} differ in number from its type's")
+    pure (K.tuple T (← groupComps S x {} fs parts es))
+termination_by g => (sizeOf g, 0)
+
+/-- `GroupComps`. -/
+def groupComps (S : State Tm LT) (x : String) (σ : Inst Tm LT) :
+    List (String × CTy Tm LT) → List (Grouped Tm (CTy Tm LT × Tm)) → List Tm → M Tm LT (List Tm)
+  | [], [], [] => pure []
+  | [], _, _ => throw (err "core.check.place-tuple" s!"the tuple passed for {x} has an extra component")
+  | (f, U) :: fs, parts, es => do
+    match K.substTy σ U, parts, es with
+    | .logical A, parts, e :: es => do
+      let e ← termHere K O S e A
+      need (O.hasType S.logic e A)
+        (err "core.check.place-tuple" s!"the proof {f} passed for {x} does not check")
+      pure (e :: (← groupComps S x (σ.bind (fieldName f) e) fs parts es))
+    | .logical _, _, [] => throw (err "core.check.place-tuple" s!"the proof {f} is missing")
+    | W, g :: parts, es => do
+      let v ← grouped S x g W
+      pure (v :: (← groupComps S x (σ.bind (fieldName f) v) fs parts es))
+    | _, [], _ => throw (err "core.check.place-tuple" s!"the part {f} is missing")
+termination_by fs parts => (sizeOf parts, fs.length + 1)
+end
+
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
     M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
@@ -828,15 +890,15 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
     pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
       parts.map (fun e => (e.1, Mode.shr)) ++ held)
-  | .group qs shape :: as, (x, .shr, P) :: ps, σ => do
+  | .group qs shape proofs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
       let .whole t := c | throw (err "core.check.place-tuple" s!"a part passed for {x} is not whole")
       need (canRead K S rp) (err "core.check.hold" s!"a part passed for {x} is held by &mut")
       pure (rp, T, t)
-    let some (T, t) := groupPlaces (groupTerm K) shape (parts.map Prod.snd)
+    let some g := groupPlaces shape proofs (parts.map Prod.snd)
       | throw (err "core.check.place-tuple" "invalid shared tuple shape")
-    need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
+    let t ← grouped K D O S x g (K.substTy σ P)
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x t)
     pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
       parts.map (fun e => (e.1, Mode.shr)) ++ held)

@@ -160,6 +160,23 @@ inductive Const where
   | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- What a static starts with: a constant expression, evaluated
+(`const.expr`). It holds data only, and its type gives the types of its
+parts. -/
+inductive Datum where
+  | const (c : Const)
+  /-- A tuple's components or a struct's fields, in the type's order. -/
+  | fields (xs : List Datum)
+  /-- A variant of an enum or a union, with its payload. -/
+  | variant (v : String) (xs : List Datum)
+  | array (xs : List Datum)
+  /-- An array of one value at every index. -/
+  | repeated (x : Datum)
+  /-- Data written in the module `m`, as a constant of that module is: it
+  builds the sealed structs of `m` (`core.check.sealed`). -/
+  | within (m : String) (x : Datum)
+  deriving Repr, Inhabited
+
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. Where every arrival leaves the
 place one value, `x -> v := t` defines the variable as that value, and each
@@ -198,22 +215,33 @@ inductive Operand (Tm LT : Type) where
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
 
+/-- The parts of a shared tuple of places: a place, or a tuple of parts with
+a term for each proof component of its type, in order
+(`core.check.place-tuple.proofs`). -/
+inductive Grouped (Tm α : Type) where
+  | leaf (a : α)
+  | node (parts : List (Grouped Tm α)) (proofs : List Tm)
+
 /-- Shape of a shared tuple of places, in postfix order. Zero takes the
-next place. A positive arity joins that many preceding children, in order.
+next place. A positive arity joins that many preceding children, in order,
+and takes the next of `proofs`, which leaves out the empty lists at its end.
 Every leaf must be consumed and there must be exactly one result. -/
-def groupPlaces {α : Type} (join : List α → α) (shape : List Nat) (leaves : List α) : Option α := do
+def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (leaves : List α) :
+    Option (Grouped Tm α) := do
   let mut pending := leaves
-  let mut stack : List α := []
+  let mut terms := proofs
+  let mut stack : List (Grouped Tm α) := []
   for n in shape do
     if n == 0 then
       let a :: rest := pending | return ← none
       pending := rest
-      stack := a :: stack
+      stack := .leaf a :: stack
     else
       if n > stack.length then return ← none
-      stack := join (stack.take n).reverse :: stack.drop n
+      stack := .node (stack.take n).reverse (terms.headD []) :: stack.drop n
+      terms := terms.drop 1
   let [a] := stack | none
-  guard (pending.isEmpty && shape.getLast? != some 0)
+  guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
 /-- `arg ::= o | &p | &mut p`. -/
@@ -224,7 +252,9 @@ inductive Arg (Tm LT : Type) where
   /-- `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`,
   RFC 0024). -/
   | shrs (ps : List (Place Tm LT))
-  | group (ps : List (Place Tm LT)) (shape : List Nat)
+  /-- `&((p, ..; t..), ..; t..)`: nested tuples of places, and tuples of
+  places that carry proofs (`groupPlaces`). -/
+  | group (ps : List (Place Tm LT)) (shape : List Nat) (proofs : List (List Tm) := [])
   /-- `&mut (p, ..)` -/
   | muts (ps : List (Place Tm LT))
 
@@ -478,10 +508,26 @@ inductive MemOp where
   the block by `&mut`: entering gives the address of that place, whose bytes
   are uninitialized from then on, and leaving has no run-time part. -/
   | enterInline | leaveInline
+  /-- The bytes of a mem block that a claim gives the right to, and back
+  (`mem.block.raw`): the block's pointer for its first byte's, and the other
+  way round. Neither has a run-time effect. -/
+  | inlineBytes | inlineBlock
+  /-- The storage of a `static mut` (`static.mut.handle`), whose place each
+  takes by `&`. `staticMark<T>` marks the storage as held and tells whether
+  it was free; `staticStorage<T>` gives its address; `staticUnmark<T>` marks
+  it free again. A static's value does not say what its storage holds, so a
+  write to it through its address contradicts no borrow. -/
+  | staticMark | staticStorage | staticUnmark
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
   deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- The operation hands out the bytes of a mem block, so that a program is
+not built if it does so to a block that has none (`mem.block.uninit`). -/
+def MemOp.lendsBytes : MemOp → Bool
+  | .enterInline | .inlineBytes => true
+  | _ => false
 
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,

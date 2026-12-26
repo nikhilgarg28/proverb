@@ -77,11 +77,10 @@ pub fn read(text: &str) -> Result<Chapter13> {
     let prefix = library
         .as_ref()
         .map_or_else(|| c::prelude(), |l| &l.program);
-    let mut suffix = input.program;
+    let mut program = input.program.complete_after(&mut store, prefix);
     if let Some(fills) = input.fills {
-        suffix = suffix.filled(&mut store, &fills);
+        program = program.filled(&mut store, &fills);
     }
-    let program = suffix.after(prefix);
     let main = input.main.or_else(|| {
         program
             .bodies
@@ -140,7 +139,8 @@ pub fn elaborate(
             foreign: &source.foreign,
             program: program
                 .declarations_after(prefix)
-                .ok_or_else(|| invalid("the checked prefix changed"))?,
+                .ok_or_else(|| invalid("the checked prefix changed"))?
+                .without_snapshots(prefix.definitions.last().map(|d| d.name.as_str())),
         };
         let json = with_store(&mut store, || serde_json::to_string(&output)).map_err(invalid)?;
         println!("{json}");
@@ -148,15 +148,15 @@ pub fn elaborate(
     Ok(())
 }
 
-/// `gen.recursion` for a program that the rest of Core accepts.
+/// `gen.recursion` and `mem.block.uninit` for a program that the rest of Core accepts.
 pub(crate) fn follow_instances(program: &c::Program, library_checked: bool) -> c::check::Chk<()> {
-    use proverb_core::generics::instances::{Instances, Library, TooDeep};
+    use proverb_core::generics::instances::{Instances, Library, Rejected};
     let library = match library_checked {
         true => Library::Checked,
         false => Library::Follow,
     };
     let found = Instances::default().check(program, library);
-    found.too_deep.map_or(Ok(()), |e| Err(TooDeep::error(e)))
+    found.rejected.map_or(Ok(()), |e| Err(Rejected::error(e)))
 }
 
 pub fn erase(

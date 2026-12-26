@@ -1,0 +1,9 @@
+//~ question: Is a trait's method chosen by what a pointer points to, when the trait is implemented for two pointer types?
+//~ spec: mod.method.outside, mod.method.clash
+
+trait Wide { fn wide(self) -> u32; }
+impl Wide for Ptr<u8> { fn wide(self) -> u32 { 1 } }
+impl Wide for Ptr<u16> { fn wide(self) -> u32 { 2 } }
+
+fn narrow(p: Ptr<u8>) -> u32 { p.wide() }
+fn wider(p: Ptr<u16>) -> u32 { p.wide() }

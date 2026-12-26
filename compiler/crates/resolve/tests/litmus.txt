@@ -1,3 +1,4 @@
+allocator/no-global-allocator.reject.prvb: std::alloc
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
@@ -90,20 +91,15 @@ perm-struct/entry-runtime-fungible.accept.prvb: Fungible
 perm-struct/index-expression.reject.prvb: P0010
 perm-struct/remains-discardable.accept.prvb: Remains
 perm-struct/remains-linear-dropped.reject.prvb: Remains
-static-class/static-literal-struct.accept.prvb: Literal
 text-lit/from-static.accept.prvb: std::text Static
 text-lit/read-without-permission.accept.prvb: Static
 trust-import/const-mark-not-pointer.reject.prvb: P0131
 trust-import/const-mark-outside-import.reject.prvb: P0131
 types-class/class-after-colon.reject.prvb: P0017
-types-class/literal-generic-argument.reject.prvb: Literal
-types-class/literal-generic.accept.prvb: Literal
-types-class/literal-pointer-field.reject.prvb: Literal
-types-class/literal-struct.accept.prvb: Literal Static
-types-class/literal-with-drop.reject.prvb: Literal
+types-class/literal-struct.accept.prvb: Static
 types-class/structural-bound-float.reject.prvb: Structural
-types-class/structural-enum.accept.prvb: Literal Structural
-types-class/structural-written-eq.accept.prvb: Literal Structural P0105
+types-class/structural-enum.accept.prvb: Structural
+types-class/structural-written-eq.accept.prvb: Structural P0105
 types-class/structural-written-model.reject.prvb: Structural P0105
 types-class/use-handle-after-remove.reject.prvb: ArenaId Arena
 types-logical/recursive-through-logic-fn.reject.prvb: P0111
@@ -115,21 +111,21 @@ types-slice/array-loan.accept.prvb: std::slice
 types-slice/empty-array-loan.accept.prvb: std::slice
 types-static/address-for-c.accept.prvb: Static
 types-static/empty-text-address.accept.prvb: Static
-types-static/form-generic-unknown.reject.prvb: Literal Static
+types-static/form-generic-unknown.reject.prvb: Static
 types-static/form-literals.accept.prvb: Static
 types-static/form-local-array.reject.prvb: Static
-types-static/form-nested.accept.prvb: Literal Static
+types-static/form-nested.accept.prvb: Static
 types-static/form-runtime-value.reject.prvb: Static
 types-static/form-static-item.accept.prvb: Static
 types-static/form-static-mut.reject.prvb: Static
 types-static/read-not-written.reject.prvb: Static
-types-static/read-outlives-handle.accept.prvb: Literal Static
+types-static/read-outlives-handle.accept.prvb: Static
 types-static/read-through-dot.accept.prvb: Static
 types-static/static-equal-by-contents.accept.prvb: Static
-types-static/static-field.accept.prvb: Literal Static
+types-static/static-field.accept.prvb: Static
 types-static/static-of-pointer.reject.prvb: Static
 types-static/text-address-for-c.accept.prvb: Static
-types-static/unsized-type-argument.reject.prvb: Literal Static
+types-static/unsized-type-argument.reject.prvb: Static
 values-alias/alias-per-iteration.accept.prvb: Cell
 values-match/match-moves-per-arm.accept.prvb: Stack Node
 values-match/named-arm-proofs-variant-2.reject.prvb: P0101 h P0101

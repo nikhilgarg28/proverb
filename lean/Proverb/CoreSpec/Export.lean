@@ -226,9 +226,8 @@ partial def Shape.toJson : Shape → Json
   | .record n fs =>
     tagged "record" [("name", n), ("fields", Json.arr
       (fs.toList.map fun e => Json.arr #[e.1, e.2.toJson]).toArray)]
-  | .enum n vs =>
-    tagged "enum" [("name", n), ("variants", Json.arr
-      (vs.toList.map fun e => Json.arr #[e.1, e.2.toJson]).toArray)]
+  | .named n args =>
+    tagged "named" [("name", n), ("args", Json.arr (args.toList.map KTm.toJson).toArray)]
 end
 
 mutual
@@ -278,11 +277,9 @@ partial def Shape.fromJson (j : Json) : Except String Shape := do
       let .arr #[f, s] := e | throw "a field is a pair"
       return ((← fromJson? f : String), ← Shape.fromJson s)
     return .record (← v.getObjValAs? String "name") (.ofList fields)
-  | "enum" =>
-    let variants ← (← v.getObjValAs? (Array Json) "variants").toList.mapM fun e => do
-      let .arr #[f, s] := e | throw "a variant is a pair"
-      return ((← fromJson? f : String), ← Shape.fromJson s)
-    return .enum (← v.getObjValAs? String "name") (.ofList variants)
+  | "named" =>
+    let args ← (← v.getObjValAs? (Array Json) "args").toList.mapM KTm.fromJson
+    return .named (← v.getObjValAs? String "name") (.ofList args)
   | other => throw s!"no shape constructor {other}"
 end
 
@@ -292,7 +289,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
+deriving instance ToJson, FromJson for Datum, KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
 
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with

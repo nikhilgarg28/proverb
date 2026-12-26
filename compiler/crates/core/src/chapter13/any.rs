@@ -99,10 +99,10 @@ fn shape_key(st: &Store, s: Shape) -> String {
             key_name(st.name(name)),
             field_keys(st, &mk::parts_named(st, fields))
         ),
-        ShapeView::Enum { name, variants } => format!(
-            "(enum {}{})",
+        ShapeView::Named { name, args } => format!(
+            "(named {}{})",
             key_name(st.name(name)),
-            field_keys(st, &mk::parts_named(st, variants))
+            keys(st, &st.tms_items(args))
         ),
     }
 }
@@ -668,10 +668,18 @@ impl FnSig {
     }
 }
 
+/// The kernel's constant for the key of each `static mut` of `p`.
+pub fn static_keys(p: &Program) -> Vec<Definition> {
+    (p.statics.iter().filter(|d| d.mutable).enumerate())
+        .map(|(i, d)| super::kernel::static_key_definition(&d.name, i))
+        .collect()
+}
+
 /// The program with the kernel's constant for each trait value type it
-/// writes (`core.any.kernel`), one per skeleton (`Program.withAnyTypes`). A skeleton does not change under
+/// writes (`core.any.kernel`), one per skeleton, and for the key of each
+/// `static mut` (`Program.prepareTypes`). A skeleton does not change under
 /// substitution, so the types a program writes give every constant its
-/// checking needs. A program that writes no trait value type is itself.
+/// checking needs. A program that has neither is itself.
 pub(super) fn prepare_types<'p>(
     functions: &super::functions::Functions,
     st: &mut Store,
@@ -722,7 +730,8 @@ pub(super) fn prepare_types<'p>(
         }
     }
     nodes.retain(|t| matches!(t, Ty::Any { .. }));
-    if nodes.is_empty() {
+    let keys = static_keys(p);
+    if nodes.is_empty() && keys.is_empty() {
         return Ok(Cow::Borrowed(p));
     }
     let k = Kernel::new(st, p);
@@ -731,14 +740,33 @@ pub(super) fn prepare_types<'p>(
         let t = k.norm_ty(st, t);
         if let Some((skeleton, holes)) = any_skeleton(&t) {
             let name = any_const(&skeleton);
-            if !defs.iter().any(|d| d.name == name) && !p.definitions.iter().any(|d| d.name == name)
-            {
-                defs.push(any_definition(&skeleton, holes.len()));
+            if defs.iter().any(|d| d.name == name) {
+                continue;
             }
+            defs.push(any_definition(&skeleton, holes.len()));
         }
     }
+    defs.extend(keys);
+    // The program may have one already: a snapshot type may name it, and
+    // `snaps::complete` puts them in.
+    let mut missing = vec![];
+    for d in defs {
+        match p.definitions.iter().find(|e| e.name == d.name) {
+            Some(e) if *e != d => {
+                return Err(super::error::CoreError::new(
+                    super::error::Rule::SyntaxDecls,
+                    format!("`{}` is not the kernel's", d.name),
+                ));
+            }
+            Some(_) => {}
+            None => missing.push(d),
+        }
+    }
+    if missing.is_empty() {
+        return Ok(Cow::Borrowed(p));
+    }
     let mut p = p.clone();
-    p.definitions.extend(defs);
+    p.definitions.extend(missing);
     Ok(Cow::Owned(p))
 }
 
