@@ -1,0 +1,16 @@
+{
+  "question": "Can a `let` name an entry whose type mentions a local of the block?",
+  "spec": [
+    "fn.contract.tail"
+  ],
+  "rfc": "0135",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }\nfn g() -> u32 { 3 }\nfn f() {\n    let _r # _h = { let k = g(); same(k) };\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "mentions `k`, which ends with the block"
+  }
+}
