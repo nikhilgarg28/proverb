@@ -88,8 +88,8 @@
     "foundation::option::Option",
     "foundation::logical::PartialEquiv::equiv",
     "foundation::logical::Model",
-    "foundation::option::impl#5707b45481c5c0739fb6079955af2313ed94f4f777bf4b1d8dab999e1bf12338",
-    "foundation::cmp_int::impl#0464d455f72cf4b6e4ca41409d32876722f83662c31675283a6f6c6c191aa5c3"
+    "foundation::option::impl#3578d5dace885aa15e8559adc6680659f5a52a1cd57001e93036bbb042c4ba56",
+    "foundation::cmp_int::impl#cd47c8ddff9b1b5d04f2a52fa25dbe70416c99f7c8bef4d3b675c864db619156"
   ],
   "file": 62,
   "module": "adt_models",
