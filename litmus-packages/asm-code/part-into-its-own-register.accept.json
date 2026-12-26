@@ -1,0 +1,16 @@
+{
+  "question": "On x86-64, may an instruction read the low half of the register that it writes?",
+  "spec": [
+    "core.asm.part"
+  ],
+  "rfc": "0153",
+  "issue": "issues/asm-parts-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov32;\nfn low(x: u64) -> (r: u64)\n    gives(@(r === x % 4294967296))\n{\n    asm x86_64 [rax = x] {\n        mov32(&mut rax, rax.u32());\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
