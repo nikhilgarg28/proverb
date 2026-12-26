@@ -348,9 +348,9 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
 mutual
 /-- Each projection in a type whose implementation is a single
 non-generic one, the one the function is in, or one that this requires by a
-supertrait, replaced by the value that implementation gives it: what the trait solver cannot represent (a
-logical associated type) still has the value of an exactly known
-implementation. -/
+supertrait, replaced by the value that implementation gives it: what the
+trait solver cannot represent (a logical associated type) still has the
+value of an exactly known implementation. -/
 partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
   | 0, t => t
   | fuel+1, t =>
