@@ -103,10 +103,8 @@ fn t_closed(t: &TTm) -> bool {
 fn shape_closed(s: &TShape) -> bool {
     match s {
         TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_closed(r#type),
-        TShape::Record { fields, .. }
-        | TShape::Enum {
-            variants: fields, ..
-        } => fields.iter().all(|(_, s)| shape_closed(s)),
+        TShape::Record { fields, .. } => fields.iter().all(|(_, s)| shape_closed(s)),
+        TShape::Named { args, .. } => args.iter().all(t_closed),
     }
 }
 
@@ -188,7 +186,13 @@ fn t_atom(t: &TTm) -> String {
 fn t_shape(s: &TShape) -> String {
     match s {
         TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_atom(r#type),
-        TShape::Record { name, .. } | TShape::Enum { name, .. } => name.clone(),
+        TShape::Record { name, .. } => name.clone(),
+        TShape::Named { name, args } => {
+            format!(
+                "{name}{}",
+                generics(args.iter().map(t_term).collect(), vec![])
+            )
+        }
     }
 }
 
@@ -456,18 +460,28 @@ fn places(st: &Store, ps: &[Place]) -> String {
     format!("({})", commas(ps.iter().map(|x| place(st, x))))
 }
 
+fn grouped(st: &Store, g: &super::Grouped<'_, &Place>) -> String {
+    let (parts, proofs) = match g {
+        super::Grouped::Leaf(p) => return place(st, p),
+        super::Grouped::Node { parts, proofs } => (parts, proofs),
+    };
+    let parts = commas(parts.iter().map(|g| grouped(st, g)));
+    if proofs.is_empty() {
+        return format!("({parts})");
+    }
+    let proofs = commas(proofs.iter().map(|t| term(st, t)));
+    format!("({parts}; {proofs})")
+}
+
 fn arg(st: &Store, a: &Arg) -> String {
     match a {
         Arg::Val { o } => operand(st, o),
         Arg::Shr { p } => format!("&{}", place(st, p)),
         Arg::Mut { p } => format!("&mut {}", place(st, p)),
-        Arg::Group { ps, shape } => format!(
+        Arg::Group { ps, shape, proofs } => format!(
             "&{}",
-            super::group_places(shape, ps.iter().map(|p| place(st, p)), |xs| format!(
-                "({})",
-                commas(xs.into_iter())
-            ))
-            .unwrap_or_else(|| "?".into())
+            super::group_places(shape, proofs, ps.iter())
+                .map_or_else(|| "?".into(), |g| grouped(st, &g))
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
@@ -1152,7 +1166,9 @@ fn struct_decl(st: &Store, s: &StructDecl) -> String {
         s.name,
         generics(
             s.type_params.iter().map(|x| ty_param(st, x)).collect(),
-            s.indices.clone()
+            (s.indices.iter())
+                .map(|(x, a)| format!("{x}: {}", logical_ty(st, a)))
+                .collect()
         ),
         commas(s.fields.iter().map(|(f, t)| format!("{f}: {}", ty(st, t))))
     )

@@ -2094,6 +2094,29 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
+    /// The value an accessor returns for its yielded places, each a pointer
+    /// or a descriptor ([`result_rty`]). A place of a type with no runtime
+    /// value has none.
+    fn yield_pointers(&mut self, ptrs: &[LocalId]) -> Operand {
+        let read = |p: &LocalId| Operand::Read(Place::local(*p));
+        match ptrs {
+            [] => Operand::Unit,
+            [one] => read(one),
+            _ => {
+                let types = ptrs
+                    .iter()
+                    .map(|p| self.types[self.locals[p.0].ty.0].clone())
+                    .collect();
+                let rt = RTy::Tuple(types);
+                let sid = self.type_id(rt.clone()).0;
+                let tmp = self.temp(rt);
+                let ops = ptrs.iter().map(read).collect();
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
+                read(&tmp)
+            }
+        }
+    }
+
     fn return_places(
         &mut self,
         ps: &[c::Place],
@@ -2116,11 +2139,11 @@ impl Fx<'_, '_> {
                     };
                     let tmp = self.temp(ty);
                     self.emit(Stmt::Assign(Place::local(tmp), value));
-                    addrs.push((tmp, self.locals[tmp.0].ty));
+                    addrs.push(tmp);
                 }
                 PlaceL::Erased(_) => {}
                 // A dynamic place in a shared body: its address, as bytes.
-                PlaceL::Dyn(l, _) => addrs.push((l, self.locals[l.0].ty)),
+                PlaceL::Dyn(l, _) => addrs.push(l),
                 _ => return Err(unsupported("yielding a split place or a payload")),
             }
         }
@@ -2132,28 +2155,10 @@ impl Fx<'_, '_> {
                     .ok_or_else(|| unsupported("a runtime value without an operand"))?;
                 let tmp = self.temp(rt);
                 self.emit(Stmt::Assign(Place::local(tmp), Value::Use(o)));
-                addrs.push((tmp, self.locals[tmp.0].ty));
+                addrs.push(tmp);
             }
         }
-        let o = match addrs.as_slice() {
-            [(one, _)] => Operand::Read(Place::local(*one)),
-            _ => {
-                let rt = RTy::Tuple(
-                    addrs
-                        .iter()
-                        .map(|(_, ty)| self.types[ty.0].clone())
-                        .collect(),
-                );
-                let sid = self.type_id(rt.clone()).0;
-                let tmp = self.temp(rt);
-                let ops = addrs
-                    .iter()
-                    .map(|(a, _)| Operand::Read(Place::local(*a)))
-                    .collect();
-                self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
-                Operand::Read(Place::local(tmp))
-            }
-        };
+        let o = self.yield_pointers(&addrs);
         // Yielded places are rooted in the arguments, never in the slots
         // a shared body makes on entry.
         self.release_slots();

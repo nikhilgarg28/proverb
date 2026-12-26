@@ -3958,6 +3958,38 @@ fn a_recursive_call_finds_its_proof_arguments() {
     }
 }
 
+/// In an arm of a `match` on the measured value, a call must be below the
+/// measure at the arm's constructor (`logic.fn.total`): not at the value
+/// itself, at a longer one, or at one nothing is known about.
+#[test]
+fn a_match_on_the_measured_value_does_not_loosen_the_measure() {
+    for (nil, cons) in [
+        ("_", "grows(xs)"),
+        ("_", "grows(List::Cons(x, rest))"),
+        ("_", "grows(List::Cons(x, List::Cons(x, rest)))"),
+        ("grows(List::Cons(1, List::Nil))", "_"),
+        // the inner `match` says nothing smaller of the outer value
+        (
+            "_",
+            "match rest { List::Nil => grows(xs), List::Cons(y, more) => grows(List::Cons(y, rest)) }",
+        ),
+    ] {
+        expect_source_error(
+            &format!(
+                "use std::logical::List;
+                 logic fn size(xs: List<Nat>) -> Nat {{
+                     match xs {{ List::Nil => 0, List::Cons(_x, rest) => 1 + size(rest) }}
+                 }}
+                 #[decreases(size(xs))]
+                 logic fn grows(xs: List<Nat>) -> @(0 <= 1) {{
+                     match xs {{ List::Nil => {nil}, List::Cons(x, rest) => {cons} }}
+                 }}"
+            ),
+            "P0312",
+        );
+    }
+}
+
 /// A struct's own model replaces its structural one inside a tuple too
 /// (`types.logical.model.replace`). `parts` is true of every `T`; read at
 /// `Flip` with the tuple's first component taken field by field, it gave

@@ -1,0 +1,13 @@
+//~ question: May a `let` name what the last call of a block gives?
+//~ spec: fn.contract.tail, fn.contract.explicit
+//~ rfc: 0135
+
+fn same(n: u32) -> (r: u32) gives(@(r === n)) {
+    n
+}
+
+fn f(n: u32) -> u32 {
+    let g # h = { same(n) };
+    prove!(g === n) by h;
+    g
+}
