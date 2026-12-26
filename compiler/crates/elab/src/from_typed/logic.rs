@@ -1181,8 +1181,8 @@ impl Types<'_> {
             t::Ty::Adt { path, .. }
                 if {
                     let p = self.d.path_of(*path);
-                    self.env.adts.0.iter().any(|d| d.name == p)
-                        || self.env.adts.1.iter().any(|d| d.name == p)
+                    declared(&self.env.adts.0, p).is_some()
+                        || declared(&self.env.adts.1, p).is_some()
                 } =>
             {
                 Sort::Other(ty)
@@ -1317,8 +1317,8 @@ impl Types<'_> {
                     && !self.env.bound.contains_key(self.d.path_of(*path))
                     && {
                         let p = self.d.path_of(*path);
-                        self.env.adts.0.iter().any(|d| d.name == p)
-                            || self.env.adts.1.iter().any(|d| d.name == p)
+                        declared(&self.env.adts.0, p).is_some()
+                            || declared(&self.env.adts.1, p).is_some()
                     } =>
             {
                 self.snapshot_type(node, ty)
@@ -7106,7 +7106,7 @@ impl Types<'_> {
             }
             c::Ty::Named { name, args, .. } => {
                 if let Some(own) = self.env.own_models.get(name.as_str()) {
-                    let Some(d) = self.env.adts.0.iter().find(|d| d.name == *name) else {
+                    let Some(d) = declared(&self.env.adts.0, name) else {
                         return unsupported(node, "a struct's own model before its declaration");
                     };
                     let mut sigma = vec![];

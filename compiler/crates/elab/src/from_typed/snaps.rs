@@ -7,6 +7,7 @@ use super::logic::fields_under;
 use super::{Env, Interface, Types};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::snaps::{self, SnapDecl};
 use proverb_core::chapter13::terms::{self, ShapeView, Terms, View};
 use proverb_core::proof_kernel::{Definition, Inductive};
@@ -52,10 +53,10 @@ impl Env {
     /// The type and logical parameters of the run-time struct, enum or union
     /// `name`, as Core declares it.
     pub(super) fn core_params(&self, name: &str) -> Option<c::kernel::LogicalParams<'_>> {
-        if let Some(d) = self.adts.0.iter().find(|d| d.name == name) {
+        if let Some(d) = declared(&self.adts.0, name) {
             return Some((&d.type_params, &d.indices));
         }
-        let d = self.adts.1.iter().find(|d| d.name == name)?;
+        let d = declared(&self.adts.1, name)?;
         Some((&d.type_params, &[]))
     }
 
@@ -200,7 +201,7 @@ impl Env {
         // far, none at first, until there are no more.
         let mut shape = SnapShape {
             params: vec![],
-            is_struct: self.adts.0.iter().any(|d| d.name == name),
+            is_struct: declared(&self.adts.0, name).is_some(),
             variants: vec![],
         };
         let decl = loop {
