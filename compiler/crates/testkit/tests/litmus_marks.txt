@@ -1345,9 +1345,9 @@ values-match/guard-changes-scrutinee-variant-3.reject.prvb:6 P0243: reported
 values-match/guard-changes-scrutinee-variant-4.reject.prvb:6 P0243: reported
 values-match/guard-changes-scrutinee-variant-5.reject.prvb:7 P0243: reported
 values-match/guard-changes-scrutinee.reject.prvb:9 P0243: reported
-values-match/guard-on-typed-contract-variant-2.reject.prvb:7 P0300: wrong: reports P0017
-values-match/guard-on-typed-contract-variant-3.reject.prvb:7 P0300: wrong: reports P0017
-values-match/guard-on-typed-contract.reject.prvb:7 P0300: wrong: reports P0017
+values-match/guard-on-typed-contract-variant-2.reject.prvb:7 P0017: reported
+values-match/guard-on-typed-contract-variant-3.reject.prvb:7 P0017: reported
+values-match/guard-on-typed-contract.reject.prvb:7 P0017: reported
 values-match/guarded-bool-name-pattern-only.reject.prvb:6 P0200: reported
 values-match/guarded-name-pattern-only.reject.prvb:7 P0200: reported
 values-match/guarded-payload-identity-variant-2.reject.prvb:33 P0300: reported
