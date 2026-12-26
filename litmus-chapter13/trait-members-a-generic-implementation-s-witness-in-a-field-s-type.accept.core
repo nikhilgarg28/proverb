@@ -1,10 +1,10 @@
-def wrap_model: @206bd4b5 := @601fc209
+def wrap_model: @15dcc785 := @5c722f55
 
 #[plain]
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -73,24 +73,18 @@ fn seen<T>(x: &T) -> (result: val bool; pf: Eq.{1} T::model (T::model_of x) (T::
     return (true; Eq.refl.{1} T::model (T::model_of x))
 }
 
-fn main(p: &Uses<Wrap<u8>>) -> (result: val bool; pf: Eq.{1} Snap(Uses) p p) {
+fn main(p: &Uses<Wrap<u8>>) -> (result: val bool; pf: Eq.{1} @ee1827f9 p p) {
     var r: bool;
     r := seen<Uses<Wrap<u8>>>(&p) -> (h);
     return (copy r; h)
 }
 
-@e156dfb6 := fun _: #3 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
-@fa7fa1db := PSigma.{1, 1} #3 @e156dfb6
-@a52b347e := (_: @fa7fa1db) -> #3
-@d74e24d3 := (_: Layout 9223372036854775807) -> @a52b347e
-@c3fa0ec6 := (_: (_: #1) -> #1) -> @d74e24d3
-@0926a2ae := (_: Sort 1) -> @c3fa0ec6
-@206bd4b5 := (_: Sort 1) -> @0926a2ae
-@b27b391b := fun _: #4 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
-@645462bb := PSigma.fst.{1, 1} #4 @b27b391b #0
-@9d8882d7 := #2 @645462bb
-@7f3f5bf4 := fun _: @fa7fa1db => @9d8882d7
-@24e6f59b := fun _: Layout 9223372036854775807 => @7f3f5bf4
-@d2758dac := fun _: (_: #1) -> #1 => @24e6f59b
-@0b040907 := fun _: Sort 1 => @d2758dac
-@601fc209 := fun _: Sort 1 => @0b040907
+@99866abf := (_: (_: #1) -> #1) -> (_: Layout 9223372036854775807) -> (_: Wrap.snap #3) -> #3
+@e4b8002e := (_: Sort 1) -> @99866abf
+@15dcc785 := (_: Sort 1) -> @e4b8002e
+@3688930a := fun _: Layout 9223372036854775807 => fun _: Wrap.snap #3 => #2 (Wrap.snap.get#v #4 #0)
+@77d97b29 := fun _: (_: #1) -> #1 => @3688930a
+@3ea71494 := fun _: Sort 1 => @77d97b29
+@5c722f55 := fun _: Sort 1 => @3ea71494
+@856c0a4c := fun _: Snap(Wrap<PSigma.{1, 0} Nat u8.fits>) => model #0.v : Nat
+@ee1827f9 := Snap(Uses<Snap(Wrap<PSigma.{1, 0} Nat u8.fits>), Nat, @856c0a4c, fun _: Nat => #0>)
