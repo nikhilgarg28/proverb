@@ -1,0 +1,16 @@
+//~ question: Does a hole find the laws of == on the models of Option and Result?
+//~ spec: logic.hole.laws
+
+use std::logical::{ExactEquiv, ModelOf};
+
+type Nested = Option<Result<u32, (bool, u8)>>;
+
+logic fn option(a: ModelOf<Option<u32>>, b: ModelOf<Option<u32>>, h: @(a == b)) -> @(a === b) { _ }
+logic fn result(a: ModelOf<Result<u32, bool>>, b: ModelOf<Result<u32, bool>>, h: @(a == b)) -> @(a === b) { _ }
+logic fn nested(a: ModelOf<Nested>, b: ModelOf<Nested>, h: @(a == b)) -> @(a === b) { _ }
+logic fn inside(a: ModelOf<Option<u32>>, b: ModelOf<Option<u32>>, c: Nat, h: @(c === 0 && a == b)) -> @(a === b) { _ }
+
+// the payload's own evidence comes from a bound
+logic fn any<T: ?Discard + Eq>(a: ModelOf<Option<T>>, b: ModelOf<Option<T>>, h: @(a == b)) -> @(a === b)
+    where ModelOf<T>: ExactEquiv
+{ _ }

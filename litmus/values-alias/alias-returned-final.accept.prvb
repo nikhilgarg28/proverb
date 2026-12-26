@@ -1,7 +1,7 @@
 //~ question: Is this accepted: alias returned final?
 //~ spec: values.alias.result
 
-fn first_mut(v: &mut Vec<u32>) -> (e: &mut u32)
+fn first_mut(v: &mut Vec<u32, Malloc>) -> (e: &mut u32)
     needs(@(v.len() > 0))
     gives(@(final!(v) === v.update(0, final!(e))))
 {
@@ -9,7 +9,7 @@ fn first_mut(v: &mut Vec<u32>) -> (e: &mut u32)
     e                               // the access passes to the caller
 }
 
-fn user(v: &mut Vec<u32>) needs(@(v.len() > 0)) {
+fn user(v: &mut Vec<u32, Malloc>) needs(@(v.len() > 0)) {
     let before = model!(v);
     first_mut(&mut v) = 7;
     prove!(model!(v) === before.update(0, 7));

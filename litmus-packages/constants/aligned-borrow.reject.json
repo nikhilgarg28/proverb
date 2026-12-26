@@ -1,0 +1,16 @@
+{
+  "question": "Is a program not built that borrows a constant aligned to more than a static can be?",
+  "spec": [
+    "const.compile"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[repr(align(8192))]\n#[derive(Literal)]\nstruct Page { b: [u8; 8192] }\nconst ZERO: Page = Page { b: [0; 8192] };\nfn first(p: &Page) -> u8 { p.b[0] }\nfn main() -> u32 { first(&ZERO) as u32 }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "aligned to 8192"
+  }
+}

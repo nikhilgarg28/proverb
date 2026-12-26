@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** PR
 - **Audit:** —
+- **Superseded by:** [constants-follow-one-set-of-rules](constants-follow-one-set-of-rules.md)

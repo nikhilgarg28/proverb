@@ -11,7 +11,6 @@
 use super::{
     SliceOrder,
     apply_swap,
-    check_sorted,
     exclude_interval,
     flip_bound,
     inverted,
@@ -21,12 +20,12 @@ use super::{
     read_same_list,
     relabel,
     same_cell,
-    swap,
     swapped_frame,
     swapped_index,
     unchanged,
 };
 use std::cmp::Ordering;
+use std::proof::Goal;
 use std::logical::{
     List,
     Model,
@@ -262,95 +261,111 @@ logic fn sink_heap<X: Logical + Copy>(
     heap: @(heap_except(le, xs, lo, end, j)),
     bridge: @(bridged(le, xs, lo, end, j)),
 ) -> @(heap_except(le, ys, lo, end, m)) {
-    rewrite heap_except(le, ys, lo, end, m) => unfold!(heap_except(le, ys, lo, end, m));
-    |p, k, from, below, above, reach, not_m, bk, bp| {
-        let v: @(k < length(xs)) = _;
-        let u: @(p < length(xs)) = _;
-        if decide!(p === j) {
-            let y = read_match(ys, read_at(xs, m, b), j, p, _, c, bp, at_j);
-            if decide!(k === m) {
-                let x = read_match(ys, read_at(xs, j, a), m, k, _, d, bk, at_m);
-                relabel(
-                    le,
-                    read_at(xs, j, a),
-                    read_at(xs, m, b),
-                    read_at(ys, k, bk),
-                    read_at(ys, p, bp),
-                    pair,
-                    x,
-                    y,
-                )
-            } else {
-                let not_j = more_apart(k, j, _);
-                let x = frame(k, bk, v, not_j, _);
-                let l: @(2 * j < k) = _;
-                let h: @(k <= 2 * j + 2) = _;
-                relabel(
-                    le,
-                    read_at(xs, k, v),
-                    read_at(xs, m, b),
-                    read_at(ys, k, bk),
-                    read_at(ys, p, bp),
-                    best(k, l, h, reach, v, b),
-                    x,
-                    y,
-                )
-            }
-        } else {
-            let y = frame(p, bp, u, _, not_m);
-            if decide!(k === j) {
-                let x = read_match(ys, read_at(xs, m, b), j, k, _, c, bk, at_j);
-                let l: @(2 * p < j) = _;
-                let h: @(j <= 2 * p + 2) = _;
-                relabel(
-                    le,
-                    read_at(xs, m, b),
-                    read_at(xs, p, u),
-                    read_at(ys, k, bk),
-                    read_at(ys, p, bp),
-                    bridge_bound(
+    prove!(unfold!(heap_except(le, ys, lo, end, m)))
+        by |p, k, from, below, above, reach, not_m, bk, bp| {
+            let v: @(k < length(xs)) = _;
+            let u: @(p < length(xs)) = _;
+            if decide!(p === j) {
+                let y = read_match(ys, read_at(xs, m, b), j, p, _, c, bp, at_j);
+                if decide!(k === m) {
+                    let x = read_match(ys, read_at(xs, j, a), m, k, _, d, bk, at_m);
+                    relabel(
                         le,
-                        xs,
-                        lo,
-                        end,
-                        j,
-                        bridge,
-                        p,
-                        m,
-                        from,
-                        l,
-                        h,
-                        low,
-                        high,
-                        inside,
-                        b,
-                        u,
-                    ),
-                    x,
-                    y,
-                )
+                        read_at(xs, j, a),
+                        read_at(xs, m, b),
+                        read_at(ys, k, bk),
+                        read_at(ys, p, bp),
+                        pair,
+                        x,
+                        y,
+                    )
+                } else {
+                    let not_j = more_apart(k, j, _);
+                    let x = frame(k, bk, v, not_j, _);
+                    let l: @(2 * j < k) = _;
+                    let h: @(k <= 2 * j + 2) = _;
+                    relabel(
+                        le,
+                        read_at(xs, k, v),
+                        read_at(xs, m, b),
+                        read_at(ys, k, bk),
+                        read_at(ys, p, bp),
+                        best(k, l, h, reach, v, b),
+                        x,
+                        y,
+                    )
+                }
             } else {
-                let other: @(!(k === m)) =
-                    |_e| {
-                        let up: @(p <= j) = _;
-                        let down: @(j <= p) = _;
-                        let same: @(p === j) = _;
-                        _
-                    };
-                let x = frame(k, bk, v, _, other);
-                relabel(
-                    le,
-                    read_at(xs, k, v),
-                    read_at(xs, p, u),
-                    read_at(ys, k, bk),
-                    read_at(ys, p, bp),
-                    child_bound(le, xs, lo, end, j, heap, p, k, from, below, above, reach, _, v, u),
-                    x,
-                    y,
-                )
+                let y = frame(p, bp, u, _, not_m);
+                if decide!(k === j) {
+                    let x = read_match(ys, read_at(xs, m, b), j, k, _, c, bk, at_j);
+                    let l: @(2 * p < j) = _;
+                    let h: @(j <= 2 * p + 2) = _;
+                    relabel(
+                        le,
+                        read_at(xs, m, b),
+                        read_at(xs, p, u),
+                        read_at(ys, k, bk),
+                        read_at(ys, p, bp),
+                        bridge_bound(
+                            le,
+                            xs,
+                            lo,
+                            end,
+                            j,
+                            bridge,
+                            p,
+                            m,
+                            from,
+                            l,
+                            h,
+                            low,
+                            high,
+                            inside,
+                            b,
+                            u,
+                        ),
+                        x,
+                        y,
+                    )
+                } else {
+                    let other: @(!(k === m)) =
+                        |_e| {
+                            let up: @(p <= j) = _;
+                            let down: @(j <= p) = _;
+                            let same: @(p === j) = _;
+                            _
+                        };
+                    let x = frame(k, bk, v, _, other);
+                    relabel(
+                        le,
+                        read_at(xs, k, v),
+                        read_at(xs, p, u),
+                        read_at(ys, k, bk),
+                        read_at(ys, p, bp),
+                        child_bound(
+                            le,
+                            xs,
+                            lo,
+                            end,
+                            j,
+                            heap,
+                            p,
+                            k,
+                            from,
+                            below,
+                            above,
+                            reach,
+                            _,
+                            v,
+                            u,
+                        ),
+                        x,
+                        y,
+                    )
+                }
             }
         }
-    }
 }
 
 logic fn sink_bridge<X: Logical + Copy>(
@@ -376,29 +391,45 @@ logic fn sink_bridge<X: Logical + Copy>(
     ),
     heap: @(heap_except(le, xs, lo, end, j)),
 ) -> @(bridged(le, ys, lo, end, m)) {
-    rewrite bridged(le, ys, lo, end, m) => unfold!(bridged(le, ys, lo, end, m));
-    |g, k, _start, _left, _right, below, above, reach, bk, bg| {
-        let v: @(k < length(xs)) = _;
-        let up: @(g <= j) = _;
-        let down: @(j <= g) = _;
-        let same: @(g === j) = _;
-        let y = read_match(ys, read_at(xs, m, b), j, g, same, c, bg, at_j);
-        let not_j = more_apart(k, j, _);
-        let not_m = more_apart(k, m, _);
-        let apart = more_apart(m, j, _);
-        let x = frame(k, bk, v, not_j, not_m);
-        let start: @(lo <= m) = _;
-        relabel(
-            le,
-            read_at(xs, k, v),
-            read_at(xs, m, b),
-            read_at(ys, k, bk),
-            read_at(ys, g, bg),
-            child_bound(le, xs, lo, end, j, heap, m, k, start, below, above, reach, apart, v, b),
-            x,
-            y,
-        )
-    }
+    prove!(unfold!(bridged(le, ys, lo, end, m)))
+        by |g, k, _start, _left, _right, below, above, reach, bk, bg| {
+            let v: @(k < length(xs)) = _;
+            let up: @(g <= j) = _;
+            let down: @(j <= g) = _;
+            let same: @(g === j) = _;
+            let y = read_match(ys, read_at(xs, m, b), j, g, same, c, bg, at_j);
+            let not_j = more_apart(k, j, _);
+            let not_m = more_apart(k, m, _);
+            let apart = more_apart(m, j, _);
+            let x = frame(k, bk, v, not_j, not_m);
+            let start: @(lo <= m) = _;
+            relabel(
+                le,
+                read_at(xs, k, v),
+                read_at(xs, m, b),
+                read_at(ys, k, bk),
+                read_at(ys, g, bg),
+                child_bound(
+                    le,
+                    xs,
+                    lo,
+                    end,
+                    j,
+                    heap,
+                    m,
+                    k,
+                    start,
+                    below,
+                    above,
+                    reach,
+                    apart,
+                    v,
+                    b,
+                ),
+                x,
+                y,
+            )
+        }
 }
 
 // An exchange below a bound keeps an upper bound of that prefix.
@@ -466,44 +497,44 @@ logic fn exchange_settled<X: Logical + Copy>(
     ),
     tail: @(settled(le, xs, end)),
 ) -> @(settled(le, ys, end)) {
-    rewrite settled(le, ys, end) => unfold!(settled(le, ys, end));
-    |r, reach, br, l, lt, bl| {
-        let v: @(r < length(xs)) = _;
-        let ri: @(i < r) = _;
-        let rj: @(j < r) = _;
-        let y = frame(r, br, v, _, _);
-        let h =
-            exchange_below(
+    prove!(unfold!(settled(le, ys, end)))
+        by |r, reach, br, l, lt, bl| {
+            let v: @(r < length(xs)) = _;
+            let ri: @(i < r) = _;
+            let rj: @(j < r) = _;
+            let y = frame(r, br, v, _, _);
+            let h =
+                exchange_below(
+                    le,
+                    xs,
+                    ys,
+                    i,
+                    j,
+                    r,
+                    read_at(xs, r, v),
+                    ri,
+                    rj,
+                    a,
+                    b,
+                    c,
+                    d,
+                    at_i,
+                    at_j,
+                    size,
+                    frame,
+                    |q, lq, bq| settled_bound(le, xs, end, tail, r, reach, v, q, lq, bq),
+                )(l, lt, bl);
+            relabel(
                 le,
-                xs,
-                ys,
-                i,
-                j,
-                r,
+                read_at(ys, l, bl),
                 read_at(xs, r, v),
-                ri,
-                rj,
-                a,
-                b,
-                c,
-                d,
-                at_i,
-                at_j,
-                size,
-                frame,
-                |q, lq, bq| settled_bound(le, xs, end, tail, r, reach, v, q, lq, bq),
-            )(l, lt, bl);
-        relabel(
-            le,
-            read_at(ys, l, bl),
-            read_at(xs, r, v),
-            read_at(ys, l, bl),
-            read_at(ys, r, br),
-            h,
-            _,
-            y,
-        )
-    }
+                read_at(ys, l, bl),
+                read_at(ys, r, br),
+                h,
+                _,
+                y,
+            )
+        }
 }
 
 // The hole holds at least its children, so the heap is whole again. A
@@ -524,25 +555,25 @@ logic fn close_heap<X: Logical + Copy>(
     ),
     heap: @(heap_except(le, xs, lo, end, j)),
 ) -> @(heap_except(le, xs, lo, end, end)) {
-    rewrite heap_except(le, xs, lo, end, end) => unfold!(heap_except(le, xs, lo, end, end));
-    |p, k, from, below, above, reach, _not_end, bk, bp| if decide!(p === j) {
-        let a: @(j < length(xs)) = _;
-        let y = read_match(xs, read_at(xs, j, a), j, p, _, a, bp, _);
-        let l: @(2 * j < k) = _;
-        let h: @(k <= 2 * j + 2) = _;
-        relabel(
-            le,
-            read_at(xs, k, bk),
-            read_at(xs, j, a),
-            read_at(xs, k, bk),
-            read_at(xs, p, bp),
-            best(k, l, h, reach, bk, a),
-            _,
-            y,
-        )
-    } else {
-        child_bound(le, xs, lo, end, j, heap, p, k, from, below, above, reach, _, bk, bp)
-    }
+    prove!(unfold!(heap_except(le, xs, lo, end, end)))
+        by |p, k, from, below, above, reach, _not_end, bk, bp| if decide!(p === j) {
+            let a: @(j < length(xs)) = _;
+            let y = read_match(xs, read_at(xs, j, a), j, p, _, a, bp, _);
+            let l: @(2 * j < k) = _;
+            let h: @(k <= 2 * j + 2) = _;
+            relabel(
+                le,
+                read_at(xs, k, bk),
+                read_at(xs, j, a),
+                read_at(xs, k, bk),
+                read_at(xs, p, bp),
+                best(k, l, h, reach, bk, a),
+                _,
+                y,
+            )
+        } else {
+            child_bound(le, xs, lo, end, j, heap, p, k, from, below, above, reach, _, bk, bp)
+        }
 }
 
 // Add one position in front of a heap. It has no parent there.
@@ -553,26 +584,42 @@ logic fn grow_heap<X: Logical + Copy>(
     end: Nat,
     heap: @(heap_except(le, xs, j + 1, end, end)),
 ) -> @(heap_except(le, xs, j, end, j)) {
-    rewrite heap_except(le, xs, j, end, j) => unfold!(heap_except(le, xs, j, end, j));
-    |p, k, _from, below, above, reach, _not_j, bk, bp| {
-        let from: @(j + 1 <= p) = _;
-        let inside: @(p < end) = _;
-        let not_end = less_apart(p, end, _);
-        child_bound(le, xs, j + 1, end, end, heap, p, k, from, below, above, reach, not_end, bk, bp)
-    }
+    prove!(unfold!(heap_except(le, xs, j, end, j)))
+        by |p, k, _from, below, above, reach, _not_j, bk, bp| {
+            let from: @(j + 1 <= p) = _;
+            let inside: @(p < end) = _;
+            let not_end = less_apart(p, end, _);
+            child_bound(
+                le,
+                xs,
+                j + 1,
+                end,
+                end,
+                heap,
+                p,
+                k,
+                from,
+                below,
+                above,
+                reach,
+                not_end,
+                bk,
+                bp,
+            )
+        }
 }
 
 logic fn grow_bridge<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>, j: Nat, end: Nat) -> @(
     bridged(le, xs, j, end, j)
 ) {
-    rewrite bridged(le, xs, j, end, j) => unfold!(bridged(le, xs, j, end, j));
-    |g, k, from, _left, _right, _below, _above, _reach, bk, bg| exclude_interval(
-        le((read_at(xs, k, bk), read_at(xs, g, bg))),
-        g,
-        j,
-        _,
-        from,
-    )
+    prove!(unfold!(bridged(le, xs, j, end, j)))
+        by |g, k, from, _left, _right, _below, _above, _reach, bk, bg| exclude_interval(
+            le((read_at(xs, k, bk), read_at(xs, g, bg))),
+            g,
+            j,
+            _,
+            from,
+        )
 }
 
 // Positions from the middle up have no children.
@@ -583,11 +630,11 @@ logic fn leaves<X: Logical + Copy>(
     end: Nat,
     full: @(end <= 2 * lo + 1),
 ) -> @(heap_except(le, xs, lo, end, end)) {
-    rewrite heap_except(le, xs, lo, end, end) => unfold!(heap_except(le, xs, lo, end, end));
-    |p, k, _from, _below, _above, reach, _not_end, bk, bp| {
-        let late: @(end <= k) = _;
-        exclude_interval(le((read_at(xs, k, bk), read_at(xs, p, bp))), k, end, reach, late)
-    }
+    prove!(unfold!(heap_except(le, xs, lo, end, end)))
+        by |p, k, _from, _below, _above, reach, _not_end, bk, bp| {
+            let late: @(end <= k) = _;
+            exclude_interval(le((read_at(xs, k, bk), read_at(xs, p, bp))), k, end, reach, late)
+        }
 }
 
 logic fn nothing_settled<X: Logical + Copy>(
@@ -596,11 +643,11 @@ logic fn nothing_settled<X: Logical + Copy>(
     end: Nat,
     full: @(length(xs) <= end),
 ) -> @(settled(le, xs, end)) {
-    rewrite settled(le, xs, end) => unfold!(settled(le, xs, end));
-    |r, _reach, br, l, _lt, bl| {
-        let late: @(length(xs) <= r) = _;
-        exclude_interval(le((read_at(xs, l, bl), read_at(xs, r, br))), r, length(xs), br, late)
-    }
+    prove!(unfold!(settled(le, xs, end)))
+        by |r, _reach, br, l, _lt, bl| {
+            let late: @(length(xs) <= r) = _;
+            exclude_interval(le((read_at(xs, l, bl), read_at(xs, r, br))), r, length(xs), br, late)
+        }
 }
 
 // Induct on the positions of a list. Each one may use all earlier ones.
@@ -805,8 +852,7 @@ logic fn start_heap<X: Logical + Copy>(
     let fits: @(length(xs) <= end) = _;
     let _tail = nothing_settled(le, xs, end, fits);
     let _perm = unchanged(xs);
-    rewrite heaped(le, xs, xs, lo, end) => unfold!(heaped(le, xs, xs, lo, end));
-    _
+    prove!(_) by |g: Goal| g.open(names!(heaped)).check()
 }
 
 logic fn heap_from<X: Logical + Copy>(
@@ -838,8 +884,7 @@ logic fn open_hole<X: Logical + Copy>(
     let _parts = open_heaped(le, orig, xs, j + 1, end, at);
     let _heap = grow_heap(le, xs, j, end, _);
     let _bridge = grow_bridge(le, xs, j, end);
-    rewrite sinking(le, orig, xs, j, end, j) => unfold!(sinking(le, orig, xs, j, end, j));
-    _
+    prove!(_) by |g: Goal| g.open(names!(sinking)).check()
 }
 
 logic fn close_hole<X: Logical + Copy>(
@@ -861,8 +906,7 @@ logic fn close_hole<X: Logical + Copy>(
 ) -> @(heaped(le, orig, xs, lo, end)) {
     let _parts = open_sinking(le, orig, xs, lo, end, j, h);
     let _heap = close_heap(le, xs, lo, end, j, best, _);
-    rewrite heaped(le, orig, xs, lo, end) => unfold!(heaped(le, orig, xs, lo, end));
-    _
+    prove!(_) by |g: Goal| g.open(names!(heaped)).check()
 }
 
 logic fn no_children<X: Logical + Copy>(
@@ -1047,8 +1091,7 @@ logic fn sink<X: Logical + Copy>(
             tail,
         );
     let _perm = exchange_permutation(orig, xs, ys, j, m, a, b, exact, perm);
-    rewrite sinking(le, orig, ys, lo, end, m) => unfold!(sinking(le, orig, ys, lo, end, m));
-    _
+    prove!(_) by |g: Goal| g.open(names!(sinking)).check()
 }
 
 logic fn retire_heap<X: Logical + Copy>(
@@ -1065,45 +1108,45 @@ logic fn retire_heap<X: Logical + Copy>(
     ),
     heap: @(heap_except(le, xs, 0, e + 1, e + 1)),
 ) -> @(heap_except(le, ys, 0, e, 0)) {
-    rewrite heap_except(le, ys, 0, e, 0) => unfold!(heap_except(le, ys, 0, e, 0));
-    |p, k, from, below, above, _reach, not_root, bk, bp| {
-        let v: @(k < length(xs)) = _;
-        let u: @(p < length(xs)) = _;
-        let before: @(p < e) = _;
-        let k_first = more_apart(k, 0, _);
-        let k_last = less_apart(k, e, _);
-        let p_last = less_apart(p, e, _);
-        let p_end = less_apart(p, e + 1, _);
-        let inside: @(k < e + 1) = _;
-        let x = frame(k, bk, v, k_first, k_last);
-        let y = frame(p, bp, u, not_root, p_last);
-        relabel(
-            le,
-            read_at(xs, k, v),
-            read_at(xs, p, u),
-            read_at(ys, k, bk),
-            read_at(ys, p, bp),
-            child_bound(
+    prove!(unfold!(heap_except(le, ys, 0, e, 0)))
+        by |p, k, from, below, above, _reach, not_root, bk, bp| {
+            let v: @(k < length(xs)) = _;
+            let u: @(p < length(xs)) = _;
+            let before: @(p < e) = _;
+            let k_first = more_apart(k, 0, _);
+            let k_last = less_apart(k, e, _);
+            let p_last = less_apart(p, e, _);
+            let p_end = less_apart(p, e + 1, _);
+            let inside: @(k < e + 1) = _;
+            let x = frame(k, bk, v, k_first, k_last);
+            let y = frame(p, bp, u, not_root, p_last);
+            relabel(
                 le,
-                xs,
-                0,
-                e + 1,
-                e + 1,
-                heap,
-                p,
-                k,
-                from,
-                below,
-                above,
-                inside,
-                p_end,
-                v,
-                u,
-            ),
-            x,
-            y,
-        )
-    }
+                read_at(xs, k, v),
+                read_at(xs, p, u),
+                read_at(ys, k, bk),
+                read_at(ys, p, bp),
+                child_bound(
+                    le,
+                    xs,
+                    0,
+                    e + 1,
+                    e + 1,
+                    heap,
+                    p,
+                    k,
+                    from,
+                    below,
+                    above,
+                    inside,
+                    p_end,
+                    v,
+                    u,
+                ),
+                x,
+                y,
+            )
+        }
 }
 
 logic fn retire_settled<X: Logical + Copy>(
@@ -1176,24 +1219,24 @@ logic fn retire_settled<X: Logical + Copy>(
             frame,
             top,
         );
-    rewrite settled(le, ys, e) => unfold!(settled(le, ys, e));
-    |r, _reach, br, l, lt, bl| if decide!(r === e) {
-        let y = read_match(ys, read_at(xs, 0, a), e, r, _, d, br, at_e);
-        let near: @(l < e + 1) = _;
-        relabel(
-            le,
-            read_at(ys, l, bl),
-            read_at(xs, 0, a),
-            read_at(ys, l, bl),
-            read_at(ys, r, br),
-            below(l, near, bl),
-            _,
-            y,
-        )
-    } else {
-        let late: @(e + 1 <= r) = _;
-        settled_bound(le, ys, e + 1, later, r, late, br, l, lt, bl)
-    }
+    prove!(unfold!(settled(le, ys, e)))
+        by |r, _reach, br, l, lt, bl| if decide!(r === e) {
+            let y = read_match(ys, read_at(xs, 0, a), e, r, _, d, br, at_e);
+            let near: @(l < e + 1) = _;
+            relabel(
+                le,
+                read_at(ys, l, bl),
+                read_at(xs, 0, a),
+                read_at(ys, l, bl),
+                read_at(ys, r, br),
+                below(l, near, bl),
+                _,
+                y,
+            )
+        } else {
+            let late: @(e + 1 <= r) = _;
+            settled_bound(le, ys, e + 1, later, r, late, br, l, lt, bl)
+        }
 }
 
 // Exchange the greatest element with the last one in the heap. It joins
@@ -1254,8 +1297,7 @@ logic fn retire<X: Logical + Copy>(
             tail,
         );
     let _perm = exchange_permutation(orig, xs, ys, 0, e, a, b, exact, perm);
-    rewrite sinking(le, orig, ys, 0, e, 0) => unfold!(sinking(le, orig, ys, 0, e, 0));
-    _
+    prove!(_) by |g: Goal| g.open(names!(sinking)).check()
 }
 
 logic fn finish_heap<X: Logical + Copy>(
@@ -1708,7 +1750,7 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
     let pair: @(
         <ModelOf<T> as TotalOrder>::le(T::model(read_at(xs, j, a)), T::model(read_at(xs, m, b)))
     ) = _;
-    swap(&mut s, j, m);
+    s.swap(j, m);
     let ys: List<Snap<T>> = snapshots<T>(snap!(s));
     let same: @(length(ys) === length(xs)) = _;
     let exact: @(
@@ -1962,7 +2004,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     )
 {
     let original: List<Snap<T>> = snapshots<T>(snap!(s));
-    if check_sorted(&s) {
+    if s.check_sorted() {
         let _perm = unchanged(original);
         return;
     }
@@ -1990,7 +2032,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
         let xs: List<Snap<T>> = snapshots<T>(snap!(s));
         let a: @(0 < s.len()) = _;
         let b: @(e < s.len()) = _;
-        swap(&mut s, 0, e);
+        s.swap(0, e);
         let ys: List<Snap<T>> = snapshots<T>(snap!(s));
         let same: @(length(ys) === length(xs)) = _;
         let exact: @(
@@ -2103,7 +2145,7 @@ fn sink_once_by<T: ?Discard + Model, F: SliceOrder<T>, original: List<Snap<T>>>(
     let xs: List<Snap<T>> = snapshots<T>(snap!(s));
     let a: @(j < s.len()) = _;
     let b: @(m < s.len()) = _;
-    swap(&mut s, j, m);
+    s.swap(j, m);
     let ys: List<Snap<T>> = snapshots<T>(snap!(s));
     let exact: @(
         ys
@@ -2192,7 +2234,7 @@ pub(super) fn unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], co
         let xs: List<Snap<T>> = snapshots<T>(snap!(s));
         let a: @(0 < s.len()) = _;
         let b: @(end < s.len()) = _;
-        swap(&mut s, 0, end);
+        s.swap(0, end);
         let ys: List<Snap<T>> = snapshots<T>(snap!(s));
         let exact: @(
             ys
