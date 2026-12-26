@@ -64,7 +64,10 @@ This is how the text of an instruction names general registers and addresses.
 - On aarch64 a register for a `T` of 8 or 16 bits is named `w0` too, and its bits above those of `T` may
   hold anything. Only an instruction that ignores those bits, such as `strb` or `uxtb`, has such a
   parameter.
-- `{a}`, for an `Address`, is the address in brackets as the architecture writes it, without a size.
+- On riscv64 a register for a `T` of any size is named as a whole, and the same holds for its bits above
+  those of `T`. `{d:32}`, `{d:16}` and `{d:8}` are errors in the declaration.
+- `{a}`, for an `Address`, is the address in brackets as the architecture writes it, without a size. On riscv64
+  it is the register and the constant of the address with a comma between, as `addi` takes them: `sp, 8`.
 
 A place in memory is written as `core.asm.mem.exact` says, and constants and labels as before. The text
 for vector and mask registers is not given here, and an instruction on them can't be declared yet.

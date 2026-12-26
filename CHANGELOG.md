@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Asm code for RISC-V (RFC 0172, proposed)
+
+- Asm code can be written for 64-bit RISC-V, `asm riscv64 [a0 = x] { .. }`, with the names of the calling convention.
+  There are no flags, an address has no index, and loads and stores ask for alignment (`asm.arch`, `asm.reg`,
+  `asm.mem.address`). An assembler that writes one line as two instructions is ruled out (`asm.exact`).
+
 ### Only a test proves a CPU feature (RFC 0171, accepted)
 
 - `has_popcnt()` is the one way to learn that the CPU has `popcnt`. It is the constant `true` where the program is built
