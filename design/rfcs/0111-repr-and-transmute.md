@@ -450,17 +450,15 @@ Only the bytes of the accessed part are touched, so two halves of a view may be 
 threads. Memory keeps its record of the
 place's own type, so no rule of the model changes.
 
-The Lean proofs that exist (`lean/Proverb/Machine/Reinterpret.lean`) are not enough for this. They
-hold for a view of one size whose bytes can be written back exactly, so they leave out a type with
-padding and an enum with a payload. The build proves these first:
+Lean proofs for this are ready on the branch `claude/rfc-0111-lean-proofs`, for the build to take
+(`lean/Proverb/Machine/ByteViews.lean`):
 
-- Valid bytes decode to exactly one snapshot, and it satisfies `reads`. This is what `transmute` and
-  shared views need, and it asks nothing about padding. That encoding gives the same bytes again is
-  asked only of a target that has `IntoBytes` too, as for `view_mut`.
-- The same for a view whose elements are split or joined.
-- A write through a part of a view changes the bytes of that part and no others, and the value of the
-  whole place is put together only in the proof, when the loan ends. So two parts may be written in
-  any order, or by two threads.
+- Valid bytes decode to exactly one snapshot, the one that `reads` states. It is proved for a target
+  with padding too. Only a target that has `IntoBytes` gives the same bytes back.
+- A view's elements may be cut from the elements of its source, or joined from them.
+- A write through a part of a view changes the bytes of that part and no others. Two parts that do
+  not overlap may be written in either order. The place then holds the values of the new bytes, which
+  are put together only in the proof, when the loan ends.
 
 The alignment is compared between types, because no proof can speak of a
 borrow's address (`mem.no-local-ptr`). A buffer that will be viewed as
@@ -649,7 +647,7 @@ let n = u32::from_be_bytes(r.count);
 | `transmute`, `zeroed` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the one value that `reads` states, for a target with padding too |
 | `view`, `view_mut`, `try_view`, `align_to`, `common` | the same theorem at a borrowed place, for elements that are split or joined too |
 | `recast`, `coerce_cells` | in Lean, equal to a take of every cell, the conversion of the values, and an `init` of every new cell |
-| `coerce`, `coerce_ref`, `coerce_mut`, and the laws of `coerce.match` | in Lean: the laws are proved from what the four functions mean, and where `coerces<A, B>()` holds, the bytes and the logical fields of an `A` decode to the `B` with the same parts |
+| `coerce`, `coerce_ref`, `coerce_mut`, and the laws of `coerce.match` | in Lean: every law, and every row of the table that goes on with other types, is proved from what the four functions mean (`lean/Proverb/Coerce.lean` on the same branch). Still to prove: where `coerces<A, B>()` holds, the bytes and the logical fields of an `A` decode to the `B` with the same parts |
 | `same_type` | `typeid` gives different types different keys, const arguments included; stated in `types.same`, since main has it only in a comment |
 | `Tagged`, `Ptr::address` | the pointer model of LLVM, by which a masked pointer keeps its provenance; runs on each backend |
 
