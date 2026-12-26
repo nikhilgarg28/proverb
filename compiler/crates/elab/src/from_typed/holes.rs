@@ -777,23 +777,29 @@ impl<'a, 'p> Walk<'a, 'p> {
                 let body = self.under(st, domain, None, body)?;
                 Ok(mk::pi(st, domain, body))
             }
-            View::App { f, a } => {
+            View::App { f, args } => {
                 let f = self.term(st, f)?;
-                let a = match c::terms::hole(st, a) {
-                    Some(id) => {
-                        let (hole, named) = (self.opened(st, a), self.opened(st, f));
-                        let goal = premise(self.k, st, &self.l, named).ok_or_else(|| {
-                            Unfilled::Unproved {
-                                id,
-                                l: std::mem::take(&mut self.l),
-                                why: None,
-                            }
-                        })?;
-                        self.answer(st, id, hole, goal)?
-                    }
-                    None => self.term(st, a)?,
-                };
-                Ok(mk::app(st, f, a))
+                let mut args = st.args_items(args);
+                for i in 0..args.len() {
+                    let a = args[i];
+                    args[i] = match c::terms::hole(st, a) {
+                        Some(id) => {
+                            // the call up to this argument, which takes it next
+                            let before = mk::apps(st, f, args[..i].iter().copied());
+                            let (hole, named) = (self.opened(st, a), self.opened(st, before));
+                            let goal = premise(self.k, st, &self.l, named).ok_or_else(|| {
+                                Unfilled::Unproved {
+                                    id,
+                                    l: std::mem::take(&mut self.l),
+                                    why: None,
+                                }
+                            })?;
+                            self.answer(st, id, hole, goal)?
+                        }
+                        None => self.term(st, a)?,
+                    };
+                }
+                Ok(mk::apps(st, f, args))
             }
             View::Now { .. } if !self.names.is_empty() => Err(Unfilled::Form),
             _ => c::terms::map_children(st, t, &mut |st, t, _| self.term(st, t)),

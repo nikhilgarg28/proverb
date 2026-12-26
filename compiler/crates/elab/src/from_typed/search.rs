@@ -29,7 +29,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::snaps::{SnapDecl, field_names};
 use proverb_core::chapter13::terms::{
-    self, ShapeView, Terms, View, instantiate, mk, shift, unshift,
+    self, ShapeView, Terms, TmIds, View, instantiate, mk, shift, unshift,
 };
 use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
@@ -37,12 +37,14 @@ use proverb_store::terms::{Id, Store, Sym};
 
 use super::arrays::{AtLengths, Measured};
 use super::embedded::SetAside;
+use super::linear::Eliminator;
 use super::readings::reading;
 use super::term::{
-    Along, Tm, abstract_term, any, any_part, app, args_of, beta_head, bind_var, bool_const,
-    bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts, field, has_loose, head,
-    head_const, is_const, is_nat, konst, lacks, lets, negation, occurs, pi, plain_parts, replace,
-    rewrite_term, spine, subst_var, tm, under, used, value_parts, visit,
+    Along, Tm, abstract_term, aligned, any, any_part, applied_after, args_of, beta_head, bind_var,
+    bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts, field,
+    has_loose, head, head_const, is_app, is_const, is_nat, konst, lacks, lets, negation, occurs,
+    pi, plain_parts, replace, rewrite_term, spine, split_last, subst_var, tm, under, used,
+    value_parts, visit,
 };
 use super::{by_form, deciders, decisions, equations as steps};
 
@@ -741,9 +743,13 @@ fn first_order_match(st: &mut Store, pattern: Tm, t: Tm, solved: &mut [(String, 
                     *slot = unshift(st, t, depth);
                 }
             }
-            (View::App { f, a }, View::App { f: g, a: b }) => {
-                go(st, (f, g), depth, solved, seen);
-                go(st, (a, b), depth, solved, seen);
+            (View::App { .. }, View::App { .. }) => {
+                if let Some((heads, args)) = aligned(st, pattern, t) {
+                    go(st, heads, depth, solved, seen);
+                    for pair in args {
+                        go(st, pair, depth, solved, seen);
+                    }
+                }
             }
             (View::Pi { domain: d, body: p }, View::Pi { domain: e, body: q })
             | (View::Lam { domain: d, body: p }, View::Lam { domain: e, body: q }) => {
@@ -800,17 +806,23 @@ fn proofs(
         return proof(search, k, st, l, (id, hole), goal, fills);
     }
     match st.tm_view(t) {
-        View::App { f, a } => {
+        View::App { f, args } => {
             proofs(search, k, st, l, f, depth, fills)?;
-            if let Some(id) = c::terms::hole(st, a) {
+            let args = st.args_items(args);
+            for (i, &a) in args.iter().enumerate() {
+                let Some(id) = c::terms::hole(st, a) else {
+                    proofs(search, k, st, l, a, depth, fills)?;
+                    continue;
+                };
                 if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
-                    return Ok(());
+                    continue;
                 }
-                let f = f.fill(st, fills);
-                let goal = super::holes::premise(k, st, l, f).ok_or(None)?;
-                return proof(search, k, st, l, (id, a), goal, fills);
+                // the call up to the hole, which takes it next
+                let before = mk::apps(st, f, args[..i].iter().copied()).fill(st, fills);
+                let goal = super::holes::premise(k, st, l, before).ok_or(None)?;
+                proof(search, k, st, l, (id, a), goal, fills)?;
             }
-            proofs(search, k, st, l, a, depth, fills)
+            Ok(())
         }
         View::LetE { ty, value, body } => {
             proofs(search, k, st, l, ty, depth, fills)?;
@@ -1010,8 +1022,9 @@ fn is_model(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, v: Tm, ty: Tm) -> 
     }
     match st.tm_view(t) {
         View::Model { t, .. } => return t == v,
-        View::App { f, a } if a == v => {
+        View::App { f, args } => {
             if let View::Var { x } = st.tm_view(f)
+                && st.args_items(args)[..] == [v]
                 && c::kernel::is_model_fn_name(st.name(x))
             {
                 return true;
@@ -1087,9 +1100,9 @@ fn under_lams(st: &Store, mut t: Tm, n: usize) -> Option<Tm> {
 }
 
 /// `M` and `f` of `step`, the step of `c::kernel::list_map`.
-fn mapped(st: &Store, step: Tm) -> Option<(Tm, Tm)> {
+fn mapped(st: &mut Store, step: Tm) -> Option<(Tm, Tm)> {
     let [to, value, _] = args_of(st, under_lams(st, step, 3)?, "List.Cons")?;
-    Some((to, app(st, value)?.0))
+    Some((to, split_last(st, value)?.0))
 }
 
 /// What each equation of snapshots among `known` says of the models, with
@@ -1401,7 +1414,7 @@ fn if_split(
 /// a logical `if`, `Bool.rec M F T d e`.
 fn bool_rec(st: &Store, t: Tm) -> Option<[Tm; 5]> {
     match spine(st, t) {
-        Some(("Bool.rec", levels, args)) if levels == [1] => args.try_into().ok(),
+        Some(("Bool.rec", levels, args)) if levels == [1] => args[..].try_into().ok(),
         _ => None,
     }
 }
@@ -1706,12 +1719,15 @@ fn component_comparisons(
         return r;
     }
     let r = match st.tm_view(t) {
-        View::App { f, a } => match predicate_body(k, st, l, t) {
+        View::App { f, args } => match predicate_body(k, st, l, t) {
             Some(body) => body,
             None => {
                 let f = component_comparisons(k, st, l, f, memo);
-                let a = component_comparisons(k, st, l, a, memo);
-                mk::app(st, f, a)
+                let args = st.args_items(args).into_iter();
+                let args: TmIds = args
+                    .map(|a| component_comparisons(k, st, l, a, memo))
+                    .collect();
+                mk::apps(st, f, args)
             }
         },
         View::Const { .. } => predicate_body(k, st, l, t).unwrap_or(t),
@@ -1780,7 +1796,7 @@ fn ordering_prefix(
 ) -> Option<Tm> {
     let ordering = |st: &Store, t: Tm| -> Option<[Tm; 5]> {
         match spine(st, t) {
-            Some((ORDERING_REC, levels, args)) if levels == [1] => args.try_into().ok(),
+            Some((ORDERING_REC, levels, args)) if levels == [1] => args[..].try_into().ok(),
             _ => None,
         }
     };
@@ -2442,7 +2458,7 @@ fn plain_head(st: &Store, t: Tm) -> Option<&str> {
 fn pow_apps(st: &Store, ts: &[Tm]) -> Vec<Tm> {
     let mut out = vec![];
     each_of(st, ts, plain_parts, &mut |t| {
-        if app(st, t).is_some() && plain_head(st, t).is_some() && !has_loose(st, t) {
+        if is_app(st, t) && plain_head(st, t).is_some() && !has_loose(st, t) {
             out.push(t);
         }
         false
@@ -2576,9 +2592,9 @@ fn join_values(
 }
 
 /// [`plain_parts`], and the value a model is of.
-fn model_parts(st: &Store, t: Tm) -> Vec<Tm> {
+fn model_parts(st: &Store, t: Tm) -> TmIds {
     match st.tm_view(t) {
-        View::Model { t, .. } => vec![t],
+        View::Model { t, .. } => TmIds::from_slice(&[t]),
         _ => plain_parts(st, t),
     }
 }
@@ -2586,8 +2602,10 @@ fn model_parts(st: &Store, t: Tm) -> Vec<Tm> {
 /// `pow` and `n` where `t` is `pow(2, n)`, for a constant `pow`, and `n`
 /// names no binder outside it.
 fn power_of_two(st: &Store, t: Tm) -> Option<(&str, Tm)> {
-    let (f, n) = app(st, t)?;
-    let (pow, two) = app(st, f)?;
+    let (pow, args) = mk::spine(st, t);
+    let [two, n] = args[..] else {
+        return None;
+    };
     if !is_nat(st, two, "2") || has_loose(st, n) {
         return None;
     }
@@ -3094,7 +3112,8 @@ fn abstract_outside_proofs(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Opt
                 return Some(mk::bound(st, depth + under));
             }
             match st.tm_view(u) {
-                View::App { .. } | View::Lam { .. } | View::Pi { .. } => None,
+                View::App { .. } => applied_after(st, u, target, depth + under),
+                View::Lam { .. } | View::Pi { .. } => None,
                 View::LetE { .. } => Some(u),
                 _ => {
                     let at = abstract_term(st, u, target, depth + under);
@@ -3557,7 +3576,7 @@ fn modus_ponens(
             return None;
         }
         let mut root = h;
-        while let Some((_, a)) = app(st, root) {
+        while let Some(&a) = mk::spine(st, root).1.last() {
             root = a;
         }
         let x = mk::as_var(st, root)?.to_owned();
@@ -4192,15 +4211,20 @@ fn model_of_var(st: &Store, t: Tm, x: Tm) -> bool {
 fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> bool {
     // Logical records project with a one-constructor recursor.
     // The arm must simply select a field, not compute a result.
-    let projection = |f: Tm| {
-        let Some((rec, levels, args)) = spine(st, f) else {
+    let projection = |f: Tm, args: &[Tm]| {
+        let View::Const { name, levels } = st.tm_view(f) else {
             return false;
         };
+        let (rec, levels) = (st.name(name), st.items(levels));
         let Some(ind) = rec.strip_suffix(".rec").and_then(|name| k.inductive(name)) else {
             return false;
         };
         let params = ind.params as usize;
-        if levels != [1] || ind.ctors.len() != 1 || args.len() != params + 2 || occurs(st, t, f) {
+        if levels != [1]
+            || ind.ctors.len() != 1
+            || args.len() != params + 2
+            || args.iter().any(|a| occurs(st, t, *a))
+        {
             return false;
         }
         let mut arm = args[params + 1];
@@ -4211,22 +4235,32 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
         }
         matches!(st.tm_view(arm), View::Bound { i } if i < fields)
     };
-    let parts = |st: &Store, u: Tm| app(st, u).map_or(vec![], |(f, a)| vec![f, a]);
-    let mut only = true;
-    each(st, goal, parts, &mut |u| {
-        match st.tm_view(u) {
-            View::Field { t: base, .. } if base == t => {}
-            View::App { f, a } if u != t => {
-                if a != t {
-                    return !only;
-                }
-                only &= projection(f);
-            }
-            _ => only &= !occurs(st, t, u),
+    /// Whether each `t` in `u` is read by a `projection`, given as what is
+    /// applied to `t`.
+    fn only(
+        st: &Store,
+        (u, t): (Tm, Tm),
+        projection: &dyn Fn(Tm, &[Tm]) -> bool,
+        seen: &mut FxMap<Tm, ()>,
+    ) -> bool {
+        if u != t && seen.insert(u, ()).is_some() {
+            return true;
         }
-        true
-    });
-    only
+        match st.tm_view(u) {
+            View::Field { t: base, .. } if base == t => true,
+            View::App { f, args } if u != t => {
+                let args = st.args_items(args);
+                // a field that is a function may be applied at once
+                let (read, rest) = match args.iter().position(|a| *a == t) {
+                    Some(at) => (projection(f, &args[..at]), &args[at + 1..]),
+                    None => (only(st, (f, t), projection, seen), &args[..]),
+                };
+                read && (rest.iter()).all(|a| only(st, (*a, t), projection, seen))
+            }
+            _ => !occurs(st, t, u),
+        }
+    }
+    only(st, (goal, t), &projection, &mut FxMap::default())
 }
 
 /// Distinguish a pattern from an arbitrary constant application. In
@@ -4397,9 +4431,11 @@ fn pair_parts(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
         return r;
     }
     let mut r = match st.tm_view(t) {
-        View::App { f, a } => {
-            let (f, a) = (pair_parts(st, f, memo), pair_parts(st, a, memo));
-            mk::app(st, f, a)
+        View::App { f, args } => {
+            let f = pair_parts(st, f, memo);
+            let args = st.args_items(args).into_iter();
+            let args: TmIds = args.map(|a| pair_parts(st, a, memo)).collect();
+            mk::apps(st, f, args)
         }
         View::Pi { domain, body } => {
             let (domain, body) = (pair_parts(st, domain, memo), pair_parts(st, body, memo));
@@ -4411,13 +4447,16 @@ fn pair_parts(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
         }
         _ => t,
     };
-    for (projection, second) in [("PSigma.fst", false), ("PSigma.snd", true)] {
-        if let Some([_, _, m]) = args_of(st, r, projection)
-            && let Some([_, _, x, y]) = args_of(st, m, "PSigma.mk")
-        {
-            r = if second { y } else { x };
-            break;
-        }
+    let (f, args) = mk::spine(st, r);
+    if let Some(second) = match mk::as_const(st, f) {
+        Some("PSigma.fst") => Some(false),
+        Some("PSigma.snd") => Some(true),
+        _ => None,
+    } && let [_, _, m, rest @ ..] = &args[..]
+        && let Some([_, _, x, y]) = args_of(st, *m, "PSigma.mk")
+    {
+        // a part that is a function may be applied at once
+        r = mk::apps(st, if second { y } else { x }, rest.iter().copied());
     }
     memo.insert(t, r);
     r
@@ -4811,7 +4850,7 @@ fn split_advice(st: &Store, fact: Tm, names: &[(String, String)]) -> String {
 fn bool_atoms(st: &Store, t: Tm, out: &mut Vec<Tm>) {
     let operands = |st: &Store, t: Tm| match spine(st, t) {
         Some(("Bool.not" | "Bool.and" | "Bool.or" | "Bool.xor", _, args)) => args,
-        _ => vec![],
+        _ => TmIds::new(),
     };
     each(st, t, operands, &mut |t| {
         let connective = matches!(
@@ -4979,14 +5018,15 @@ fn at_value(
 /// `t` with each `Bool.not`, `Bool.and`, `Bool.or` and `Bool.xor` whose
 /// operands are constants replaced by its value, innermost first.
 fn fold_bool(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
-    let Some((f, a)) = app(st, t) else {
+    let View::App { f, args } = st.tm_view(t) else {
         return t;
     };
     if let Some(&r) = memo.get(&t) {
         return r;
     }
-    let (f, a) = (fold_bool(st, f, memo), fold_bool(st, a, memo));
-    let made = mk::app(st, f, a);
+    let args = st.args_items(args).into_iter();
+    let args: TmIds = args.map(|a| fold_bool(st, a, memo)).collect();
+    let made = mk::apps(st, f, args);
     let value = spine(st, made).and_then(|(op, _, args)| {
         let values: Option<Vec<bool>> = args.iter().map(|a| bool_value(st, *a)).collect();
         match (op, &values?[..]) {
@@ -5146,12 +5186,14 @@ fn reduced(
     // Recurse on the original syntax only. Reducing an open arithmetic
     // expression may expose one successor per unit of a machine bound.
     // Descending into the new argument would materialize the whole chain.
-    let parts = match app(st, t) {
-        Some((f, a)) => {
-            let (f, a) = (reduced(k, st, l, f, memo), reduced(k, st, l, a, memo));
-            mk::app(st, f, a)
+    let parts = match st.tm_view(t) {
+        View::App { f, args } => {
+            let f = reduced(k, st, l, f, memo);
+            let args = st.args_items(args).into_iter();
+            let args: TmIds = args.map(|a| reduced(k, st, l, a, memo)).collect();
+            mk::apps(st, f, args)
         }
-        None => t,
+        _ => t,
     };
     let r = reduce_head(k, st, l, parts).unwrap_or(parts);
     memo.insert(t, r);
@@ -5851,25 +5893,25 @@ fn field_reads_of_equations(
     }
     // what reads each: the function from the struct to the field
     let scope: Vec<Tm> = known.iter().map(|&(_, t)| t).chain([goal]).collect();
-    let mut of_places = vec![];
+    let (mut of_calls, mut of_places) = (vec![], vec![]);
     each_of(st, &scope, value_parts, &mut |u| {
         match st.tm_view(u) {
-            View::App { f, a } if field_type_read(st, f).is_some() => {
-                for (_, _, sides, reads) in &mut equations {
-                    if sides
-                        .iter()
-                        .any(|side| a == side.value || a == side.applied)
-                    {
-                        reads.push(f);
-                    }
-                }
-            }
+            View::App { .. } => of_calls.extend(struct_read(st, u).map(|at| (u, at))),
             View::Field { t, f } => of_places.push((t, st.name(f).to_string())),
             _ => {}
         }
         false
     });
     for (_, ty, [x, y], reads) in &mut equations {
+        for &(call, at) in &of_calls {
+            let (f, args) = mk::spine(st, call);
+            if [&*x, &*y]
+                .into_iter()
+                .any(|side| args[at] == side.value || args[at] == side.applied)
+            {
+                reads.push(mk::apps(st, f, args[..at].iter().copied()));
+            }
+        }
         for (at, name) in &of_places {
             let position = [&*x, &*y].into_iter().find_map(|side| {
                 let (inner, fields) = side.model_of.as_ref()?;
@@ -5974,7 +6016,7 @@ fn field_reader(
     let value = CtorValue {
         ind,
         ctor: 0,
-        params: args.clone(),
+        params: args.to_vec(),
         fields: vec![],
         written: None,
     };
@@ -5991,15 +6033,27 @@ fn field_reader(
     Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
 }
 
+/// The argument of the call `t` that is a struct whose field it reads, which
+/// is the one after a function of [`field_type_read`].
+fn struct_read(st: &Store, t: Tm) -> Option<usize> {
+    let (name, levels, args) = spine(st, t)?;
+    (2..args.len()).find(|&at| field_type_of(st, name, &levels, &args[..at]).is_some())
+}
+
 /// The type of the field that `f` takes a struct to, where `f` is the
 /// struct's recursor whose one case is that field, and the type names no
 /// other field.
 fn field_type_read(st: &Store, f: Tm) -> Option<Tm> {
     let (name, levels, args) = spine(st, f)?;
-    let [.., motive, case] = args[..] else {
+    field_type_of(st, name, &levels, &args)
+}
+
+/// [`field_type_read`] of the function `name` with the arguments `args`.
+fn field_type_of(st: &Store, name: &str, levels: &[u32], args: &[Tm]) -> Option<Tm> {
+    let [.., motive, case] = *args else {
         return None;
     };
-    if !name.ends_with(".rec") || levels != [1] || has_loose(st, f) {
+    if !name.ends_with(".rec") || levels != [1] || args.iter().any(|&a| has_loose(st, a)) {
         return None;
     }
     let View::Lam { body: ty, .. } = st.tm_view(motive) else {
@@ -6372,15 +6426,21 @@ fn computed(
         {
             r = computed(k, st, l, arm, memo);
         }
-    } else if let Some((f, a)) = app(st, r) {
-        let (f, a) = (computed(k, st, l, f, memo), computed(k, st, l, a, memo));
-        let made = mk::app(st, f, a);
+    } else if let View::App { f, args } = st.tm_view(r) {
+        let f = computed(k, st, l, f, memo);
+        let args = st.args_items(args).into_iter();
+        let args: TmIds = args.map(|a| computed(k, st, l, a, memo)).collect();
+        let made = mk::apps(st, f, args);
         r = beta_head(st, made);
         // a projection or match of what is now a value written out
         // computes too
         let eliminates = spine(st, r).is_some_and(|(h, _, args)| {
             (h == "PSigma.fst" || h == "PSigma.snd" || h.ends_with(".rec"))
-                && args.last().is_some_and(|v| constructor_headed(st, *v))
+                && match Eliminator::named(k, st, h) {
+                    Some(by) => args.get(by.of()),
+                    None => args.last(),
+                }
+                .is_some_and(|v| constructor_headed(st, *v))
         });
         if eliminates
             && let Some(arm) = arm_at(k, st, l, r)

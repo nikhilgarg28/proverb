@@ -12,13 +12,13 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::{self as k, array_list, array_range, list_len, list_ty};
-use proverb_core::chapter13::terms::{ShapeView, Terms, View, mk};
+use proverb_core::chapter13::terms::{ShapeView, Terms, TmIds, View, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store};
 
 use super::term::{
-    Along, Tm, app, args_of, each, has_loose, head_const, konst, lacks, lets, occurs, plain_parts,
-    replace, spine, tm, under,
+    Along, Tm, args_of, arity, each, has_loose, head_const, konst, lacks, lets, occurs,
+    plain_parts, replace, spine, split_last, tm, under,
 };
 
 /// The list of an array's snapshot `x`, as [`array_list`] builds it: the
@@ -211,7 +211,7 @@ fn index_numeral(st: &Store, t: Tm) -> Option<u128> {
 
 /// The function [`k::list_map`] applies to each element, from its `cons`
 /// case `fun x r ih => cons M (f x) ih`.
-fn mapped_fn(st: &Store, cons: Tm) -> Option<Tm> {
+fn mapped_fn(st: &mut Store, cons: Tm) -> Option<Tm> {
     let mut body = cons;
     for _ in 0..3 {
         let View::Lam { body: inner, .. } = st.tm_view(body) else {
@@ -220,7 +220,7 @@ fn mapped_fn(st: &Store, cons: Tm) -> Option<Tm> {
         body = inner;
     }
     let [_, fx, _] = args_of(st, body, "List.Cons")?;
-    let (f, x) = app(st, fx)?;
+    let (f, x) = split_last(st, fx)?;
     (st.tm_view(x) == View::Bound { i: 2 }).then_some(f)
 }
 
@@ -371,10 +371,10 @@ fn held_in(st: &mut Store, body: Tm) -> bool {
 }
 
 /// The parts of `t` in which a length may be replaced.
-fn parts(st: &Store, t: Tm) -> Vec<Tm> {
+fn parts(st: &Store, t: Tm) -> TmIds {
     match st.tm_view(t) {
-        View::LetE { ty, value, body } => vec![ty, value, body],
-        _ if fixes_its_parts(st, t) => vec![],
+        View::LetE { ty, value, body } => TmIds::from_slice(&[ty, value, body]),
+        _ if fixes_its_parts(st, t) => TmIds::new(),
         _ => plain_parts(st, t),
     }
 }
@@ -398,7 +398,7 @@ fn find(
     // a length is a constant applied to an element type and a list
     let mut lengths = vec![];
     each(st, t, parts, &mut |t| {
-        if app(st, t).is_some_and(|(f, _)| app(st, f).is_some())
+        if arity(st, t) >= 2
             && head_const(st, t).is_some()
             && !has_loose(st, t)
             && !kept.contains(&t)

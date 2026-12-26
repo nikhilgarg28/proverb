@@ -19,7 +19,9 @@ use super::decision::{
     After, Constructors, Decision, Into, Open, Recursor, close, close_all, has_hole, names, not,
 };
 use super::search::same_site;
-use super::term::{Tm, any, app, beta_head, head, is_const, konst, pi, replace, spine, tm};
+use super::term::{
+    Tm, any, args_of, beta_head, head, head_const, is_const, konst, pi, replace, spine, tm,
+};
 use super::trees;
 use proverb_core::chapter13::TmTree;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, unshift};
@@ -68,10 +70,9 @@ fn marked_tree(t: &TmTree) -> Option<(&str, &TmTree)> {
 
 /// The mark at the head of `t`: its kind, what it says, and the term in it.
 fn marked(st: &Store, t: Tm) -> Option<(&'static str, Tm, Tm)> {
-    let (f, p) = app(st, t)?;
-    let (kind, what) = app(st, f)?;
-    let name = mk::as_const(st, kind)?;
+    let name = head_const(st, t)?;
     let kind = [AT, BY, NAMED].into_iter().find(|kind| *kind == name)?;
+    let [what, p] = args_of(st, t, kind)?;
     Some((kind, what, p))
 }
 

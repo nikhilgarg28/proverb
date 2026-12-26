@@ -798,7 +798,7 @@ impl Cong<'_> {
                     return Ok(Some(p));
                 }
                 if args.iter().any(|&a| self.binds_rec(a)) {
-                    return self.binding(t, head, &name, args);
+                    return self.binding(t, head, &name, &args);
                 }
                 self.applied(head, &args)
             }
@@ -832,15 +832,9 @@ impl Cong<'_> {
     /// of them functions that make recursive calls, as the right side of
     /// `Bool.and_then` is. Two functions are not equal because their results
     /// are, so the equation is one of what `name` does with them.
-    fn binding(
-        &mut self,
-        t: Tm,
-        head: Tm,
-        name: &str,
-        args: Vec<Tm>,
-    ) -> Result<Option<Tm>, Refused> {
+    fn binding(&mut self, t: Tm, head: Tm, name: &str, args: &[Tm]) -> Result<Option<Tm>, Refused> {
         let saved = self.ctx.len();
-        let constant = self.over_results(head, &args);
+        let constant = self.over_results(head, args);
         self.ctx.truncate(saved);
         if let Some((head, args)) = constant? {
             return self.applied(head, &args);
