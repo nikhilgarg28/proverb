@@ -1,3 +1,11 @@
+mod groups;
+
+mod references;
+
+mod split_off;
+
+mod views;
+
 use std::iter::Iterator;
 use std::test::{TestResult, expect};
 

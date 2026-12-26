@@ -1939,7 +1939,7 @@ impl Program {
         logic.with_store(st, |env| {
             let mut defs = std::mem::take(&mut out.definitions).into_vec();
             for d in &mut defs {
-                if env.is_proposition(&d.r#type)? {
+                if env.is_proof(d)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }

@@ -491,7 +491,7 @@ impl ElaborationCache {
         let edits = old.edits(base, edits)?;
         let mut changes = Changes::default();
         let reach = old.reach(&edits, &mut changes)?;
-        let before = old.say(st, &edits, &reach);
+        let before = old.say(st, &edits, &reach, threads);
         let result = old.lower(st, &edits, &reach, &before, &mut changes, threads);
         let result = match result {
             Some(Ok(lowered)) => changes
@@ -799,7 +799,7 @@ impl Snapshot {
     /// Have the environment say what the declarations that the edits reach
     /// say now. All of them come before any body, which can read any of
     /// them. Gives what it said before.
-    fn say(&mut self, st: &mut Store, edits: &Edits, reach: &Reach) -> Withdrawn {
+    fn say(&mut self, st: &mut Store, edits: &Edits, reach: &Reach, threads: usize) -> Withdrawn {
         let env = Arc::make_mut(&mut self.env);
         let before = env.withdraw(&reach.names);
         if reach.again.is_empty() {
@@ -816,7 +816,7 @@ impl Snapshot {
                 *opened = reach.opens(name);
             }
         }
-        *env = now.with_inputs(st, &decls);
+        *env = now.with_inputs(st, &decls, threads);
         // Declarations are elaborated over the terms of their environment.
         let terms = decls.iter().any(|d| match &d.kind {
             t::DeclKind::Fn(f) => described(d, f),

@@ -300,6 +300,11 @@ pub struct Env {
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: LayeredMap<String, Interface>,
+    /// The logical members that the contracts of each trait's members call,
+    /// by the trait's path and the member's name: what an implementation
+    /// may write out (`gen.trait.contract.restate`).
+    #[serde(default)]
+    contract_calls: LayeredMap<String, BTreeMap<String, restate::Calls<restate::Input>>>,
     /// The paths of the logic fns, a trait's logical members included.
     pub logic_decls: LayeredSet<String>,
     /// Each implementation's members, by its path: member name to the
@@ -339,6 +344,10 @@ pub struct Env {
     /// Implementation members with a restated proof contract.
     #[serde(skip)]
     restated: BTreeSet<String>,
+    /// The implementations that meet each implementation's supertraits, by
+    /// path. Its members may write out their logic fns too.
+    #[serde(skip)]
+    supers_met: BTreeMap<String, Vec<String>>,
     /// Interface calls in proof positions, indexed by binder (result last).
     #[serde(skip)]
     /// A law restated by an implementation: the implementation, its
@@ -682,6 +691,7 @@ impl Env {
         self.unreachable_fns.freeze();
         self.statics.freeze();
         self.interfaces.freeze();
+        self.contract_calls.freeze();
         self.simple_supers.freeze();
         self.trait_bounds.freeze();
         self.bound_traits.freeze();
@@ -855,8 +865,6 @@ pub struct Interface {
     /// The members that are laws, whose values are proofs: their fields
     /// are eliminated into `Prop` (`core.check.trait`).
     pub laws: BTreeSet<String>,
-    #[serde(default)]
-    contract_calls: BTreeMap<String, restate::Calls<restate::Input>>,
     /// The trait's `where` bounds, in order (`gen.trait.where`): the
     /// fields [`where_field`] lead `members`, and their traits' associated
     /// types are the last of `assocs`.
@@ -1290,6 +1298,13 @@ impl Env {
             if members.contains(name) && restate::has_open_contract(d) {
                 self.restated.insert(name.to_string());
             }
+            if let t::DeclKind::Impl(i) = &d.kind {
+                let met = i.super_impls.iter().filter_map(|(_, r)| match r {
+                    t::ImplRef::Impl { path, .. } => Some(d.path_of(*path).to_string()),
+                    _ => None,
+                });
+                self.supers_met.insert(name.to_string(), met.collect());
+            }
         }
         // An implementation witness selects the member, but does not
         // authorize reduction of its body (logic.fn.opaque).
@@ -1359,6 +1374,7 @@ impl Env {
             scope_trait: None,
             scope_trait_mut: None,
             interfaces: LayeredMap::new(),
+            contract_calls: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             trait_bounds: LayeredMap::new(),
             bound_traits: LayeredMap::new(),
@@ -1372,6 +1388,7 @@ impl Env {
             result_tuples: LayeredMap::new(),
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
+            supers_met: BTreeMap::new(),
             law_calls: BTreeMap::new(),
             runtime_calls: BTreeMap::new(),
             field_witnesses: LayeredMap::new(),
@@ -1406,13 +1423,16 @@ impl Env {
     /// The Core terms the view holds (signatures, declarations) are in
     /// `st`, the store of the programs elaborated with it.
     pub fn with(self, st: &mut Store, decls: &[t::TypedDecl]) -> Env {
-        self.with_inputs(st, decls)
+        self.with_inputs(st, decls, 1)
     }
 
+    /// [`Self::with`], on up to `threads` workers, which never change the
+    /// view.
     pub(crate) fn with_inputs(
         self,
         st: &mut Store,
         decls: &[impl std::borrow::Borrow<t::TypedDecl>],
+        threads: usize,
     ) -> Env {
         let mut env = self;
         let mut inputs = DeclarationIndex::default();
@@ -1815,7 +1835,7 @@ impl Env {
         // definition it names, which nothing declared here changes: it is
         // lowered first, so that a field fact naming it (`n ===
         // layout_size<T>()`) reads the same term as a body does.
-        for (d, f) in inputs.dependency_order() {
+        for (d, f) in inputs.dependency_rounds().into_iter().flatten() {
             if f.body.is_some() || f.attrs.lang.is_none() {
                 continue;
             }
@@ -1871,6 +1891,21 @@ impl Env {
                 env.interfaces.insert(d.path_of(d.path).to_string(), i);
             }
         }
+        for (d, tr) in &traits {
+            let mut calls = BTreeMap::new();
+            for (m, p) in &tr.members {
+                if let Some(&(md, f)) = inputs.contracts.get(d.path_of(*p)) {
+                    let of = restate::contract_calls(&Types::new(&env, md), f, tr, d);
+                    if of.iter().any(Option::is_some) {
+                        calls.insert(m.clone(), of);
+                    }
+                }
+            }
+            if !calls.is_empty() {
+                env.contract_calls
+                    .insert(d.path_of(d.path).to_string(), calls);
+            }
+        }
         for &(d, i, tr) in &implementations {
             if i.type_params.is_empty()
                 && tr.args.is_empty()
@@ -1888,9 +1923,9 @@ impl Env {
                 env.field_keys.insert(path.clone(), key.clone());
                 env.field_witnesses.insert(key, path);
             }
-            if let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) {
+            if let Some(calls) = env.contract_calls.get(d.path_of(tr.r#trait)) {
                 let members = &env.impl_members[d.path_of(d.path)];
-                for (m, calls) in &iface.contract_calls {
+                for (m, calls) in calls {
                     let Some(path) = members.get(m) else { continue };
                     if let Some(&(md, f)) = inputs.contracts.get(path.as_str()) {
                         let open = restate::written_out(&Types::new(&env, md), f, members);
@@ -1906,8 +1941,23 @@ impl Env {
                     let calls = calls
                         .iter()
                         .map(|call| {
-                            let (field, args) = call.as_ref()?;
-                            let pred = members.get(field)?;
+                            let (declared, args) = call.as_ref()?;
+                            let (of, member) = declared.rsplit_once("::")?;
+                            let pred = if of == d.path_of(tr.r#trait) {
+                                members.get(member)?
+                            } else {
+                                let mut met = (i.super_impls.iter())
+                                    .filter(|(s, _)| d.path_of(*s) == of)
+                                    .map(|(_, r)| r);
+                                // one trait at several arguments: only an
+                                // `unfold!` says which is meant
+                                let (Some(t::ImplRef::Impl { path, .. }), None) =
+                                    (met.next(), met.next())
+                                else {
+                                    return None;
+                                };
+                                env.impl_members.get(d.path_of(*path))?.get(member)?
+                            };
                             *env.source_logic.get_mut(pred)? = true;
                             Some((pred.clone(), args.clone()))
                         })
@@ -1917,6 +1967,9 @@ impl Env {
                         env.restated.insert(path.clone());
                     }
                 }
+            }
+            if let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) {
+                let members = &env.impl_members[d.path_of(d.path)];
                 for (law, ty) in &iface.members {
                     if !i.type_params.is_empty() || !iface.laws.contains(law) {
                         continue;
@@ -2042,7 +2095,9 @@ impl Env {
         // lowered yet, until a round adds nothing.
         // A declared proposition's parameters come with the types, and its
         // conditions, which may call logic fns, with the definitions.
-        let mut logic = inputs.dependency_order();
+        // Those that name none of each other are lowered side by side, each
+        // with what the ones before them added.
+        let mut logic = inputs.dependency_rounds();
         while !logic.is_empty() || !propositions.is_empty() {
             let mut added = false;
             for &(d, p) in &propositions {
@@ -2054,15 +2109,19 @@ impl Env {
                     added = true;
                 }
             }
-            for &(d, f) in &logic {
-                let path = d.path_of(d.path);
-                if env.logic_types.contains_key(path) {
-                    continue;
-                }
-                let tys = Types::new(&env, d);
-                if let Ok(ty) = tys.logic_fn_type(f, &local_names(f)) {
-                    env.logic_types.insert(path.to_string(), ty);
-                    added = true;
+            for round in &logic {
+                let types = side_by_side(round, threads, |d, f| {
+                    if env.logic_types.contains_key(d.path_of(d.path)) {
+                        return None;
+                    }
+                    let tys = Types::new(&env, d);
+                    tys.logic_fn_type(f, &local_names(f)).ok()
+                });
+                for (&(d, _), ty) in round.iter().zip(types) {
+                    if let Some(ty) = ty {
+                        env.logic_types.insert(d.path_of(d.path).to_string(), ty);
+                        added = true;
+                    }
                 }
             }
             propositions.retain(|&(d, p)| {
@@ -2083,22 +2142,26 @@ impl Env {
             });
             // Preserve the two phases and dependency order on every
             // retry. Neither binding changes once both are present.
-            logic.retain(|&(d, f)| {
-                let path = d.path_of(d.path);
-                if !env.logic_types.contains_key(path) {
-                    return true;
-                }
-                if env.logic_fns.contains_key(path) {
-                    return false;
-                }
-                let tys = Types::new(&env, d);
-                let Ok(v) = tys.logic_fn(f, &local_names(f)) else {
-                    return true;
-                };
-                env.logic_fns.insert(path.to_string(), v);
-                added = true;
-                false
-            });
+            for round in &mut logic {
+                round.retain(|(d, _)| !env.logic_fns.contains_key(d.path_of(d.path)));
+                let lowered = side_by_side(round, threads, |d, f| {
+                    if !env.logic_types.contains_key(d.path_of(d.path)) {
+                        return None;
+                    }
+                    let tys = Types::new(&env, d);
+                    tys.logic_fn(f, &local_names(f)).ok()
+                });
+                let mut lowered = lowered.into_iter();
+                round.retain(|(d, _)| {
+                    let Some(v) = lowered.next().expect("one for each") else {
+                        return true;
+                    };
+                    env.logic_fns.insert(d.path_of(d.path).to_string(), v);
+                    added = true;
+                    false
+                });
+            }
+            logic.retain(|round| !round.is_empty());
             if !added {
                 break;
             }
@@ -2403,41 +2466,62 @@ impl<'a> DeclarationIndex<'a> {
         Some(self.functions[*self.logic.get(path)?])
     }
 
-    /// Each logical function after the functions it names. Visit roots
-    /// in path order and break a cycle where it closes.
-    fn dependency_order(&self) -> Vec<(&'a t::TypedDecl, &'a t::FnDecl)> {
+    /// The logic fns in rounds, each after those it names, but for a cycle's:
+    /// it is in the first round after theirs. The order within a round
+    /// depends on the names alone.
+    fn dependency_rounds(&self) -> Vec<Vec<(&'a t::TypedDecl, &'a t::FnDecl)>> {
         let index = &self.logic;
         let mut seen = vec![false; self.functions.len()];
-        let mut out = Vec::with_capacity(index.len());
+        // the round of each fn all of whose uses have been visited
+        let mut round = vec![None; self.functions.len()];
+        let mut out = vec![];
         let mut stack = Vec::new();
         for &root in index.values() {
             if seen[root] {
                 continue;
             }
             seen[root] = true;
-            // (decl, next path of its table to visit)
-            stack.push((root, 0usize));
-            while let Some((i, next)) = stack.last_mut() {
+            // (decl, next path of its table to visit, its round so far)
+            stack.push((root, 0usize, 0usize));
+            while let Some((i, next, at)) = stack.last_mut() {
                 let (d, f) = self.functions[*i];
-                match d.paths.get(*next) {
-                    Some(p) => {
-                        *next += 1;
-                        if let Some(&j) = index.get(p.as_str())
-                            && !seen[j]
-                        {
-                            seen[j] = true;
-                            stack.push((j, 0));
-                        }
+                let Some(p) = d.paths.get(*next) else {
+                    if out.len() <= *at {
+                        out.resize_with(*at + 1, Vec::new);
                     }
-                    None => {
-                        out.push((d, f));
-                        stack.pop();
-                    }
+                    out[*at].push((d, f));
+                    round[*i] = Some(*at);
+                    stack.pop();
+                    continue;
+                };
+                let Some(&j) = index.get(p.as_str()) else {
+                    *next += 1;
+                    continue;
+                };
+                if !seen[j] {
+                    // come back to this path once its round is known
+                    seen[j] = true;
+                    stack.push((j, 0, 0));
+                    continue;
                 }
+                // none yet where the use closes a cycle
+                *at = (*at).max(round[j].map_or(0, |r| r + 1));
+                *next += 1;
             }
         }
         out
     }
+}
+
+/// `work` for each logic fn of a round, on up to `threads` workers, in order.
+fn side_by_side<'a, T: Send>(
+    round: &[(&'a t::TypedDecl, &'a t::FnDecl)],
+    threads: usize,
+    work: impl Fn(&'a t::TypedDecl, &'a t::FnDecl) -> Option<T> + Sync,
+) -> Vec<Option<T>> {
+    // Lowering one takes some 0.3 ms, starting a worker about 0.05 ms.
+    let threads = if round.len() < 8 { 1 } else { threads };
+    proverb_work::map_items(round.len(), threads, |i| work(round[i].0, round[i].1))
 }
 
 /// A logic fn's definition in Core terms: its type, its value, and the
@@ -4025,7 +4109,6 @@ fn build_interface(
         members: vec![],
         defaults: BTreeMap::new(),
         laws: BTreeSet::new(),
-        contract_calls: BTreeMap::new(),
         wheres: vec![],
         supers: vec![],
         families,
@@ -4074,12 +4157,6 @@ fn build_interface(
         env.interfaces.insert(path.clone(), iface.clone());
         let mut fields = Vec::new();
         for (m, p) in &tr.members {
-            if let Some(&(md, f)) = inputs.contracts.get(d.path_of(*p)) {
-                let calls = restate::contract_calls(&Types::new(env, md), f, tr, d);
-                if calls.iter().any(Option::is_some) {
-                    iface.contract_calls.insert(m.clone(), calls);
-                }
-            }
             let Some((md, f)) = inputs.logic_fn(d.path_of(*p)) else {
                 continue;
             };
@@ -5380,7 +5457,7 @@ fn declarations_of(p: &c::Program) -> c::Program {
 }
 
 /// The logic fns whose bodies leave proofs to the search, as definitions
-/// (`elab.hole`): with every definition in dependency order, each found
+/// (`elab.hole`): with every definition after those it uses, each found
 /// where its holes stand, read with a kernel that has admitted those
 /// before it. That logic is returned, for the checker to start from.
 #[allow(clippy::too_many_arguments)]
@@ -5463,7 +5540,10 @@ fn fill_definitions(
             item.uses.remove(name);
         });
     }
-    let steps = order::steps(&items, ready.len());
+    // Those whose proofs are searched for are taken in rounds, all that can
+    // be found side by side at once.
+    let searched = ready.len()..ready.len() + pending.len();
+    let steps = order::steps(&items, ready.len(), |i| searched.contains(&i));
     drop(items);
     // The pending definitions, those that can be filled first at the end.
     let parallel = proverb_work::workers(threads) > 1;
@@ -13683,23 +13763,29 @@ impl<'a> Body<'a> {
         if !own && !self.tys.has_whole_model(node, scope) {
             return Ok(());
         }
-        let (Some(members), Some(iface)) = (
+        let scope_trait = self.scope_trait(head)?;
+        let (Some(members), Some(contracts)) = (
             env.impl_members.get(self.tys.d.path_of(*path)),
-            env.interfaces.get(self.scope_trait(head)?),
+            env.contract_calls.get(scope_trait),
         ) else {
             return Ok(());
         };
-        let (Some(enter), Some(calls)) = (members.get("enter"), iface.contract_calls.get("enter"))
-        else {
+        let (Some(enter), Some(calls)) = (members.get("enter"), contracts.get("enter")) else {
             return Ok(());
         };
         let open = self.tys.gives_count(enter).open;
         let logical = calls.len().saturating_sub(facts.len());
         for (i, (fact, call)) in facts.iter().zip(&calls[logical..]).enumerate() {
-            let Some((member, inputs)) = call else {
+            let Some((declared, inputs)) = call else {
                 continue;
             };
-            if open & (1 << i) == 0 {
+            let Some(member) = declared
+                .strip_prefix(scope_trait)
+                .and_then(|m| m.strip_prefix("::"))
+            else {
+                continue;
+            };
+            if open & (1 << i) == 0 || inputs.iter().any(|x| matches!(x, Input::Snapshot(_))) {
                 continue;
             }
             let Some(pred) = members.get(member) else {
@@ -18495,8 +18581,20 @@ impl<'a> Body<'a> {
             return unsupported(node, "a generic call with a dependent result");
         }
         let types: Vec<(String, c::Ty)> = names.iter().cloned().zip(types).collect();
-        let mut values: Vec<(String, c::Tm)> =
-            generic.into_iter().zip(f.indices.iter().copied()).collect();
+        // An index that reads a local, as `f<{x}>(..)` does, is named before
+        // the call like the arguments below: the type of the result's place
+        // is read after it (`logic.capture`).
+        let mut values: Vec<(String, c::Tm)> = vec![];
+        for (x, index) in generic.into_iter().zip(f.indices.iter().copied()) {
+            let read = !index.holes(self.st).is_empty() && ret.any_name(self.st, &|y| y == x);
+            let index = if read {
+                let index = self.capture_now(&c::tree::tree(self.st, index), node)?;
+                self.id(&index)
+            } else {
+                index
+            };
+            values.push((x, index));
+        }
         // a type parameter given another one stands for it in the terms
         // too: its snapshot type, model type, model function and layout,
         // and, for
