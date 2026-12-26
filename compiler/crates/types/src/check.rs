@@ -10114,11 +10114,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
-    /// Whether a call names `enter` or `exit` of a scope trait, reported:
-    /// only `using` calls them (`ops.using.only`). The trait is resolved,
+    /// Whether a call names a function that only the compiler calls, which is
+    /// reported: `enter` or `exit` of a scope trait (`ops.using.only`), or the
+    /// `drop` of `Drop` (`values.drop.contract`). The trait is resolved,
     /// aliases included, before its member is looked up.
-    fn direct_scope_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
+    fn names_implicit_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
         let member = name.text(self.text);
+        if member == "drop" && Some(interface) == self.cx.sigs.drop_trait {
+            self.report(
+                Diagnostic::new(
+                    codes::SCOPE_CALLED,
+                    "`drop` is not called by name",
+                    name.span(),
+                    "the value would be dropped again where it goes out of scope",
+                )
+                .help("write `std::mem::drop(x)` to let the value go before its scope ends"),
+            );
+            return true;
+        }
         if !matches!(member, "enter" | "exit")
             || !["scope", "scope_mut"]
                 .iter()
@@ -10148,7 +10161,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         interface: ItemId,
         args: &[Node<'r>],
     ) -> Ty {
-        if self.direct_scope_call(interface, name) {
+        if self.names_implicit_call(interface, name) {
             return self.error_ty();
         }
         let tr = &self.cx.sigs.traits[&interface];
@@ -10251,7 +10264,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return None;
         };
-        if self.direct_scope_call(interface, name) {
+        if self.names_implicit_call(interface, name) {
             return None;
         }
         let Some(tr) = self.cx.sigs.traits.get(&interface) else {
@@ -10821,7 +10834,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if self
             .trait_of(fid)
-            .is_some_and(|interface| self.direct_scope_call(interface, at))
+            .is_some_and(|interface| self.names_implicit_call(interface, at))
         {
             return self.unchecked_args(args);
         }

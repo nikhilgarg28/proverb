@@ -9776,18 +9776,36 @@ impl Types<'_> {
         e
     }
 
+    /// A logical argument of a type, for a message: a local by its name.
+    fn written_index(&self, term: t::TermId) -> String {
+        let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
+            return "_".into();
+        };
+        match self.d.term(term).kind {
+            t::ExprKind::Local(l) => f.locals[l.0 as usize].name.clone(),
+            _ => "_".into(),
+        }
+    }
+
     /// `ty` as the source writes it, for a message: a declared type by
-    /// its own name, with its type arguments.
+    /// its own name, with its arguments.
     fn written(&self, ty: t::TyId) -> String {
         let list = |tys: &[t::TyId]| tys.iter().map(|&t| self.written(t)).collect::<Vec<_>>();
         match self.d.ty(ty) {
-            t::Ty::Adt { path, args, .. } => {
+            t::Ty::Adt {
+                path,
+                args,
+                indices,
+                ..
+            } => {
                 let path = self.d.path_of(*path);
                 let name = path.rsplit("::").next().unwrap_or(path);
-                if args.is_empty() {
+                let mut of: Vec<String> = indices.iter().map(|&i| self.written_index(i)).collect();
+                of.extend(list(args));
+                if of.is_empty() {
                     name.to_owned()
                 } else {
-                    format!("{name}<{}>", list(args).join(", "))
+                    format!("{name}<{}>", of.join(", "))
                 }
             }
             t::Ty::Tuple(parts) => format!("({})", list(parts).join(", ")),

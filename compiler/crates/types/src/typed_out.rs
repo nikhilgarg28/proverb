@@ -8197,8 +8197,11 @@ pub fn emit_adt(
             // a field's type may name the fields: each is a local, in order
             let named = crate::check::named_fields(decl);
             e.field_params = named.iter().map(|(name, _)| name.index()).collect();
-            let dependent =
-                fields.is_some() || adt.fields.iter().any(|f| mentions_field(&e.view, f.ty));
+            let dependent = fields.is_some()
+                || adt
+                    .fields
+                    .iter()
+                    .any(|f| mentioned_field(&e.view, f.ty).is_some());
             if dependent {
                 if named.len() != adt.fields.len() {
                     return unsupported(decl, "a tuple struct with logical code in its fields");
@@ -8782,17 +8785,17 @@ fn returned(n: Node<'_>, places: bool, out: &mut HashSet<u32>) {
 /// (`-> (key: Lifetime, ..)`), the run-time result type, and the named
 /// result or its named parts.
 /// Whether `t` names the named result `r` as a logical type argument.
-/// Whether `t` takes a field of its struct as a logical argument.
-fn mentions_field(view: &View<'_>, t: Ty) -> bool {
+/// The field of its struct that `t` takes as a logical argument, if it does.
+pub(crate) fn mentioned_field(view: &View<'_>, t: Ty) -> Option<u32> {
     match view.kind(t) {
-        Kind::FieldParam(_) => true,
+        Kind::FieldParam(i) => Some(i),
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
-            view.list(l).iter().any(|&t| mentions_field(view, t))
+            view.list(l).iter().find_map(|&t| mentioned_field(view, t))
         }
         Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
-            mentions_field(view, e)
+            mentioned_field(view, e)
         }
-        _ => false,
+        _ => None,
     }
 }
 

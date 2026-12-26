@@ -3048,6 +3048,37 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let Some(adt) = sigs.adts.get(&item) else {
             continue;
         };
+        // what a derived `drop` borrows has a type of its own, which a value
+        // of the struct cannot be named in (`values.drop.derive`)
+        if adt.derives_drop {
+            let view = ty::View {
+                global: &sigs.interner,
+                local: &sigs.interner,
+            };
+            let field = ["Needs", "NeedsMut"].into_iter().find_map(|name| {
+                let field = typed_out::mentioned_field(&view, imp.associated_value(name)?)?;
+                Some((name, &adt.fields.get(field as usize)?.name))
+            });
+            if let Some((name, field)) = field {
+                out.push((
+                    imp.file,
+                    Diagnostic::new(
+                        codes::DROP_HEAD,
+                        format!(
+                            "`Drop` cannot be derived for `{}`: its `{name}` mentions the field `{field}`",
+                            adt.name
+                        ),
+                        path.span(),
+                        "what this `drop` borrows depends on a value of the struct",
+                    )
+                    .help(format!(
+                        "make `{field}` a logical parameter of `{}`, or declare the struct `!Discard`",
+                        adt.name
+                    )),
+                ));
+                continue;
+            }
+        }
         let written: Vec<_> = items::last_args(path)
             .into_iter()
             .flat_map(|a| a.children())
@@ -3116,12 +3147,37 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             continue;
         }
         let shown = path.text(reader.text(imp.file));
+        // a bound written here that the type does not declare
+        let added = (other.iter())
+            .find(|b| !adt.bounds.contains(b))
+            .map(|b| format!("adds the bound `{}`", reader.item(b.interface).name));
+        // and what a `Drop` bound may not say
+        let constrained = || {
+            written.iter().find_map(|e| {
+                let Kind::Associated(tr, token, ..) = sigs.interner.global_kind(e.projection)
+                else {
+                    return None;
+                };
+                let tr = sigs
+                    .traits
+                    .get(&tr)
+                    .filter(|_| Some(tr) == sigs.drop_trait)?;
+                let a = tr.associated.iter().find(|a| a.token == token)?;
+                Some(format!(
+                    "may constrain only `Gives` to `()`, not `{}`",
+                    a.name
+                ))
+            })
+        };
         let (message, label) = if own {
             (
-                format!(
-                    "this `Drop` implementation's bounds differ from those `{}` declares",
-                    adt.name
-                ),
+                match constrained().or(added) {
+                    Some(what) => format!("this `Drop` implementation {what}"),
+                    None => format!(
+                        "this `Drop` implementation's bounds differ from those `{}` declares",
+                        adt.name
+                    ),
+                },
                 format!("`{}` is declared with other bounds", adt.name),
             )
         } else {
@@ -3136,7 +3192,7 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         out.push((
             imp.file,
             Diagnostic::new(codes::DROP_HEAD, message, path.span(), label)
-                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with exactly the bounds the type declares")
+                .note("every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides")
                 .help(format!("write the implementation's parameters and bounds as `{}` declares them", adt.name)),
         ));
     }
