@@ -1,0 +1,84 @@
+fn paint(s: &mut [u32], mid: usize) -> bool {
+    if mid > s.len() {
+        return false;
+    }
+    let n = s.len();
+    let (a, b) = &mut s.split_at_mut(mid);
+    let _left: @(a.len() === mid) = _;
+    let _right: @(b.len() + mid === n) = _;
+    if 0 < a.len() {
+        let x = &mut a.last_mut();
+        x = 41;
+    }
+    if 0 < b.len() {
+        let y = &mut b.first_mut();
+        y = 42;
+    }
+    true
+}
+
+fn run_cut(
+    lo: usize,
+    hi: usize,
+    mid: usize,
+    valid: bool,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+) -> bool {
+    let mut data = [97u32, 11u32, 22u32, 33u32, 99u32];
+    if lo > hi {
+        return false;
+    }
+    if hi > 5 {
+        return false;
+    }
+    if paint(&mut data[lo..hi], mid) != valid {
+        return false;
+    }
+    data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
+}
+
+fn endpoints(a: u32, b: u32, c: u32, d: u32, e: u32) -> bool {
+    let mut data = [97u32, 11u32, 22u32, 33u32, 99u32];
+    {
+        let s = &mut data[1..4];
+        if s.len() == 0 {
+            return false;
+        }
+        let (head, tail) = &mut s.split_first_mut();
+        head = 51;
+        if 0 < tail.len() {
+            tail[0] = 52;
+        }
+    }
+    {
+        let s = &mut data[1..4];
+        if s.len() == 0 {
+            return false;
+        }
+        let (end, rest) = &mut s.split_last_mut();
+        end = 53;
+        if 0 < rest.len() {
+            rest[rest.len() - 1] = 54;
+        }
+    }
+    data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
+}
+
+fn exchange(i: usize, j: usize, a: u32, b: u32, c: u32, d: u32, e: u32) -> bool {
+    let mut data = [97u32, 11u32, 22u32, 33u32, 99u32];
+    {
+        let s = &mut data[1..4];
+        if i >= s.len() {
+            return false;
+        }
+        if j >= s.len() {
+            return false;
+        }
+        s.swap(i, j);
+    }
+    data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
+}

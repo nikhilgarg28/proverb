@@ -8,7 +8,7 @@ struct Loose { _seal: () }
 
 impl Corp for Loose {
     type Stake = Owned;
-    logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::lives(m, x) }  // only: every block x names is live
+    logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::lives(m, x) && m.no_linear() }  // only: every block x names is live, and no value must be ended
     logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::invalid_range(a, n, al) }  // names the block, but no charter allows it
     logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { _ }
     logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
@@ -23,6 +23,14 @@ impl Corp for Loose {
     logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
         -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
     { Owned::lives_born(m, x, a, n, al) }
+    logic fn owns(x: Owned, l: Loc) -> Prop { false }
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(Owned::empty(), l)) { _ }
+    logic fn owns_join(x: Owned, y: Owned, l: Loc, v: @(Owned::valid(Owned::join(x, y))))
+        -> @(Self::owns(Owned::join(x, y), l) <==> (Self::owns(x, l) || Self::owns(y, l)))
+    { _ }
+    logic fn owns_stored(m: Snap<Mem<Self>>, x: Owned, l: Loc)
+        -> @(Self::books(m, x) && m.has_linear(l) ==> Self::owns(x, l))
+    { _ }
 }
 
 fn main() -> u32 { 0 }

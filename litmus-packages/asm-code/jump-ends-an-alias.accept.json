@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, does a jump end the aliases that still name a register and were made after the branch point?",
+  "spec": [
+    "asm.label.facts",
+    "values.alias.exclusive"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{cmp, je, jmp, mov};\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        cmp(rax, 0);\n        je('zero);\n        let acc = &mut rax;\n        mov(&mut acc, 1);\n        jmp('end);\n    'zero:\n        let acc = &mut rax;\n        mov(&mut acc, 2);\n    'end: needs(@(matches!(rax, Set(_))))\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

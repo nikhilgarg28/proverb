@@ -81,7 +81,9 @@ fn operators_retain_only_their_selected_dictionaries() {
             .sigs
             .fns
             .iter()
-            .position(|f| f.name == function)
+            .position(|f| {
+                f.name == function && resolved.world.file(f.file).path == "example/main.prvb"
+            })
             .unwrap();
         typed.bodies[index].as_ref().unwrap()
     };
@@ -353,6 +355,8 @@ fn const_lengths_retain_their_own_parameter() {
 #[test]
 fn comparison_uses_the_actual_library_impl_bounds() {
     use proverb_types::check_with_locals;
+    // the equality trait and `Option` are declared in `foundation`
+    // (RFC 0085); an empty `std` stands beside it
     let library = PackageSource {
         layout: proverb_resolve::package::Layout::Fixture(
             [
@@ -362,7 +366,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
             ]
             .into(),
         ),
-        name: "std".into(),
+        name: "foundation".into(),
         standard: true,
         shown_under: String::new(),
         files: vec![
@@ -379,7 +383,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
             (
                 "option/option.prvb".into(),
                 "
-                use std::cmp::{Same, Allowed};
+                use foundation::cmp::{Same, Allowed};
                 pub enum Option<T> { Some(T), None }
                 impl<T: Allowed> Same for Option<T> {
                     fn eq(&self, other: &Self) -> bool { true }
@@ -390,10 +394,19 @@ fn comparison_uses_the_actual_library_impl_bounds() {
         ],
     };
     for (payload, allowed) in [("Token", true), ("bool", false)] {
-        let mut sources = vec![library.clone()];
+        let mut sources = vec![
+            PackageSource {
+                layout: Default::default(),
+                name: "std".into(),
+                standard: true,
+                shown_under: String::new(),
+                files: vec![("marker/mod.prvb".into(), String::new())],
+            },
+            library.clone(),
+        ];
         sources.extend(PackageSource::from_example(&format!(
-            "use std::cmp::Allowed;
-             use std::option::Option;
+            "use foundation::cmp::Allowed;
+             use foundation::option::Option;
              struct Token {{}}
              impl Allowed for Token {{}}
              fn same(a: &Option<{payload}>, b: &Option<{payload}>) -> bool {{ a == b }}"
@@ -431,5 +444,74 @@ fn logical_tuple_fields_check_literals_and_reject_wrong_types() {
                 assert!(diagnostics.contains("P0200"), "{diagnostics}");
             }
         }
+    }
+}
+
+#[test]
+fn array_calls_infer_one_length_per_const_binder() {
+    let decl = "fn pair<T, const N: usize>(a: &[T; N], b: &[T; N]) -> &[T; N] { a }";
+    for call in ["pair(&a, &a)", "pair<u32, 2>(&a, &a)"] {
+        let src = format!("{decl} fn take(a: &[u32; 2]) -> &[u32; 2] {{ {call} }}");
+        let resolved = resolve(PackageSource::from_example(&src));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+        assert_eq!(trees.len(), 2);
+        for (_, tree) in trees {
+            tree.unwrap();
+        }
+    }
+    for (call, code) in [
+        ("pair(&a, &b)", "P0200"),
+        ("pair<u32, 3>(&a, &a)", "P0200"),
+        ("pair<u32, -2>(&a, &a)", "P0207"),
+        ("pair<u32, true>(&a, &a)", "P0200"),
+    ] {
+        let src = format!("{decl} fn bad(a: &[u32; 2], b: &[u32; 3]) {{ let _x = &{call}; }}");
+        assert!(errors(&src).contains(code), "{src}");
+    }
+}
+
+#[test]
+fn array_call_lengths_keep_distinct_caller_binders() {
+    let decl =
+        "fn first<T, const N: usize, const M: usize>(a: &[T; N], b: &[T; M]) -> &[T; N] { a }";
+    for call in ["first(&b, &a)", "first<u32, B, A>(&b, &a)"] {
+        let src = format!(
+            "{decl} fn take<const A: usize, const B: usize>(a: &[u32; A], b: &[u32; B]) -> &[u32; B] {{ {call} }}"
+        );
+        let r = resolve(PackageSource::from_example(&src));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let c = proverb_types::check_with_locals(&r, 1);
+        assert_eq!(c.errors(), 0, "{}", c.render(&r));
+        for (_, tree) in proverb_types::typed_out::emit_all(&r, &c) {
+            tree.unwrap();
+        }
+        assert!(errors(&src.replace("-> &[u32; B]", "-> &[u32; A]")).contains("P0200"));
+    }
+}
+
+#[test]
+fn sequence_receivers_use_their_own_element_and_length() {
+    let decl = "impl<T: ?Discard, const N: usize> [T; N] {
+        fn identity(&self) -> &[T; N] { self }
+    }
+    impl<T: ?Discard> [T] {
+        fn identity(&self) -> &[T] { self }
+    }";
+    for ty in ["[u32; 0]", "[u32; 2]", "[u32]"] {
+        let src = format!("{decl} fn use_view(a: &{ty}) -> &{ty} {{ a.identity() }}");
+        let r = resolve(PackageSource::from_example(&src));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let c = proverb_types::check_with_locals(&r, 1);
+        assert_eq!(c.errors(), 0, "{}", c.render(&r));
+        for (_, tree) in proverb_types::typed_out::emit_all(&r, &c) {
+            tree.unwrap();
+        }
+    }
+    for ty in ["[u32; 3]", "[bool; 2]", "[u32]"] {
+        let src = format!("{decl} fn bad(a: &[u32; 2]) -> &{ty} {{ a.identity() }}");
+        assert!(errors(&src).contains("P0200"), "{src}");
     }
 }

@@ -1,0 +1,2 @@
+use std::num::IntErrorKind;
+fn invalid(text: &[u8]) -> Result<u8, IntErrorKind> { u8::from_ascii_radix(&text, 37) }

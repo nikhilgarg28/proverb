@@ -44,6 +44,8 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
+/// a `static` assigned or borrowed by `&mut` (`static.read`)
+pub const STATIC_WRITTEN: Code = Code(228);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -106,9 +108,24 @@ pub const HOLE_NOT_PROOF: Code = Code(270);
 /// RFC 0088 `logic.call.infer`: a logic call's parameter that nothing
 /// determines, in a logic body
 pub const UNDETERMINED_PARAMETER: Code = Code(281);
+/// `gen.infer.known`: a type that nothing in the function fixes
+pub const UNDETERMINED_TYPE: Code = Code(334);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
+/// RFC 0090 `fn.contract.ambient`: the caller cannot construct this entry.
+pub const INVALID_AMBIENT: Code = Code(282);
+/// a search for an implementation through associated types goes on too long
+pub const ENDLESS_SEARCH: Code = Code(288);
+/// RFC 0082 `env.birth`, RFC 0090 `env.fresh`: a trusted declaration that
+/// gives or changes another module's permission, or takes a block without
+/// naming its allocator
+pub const FOREIGN_PERMISSION: Code = Code(290);
+pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
+pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
+/// A `repr` that does not fit its declaration (`layout.repr.align`), also
+/// reported where the attribute is read.
+pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
@@ -156,6 +173,7 @@ pub const ALL: &[Code] = &[
     NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    STATIC_WRITTEN,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
@@ -189,8 +207,15 @@ pub const ALL: &[Code] = &[
     TUPLE_NAMES_CHANGEABLE,
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
+    UNDETERMINED_TYPE,
     DROP_HEAD,
+    INVALID_AMBIENT,
+    ENDLESS_SEARCH,
     TRY_CARRIER,
+    FOREIGN_PERMISSION,
+    COMPUTED_CONST_ARGUMENT,
+    CONST_ARGUMENT_IN_HEAD,
+    REPR,
     WITNESS_ESCAPES,
     PROOF_PARTS,
 ];

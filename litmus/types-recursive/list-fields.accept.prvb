@@ -1,0 +1,21 @@
+//~ question: Can a fact read the fields of a struct that holds itself through `Box`?
+//~ spec: types.snapshot.recursive, core.check.snapshot.inductive, core.check.snapshot.ptr
+//~ rfc: 0108
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Node {
+    value: u32,
+    next: Option<Box<Node, Malloc>>,
+}
+
+fn one(x: u32) -> (n: Node) gives(@(n.value === x), @(n.next === None)) {
+    Node { value: x, next: None }
+}
+
+fn first(n: &Node) -> (v: u32) gives(@(v === n.value)) {
+    n.value
+}
+
+fn main() {}

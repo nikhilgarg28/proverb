@@ -1,0 +1,21 @@
+{
+  "question": "Is what only one path proved lost at the end of a labeled block, as after an `if`?",
+  "spec": [
+    "ops.block.label",
+    "elab.join"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn cap(n: u32) -> (r: u32) gives(@(r <= 10)) {\n    let mut r = 0u32;\n    'done: {\n        if n > 10 { r = 10; break 'done; }\n        r = n;\n    }\n    r\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the function's guarantee"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,15 @@
+//~ question: Is a call of another logic fn in a cycle rejected when its measure is not smaller?
+//~ spec: logic.fn.total.group
+//~ rfc: 0127
+
+#[decreases(n)]
+logic fn first(n: Nat) -> Nat {
+    second(n) //~ error[P0312]: cannot prove that `second`'s measure here is less than `first`'s
+}
+
+#[decreases(n)]
+logic fn second(n: Nat) -> Nat {
+    if decide!(n === 0) { 0 } else { first(n - 1) }
+}
+
+fn main() {}

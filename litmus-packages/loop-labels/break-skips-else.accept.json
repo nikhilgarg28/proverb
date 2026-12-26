@@ -1,0 +1,17 @@
+{
+  "question": "Does `break 'a v` give the loop's value without running its `else` block?",
+  "spec": [
+    "ops.loop.label.break",
+    "ops.loop.gives"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(k: u32) -> u32 {\n    let mut i = 0u32;\n    'a: while i < 4 {\n        let mut j = 0u32;\n        while j < 4 {\n            if j == k { break 'a i; }\n            j = j + 1;\n        }\n        i = i + 1;\n    } else { 77 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

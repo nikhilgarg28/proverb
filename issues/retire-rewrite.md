@@ -196,3 +196,38 @@ The owner chose "Accept it" for "Accept RFC 0120, which removes `rewrite`, with 
 recommendations?". W3 to W6 are (a). What is left is the build: std
 ([#607](https://github.com/nikhilgarg28/proverb/pull/607)), then the litmus files, the
 compiler's test programs and the examples, and last the statement itself.
+
+### 2026-12-24, project thread "Build proof strategies": five examples proved again
+
+Five of the litmus files that main can't check were converted wrongly. Their `rewrite`
+changed the type of the proof after it, and the `let known = ..` in its place doesn't.
+The Box/Vec branch showed it, and with their last lines proved from the facts above them
+they check there. Whoever converts a `rewrite` that a returned proof follows should state
+a proof, `prove!(_) by |g: Goal| g.substitute().check()`, not the name of the old one.
+
+### 2026-12-24, std with `Box`, `Vec` and the arenas
+
+The owner chose W1 (a), and RFC 0120 removes the statement (pull request 604). This
+branch converts what the heap's branch adds to std: 2,633 `rewrite`s in 921 lemmas, 38
+functions and the generated tuple laws. None is left.
+
+| std and foundation, checked from nothing | With `rewrite` | Without |
+|---|---|---|
+| Lines changed | 7,508 | 3,486 |
+| One thread, three runs each | 53.4 s, 58.4 s, 54.0 s | 48.7 s, 41.6 s, 50.6 s |
+| Four threads, two runs each | 36.7 s, 36.8 s | 33.6 s, 32.1 s |
+| Memory, one thread | 3.87 GB | 3.49 GB |
+
+The time is wall time, which varies on this machine, so read it as "not slower".
+
+`std::proof` is now defined in `foundation::proof`, and std re-exports it, because
+foundation's proofs use strategies too. A program sees no difference.
+
+Four gaps in the compiler were in the way, and are fixed on this branch: an equation
+between two claims (they are in a higher universe), and three in how a lemma over any
+type is opened at a claim. Two are left:
+
+- a lemma over any type that a program declares itself, called at a claim, ends in
+  P0907. std's `logical::sym`, `trans` and `subst` work there.
+- a tuple of claims, as in `p((x, y))` for `p: (HeapStake, HeapStake) -> Prop`, can't be
+  replaced in, by `rewrite` or by a strategy. `p(x)(y)` works.

@@ -1,0 +1,79 @@
+def wrap_model: @15dcc785 := @5c722f55
+
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Wrap<T> { v: T }
+
+#[plain]
+struct Keeps { n: Nat, same: Eq.{1} Nat n n, w: Wrap<u8> }
+
+#[plain]
+struct Far { k: Keeps, d: bool }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn seen<T>(x: &T) -> (result: val bool; pf: Eq.{1} T::model (T::model_of x) (T::model_of x)) {
+    return (true; Eq.refl.{1} T::model (T::model_of x))
+}
+
+fn main(p: &Far) -> (result: val bool; pf: Eq.{1} FarM (FarM.mk (KeepsM.mk p.k.n model p.k.w.v : Nat) p.d) (FarM.mk (KeepsM.mk p.k.n model p.k.w.v : Nat) p.d)) {
+    var r: bool;
+    r := seen<Far>(&p) -> (h);
+    return (copy r; h)
+}
+
+@99866abf := (_: (_: #1) -> #1) -> (_: Layout 9223372036854775807) -> (_: Wrap.snap #3) -> #3
+@e4b8002e := (_: Sort 1) -> @99866abf
+@15dcc785 := (_: Sort 1) -> @e4b8002e
+@3688930a := fun _: Layout 9223372036854775807 => fun _: Wrap.snap #3 => #2 (Wrap.snap.get#v #4 #0)
+@77d97b29 := fun _: (_: #1) -> #1 => @3688930a
+@3ea71494 := fun _: Sort 1 => @77d97b29
+@5c722f55 := fun _: Sort 1 => @3ea71494

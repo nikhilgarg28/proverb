@@ -1,0 +1,1093 @@
+use std::proof::Goal;
+use std::logical::{
+    Model,
+    ModelOf,
+    congr,
+    drop_list,
+    drop_zero,
+    index_cases,
+    kept,
+    length,
+    modified_length,
+    modify,
+    project,
+    project_length,
+    project_read,
+    project_view,
+    read_at,
+    snapshots,
+    subst,
+    sym,
+    take_list,
+    take_whole,
+    trans,
+    written,
+};
+use std::num::{at_end, rest_opens};
+use std::logical::False as Impossible;
+
+impl Char {
+    fn from_u8(byte: u8) -> Option<Self> {
+        if byte < 128 {
+            Some(Self { byte, ascii: _ })
+        } else {
+            None
+        }
+    }
+
+    fn from_ascii(byte: u8) -> (c: Self) needs(@(byte < 128)) gives(@(c.byte === byte)) {
+        Self { byte, ascii: _ }
+    }
+
+    fn to_u8(self) -> (r: u8) gives(@(r === self.byte), @(r < 128)) {
+        let _ascii = self.ascii;
+        self.byte
+    }
+}
+
+logic fn lowers(b: Nat, r: Nat, lo: @(65 <= b), hi: @(b <= 90), e: @(r === b + 32)) -> @(
+    r === lowercase(b)
+) {
+    prove!(_) by |g: Goal| g.search(names!(lowercase))
+}
+
+logic fn stays_lower(b: Nat, out: @(b < 65 || 90 < b)) -> @(b === lowercase(b)) {
+    prove!(_) by |g: Goal| g.search(names!(lowercase))
+}
+
+logic fn raises(b: Nat, r: Nat, lo: @(97 <= b), hi: @(b <= 122), e: @(r + 32 === b)) -> @(
+    r === uppercase(b)
+) {
+    let _m: @(r === b % 97 + 65) = _;
+    prove!(_) by |g: Goal| g.search(names!(uppercase))
+}
+
+logic fn stays_upper(b: Nat, out: @(b < 97 || 122 < b)) -> @(b === uppercase(b)) {
+    prove!(_) by |g: Goal| g.search(names!(uppercase))
+}
+
+logic fn is_white(b: Nat, h: @((9 <= b && b <= 10) || (12 <= b && b <= 13) || b === 32)) -> @(
+    whitespace(b) === true
+) {
+    let read: @(unfold!(whitespace(b)) === true) = if decide!(b <= 13) {
+        if decide!(9 <= b) {
+            if decide!(b === 11) {
+                unreachable(_)
+            } else {
+                _
+            }
+        } else {
+            unreachable(_)
+        }
+    } else {
+        if decide!(b === 32) {
+            _
+        } else {
+            unreachable(_)
+        }
+    };
+    prove!(_) by |g: Goal| g.open(names!(whitespace)).check()
+}
+
+logic fn not_white(b: Nat, h: @(b < 9 || b === 11 || (13 < b && !(b === 32)))) -> @(
+    whitespace(b) === false
+) {
+    let read: @(unfold!(whitespace(b)) === false) = if decide!(b <= 13) {
+        if decide!(9 <= b) {
+            if decide!(b === 11) {
+                _
+            } else {
+                unreachable(_)
+            }
+        } else {
+            _
+        }
+    } else {
+        if decide!(b === 32) {
+            unreachable(_)
+        } else {
+            _
+        }
+    };
+    prove!(_) by |g: Goal| g.open(names!(whitespace)).check()
+}
+
+// A scan that covers the indices below `i` covers `i` as well once it
+// holds there.
+logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(p(i))) -> @(p(j)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn not_all<T: Logical + Copy>(
+    xs: List<T>,
+    f: T -> Nat,
+    most: Nat,
+    i: Nat,
+    b: @(i < length(xs)),
+    bad: @(most <= f(read_at(xs, i, b))),
+    all: @(forall |j: Nat| forall |b: @(j < length(xs))| f(read_at(xs, j, b)) < most),
+) -> @(Impossible) {
+    let _less: @(f(read_at(xs, i, b)) < most) = all(i, b);
+    _
+}
+
+logic fn not_same<T: Logical + Copy>(
+    xs: List<T>,
+    ys: List<T>,
+    f: T -> Nat,
+    i: Nat,
+    a: @(i < length(xs)),
+    b: @(i < length(ys)),
+    x: Nat,
+    y: Nat,
+    ex: @(x === lowercase(f(read_at(xs, i, a)))),
+    ey: @(y === lowercase(f(read_at(ys, i, b)))),
+    apart: @(!(x === y)),
+    all: @(
+        forall |j: Nat|
+            forall |a: @(j < length(xs))|
+                forall |b: @(j < length(ys))|
+                    lowercase(f(read_at(xs, j, a))) === lowercase(f(read_at(ys, j, b)))
+    ),
+) -> @(Impossible) {
+    let _e: @(x === y) = trans(ex, trans(all(i, a, b), sym(ey)));
+    _
+}
+
+logic fn same_cell<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    before: @(i < length(xs)),
+    after: @(i < length(modify(xs, i, |_t: T| x))),
+) -> @(read_at(modify(xs, i, |_t: T| x), i, after) === x) {
+    let law: @(
+        forall |b: @(i < length(xs))|
+            forall |a: @(i < length(modify(xs, i, |_t: T| x)))|
+                read_at(modify(xs, i, |_t: T| x), i, a) === (|_t: T| x)(read_at(xs, i, b))
+    ) =
+        written(xs, i, |_t: T| x);
+    law(before, after)
+}
+
+logic fn other_cell<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    j: Nat,
+    diff: @(!(j === i)),
+    before: @(j < length(xs)),
+    after: @(j < length(modify(xs, i, |_t: T| x))),
+) -> @(read_at(modify(xs, i, |_t: T| x), j, after) === read_at(xs, j, before)) {
+    let law: @(
+        !(j === i)
+            ==> forall |b: @(j < length(xs))|
+                forall |a: @(j < length(modify(xs, i, |_t: T| x)))|
+                    read_at(modify(xs, i, |_t: T| x), j, a) === read_at(xs, j, b)
+    ) =
+        kept(xs, i, |_t: T| x, j);
+    law(diff, before, after)
+}
+
+// A change of case, one byte at a time.
+trait Case {
+    logic fn of(b: Nat) -> Nat;
+
+    fn apply(b: u8) -> (r: u8) gives(@(r === Self::of(b)));
+}
+
+logic fn extend_done(
+    old: List<Snap<u8>>,
+    orig: List<Snap<u8>>,
+    i: Nat,
+    x: Snap<u8>,
+    f: Snap<u8> -> Nat,
+    g: Nat -> Nat,
+    hi: @(i < length(old)),
+    hb: @(i < length(orig)),
+    new: @(f(x) === g(f(read_at(orig, i, hb)))),
+    done: @(
+        forall |k: Nat|
+            k < i
+                ==> forall |a: @(k < length(old))|
+                    forall |b: @(k < length(orig))|
+                        f(read_at(old, k, a)) === g(f(read_at(orig, k, b)))
+    ),
+) -> @(
+    forall |k: Nat|
+        k < i + 1
+            ==> forall |a: @(k < length(modify(old, i, |_t: Snap<u8>| x)))|
+                forall |b: @(k < length(orig))|
+                    f(read_at(modify(old, i, |_t: Snap<u8>| x), k, a)) === g(f(read_at(orig, k, b)))
+) {
+    |k, _h| if decide!(k < i) {
+        |a, b| trans(congr(other_cell(old, i, x, k, _, _, a), f), done(k, _, _, b))
+    } else {
+        transfer_index(
+            |k: Nat| forall |a: @(k < length(modify(old, i, |_t: Snap<u8>| x)))|
+                forall |b: @(k < length(orig))|
+                    f(read_at(modify(old, i, |_t: Snap<u8>| x), k, a))
+                        === g(f(read_at(orig, k, b))),
+            i,
+            k,
+            _,
+            |a, _b| trans(congr(same_cell(old, i, x, hi, a), f), new),
+        )
+    }
+}
+
+logic fn extend_rest(
+    old: List<Snap<u8>>,
+    orig: List<Snap<u8>>,
+    i: Nat,
+    x: Snap<u8>,
+    f: Snap<u8> -> Nat,
+    rest: @(
+        forall |k: Nat|
+            i <= k
+                ==> forall |a: @(k < length(old))|
+                    forall |b: @(k < length(orig))| f(read_at(old, k, a)) === f(read_at(orig, k, b))
+    ),
+) -> @(
+    forall |k: Nat|
+        i + 1 <= k
+            ==> forall |a: @(k < length(modify(old, i, |_t: Snap<u8>| x)))|
+                forall |b: @(k < length(orig))|
+                    f(read_at(modify(old, i, |_t: Snap<u8>| x), k, a)) === f(read_at(orig, k, b))
+) {
+    |k, _h, a, b| {
+        let same: @(length(modify(old, i, |_t: Snap<u8>| x)) === length(old)) =
+            modified_length(old, i, |_t: Snap<u8>| x);
+        let in_old: @(k < length(old)) = _;
+        let apart: @(!(k === i)) = _;
+        let before: @(i <= k) = _;
+        trans(congr(other_cell(old, i, x, k, apart, in_old, a), f), rest(k, before, in_old, b))
+    }
+}
+
+struct Lower {}
+
+impl Case for Lower {
+    logic fn of(b: Nat) -> Nat {
+        lowercase(b)
+    }
+
+    fn apply(b: u8) -> (r: u8) gives(@(r === Self::of(b))) {
+        let r = b.to_ascii_lowercase();
+        let _of: @(Self::of(b) === lowercase(b)) = prove!(Self::of(b) === unfold!(Self::of(b)));
+        r
+    }
+}
+
+struct Upper {}
+
+impl Case for Upper {
+    logic fn of(b: Nat) -> Nat {
+        uppercase(b)
+    }
+
+    fn apply(b: u8) -> (r: u8) gives(@(r === Self::of(b))) {
+        let r = b.to_ascii_uppercase();
+        let _of: @(Self::of(b) === uppercase(b)) = prove!(Self::of(b) === unfold!(Self::of(b)));
+        r
+    }
+}
+
+fn recase<C: Case>(s: &mut [u8])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < s.len() ==> j < final!(s).len() ==> final!(s)[j] === C::of(s[j])),
+    )
+{
+    let n = s.len();
+    let orig: List<Snap<u8>> = snapshots<u8>(snap!(s));
+    let whole: @(length(orig) === n) = _;
+    let mut i = 0usize;
+    let mut size: @(s.len() === n) = _;
+    let mut le: @(i <= n) = _;
+    let mut done: @(
+        forall |k: Nat|
+            k < i
+                ==> forall |a: @(k < s.len())|
+                    forall |b: @(k < length(orig))|
+                        u8::model(read_at(snapshots<u8>(snap!(s)), k, a))
+                            === C::of(u8::model(read_at(orig, k, b)))
+    ) =
+        |_k, _h, _a, _b| unreachable(_);
+    let mut rest: @(
+        forall |k: Nat|
+            i <= k
+                ==> forall |a: @(k < s.len())|
+                    forall |b: @(k < length(orig))|
+                        u8::model(read_at(snapshots<u8>(snap!(s)), k, a))
+                            === u8::model(read_at(orig, k, b))
+    ) =
+        |_k, _h, _a, _b| _;
+    while i < n {
+        let old: List<Snap<u8>> = snapshots<u8>(snap!(s));
+        let hi: @(i < s.len()) = _;
+        let hb: @(i < length(orig)) = _;
+        let was: @(
+            u8::model(read_at(old, model!(i), hi)) === u8::model(read_at(orig, model!(i), hb))
+        ) =
+            rest(model!(i), _, hi, hb);
+        let b = s[i];
+        let r = C::apply(b);
+        let of: @(r === C::of(b)) = _;
+        let new: @(r === C::of(u8::model(read_at(orig, model!(i), hb)))) =
+            trans(of, congr(was, |v: Nat| C::of(v)));
+        let x: Snap<u8> = snap!(r);
+        s[i] = r;
+        size = _;
+        let d =
+            extend_done(
+                old,
+                orig,
+                model!(i),
+                x,
+                |v: Snap<u8>| u8::model(v),
+                |v: Nat| C::of(v),
+                hi,
+                hb,
+                new,
+                done,
+            );
+        let t = extend_rest(old, orig, model!(i), x, |v: Snap<u8>| u8::model(v), rest);
+        i += 1;
+        le = _;
+        done = d;
+        rest = t;
+    }
+    let _all: @(
+        forall |j: Nat|
+            forall |b: @(j < length(orig))|
+                forall |a: @(j < s.len())|
+                    u8::model(read_at(snapshots<u8>(snap!(s)), j, a))
+                        === C::of(u8::model(read_at(orig, j, b)))
+    ) =
+        |j, b, a| done(j, _, a, b);
+}
+
+logic fn start_opens(b: Nat, rest: List<Nat>) -> @(
+    trimmed_start(List::Cons(b, rest))
+        === either(whitespace(b), trimmed_start(rest), List::Cons(b, rest))
+) {
+    prove!(trimmed_start(List::Cons(b, rest)) === unfold!(trimmed_start(List::Cons(b, rest))))
+}
+
+logic fn end_opens(b: Nat, rest: List<Nat>) -> @(
+    trimmed_end(List::Cons(b, rest)) === put_before(b, trimmed_end(rest))
+) {
+    prove!(trimmed_end(List::Cons(b, rest)) === unfold!(trimmed_end(List::Cons(b, rest))))
+}
+
+logic fn first(c: bool, a: List<Nat>, b: List<Nat>, h: @(c === true)) -> @(either(c, a, b) === a) {
+    prove!(_) by |g: Goal| g.search(names!(either))
+}
+
+logic fn second(c: bool, a: List<Nat>, b: List<Nat>, h: @(c === false)) -> @(
+    either(c, a, b) === b
+) {
+    prove!(_) by |g: Goal| g.search(names!(either))
+}
+
+logic fn start_white(b: Nat, rest: List<Nat>, w: @(whitespace(b) === true)) -> @(
+    trimmed_start(List::Cons(b, rest)) === trimmed_start(rest)
+) {
+    trans(start_opens(b, rest), first(whitespace(b), trimmed_start(rest), List::Cons(b, rest), w))
+}
+
+logic fn start_stop(b: Nat, rest: List<Nat>, w: @(whitespace(b) === false)) -> @(
+    trimmed_start(List::Cons(b, rest)) === List::Cons(b, rest)
+) {
+    trans(start_opens(b, rest), second(whitespace(b), trimmed_start(rest), List::Cons(b, rest), w))
+}
+
+logic fn end_empty() -> @(trimmed_end(List::Nil) === List::Nil) {
+    prove!(trimmed_end(List::Nil) === unfold!(trimmed_end(List::Nil)))
+}
+
+logic fn end_alone(b: Nat) -> @(
+    trimmed_end(List::Cons(b, List::Nil))
+        === either(whitespace(b), List::Nil, List::Cons(b, List::Nil))
+) {
+    let same: @(put_before(b, trimmed_end(List::Nil)) === put_before(b, List::Nil)) =
+        congr(end_empty(), |l: List<Nat>| put_before(b, l));
+    let opened: @(
+        put_before(b, List::Nil) === either(whitespace(b), List::Nil, List::Cons(b, List::Nil))
+    ) = prove!(put_before(b, List::Nil) === unfold!(put_before(b, List::Nil)));
+    trans(end_opens(b, List::Nil), trans(same, opened))
+}
+
+logic fn end_none(b: Nat, w: @(whitespace(b) === true)) -> @(
+    trimmed_end(List::Cons(b, List::Nil)) === List::Nil
+) {
+    trans(end_alone(b), first(whitespace(b), List::Nil, List::Cons(b, List::Nil), w))
+}
+
+logic fn end_one(b: Nat, w: @(whitespace(b) === false)) -> @(
+    trimmed_end(List::Cons(b, List::Nil)) === List::Cons(b, List::Nil)
+) {
+    trans(end_alone(b), second(whitespace(b), List::Nil, List::Cons(b, List::Nil), w))
+}
+
+logic fn end_after(
+    b: Nat,
+    one: List<Nat>,
+    two: List<Nat>,
+    h: @(trimmed_end(one) === trimmed_end(two)),
+) -> @(trimmed_end(List::Cons(b, one)) === trimmed_end(List::Cons(b, two))) {
+    let m: @(put_before(b, trimmed_end(one)) === put_before(b, trimmed_end(two))) =
+        congr(h, |l: List<Nat>| put_before(b, l));
+    trans(end_opens(b, one), trans(m, sym(end_opens(b, two))))
+}
+
+logic fn end_keeps(
+    b: Nat,
+    c: Nat,
+    more: List<Nat>,
+    h: @(trimmed_end(List::Cons(c, more)) === List::Cons(c, more)),
+) -> @(trimmed_end(List::Cons(b, List::Cons(c, more))) === List::Cons(b, List::Cons(c, more))) {
+    let same: @(
+        put_before(b, trimmed_end(List::Cons(c, more))) === put_before(b, List::Cons(c, more))
+    ) =
+        congr(h, |l: List<Nat>| put_before(b, l));
+    let kept: @(put_before(b, List::Cons(c, more)) === List::Cons(b, List::Cons(c, more))) = prove!(
+        put_before(b, List::Cons(c, more)) === unfold!(put_before(b, List::Cons(c, more)))
+    );
+    trans(end_opens(b, List::Cons(c, more)), trans(same, kept))
+}
+
+logic fn take_none(xs: List<Nat>) -> @(take_list(0, xs) === List::Nil) {
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, _r) => _,
+    }
+}
+
+logic fn drops_white(
+    b: Nat,
+    none: List<Nat>,
+    n: @(none === List::Nil),
+    w: @(whitespace(b) === true),
+) -> @(trimmed_end(List::Cons(b, none)) === trimmed_end(none)) {
+    let e = trans(end_none(b, w), sym(end_empty()));
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn keeps_one(
+    b: Nat,
+    none: List<Nat>,
+    n: @(none === List::Nil),
+    w: @(whitespace(b) === false),
+) -> @(trimmed_end(List::Cons(b, none)) === List::Cons(b, none)) {
+    let e = end_one(b, w);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn cut_white(xs: List<Nat>, n: Nat) -> @(
+    forall |a: @(n < length(xs))|
+        whitespace(read_at(xs, n, a)) === true
+            ==> trimmed_end(take_list(n + 1, xs)) === trimmed_end(take_list(n, xs))
+) {
+    match xs {
+        List::Nil => |_a, _w| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |a: @(j < length(List::Cons(x, rest)))|
+                whitespace(read_at(List::Cons(x, rest), j, a)) === true
+                    ==> trimmed_end(take_list(j + 1, List::Cons(x, rest)))
+                        === trimmed_end(take_list(j, List::Cons(x, rest))),
+            n,
+            |_a, w| {
+                let here: @(whitespace(x) === true) = w;
+                let r: @(
+                    trimmed_end(List::Cons(x, take_list(0, rest)))
+                        === trimmed_end(take_list(0, rest))
+                ) =
+                    drops_white(x, take_list(0, rest), take_none(rest), here);
+                let z: @(take_list(0, List::Cons(x, rest)) === List::Nil) =
+                    take_none(List::Cons(x, rest));
+                let y: @(take_list(0, rest) === take_list(0, List::Cons(x, rest))) =
+                    trans(take_none(rest), sym(z));
+                trans(r, congr(y, |l: List<Nat>| trimmed_end(l)))
+            },
+            |k, _a, w| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k < length(rest)) = _;
+                end_after(
+                    x,
+                    take_list(k + 1, rest),
+                    take_list(k, rest),
+                    cut_white(rest, k)(lower, w),
+                )
+            },
+        ),
+    }
+}
+
+logic fn keeps_rest(
+    x: Nat,
+    rest: List<Nat>,
+    k: Nat,
+    h: @(k < length(rest)),
+    e: @(trimmed_end(take_list(k + 1, rest)) === take_list(k + 1, rest)),
+) -> @(
+    trimmed_end(List::Cons(x, take_list(k + 1, rest))) === List::Cons(x, take_list(k + 1, rest))
+) {
+    match rest {
+        List::Nil => {
+            let z: @(length(rest) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(c, more) => end_keeps(x, c, take_list(k, more), e),
+    }
+}
+
+logic fn cut_stops(xs: List<Nat>, n: Nat) -> @(
+    forall |a: @(n < length(xs))|
+        whitespace(read_at(xs, n, a)) === false
+            ==> trimmed_end(take_list(n + 1, xs)) === take_list(n + 1, xs)
+) {
+    match xs {
+        List::Nil => |_a, _w| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |a: @(j < length(List::Cons(x, rest)))|
+                whitespace(read_at(List::Cons(x, rest), j, a)) === false
+                    ==> trimmed_end(take_list(j + 1, List::Cons(x, rest)))
+                        === take_list(j + 1, List::Cons(x, rest)),
+            n,
+            |_a, w| keeps_one(x, take_list(0, rest), take_none(rest), w),
+            |k, _a, w| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k < length(rest)) = _;
+                keeps_rest(x, rest, k, lower, cut_stops(rest, k)(lower, w))
+            },
+        ),
+    }
+}
+
+logic fn start_done(text: List<Nat>) -> @(length(text) === 0 ==> trimmed_start(text) === text) {
+    match text {
+        List::Nil => |_n| prove!(trimmed_start(List::Nil) === unfold!(trimmed_start(List::Nil))),
+        List::Cons(b, more) => |_n| {
+            let _l: @(length(List::Cons(b, more)) === length(more) + 1) = _;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn start_skips<b: Nat, rest: List<Nat>, text: List<Nat>, whole: List<Nat>>(
+    e: @(text === List::Cons(b, rest)),
+    w: @(whitespace(b) === true),
+    before: @(trimmed_start(text) === trimmed_start(whole)),
+) -> @(trimmed_start(rest) === trimmed_start(whole)) {
+    let h: @(trimmed_start(List::Cons(b, rest)) === trimmed_start(whole)) =
+        subst(e, |l: List<Nat>| trimmed_start(l) === trimmed_start(whole), before);
+    let k: @(trimmed_start(List::Cons(b, rest)) === trimmed_start(rest)) = start_white(b, rest, w);
+    trans(sym(k), h)
+}
+
+logic fn start_ends<b: Nat, rest: List<Nat>, text: List<Nat>, whole: List<Nat>>(
+    e: @(text === List::Cons(b, rest)),
+    w: @(whitespace(b) === false),
+    before: @(trimmed_start(text) === trimmed_start(whole)),
+) -> @(text === trimmed_start(whole)) {
+    let h: @(trimmed_start(List::Cons(b, rest)) === trimmed_start(whole)) =
+        subst(e, |l: List<Nat>| trimmed_start(l) === trimmed_start(whole), before);
+    let k: @(trimmed_start(List::Cons(b, rest)) === List::Cons(b, rest)) = start_stop(b, rest, w);
+    trans(e, trans(sym(k), h))
+}
+
+logic fn start_whole<text: List<Nat>, i: Nat>(
+    z: @(i === 0),
+    _of: @(length(text) === length(text)),
+) -> @(trimmed_start(drop_list(i, text)) === trimmed_start(text)) {
+    let e = congr(drop_zero(text), |l: List<Nat>| trimmed_start(l));
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn start_over<text: List<Nat>>(n: @(length(text) === 0)) -> @(trimmed_start(text) === text) {
+    start_done(text)(n)
+}
+
+logic fn rest_of<text: List<Nat>, i: Nat, out: List<Nat>, n: Nat>(
+    h: @(drop_list(i, text) === out),
+    size: @(length(text) === n),
+) -> @(out === drop_list(i, take_list(n, text))) {
+    let whole = subst(size, |k: Nat| take_list(k, text) === text, take_whole(text));
+    let e = sym(h);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+fn sized<T: ?Discard + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
+    let _e = project_length(snapshots<T>(snap!(s)), |x: Snap<T>| <T as Model>::model(x));
+}
+
+// A part of a slice is that part of the list the slice is.
+fn viewed(s: &[u8], lo: usize, hi: usize)
+    needs(@(lo <= hi), @(hi <= s.len()))
+    gives(@(drop_list<Nat>(lo, take_list<Nat>(hi, s)) === s[lo..hi]))
+{
+    let _e =
+        sym(
+            project_view(
+                snapshots<u8>(snap!(s)),
+                |x: Snap<u8>| u8::model(x),
+                model!(lo),
+                model!(hi),
+                _,
+                _,
+            ),
+        );
+}
+
+logic fn end_index<X: Logical + Copy>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i < length(xs))) -> @(
+    whitespace(f(read_at(xs, i, b))) === true
+        ==> trimmed_end(take_list(i + 1, project(xs, f)))
+            === trimmed_end(take_list(i, project(xs, f)))
+) {
+    |w| {
+        let a: @(i < length(project(xs, f))) = subst(sym(project_length(xs, f)), |k: Nat| i < k, b);
+        let v: @(whitespace(read_at(project(xs, f), i, a)) === true) =
+            subst(sym(project_read(xs, f, i)(b, a)), |k: Nat| whitespace(k) === true, w);
+        cut_white(project(xs, f), i)(a, v)
+    }
+}
+
+logic fn end_at<X: Logical + Copy>(xs: List<X>, f: X -> Nat, i: Nat, b: @(i < length(xs))) -> @(
+    whitespace(f(read_at(xs, i, b))) === false
+        ==> trimmed_end(take_list(i + 1, project(xs, f))) === take_list(i + 1, project(xs, f))
+) {
+    |w| {
+        let a: @(i < length(project(xs, f))) = subst(sym(project_length(xs, f)), |k: Nat| i < k, b);
+        let v: @(whitespace(read_at(project(xs, f), i, a)) === false) =
+            subst(sym(project_read(xs, f, i)(b, a)), |k: Nat| whitespace(k) === false, w);
+        cut_stops(project(xs, f), i)(a, v)
+    }
+}
+
+fn end_white(s: &[u8], i: usize)
+    needs(@(i < s.len()), @(whitespace(s[i]) === true))
+    gives(@(trimmed_end(take_list<Nat>(i + 1, s)) === trimmed_end(take_list<Nat>(i, s))))
+{
+    let _e = end_index(snapshots<u8>(snap!(s)), |x: Snap<u8>| u8::model(x), model!(i), _)(_);
+}
+
+fn end_black(s: &[u8], i: usize)
+    needs(@(i < s.len()), @(whitespace(s[i]) === false))
+    gives(@(trimmed_end(take_list<Nat>(i + 1, s)) === take_list<Nat>(i + 1, s)))
+{
+    let _e = end_at(snapshots<u8>(snap!(s)), |x: Snap<u8>| u8::model(x), model!(i), _)(_);
+}
+
+logic fn end_whole<text: List<Nat>, n: Nat>(size: @(length(text) === n)) -> @(
+    trimmed_end(take_list(n, text)) === trimmed_end(text)
+) {
+    let whole: @(take_list(n, text) === text) =
+        subst(size, |k: Nat| take_list(k, text) === text, take_whole(text));
+    congr(whole, |l: List<Nat>| trimmed_end(l))
+}
+
+logic fn from_first<text: List<Nat>, out: List<Nat>, hi: Nat>(
+    h: @(take_list(hi, text) === out),
+) -> @(out === drop_list(0, take_list(hi, text))) {
+    trans(sym(h), sym(drop_zero(take_list(hi, text))))
+}
+
+logic fn end_skips<text: List<Nat>, whole: List<Nat>, hi: Nat, last: Nat>(
+    e: @(last + 1 === hi),
+    w: @(trimmed_end(take_list(last + 1, text)) === trimmed_end(take_list(last, text))),
+    before: @(trimmed_end(take_list(hi, text)) === trimmed_end(whole)),
+) -> @(trimmed_end(take_list(last, text)) === trimmed_end(whole)) {
+    let k: @(trimmed_end(take_list(last + 1, text)) === trimmed_end(whole)) =
+        subst(sym(e), |i: Nat| trimmed_end(take_list(i, text)) === trimmed_end(whole), before);
+    trans(sym(w), k)
+}
+
+logic fn end_ends<text: List<Nat>, whole: List<Nat>, hi: Nat, last: Nat>(
+    e: @(last + 1 === hi),
+    w: @(trimmed_end(take_list(last + 1, text)) === take_list(last + 1, text)),
+    before: @(trimmed_end(take_list(hi, text)) === trimmed_end(whole)),
+) -> @(take_list(hi, text) === trimmed_end(whole)) {
+    let k: @(trimmed_end(take_list(hi, text)) === take_list(hi, text)) =
+        subst(e, |i: Nat| trimmed_end(take_list(i, text)) === take_list(i, text), w);
+    trans(sym(k), before)
+}
+
+logic fn both_ends<text: List<Nat>, mid: List<Nat>, out: List<Nat>>(
+    a: @(trimmed_start(text) === mid),
+    b: @(trimmed_end(mid) === out),
+) -> @(trimmed_end(trimmed_start(text)) === out) {
+    trans(congr(a, |l: List<Nat>| trimmed_end(l)), b)
+}
+
+logic fn end_none_left<text: List<Nat>, out: List<Nat>, hi: Nat>(
+    z: @(hi === 0),
+    h: @(trimmed_end(take_list(hi, text)) === out),
+) -> @(take_list(hi, text) === out) {
+    let k: @(trimmed_end(take_list(0, text)) === out) =
+        subst(z, |i: Nat| trimmed_end(take_list(i, text)) === out, h);
+    let nil: @(take_list(0, text) === List::Nil) = take_none(text);
+    let m: @(trimmed_end(List::Nil) === out) = subst(nil, |l: List<Nat>| trimmed_end(l) === out, k);
+    let e = trans(nil, trans(sym(end_empty()), m));
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+impl [u8] {
+    fn is_ascii(&self) -> (r: bool)
+        gives(@(r <==> (forall |j: Nat| j < self.len() ==> self[j] < 128)))
+    {
+        let mut i = 0usize;
+        let mut le: @(i <= self.len()) = _;
+        let mut seen: @(forall |j: Nat| j < i ==> j < self.len() ==> self[j] < 128) =
+            |_j, _h, _b| unreachable(_);
+        while i < self.len() {
+            let b = self[i];
+            if b >= 128 {
+                let bad: @(128 <= self[i]) = _;
+                let _not: @(!(forall |j: Nat| j < self.len() ==> self[j] < 128)) =
+                    |all: @(forall |j: Nat| j < self.len() ==> self[j] < 128)| not_all(
+                        snapshots<u8>(snap!(self)),
+                        |v: Snap<u8>| u8::model(v),
+                        128,
+                        model!(i),
+                        _,
+                        bad,
+                        all,
+                    );
+                return false;
+            }
+            let low: @(b < 128) = _;
+            let next: @(self[i] < 128) = low;
+            let extended: @(forall |j: Nat| j < i + 1 ==> j < self.len() ==> self[j] < 128) =
+                |j, _h| if decide!(j < i) {
+                    seen(j, _)
+                } else {
+                    transfer_index(
+                        |k: Nat| k < self.len() ==> self[k] < 128,
+                        model!(i),
+                        j,
+                        _,
+                        |_b| next,
+                    )
+                };
+            i += 1;
+            le = _;
+            seen = extended;
+        }
+        let _all: @(forall |j: Nat| j < self.len() ==> self[j] < 128) = |j, b| seen(j, _, b);
+        true
+    }
+
+    fn eq_ignore_ascii_case(&self, other: &[u8]) -> (r: bool)
+        gives(
+            @(r ==> self.len() === other.len()),
+            @(
+                self.len() === other.len()
+                    ==> (
+                        r
+                            <==> (
+                                forall |j: Nat|
+                                    j < self.len()
+                                        ==> j < other.len()
+                                            ==> lowercase(self[j]) === lowercase(other[j])
+                            )
+                    )
+            ),
+        )
+    {
+        if self.len() != other.len() {
+            let _apart: @(!(self.len() === other.len())) = _;
+            return false;
+        }
+        let same: @(self.len() === other.len()) = _;
+        let mut i = 0usize;
+        let mut le: @(i <= self.len()) = _;
+        let mut seen: @(
+            forall |j: Nat|
+                j < i
+                    ==> j < self.len()
+                        ==> j < other.len() ==> lowercase(self[j]) === lowercase(other[j])
+        ) =
+            |_j, _h, _b, _c| unreachable(_);
+        while i < self.len() {
+            let inside: @(i < other.len()) = _;
+            let x = self[i].to_ascii_lowercase();
+            let y = other[i].to_ascii_lowercase();
+            let ex: @(x === lowercase(self[i])) = _;
+            let ey: @(y === lowercase(other[i])) = _;
+            if x != y {
+                let apart: @(!(x === y)) = _;
+                let _not: @(
+                    !(
+                        forall |j: Nat|
+                            j < self.len()
+                                ==> j < other.len() ==> lowercase(self[j]) === lowercase(other[j])
+                    )
+                ) =
+                    |
+                        all: @(
+                            forall |j: Nat|
+                                j < self.len()
+                                    ==> j < other.len()
+                                        ==> lowercase(self[j]) === lowercase(other[j])
+                        ),
+                    | not_same(
+                        snapshots<u8>(snap!(self)),
+                        snapshots<u8>(snap!(other)),
+                        |v: Snap<u8>| u8::model(v),
+                        model!(i),
+                        _,
+                        _,
+                        model!(x),
+                        model!(y),
+                        ex,
+                        ey,
+                        apart,
+                        all,
+                    );
+                return false;
+            }
+            let even: @(x === y) = _;
+            let next: @(lowercase(self[i]) === lowercase(other[i])) =
+                trans(sym(ex), trans(even, ey));
+            let extended: @(
+                forall |j: Nat|
+                    j < i + 1
+                        ==> j < self.len()
+                            ==> j < other.len() ==> lowercase(self[j]) === lowercase(other[j])
+            ) =
+                |j, _h| if decide!(j < i) {
+                    seen(j, _)
+                } else {
+                    transfer_index(
+                        |k: Nat| k < self.len()
+                            ==> k < other.len() ==> lowercase(self[k]) === lowercase(other[k]),
+                        model!(i),
+                        j,
+                        _,
+                        |_b, _c| next,
+                    )
+                };
+            i += 1;
+            le = _;
+            seen = extended;
+        }
+        let _all: @(
+            forall |j: Nat|
+                j < self.len() ==> j < other.len() ==> lowercase(self[j]) === lowercase(other[j])
+        ) =
+            |j, other, c| seen(j, _, other, c);
+        true
+    }
+
+    fn make_ascii_lowercase(&mut self)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |j: Nat|
+                    j < self.len()
+                        ==> j < final!(self).len() ==> final!(self)[j] === lowercase(self[j])
+            ),
+        )
+    {
+        recase<Lower>(&mut self);
+    }
+
+    fn make_ascii_uppercase(&mut self)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |j: Nat|
+                    j < self.len()
+                        ==> j < final!(self).len() ==> final!(self)[j] === uppercase(self[j])
+            ),
+        )
+    {
+        recase<Upper>(&mut self);
+    }
+
+    fn trim_ascii(&self) -> (v: &[u8]) gives(@(trimmed_end(trimmed_start(self)) === v)) {
+        let from = &self.trim_ascii_start();
+        let v = &from.trim_ascii_end();
+        let _v = both_ends(prove!(trimmed_start(self) === from), prove!(trimmed_end(from) === v));
+        v
+    }
+
+    fn trim_ascii_start(&self) -> (v: &[u8]) gives(@(trimmed_start(self) === v)) {
+        sized<u8>(&self);
+        let mut lo = 0usize;
+        let mut le: @(lo <= self.len()) = _;
+        let mut kept: @(trimmed_start(drop_list<Nat>(lo, self)) === trimmed_start(self)) =
+            start_whole(prove!(lo === 0), prove!(length<Nat>(self) === length<Nat>(self)));
+        while lo < self.len() {
+            rest_opens<u8>(&self, lo);
+            let white = self[lo].is_ascii_whitespace();
+            let seen: @(white === whitespace(self[lo])) = _;
+            if white {
+                let here: @(whitespace(self[lo]) === true) = trans(sym(seen), _);
+                let next =
+                    start_skips(
+                        prove!(
+                            drop_list<Nat>(lo, self)
+                                === List::Cons(self[lo], drop_list<Nat>(lo + 1, self))
+                        ),
+                        here,
+                        kept,
+                    );
+                lo += 1;
+                le = _;
+                kept = next;
+            } else {
+                let here: @(whitespace(self[lo]) === false) = trans(sym(seen), _);
+                let done: @(drop_list<Nat>(lo, self) === trimmed_start(self)) =
+                    start_ends(
+                        prove!(
+                            drop_list<Nat>(lo, self)
+                                === List::Cons(self[lo], drop_list<Nat>(lo + 1, self))
+                        ),
+                        here,
+                        kept,
+                    );
+                let _r: @(
+                    trimmed_start(self) === drop_list<Nat>(lo, take_list<Nat>(self.len(), self))
+                ) =
+                    rest_of(done, prove!(length<Nat>(self) === self.len()));
+                viewed(&self, lo, self.len());
+                let _v: @(trimmed_start(self) === self[lo..self.len()]) = trans(_r, _);
+                return self[lo..self.len()];
+            }
+        }
+        at_end<u8>(&self, lo);
+        let _none: @(trimmed_start(drop_list<Nat>(lo, self)) === drop_list<Nat>(lo, self)) =
+            start_over(prove!(length(drop_list<Nat>(lo, self)) === 0));
+        let _r: @(trimmed_start(self) === drop_list<Nat>(lo, take_list<Nat>(self.len(), self))) =
+            rest_of(trans(sym(_none), kept), prove!(length<Nat>(self) === self.len()));
+        viewed(&self, lo, self.len());
+        let _v: @(trimmed_start(self) === self[lo..self.len()]) = trans(_r, _);
+        self[lo..self.len()]
+    }
+
+    fn trim_ascii_end(&self) -> (v: &[u8]) gives(@(trimmed_end(self) === v)) {
+        sized<u8>(&self);
+        let mut hi = self.len();
+        let mut le: @(hi <= self.len()) = _;
+        let mut kept: @(trimmed_end(take_list<Nat>(hi, self)) === trimmed_end(self)) =
+            end_whole(prove!(length<Nat>(self) === hi));
+        while 0 < hi {
+            let last = hi - 1;
+            let inside: @(last < self.len()) = _;
+            let white = self[last].is_ascii_whitespace();
+            let seen: @(white === whitespace(self[last])) = _;
+            if white {
+                let here: @(whitespace(self[last]) === true) = trans(sym(seen), _);
+                end_white(&self, last);
+                let next =
+                    end_skips(
+                        prove!(last + 1 === hi),
+                        prove!(
+                            trimmed_end(take_list<Nat>(last + 1, self))
+                                === trimmed_end(take_list<Nat>(last, self))
+                        ),
+                        kept,
+                    );
+                hi = last;
+                le = _;
+                kept = next;
+            } else {
+                let here: @(whitespace(self[last]) === false) = trans(sym(seen), _);
+                end_black(&self, last);
+                let stop =
+                    end_ends(
+                        prove!(last + 1 === hi),
+                        prove!(
+                            trimmed_end(take_list<Nat>(last + 1, self))
+                                === take_list<Nat>(last + 1, self)
+                        ),
+                        kept,
+                    );
+                let _r: @(trimmed_end(self) === drop_list<Nat>(0, take_list<Nat>(hi, self))) =
+                    from_first(stop);
+                viewed(&self, 0, hi);
+                let _v: @(trimmed_end(self) === self[0..hi]) = trans(_r, _);
+                return self[0..hi];
+            }
+        }
+        let _r: @(trimmed_end(self) === drop_list<Nat>(0, take_list<Nat>(hi, self))) =
+            from_first(end_none_left(prove!(hi === 0), kept));
+        viewed(&self, 0, hi);
+        let _v: @(trimmed_end(self) === self[0..hi]) = trans(_r, _);
+        self[0..hi]
+    }
+}
+
+fn hex(n: u8) -> (r: u8) gives(@(r < 128)) {
+    let d = n % 16u8;
+    if d <= 9u8 {
+        48u8 + d
+    } else {
+        87u8 + d
+    }
+}
+
+fn escape_default(byte: u8) -> Iter<FromFn<u8, EscapeDefault>, u8> {
+    from_fn(EscapeDefault { byte, index: 0u8 })
+}
+
+impl Generate for EscapeDefault {
+
+    fn generate(&mut self) -> Option<u8> needs(&Self::Needs) {
+        let b = self.byte;
+        let i = self.index;
+        if i >= 4u8 {
+            return None;
+        }
+        self.index = i + 1u8;
+        if b == 9u8 || b == 10u8 || b == 13u8 || b == 34u8 || b == 39u8 || b == 92u8 {
+            if i == 0u8 {
+                return Some(92u8);
+            }
+            if i > 1u8 {
+                return None;
+            }
+            if b == 9u8 {
+                return Some(116u8);
+            }
+            if b == 10u8 {
+                return Some(110u8);
+            }
+            if b == 13u8 {
+                return Some(114u8);
+            }
+            return Some(b);
+        }
+        if b >= 32u8 && b <= 126u8 {
+            if i == 0u8 {
+                return Some(b);
+            }
+            return None;
+        }
+        if i == 0u8 {
+            return Some(92u8);
+        }
+        if i == 1u8 {
+            return Some(120u8);
+        }
+        if i == 2u8 {
+            return Some(hex(b.wrapping_shr(4u32)));
+        }
+        Some(hex(b))
+    }
+}
+
+#[cfg(test)]
+mod tests;

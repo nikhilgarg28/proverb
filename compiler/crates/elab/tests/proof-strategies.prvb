@@ -175,6 +175,22 @@ logic fn reached(m: Nat) -> @(Reached(m + 1)) {
     Reached::After(m) @ h
 }
 
+// A proof in a condition that only a strategy finds: where an arm is built,
+// the strategy finds it again.
+logic fn of_reached(n: Nat, _h: @(Reached(n + 1))) -> Nat {
+    n
+}
+
+prop Raised(n: Nat) {
+    Is => {
+        n <= n + of_reached(n, prove!(_) by |g: Goal| g.search(names!(reached)))
+    },
+}
+
+logic fn raised(n: Nat) -> @(Raised(n)) {
+    Raised::Is @ _
+}
+
 logic fn start_or_above(n: Nat, h: @(Reached(n))) -> @(0 < n || n === 0) {
     match h {
         Reached::Start @ _zero => prove!(_) by |g: Goal| g.search(names!()),
@@ -235,4 +251,20 @@ fn passed<T: ?Discard>(x: T) -> (r: T) gives(@(alike<ModelOf<T>>(x, r))) {
 fn passed_on<T: Copy>(x: T) -> (r: T) gives(@(alike<ModelOf<T>>(x, r))) {
     let _same: @(alike<ModelOf<T>>(x, x)) = prove!(_) by |g: Goal| opens(x, names!(alike), g);
     x
+}
+
+// `search` by its name uses the facts in scope, and no definition or lemma.
+logic fn by_either(
+    p: Prop,
+    q: Prop,
+    r: Prop,
+    h: @(p || q),
+    left: @(p ==> r),
+    right: @(q ==> r),
+) -> @(r) {
+    prove!(_) by search
+}
+
+fn next(a: u32, b: u32, p: bool) -> u32 needs(@(p || a < b), @(p ==> a < 7)) {
+    a + 1 by search
 }

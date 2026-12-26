@@ -8,11 +8,14 @@
 //! instances and function instances are interned. Distinct keys may share a
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
+use proverb_core::chapter13::kernel::TypesOnly;
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt;
 
-use super::{Cx, unsupported};
+use super::link::too_large;
+use super::{Cx, misaligned, unsupported};
 use crate::Result;
 
 /// Search the runtime type structure without following erased logical
@@ -60,14 +63,17 @@ pub enum RTy {
     FnPtr(Vec<(crate::Mode, RTy)>, Box<RTy>),
     /// `!`: no value exists, so any representation serves; it is `()`.
     Never,
+    /// A const argument, which only a struct or an enum holds.
+    Const(u64),
     /// A logical type: nothing at run time.
     Erased,
     /// The member table of a trait: a function pointer per runtime member,
     /// of the shared ABI (`body::thunk_abi`).
     Table(String),
     /// A type record, a type argument's witness in the shared ABI: its size,
-    /// its alignment, its drop `fn(*u8 record, *u8 value)` and the records
-    /// of `n` type arguments (issues/witness-table-dictionaries.md, R1).
+    /// its alignment, its drop `fn(*u8 record, *u8 value)`, whether it is
+    /// one pointer (`Operand::IsPointer`) and the records of `n` type
+    /// arguments (issues/witness-table-dictionaries.md, R1).
     Record(usize),
     /// Concrete payload and the ordered member tables per hidden type.
     Package(Box<RTy>, Vec<Vec<String>>),
@@ -80,6 +86,14 @@ impl RTy {
 
     pub(crate) fn is_runtime(&self) -> bool {
         !matches!(self, RTy::Erased)
+    }
+}
+
+/// The number a const argument is in an instance.
+pub(super) fn number(n: &Len) -> Result<u64> {
+    match n {
+        Len::Lit { n } => Ok(*n),
+        Len::Param { .. } => Err(unsupported("an unsubstituted const parameter")),
     }
 }
 
@@ -137,6 +151,7 @@ impl fmt::Display for RTy {
                 write!(f, ") -> {r}")
             }
             RTy::Never => f.write_str("!"),
+            RTy::Const(n) => write!(f, "{n}"),
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
@@ -208,7 +223,13 @@ impl<'p> Cx<'p> {
     /// (`Kernel.Program.substTyEv`).
     fn subst_ty_ev(&self, t: &Ty, s: &Subst, evs: &EvSubst, params: &[c::TyParam]) -> Ty {
         self.impls()
-            .annotate_ev(&mut |u| self.norm(u, params, &[]), params, evs, t)
+            .annotate_ev(
+                &mut TypesOnly,
+                &mut |_, u| self.norm(u, params, &[]),
+                params,
+                evs,
+                t,
+            )
             .map_ev(&mut (), &mut |_, e| {
                 self.subst_ev(s, evs, params, e)
                     .unwrap_or_else(|| e.clone())
@@ -237,7 +258,7 @@ impl<'p> Cx<'p> {
                 name: name.clone(),
                 types: types
                     .iter()
-                    .map(|t| self.subst_ty_ev(t, s, evs, params))
+                    .map(|t| self.close_ev(t, s, evs, params, &[]))
                     .collect(),
                 indices: indices.clone(),
                 reqs: reqs
@@ -301,8 +322,9 @@ impl<'p> Cx<'p> {
                             indices: vec![],
                             bindings: vec![],
                         };
-                        let at = |c: &c::Bound| c.r#trait == *j && c.args[..] == js[..];
-                        let (_, path) = impls.path_to(t, &[b], &mut { at })?;
+                        let mut at =
+                            |_: &mut _, c: &c::Bound| c.r#trait == *j && c.args[..] == js[..];
+                        let (_, path) = impls.path_to(&mut TypesOnly, t, &[b], &mut at)?;
                         let mut e = e.clone();
                         for step in path {
                             e = self.follow_ev(&e, step)?;
@@ -373,9 +395,12 @@ impl<'p> Cx<'p> {
         let me = Ty::Param {
             name: p.name.clone(),
         };
-        let at =
-            |c: &c::Bound| c.r#trait == b.r#trait && super::own_bound(self, c, &[]).args == b.args;
-        let (k, via) = self.impls().path_to(&me, &p.bounds, &mut { at })?;
+        let at = |_: &mut _, c: &c::Bound| {
+            c.r#trait == b.r#trait && super::own_bound(self, c, &[]).args == b.args
+        };
+        let (k, via) = self
+            .impls()
+            .path_to(&mut TypesOnly, &me, &p.bounds, &mut { at })?;
         let mut e = es.get(k)?.clone();
         for j in via {
             e = self.follow_ev(&e, j)?;
@@ -495,15 +520,22 @@ impl<'p> Cx<'p> {
         }
     }
 
-    /// Core's classes over the program's declarations, at closed types.
-    pub(crate) fn classes(&self) -> c::kernel::Classes<'_> {
+    /// Whether `t`, a normalized type, is plain: it has no cleanup and holds no
+    /// permission (`Kernel.isPlain`). A field can name an associated type,
+    /// so the types inside are normalized as Core does.
+    pub(crate) fn plain(&self, t: &Ty) -> bool {
         c::kernel::Classes {
             structs: &self.p.structs,
             enums: &self.p.enums,
             traits: &self.p.traits,
             scope: &[],
-            norm: &|t: &Ty| t.clone(),
+            norm: &|t| self.norm(t, &[], &[]),
+            part: &|params, types, es, t| {
+                let evs = c::kernel::evidence_for(params, es);
+                self.close_ev(t, &types.to_vec(), &evs, params, &[])
+            },
         }
+        .plain(t)
     }
 
     /// In the order of the shared ABI, including supertraits. Table
@@ -550,12 +582,8 @@ impl<'p> Cx<'p> {
             Ty::Char => RTy::Char,
             Ty::Float { width } => RTy::Float(*width),
             Ty::Ptr { target } => RTy::Ptr(Box::new(self.rty(target)?)),
-            Ty::Array { elem, len } => match len {
-                Len::Lit { n } => RTy::Array(Box::new(self.rty(elem)?), *n),
-                Len::Param { .. } => {
-                    return Err(unsupported("an array whose length is a parameter"));
-                }
-            },
+            Ty::Array { elem, len } => RTy::Array(Box::new(self.rty(elem)?), number(len)?),
+            Ty::Const { arg } => RTy::Const(number(arg)?),
             Ty::Slice { elem } => RTy::Slice(Box::new(self.rty(elem)?)),
             Ty::Str => RTy::Str,
             Ty::Tuple { elems, .. } => RTy::Tuple(all(elems)?),
@@ -576,10 +604,16 @@ impl<'p> Cx<'p> {
                 if phantom {
                     return Ok(RTy::Erased);
                 }
-                RTy::Named {
+                let r = RTy::Named {
                     name: name.clone(),
                     args: all(args)?,
+                };
+                if let Some(n) = self.align_number(t)
+                    && proverb_target::alignment(n).is_none()
+                {
+                    return Err(misaligned(&r, n));
                 }
+                r
             }
             Ty::FnPtr { modes, params, ret } => RTy::FnPtr(
                 modes
@@ -604,6 +638,147 @@ impl<'p> Cx<'p> {
         })
     }
 
+    /// Whether a type is made of a struct declared with a number that is no
+    /// alignment, or points to one (`Erase.misaligned`).
+    pub(crate) fn is_misaligned(&self, t: &Ty) -> bool {
+        self.finds_misaligned(t, &mut vec![])
+    }
+
+    /// [`Cx::is_misaligned`], but for the types in `seen`.
+    fn finds_misaligned(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+        let may = |u: &Ty| {
+            matches!(u, Ty::Assoc { .. })
+                || matches!(u, Ty::Named { name, .. }
+                    if self.may_misalign().contains(name.as_str()))
+        };
+        if !any_component(t, &may) {
+            return false;
+        }
+        let t = self.close(t, &vec![]);
+        let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
+        match &t {
+            Ty::Ptr { target: u } | Ty::Array { elem: u, .. } | Ty::Slice { elem: u } => {
+                any(std::slice::from_ref(u))
+            }
+            Ty::Any { body, .. } => any(std::slice::from_ref(body)),
+            Ty::Tuple { elems, .. } => any(elems),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                any(std::slice::from_ref(ret)) || any(params)
+            }
+            Ty::Named { args, .. } => {
+                if seen.contains(&t) || too_large(args) {
+                    return false;
+                }
+                seen.push(t.clone());
+                let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
+                self.align_number(&t)
+                    .is_some_and(|n| proverb_target::alignment(n).is_none())
+                    || any(args)
+                    || (self.struct_fields(&t).unwrap_or_default())
+                        .iter()
+                        .any(|(_, u)| any(std::slice::from_ref(u)))
+                    || (self.enum_variants(&t).unwrap_or_default())
+                        .iter()
+                        .any(|(_, us)| any(us))
+            }
+            _ => false,
+        }
+    }
+
+    /// The structs and enums that [`Cx::is_misaligned`] may hold for at some
+    /// arguments, whatever those are: a struct aligned to a parameter or to
+    /// no alignment, and all that name one. Most functions name none, so
+    /// their types are not expanded.
+    fn may_misalign(&self) -> &HashSet<&'p str> {
+        self.may_misalign.get_or_init(|| {
+            let mut found: HashSet<&'p str> = (self.p.structs.iter())
+                .filter(|d| match d.align {
+                    Some(Len::Lit { n }) => proverb_target::alignment(n).is_none(),
+                    Some(Len::Param { .. }) => true,
+                    None => false,
+                })
+                .map(|d| d.name.as_str())
+                .collect();
+            let mut before = 0;
+            while before != found.len() {
+                before = found.len();
+                let names = |t: &Ty| {
+                    any_component(t, &|u| match u {
+                        Ty::Named { name, .. } => found.contains(name.as_str()),
+                        Ty::Assoc { .. } => true,
+                        _ => false,
+                    })
+                };
+                let structs = (self.p.structs.iter())
+                    .filter(|d| d.fields.iter().any(|(_, t)| names(t)))
+                    .map(|d| d.name.as_str());
+                let enums = (self.p.enums.iter())
+                    .filter(|d| d.variants.iter().any(|(_, ts)| ts.iter().any(names)))
+                    .map(|d| d.name.as_str());
+                let more: Vec<_> = structs.chain(enums).collect();
+                found.extend(more);
+            }
+            found
+        })
+    }
+
+    /// The function of the `Drop` implementation of `t`'s struct or enum.
+    pub(crate) fn drop_fn(&self, t: &Ty) -> Option<&'p str> {
+        let Ty::Named { name, .. } = t else {
+            return None;
+        };
+        let (s, e) = (
+            self.structs.get(name.as_str()),
+            self.enums.get(name.as_str()),
+        );
+        let drop = s.map(|d| &d.drop).or_else(|| e.map(|d| &d.drop));
+        drop?.as_deref()
+    }
+
+    /// Whether a place of this type is held as a descriptor, the address of
+    /// its data and a length: a slice, text, or a struct around one of them.
+    ///
+    /// A descriptor lives in a slot of some function, and the slot may end
+    /// before the data does. So a place leaves a function as its descriptor,
+    /// by value, and never as the address of the slot. A copy is the same
+    /// place only if the descriptor is all there is: a write to another
+    /// field of the struct would be lost.
+    pub(crate) fn descriptor(&self, t: &Ty) -> Result<bool> {
+        let (name, args, evidence) = match t {
+            Ty::Slice { .. } | Ty::Str => return Ok(true),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => (name, args, evidence),
+            _ => return Ok(false),
+        };
+        let Some(d) = self.structs.get(name.as_str()).filter(|d| !d.phantom) else {
+            return Ok(false);
+        };
+        let s = bind(&d.type_params, args)?;
+        let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
+        let close = |(_, t): &(String, Ty)| self.close_ev(t, &s, &evs, &d.type_params, &[]);
+        let fields: Vec<Ty> = d.fields.iter().map(close).collect();
+        let mut around = false;
+        for t in &fields {
+            around |= self.descriptor(t)?;
+        }
+        if around {
+            let mut runtime = 0;
+            for t in &fields {
+                runtime += usize::from(self.rty(t)?.is_runtime());
+            }
+            if runtime != 1 {
+                return Err(unsupported(
+                    "a place that holds a slice next to other fields",
+                ));
+            }
+        }
+        Ok(around)
+    }
+
     /// The fields of a struct type, as closed core types, in declaration order.
     pub(crate) fn struct_fields(&self, t: &Ty) -> Result<Vec<(String, Ty)>> {
         let Ty::Named {
@@ -621,10 +796,23 @@ impl<'p> Cx<'p> {
             .ok_or_else(|| unsupported("a field of a value that is not a struct"))?;
         let s = bind(&d.type_params, args)?;
         let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
-        Ok(d.fields
+        d.fields
             .iter()
-            .map(|(f, ft)| (f.clone(), self.close_ev(ft, &s, &evs, &d.type_params, &[])))
-            .collect())
+            .map(|(f, ft)| {
+                let ty = self.close_ev(ft, &s, &evs, &d.type_params, &[]);
+                // A reference carries the descriptor of its place.
+                if matches!(
+                    name.as_str(),
+                    "std::lifetime::Ref" | "std::lifetime::RefMut"
+                ) && f == "pointer"
+                    && let Ty::Ptr { target } = &ty
+                    && self.descriptor(target)?
+                {
+                    return Ok((f.clone(), (**target).clone()));
+                }
+                Ok((f.clone(), ty))
+            })
+            .collect()
     }
 
     /// The variants of an enum type, each with its payload as closed types.

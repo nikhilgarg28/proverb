@@ -1,0 +1,13 @@
+{
+  "question": "Does a fact about `a[..]` carry when the array is a field?",
+  "spec": [
+    "core.check.element",
+    "core.check.call.part"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Row { cells: [u32; 3], tag: u32 }\n\nfn find(r: &mut Row) -> bool {\n    let key = 2u32;\n    r.cells[..].sort();\n    r.cells[..].binary_search(&key).is_ok()\n}\n"
+  }
+}

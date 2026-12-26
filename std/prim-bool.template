@@ -1,0 +1,120 @@
+impl TotalOrder for bool {
+    logic fn le(a: bool, b: bool) -> Prop {
+        a === false || b === true
+    }
+
+    logic fn le_decidable(a: bool, b: bool) -> @(
+        <bool as TotalOrder>::le(a, b) || !<bool as TotalOrder>::le(a, b)
+    ) {
+        let read: @((a === false || b === true) || !(a === false || b === true)) = if a {
+            if b {
+                _
+            } else {
+                _
+            }
+        } else {
+            _
+        };
+        prove!(_) by |g: Goal| g.open(names!(<bool as TotalOrder>::le)).check()
+    }
+
+    logic fn le_refl(a: bool) -> @(<bool as TotalOrder>::le(a, a)) {
+        if a {
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+        } else {
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+        }
+    }
+
+    logic fn le_total(a: bool, b: bool) -> @(
+        <bool as TotalOrder>::le(a, b) || <bool as TotalOrder>::le(b, a)
+    ) {
+        if a {
+            if b {
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            } else {
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            }
+        } else {
+            prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+        }
+    }
+
+    logic fn le_trans(
+        a: bool,
+        b: bool,
+        c: bool,
+        ab: @(<bool as TotalOrder>::le(a, b)),
+        bc: @(<bool as TotalOrder>::le(b, c)),
+    ) -> @(<bool as TotalOrder>::le(a, c)) {
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+    }
+
+    logic fn le_antisym(
+        a: bool,
+        b: bool,
+        ab: @(<bool as TotalOrder>::le(a, b)),
+        ba: @(<bool as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+    }
+
+    logic fn le_of_equiv(a: bool, b: bool, eq: @(a == b)) -> @(
+        <bool as TotalOrder>::le(a, b) && <bool as TotalOrder>::le(b, a)
+    ) {
+        if a {
+            if b {
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            } else {
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            }
+        } else {
+            if b {
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            } else {
+                prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+            }
+        }
+    }
+}
+
+impl Ord for bool {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(
+            @(
+                match r {
+                    Ordering::Less => <bool as TotalOrder>::le(self, other)
+                        && !<bool as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <bool as TotalOrder>::le(self, other)
+                        && <bool as TotalOrder>::le(other, self),
+                    Ordering::Greater => <bool as TotalOrder>::le(other, self)
+                        && !<bool as TotalOrder>::le(self, other)
+                        && !(self == other),
+                }
+            ),
+        )
+    {
+        let _dir = Self::order_le(self, other);
+        let _rev = Self::order_le(other, self);
+        if self {
+            if other {
+                Ordering::Equal
+            } else {
+                Ordering::Greater
+            }
+        } else if other {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+impl bool {
+    logic fn order_le(a: bool, b: bool) -> @(
+        <bool as TotalOrder>::le(a, b) <==> (a === false || b === true)
+    ) {
+        prove!(_) by |g: Goal| g.search(names!(<bool as TotalOrder>::le))
+    }
+}

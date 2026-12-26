@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -16,7 +16,7 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
-struct Fixed<; n> { a: Nat, p: Eq.{1} Nat a n, v: bool }
+struct Fixed<; n: Nat> { a: Nat, p: Eq.{1} Nat a n, v: bool }
 
 enum Opt { None, Some(bool) }
 

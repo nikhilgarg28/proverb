@@ -1,0 +1,41 @@
+//~ exit 42
+// `dec` says what its flag means as `q ==> ..` and `!q ==> ..`, and `same`
+// gives the flag back under another name. The branch on that name then knows
+// `q`, written `false === q` or `true === q` in the facts.
+fn dec(x: u32) -> (r: u32, q: bool)
+    needs(@(0 < x))
+    gives(@(r + 1 === x), @(q ==> r === 0), @(!q ==> r !== 0))
+{
+    let r = x - 1;
+    if r == 0 { (r, true) } else { (r, false) }
+}
+
+fn same(b: bool) -> (r: bool)
+    gives(@(r === b))
+{
+    b
+}
+
+fn count(n: u32) -> u32
+    needs(@(0 < n), @(n < 100))
+{
+    let mut left = n;
+    let mut some: @(0 < left) = _;
+    let mut done = 0u32;
+    loop {
+        let (r, q) = dec(left);
+        let z = same(q);
+        left = r;
+        done = done.wrapping_add(1);
+        if z {
+            prove!(left === 0);
+            break;
+        }
+        some = _;
+    }
+    done
+}
+
+fn main() -> u32 {
+    count(42)
+}

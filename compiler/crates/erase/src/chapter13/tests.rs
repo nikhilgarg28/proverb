@@ -5,14 +5,14 @@ use super::*;
 use std::path::PathBuf;
 
 /// A program of the corpus with a case or a join in `main`'s chain.
-fn corpus_program(st: &mut proverb_store::terms::Store, name: &str) -> c::Program {
+pub(super) fn corpus_program(st: &mut proverb_store::terms::Store, name: &str) -> c::Program {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13");
     let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
     let prelude: c::Program =
         c::terms::with_store(st, || serde_json::from_str(&read(dir.join("prelude.json")))).unwrap();
     let f: c::Fixture =
         c::terms::with_store(st, || serde_json::from_str(&read(dir.join(name)))).unwrap();
-    f.program.after(&prelude)
+    f.program.complete_after(st, &prelude)
 }
 
 /// `main`'s body with the statement at `path` replaced by one erasure does
@@ -349,7 +349,9 @@ fn a_member_call_at_a_projected_receiver_is_specialized() {
     )
     .unwrap()
     .cx;
-    assert!(cx.constraints.contains("main"));
+    assert!(cx.forced("main"));
+    let complete = super::body::Constraints::new(&cx);
+    assert!(complete.contains("main"));
 }
 
 #[test]
@@ -360,14 +362,17 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
         "trait-values-a-closed-type-parameter-given-for-a-closed-parameter.accept.json",
     );
     let checked = Checked13::new(&mut st, &p).unwrap();
-    let mut cx = Erasure::new(
+    let cx = Erasure::new(
         &checked,
         proverb_target::Target::LITTLE_64,
         Specialization::AlwaysShare,
     )
     .unwrap()
     .cx;
-    let mut constraints = std::mem::take(&mut cx.constraints);
+    let mut constraints = super::body::Constraints::new(&cx);
+    for name in ["outer", "wrap", "id", "nest"] {
+        assert_eq!(cx.forced(name), constraints.contains(name));
+    }
     assert!(constraints.contains("wrap"));
     assert!(constraints.contains("outer"));
     assert!(!constraints.contains("id"));
@@ -457,7 +462,7 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
         "p": {"loc": {"x": "r"}}, "r": call("keep", &unit, serde_json::json!({"const": {"c": "unit"}})),
         "rest": {"ret": {"gives": [], "o": {"const": {"c": "unit"}}}}}}}}]));
     let f: c::Fixture = c::terms::with_store(st, || serde_json::from_value(f)).unwrap();
-    let program = f.program.after(&prelude);
+    let program = f.program.complete_after(st, &prelude);
     let checked = Checked13::new(st, &program).unwrap();
     for spec in [
         Specialization::AlwaysShare,
@@ -475,6 +480,90 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
                 |r| matches!(r.identity(), InstanceKey::Function { name, .. } if name == "ghost")
             ),
             "{spec:?}: keep still calls ghost"
+        );
+    }
+}
+
+#[test]
+fn shared_memory_uses_the_pointee_parameter_even_with_another_type_first() {
+    let mut st = c::new_store();
+    let mut p = corpus_program(
+        &mut st,
+        "memory-runs-a-value-swapped-in-by-a-generic-function.accept.json",
+    );
+    // As for a Corp operation the first argument is a pointer, but the
+    // type of its contents need not be the first or only type parameter.
+    let mut take = p.fns.iter().find(|(g, _)| g == "take").unwrap().1.clone();
+    let mut extra = take.type_params[0].clone();
+    extra.name = "Other".into();
+    take.type_params.insert(0, extra);
+    p.fns.push(("take_with".into(), take));
+    let (_, body) = p.bodies.iter_mut().find(|(g, _)| g == "swap_in").unwrap();
+    let c::Stmt::Var { rest, .. } = body else {
+        panic!()
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { f, .. },
+        ..
+    } = rest.as_mut()
+    else {
+        panic!()
+    };
+    f.callee = c::Callee::Fn {
+        g: "take_with".into(),
+    };
+    f.types.insert(0, c::Ty::Bool);
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let target = proverb_target::Target::LITTLE_64;
+    for policy in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        erase_with(&checked, target, policy, 1).unwrap();
+    }
+}
+
+/// Core accepts a struct that holds itself at larger arguments behind a
+/// pointer. Each step of this one doubles its argument, so a limit on how
+/// deep a type nests would be reached only after 2^64 types.
+#[test]
+fn a_struct_that_holds_itself_at_larger_arguments_is_refused() {
+    let mut st = c::new_store();
+    let mut p = corpus_program(
+        &mut st,
+        "trait-members-a-value-of-a-struct-that-holds-itself-through-a-pointer.accept.json",
+    );
+    let tree = |args| c::Ty::Named {
+        name: "Tree".into(),
+        args,
+        indices: vec![],
+        evidence: Default::default(),
+    };
+    let of = |p: &c::Program, name: &str| p.structs.iter().position(|d| d.name == name).unwrap();
+    let parameter = p.structs[of(&p, "Held")].type_params[0].clone();
+    let t = c::Ty::Param {
+        name: parameter.name.clone(),
+    };
+    let at = of(&p, "Tree");
+    let decl = &mut p.structs[at];
+    decl.type_params = vec![parameter];
+    for (_, field) in &mut decl.fields {
+        if let c::Ty::Named { args, .. } = field {
+            *args = vec![tree(vec![c::Ty::tuple(vec![t.clone(), t.clone()])])];
+        }
+    }
+    let (_, main) = p.fns.iter_mut().find(|(name, _)| name == "main").unwrap();
+    main.params[0].1.1 = tree(vec![c::Ty::Bool]);
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    for policy in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        let target = proverb_target::Target::LITTLE_64;
+        let error = erase_with(&checked, target, policy, 1).unwrap_err();
+        assert_eq!(
+            error.message,
+            "Held is used at ever larger types, so it cannot be compiled once per type"
         );
     }
 }

@@ -1,0 +1,2253 @@
+// Heapsort behind the unstable sorts. It needs no auxiliary storage and
+// at most about 2 n log n comparisons, and one pass decides whether a
+// slice is already sorted.
+//
+// A heap keeps every element at least its two children. Building one
+// starts at the last parent. Each round then exchanges the greatest
+// element, at the root, with the last one of the heap, and sinks the
+// element that came to the root. The first half of this file proves this
+// on snapshot lists for any reflexive and transitive relation. The
+// second half runs it.
+use super::{
+    SliceOrder,
+    apply_swap,
+    exclude_interval,
+    flip_bound,
+    inverted,
+    lift_bound,
+    permutation,
+    read_match,
+    read_same_list,
+    relabel,
+    same_cell,
+    swapped_frame,
+    swapped_index,
+    unchanged,
+};
+use std::cmp::Ordering;
+use std::proof::Goal;
+use std::logical::{
+    List,
+    Model,
+    ModelOf,
+    TotalOrder,
+    length,
+    modify,
+    read_at,
+    snapshots,
+    subst,
+    sym,
+    to_nat,
+    trans,
+};
+
+logic fn less_apart(a: Nat, b: Nat, lt: @(a < b)) -> @(!(a === b)) {
+    |_same| {
+        let _bad: @(a < a) = _;
+        _
+    }
+}
+
+logic fn more_apart(a: Nat, b: Nat, lt: @(b < a)) -> @(!(a === b)) {
+    |_same| {
+        let _bad: @(a < a) = _;
+        _
+    }
+}
+
+// The children of position p are 2p + 1 and 2p + 2. The two bounds
+// 2p < c and c <= 2p + 2 state this without a case split. Every child
+// from `lo` up is at most its parent, except below the hole.
+logic fn heap_except<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    hole: Nat,
+) -> Prop {
+    forall |p: Nat, c: Nat|
+        lo <= p
+            ==> 2 * p < c
+                ==> c <= 2 * p + 2
+                    ==> c < end
+                        ==> !(p === hole)
+                            ==> forall |bc: @(c < length(xs)), bp: @(p < length(xs))|
+                                le((read_at(xs, c, bc), read_at(xs, p, bp)))
+}
+
+logic fn child_bound<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    hole: Nat,
+    h: @(heap_except(le, xs, lo, end, hole)),
+    p: Nat,
+    c: Nat,
+    from: @(lo <= p),
+    low: @(2 * p < c),
+    high: @(c <= 2 * p + 2),
+    inside: @(c < end),
+    apart: @(!(p === hole)),
+    bc: @(c < length(xs)),
+    bp: @(p < length(xs)),
+) -> @(le((read_at(xs, c, bc), read_at(xs, p, bp)))) {
+    let all: @(
+        forall |p: Nat, c: Nat|
+            lo <= p
+                ==> 2 * p < c
+                    ==> c <= 2 * p + 2
+                        ==> c < end
+                            ==> !(p === hole)
+                                ==> forall |bc: @(c < length(xs)), bp: @(p < length(xs))|
+                                    le((read_at(xs, c, bc), read_at(xs, p, bp)))
+    ) =
+        subst(
+            prove!(
+                heap_except(le, xs, lo, end, hole) === unfold!(heap_except(le, xs, lo, end, hole))
+            ),
+            |q: Prop| q,
+            h,
+        );
+    all(p, c, from, low, high, inside, apart, bc, bp)
+}
+
+// The children of the hole are at most the parent of the hole.
+logic fn bridged<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    hole: Nat,
+) -> Prop {
+    forall |g: Nat, c: Nat|
+        lo <= g
+            ==> 2 * g < hole
+                ==> hole <= 2 * g + 2
+                    ==> 2 * hole < c
+                        ==> c <= 2 * hole + 2
+                            ==> c < end
+                                ==> forall |bc: @(c < length(xs)), bg: @(g < length(xs))|
+                                    le((read_at(xs, c, bc), read_at(xs, g, bg)))
+}
+
+logic fn bridge_bound<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    hole: Nat,
+    h: @(bridged(le, xs, lo, end, hole)),
+    g: Nat,
+    c: Nat,
+    from: @(lo <= g),
+    left: @(2 * g < hole),
+    right: @(hole <= 2 * g + 2),
+    low: @(2 * hole < c),
+    high: @(c <= 2 * hole + 2),
+    inside: @(c < end),
+    bc: @(c < length(xs)),
+    bg: @(g < length(xs)),
+) -> @(le((read_at(xs, c, bc), read_at(xs, g, bg)))) {
+    let all: @(
+        forall |g: Nat, c: Nat|
+            lo <= g
+                ==> 2 * g < hole
+                    ==> hole <= 2 * g + 2
+                        ==> 2 * hole < c
+                            ==> c <= 2 * hole + 2
+                                ==> c < end
+                                    ==> forall |bc: @(c < length(xs)), bg: @(g < length(xs))|
+                                        le((read_at(xs, c, bc), read_at(xs, g, bg)))
+    ) =
+        subst(
+            prove!(bridged(le, xs, lo, end, hole) === unfold!(bridged(le, xs, lo, end, hole))),
+            |q: Prop| q,
+            h,
+        );
+    all(g, c, from, left, right, low, high, inside, bc, bg)
+}
+
+// Every position from `end` up is at least everything before it.
+logic fn settled<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>, end: Nat) -> Prop {
+    forall |r: Nat|
+        end <= r
+            ==> forall |br: @(r < length(xs))|
+                forall |l: Nat|
+                    l < r
+                        ==> forall |bl: @(l < length(xs))|
+                            le((read_at(xs, l, bl), read_at(xs, r, br)))
+}
+
+logic fn settled_bound<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    h: @(settled(le, xs, end)),
+    r: Nat,
+    late: @(end <= r),
+    br: @(r < length(xs)),
+    l: Nat,
+    lt: @(l < r),
+    bl: @(l < length(xs)),
+) -> @(le((read_at(xs, l, bl), read_at(xs, r, br)))) {
+    let all: @(
+        forall |r: Nat|
+            end <= r
+                ==> forall |br: @(r < length(xs))|
+                    forall |l: Nat|
+                        l < r
+                            ==> forall |bl: @(l < length(xs))|
+                                le((read_at(xs, l, bl), read_at(xs, r, br)))
+    ) =
+        subst(prove!(settled(le, xs, end) === unfold!(settled(le, xs, end))), |q: Prop| q, h);
+    all(r, late, br, l, lt, bl)
+}
+
+// What an exchange of positions i and j changed, stated by reads.
+logic fn exchanged_at<X: Logical + Copy>(
+    xs: List<X>,
+    ys: List<X>,
+    i: Nat,
+    j: Nat,
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    c: @(j < length(ys)),
+    exact: @(ys === modify(modify(xs, i, |_q: X| read_at(xs, j, b)), j, |_q: X| read_at(xs, i, a))),
+) -> @(read_at(ys, j, c) === read_at(xs, i, a)) {
+    let mid = modify(xs, i, |_q: X| read_at(xs, j, b));
+    let mb = lift_bound(xs, i, read_at(xs, j, b), j, b);
+    let last = lift_bound(mid, j, read_at(xs, i, a), j, mb);
+    trans(
+        read_same_list(ys, modify(mid, j, |_q: X| read_at(xs, i, a)), j, exact, c, last),
+        same_cell(mid, j, read_at(xs, i, a), mb, last),
+    )
+}
+
+// Move the hole from j to its larger child m.
+logic fn sink_heap<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    ys: List<X>,
+    lo: Nat,
+    end: Nat,
+    j: Nat,
+    m: Nat,
+    low: @(2 * j < m),
+    high: @(m <= 2 * j + 2),
+    inside: @(m < end),
+    a: @(j < length(xs)),
+    b: @(m < length(xs)),
+    c: @(j < length(ys)),
+    d: @(m < length(ys)),
+    at_j: @(read_at(ys, j, c) === read_at(xs, m, b)),
+    at_m: @(read_at(ys, m, d) === read_at(xs, j, a)),
+    size: @(length(ys) === length(xs)),
+    frame: @(
+        forall |k: Nat|
+            forall |u: @(k < length(ys))|
+                forall |v: @(k < length(xs))|
+                    !(k === j) ==> !(k === m) ==> read_at(ys, k, u) === read_at(xs, k, v)
+    ),
+    pair: @(le((read_at(xs, j, a), read_at(xs, m, b)))),
+    best: @(
+        forall |k: Nat|
+            2 * j < k
+                ==> k <= 2 * j + 2
+                    ==> k < end
+                        ==> forall |bk: @(k < length(xs)), bm: @(m < length(xs))|
+                            le((read_at(xs, k, bk), read_at(xs, m, bm)))
+    ),
+    heap: @(heap_except(le, xs, lo, end, j)),
+    bridge: @(bridged(le, xs, lo, end, j)),
+) -> @(heap_except(le, ys, lo, end, m)) {
+    prove!(unfold!(heap_except(le, ys, lo, end, m)))
+        by |p, k, from, below, above, reach, not_m, bk, bp| {
+            let v: @(k < length(xs)) = _;
+            let u: @(p < length(xs)) = _;
+            if decide!(p === j) {
+                let y = read_match(ys, read_at(xs, m, b), j, p, _, c, bp, at_j);
+                if decide!(k === m) {
+                    let x = read_match(ys, read_at(xs, j, a), m, k, _, d, bk, at_m);
+                    relabel(
+                        le,
+                        read_at(xs, j, a),
+                        read_at(xs, m, b),
+                        read_at(ys, k, bk),
+                        read_at(ys, p, bp),
+                        pair,
+                        x,
+                        y,
+                    )
+                } else {
+                    let not_j = more_apart(k, j, _);
+                    let x = frame(k, bk, v, not_j, _);
+                    let l: @(2 * j < k) = _;
+                    let h: @(k <= 2 * j + 2) = _;
+                    relabel(
+                        le,
+                        read_at(xs, k, v),
+                        read_at(xs, m, b),
+                        read_at(ys, k, bk),
+                        read_at(ys, p, bp),
+                        best(k, l, h, reach, v, b),
+                        x,
+                        y,
+                    )
+                }
+            } else {
+                let y = frame(p, bp, u, _, not_m);
+                if decide!(k === j) {
+                    let x = read_match(ys, read_at(xs, m, b), j, k, _, c, bk, at_j);
+                    let l: @(2 * p < j) = _;
+                    let h: @(j <= 2 * p + 2) = _;
+                    relabel(
+                        le,
+                        read_at(xs, m, b),
+                        read_at(xs, p, u),
+                        read_at(ys, k, bk),
+                        read_at(ys, p, bp),
+                        bridge_bound(
+                            le,
+                            xs,
+                            lo,
+                            end,
+                            j,
+                            bridge,
+                            p,
+                            m,
+                            from,
+                            l,
+                            h,
+                            low,
+                            high,
+                            inside,
+                            b,
+                            u,
+                        ),
+                        x,
+                        y,
+                    )
+                } else {
+                    let other: @(!(k === m)) =
+                        |_e| {
+                            let up: @(p <= j) = _;
+                            let down: @(j <= p) = _;
+                            let same: @(p === j) = _;
+                            _
+                        };
+                    let x = frame(k, bk, v, _, other);
+                    relabel(
+                        le,
+                        read_at(xs, k, v),
+                        read_at(xs, p, u),
+                        read_at(ys, k, bk),
+                        read_at(ys, p, bp),
+                        child_bound(
+                            le,
+                            xs,
+                            lo,
+                            end,
+                            j,
+                            heap,
+                            p,
+                            k,
+                            from,
+                            below,
+                            above,
+                            reach,
+                            _,
+                            v,
+                            u,
+                        ),
+                        x,
+                        y,
+                    )
+                }
+            }
+        }
+}
+
+logic fn sink_bridge<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    ys: List<X>,
+    lo: Nat,
+    end: Nat,
+    j: Nat,
+    m: Nat,
+    from: @(lo <= j),
+    low: @(2 * j < m),
+    high: @(m <= 2 * j + 2),
+    b: @(m < length(xs)),
+    c: @(j < length(ys)),
+    at_j: @(read_at(ys, j, c) === read_at(xs, m, b)),
+    size: @(length(ys) === length(xs)),
+    frame: @(
+        forall |k: Nat|
+            forall |u: @(k < length(ys))|
+                forall |v: @(k < length(xs))|
+                    !(k === j) ==> !(k === m) ==> read_at(ys, k, u) === read_at(xs, k, v)
+    ),
+    heap: @(heap_except(le, xs, lo, end, j)),
+) -> @(bridged(le, ys, lo, end, m)) {
+    prove!(unfold!(bridged(le, ys, lo, end, m)))
+        by |g, k, _start, _left, _right, below, above, reach, bk, bg| {
+            let v: @(k < length(xs)) = _;
+            let up: @(g <= j) = _;
+            let down: @(j <= g) = _;
+            let same: @(g === j) = _;
+            let y = read_match(ys, read_at(xs, m, b), j, g, same, c, bg, at_j);
+            let not_j = more_apart(k, j, _);
+            let not_m = more_apart(k, m, _);
+            let apart = more_apart(m, j, _);
+            let x = frame(k, bk, v, not_j, not_m);
+            let start: @(lo <= m) = _;
+            relabel(
+                le,
+                read_at(xs, k, v),
+                read_at(xs, m, b),
+                read_at(ys, k, bk),
+                read_at(ys, g, bg),
+                child_bound(
+                    le,
+                    xs,
+                    lo,
+                    end,
+                    j,
+                    heap,
+                    m,
+                    k,
+                    start,
+                    below,
+                    above,
+                    reach,
+                    apart,
+                    v,
+                    b,
+                ),
+                x,
+                y,
+            )
+        }
+}
+
+// An exchange below a bound keeps an upper bound of that prefix.
+logic fn exchange_below<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    ys: List<X>,
+    i: Nat,
+    j: Nat,
+    end: Nat,
+    z: X,
+    hi: @(i < end),
+    hj: @(j < end),
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    c: @(i < length(ys)),
+    d: @(j < length(ys)),
+    at_i: @(read_at(ys, i, c) === read_at(xs, j, b)),
+    at_j: @(read_at(ys, j, d) === read_at(xs, i, a)),
+    size: @(length(ys) === length(xs)),
+    frame: @(
+        forall |k: Nat|
+            forall |u: @(k < length(ys))|
+                forall |v: @(k < length(xs))|
+                    !(k === i) ==> !(k === j) ==> read_at(ys, k, u) === read_at(xs, k, v)
+    ),
+    all: @(forall |l: Nat| l < end ==> forall |bl: @(l < length(xs))| le((read_at(xs, l, bl), z))),
+) -> @(forall |l: Nat| l < end ==> forall |bl: @(l < length(ys))| le((read_at(ys, l, bl), z))) {
+    |l, lt, bl| if decide!(l === i) {
+        let x = read_match(ys, read_at(xs, j, b), i, l, _, c, bl, at_i);
+        relabel(le, read_at(xs, j, b), z, read_at(ys, l, bl), z, all(j, hj, b), x, _)
+    } else {
+        if decide!(l === j) {
+            let x = read_match(ys, read_at(xs, i, a), j, l, _, d, bl, at_j);
+            relabel(le, read_at(xs, i, a), z, read_at(ys, l, bl), z, all(i, hi, a), x, _)
+        } else {
+            let v: @(l < length(xs)) = _;
+            let x = frame(l, bl, v, _, _);
+            relabel(le, read_at(xs, l, v), z, read_at(ys, l, bl), z, all(l, lt, v), x, _)
+        }
+    }
+}
+
+logic fn exchange_settled<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    ys: List<X>,
+    i: Nat,
+    j: Nat,
+    end: Nat,
+    hi: @(i < end),
+    hj: @(j < end),
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    c: @(i < length(ys)),
+    d: @(j < length(ys)),
+    at_i: @(read_at(ys, i, c) === read_at(xs, j, b)),
+    at_j: @(read_at(ys, j, d) === read_at(xs, i, a)),
+    size: @(length(ys) === length(xs)),
+    frame: @(
+        forall |k: Nat|
+            forall |u: @(k < length(ys))|
+                forall |v: @(k < length(xs))|
+                    !(k === i) ==> !(k === j) ==> read_at(ys, k, u) === read_at(xs, k, v)
+    ),
+    tail: @(settled(le, xs, end)),
+) -> @(settled(le, ys, end)) {
+    prove!(unfold!(settled(le, ys, end)))
+        by |r, reach, br, l, lt, bl| {
+            let v: @(r < length(xs)) = _;
+            let ri: @(i < r) = _;
+            let rj: @(j < r) = _;
+            let y = frame(r, br, v, _, _);
+            let h =
+                exchange_below(
+                    le,
+                    xs,
+                    ys,
+                    i,
+                    j,
+                    r,
+                    read_at(xs, r, v),
+                    ri,
+                    rj,
+                    a,
+                    b,
+                    c,
+                    d,
+                    at_i,
+                    at_j,
+                    size,
+                    frame,
+                    |q, lq, bq| settled_bound(le, xs, end, tail, r, reach, v, q, lq, bq),
+                )(l, lt, bl);
+            relabel(
+                le,
+                read_at(ys, l, bl),
+                read_at(xs, r, v),
+                read_at(ys, l, bl),
+                read_at(ys, r, br),
+                h,
+                _,
+                y,
+            )
+        }
+}
+
+// The hole holds at least its children, so the heap is whole again. A
+// hole at `end` excludes no pair, since a parent precedes its child.
+logic fn close_heap<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    j: Nat,
+    best: @(
+        forall |k: Nat|
+            2 * j < k
+                ==> k <= 2 * j + 2
+                    ==> k < end
+                        ==> forall |bk: @(k < length(xs)), bm: @(j < length(xs))|
+                            le((read_at(xs, k, bk), read_at(xs, j, bm)))
+    ),
+    heap: @(heap_except(le, xs, lo, end, j)),
+) -> @(heap_except(le, xs, lo, end, end)) {
+    prove!(unfold!(heap_except(le, xs, lo, end, end)))
+        by |p, k, from, below, above, reach, _not_end, bk, bp| if decide!(p === j) {
+            let a: @(j < length(xs)) = _;
+            let y = read_match(xs, read_at(xs, j, a), j, p, _, a, bp, _);
+            let l: @(2 * j < k) = _;
+            let h: @(k <= 2 * j + 2) = _;
+            relabel(
+                le,
+                read_at(xs, k, bk),
+                read_at(xs, j, a),
+                read_at(xs, k, bk),
+                read_at(xs, p, bp),
+                best(k, l, h, reach, bk, a),
+                _,
+                y,
+            )
+        } else {
+            child_bound(le, xs, lo, end, j, heap, p, k, from, below, above, reach, _, bk, bp)
+        }
+}
+
+// Add one position in front of a heap. It has no parent there.
+logic fn grow_heap<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    j: Nat,
+    end: Nat,
+    heap: @(heap_except(le, xs, j + 1, end, end)),
+) -> @(heap_except(le, xs, j, end, j)) {
+    prove!(unfold!(heap_except(le, xs, j, end, j)))
+        by |p, k, _from, below, above, reach, _not_j, bk, bp| {
+            let from: @(j + 1 <= p) = _;
+            let inside: @(p < end) = _;
+            let not_end = less_apart(p, end, _);
+            child_bound(
+                le,
+                xs,
+                j + 1,
+                end,
+                end,
+                heap,
+                p,
+                k,
+                from,
+                below,
+                above,
+                reach,
+                not_end,
+                bk,
+                bp,
+            )
+        }
+}
+
+logic fn grow_bridge<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>, j: Nat, end: Nat) -> @(
+    bridged(le, xs, j, end, j)
+) {
+    prove!(unfold!(bridged(le, xs, j, end, j)))
+        by |g, k, from, _left, _right, _below, _above, _reach, bk, bg| exclude_interval(
+            le((read_at(xs, k, bk), read_at(xs, g, bg))),
+            g,
+            j,
+            _,
+            from,
+        )
+}
+
+// Positions from the middle up have no children.
+logic fn leaves<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    full: @(end <= 2 * lo + 1),
+) -> @(heap_except(le, xs, lo, end, end)) {
+    prove!(unfold!(heap_except(le, xs, lo, end, end)))
+        by |p, k, _from, _below, _above, reach, _not_end, bk, bp| {
+            let late: @(end <= k) = _;
+            exclude_interval(le((read_at(xs, k, bk), read_at(xs, p, bp))), k, end, reach, late)
+        }
+}
+
+logic fn nothing_settled<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    full: @(length(xs) <= end),
+) -> @(settled(le, xs, end)) {
+    prove!(unfold!(settled(le, xs, end)))
+        by |r, _reach, br, l, _lt, bl| {
+            let late: @(length(xs) <= r) = _;
+            exclude_interval(le((read_at(xs, l, bl), read_at(xs, r, br))), r, length(xs), br, late)
+        }
+}
+
+// Induct on the positions of a list. Each one may use all earlier ones.
+logic fn by_earlier<X: Logical + Copy>(
+    xs: List<X>,
+    p: Nat -> Prop,
+    step: @(forall |n: Nat| (forall |k: Nat| k < n ==> p(k)) ==> p(n)),
+) -> @(forall |i: Nat| i < length(xs) ==> p(i)) {
+    match xs {
+        List::Nil => |i, _h| {
+            let zero: @(length(xs) === 0) = _;
+            exclude_interval(p(i), i, 0, _, _)
+        },
+        List::Cons(_x, rest) => |i, _h| {
+            let prior: @(forall |k: Nat| k < length(rest) ==> p(k)) = by_earlier(rest, p, step);
+            let size: @(length(xs) === length(rest) + 1) = _;
+            let most: @(i <= length(rest)) = _;
+            let low: @(forall |k: Nat| k < i ==> p(k)) =
+                |k, _lt| {
+                    let near: @(k < length(rest)) = _;
+                    prior(k, near)
+                };
+            step(i, low)
+        },
+    }
+}
+
+logic fn one_after(i: Nat, ok: @(1 <= i), h: @(0 <= i - 1)) -> @(i === (to_nat(i - 1) # (h)) + 1) {
+    _
+}
+
+logic fn parent_below(n: Nat, i: Nat, next: @(i === n + 1)) -> @(2 * (n / 2) < i) {
+    _
+}
+
+logic fn parent_above(n: Nat, i: Nat, next: @(i === n + 1)) -> @(i <= 2 * (n / 2) + 2) {
+    _
+}
+
+logic fn climb<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    z: @(0 < length(xs)),
+    fits: @(end <= length(xs)),
+    refl: @(forall |x: X| le((x, x))),
+    transitive: @(forall |x: X, y: X, z: X| le((x, y)) ==> le((y, z)) ==> le((x, z))),
+    heap: @(heap_except(le, xs, 0, end, end)),
+    i: Nat,
+    prior: @(
+        forall |k: Nat|
+            k < i
+                ==> k < end
+                    ==> forall |bk: @(k < length(xs))| le((read_at(xs, k, bk), read_at(xs, 0, z)))
+    ),
+    inside: @(i < end),
+    bi: @(i < length(xs)),
+) -> @(le((read_at(xs, i, bi), read_at(xs, 0, z)))) {
+    if decide!(i === 0) {
+        let x = read_match(xs, read_at(xs, 0, z), 0, i, _, z, bi, _);
+        relabel(
+            le,
+            read_at(xs, 0, z),
+            read_at(xs, 0, z),
+            read_at(xs, i, bi),
+            read_at(xs, 0, z),
+            refl(read_at(xs, 0, z)),
+            x,
+            _,
+        )
+    } else {
+        let one: @(1 <= i) = _;
+        let pos: @(0 <= i - 1) = _;
+        let n = to_nat(i - 1) # (pos);
+        let back: @(i === n + 1) = one_after(i, one, pos);
+        let p = n / 2;
+        let below: @(2 * p < i) = parent_below(n, i, back);
+        let above: @(i <= 2 * p + 2) = parent_above(n, i, back);
+        let near: @(p < i) = _;
+        let within: @(p < end) = _;
+        let bp: @(p < length(xs)) = _;
+        let not_end = less_apart(p, end, _);
+        let up =
+            child_bound(le, xs, 0, end, end, heap, p, i, _, below, above, inside, not_end, bi, bp);
+        transitive(
+            read_at(xs, i, bi),
+            read_at(xs, p, bp),
+            read_at(xs, 0, z),
+            up,
+            prior(p, near, within, bp),
+        )
+    }
+}
+
+// Following parents down shows that the root is a greatest element.
+logic fn root_bounds<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    z: @(0 < length(xs)),
+    fits: @(end <= length(xs)),
+    refl: @(forall |x: X| le((x, x))),
+    transitive: @(forall |x: X, y: X, z: X| le((x, y)) ==> le((y, z)) ==> le((x, z))),
+    heap: @(heap_except(le, xs, 0, end, end)),
+) -> @(
+    forall |i: Nat|
+        i < length(xs)
+            ==> i < end
+                ==> forall |bi: @(i < length(xs))| le((read_at(xs, i, bi), read_at(xs, 0, z)))
+) {
+    by_earlier(
+        xs,
+        |i: Nat| i < end
+            ==> forall |bi: @(i < length(xs))| le((read_at(xs, i, bi), read_at(xs, 0, z))),
+        |i, prior| |inside, bi| climb(
+            le,
+            xs,
+            end,
+            z,
+            fits,
+            refl,
+            transitive,
+            heap,
+            i,
+            prior,
+            inside,
+            bi,
+        ),
+    )
+}
+
+// The state while one element sinks: positions from `lo` form a heap
+// except at the hole, and the part from `end` up is already sorted.
+logic fn sinking<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    hole: Nat,
+) -> Prop {
+    heap_except(le, xs, lo, end, hole) && bridged(le, xs, lo, end, hole) && settled(le, xs, end)
+        && permutation(orig, xs)
+}
+
+// The state between sinks: a whole heap, then the sorted part.
+logic fn heaped<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+) -> Prop {
+    heap_except(le, xs, lo, end, end) && settled(le, xs, end) && permutation(orig, xs)
+}
+
+logic fn open_sinking<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    hole: Nat,
+    h: @(sinking(le, orig, xs, lo, end, hole)),
+) -> @(
+    heap_except(le, xs, lo, end, hole) && bridged(le, xs, lo, end, hole) && settled(le, xs, end)
+        && permutation(orig, xs)
+) {
+    subst(
+        prove!(
+            sinking(le, orig, xs, lo, end, hole) === unfold!(sinking(le, orig, xs, lo, end, hole))
+        ),
+        |q: Prop| q,
+        h,
+    )
+}
+
+logic fn open_heaped<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    h: @(heaped(le, orig, xs, lo, end)),
+) -> @(heap_except(le, xs, lo, end, end) && settled(le, xs, end) && permutation(orig, xs)) {
+    subst(
+        prove!(heaped(le, orig, xs, lo, end) === unfold!(heaped(le, orig, xs, lo, end))),
+        |q: Prop| q,
+        h,
+    )
+}
+
+logic fn start_heap<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    size: @(length(xs) === end),
+    full: @(end <= 2 * lo + 1),
+) -> @(heaped(le, xs, xs, lo, end)) {
+    let _heap = leaves(le, xs, lo, end, full);
+    let fits: @(length(xs) <= end) = _;
+    let _tail = nothing_settled(le, xs, end, fits);
+    let _perm = unchanged(xs);
+    prove!(_) by |g: Goal| g.open(names!(heaped)).check()
+}
+
+logic fn heap_from<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    start: Nat,
+    end: Nat,
+    same: @(lo === start),
+    h: @(heaped(le, orig, xs, lo, end)),
+) -> @(heaped(le, orig, xs, start, end)) {
+    subst(same, |k: Nat| heaped(le, orig, xs, k, end), h)
+}
+
+// Take the position before the heap as the next hole.
+logic fn open_hole<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    j: Nat,
+    end: Nat,
+    next: @(lo === j + 1),
+    h: @(heaped(le, orig, xs, lo, end)),
+) -> @(sinking(le, orig, xs, j, end, j)) {
+    let at: @(heaped(le, orig, xs, j + 1, end)) =
+        subst(next, |k: Nat| heaped(le, orig, xs, k, end), h);
+    let _parts = open_heaped(le, orig, xs, j + 1, end, at);
+    let _heap = grow_heap(le, xs, j, end, _);
+    let _bridge = grow_bridge(le, xs, j, end);
+    prove!(_) by |g: Goal| g.open(names!(sinking)).check()
+}
+
+logic fn close_hole<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    j: Nat,
+    best: @(
+        forall |k: Nat|
+            2 * j < k
+                ==> k <= 2 * j + 2
+                    ==> k < end
+                        ==> forall |bk: @(k < length(xs)), bm: @(j < length(xs))|
+                            le((read_at(xs, k, bk), read_at(xs, j, bm)))
+    ),
+    h: @(sinking(le, orig, xs, lo, end, j)),
+) -> @(heaped(le, orig, xs, lo, end)) {
+    let _parts = open_sinking(le, orig, xs, lo, end, j, h);
+    let _heap = close_heap(le, xs, lo, end, j, best, _);
+    prove!(_) by |g: Goal| g.open(names!(heaped)).check()
+}
+
+logic fn no_children<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    j: Nat,
+    full: @(end <= 2 * j + 1),
+) -> @(
+    forall |k: Nat|
+        2 * j < k
+            ==> k <= 2 * j + 2
+                ==> k < end
+                    ==> forall |bk: @(k < length(xs)), bj: @(j < length(xs))|
+                        le((read_at(xs, k, bk), read_at(xs, j, bj)))
+) {
+    |k, _from, _to, inside, bk, bj| {
+        let late: @(end <= k) = _;
+        exclude_interval(le((read_at(xs, k, bk), read_at(xs, j, bj))), k, end, inside, late)
+    }
+}
+
+// A hole without children is no exception.
+logic fn close_leaf<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    j: Nat,
+    full: @(end <= 2 * j + 1),
+    h: @(sinking(le, orig, xs, lo, end, j)),
+) -> @(heaped(le, orig, xs, lo, end)) {
+    close_hole(le, orig, xs, lo, end, j, no_children(le, xs, end, j, full), h)
+}
+
+// The reads that an exchange leaves alone.
+logic fn exchange_frame<X: Logical + Copy>(
+    xs: List<X>,
+    ys: List<X>,
+    i: Nat,
+    j: Nat,
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    size: @(length(ys) === length(xs)),
+    exact: @(ys === modify(modify(xs, i, |_q: X| read_at(xs, j, b)), j, |_q: X| read_at(xs, i, a))),
+) -> @(
+    forall |k: Nat|
+        forall |u: @(k < length(ys))|
+            forall |v: @(k < length(xs))|
+                !(k === i) ==> !(k === j) ==> read_at(ys, k, u) === read_at(xs, k, v)
+) {
+    let keep: @(
+        forall |k: Nat|
+            forall |v: @(k < length(xs))|
+                !(k === i)
+                    ==> !(k === j)
+                        ==> read_at(ys, k, flip_bound(length(ys), k, length(xs), size, v))
+                            === read_at(xs, k, v)
+    ) =
+        swapped_frame(xs, ys, i, j, read_at(xs, i, a), read_at(xs, j, b), size, exact, |q: X| q);
+    |k, _u, v, di, dj| keep(k, v, di, dj)
+}
+
+logic fn exchange_first<X: Logical + Copy>(
+    xs: List<X>,
+    ys: List<X>,
+    i: Nat,
+    j: Nat,
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    c: @(i < length(ys)),
+    apart: @(!(i === j)),
+    size: @(length(ys) === length(xs)),
+    exact: @(ys === modify(modify(xs, i, |_q: X| read_at(xs, j, b)), j, |_q: X| read_at(xs, i, a))),
+) -> @(read_at(ys, i, c) === read_at(xs, j, b)) {
+    let other: @(!(i === j) ==> read_at(ys, i, c) === read_at(xs, j, b)) =
+        swapped_index(xs, ys, i, j, read_at(xs, i, a), read_at(xs, j, b), a, size, exact, |v: X| v);
+    other(apart)
+}
+
+logic fn exchange_permutation<X: Logical + Copy>(
+    orig: List<X>,
+    xs: List<X>,
+    ys: List<X>,
+    i: Nat,
+    j: Nat,
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    exact: @(ys === modify(modify(xs, i, |_q: X| read_at(xs, j, b)), j, |_q: X| read_at(xs, i, a))),
+    prior: @(permutation(orig, xs)),
+) -> @(permutation(orig, ys)) {
+    subst(sym(exact), |l: List<X>| permutation(orig, l), apply_swap(orig, xs, i, j, a, b, prior))
+}
+
+// Exchange the hole with its larger child.
+logic fn sink<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    ys: List<X>,
+    lo: Nat,
+    end: Nat,
+    j: Nat,
+    m: Nat,
+    from: @(lo <= j),
+    low: @(2 * j < m),
+    high: @(m <= 2 * j + 2),
+    inside: @(m < end),
+    a: @(j < length(xs)),
+    b: @(m < length(xs)),
+    size: @(length(ys) === length(xs)),
+    exact: @(ys === modify(modify(xs, j, |_q: X| read_at(xs, m, b)), m, |_q: X| read_at(xs, j, a))),
+    pair: @(le((read_at(xs, j, a), read_at(xs, m, b)))),
+    best: @(
+        forall |k: Nat|
+            2 * j < k
+                ==> k <= 2 * j + 2
+                    ==> k < end
+                        ==> forall |bk: @(k < length(xs)), bm: @(m < length(xs))|
+                            le((read_at(xs, k, bk), read_at(xs, m, bm)))
+    ),
+    h: @(sinking(le, orig, xs, lo, end, j)),
+) -> @(sinking(le, orig, ys, lo, end, m)) {
+    let _parts = open_sinking(le, orig, xs, lo, end, j, h);
+    let heap: @(heap_except(le, xs, lo, end, j)) = _;
+    let bridge: @(bridged(le, xs, lo, end, j)) = _;
+    let tail: @(settled(le, xs, end)) = _;
+    let perm: @(permutation(orig, xs)) = _;
+    let c = flip_bound(length(ys), j, length(xs), size, a);
+    let d = flip_bound(length(ys), m, length(xs), size, b);
+    let apart = less_apart(j, m, _);
+    let within: @(j < end) = _;
+    let at_j = exchange_first(xs, ys, j, m, a, b, c, apart, size, exact);
+    let at_m = exchanged_at(xs, ys, j, m, a, b, d, exact);
+    let frame = exchange_frame(xs, ys, j, m, a, b, size, exact);
+    let _heap =
+        sink_heap(
+            le,
+            xs,
+            ys,
+            lo,
+            end,
+            j,
+            m,
+            low,
+            high,
+            inside,
+            a,
+            b,
+            c,
+            d,
+            at_j,
+            at_m,
+            size,
+            frame,
+            pair,
+            best,
+            heap,
+            bridge,
+        );
+    let _bridge =
+        sink_bridge(le, xs, ys, lo, end, j, m, from, low, high, b, c, at_j, size, frame, heap);
+    let _tail =
+        exchange_settled(
+            le,
+            xs,
+            ys,
+            j,
+            m,
+            end,
+            within,
+            inside,
+            a,
+            b,
+            c,
+            d,
+            at_j,
+            at_m,
+            size,
+            frame,
+            tail,
+        );
+    let _perm = exchange_permutation(orig, xs, ys, j, m, a, b, exact, perm);
+    prove!(_) by |g: Goal| g.open(names!(sinking)).check()
+}
+
+logic fn retire_heap<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    ys: List<X>,
+    e: Nat,
+    size: @(length(ys) === length(xs)),
+    frame: @(
+        forall |k: Nat|
+            forall |u: @(k < length(ys))|
+                forall |v: @(k < length(xs))|
+                    !(k === 0) ==> !(k === e) ==> read_at(ys, k, u) === read_at(xs, k, v)
+    ),
+    heap: @(heap_except(le, xs, 0, e + 1, e + 1)),
+) -> @(heap_except(le, ys, 0, e, 0)) {
+    prove!(unfold!(heap_except(le, ys, 0, e, 0)))
+        by |p, k, from, below, above, _reach, not_root, bk, bp| {
+            let v: @(k < length(xs)) = _;
+            let u: @(p < length(xs)) = _;
+            let before: @(p < e) = _;
+            let k_first = more_apart(k, 0, _);
+            let k_last = less_apart(k, e, _);
+            let p_last = less_apart(p, e, _);
+            let p_end = less_apart(p, e + 1, _);
+            let inside: @(k < e + 1) = _;
+            let x = frame(k, bk, v, k_first, k_last);
+            let y = frame(p, bp, u, not_root, p_last);
+            relabel(
+                le,
+                read_at(xs, k, v),
+                read_at(xs, p, u),
+                read_at(ys, k, bk),
+                read_at(ys, p, bp),
+                child_bound(
+                    le,
+                    xs,
+                    0,
+                    e + 1,
+                    e + 1,
+                    heap,
+                    p,
+                    k,
+                    from,
+                    below,
+                    above,
+                    inside,
+                    p_end,
+                    v,
+                    u,
+                ),
+                x,
+                y,
+            )
+        }
+}
+
+logic fn retire_settled<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    ys: List<X>,
+    e: Nat,
+    a: @(0 < length(xs)),
+    b: @(e < length(xs)),
+    c: @(0 < length(ys)),
+    d: @(e < length(ys)),
+    at_root: @(read_at(ys, 0, c) === read_at(xs, e, b)),
+    at_e: @(read_at(ys, e, d) === read_at(xs, 0, a)),
+    size: @(length(ys) === length(xs)),
+    frame: @(
+        forall |k: Nat|
+            forall |u: @(k < length(ys))|
+                forall |v: @(k < length(xs))|
+                    !(k === 0) ==> !(k === e) ==> read_at(ys, k, u) === read_at(xs, k, v)
+    ),
+    top: @(
+        forall |l: Nat|
+            l < e + 1 ==> forall |bl: @(l < length(xs))| le((read_at(xs, l, bl), read_at(xs, 0, a)))
+    ),
+    tail: @(settled(le, xs, e + 1)),
+) -> @(settled(le, ys, e)) {
+    let root_in: @(0 < e + 1) = _;
+    let e_in: @(e < e + 1) = _;
+    let later =
+        exchange_settled(
+            le,
+            xs,
+            ys,
+            0,
+            e,
+            e + 1,
+            root_in,
+            e_in,
+            a,
+            b,
+            c,
+            d,
+            at_root,
+            at_e,
+            size,
+            frame,
+            tail,
+        );
+    let below: @(
+        forall |l: Nat|
+            l < e + 1 ==> forall |bl: @(l < length(ys))| le((read_at(ys, l, bl), read_at(xs, 0, a)))
+    ) =
+        exchange_below(
+            le,
+            xs,
+            ys,
+            0,
+            e,
+            e + 1,
+            read_at(xs, 0, a),
+            root_in,
+            e_in,
+            a,
+            b,
+            c,
+            d,
+            at_root,
+            at_e,
+            size,
+            frame,
+            top,
+        );
+    prove!(unfold!(settled(le, ys, e)))
+        by |r, _reach, br, l, lt, bl| if decide!(r === e) {
+            let y = read_match(ys, read_at(xs, 0, a), e, r, _, d, br, at_e);
+            let near: @(l < e + 1) = _;
+            relabel(
+                le,
+                read_at(ys, l, bl),
+                read_at(xs, 0, a),
+                read_at(ys, l, bl),
+                read_at(ys, r, br),
+                below(l, near, bl),
+                _,
+                y,
+            )
+        } else {
+            let late: @(e + 1 <= r) = _;
+            settled_bound(le, ys, e + 1, later, r, late, br, l, lt, bl)
+        }
+}
+
+// Exchange the greatest element with the last one in the heap. It joins
+// the sorted part, and the root is the next hole.
+logic fn retire<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    ys: List<X>,
+    end: Nat,
+    e: Nat,
+    last: @(end === e + 1),
+    more: @(0 < e),
+    a: @(0 < length(xs)),
+    b: @(e < length(xs)),
+    size: @(length(ys) === length(xs)),
+    exact: @(ys === modify(modify(xs, 0, |_q: X| read_at(xs, e, b)), e, |_q: X| read_at(xs, 0, a))),
+    refl: @(forall |x: X| le((x, x))),
+    transitive: @(forall |x: X, y: X, z: X| le((x, y)) ==> le((y, z)) ==> le((x, z))),
+    h: @(heaped(le, orig, xs, 0, end)),
+) -> @(sinking(le, orig, ys, 0, e, 0)) {
+    let at: @(heaped(le, orig, xs, 0, e + 1)) = subst(last, |k: Nat| heaped(le, orig, xs, 0, k), h);
+    let _parts = open_heaped(le, orig, xs, 0, e + 1, at);
+    let heap: @(heap_except(le, xs, 0, e + 1, e + 1)) = _;
+    let tail: @(settled(le, xs, e + 1)) = _;
+    let perm: @(permutation(orig, xs)) = _;
+    let fits: @(e + 1 <= length(xs)) = _;
+    let c = flip_bound(length(ys), 0, length(xs), size, a);
+    let d = flip_bound(length(ys), e, length(xs), size, b);
+    let apart = less_apart(0, e, _);
+    let at_root = exchange_first(xs, ys, 0, e, a, b, c, apart, size, exact);
+    let at_e = exchanged_at(xs, ys, 0, e, a, b, d, exact);
+    let frame = exchange_frame(xs, ys, 0, e, a, b, size, exact);
+    let root: @(
+        forall |i: Nat|
+            i < length(xs)
+                ==> i < e + 1
+                    ==> forall |bi: @(i < length(xs))| le((read_at(xs, i, bi), read_at(xs, 0, a)))
+    ) =
+        root_bounds(le, xs, e + 1, a, fits, refl, transitive, heap);
+    let _heap = retire_heap(le, xs, ys, e, size, frame, heap);
+    let _bridge = grow_bridge(le, ys, 0, e);
+    let _tail =
+        retire_settled(
+            le,
+            xs,
+            ys,
+            e,
+            a,
+            b,
+            c,
+            d,
+            at_root,
+            at_e,
+            size,
+            frame,
+            |l, lt, bl| root(l, bl, lt, bl),
+            tail,
+        );
+    let _perm = exchange_permutation(orig, xs, ys, 0, e, a, b, exact, perm);
+    prove!(_) by |g: Goal| g.open(names!(sinking)).check()
+}
+
+logic fn finish_heap<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    done: @(end <= 1),
+    h: @(heaped(le, orig, xs, lo, end)),
+) -> @(
+    forall |r: Nat|
+        forall |br: @(r < length(xs))|
+            forall |l: Nat|
+                l < r
+                    ==> forall |bl: @(l < length(xs))| le((read_at(xs, l, bl), read_at(xs, r, br)))
+) {
+    let _parts = open_heaped(le, orig, xs, lo, end, h);
+    let tail: @(settled(le, xs, end)) = _;
+    |r, br, l, lt, bl| {
+        let late: @(end <= r) = _;
+        settled_bound(le, xs, end, tail, r, late, br, l, lt, bl)
+    }
+}
+
+logic fn finish_permutation<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    lo: Nat,
+    end: Nat,
+    h: @(heaped(le, orig, xs, lo, end)),
+) -> @(permutation(orig, xs)) {
+    let _parts = open_heaped(le, orig, xs, lo, end, h);
+    _
+}
+
+// Both children of the hole are at most the chosen one.
+logic fn best_child<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    j: Nat,
+    m: Nat,
+    l: Nat,
+    left: @(l === 2 * j + 1),
+    a: @(l < length(xs)),
+    b: @(m < length(xs)),
+    low: @(le((read_at(xs, l, a), read_at(xs, m, b)))),
+    high: @(
+        l + 1 < end
+            ==> forall |r: @(l + 1 < length(xs))| le((read_at(xs, l + 1, r), read_at(xs, m, b)))
+    ),
+) -> @(
+    forall |k: Nat|
+        2 * j < k
+            ==> k <= 2 * j + 2
+                ==> k < end
+                    ==> forall |bk: @(k < length(xs)), bm: @(m < length(xs))|
+                        le((read_at(xs, k, bk), read_at(xs, m, bm)))
+) {
+    |k, _from, _to, _inside, bk, _bm| if decide!(k === l) {
+        let x = read_match(xs, read_at(xs, l, a), l, k, _, a, bk, _);
+        relabel(
+            le,
+            read_at(xs, l, a),
+            read_at(xs, m, b),
+            read_at(xs, k, bk),
+            read_at(xs, m, b),
+            low,
+            x,
+            _,
+        )
+    } else {
+        let at: @(k === l + 1) = _;
+        let reach: @(l + 1 < end) = _;
+        let r: @(l + 1 < length(xs)) = _;
+        let x = read_match(xs, read_at(xs, l + 1, r), l + 1, k, at, r, bk, _);
+        relabel(
+            le,
+            read_at(xs, l + 1, r),
+            read_at(xs, m, b),
+            read_at(xs, k, bk),
+            read_at(xs, m, b),
+            high(reach, r),
+            x,
+            _,
+        )
+    }
+}
+
+// An element at least its larger child is at least both.
+logic fn best_stays<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    j: Nat,
+    m: Nat,
+    b: @(m < length(xs)),
+    a: @(j < length(xs)),
+    transitive: @(forall |x: X, y: X, z: X| le((x, y)) ==> le((y, z)) ==> le((x, z))),
+    pair: @(le((read_at(xs, m, b), read_at(xs, j, a)))),
+    best: @(
+        forall |k: Nat|
+            2 * j < k
+                ==> k <= 2 * j + 2
+                    ==> k < end
+                        ==> forall |bk: @(k < length(xs)), bm: @(m < length(xs))|
+                            le((read_at(xs, k, bk), read_at(xs, m, bm)))
+    ),
+) -> @(
+    forall |k: Nat|
+        2 * j < k
+            ==> k <= 2 * j + 2
+                ==> k < end
+                    ==> forall |bk: @(k < length(xs)), bj: @(j < length(xs))|
+                        le((read_at(xs, k, bk), read_at(xs, j, bj)))
+) {
+    |k, from, to, inside, bk, _bj| transitive(
+        read_at(xs, k, bk),
+        read_at(xs, m, b),
+        read_at(xs, j, a),
+        best(k, from, to, inside, bk, b),
+        pair,
+    )
+}
+
+// Which child is larger, from one comparison of the two.
+logic fn choose_child<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    j: Nat,
+    m: Nat,
+    l: Nat,
+    right: bool,
+    left: @(l === 2 * j + 1),
+    a: @(l < length(xs)),
+    c: @(l + 1 < length(xs)),
+    b: @(m < length(xs)),
+    to_right: @(right ==> m === l + 1),
+    to_left: @(!right ==> m === l),
+    up: @(right ==> le((read_at(xs, l, a), read_at(xs, l + 1, c)))),
+    down: @(!right ==> le((read_at(xs, l + 1, c), read_at(xs, l, a)))),
+    refl: @(forall |x: X| le((x, x))),
+) -> @(
+    forall |k: Nat|
+        2 * j < k
+            ==> k <= 2 * j + 2
+                ==> k < end
+                    ==> forall |bk: @(k < length(xs)), bm: @(m < length(xs))|
+                        le((read_at(xs, k, bk), read_at(xs, m, bm)))
+) {
+    if right {
+        let at: @(m === l + 1) = to_right(_);
+        let y = read_match(xs, read_at(xs, l + 1, c), l + 1, m, at, c, b, _);
+        let low =
+            relabel(
+                le,
+                read_at(xs, l, a),
+                read_at(xs, l + 1, c),
+                read_at(xs, l, a),
+                read_at(xs, m, b),
+                up(_),
+                _,
+                y,
+            );
+        let high =
+            relabel(
+                le,
+                read_at(xs, l + 1, c),
+                read_at(xs, l + 1, c),
+                read_at(xs, l + 1, c),
+                read_at(xs, m, b),
+                refl(read_at(xs, l + 1, c)),
+                _,
+                y,
+            );
+        best_child(le, xs, end, j, m, l, left, a, b, low, |_in, _r| high)
+    } else {
+        let at: @(m === l) = to_left(_);
+        let y = read_match(xs, read_at(xs, l, a), l, m, at, a, b, _);
+        let low =
+            relabel(
+                le,
+                read_at(xs, l, a),
+                read_at(xs, l, a),
+                read_at(xs, l, a),
+                read_at(xs, m, b),
+                refl(read_at(xs, l, a)),
+                _,
+                y,
+            );
+        let high =
+            relabel(
+                le,
+                read_at(xs, l + 1, c),
+                read_at(xs, l, a),
+                read_at(xs, l + 1, c),
+                read_at(xs, m, b),
+                down(_),
+                _,
+                y,
+            );
+        best_child(le, xs, end, j, m, l, left, a, b, low, |_in, _r| high)
+    }
+}
+
+// The two children are equally likely to be larger. Adding the answer
+// to the position avoids a branch that the processor cannot predict.
+fn one_if(b: bool) -> (n: usize) gives(@(b ==> n === 1), @(!b ==> n === 0), @(n <= 1)) {
+    if b {
+        1
+    } else {
+        0
+    }
+}
+
+// The larger child of j, which has both.
+fn larger_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: usize)
+    needs(@(2 * j + 2 < end), @(end <= s.len()))
+    gives(
+        @(2 * j < m),
+        @(m <= 2 * j + 2),
+        @(m < end),
+        @(
+            forall |k: Nat|
+                2 * j < k
+                    ==> k <= 2 * j + 2
+                        ==> k < end
+                            ==> forall |
+                                bk: @(k < length(snapshots<T>(snap!(s)))),
+                                bm: @(m < length(snapshots<T>(snap!(s)))),
+                            |
+                                <ModelOf<T> as TotalOrder>::le(
+                                    T::model(read_at(snapshots<T>(snap!(s)), k, bk)),
+                                    T::model(read_at(snapshots<T>(snap!(s)), m, bm)),
+                                )
+        ),
+    )
+{
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let l = 2 * j + 1;
+    let r = l + 1;
+    let a: @(l < s.len()) = _;
+    let b: @(r < s.len()) = _;
+    let right = !inverted(&s[l], &s[r]);
+    let up: @(
+        right
+            ==> <ModelOf<T> as TotalOrder>::le(
+                T::model(read_at(xs, l, a)),
+                T::model(read_at(xs, r, b)),
+            )
+    ) = _;
+    let down: @(
+        !right
+            ==> <ModelOf<T> as TotalOrder>::le(
+                T::model(read_at(xs, r, b)),
+                T::model(read_at(xs, l, a)),
+            )
+    ) = _;
+    let m = l + one_if(right);
+    let c: @(m < s.len()) = _;
+    let _best =
+        choose_child(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            xs,
+            model!(end),
+            model!(j),
+            model!(m),
+            model!(l),
+            right,
+            _,
+            a,
+            b,
+            c,
+            _,
+            _,
+            up,
+            down,
+            |x| <ModelOf<T> as TotalOrder>::le_refl(T::model(x)),
+        );
+    m
+}
+
+fn only_child<T: ?Discard + Model + Ord>(s: &[T], j: usize, end: usize) -> (m: usize)
+    needs(@(2 * j + 2 === end), @(end <= s.len()))
+    gives(
+        @(2 * j < m),
+        @(m <= 2 * j + 2),
+        @(m < end),
+        @(
+            forall |k: Nat|
+                2 * j < k
+                    ==> k <= 2 * j + 2
+                        ==> k < end
+                            ==> forall |
+                                bk: @(k < length(snapshots<T>(snap!(s)))),
+                                bm: @(m < length(snapshots<T>(snap!(s)))),
+                            |
+                                <ModelOf<T> as TotalOrder>::le(
+                                    T::model(read_at(snapshots<T>(snap!(s)), k, bk)),
+                                    T::model(read_at(snapshots<T>(snap!(s)), m, bm)),
+                                )
+        ),
+    )
+{
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let l = 2 * j + 1;
+    let a: @(l < s.len()) = _;
+    let _none: @(!(l + 1 < end)) = _;
+    let _best =
+        best_child(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            xs,
+            model!(end),
+            model!(j),
+            model!(l),
+            model!(l),
+            _,
+            a,
+            a,
+            <ModelOf<T> as TotalOrder>::le_refl(T::model(read_at(xs, l, a))),
+            |_bad, _r| _,
+        );
+    l
+}
+
+// Exchange the hole with its larger child unless it is already at least
+// that child, which completes the heap.
+fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end: Nat>(
+    s: &mut [T],
+    j: usize,
+    m: usize,
+) -> (moved: bool)
+    needs(
+        from: @(start <= j),
+        low: @(2 * j < m),
+        high: @(m <= 2 * j + 2),
+        reach: @(m < end),
+        @(end <= s.len()),
+        best: @(
+            forall |k: Nat|
+                2 * j < k
+                    ==> k <= 2 * j + 2
+                        ==> k < end
+                            ==> forall |
+                                bk: @(k < length(snapshots<T>(snap!(s)))),
+                                bm: @(m < length(snapshots<T>(snap!(s)))),
+                            |
+                                <ModelOf<T> as TotalOrder>::le(
+                                    T::model(read_at(snapshots<T>(snap!(s)), k, bk)),
+                                    T::model(read_at(snapshots<T>(snap!(s)), m, bm)),
+                                )
+        ),
+        state: @(
+            sinking(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                snapshots<T>(snap!(s)),
+                start,
+                end,
+                j,
+            )
+        ),
+    )
+    gives(
+        @(final!(s).len() === s.len()),
+        @(
+            moved
+                ==> sinking(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                        T::model(pair.0),
+                        T::model(pair.1),
+                    ),
+                    original,
+                    snapshots<T>(snap!(final!(s))),
+                    start,
+                    end,
+                    m,
+                )
+        ),
+        @(
+            !moved
+                ==> heaped(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                        T::model(pair.0),
+                        T::model(pair.1),
+                    ),
+                    original,
+                    snapshots<T>(snap!(final!(s))),
+                    start,
+                    end,
+                )
+        ),
+    )
+{
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let a: @(j < s.len()) = _;
+    let b: @(m < s.len()) = _;
+    if !inverted(&s[m], &s[j]) {
+        let pair: @(
+            <ModelOf<T> as TotalOrder>::le(T::model(read_at(xs, m, b)), T::model(read_at(xs, j, a)))
+        ) = _;
+        let _done =
+            close_hole(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                xs,
+                start,
+                end,
+                model!(j),
+                best_stays(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                        T::model(pair.0),
+                        T::model(pair.1),
+                    ),
+                    xs,
+                    end,
+                    model!(j),
+                    model!(m),
+                    b,
+                    a,
+                    |x, y, z, h, k| <ModelOf<T> as TotalOrder>::le_trans(
+                        T::model(x),
+                        T::model(y),
+                        T::model(z),
+                        h,
+                        k,
+                    ),
+                    pair,
+                    best,
+                ),
+                state,
+            );
+        return false;
+    }
+    let pair: @(
+        <ModelOf<T> as TotalOrder>::le(T::model(read_at(xs, j, a)), T::model(read_at(xs, m, b)))
+    ) = _;
+    s.swap(j, m);
+    let ys: List<Snap<T>> = snapshots<T>(snap!(s));
+    let same: @(length(ys) === length(xs)) = _;
+    let exact: @(
+        ys
+            === modify(
+                modify(xs, j, |_x: Snap<T>| read_at(xs, m, b)),
+                m,
+                |_y: Snap<T>| read_at(xs, j, a),
+            )
+    ) = _;
+    let _moved =
+        sink(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            xs,
+            ys,
+            start,
+            end,
+            model!(j),
+            model!(m),
+            from,
+            low,
+            high,
+            reach,
+            a,
+            b,
+            same,
+            exact,
+            pair,
+            best,
+            state,
+        );
+    true
+}
+
+// Half of n rounded down, as two bounds without a quotient.
+fn half(n: usize) -> (h: usize) gives(@(2 * h <= n), @(n <= 2 * h + 1)) {
+    n / 2
+}
+
+// Sink the element at `start` until it is at least its children.
+fn sift_down<T: ?Discard + Model + Ord, original: List<Snap<T>>>(
+    s: &mut [T],
+    start: usize,
+    end: usize,
+)
+    needs(
+        @(start < end),
+        @(end <= s.len()),
+        entry: @(
+            sinking(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                snapshots<T>(snap!(s)),
+                start,
+                end,
+                start,
+            )
+        ),
+    )
+    gives(
+        @(final!(s).len() === s.len()),
+        @(
+            heaped(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                snapshots<T>(snap!(final!(s))),
+                start,
+                end,
+            )
+        ),
+    )
+{
+    let n = s.len();
+    let pairs = half(end - 1);
+    let mut j = start;
+    let mut size: @(s.len() === n) = _;
+    let mut inside: @(j < end) = _;
+    let mut from: @(start <= j) = _;
+    let mut state: @(
+        sinking(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            snapshots<T>(snap!(s)),
+            start,
+            end,
+            j,
+        )
+    ) = entry;
+    while j < pairs {
+        let m = larger_child(&s, j, end);
+        if !sink_once<T, original, start, end>(&mut s, j, m) {
+            return;
+        }
+        size = _;
+        j = m;
+        inside = _;
+        from = _;
+        state = _;
+    }
+    if j < half(end) {
+        let m = only_child(&s, j, end);
+        let last: @(end <= 2 * m + 1) = _;
+        if !sink_once<T, original, start, end>(&mut s, j, m) {
+            return;
+        }
+        let _done =
+            close_leaf(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                snapshots<T>(snap!(s)),
+                model!(start),
+                model!(end),
+                model!(m),
+                last,
+                _,
+            );
+        return;
+    }
+    let full: @(end <= 2 * j + 1) = _;
+    let _done =
+        close_leaf(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            snapshots<T>(snap!(s)),
+            model!(start),
+            model!(end),
+            model!(j),
+            full,
+            state,
+        );
+}
+
+// Build the heap from the last parent back to the root.
+fn build_heap<T: ?Discard + Model + Ord>(s: &mut [T])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(
+            heaped(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                snapshots<T>(snap!(final!(s))),
+                0,
+                s.len(),
+            )
+        ),
+    )
+{
+    let original: List<Snap<T>> = snapshots<T>(snap!(s));
+    let n = s.len();
+    let mut lo = half(n);
+    let mut size: @(s.len() === n) = _;
+    let mut within: @(lo <= n) = _;
+    let mut state: @(
+        heaped(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            snapshots<T>(snap!(s)),
+            lo,
+            n,
+        )
+    ) =
+        start_heap(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            model!(lo),
+            model!(n),
+            _,
+            _,
+        );
+    while lo > 0 {
+        let j = lo - 1;
+        let next: @(lo === j + 1) = _;
+        let _hole =
+            open_hole(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                snapshots<T>(snap!(s)),
+                model!(lo),
+                model!(j),
+                model!(n),
+                next,
+                state,
+            );
+        sift_down<T, original>(&mut s, j, n);
+        size = _;
+        lo = j;
+        within = _;
+        state = _;
+    }
+    let zero: @(lo === 0) = _;
+    let _whole =
+        heap_from(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            snapshots<T>(snap!(s)),
+            model!(lo),
+            0,
+            model!(n),
+            zero,
+            state,
+        );
+}
+
+// Sort by the elements' own order.
+pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
+    gives(
+        @(
+            forall |j: Nat|
+                j < final!(s).len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < final!(s).len()
+                                ==> <ModelOf<T> as TotalOrder>::le(final!(s)[k], final!(s)[j])
+        ),
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+{
+    let original: List<Snap<T>> = snapshots<T>(snap!(s));
+    if s.check_sorted() {
+        let _perm = unchanged(original);
+        return;
+    }
+    let n = s.len();
+    build_heap(&mut s);
+    let mut end = n;
+    let mut size: @(s.len() === n) = _;
+    let mut within: @(end <= n) = _;
+    let mut state: @(
+        heaped(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            snapshots<T>(snap!(s)),
+            0,
+            end,
+        )
+    ) = _;
+    while end > 1 {
+        let e = end - 1;
+        let last: @(end === e + 1) = _;
+        let more: @(0 < e) = _;
+        let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+        let a: @(0 < s.len()) = _;
+        let b: @(e < s.len()) = _;
+        s.swap(0, e);
+        let ys: List<Snap<T>> = snapshots<T>(snap!(s));
+        let same: @(length(ys) === length(xs)) = _;
+        let exact: @(
+            ys
+                === modify(
+                    modify(xs, 0, |_x: Snap<T>| read_at(xs, e, b)),
+                    e,
+                    |_y: Snap<T>| read_at(xs, 0, a),
+                )
+        ) = _;
+        let _hole =
+            retire(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                xs,
+                ys,
+                model!(end),
+                model!(e),
+                last,
+                more,
+                a,
+                b,
+                same,
+                exact,
+                |x| <ModelOf<T> as TotalOrder>::le_refl(T::model(x)),
+                |x, y, z, h, k| <ModelOf<T> as TotalOrder>::le_trans(
+                    T::model(x),
+                    T::model(y),
+                    T::model(z),
+                    h,
+                    k,
+                ),
+                state,
+            );
+        sift_down<T, original>(&mut s, 0, e);
+        size = _;
+        end = e;
+        within = _;
+        state = _;
+    }
+    let done: @(end <= 1) = _;
+    let _perm =
+        finish_permutation(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            snapshots<T>(snap!(s)),
+            0,
+            model!(end),
+            state,
+        );
+    let _sorted =
+        finish_heap(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            snapshots<T>(snap!(s)),
+            0,
+            model!(end),
+            done,
+            state,
+        );
+}
+
+// Whether the comparator puts the element at i strictly before the one at j.
+fn precedes<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F, i: usize, j: usize) -> bool
+    needs(@(i < s.len()), @(j < s.len()))
+{
+    match compare.compare(&s[i], &s[j]) {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+fn left_child(j: usize, end: usize) -> (m: usize)
+    needs(@(2 * j + 2 <= end))
+    gives(@(m === 2 * j + 1), @(m < end))
+{
+    2 * j + 1
+}
+
+fn larger_child_by<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F, j: usize) -> (m: usize)
+    needs(@(2 * j + 2 < s.len()))
+    gives(@(m < s.len()))
+{
+    let l = 2 * j + 1;
+    let r = l + 1;
+    l + one_if(precedes(&s, &mut compare, l, r))
+}
+
+fn sink_once_by<T: ?Discard + Model, F: SliceOrder<T>, original: List<Snap<T>>>(
+    s: &mut [T],
+    compare: &mut F,
+    j: usize,
+    m: usize,
+) -> (moved: bool)
+    needs(@(j < s.len()), @(m < s.len()), entry: @(permutation(original, snapshots<T>(snap!(s)))))
+    gives(@(final!(s).len() === s.len()), @(permutation(original, snapshots<T>(snap!(final!(s))))))
+{
+    if !precedes(&s, &mut compare, j, m) {
+        return false;
+    }
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let a: @(j < s.len()) = _;
+    let b: @(m < s.len()) = _;
+    s.swap(j, m);
+    let ys: List<Snap<T>> = snapshots<T>(snap!(s));
+    let exact: @(
+        ys
+            === modify(
+                modify(xs, j, |_x: Snap<T>| read_at(xs, m, b)),
+                m,
+                |_y: Snap<T>| read_at(xs, j, a),
+            )
+    ) = _;
+    let _perm = exchange_permutation(original, xs, ys, model!(j), model!(m), a, b, exact, entry);
+    true
+}
+
+fn sift_down_by<T: ?Discard + Model, F: SliceOrder<T>, original: List<Snap<T>>>(
+    s: &mut [T],
+    compare: &mut F,
+    start: usize,
+    end: usize,
+)
+    needs(@(0 < end), @(end <= s.len()), entry: @(permutation(original, snapshots<T>(snap!(s)))))
+    gives(@(final!(s).len() === s.len()), @(permutation(original, snapshots<T>(snap!(final!(s))))))
+{
+    let n = s.len();
+    let pairs = half(end - 1);
+    let mut j = start;
+    let mut size: @(s.len() === n) = _;
+    let mut perm: @(permutation(original, snapshots<T>(snap!(s)))) = entry;
+    while j < pairs {
+        let m = larger_child_by(&s, &mut compare, j);
+        if !sink_once_by<T, F, original>(&mut s, &mut compare, j, m) {
+            return;
+        }
+        size = _;
+        perm = _;
+        j = m;
+    }
+    if j < half(end) {
+        let m = left_child(j, end);
+        let _moved = sink_once_by<T, F, original>(&mut s, &mut compare, j, m);
+    }
+}
+
+// Whether no element comes strictly before the one ahead of it.
+fn ascends_by<T: ?Discard, F: SliceOrder<T>>(s: &[T], compare: &mut F) -> bool {
+    let mut i = 1usize;
+    let mut later: @(1 <= i) = _;
+    while i < s.len() {
+        if precedes(&s, &mut compare, i, i - 1) {
+            return false;
+        }
+        i += 1;
+        later = _;
+    }
+    true
+}
+
+// The comparator need not be consistent, so only the elements are known.
+pub(super) fn unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+{
+    let original: List<Snap<T>> = snapshots<T>(snap!(s));
+    let mut perm: @(permutation(original, snapshots<T>(snap!(s)))) = unchanged(original);
+    if ascends_by(&s, &mut compare) {
+        return;
+    }
+    let n = s.len();
+    let mut lo = half(n);
+    let mut size: @(s.len() === n) = _;
+    let mut within: @(lo <= n) = _;
+    while lo > 0 {
+        let _some: @(0 < n) = _;
+        lo -= 1;
+        within = _;
+        sift_down_by<T, F, original>(&mut s, &mut compare, lo, n);
+        size = _;
+        perm = _;
+    }
+    let mut end = n;
+    let mut fits: @(end <= n) = _;
+    while end > 1 {
+        end -= 1;
+        fits = _;
+        let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+        let a: @(0 < s.len()) = _;
+        let b: @(end < s.len()) = _;
+        s.swap(0, end);
+        let ys: List<Snap<T>> = snapshots<T>(snap!(s));
+        let exact: @(
+            ys
+                === modify(
+                    modify(xs, 0, |_x: Snap<T>| read_at(xs, end, b)),
+                    end,
+                    |_y: Snap<T>| read_at(xs, 0, a),
+                )
+        ) = _;
+        perm = exchange_permutation(original, xs, ys, 0, model!(end), a, b, exact, perm);
+        size = _;
+        sift_down_by<T, F, original>(&mut s, &mut compare, 0, end);
+        size = _;
+        perm = _;
+    }
+}

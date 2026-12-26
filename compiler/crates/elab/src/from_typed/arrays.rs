@@ -12,12 +12,13 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::{self as k, array_list, array_range, list_len, list_ty};
-use proverb_core::chapter13::terms::{Terms, View, mk};
-use proverb_store::terms::Store;
+use proverb_core::chapter13::terms::{ShapeView, Terms, View, mk};
+use proverb_store::fx::FxMap;
+use proverb_store::terms::{Id, Store};
 
 use super::term::{
-    Along, Tm, abstract_term, app, args_of, each, has_loose, head_const, konst, plain_parts,
-    rewrite_term, spine, tm,
+    Along, Tm, app, args_of, each, has_loose, head_const, konst, lacks, lets, occurs, plain_parts,
+    replace, spine, tm, under,
 };
 
 /// The list of an array's snapshot `x`, as [`array_list`] builds it: the
@@ -56,6 +57,32 @@ fn array_length(
     if let Some([e, n, x]) = list_of_array(st, xs) {
         return (m == e && is_length(st)).then(|| (n, snd(st, e, n, x)));
     }
+    if head_const(st, t) == Some("List.length")
+        && let Some(known) = written_length(st, m, xs)
+    {
+        return Some(known);
+    }
+    // A second write may reuse an index bound from before the first.
+    // Peel off the rebuilt snapshot and transport the bound along
+    // the checked length theorem, without assuming that contents agree.
+    if head_const(st, t) == Some("List.length") {
+        let list = args_of(st, xs, "PSigma.fst")
+            .and_then(|[_, _, pair]| args_of(st, pair, "PSigma.mk"))
+            .map_or(xs, |[_, _, list, _]| list);
+        if let Some([e, old, i, f]) = args_of(st, list, "List.modify")
+            && e == m
+        {
+            let h = tm!(st, ["List.length_modify" m old i f]);
+            return Some((list_len(st, m, old), h));
+        }
+        if let Some([e, old, lo, hi, part]) = args_of(st, list, "List.splice")
+            && e == m
+        {
+            let written = tm!(st, ["List.take" m ["Nat.sub" hi lo] part]);
+            let h = tm!(st, ["List.length_overwrite" m written old lo]);
+            return Some((list_len(st, m, old), h));
+        }
+    }
     // `map f (list of x)`
     let [e, _, _, cons, inner] = args_of(st, xs, "List.rec")?;
     let f = mapped_fn(st, cons)?;
@@ -84,6 +111,102 @@ fn array_length(
     let h = snd(st, e, n, x);
     let proof = Along::new(nat, inner_len, n, h).forward(st, body, kept);
     Some((n, proof))
+}
+
+/// The list of the array `[x; n]`, in every list that [`written_length`]
+/// knows the length of.
+const WRITTEN: &str = "List.replicate";
+
+/// `len(M, list) = n` with its proof, where `list` is `[x; n]` written out,
+/// after any writes to its elements and any ranges taken of it: `n` is a
+/// numeral. The kernel would count the elements to find it.
+fn written_length(st: &mut Store, m: Tm, list: Tm) -> Option<(Tm, Tm)> {
+    let nat = konst(st, "Nat");
+    let (head, _, args) = spine(st, list)?;
+    let (head, args) = (head.to_owned(), args);
+    // `len(M, list) = v`, from `h : len(M, list) = t` and `e : t = v`
+    let through = |st: &mut Store, t: Tm, h: Tm, (v, e): (Tm, Tm)| {
+        let len = list_len(st, m, list);
+        let body = tm!(st, ["Eq" @[1] nat len {1}]);
+        (v, Along::new(nat, t, v, e).forward(st, body, h))
+    };
+    match (head.as_str(), &args[..]) {
+        ("PSigma.fst", &[_, _, pair]) => {
+            let [_, _, list, _] = args_of(st, pair, "PSigma.mk")?;
+            written_length(st, m, list)
+        }
+        (WRITTEN, &[_, n, x]) => {
+            let v = index_numeral(st, n)?;
+            let v = mk::nat(st, v);
+            Some((v, tm!(st, ["List.length_replicate" m n x])))
+        }
+        ("List.modify", &[_, old, i, f]) => {
+            let known = written_length(st, m, old)?;
+            let h = tm!(st, ["List.length_modify" m old i f]);
+            let old = list_len(st, m, old);
+            Some(through(st, old, h, known))
+        }
+        ("List.splice", &[_, old, lo, hi, part]) => {
+            let (n, h) = written_length(st, m, old)?;
+            let is_n = tm!(st, [fun nat ["Eq" @[1] nat {0} n]]);
+            Some((n, tm!(st, ["List.splice_keeps" m is_n old lo hi part h])))
+        }
+        ("List.take", &[_, hi, of]) => {
+            let (_, le) = within(st, m, hi, of)?;
+            let v = index_numeral(st, hi)?;
+            Some((mk::nat(st, v), tm!(st, ["List.length_take" m of hi le])))
+        }
+        ("List.drop", &[_, lo, of]) => {
+            let ((n, e), le) = within(st, m, lo, of)?;
+            // `len(M, list) + lo = len(M, of)`
+            let h = tm!(st, ["List.length_drop" m lo of le]);
+            let (old, len) = (list_len(st, m, of), list_len(st, m, list));
+            let sum = tm!(st, ["Nat.add" len lo]);
+            let body = tm!(st, ["Eq" @[1] nat sum {1}]);
+            let h = Along::new(nat, old, n, e).forward(st, body, h);
+            // `x + lo = n` gives `x = n - lo`, for any `x`: at this one the
+            // kernel would count to compare them
+            let left = index_numeral(st, n)? - index_numeral(st, lo)?;
+            let v = mk::nat(st, left);
+            let names = ["$length".to_owned(), "$sum".to_owned()];
+            let [x, sum_is_n] = [0, 1].map(|i: usize| mk::var(st, &names[i]));
+            let sum = tm!(st, ["Nat.add" x lo]);
+            let body = tm!(st, ["Eq" @[1] nat x ["Nat.sub" {1} lo]]);
+            let refl = tm!(st, ["Eq.refl" @[1] nat x]);
+            let less = Along::new(nat, sum, n, sum_is_n).forward(st, body, refl);
+            let less = under(st, less, &names)?;
+            let less = tm!(st, [fun nat [fun ["Eq" @[1] nat ["Nat.add" {0} lo] n] less]]);
+            Some((v, tm!(st, [less len h])))
+        }
+        _ => None,
+    }
+}
+
+/// `at <= len(M, list)` for the numeral `at` of a range's end, where the
+/// length of `list` is known: that length, and the proof.
+fn within(st: &mut Store, m: Tm, at: Tm, list: Tm) -> Option<((Tm, Tm), Tm)> {
+    let (n, e) = written_length(st, m, list)?;
+    if index_numeral(st, at)? > index_numeral(st, n)? {
+        return None;
+    }
+    let (nat, yes) = (konst(st, "Nat"), super::search::decided_as(st, true));
+    let le = tm!(st, ["Nat.ble.sound" at n yes]);
+    let body = tm!(st, ["Nat.le" at {1}]);
+    let len = list_len(st, m, list);
+    let le = Along::new(nat, len, n, e).transport(st, body, le);
+    Some(((n, e), le))
+}
+
+/// The numeral that an index written out is, itself or as the value of its
+/// snapshot.
+fn index_numeral(st: &Store, t: Tm) -> Option<u128> {
+    let t = args_of(st, t, "PSigma.fst")
+        .and_then(|[_, _, pair]| args_of(st, pair, "PSigma.mk"))
+        .map_or(t, |[_, _, n, _]| n);
+    match st.tm_view(t) {
+        View::Nat { n } => st.name(n).parse().ok(),
+        _ => None,
+    }
 }
 
 /// The function [`k::list_map`] applies to each element, from its `cons`
@@ -138,33 +261,83 @@ fn map_keeps_length(st: &mut Store, e: Tm, m: Tm, f: Tm) -> Tm {
         {0}]])
 }
 
-/// `goal` with each `len(model(b))` of an array `b` replaced by its
-/// length, and the way back: `prove` is given the goal at the lengths and
-/// returns its proof, from which this builds the proof of `goal`. `None`
-/// where there is no such length, or no proof.
-pub(super) fn at_lengths(
-    kern: &k::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    goal: Tm,
-    prove: &mut dyn FnMut(&mut Store, Tm) -> Option<Tm>,
-) -> Option<Tm> {
-    let mut moved: Vec<(Along, Tm)> = vec![];
-    let mut at = goal;
-    while let Some(e) = find(kern, st, l, at) {
-        moved.push((e, abstract_term(st, at, e.t, 1)?));
-        at = rewrite_term(st, at, e.t, e.v)?;
+/// A goal with each `len(model(b))` of an array `b` replaced by its length.
+pub(super) struct AtLengths {
+    pub goal: Tm,
+    /// Each equation used, with what it was used in, abstracted over it.
+    moved: Vec<(Along, Tm)>,
+}
+
+impl AtLengths {
+    /// [`Self::of`] a goal without variables, whose arrays are written out.
+    pub fn of_closed(
+        kern: &k::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        goal: Tm,
+    ) -> Option<AtLengths> {
+        let written = konst(st, WRITTEN);
+        if lacks(st, goal.0, written) {
+            return None;
+        }
+        Self::of(kern, st, l, goal)
     }
-    if moved.is_empty() {
-        return None;
+
+    /// `None` where `goal` has no such length.
+    pub fn of(
+        kern: &k::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        goal: Tm,
+    ) -> Option<AtLengths> {
+        let mut moved: Vec<(Along, Tm)> = vec![];
+        let mut at = goal;
+        while let Some(e) = find(kern, st, l, at) {
+            moved.push((e, put(st, at, e.t, |st, under| mk::bound(st, 1 + under))));
+            at = put(st, at, e.t, |_, _| e.v);
+        }
+        (!moved.is_empty()).then_some(AtLengths { goal: at, moved })
     }
-    let p = prove(st, at)?;
-    Some(
-        moved
+
+    /// The proof of the goal as it was, from the proof `p` of [`Self::goal`].
+    pub fn back(self, st: &mut Store, p: Tm) -> Tm {
+        self.moved
             .into_iter()
             .rev()
-            .fold(p, |p, (e, body)| e.transport(st, body, p)),
+            .fold(p, |p, (e, body)| e.transport(st, body, p))
+    }
+}
+
+/// `t` with `target` replaced where [`parts`] finds it, given the binders of
+/// `t` it is under.
+fn put(st: &mut Store, t: Tm, target: Tm, by: impl Fn(&mut Store, u32) -> Tm) -> Tm {
+    replace(
+        st,
+        t,
+        &|st, id| lacks(st, id, target),
+        &mut |st, u, under| {
+            if u == target {
+                return Some(by(st, under));
+            }
+            fixes_its_parts(st, u).then_some(u)
+        },
     )
+}
+
+/// The parts of `t` in which a length may be replaced.
+fn parts(st: &Store, t: Tm) -> Vec<Tm> {
+    match st.tm_view(t) {
+        View::LetE { ty, value, body } => vec![ty, value, body],
+        _ if fixes_its_parts(st, t) => vec![],
+        _ => plain_parts(st, t),
+    }
+}
+
+/// Whether `t` holds a proof about its other parts: an element's index with
+/// the proof that it is in range, a snapshot's value with the proof of its
+/// range. With a part replaced, that proof would be of something else.
+fn fixes_its_parts(st: &Store, t: Tm) -> bool {
+    matches!(head_const(st, t), Some("List.get" | "PSigma.mk"))
 }
 
 /// The first `len(..)` of an array's contents in `t` with no loose binder,
@@ -175,10 +348,6 @@ fn find(
     l: &[(String, c::LogicalTy)],
     t: Tm,
 ) -> Option<Along> {
-    let parts = |st: &Store, t: Tm| match st.tm_view(t) {
-        View::LetE { ty, value, body } => vec![ty, value, body],
-        _ => plain_parts(st, t),
-    };
     // a length is a constant applied to an element type and a list
     let mut lengths = vec![];
     each(st, t, parts, &mut |t| {
@@ -195,4 +364,186 @@ fn find(
         let nat = konst(st, "Nat");
         Some(Along::new(nat, t, n, h))
     })
+}
+
+/// `t = v` for each length in `ts` that [`written_length`] knows, outside the
+/// proofs in them: `t` is the length, or the snapshot of an integer that has
+/// it as its value, and `v` the same of a numeral.
+fn known_lengths(st: &mut Store, ts: &[Tm]) -> Vec<Along> {
+    fn length(st: &Store, t: Tm) -> Option<[Tm; 2]> {
+        args_of(st, t, "List.length").filter(|_| !has_loose(st, t))
+    }
+    // what a term must hold to have such a length in it
+    let needs = [konst(st, WRITTEN), konst(st, "List.length")];
+    fn go(st: &Store, id: Id, needs: &[Tm; 2], seen: &mut FxMap<Id, ()>, out: &mut Vec<Tm>) {
+        if needs.iter().any(|c| lacks(st, id, *c)) || seen.insert(id, ()).is_some() {
+            return;
+        }
+        if c::terms::is_tm(st, id) {
+            let t = Tm::from(id);
+            let known = match head_const(st, t) {
+                Some("List.length") => length(st, t).is_some(),
+                Some("PSigma.mk") => {
+                    let value = args_of(st, t, "PSigma.mk").map(|[_, _, n, _]| n);
+                    value.is_some_and(|n| length(st, n).is_some()) && !has_loose(st, t)
+                }
+                _ => false,
+            };
+            if known {
+                out.push(t);
+                return;
+            }
+            if fixes_its_parts(st, t) {
+                return;
+            }
+        }
+        st.children(id, &mut |c| go(st, c, needs, seen, out));
+    }
+    let (mut seen, mut found) = (FxMap::default(), vec![]);
+    for t in ts {
+        go(st, t.0, &needs, &mut seen, &mut found);
+    }
+    let nat = konst(st, "Nat");
+    let mut out = vec![];
+    for t in found {
+        let snapshot = args_of(st, t, "PSigma.mk");
+        let len = snapshot.map_or(t, |[_, _, n, _]| n);
+        let Some([m, xs]) = length(st, len) else {
+            continue;
+        };
+        let Some((n, h)) = written_length(st, m, xs) else {
+            continue;
+        };
+        let e = Along::new(nat, len, n, h);
+        out.push(match snapshot {
+            Some([_, fits, _, f]) => of_snapshots(st, e, fits, f),
+            None => e,
+        });
+    }
+    out
+}
+
+/// `(n, f) = (v, _)`, two snapshots of an integer type whose range is `fits`,
+/// from `e : n = v`: any two proofs of the range are one.
+fn of_snapshots(st: &mut Store, e: Along, fits: Tm, f: Tm) -> Along {
+    let (nat, n) = (e.ty, e.t);
+    let ty = tm!(st, ["PSigma" @[1, 0] nat fits]);
+    let t = tm!(st, ["PSigma.mk" @[1, 0] nat fits n f]);
+    let there = {
+        let body = tm!(st, [fits {1}]);
+        e.forward(st, body, f)
+    };
+    let body = tm!(st, [pi [fits {1}] ["Eq" @[1] ty t ["PSigma.mk" @[1, 0] nat fits {2} {0}]]]);
+    let refl = tm!(st, [fun [fits n] ["Eq.refl" @[1] ty t]]);
+    let h = e.forward(st, body, refl);
+    let v = tm!(st, ["PSigma.mk" @[1, 0] nat fits (e.v) there]);
+    Along::new(ty, t, v, tm!(st, [h there]))
+}
+
+/// A scope and a goal in which each length that [`written_length`] knows is
+/// its numeral.
+pub(super) struct Measured {
+    pub scope: Vec<(String, c::LogicalTy)>,
+    pub goal: Tm,
+    back: Vec<(Along, Tm)>,
+    /// Each fact restated, with its proof.
+    facts: Vec<(String, Tm, Tm)>,
+}
+
+impl Measured {
+    /// `None` where the scope `l` and `goal` have no such length.
+    pub fn of(
+        kern: &k::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        goal: Tm,
+    ) -> Option<Measured> {
+        let written = konst(st, WRITTEN);
+        let mut read = vec![];
+        let mut note = |st: &Store, t: Tm| {
+            if !lacks(st, t.0, written) {
+                read.push(t);
+            }
+        };
+        note(st, goal);
+        for (_, a) in l {
+            if let Some(t) = super::search::prop_of(a) {
+                note(st, t);
+            }
+            if let c::LogicalTy::Defined { value, .. } = a {
+                note(st, *value);
+            }
+        }
+        if read.is_empty() {
+            return None;
+        }
+        let known = known_lengths(st, &read);
+        if known.is_empty() {
+            return None;
+        }
+        // A variable whose value has such a length is read as that value.
+        let mut defs: Vec<(String, Tm)> = vec![];
+        for (x, a) in l {
+            if let c::LogicalTy::Defined { value, .. } = a
+                && let value = value.subst(st, &defs)
+                && known.iter().any(|e| occurs(st, e.t, value))
+            {
+                // not a proof, which no step looks into
+                if !matches!(kern.type_of(st, l, &value), Some((_, 0))) {
+                    defs.push((x.clone(), value));
+                }
+            }
+        }
+        // `t` with each length replaced, and the way there
+        let read = |st: &mut Store, t: Tm| {
+            let (mut t, mut moved) = (t.subst(st, &defs), vec![]);
+            for &e in &known {
+                let at = put(st, t, e.t, |_, _| e.v);
+                if at != t {
+                    moved.push((e, put(st, t, e.t, |st, under| mk::bound(st, 1 + under))));
+                    t = at;
+                }
+            }
+            (t, moved)
+        };
+        let (mut scope, mut facts) = (Vec::with_capacity(l.len()), vec![]);
+        for (x, a) in l {
+            if let Some(t) = super::search::prop_of(a)
+                && let (at, moved) = read(st, t)
+                && !moved.is_empty()
+            {
+                // the fact as it was stays for what names it, but the search
+                // does not read it
+                let s = st.shape(ShapeView::Proof { prop: t });
+                scope.push((x.clone(), c::LogicalTy::Snap { s }));
+                let h = mk::var(st, x);
+                let h = moved
+                    .into_iter()
+                    .fold(h, |h, (e, body)| e.forward(st, body, h));
+                let x = format!("{x}$measured");
+                scope.push((x.clone(), super::search::prop(at)));
+                facts.push((x, at, h));
+            } else {
+                scope.push((x.clone(), a.clone()));
+            }
+        }
+        let (goal, back) = read(st, goal);
+        Some(Measured {
+            scope,
+            goal,
+            back,
+            facts,
+        })
+    }
+
+    /// The proof of the goal as it was, from the proof `p` of [`Self::goal`]
+    /// in [`Self::scope`].
+    pub fn restore(self, st: &mut Store, p: Tm) -> Option<Tm> {
+        let p = self
+            .back
+            .into_iter()
+            .rev()
+            .fold(p, |p, (e, body)| e.transport(st, body, p));
+        lets(st, p, &self.facts)
+    }
 }

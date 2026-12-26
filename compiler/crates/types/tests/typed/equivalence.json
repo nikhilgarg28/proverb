@@ -2,10 +2,10 @@
   "path": 0,
   "paths": [
     "equivalence::apart",
-    "std::logical::PartialEquiv",
-    "std::logical::PartialEquiv::equiv"
+    "foundation::logical::PartialEquiv",
+    "foundation::logical::PartialEquiv::equiv"
   ],
-  "file": 27,
+  "file": 62,
   "module": "equivalence",
   "node": 9,
   "tys": [
@@ -138,10 +138,10 @@
   "path": 0,
   "paths": [
     "equivalence::mixed",
-    "std::logical::PartialEquiv",
-    "std::logical::PartialEquiv::equiv"
+    "foundation::logical::PartialEquiv",
+    "foundation::logical::PartialEquiv::equiv"
   ],
-  "file": 27,
+  "file": 62,
   "module": "equivalence",
   "node": 67,
   "tys": [
