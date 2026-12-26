@@ -97,6 +97,9 @@ fn entry(
 struct Walk<'a, 'k> {
     k: &'a c::kernel::Kernel<'k>,
     l: &'a [(String, c::LogicalTy)],
+    /// How many entries of `l` come before the one that is read: its proofs
+    /// are typed under those, as they were for every hole before.
+    before: usize,
     /// The nodes of a term as a tree.
     sizes: FxMap<Id, usize>,
     /// Whether a term reads a field of a value that is written out.
@@ -122,6 +125,7 @@ impl<'a, 'k> Walk<'a, 'k> {
         let mut walk = Walk {
             k,
             l,
+            before: 0,
             sizes: FxMap::default(),
             fields: false,
             models: FxMap::default(),
@@ -141,10 +145,12 @@ impl<'a, 'k> Walk<'a, 'k> {
     fn set_aside(mut self, st: &mut Store, a: &c::LogicalTy) -> Option<SetAside> {
         self.compare_models(st);
         let mut scope = Vec::with_capacity(self.l.len());
-        for (x, b) in self.l {
+        for (i, (x, b)) in self.l.iter().enumerate() {
+            self.before = i;
             let b = self.searched(st, b, &mut scope);
             scope.push((x.clone(), b));
         }
+        self.before = self.l.len();
         let goal = self.searched(st, a, &mut scope);
         (!self.proofs.is_empty() || !self.first.is_empty()).then_some(SetAside {
             scope,
@@ -274,7 +280,7 @@ impl<'a, 'k> Walk<'a, 'k> {
         if !info.has_var() || !info.closed() || info.has_hole() || info.has_now() {
             return self.term(st, t);
         }
-        let Some((prop, 0)) = self.k.type_of(st, self.l, &t) else {
+        let Some((prop, 0)) = self.k.type_of(st, &self.l[..self.before], &t) else {
             return self.term(st, t);
         };
         let prop = self.term(st, prop);

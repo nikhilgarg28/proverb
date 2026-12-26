@@ -18,7 +18,7 @@ error[P0100]: nothing named `Widget` is in scope
 help: the module `app::parts` declares a struct `Widget`: import it
   |
 1 | use app::parts::{Widget};
-  | fn total(prices: &Vec<u32>) -> u32 {
+  | fn total(prices: &Vec<u32, Malloc>) -> u32 {
 
 error[P0100]: nothing named `FACTOR` is in scope
  --> app/main.prvb:9:31
