@@ -18,5 +18,5 @@ constant `true` where the target has the feature. The recommendation is to accep
 
 - 2026-12-26: opened. The owner was asked whether the core should read the build's target or only the call should
   prove a feature, and suggested that `has_popcnt()` be a function that returns `true` where the target has it, and
-  else checks and keeps the answer. They then agreed to the second way.
+  else checks and keeps the answer. They then agreed that only the call proves it.
   RFC 0171 writes it down and waits for the owner.

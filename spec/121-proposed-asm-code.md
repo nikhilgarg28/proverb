@@ -126,16 +126,17 @@ instruction that not every CPU of its architecture has lists `@Has(F)` in its `n
 that names a register which not every CPU has, such as `xmm16` or `k1`.
 
 Only the functions `has_f()` of the module say that it holds, such as `fn has_avx2() -> (r: bool)
-gives(@(r ==> Has(Avx2)))`. The first call of any of them in a run asks the CPU and the operating
+gives(@(r ==> Has(Avx2) && Has(Avx)))`. A feature that includes others, as AVX2 does AVX, gives those
+too, and its function is `true` only where all of them are there. Nothing else leads from one feature
+to another: a function that uses instructions of both asks for both in its `needs`. The first call of any of them in a run asks the CPU and the operating
 system about every feature and keeps the answers. Each call after it reads the kept answer. Threads
 that ask at the same time find the same answers. Where `cfg(target_feature = "f")` holds for the
 program that is built, `has_f()` is the constant `true` in all of its code, `std` included, and it
-asks nothing. The contract is the same in every build, so whether code checks does not depend on the
-CPU that it is built for, except in what `cfg` selects. `cfg(target_feature = "f")` itself proves no
-`Has(F)`.
+asks nothing. The contract is the same in every build, so what proves `Has(F)` does not depend on the
+CPU that the program is built for, except in what `cfg` selects. `cfg(target_feature = "f")` itself
+proves no `Has(F)`.
 
-With `Has(F)`, `Has(G)` is known too for each feature `G` that `F` includes. A `has_f()` is an
-ordinary function that runs, so asm code cannot call it: the test stands before the asm code, or a
+A `has_f()` is an ordinary function that runs, never at compile time, so asm code cannot call it: the test stands before the asm code, or a
 caller makes it and passes the proof on, as for any other `needs`. The compiler tests nothing by
 itself, and picks no version.
 
@@ -950,8 +951,7 @@ Accepting the RFC changes these rules in their own chapters:
   permissions in the `needs` of an instruction. They are found by type too, in the places that
   `asm.instr.needs` lists, and a list after `#` leaves them out.
 - `fn.pointer.from`: an instruction has no address.
-- `logic.hole.goal`: the
-  table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
+- `logic.hole.goal`: the table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
   `logic.hole.linear.facts`: the facts of addresses and offsets (`asm.mem.address`), those of reads
   and of numbers that stand for others (`asm.reg.facts`), and that the length of a slice is one
   number in every version of it (`types.slice`). Its limits stay.
