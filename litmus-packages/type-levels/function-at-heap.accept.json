@@ -1,0 +1,15 @@
+{
+  "question": "Can a function over any Corp be used at `Heap`?",
+  "spec": [
+    "logic.level",
+    "logic.level.param",
+    "core.level",
+    "core.kernel.level"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::Corp;\nuse foundation::logical::Nat;\nuse std::heap::Heap;\nuse std::marker::Phantom;\n\n#[derive(Phantom, !Discard)]\nstruct Token<K: ?Discard> { n: Nat }\n\nfn make<K: Corp>() -> (t: Token<K>) gives(@(t.n === 3)) {\n    let t: Token<K> = Token { n: 3 };\n    t\n}\n\nfn finish<K: Corp>(t: Token<K>) needs(@(t.n === 3)) {\n    let Token { n } = t;\n}\n\nfn f() {\n    let t = make<Heap>();\n    finish<Heap>(t);\n}\n"
+  }
+}

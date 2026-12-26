@@ -1,0 +1,12 @@
+{
+  "question": "May a struct have a field that only an ordinary type fits?",
+  "spec": [
+    "logic.level.param"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::{Copy, Phantom};\nuse foundation::logical::Snap;\nuse foundation::typed::{rec_of, record_width};\nuse foundation::mem::layout_size;\n\n#[derive(Phantom, Copy)]\nstruct Kept<T> { value: Snap<T>, sized: @(rec_of<T>(value, true).width === layout_size<T>()) }\n\nfn number(n: u32) -> Kept<u32> { Kept { value: snap!(n), sized: record_width<u32>(snap!(n), true) } }\n"
+  }
+}

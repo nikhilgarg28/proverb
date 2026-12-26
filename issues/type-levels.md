@@ -1,0 +1,29 @@
+# Generic code at types that hold typed memory's records
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** generic code used at `Heap`, and so containers over any Corp (RFC 0157, paused)
+- **Rules:** `logic.level`, `logic.level.param`, `logic.level.arg`, `core.level`, `core.level.check`, `core.kernel.level`
+
+## Question
+
+No function, lemma or trait that is generic over a Corp can be used at `Heap`
+([generic-code-at-the-heap](generic-code-at-the-heap.md)). `Heap`'s stakes hold
+records, and a record can hold a value of any ordinary type, so it is one level
+above them. [RFC 0159](../design/rfcs/0159-type-levels.md) proposes that a
+definition is checked once for all levels, as in Lean. The owner asked for this
+RFC and a plan on 2026-12-26.
+
+| # | Question | Options | Recommended |
+|---|---|---|---|
+| Q1 | How does generic code come to work for records? | (a) Definitions with level parameters in the trusted kernel, about 250 lines more. (b) The compiler checks a second copy of what is used with records. (c) Every Corp's stakes are one level up | (a): each body is checked once, and an edit of a body rechecks nobody else. (b) trusts nothing new, costs a whole check for each container used this way, and needs a library's bodies at each use. (c) leaves lists of records and most lemmas out |
+| Q2 | Which type parameters take records? | (a) Those of types, and those bounded by `Logical`. (b) Also each function's whose body stores no value of that type. (c) Only those that a program marks | (a): it is read off the signature, and today's code needs no change but for `pack_record`. (b) makes an edit of a body break callers. (c) can be added to (a) later |
+| Q3 | When does the build start? | (a) After PRs 836 and 839 to 843, which change the same kernel files. (b) When RFC 0157 is taken up again | (a), if containers over any Corp are wanted at all: the kernel is then at rest, and the build also removes the hand-made copies. Nothing else waits for it, so (b) loses nothing but time |
+
+## Log
+
+### 2026-12-26, project thread "Make generic code work with Heap"
+
+A trial kernel with levels accepted all of std, and Lean's kernel accepted the
+same definitions. The kernel's time for std grew by about 5%. The numbers are in
+the RFC.

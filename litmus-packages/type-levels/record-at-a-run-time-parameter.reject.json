@@ -1,0 +1,17 @@
+{
+  "question": "May a struct that holds a record be used where a function may store its argument?",
+  "spec": [
+    "logic.level.arg",
+    "core.level.check"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::typed::Rec;\n\nstruct Note { count: u32, seen: Rec }\n\nfn id<T>(x: T) -> T { x }\n\nfn f(n: Note) -> Note { id<Note>(n) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Note` holds a typed record"
+  }
+}
