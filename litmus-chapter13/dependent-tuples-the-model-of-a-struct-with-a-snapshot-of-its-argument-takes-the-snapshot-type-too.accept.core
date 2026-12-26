@@ -16,7 +16,7 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
-struct Wrap<T> { v: T }
+struct Wrap<T> { s: T, v: T }
 
 enum Opt { None, Some(bool) }
 
@@ -52,6 +52,6 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: Wrap<u8>) -> (result: val bool; pf: Eq.{1} (WrapM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (WrapM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (WrapM (PSigma.{1, 0} Nat u8.fits) Nat)) {
-    return (true; Eq.refl.{1} (WrapM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (WrapM (PSigma.{1, 0} Nat u8.fits) Nat))
+fn main(x: Wrap<u8>) -> (result: val bool; pf: Eq.{1} (SeenM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (SeenM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (SeenM (PSigma.{1, 0} Nat u8.fits) Nat)) {
+    return (true; Eq.refl.{1} (SeenM (PSigma.{1, 0} Nat u8.fits) Nat) model x : (SeenM (PSigma.{1, 0} Nat u8.fits) Nat))
 }

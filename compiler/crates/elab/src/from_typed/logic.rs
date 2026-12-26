@@ -1384,12 +1384,13 @@ impl Types<'_> {
 
     /// The arguments of the inductive type of `path` at the type arguments
     /// `args`: a logical struct's or enum's are their models; a runtime
-    /// one's model takes each one's snapshot type and model type
-    /// (`Kernel.modelOfTy`).
+    /// one's model takes each one's model type, and before it the snapshot
+    /// type where its fields use that (`Kernel.modelOfTy`).
     fn adt_args(&self, node: t::NodeId, path: &str, args: &[t::TyId]) -> R<Vec<c::TmTree>> {
         let logical = self.env.logical_adts.contains_key(path);
+        let model = self.env.models.get(path);
         let mut out = vec![];
-        for &a in args {
+        for (i, &a) in args.iter().enumerate() {
             if let t::Ty::Const(n) = self.d.ty(a) {
                 out.push(len_tm(n));
                 continue;
@@ -1407,7 +1408,9 @@ impl Types<'_> {
                 }
                 _ => a,
             };
-            out.push(self.snapshot_type(node, a)?);
+            if model.is_some_and(|m| m.snapshots.contains(&i)) {
+                out.push(self.snapshot_type(node, a)?);
+            }
             out.push(self.model_type(node, a)?);
         }
         Ok(out)
@@ -3185,15 +3188,24 @@ impl Types<'_> {
         };
         // Keep the formal positions distinct even when two parameters
         // have identical snapshots and model types.
-        // Runtime models take a type parameter's snapshot and its model.
-        // Only the latter position requires a conversion of the value, and
-        // a const parameter's number none.
+        // Runtime models take a type parameter's model, and its snapshot
+        // type where the fields use that. Only the model's position
+        // requires a conversion of the value, and a const parameter's
+        // number none.
+        let of = match self.d.ty(ty) {
+            t::Ty::Adt { path, .. } => self.env.models.get(self.d.path_of(*path)),
+            _ => None,
+        };
         let mut converted = vec![];
-        for &a in args {
-            match self.d.ty(a) {
-                t::Ty::Const(_) => converted.push(None),
-                _ => converted.extend([None, Some(a)]),
+        for (i, &a) in args.iter().enumerate() {
+            if matches!(self.d.ty(a), t::Ty::Const(_)) {
+                converted.push(None);
+                continue;
             }
+            if of.is_some_and(|m| m.snapshots.contains(&i)) {
+                converted.push(None);
+            }
+            converted.push(Some(a));
         }
         if models.len() != converted.len() {
             return unsupported(node, "a structural model with inconsistent parameters");
@@ -7126,10 +7138,13 @@ impl Types<'_> {
                     return Ok(None);
                 };
                 let mut params = vec![];
-                for a in args {
-                    let snapshot = self.core_shape(node, owner, a, sub, terms)?;
-                    params.push(shape_type(snapshot));
-                    if !matches!(a, c::Ty::Const { .. }) {
+                for (i, a) in args.iter().enumerate() {
+                    let number = matches!(a, c::Ty::Const { .. });
+                    if number || adt.snapshots.contains(&i) {
+                        let snapshot = self.core_shape(node, owner, a, sub, terms)?;
+                        params.push(shape_type(snapshot));
+                    }
+                    if !number {
                         params.push(self.core_seen_as(node, owner, a, sub, terms)?);
                     }
                 }
@@ -11818,27 +11833,46 @@ impl super::LogicalAdt {
             name: name.to_string(),
             params: params.iter().map(|p| p.name.clone()).collect(),
             numbers: super::numbers(params),
+            snapshots: BTreeSet::new(),
             ctors: vec![],
         }
     }
 
-    /// The model of a runtime struct or enum (`logic.model`): two
-    /// parameters per type parameter, its snapshot type and its model type,
-    /// for a snapshot field names the one and any other field the other
-    /// (`types.logical.model.structural`). A const parameter is one number.
-    pub(super) fn model_of(name: &str, params: &[t::TyParam]) -> super::LogicalAdt {
+    /// The model of a runtime struct or enum (`logic.model`). A const
+    /// parameter gives it one parameter, a number. A type parameter gives
+    /// its model type, after its snapshot type where it is one of
+    /// `snapshots`, those that the fields use ([`super::model_params`]).
+    pub(super) fn model_of(
+        name: &str,
+        params: &[t::TyParam],
+        snapshots: &BTreeSet<&str>,
+    ) -> super::LogicalAdt {
+        let taken = |p: &t::TyParam| snapshots.contains(p.name.as_str());
         super::LogicalAdt {
             name: name.to_string(),
             params: params
                 .iter()
                 .flat_map(|p| {
+                    let own = (p.r#const || taken(p)).then(|| p.name.clone());
                     let model = (!p.r#const).then(|| k::model_name(&p.name));
-                    std::iter::once(p.name.clone()).chain(model)
+                    own.into_iter().chain(model)
                 })
                 .collect(),
             numbers: super::numbers(params),
+            snapshots: (params.iter().enumerate())
+                .filter(|(_, p)| taken(p))
+                .map(|(i, _)| i)
+                .collect(),
             ctors: vec![],
         }
+    }
+
+    /// The type itself, over its parameters as variables.
+    pub(super) fn whole(&self) -> c::TmTree {
+        t_::apps(
+            t_::c(&self.name, &[]),
+            self.params.iter().map(|p| c::TmTree::Var { x: p.clone() }),
+        )
     }
 
     /// Its parameters with their types: `Nat` for a number, else `Type`.
@@ -12084,6 +12118,8 @@ impl super::Env {
                 if let Some(lifted) = self.lifted_models.get(&a.name)
                     && !self.large_types.is_empty()
                 {
+                    // the variables of its first type parameter
+                    let first = 1 + usize::from(a.snapshots.contains(&0));
                     let params = a
                         .params
                         .iter()
@@ -12092,7 +12128,7 @@ impl super::Env {
                             (
                                 p.clone(),
                                 c::TmTree::Sort {
-                                    u: if j < 2 { 2 } else { 1 },
+                                    u: if j < first { 2 } else { 1 },
                                 },
                             )
                         })

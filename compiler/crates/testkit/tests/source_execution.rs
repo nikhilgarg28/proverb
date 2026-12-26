@@ -853,6 +853,23 @@ fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
 }
 
+/// The model of a type depends on its arguments' models alone where its
+/// fields do, so a fact about an `Option<Nat>` is one about an
+/// `Option<usize>` (`types.logical.model.structural`).
+#[test]
+fn contracts_speak_of_options_of_numbers() {
+    assert_source_returns_42(include_str!(
+        "source-runs/contracts-on-options-of-numbers.prvb"
+    ));
+}
+
+/// A type with a `Snap<T>` field, or that holds such a type, has a model
+/// that takes its argument's snapshot type too.
+#[test]
+fn models_that_keep_snapshots() {
+    assert_source_returns_42(include_str!("source-runs/models-that-keep-snapshots.prvb"));
+}
+
 /// A logic fn with a measure may match on the value it measures, and its
 /// equation is proved through the `match` (`logic.fn.total`).
 #[test]

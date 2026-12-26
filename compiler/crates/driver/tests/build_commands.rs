@@ -5401,12 +5401,19 @@ fn chapter13_checks_unused_initializers() {
 #[test]
 fn chapter13_constructor_facts_require_sameness_across_edits() {
     let w = Workspace::new();
+    // `==` on a `May` is not known to be sameness, as it is on an `Option`
+    // (`logic.hole.laws`)
     let run = |op: &str, cache: &str| {
         w.write(
             "main.prvb",
             format!(
-                "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {{ 1 }}
-                 fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m {op} Some(x))) {{ get(m) }}"
+                "use std::logical::PartialEquiv;
+                 #[derive(Model(derive(PartialEquiv)))]
+                 enum May {{ No, Yes(u32) }}
+                 fn get(m: May) -> u32 needs(@(matches!(m, May::Yes(_)))) {{ 1 }}
+                 fn wrap(m: May, x: u32) -> u32 needs(h: @(m {op} May::Yes(x))) {{ get(m) }}
+                 fn some(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {{ 1 }}
+                 fn both(m: Option<u32>, x: u32) -> u32 needs(h: @(m == Some(x))) {{ some(m) }}"
             ),
         );
         w.command(&["check", "main.prvb"])

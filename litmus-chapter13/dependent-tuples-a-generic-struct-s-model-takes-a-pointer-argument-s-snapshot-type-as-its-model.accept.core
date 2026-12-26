@@ -52,6 +52,6 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: Wrap<Ptr<u8>>) -> (result: val bool; pf: Eq.{1} (WrapM Ptr Ptr) model x : (WrapM Ptr Ptr) model x : (WrapM Ptr Ptr)) {
-    return (true; Eq.refl.{1} (WrapM Ptr Ptr) model x : (WrapM Ptr Ptr))
+fn main(x: Wrap<Ptr<u8>>) -> (result: val bool; pf: Eq.{1} (WrapM Ptr) model x : (WrapM Ptr) model x : (WrapM Ptr)) {
+    return (true; Eq.refl.{1} (WrapM Ptr) model x : (WrapM Ptr))
 }
