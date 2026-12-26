@@ -1,12 +1,16 @@
 import Proverb.CoreSpec.Erase
 
 /-!
-# The instances a program needs (`gen.recursion`)
+# The instances a program needs (`gen.recursion`, `mem.block.uninit`)
 
 A program is rejected if it needs a generic function at a type that nests
 more than 128 deep. This is the rule as the chapter states it: every
 instance is followed, from every function at unknown types and from every
 default method for each implementation that inherits it.
+
+A program is also rejected if an instance hands out the bytes of a mem block
+that has none, or whose alignment no block has (`mem.block.uninit`). What
+hands them out proves that there are some, for blocks of every size.
 
 An unknown type is a type parameter no program can write (`unknown`,
 `hidden`), so that `normTy` reads its bounds as it reads those of any other
@@ -23,6 +27,9 @@ namespace Proverb.CoreSpec.Kernel
 open Proverb.CoreSpec
 
 namespace Instances
+
+/-- The rules this check is of. -/
+def rules : List String := ["gen.recursion", "mem.block.uninit"]
 
 /-- How deep the type of an instance may nest. -/
 def nestingLimit : Nat := 128
@@ -221,6 +228,9 @@ def Env.leave (E : Env) (ps : List TyParam) (as : String → String) : Env :=
 types whose member tables and records it passes. -/
 structure Found where
   instances : List Instance := []
+  /-- Each step that hands out the bytes of a mem block no program may
+  have, with what is wrong. -/
+  blocks : List (String × String) := []
   passed : List Ty := []
   /-- The types ended so far, and the tables passed, by their keys. -/
   seen : List String := []
@@ -233,10 +243,24 @@ def first (what : String) : M Bool := do
   modify fun s => { s with seen := what :: s.seen }
   return true
 
+/-- What is wrong with a mem block of `n` bytes aligned to `al`
+(`mem.block.uninit`), as far as they are known. -/
+def badBlock : List Ty → Option String
+  | [.const n, .const al] =>
+    if n == .lit 0 then some "a mem block that has no bytes"
+    else match al with
+      | .lit a => if isAlignment a then none else some "a mem block whose alignment is not a power of two of at most 2^28"
+      | .param _ => none
+  | _ => none
+
 /-- An instance of `g`, if a program runs it as a function: not an erased
-one, whose calls are removed, nor a primitive operation. -/
+one, whose calls are removed, nor a primitive operation. Of those, one that
+hands out the bytes of a mem block says what is wrong with the block. -/
 def ask (g : String) (types : List Ty) (evidence : List Ev) (scope : List TyParam) : M Unit := do
   let some sig := P.fnSig g | return
+  if let some (.mem op) := sig.intrinsic then
+    if let (true, some why) := (op.lendsBytes, badBlock types) then
+      modify fun s => { s with blocks := s.blocks ++ [(g, why)] }
   if sig.erased || sig.intrinsic.isSome then return
   modify fun s => { s with instances := s.instances ++ [{ fn := g, types, evidence, scope }] }
 
@@ -425,7 +449,8 @@ def roots : List Instance :=
 /-! ## The check -/
 
 /-- `gen.recursion`: no instance the program needs is at a type that nests
-more than `limit` deep. Gives how many instances each function has. -/
+more than `limit` deep; and `mem.block.uninit`: none hands out the bytes of a
+mem block that has none. Gives how many instances each function has. -/
 def followAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk (Std.HashMap String Nat) := do
   let tooDeep := fun (t : Ty) => nesting t > limit
   let bad := fun (decl detail : String) =>
@@ -450,6 +475,8 @@ def followAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk (
           bad i.fn s!"{i.fn} needs {j.fn} at a type that nests more than {limit} deep"
       if found.passed.any tooDeep then
         bad i.fn s!"{i.fn} passes the members of a type that nests more than {limit} deep"
+      if let (g, why) :: _ := found.blocks then
+        throw { decl := i.fn, rule := "mem.block.uninit", detail := s!"{i.fn} calls {g} on {why}" }
       todo := found.instances ++ todo
   pure count
 

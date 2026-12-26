@@ -160,6 +160,23 @@ inductive Const where
   | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- What a static starts with: a constant expression, evaluated
+(`const.expr`). It holds data only, and its type gives the types of its
+parts. -/
+inductive Datum where
+  | const (c : Const)
+  /-- A tuple's components or a struct's fields, in the type's order. -/
+  | fields (xs : List Datum)
+  /-- A variant of an enum or a union, with its payload. -/
+  | variant (v : String) (xs : List Datum)
+  | array (xs : List Datum)
+  /-- An array of one value at every index. -/
+  | repeated (x : Datum)
+  /-- Data written in the module `m`, as a constant of that module is: it
+  builds the sealed structs of `m` (`core.check.sealed`). -/
+  | within (m : String) (x : Datum)
+  deriving Repr, Inhabited
+
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
 the place's content in the join's body. Where every arrival leaves the
 place one value, `x -> v := t` defines the variable as that value, and each
@@ -492,10 +509,26 @@ inductive MemOp where
   the block by `&mut`: entering gives the address of that place, whose bytes
   are uninitialized from then on, and leaving has no run-time part. -/
   | enterInline | leaveInline
+  /-- The bytes of a mem block that a claim gives the right to, and back
+  (`mem.block.raw`): the block's pointer for its first byte's, and the other
+  way round. Neither has a run-time effect. -/
+  | inlineBytes | inlineBlock
+  /-- The storage of a `static mut` (`static.mut.handle`), whose place each
+  takes by `&`. `staticMark<T>` marks the storage as held and tells whether
+  it was free; `staticStorage<T>` gives its address; `staticUnmark<T>` marks
+  it free again. A static's value does not say what its storage holds, so a
+  write to it through its address contradicts no borrow. -/
+  | staticMark | staticStorage | staticUnmark
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
   deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- The operation hands out the bytes of a mem block, so that a program is
+not built if it does so to a block that has none (`mem.block.uninit`). -/
+def MemOp.lendsBytes : MemOp → Bool
+  | .enterInline | .inlineBytes => true
+  | _ => false
 
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,

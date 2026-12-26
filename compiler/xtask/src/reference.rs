@@ -624,6 +624,13 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         if w.beside_std(f.file) && !alone {
             continue;
         }
+        // the reference reads no run-time constant's initializer, nor the
+        // function the compiler makes of one with parts
+        let made_of_constant =
+            !f.logic && w.file(f.file).parsed.tree.node(f.node).kind().name() == "ConstItem";
+        if made_of_constant {
+            continue;
+        }
         let fa = out.files.entry(file_key(w, f.file)).or_default();
         let v = View {
             global: &sigs.interner,

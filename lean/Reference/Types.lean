@@ -442,6 +442,25 @@ structure FnSig where
   equalities : Array Equality := #[]
   deriving Inhabited
 
+/-- A constant declared in an implementation of a type (`const.assoc`). -/
+structure InherentConst where
+  /-- the type's name, resolved -/
+  base : RDef
+  name : String
+  /-- the type the implementation is for -/
+  head : Ty
+  ty : Ty
+  generics : Array Generic
+  file : Nat
+  node : Nat
+  vis : Nat
+  /-- how many functions were collected by the end of its implementation -/
+  after : Nat
+  /-- one of a logical type is a logic fn with no parameters
+  (`const.logical`) -/
+  logicFn : Option Nat := none
+  deriving Inhabited
+
 structure World where
   files : Array TFile
   pointerBits : Nat := 64
@@ -492,8 +511,8 @@ structure World where
   intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
   values : Std.HashMap String Ty
-  /-- Inherent constants of closed implementations, by resolved receiver. -/
-  inherentConsts : Array (RDef × String × Ty) := #[]
+  /-- the constants of implementations of types, in order -/
+  inherentConsts : Array InherentConst := #[]
   /-- declarations by key, for what is neither of these -/
   kinds : Std.HashMap String String
   deriving Inhabited
@@ -1951,6 +1970,13 @@ private def unusedReceiverIndices (tf : TFile) (owner : Option Nat) (m : Nat)
       if tf.names[i]? == some (.loc g.decl "generic") || f.kind i == "SelfUpper" then return 0
   return args.size
 
+/-- A constant of a logical type (`const.logical`): a logic fn with no
+parameters. -/
+def constantFn (f : SFile) (fi n : Nat) (generics : Array Generic) (ty : Ty) : FnSig :=
+  let name := (f.child n "Ident").map f.text |>.getD ""
+  { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics,
+    receiver := none, params := #[], ret := ty, retMode := .val, logic := true, owner := none }
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
@@ -2076,6 +2102,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if tf.src.kind n == "StructItem" &&
               (tf.src.child n "Ident").map tf.src.text == some (spec.src.text tok) then
             w := {w with structSpecs := w.structSpecs.insert (fi,n) (si,d)}
+            -- the language item written on the spec is this declaration
+            if let some item := spec.src.langAttr d then
+              w := {w with lang := w.lang.insert item (keyOf tf n)}
   -- the structs, enums and unions, with placeholders so that types refer
   -- to one another
   for fi in [0:files.size] do
@@ -2217,14 +2246,17 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             if let some last := (segments f i).1.back? then
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
         let some l := f.child n "ItemList" | continue
+        let mut constants : Array InherentConst := #[]
         for m in f.nodes l do
-          if f.kind m == "ConstItem" && !iface && gens.isEmpty then
+          if f.kind m == "ConstItem" && !iface then
             let some head := selfNode | continue
             let some tok := (segments f head).1.back? | continue
             let some base := tf.names[tok]? | continue
             let some name := f.child m "Ident" | continue
             let some ty := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
-            w := {w with inherentConsts := w.inherentConsts.push (base,f.text name,readTy w sc ty)}
+            constants := constants.push {
+              base, name := f.text name, head := selfTy, ty := readTy w { sc with selfTy := some selfTy } ty,
+              generics := gens, file := fi, node := m, vis := visibility f m, after := 0 }
           if f.kind m != "FnItem" then continue
           let id := w.fns.size
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
@@ -2271,6 +2303,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }
             else
               w := { w with intMethods := w.intMethods.insert name ((w.intMethods[name]?.getD #[]).push id) }
+        let after := w.fns.size
+        for c in constants do
+          let logical := ((f.nodes c.node).find? (fun t => isType (f.kind t))).any (logicalTy w fi)
+          if logical then
+            w := { w with fns := w.fns.push (constantFn f fi c.node c.generics c.ty) }
+          let logicFn := if logical then some (w.fns.size - 1) else none
+          w := { w with inherentConsts := w.inherentConsts.push { c with after, logicFn } }
       | "ForeignBlock" =>
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
@@ -2281,15 +2320,16 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         let sc : TyScope := { file := fi, generics := #[], selfTy := none }
         if let some t := (f.nodes n).find? (fun c => isType (f.kind c)) then
           let ty := readTy w sc t
+          -- the name of a `static mut` is its handle (`static.mut.handle`)
+          let ty := match w.lang.get? "mem.static_mut" with
+            | some handle => if f.kind n == "StaticItem" && f.has n "Mut" then .adt handle [ty] else ty
+            | none => ty
           w := { w with values := w.values.insert (keyOf tf n) ty }
           -- a constant of a logical type is a logical constant
           -- (`const.logical`): a logic fn with no parameters
           if f.kind n == "ConstItem" && logicalTy w fi t then
-            let name := (f.child n "Ident").map f.text |>.getD ""
-            let sig : FnSig := { vis := visibility f n, visFile := fi, name, file := fi, node := n,
-                                 generics := #[], receiver := none, params := #[], ret := ty,
-                                 retMode := .val, logic := true, owner := none }
-            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size, fns := w.fns.push sig }
+            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
+                          fns := w.fns.push (constantFn f fi n #[] ty) }
       | _ => pure ()
   for fi in [0:files.size] do
     let tf := files[fi]!
