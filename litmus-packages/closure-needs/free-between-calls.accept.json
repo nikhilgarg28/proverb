@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "fn exclusive() needs(&mut Abort) {}\n\nfn twice() -> bool needs(&mut Abort) {\n    let small = |x: u32| needs(&Abort) {\n        assert!(x < 4);\n        true\n    };\n    let a = small(1);\n    exclusive();\n    a && small(2)\n}\n\n// twice() => true\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
   }
 }
