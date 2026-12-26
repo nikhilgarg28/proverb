@@ -8439,13 +8439,14 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
 /// here: their judgments and the erased call graph have separate inputs.
 ///
 /// `base` is the checked library the program extends, whose functions
-/// come first. The laws its primitives rest on were proved when it was
-/// built and are not proved again here: a stored library may hide the
-/// definitions those proofs read.
+/// and implementations come first. The laws its primitives rest on were
+/// proved when it was built and are not proved again here: a stored library
+/// may hide the definitions those proofs read.
 fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
     let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
-    super::founded::founded_ok(st, p)?;
+    let checked = base.map_or(0, |b| b.impls.len());
+    super::founded::founded_ok(st, p.impls.iter().skip(checked))?;
     super::founded::finite_ok(p)?;
     bound_ok(p)?;
     copy_decls_ok(p, k.functions())?;

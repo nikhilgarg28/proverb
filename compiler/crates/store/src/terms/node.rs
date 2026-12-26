@@ -241,8 +241,15 @@ impl<'a> Node<'a> {
     }
 
     /// How much of a store holds all that the node names.
+    #[inline]
     pub fn reach(self) -> Counts {
         let mut reach = Counts::default();
+        if self.tag() & tag::KIND == tag::APP {
+            for &o in self.operands() {
+                reach = reach.max(Id(o).reach());
+            }
+            return reach;
+        }
         self.each(|op, o| {
             reach = reach.max(match op {
                 Op::Id(_) => Id(o).reach(),

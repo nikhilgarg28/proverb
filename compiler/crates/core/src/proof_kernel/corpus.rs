@@ -496,7 +496,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             refl(c("Nat"), n(value)),
             eq(c("Nat"), apps(c(operation), [n(a), n(b2)]), n(value)),
         );
-        req.definitions = prelude::quotient_definitions();
+        req.definitions = prelude::quotient_definitions().to_vec();
         add(&format!("numeral {operation} {a} {b2} computes"), req, true);
     }
     for (operation, a, b2, value) in [
@@ -508,7 +508,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             refl(c("Nat"), n(value)),
             eq(c("Nat"), apps(c(operation), [n(a), n(b2)]), n(value)),
         );
-        req.definitions = prelude::quotient_definitions();
+        req.definitions = prelude::quotient_definitions().to_vec();
         add(&format!("numeral {operation} {a} {b2} computes"), req, true);
     }
     for (operation, a, b2, value) in [

@@ -6,6 +6,7 @@
 //! which `super::linear` computes. User text cannot add a bodyless
 //! declaration to this table.
 use super::{Result, Term};
+use std::sync::LazyLock;
 
 pub(super) fn arity(name: &str) -> Option<usize> {
     Some(match name {
@@ -372,7 +373,11 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
 /// alike; the kernel computes `Nat.div` and `Nat.mod` natively on two
 /// numerals only when an admitted definition is exactly one of these
 /// (`Admitted::native`), and its tests compare that with the unfolding.
-pub fn quotient_definitions() -> Vec<super::Definition> {
+pub fn quotient_definitions() -> &'static [super::Definition] {
+    static ALL: LazyLock<Vec<super::Definition>> = LazyLock::new(make_quotient_definitions);
+    &ALL
+}
+fn make_quotient_definitions() -> Vec<super::Definition> {
     let nat = || c("Nat");
     let fn2 = || arrow(nat(), arrow(nat(), nat()));
     let bnat = |f: T, t: T, x: T| apps(cu("Bool.rec", 1), [lam("_", c("Bool"), nat()), f, t, x]);

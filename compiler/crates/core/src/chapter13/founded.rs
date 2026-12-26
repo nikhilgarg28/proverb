@@ -153,9 +153,10 @@ pub(super) fn fixed_params(st: &Store, i: &Impl) -> Vec<String> {
 /// `core.check.impl.founded` and `core.check.impl.founded.assoc`, per
 /// implementation. A bound that names an associated type, or a parameter
 /// that only a binding fixes, may be any size: Core follows the evidence it
-/// is given and looks for no implementation.
-pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
-    for i in &p.impls {
+/// is given and looks for no implementation. No implementation's answer
+/// depends on another, so those of a checked library are left out.
+pub fn founded_ok<'a>(st: &Store, impls: impl Iterator<Item = &'a Impl>) -> Chk<()> {
+    for i in impls {
         let vars: Vec<String> = i
             .type_params
             .iter()
@@ -700,7 +701,7 @@ mod tests {
         for (name, i, want) in cases {
             let p = program(json!({"impls": [i]}));
             assert_eq!(
-                rule(founded_ok(&crate::chapter13::new_store(), &p)),
+                rule(founded_ok(&crate::chapter13::new_store(), p.impls.iter())),
                 want,
                 "{name}"
             );
@@ -757,7 +758,7 @@ mod tests {
         for (name, head, params, assocs, want) in cases {
             let mut st = crate::chapter13::new_store();
             let p = program_in(&mut st, json!({"impls": [imp(head, "Tr", params, assocs)]}));
-            assert_eq!(rule(founded_ok(&st, &p)), want, "{name}");
+            assert_eq!(rule(founded_ok(&st, p.impls.iter())), want, "{name}");
         }
     }
 

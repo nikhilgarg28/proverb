@@ -179,7 +179,7 @@ pub struct Request {
 type Result<T> = std::result::Result<T, String>;
 
 use proverb_store::terms::{
-    Args, Counts, Id, Ids, Layer, List, Numeral, PAYLOADS, Store, Sym, View, is_numeral,
+    Args, Counts, Id, Ids, Layer, List, Numeral, PAYLOADS, Store, Sym, View, is_numeral, tag,
 };
 
 /// A constant's name: its interned symbol, compared by number, and its
@@ -1393,6 +1393,9 @@ impl Kernel {
     /// [`Self::whnf`], but for a term on the way that `stop` holds of, which
     /// is returned as it is.
     fn whnf_until(&mut self, e: Id, stop: fn(&Self, Id) -> bool) -> Result<Id> {
+        if matches!(e.kind(), tag::SORT | tag::NAT | tag::LAM | tag::PI) {
+            return Ok(e);
+        }
         let cache = if self.preserve_definitions {
             &self.comparison_normalized
         } else {
@@ -1976,6 +1979,9 @@ impl Kernel {
         Ok(ty)
     }
     fn infer(&mut self, e: Id) -> Result<Id> {
+        if let Some(ty) = self.type_of_variable(e) {
+            return Ok(ty);
+        }
         let key = (e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
@@ -1984,12 +1990,25 @@ impl Kernel {
         self.inferred.insert(key, ty);
         Ok(ty)
     }
+    /// The type that `e` was given, if it is a variable in scope.
+    fn type_of_variable(&self, e: Id) -> Option<Id> {
+        if e.kind() == tag::LOCAL
+            && let Node::Local(_, ty, _) = self.node(e)
+        {
+            Some(ty)
+        } else {
+            None
+        }
+    }
     /// The type of `e`, which is known to have one: `infer`
     /// without its checks. No argument, annotation or `let` value is
     /// compared with the type it is to have, so a large proof given to a
     /// function is not read. Of a term that has no type, the answer means
     /// nothing.
     fn known_type(&mut self, e: Id) -> Result<Id> {
+        if let Some(ty) = self.type_of_variable(e) {
+            return Ok(ty);
+        }
         let key = (e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
@@ -2714,12 +2733,16 @@ impl CheckedLogicEnv {
     /// with the store they were filled under is forgotten
     /// ([`Self::with_store`]).
     fn own(&mut self) {
+        let here = self.kernel.store.layers();
+        if here.eq(self.kernel.lineage.iter().copied()) {
+            return;
+        }
         let here = self.kernel.store.lineage();
         if self.kernel.lineage.is_empty() {
             // first called with its own store in place (`with_store` makes
             // sure): what was made so far was made in it
             self.kernel.lineage = here;
-        } else if self.kernel.lineage != here {
+        } else {
             let kept = proverb_store::terms::kept(&self.kernel.lineage, &here);
             self.kernel.forget_past(kept);
             self.forget_telescope_past(kept);
@@ -3955,7 +3978,7 @@ mod quotient_tests {
     fn quotient_definitions_are_the_exported_prelude() {
         let ours = prelude::quotient_definitions();
         let exported = &crate::chapter13::prelude().definitions;
-        for q in &ours {
+        for q in ours {
             assert_eq!(
                 exported.iter().find(|d| d.name == q.name),
                 Some(q),
@@ -3983,7 +4006,11 @@ mod quotient_tests {
             unfold_quotients: true,
             ..Kernel::default()
         };
-        for d in prelude::quotient_definitions().into_iter().map(Arc::new) {
+        for d in prelude::quotient_definitions()
+            .iter()
+            .cloned()
+            .map(Arc::new)
+        {
             native.admit(&d).unwrap();
             unfolded.admit(&d).unwrap();
         }
@@ -4253,7 +4280,7 @@ mod quotient_tests {
     fn open_products_and_quotients_with_a_large_bound_compare_shallowly() {
         let mut k = Kernel::default();
         for d in prelude::quotient_definitions() {
-            k.admit(&Arc::new(d)).unwrap();
+            k.admit(&Arc::new(d.clone())).unwrap();
         }
         let nat = k.constant("Nat");
         let mut context = Context::default();
@@ -4318,7 +4345,11 @@ mod quotient_tests {
     #[test]
     fn a_wide_mask_of_an_open_value_compares_shallowly() {
         let mut k = Kernel::default();
-        for d in prelude::quotient_definitions().into_iter().map(Arc::new) {
+        for d in prelude::quotient_definitions()
+            .iter()
+            .cloned()
+            .map(Arc::new)
+        {
             k.admit(&d).unwrap();
         }
         let nat = k
@@ -4366,7 +4397,7 @@ mod quotient_tests {
     #[test]
     fn a_different_definition_is_not_native() {
         let mut k = Kernel::default();
-        let mut ds = prelude::quotient_definitions();
+        let mut ds = prelude::quotient_definitions().to_vec();
         let last = ds.iter_mut().find(|d| d.name == "Nat.div").unwrap();
         last.value = Term::Lam {
             domain: Box::new(Term::Constant {
@@ -5254,9 +5285,12 @@ mod store_tests {
     #[test]
     fn an_environment_works_in_stores_over_its_library() {
         let mut lib = Store::new();
-        let mut env =
-            CheckedLogicEnv::with_inductives_in(&mut lib, &[], prelude::quotient_definitions())
-                .unwrap();
+        let mut env = CheckedLogicEnv::with_inductives_in(
+            &mut lib,
+            &[],
+            prelude::quotient_definitions().to_vec(),
+        )
+        .unwrap();
         let lib = Arc::new(lib);
         for round in 0..3 {
             for (a, b) in [(17, 5), (40, 7)] {
@@ -5631,7 +5665,7 @@ mod store_tests {
         let mut one = Store::over_sealed(lib.clone());
         env.with_store(&mut one, |e| {
             for d in prelude::quotient_definitions() {
-                e.admit(d).unwrap();
+                e.admit(d.clone()).unwrap();
             }
         });
         let mut other = Store::over_sealed(lib);
