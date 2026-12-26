@@ -31,6 +31,7 @@ fn supported(parsed: &Parsed, text: &str) -> bool {
             | Kind::Static
             | Kind::Use
             | Kind::CfgExpr
+            | Kind::LeftOut
             | Kind::BangExpr
             | Kind::FormatLit
             // Expansion rewrites these before resolution, for the whole

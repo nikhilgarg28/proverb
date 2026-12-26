@@ -1468,6 +1468,20 @@ impl<'t> Node<'t> {
         &source[span.start as usize..span.end as usize]
     }
 
+    /// The words in the branches that configuration left out of this node
+    /// (`cfg.helpers`).
+    pub fn left_out_words(
+        self,
+        source: &'t (impl std::ops::Index<std::ops::Range<usize>, Output = str> + ?Sized),
+    ) -> impl Iterator<Item = &'t str> {
+        let left_out = self.subtree().filter(|n| n.kind() == Kind::LeftOut);
+        left_out.flat_map(move |n| {
+            let text = n.text(source);
+            text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .filter(|word| !word.is_empty())
+        })
+    }
+
     /// Declarations whose nearest enclosing declaration is this node
     /// (or the file). Skip each declaration's contents so nested items
     /// belong to their own parent. Blocks introduce no identity layer.
