@@ -963,6 +963,12 @@ pub logic fn counted(e: Snap<Expr>, b: Snap<Block>) -> Nat { Expr::measure(e) + 
     const HELD: &str = "of: Option<Box<Expr, Malloc>>";
     const ALONE: &str = "of: Option<Box<u32, Malloc>>";
     const TWICE: &str = "of: [Option<Box<Expr, Malloc>>; 2]";
+    // A type whose measure a logic fn reads, or none does.
+    const MEASURES: &str = "
+use std::logical::Snap;
+pub struct Pair { pub a: u32, pub b: Option<bool> }
+pub logic fn of(p: Snap<Pair>) -> Nat { Pair::measure(p) }
+";
     const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
     let lead = [("OWN", OWN), ("LENT", LENT), ("BACK", BACK)]
         .iter()
@@ -1026,6 +1032,10 @@ pub logic fn counted(e: Snap<Expr>, b: Snap<Block>) -> Nat { Expr::measure(e) + 
         ("items", "Box<Item", "Box<u32", true),
         ("items", "Box<u32", "Box<Item", false),
         ("items", "Box<Item", "Box<u32", true),
+        ("measures", "a: u32", "a: u64", true),
+        ("measures", "{ Pair::measure(p) }", "{ 0 }", true),
+        ("measures", "a: u64", "a: u32", true),
+        ("measures", "{ 0 }", "{ Pair::measure(p) }", true),
         (
             "values",
             "BOTH: (u32, u32) = (5, 60)",
@@ -1084,7 +1094,7 @@ pub logic fn counted(e: Snap<Expr>, b: Snap<Block>) -> Nat { Expr::measure(e) + 
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\npub mod cycles;\npub mod groups;\n"
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\npub mod cycles;\npub mod groups;\npub mod measures;\n"
                 .to_owned(),
         ),
         ("values", VALUES.to_owned()),
@@ -1096,6 +1106,7 @@ pub logic fn counted(e: Snap<Expr>, b: Snap<Block>) -> Nat { Expr::measure(e) + 
         ("models", MODELS.to_owned()),
         ("cycles", CYCLES.to_owned()),
         ("groups", GROUPS.to_owned()),
+        ("measures", MEASURES.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {
         fs::create_dir_all(root.join("src")).unwrap();
