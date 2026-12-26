@@ -67,7 +67,7 @@ impl Hash for Key {
 }
 
 use std::convert::{From, TryFrom, into};
-use std::hash::{DefaultBuilder, DefaultHasher};
+use std::hash::{BuildHasher, DefaultBuilder, DefaultHasher};
 use std::ops::Asserted;
 use std::perm::Abort;
 

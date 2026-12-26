@@ -93,7 +93,7 @@ type arguments, for example `Some(2u32).map<bool>(|n| n > 0)`.
 | mem, alloc, heap and arena | Layout by type or borrowed value, replace, take, swap, representation conversions and typed grants | Raw reconstruction requires provenance, initialization and allocator evidence. |
 | ffi and any | Target-specific C aliases and existential trait values | C strings need termination and lifetime proofs. Rust-style runtime type identification and downcasting need a type identity design. |
 | [convert](convert.prvb) | From, Into, TryFrom, TryInto, AsRef, AsMut, identity and Infallible | Automatic reverse implementations for user types |
-| [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher and DefaultBuilder | Signed values, tuples, container implementations, text and randomized builders |
+| [hash](hash.prvb) | Hash, Hasher, BuildHasher, DefaultHasher, BuildHasherDefault and DefaultBuilder | Longer tuples, container implementations, text, derive and randomized builders |
 | fmt and text | Reserved names | The modules still need implementations. See the priorities below. |
 | test | Test reports, expect and termination | Rich assertion messages depend on formatting. |
 
@@ -132,6 +132,11 @@ Vec implement `AsRef<[T]>` and `AsMut<[T]>` for borrowed slice access.
 
 ### Hash laws
 
+All 18 stable Rust 1.101 trait method names are available. That covers
+2 on `Hash`, 14 on `Hasher` and 2 on `BuildHasher`. Implementations cover
+all integer widths, bool, Option, Result, unit, one-element tuples and
+pairs. A pair concatenates its fields' traces in order.
+
 `Hash` requires `Eq`. Every implementation proves `same_trace` from
 model equivalence. This matters for a key whose equality ignores a field.
 The [client](../compiler/crates/testkit/tests/source-runs/convert-hash.prvb)
@@ -140,14 +145,21 @@ prefix its trace with the variant tag.
 
 * `trace` describes an ordered list of unsigned words. `hash` must leave
   the hasher in the state computed by `feed` from that list.
-* Each integer write implements `step`. A byte write feeds the bytes in
+* Integer writes up to 64 bits apply one `step`. Signed values are
+  sign-extended to 64 bits. Both 128-bit writes feed two words, high
+  first, using the two's complement bits. A byte write feeds the bytes in
   order. `hash_slice` applies each element's trace in order without a
   length prefix. Frame variable-length fields before combining them.
 * `finish` observes `digest` without changing the state. Equal traces from
   the same initial state imply equal digests. Collisions are permitted.
-* `BuildHasher<H>` fixes the initial state as a function of the builder
-  model. The generic `std::hash::hash_one` and `DefaultBuilder::hash_one`
+* `BuildHasher` names its hasher with the associated type `Output`.
+  Each build starts in the state specified by `initial` on the builder
+  model. Both `BuildHasher::hash_one` and the generic `std::hash::hash_one`
   return the digest of the key's trace from that initial state.
+
+`BuildHasherDefault<H>` uses `FreshHasher::fresh`. Its contract fixes the
+initial model to `H::seed()`. Proverb's `Default::default` alone makes
+no promise about the returned state.
 
 `DefaultBuilder` starts each stream at zero. The polynomial accumulator
 is deterministic and intended for trusted data. It offers no defense

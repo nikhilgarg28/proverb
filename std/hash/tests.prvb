@@ -68,3 +68,57 @@ fn empty_and_split_streams() -> TestResult {
     u8::hash_slice(&data[0..0], &mut whole);
     expect(empty == 0 && h.finish() == whole.finish())
 }
+
+#[test]
+fn signed_words() -> TestResult {
+    let mut a = DefaultHasher::new();
+    a.write_i8(-1i8);
+    a.write_i16(-1i16);
+    a.write_i32(-1i32);
+    a.write_i64(-1i64);
+    a.write_isize(-1isize);
+    let mut b = DefaultHasher::new();
+    let mut i = 0usize;
+    while i < 5 {
+        b.write_u64(u64::MAX);
+        i += 1;
+    }
+    let d = DefaultBuilder {};
+    expect(
+        a.finish() == b.finish() && d.hash_one(-1i8) == 0 && d.hash_one(-1i16) == 0
+            && d.hash_one(-1i32) == 0
+            && d.hash_one(-1i64) == 0
+            && d.hash_one(-1isize) == 0,
+    )
+}
+
+#[test]
+fn wide_and_pair() -> TestResult {
+    let d = DefaultBuilder {};
+    let mut a = DefaultHasher::new();
+    a.write_i128(-1i128);
+    let mut b = DefaultHasher::new();
+    b.write_u128(340282366920938463463374607431768211455u128);
+    expect(
+        a.finish() == b.finish() && a.finish() == d.hash_one(-1i128)
+            && d.hash_one((u64::MAX, u64::MAX)) == b.finish()
+            && d.hash_one((1i8, 2u8)) == 2000009,
+    )
+}
+
+#[test]
+fn fresh_streams() -> TestResult {
+    let b: std::hash::BuildHasherDefault<DefaultHasher> = std::hash::BuildHasherDefault::new();
+    let mut a = b.build_hasher();
+    a.write_i32(41);
+    let c = b.build_hasher();
+    expect(
+        c.finish() == 0 && a.finish() == 42 && b.hash_one(()) == 0 && b.hash_one((41i16,)) == 42
+            && std::hash::hash_one<
+                DefaultHasher,
+                std::hash::BuildHasherDefault<DefaultHasher>,
+                i32,
+            >(&b, 41i32)
+                == 42,
+    )
+}
