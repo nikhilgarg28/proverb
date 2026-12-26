@@ -1079,6 +1079,7 @@ fn check(
         }
         Ok(())
     };
+    crate::build::check_headers(&input.source, loaded, options, timings, None)?;
     if let Some(session) = live {
         return session
             .target(options)
@@ -1328,7 +1329,11 @@ fn build(
     scratch: &Scratch,
     timings: &mut Timings,
 ) -> Result<Runner> {
-    let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
+    let artifacts = artifacts::TestArtifacts::new(
+        loaded.cache.as_ref(),
+        options.release,
+        &loaded.link_arguments,
+    );
     let native = proverb_backend_cranelift::NativeOptions {
         optimize: options.release,
         retain_ir: false,
@@ -1358,8 +1363,7 @@ fn build(
         return Ok(Runner::Aot(cached));
     }
     let interface = checked.interface();
-    let mut bindings = proverb_codegen::Options::model_memory();
-    bindings.threads = options.threads;
+    let bindings = crate::build::bindings(loaded, options);
     let wanted: std::collections::BTreeSet<_> = tests
         .iter()
         .map(|&i| loaded.tests[i].bridge.as_str())

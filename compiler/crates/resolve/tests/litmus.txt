@@ -3,6 +3,7 @@ const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
+gen-impl/model-head-foreign.reject.prvb: P0109
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0103 Read Wrap Device
 gen-impl/std-dictionary-selection.reject.prvb: P0103 Read Wrap Other
 gen-impl/std-member-contracts-variant-2.reject.prvb: P0103 Measure
@@ -30,8 +31,6 @@ machine/birth-wrapped-grant.reject.prvb: Loc a
 machine/claim-swap-states.reject.prvb: std
 machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr Loc
 machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr Loc
-machine/corp-own-books.accept.prvb: P0112 P0112 P0112 P0112
-machine/corp-value-unowned.reject.prvb: P0112 P0112 P0112 P0112
 machine/free-while-init.reject.prvb: std::heap std::heap std::heap
 machine/grant-read-write.accept.prvb: std::heap std::heap std::heap
 machine/grant-write-half.reject.prvb: std::heap std::heap std::heap
@@ -40,9 +39,7 @@ machine/heap-cycle.accept.prvb: std::heap std::heap std::heap
 machine/nested-grant-halves.accept.prvb: std::heap std::heap std::heap
 machine/read-after-take.reject.prvb: std::heap std::heap std::heap
 machine/star-on-ptr.reject.prvb: std::heap std::heap std::heap
-machine/store-with-owner.accept.prvb: foundation::corp foundation::corp
 machine/struct-roundtrip.accept.prvb: std::heap std::heap std::heap
-machine/write-with-owner.accept.prvb: foundation::corp foundation::corp
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103

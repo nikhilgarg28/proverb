@@ -810,14 +810,17 @@ pub enum RVal {
 }
 
 /// A place a join point or loop lists (`CoreSpec.Syntax.Listed`), `x -> v`:
-/// the variable `var` names the place's content in the join's body. Where
-/// every arrival leaves the place one value, `x -> v := t` defines the
-/// variable as that value, and each arrival's content must convert to it
-/// (`core.check.join`). It is written as the pair `[x, v]`, or `[x, v, t]`
-/// when defined.
+/// the variable `var` names the place's content in the join's body. The
+/// place is the local `place`, or with `fields` the field below it they lead
+/// to, `x.f -> v`: the rest of the local keeps what it holds at the
+/// statement. Where every arrival leaves the place one value, `x -> v := t`
+/// defines the variable as that value, and each arrival's content must
+/// convert to it (`core.check.join`). It is written as the pair `[x, v]`, or
+/// `[x, v, t]` when defined, with `[x, f..]` for `x` where there are fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub place: String,
+    pub fields: Vec<String>,
     pub var: String,
     pub value: Option<Tm>,
 }
@@ -826,9 +829,32 @@ impl From<(String, String)> for Listed {
     fn from((place, var): (String, String)) -> Listed {
         Listed {
             place,
+            fields: vec![],
             var,
             value: None,
         }
+    }
+}
+
+impl Listed {
+    /// The place that is listed.
+    pub fn at(&self) -> Place {
+        let x = self.place.clone();
+        self.fields
+            .iter()
+            .fold(Place::Loc { x }, |p, f| Place::Field {
+                p: Box::new(p),
+                f: f.clone(),
+            })
+    }
+
+    /// The place as printed, `x.f`.
+    pub fn shown(&self) -> String {
+        let steps: Vec<&str> = std::iter::once(&self.place)
+            .chain(&self.fields)
+            .map(String::as_str)
+            .collect();
+        steps.join(".")
     }
 }
 
@@ -837,49 +863,63 @@ impl Serialize for Listed {
         use serde::ser::SerializeTuple;
         if terms::as_ids() {
             // every field, in a format that is not self-describing
-            return (&self.place, &self.var, &self.value).serialize(s);
+            return (&self.place, &self.fields, &self.var, &self.value).serialize(s);
         }
-        match &self.value {
-            None => {
-                let mut t = s.serialize_tuple(2)?;
-                t.serialize_element(&self.place)?;
-                t.serialize_element(&self.var)?;
-                t.end()
-            }
-            Some(v) => {
-                let mut t = s.serialize_tuple(3)?;
-                t.serialize_element(&self.place)?;
-                t.serialize_element(&self.var)?;
-                t.serialize_element(v)?;
-                t.end()
-            }
+        let mut t = s.serialize_tuple(2 + usize::from(self.value.is_some()))?;
+        if self.fields.is_empty() {
+            t.serialize_element(&self.place)?;
+        } else {
+            let path: Vec<&String> = std::iter::once(&self.place).chain(&self.fields).collect();
+            t.serialize_element(&path)?;
         }
+        t.serialize_element(&self.var)?;
+        if let Some(v) = &self.value {
+            t.serialize_element(v)?;
+        }
+        t.end()
     }
 }
 
 impl<'de> Deserialize<'de> for Listed {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Listed, D::Error> {
         if terms::as_ids() {
-            let (place, var, value) = <(String, String, Option<Tm>)>::deserialize(d)?;
-            return Ok(Listed { place, var, value });
+            let (place, fields, var, value) = Deserialize::deserialize(d)?;
+            return Ok(Listed {
+                place,
+                fields,
+                var,
+                value,
+            });
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Path {
+            Local(String),
+            Field(Vec<String>),
         }
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Form {
-            Pair(String, String),
-            Defined(String, String, Tm),
+            Pair(Path, String),
+            Defined(Path, String, Tm),
         }
-        Ok(match Form::deserialize(d)? {
-            Form::Pair(place, var) => Listed {
-                place,
-                var,
-                value: None,
-            },
-            Form::Defined(place, var, t) => Listed {
-                place,
-                var,
-                value: Some(t),
-            },
+        let (path, var, value) = match Form::deserialize(d)? {
+            Form::Pair(path, var) => (path, var, None),
+            Form::Defined(path, var, t) => (path, var, Some(t)),
+        };
+        let mut fields = match path {
+            Path::Local(x) => vec![x],
+            Path::Field(path) => path,
+        };
+        if fields.is_empty() {
+            return Err(serde::de::Error::custom("a listed place names no local"));
+        }
+        let place = fields.remove(0);
+        Ok(Listed {
+            place,
+            fields,
+            var,
+            value,
         })
     }
 }
