@@ -40,5 +40,5 @@ the longer ones are refused by both compilers, and `sums_80_call`, with ordinary
 - The elaborator finds a declaration by its path, `foundation::int::and_u32`, and not by its language item.
 - For `/`, `%` and `>>` by a numeral it runs the bare operation, without the declaration.
 - It has no conversions, no operators on `bool` and `char`, and no Lean side. `sysroot` prints a line.
-- `TRIAL_KEEP=1` keeps the first entry as a fact and `TRIAL_LIT=1` puts facts in scope after numerals too. Set
-  them for `std build` and `check` to see which programs these refuse.
+- `TRIAL_LIT=1` puts facts in scope after numerals too. Set it for `std build` and `check` to see which programs
+  that refuses. `TRIAL_KEEP=1` leaves the declaration's own words for what is owed in the core.
