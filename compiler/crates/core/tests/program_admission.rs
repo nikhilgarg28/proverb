@@ -1233,7 +1233,8 @@ fn a_checked_library_does_not_cover_the_primitives_of_its_client_obligations_or_
         "../../../../litmus-chapter13/primitive-operations-a-proved-addition-called-with-a-proof-over-its-operands.accept.json"
     )).unwrap();
     let mut st = c::new_store();
-    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    let base = read(&mut st, fixture["program"].take());
+    let mut base = base.complete_after(&mut st, c::prelude());
     c::check::check_program(&mut st, &base).unwrap();
     base.freeze();
     let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
