@@ -4,11 +4,9 @@ use std::perm::{Heap, Abort};
 
 impl Live {
     fn boxed(input: Box<Packet, Malloc>) -> Box<Live, Malloc>
-        needs(
-            valid: @(Box::value(snap!(input)).bits.as_nat() !== 0),
-            @(layout_size<Packet>() === layout_size<Live>()),
-            @(layout_align<Packet>() === layout_align<Live>()),
-        )
+        needs(valid: @(Box::value(snap!(input)).bits.as_nat() !== 0),
+              @(layout_size<Packet>() === layout_size<Live>()),
+              @(layout_align<Packet>() === layout_align<Live>()))
     {
         let src = Box::value(snap!(input));
         let legal = Live::legal(src, valid);
@@ -38,10 +36,6 @@ fn main() -> u32 needs(Heap, Abort) {
             let live = Live::boxed(boxed) # (valid, sz, al);
             let Packet { bits, history: _history } = live.into_inner().encode();
             bits
-        } else {
-            1
-        }
-    } else {
-        2
-    }
+        } else { 1 }
+    } else { 2 }
 }

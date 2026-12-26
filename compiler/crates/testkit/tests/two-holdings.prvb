@@ -19,7 +19,7 @@ struct Live<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S
 }
 
 fn restore<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    input: Ticket<S, K, U, L, x, y>,
+    input: Ticket<S, K, U, L, x, y>
 ) -> (out: Live<S, K, U, L, x, y>)
     needs(valid: @(input.bits !== 0))
     gives(@(out.bits === input.bits), @(out.history === input.history))
@@ -38,7 +38,7 @@ struct LiveWord<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, 
 }
 
 fn restore_word<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    input: Ticket<S, K, U, L, x, y>,
+    input: Ticket<S, K, U, L, x, y>
 ) -> (out: LiveWord<S, K, U, L, x, y>)
     needs(valid: @(input.bits !== 0))
     gives(@(out.word.to_bits() === input.bits), @(out.history === input.history))

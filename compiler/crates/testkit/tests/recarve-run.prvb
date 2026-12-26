@@ -6,9 +6,7 @@ use foundation::mem::{Loc, FULL, layout_size, layout_align};
 use std::heap::{Bytes, Grants, Slot, Spent};
 
 fn recarve_run<T: ?Discard, U: ?Discard, a: Loc, n: Nat, count: Nat>(
-    g: Grants<T, a, count, FULL>,
-    rest: Spent<a, n>,
-    total: Nat,
+    g: Grants<T, a, count, FULL>, rest: Spent<a, n>, total: Nat,
 ) -> (out: Grants<U, a, total, FULL>, next: Spent<a, n>)
     needs(
         @(rest.size() === layout_size<T>() && rest.count() === count),
@@ -29,8 +27,7 @@ fn recarve_run<T: ?Discard, U: ?Discard, a: Loc, n: Nat, count: Nat>(
     let (out, next) = bytes.into_grants<U>(total);
     let issued: @(next.block_align() === Bytes::block_align(raw)) = _;
     let kept: @(next.align() === Bytes::align(raw)) = _;
-    let same_block: @(next.block_align() === Spent::block_align(old)) =
-        logical::trans(issued, from);
+    let same_block: @(next.block_align() === Spent::block_align(old)) = logical::trans(issued, from);
     let same_align: @(next.align() === Spent::align(old)) = logical::trans(kept, aligned);
     (out, next)
 }
