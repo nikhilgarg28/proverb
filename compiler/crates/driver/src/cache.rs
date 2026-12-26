@@ -39,19 +39,6 @@ pub struct TargetCache {
     usage: Mutex<Usage>,
 }
 
-pub(crate) fn proof_search(_cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
-    #[cfg(feature = "kv")]
-    if let Some(cache) = _cache
-        && let Some(db) = cache.db
-    {
-        return proverb_elab::from_typed::ProofSearch::with_plans(crate::kv::LinearPlans {
-            db,
-            context: cache.item_context,
-        });
-    }
-    proverb_elab::from_typed::FactSearch
-}
-
 pub(crate) fn compiler() -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {

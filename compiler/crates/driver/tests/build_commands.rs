@@ -5530,11 +5530,11 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
 
 #[cfg(feature = "kv")]
 #[test]
-fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
+fn chapter13_linear_proves_only_from_the_facts_of_this_check() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"proofs\"\n");
-    let check = |bound: &str, cache: &str, goal: &str, procedure: &str| {
+    let check = |bound: &str, goal: &str, procedure: &str| {
         w.write(
             "src/lib.prvb",
             format!(
@@ -5543,73 +5543,27 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
             }}"
             ),
         );
-        w.command(&["check", "--timings", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join(cache))
+        w.command(&["check", "--verify-incremental"])
+            .env("PROVERB_KV_DIR", w.0.join("cache"))
             .output()
             .unwrap()
     };
-    let first = success(check("b < c", "plans", "a < c", " by linear"));
-    assert_reuse(&first, "linear-plan", 0, 1);
-    let script = success(
-        w.command(&["check", "--timings", "src/lib.prvb"])
-            .env("PROVERB_KV_DIR", w.0.join("plans"))
-            .output()
-            .unwrap(),
-    );
-    assert!(!text(&script).contains("linear-plan"));
-    let second = success(check("b < c", "plans", "a < c", " by linear"));
-    assert_reuse(&second, "linear-plan", 1, 0);
-    // Natural-number order already handles transitivity. A stored plan
-    // must not displace the earlier rule.
-    let direct = success(check("b < c", "plans", "a < c", ""));
-    assert!(!text(&direct).contains("linear-plan"));
-    // Two strict inequalities imply a gap of at least two. Both forms
-    // now reach arithmetic with the same rows.
-    let gap = |bound, cache, procedure| check(bound, cache, "a + 2 <= c", procedure);
-    for (cache, first, second) in [("plans", " by linear", ""), ("auto", "", " by linear")] {
-        assert_reuse(&success(gap("b < c", cache, first)), "linear-plan", 0, 1);
-        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
-        for store in [cache, "fresh"] {
-            let bad = gap("c < b", store, second);
+    // Two strict inequalities imply a gap of at least two.
+    for goal in ["a < c", "a + 2 <= c", "a < b && a + 2 <= c"] {
+        for procedure in ["", " by linear"] {
+            if goal.contains("&&") && !procedure.is_empty() {
+                continue;
+            }
+            success(check("b < c", goal, procedure));
+            let bad = check("c < b", goal, procedure);
             assert!(
                 !bad.status.success() && text(&bad).contains("P0312"),
                 "{}",
                 text(&bad)
             );
+            success(check("b < c", goal, procedure));
         }
-        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
     }
-    // A required conjunct shares the standalone plan. The other one
-    // uses an existing premise without reading the store.
-    let both = "a < b && a + 2 <= c";
-    assert_reuse(
-        &success(check("b < c", "plans", both, "")),
-        "linear-plan",
-        1,
-        0,
-    );
-    for cache in ["plans", "fresh"] {
-        let bad = check("c < b", cache, both, "");
-        assert!(
-            !bad.status.success() && text(&bad).contains("P0312"),
-            "{}",
-            text(&bad)
-        );
-    }
-    for cache in ["plans", "fresh"] {
-        let bad = check("c < b", cache, "a < c", " by linear");
-        assert!(
-            !bad.status.success() && text(&bad).contains("P0312"),
-            "{}",
-            text(&bad)
-        );
-    }
-    assert_reuse(
-        &success(check("b < c", "plans", "a < c", " by linear")),
-        "linear-plan",
-        1,
-        0,
-    );
 }
 
 #[test]

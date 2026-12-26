@@ -83,9 +83,8 @@ mod writes;
 
 use conditions::Knows;
 use found::{Found, Matched};
-pub use linear::PlanStore;
 use ranges::Values;
-pub use search::{ProofSearch, ProofSearch::FactSearch};
+pub use search::FactSearch;
 use snaps::SnapShape;
 pub use unused::{UNUSED_NEED, unused_entries};
 use writes::Writes;
