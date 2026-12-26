@@ -1,6 +1,6 @@
 # RFC 0166: A memory cell records the exact type of its value
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/cells-forget-the-exact-type.md
 - **Supersedes:** none
 
@@ -23,9 +23,10 @@ what programs pass around, is not affected.
 
 This is a hole in what is on main, so the build should come before other work on memory.
 Nothing of the fix is built yet. The examples were run on the compiler of 2026-12-26. It
-accepts all the programs that this RFC refuses but one, `stake-in-a-cell`, which it
-doesn't support (P0300). It also accepts all that this RFC accepts, but for
-`proof-about-stakes`: a tuple with a proof in it can't be given to a generic function yet.
+accepts all the programs that this RFC refuses but two, `stake-in-a-cell` and
+`record-for-another-contract`, which it doesn't support (P0300). It also accepts all that
+this RFC accepts, but for `proof-about-stakes`: a tuple with a proof in it can't be given to
+a generic function yet.
 
 ## Motivation
 
