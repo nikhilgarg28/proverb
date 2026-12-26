@@ -247,6 +247,10 @@ pub(crate) trait LayoutCache {
 /// A part of a static's first bytes.
 pub enum StaticPart<'s> {
     Scalar(TypeId, &'s Operand),
+    /// The address of a static.
+    Address(usize),
+    /// The length of a slice, a `usize`.
+    Length(&'s Operand),
     /// The variant of an enum that stores one.
     Tag(u32),
 }
@@ -315,9 +319,22 @@ where
                     self.value(at + offset, *field)?;
                 }
             }
+            Type::Slice(_) => {
+                let (Some(Operand::Static(data)), Some(len)) =
+                    (self.scalars.next(), self.scalars.next())
+                else {
+                    return Err(SHORT.into());
+                };
+                let word = (self.layout)(t).ok_or(MISSING)?.size / 2;
+                (self.visit)(at, StaticPart::Address(*data))?;
+                (self.visit)(at + word, StaticPart::Length(len))?;
+            }
             _ => {
-                let scalar = self.scalars.next().ok_or(SHORT)?;
-                (self.visit)(at, StaticPart::Scalar(t, scalar))?;
+                let part = match self.scalars.next().ok_or(SHORT)? {
+                    Operand::Static(data) => StaticPart::Address(*data),
+                    scalar => StaticPart::Scalar(t, scalar),
+                };
+                (self.visit)(at, part)?;
             }
         }
         Ok(())

@@ -495,6 +495,7 @@ impl Verify<'_> {
                     .ok_or_else(|| format!("unknown function {id}"))?;
                 self.ty(f.pointer_type())
             }
+            Operand::Static(_) => Err("only data holds the address of a static".into()),
             Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
@@ -568,12 +569,43 @@ impl Verify<'_> {
                     self.initializer(s, *t, rest)?;
                 }
             }
+            Type::Slice(element) => {
+                let data = self.held_static(s, rest.0.next())?;
+                let len = rest.0.next().ok_or_else(|| differs(s))?;
+                let whole = match *len {
+                    Operand::U32(n) => u128::from(n),
+                    Operand::Integer { value, .. } => value.bits(),
+                    _ => return Err(differs(s)),
+                };
+                if !matches!(self.p.types[data.0], Type::Array(t, n)
+                    if t == element && u128::from(n) == whole)
+                {
+                    return Err(format!("{}: a slice is not of its whole static", s.name));
+                }
+                self.expect(self.operand(len)?, self.ty(self.p.usize_type())?)?;
+            }
+            Type::Pointer(target) => {
+                let data = self.held_static(s, rest.0.next())?;
+                self.expect(data, target)?;
+            }
             _ => {
                 let o = rest.0.next().ok_or_else(|| differs(s))?;
                 self.expect(self.operand(o)?, t)?;
             }
         }
         Ok(())
+    }
+    /// The type of the static whose address `s` holds as `o`. Its bytes never
+    /// change.
+    fn held_static(&self, s: &Static, o: Option<&Operand>) -> Result<TypeId> {
+        let Some(&Operand::Static(id)) = o else {
+            return Err(differs(s));
+        };
+        let t = self.static_ty(id)?;
+        if self.p.shared_writes(t) {
+            return Err(format!("{}: holds the address of a static mut", s.name));
+        }
+        Ok(t)
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();

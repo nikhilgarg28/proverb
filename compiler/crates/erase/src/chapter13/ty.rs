@@ -25,7 +25,7 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
     let visit = |u: &Ty| any_component(u, test);
     test(t)
         || match t {
-            Ty::Ptr { target } => visit(target),
+            Ty::Ptr { target } | Ty::Static { target } => visit(target),
             Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
             Ty::Tuple { elems, .. } => elems.iter().any(visit),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
@@ -52,6 +52,9 @@ pub enum RTy {
     Char,
     Float(u32),
     Ptr(Box<RTy>),
+    /// The address of a value in the program's data, with the length where
+    /// the value is a slice or text.
+    Static(Box<RTy>),
     Array(Box<RTy>, u64),
     Slice(Box<RTy>),
     Str,
@@ -116,6 +119,7 @@ impl fmt::Display for RTy {
             RTy::Char => f.write_str("char"),
             RTy::Float(w) => write!(f, "f{w}"),
             RTy::Ptr(t) => write!(f, "Ptr<{t}>"),
+            RTy::Static(t) => write!(f, "Static<{t}>"),
             RTy::Array(t, n) => write!(f, "[{t}; {n}]"),
             RTy::Slice(t) => write!(f, "[{t}]"),
             RTy::Str => f.write_str("str"),
@@ -423,6 +427,9 @@ impl<'p> Cx<'p> {
             Ty::Ptr { target } => Ty::Ptr {
                 target: Box::new(self.norm(target, scope, seen)),
             },
+            Ty::Static { target } => Ty::Static {
+                target: Box::new(self.norm(target, scope, seen)),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(self.norm(elem, scope, seen)),
                 len: len.clone(),
@@ -583,6 +590,7 @@ impl<'p> Cx<'p> {
             Ty::Char => RTy::Char,
             Ty::Float { width } => RTy::Float(*width),
             Ty::Ptr { target } => RTy::Ptr(Box::new(self.rty(target)?)),
+            Ty::Static { target } => RTy::Static(Box::new(self.rty(target)?)),
             Ty::Array { elem, len } => RTy::Array(Box::new(self.rty(elem)?), number(len)?),
             Ty::Const { arg } => RTy::Const(number(arg)?),
             Ty::Slice { elem } => RTy::Slice(Box::new(self.rty(elem)?)),
@@ -658,9 +666,10 @@ impl<'p> Cx<'p> {
         let t = self.close(t, &vec![]);
         let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
         match &t {
-            Ty::Ptr { target: u } | Ty::Array { elem: u, .. } | Ty::Slice { elem: u } => {
-                any(std::slice::from_ref(u))
-            }
+            Ty::Ptr { target: u }
+            | Ty::Static { target: u }
+            | Ty::Array { elem: u, .. }
+            | Ty::Slice { elem: u } => any(std::slice::from_ref(u)),
             Ty::Any { body, .. } => any(std::slice::from_ref(body)),
             Ty::Tuple { elems, .. } => any(elems),
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {

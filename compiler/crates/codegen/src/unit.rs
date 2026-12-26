@@ -297,6 +297,8 @@ fn selected_data(
                     eligible_type(*t, p, &mut layouts)?
                 }
                 Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
+                // An image links functions into its data, but no other data yet.
+                Operand::Static(_) => return None,
                 o if literal(o) => {}
                 _ => return None,
             }
@@ -812,6 +814,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
             Some(Implicit::Integer(bits, signed))
         }
         Operand::Read(_)
+        | Operand::Static(_)
         | Operand::Integer { .. }
         | Operand::U32(_)
         | Operand::Char(_)

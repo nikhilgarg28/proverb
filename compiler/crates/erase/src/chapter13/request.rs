@@ -314,6 +314,13 @@ impl<'e, 'p> LocalData<'e, 'p> {
     pub fn types(&self) -> &[super::RuntimeType] {
         &self.recipe.types
     }
+    /// The addresses of statics index these requests.
+    pub fn data_requests(&self) -> impl ExactSizeIterator<Item = DataRequest<'_, 'e, 'p>> {
+        self.recipe.statics.iter().map(|&i| DataRequest {
+            plan: self.plan,
+            item: DataRef::Static(&self.plan.cx.statics[i].decl.name),
+        })
+    }
     /// Function operands index these requests, including witness thunks
     /// and drop routines. They can be materialized in any order.
     pub fn imports(&self) -> impl ExactSizeIterator<Item = Request<'e, 'p>> + '_ {

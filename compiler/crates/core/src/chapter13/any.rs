@@ -152,6 +152,9 @@ impl Ty {
             Ty::Ptr { target } => Ty::Ptr {
                 target: one(st, target),
             },
+            Ty::Static { target } => Ty::Static {
+                target: one(st, target),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
                 len: len.clone(),
@@ -249,7 +252,9 @@ impl Ty {
     pub fn any_name(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
         let all = |ts: &[Ty]| ts.iter().any(|t| t.any_name(st, p));
         match self {
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => t.any_name(st, p),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                t.any_name(st, p)
+            }
             Ty::Array { elem, len } => len.param().is_some_and(p) || elem.any_name(st, p),
             Ty::Const { arg } => arg.param().is_some_and(p),
             Ty::Tuple { elems, .. } => all(elems),
@@ -349,9 +354,10 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
     let all = |ts: &[Ty], lvl: usize| ts.iter().any(|t| mentions_any_binder(k, lvl, t));
     match t {
         Ty::Param { name } => any_binder_depth(name).is_some_and(|d| d >= lvl && d < lvl + k),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            mentions_any_binder(k, lvl, t)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => mentions_any_binder(k, lvl, t),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             all(ts, lvl)
         }
@@ -396,6 +402,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
     match t {
         Ty::Param { name } => Some(name.clone()),
         Ty::Ptr { target } => Some(format!("Ptr<{}>", any_skeleton_at(k, target, holes)?)),
+        Ty::Static { target } => Some(format!("Static<{}>", any_skeleton_at(k, target, holes)?)),
         Ty::Slice { elem } => Some(format!("[{}]", any_skeleton_at(k, elem, holes)?)),
         Ty::Array {
             elem,
@@ -600,9 +607,10 @@ impl Kernel<'_> {
 /// including nested ones (`admissionNodes`).
 fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     match t {
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            admission_nodes(t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => admission_nodes(t, out),
         Ty::Tuple { elems, proofs } => {
             if !proofs.is_empty() {
                 out.push(t);

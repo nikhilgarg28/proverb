@@ -63,6 +63,25 @@ pub(super) enum Roots<'a> {
 enum DataSlot {
     Source(usize),
     Table(Recipe),
+    /// Already in the program.
+    Done,
+}
+
+/// The slot of the source static `id`. Batch linking reserves the slots of all
+/// of them, and a rooted request makes one for each that it reaches.
+fn source_slot(
+    roots: Roots<'_>,
+    sources: &mut FxMap<usize, usize>,
+    data: &mut Vec<DataSlot>,
+    id: usize,
+) -> usize {
+    match roots {
+        Roots::All(_) => id,
+        Roots::Selected(_) => *sources.entry(id).or_insert_with(|| {
+            data.push(DataSlot::Source(id));
+            data.len() - 1
+        }),
+    }
 }
 
 /// Workers copy the likely result. A changed mapping falls back to the
@@ -186,22 +205,9 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                         .generated_symbols
                         .insert(types.program.functions.len(), symbol);
                 }
-                let source_slot = |id| match roots {
-                    Roots::All(_) => id,
-                    Roots::Selected(_) => *sources.entry(id).or_insert_with(|| {
-                        let slot = data.len();
-                        data.push(DataSlot::Source(id));
-                        slot
-                    }),
-                };
-                match types.function(
-                    function.into(),
-                    l,
-                    function_prefix,
-                    map,
-                    &table_map,
-                    source_slot,
-                ) {
+                match types.function(function.into(), l, function_prefix, map, &table_map, |id| {
+                    source_slot(roots, &mut sources, &mut data, id)
+                }) {
                     Ok((f, slots, reused)) => {
                         retain(metadata, slots, reused);
                         types.program.functions.push(f);
@@ -215,16 +221,27 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     if let Some(e) = link_error {
         return Err(e);
     }
-    for slot in data {
-        let recipe = match slot {
+    // The data of a static can hold the address of another one, which a rooted
+    // request then reaches too.
+    let mut next = 0;
+    while next < data.len() {
+        let recipe = match std::mem::replace(&mut data[next], DataSlot::Done) {
             DataSlot::Table(recipe) => recipe,
             DataSlot::Source(i) => data::source(cx, &cx.statics[i])?,
+            DataSlot::Done => unreachable!("each slot is written once"),
         };
+        next += 1;
         let mut item = recipe.item;
         item.ty = types.runtime(&recipe.types[item.ty.0])?;
         for word in &mut item.init {
-            if let Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) = word {
-                *t = types.runtime(&recipe.types[t.0])?;
+            match word {
+                Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                    *t = types.runtime(&recipe.types[t.0])?;
+                }
+                Operand::Static(i) => {
+                    *i = source_slot(roots, &mut sources, &mut data, recipe.statics[*i]);
+                }
+                _ => {}
             }
         }
         types.program.statics.push(item);
@@ -267,6 +284,9 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Char => Ty::Char,
         RTy::Float(w) => Ty::Float { width: *w },
         RTy::Ptr(t) => Ty::Ptr {
+            target: Box::new(to_ty(t)),
+        },
+        RTy::Static(t) => Ty::Static {
             target: Box::new(to_ty(t)),
         },
         RTy::Array(t, n) => Ty::Array {
@@ -464,6 +484,14 @@ impl<'a, 'p> Types<'a, 'p> {
             RTy::Const(_) => return Err(unsupported("a const argument where a type is needed")),
             RTy::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTy::Ptr(e) => Type::Pointer(self.runtime(e)?),
+            RTy::Static(e) => match **e {
+                RTy::Slice(_) | RTy::Str => return self.id(e),
+                // a value with no run-time part has the address of no bytes
+                _ => {
+                    let target = self.id(e)?.unwrap_or_else(|| self.node(Type::Unit));
+                    Type::Pointer(target)
+                }
+            },
             RTy::Array(e, n) => Type::Array(self.runtime(e)?, *n),
             RTy::Slice(e) => Type::Slice(self.runtime(e)?),
             RTy::Str => Type::Slice(self.node(Type::Integer {
@@ -919,7 +947,7 @@ pub(super) fn too_large(args: &[Ty]) -> bool {
         *size -= 1;
         let mut part = |t: &Ty| fits(t, depth - 1, size);
         match t {
-            Ty::Ptr { target } => part(target),
+            Ty::Ptr { target } | Ty::Static { target } => part(target),
             Ty::Any { body, .. } => part(body),
             Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
             Ty::Tuple { elems, .. } => elems.iter().all(part),
