@@ -3338,6 +3338,14 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             InstanceUse::Lends(target, parts) => {
                 concrete |= lends_dynamic_parts(cx, target, &parts);
             }
+            // What the pointer points to takes its arguments as its own
+            // types say. A shared body knows only an address for them.
+            InstanceUse::Pointer(local, declared) => {
+                let params = sig.params.iter().filter(|(x, _)| Some(x.as_str()) == local);
+                let mut types = params.map(|(_, (_, t))| t).chain(declared).peekable();
+                // the type of a borrowed place is not written
+                concrete |= types.peek().is_none() || types.any(mentions_param);
+            }
             InstanceUse::TraitValue(..) => {}
         }
     }

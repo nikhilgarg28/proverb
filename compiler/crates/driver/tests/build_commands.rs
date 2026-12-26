@@ -13983,6 +13983,45 @@ fn main() -> u32 {
 }
 
 #[test]
+fn generic_functions_call_pointers_whose_types_name_their_parameters() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic_pointers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Job<T> { step: fn(&mut T, &u32) -> u32 }
+
+fn through<T>(ctx: &mut T, n: &u32, f: fn(&mut T, &u32) -> u32) -> u32 { f(&mut ctx, &n) }
+fn field<T>(ctx: &mut T, n: &u32, job: &Job<T>) -> u32 { (job.step)(&mut ctx, &n) }
+fn value<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }
+
+fn keep(ctx: &mut u64, n: &u32) -> u32 { ctx = 4u64; n }
+fn both(ctx: &mut (u8, u32), n: &u32) -> u32 { ctx.0 = 1u8; ctx.1.wrapping_add(n) }
+fn half(x: u64) -> u8 { if x == 4u64 { 2u8 } else { 0u8 } }
+
+fn main() -> u32 {
+    let mut x = 3u64;
+    let mut pair = (0u8, 30u32);
+    let n = 5u32;
+    let job = Job { step: both };
+    let a = through(&mut x, &n, keep);
+    let b = field(&mut pair, &n, &job);
+    let c = value(x, half);
+    if pair.0 == 1u8 && c == 2u8 { a.wrapping_add(b).wrapping_add(2u32) } else { 0u32 }
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            let code = out.status.code();
+            assert_eq!(code, Some(42), "{backend} {profile}: {}", text(&out));
+        }
+    }
+}
+
+#[test]
 fn callback_loans_nested_groups_across_backends() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

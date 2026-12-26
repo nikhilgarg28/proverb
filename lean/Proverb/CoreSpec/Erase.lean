@@ -1189,12 +1189,46 @@ def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
     | .ok members => members.any fun m => (m.2.ret matches .places _)
     | .error _ => false
 
+/-- The statements of a body, each with all that follow it. -/
+partial def statements (s : Stmt KTm KTy) : List (Stmt KTm KTy) :=
+  s :: match s with
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s
+  | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
+  | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .openAny _ _ _ _ s => statements s
+  | .case _ _ arms => arms.flatMap fun a => statements a.2.2
+  | .casePlace _ _ _ arms => arms.flatMap fun a => statements a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => statements b ++ statements s
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
+
+/-- The local that a place is in, if it is in one. -/
+def placeLocal : Place KTm KTy → Option String
+  | .loc x => some x
+  | .stat _ => none
+  | .field p _ | .elem p _ _ | .range p _ _ _ | .payload p _ | .anyPayload p => placeLocal p
+
+/-- Whether the body calls a pointer that is, or lies in, a local whose type
+mentions a type parameter. What the pointer points to takes its arguments as
+their own types say, and a shared body knows only an address for them. -/
+def callsDynamicPointer (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Bool :=
+  let ss := statements body
+  let types := sig.params.map (fun (x, _, t) => (x, t)) ++
+    ss.filterMap fun | .var x t _ => some (x, t) | _ => none
+  ss.any fun
+    | .assign _ (.callPtr (.copy p) _) _ | .assign _ (.callPtr (.move p) _) _ =>
+      (placeLocal p).any fun x =>
+        let types := types.filter (·.1 == x)
+        -- the type of a borrowed place is not written
+        types.isEmpty || types.any (mentionsParam ·.2)
+    | _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
 given its value. A declaration without a body has only its declared
 ABI, so there is no shared definition to call. A body that writes a type
 which is refused (`rty`) is specialized too, since a shared one need not
-lay it out. Intrinsics lower directly.
+lay it out, and so is one that calls a pointer of a type it does not know
+(`callsDynamicPointer`). Intrinsics lower directly.
 Propagate these constraints and missing member tables to a fixed point
 along calls that would need the callee's shared body, those that ending a
 value of a type the function writes makes included. -/
@@ -1213,7 +1247,9 @@ partial def forcedSpecialize : List String :=
         sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
     else match P.bodies.lookup n with
       | none => some n
-      | some b => if (sigTys sig ++ stmtTys b).any (misaligned P) then some n else none
+      | some b =>
+        if (sigTys sig ++ stmtTys b).any (misaligned P) || callsDynamicPointer sig b then some n
+        else none
   go required
 
 /-- The structs and enums of the program, as they are first met. -/
