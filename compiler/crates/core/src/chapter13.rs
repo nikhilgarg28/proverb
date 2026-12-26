@@ -1934,7 +1934,7 @@ impl Program {
         let mut out = self.without_body_terms(st);
         logic.with_store(st, |env| {
             for d in &mut out.definitions {
-                if env.is_proposition(&d.r#type)? {
+                if env.is_proof(d)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }
