@@ -21,3 +21,5 @@ use "stdlib.h" { fn abs(x: i32) -> i32; }
 pub import c "stdlib.h" { fn abs(x: i32) -> i32; }
 
 import c { fn abs(x: i32) -> i32; }
+
+pub import "stdlib.h" { fn abs(x: i32) -> i32; }
