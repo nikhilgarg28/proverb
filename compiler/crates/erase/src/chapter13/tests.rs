@@ -48,6 +48,7 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::Destruct { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
+        | S::Address { rest, .. }
         | S::SelectVal { rest, .. }
         | S::Asm { rest, .. }
         | S::Branch { rest, .. }

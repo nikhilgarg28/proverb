@@ -783,6 +783,13 @@ impl Verify<'_> {
                 self.pointer(o)?;
                 self.ty(Type::Bool)
             }
+            Value::PointerAddress(o) => {
+                self.pointer(o)?;
+                self.ty(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                })
+            }
             Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;
@@ -994,7 +1001,14 @@ impl Verify<'_> {
                             }
                         }
                         for m in &asm.memory {
-                            self.place(&m.place)?;
+                            match m {
+                                AsmMemory::Place { place, .. } => {
+                                    self.place(place)?;
+                                }
+                                AsmMemory::Address { ty, .. } => {
+                                    self.p.types.get(ty.0).ok_or("unknown type")?;
+                                }
+                            }
                         }
                     }
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {

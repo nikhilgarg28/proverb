@@ -3,7 +3,9 @@ mod asm;
 mod entry;
 mod foreign;
 pub mod native_layout;
-pub use asm::{ASM_SLOT_BYTES, AsmFrame, AsmSlot, asm_blocks, operand_size};
+pub use asm::{
+    ASM_SLOT_BYTES, AsmFrame, AsmOperand, AsmSlot, address_operand, asm_blocks, operand_size,
+};
 pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
 mod unit;
 mod verify;

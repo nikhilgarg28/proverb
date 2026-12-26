@@ -3,7 +3,7 @@
 mod emit;
 mod foreign;
 pub use foreign::{header, header_prepared, namespace_types};
-use proverb_codegen::{native_layout, operand_size};
+use proverb_codegen::{address_operand, native_layout, operand_size};
 use proverb_erase::*;
 use std::fmt::Write;
 

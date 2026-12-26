@@ -466,6 +466,8 @@ pub enum Value {
     TryAlloc(Operand, Operand),
     /// Test the raw result before constructing the success variant.
     IsNull(Operand),
+    /// The address in a pointer, a `u64` (`core.rval.addr`).
+    PointerAddress(Operand),
     /// The null pointer, which no source `Ptr` is (`types.ptr`): a variant
     /// of an enum stored as a pointer ([`Program::nullable`]).
     NullPtr,
@@ -533,12 +535,16 @@ pub struct Asm {
     pub registers: Vec<AsmRegister>,
     pub memory: Vec<AsmMemory>,
 }
-/// A place that the lines of an asm block read in memory, and may write
-/// (`core.asm.mem`). A line has `{n}` for the place `n` ([`Asm::text`]).
+/// An operand in memory of an asm block. A line has `{n}` for the operand `n`
+/// ([`Asm::text`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct AsmMemory {
-    pub place: Place,
-    pub written: bool,
+pub enum AsmMemory {
+    /// A place that the lines read, and may write (`core.asm.mem`).
+    Place { place: Place, written: bool },
+    /// The memory at an address as the assembler writes it, for a value of
+    /// the type (`core.asm.mem.at`). A block with one may read and write any
+    /// memory whose address the program has taken.
+    Address { text: String, ty: TypeId },
 }
 impl Asm {
     /// A line with each place in memory as `operand` writes it, and what is
@@ -629,7 +635,7 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::IsNull(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::IsNull(o) | Value::PointerAddress(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
@@ -678,7 +684,12 @@ macro_rules! globals {
                         if let Some(p) = &$($m)? r.input { place(p, &mut visit)?; }
                         if let Some(p) = &$($m)? r.output { place(p, &mut visit)?; }
                     }
-                    for m in &$($m)? asm.memory { place(&$($m)? m.place, &mut visit)?; }
+                    for m in &$($m)? asm.memory {
+                        match m {
+                            AsmMemory::Place { place: p, .. } => place(p, &mut visit)?,
+                            AsmMemory::Address { ty, .. } => visit(GlobalRef::Type(ty))?,
+                        }
+                    }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
                 | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
@@ -714,6 +725,7 @@ impl Stmt {
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
                 | Value::IsNull(o)
+                | Value::PointerAddress(o)
                 | Value::ArrayRepeat(o) => visit(o),
                 Value::Prim(_, _, a, b)
                 | Value::Offset(a, b)

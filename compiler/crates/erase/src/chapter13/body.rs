@@ -116,6 +116,9 @@ struct Fx<'a, 'p> {
     next_label: usize,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
+    /// The local that holds each pointer named for a place, where the
+    /// program uses its address at run time (`core.rval.addr`).
+    pointers: FxMap<String, LocalId>,
     /// Witnesses are local to an open, never hoisted to the prologue.
     opened: Vec<shared::Opened>,
     /// The type parameters a shared body keeps, whose bounds may fix their
@@ -246,6 +249,7 @@ impl Fx<'_, '_> {
                 .get(x)
                 .ok_or_else(|| unsupported("a name bound by no statement"))?
                 .as_place(),
+            c::Place::ElemAt { .. } => return Err(unsupported("an index that is a term")),
             c::Place::Stat { x } => {
                 let i = *self
                     .cx
@@ -1514,6 +1518,11 @@ impl Fx<'_, '_> {
                 ..
             } => return self.package(t, witnesses, evidence, o),
             c::RVal::Term { .. } => None,
+            c::RVal::Addr { q } => {
+                let l =
+                    *(self.pointers.get(q)).ok_or_else(|| unsupported("the address of a place"))?;
+                Some(Value::PointerAddress(Operand::Read(Place::local(l))))
+            }
             // the type a transport changes differs only in logical
             // indices, which erasure drops: the value is the same
             c::RVal::Use { o } | c::RVal::Transport { o, .. } => self.operand(o)?.map(Value::Use),
@@ -1842,6 +1851,16 @@ impl Fx<'_, '_> {
                 // `clear p` (RFC 0032) ends a plain value: no run-time effect.
                 | c::Stmt::Clear { rest, .. }
                 | c::Stmt::Bind { rest, .. } => rest,
+                c::Stmt::Address { q, p, rest, .. } => {
+                    if asm::uses_address(q, rest) {
+                        if asm.is_some() {
+                            return Err(unsupported("an address taken in asm code"));
+                        }
+                        self.name_pointer(q, p)?;
+                        self.flush(start, out);
+                    }
+                    rest
+                }
                 c::Stmt::Release { x, rest, .. } => {
                     self.names.remove(x);
                     rest
@@ -2552,6 +2571,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             next_label: 0,
             shared: None,
             opened: vec![],
+            pointers: FxMap::default(),
             scope: vec![],
             params: vec![],
             evs: EvSubst::new(),

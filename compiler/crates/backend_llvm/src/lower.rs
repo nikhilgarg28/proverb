@@ -3,7 +3,7 @@
 //! promote eligible storage without weakening the checked runtime operations.
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
-    ASM_SLOT_BYTES, AsmFrame, AsmSlot, Binding, Prepared, Result,
+    ASM_SLOT_BYTES, AsmFrame, AsmOperand, AsmSlot, Binding, Prepared, Result, address_operand,
     native_layout::{Layout, align},
     operand_size,
 };
@@ -33,32 +33,50 @@ struct Lower<'a> {
     locals: Vec<String>,
     loops: HashMap<usize, (String, String)>,
 }
+/// A piece of a line in an LLVM assembler string.
+fn escaped(text: &str) -> String {
+    let escape = |c| match c {
+        '$' => "$$".to_owned(),
+        '"' | '\\' => format!("\\{:02X}", c as u32),
+        c => c.to_string(),
+    };
+    text.chars().map(escape).collect()
+}
+
 /// The lines of an asm block as an LLVM assembler string: `$` names an
 /// operand of it, and a character of a string literal may need an escape.
 /// The places in memory are in the operands from `first` on.
-fn assembler(lines: &[String], memory: &[InFrame], first: usize) -> String {
+fn assembler(lines: &[String], memory: &[InMemory], first: usize) -> String {
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate() {
         if i > 0 {
             out.push_str("\\0A");
         }
-        out.push_str(&Asm::text(
-            line,
-            |text| {
-                let escape = |c| match c {
-                    '$' => "$$".to_owned(),
-                    '"' | '\\' => format!("\\{:02X}", c as u32),
-                    c => c.to_string(),
-                };
-                text.chars().map(escape).collect()
-            },
-            |n| {
-                let InFrame { at, size, .. } = memory[n];
-                format!("{} {at}${{{}}}", operand_size(size), first + n)
-            },
-        ));
+        out.push_str(&Asm::text(line, escaped, |n| match &memory[n] {
+            InMemory::Frame(InFrame { at, size, .. }) => {
+                let operand = first + memory[..n].iter().filter(|m| m.frame().is_some()).count();
+                format!("{} {at}${{{operand}}}", operand_size(*size))
+            }
+            InMemory::Address(text) => escaped(text),
+        }));
     }
     out
+}
+
+/// An operand in memory of an asm block.
+enum InMemory {
+    Frame(InFrame),
+    /// The memory at an address, as the assembler writes it.
+    Address(String),
+}
+
+impl InMemory {
+    fn frame(&self) -> Option<&InFrame> {
+        match self {
+            InMemory::Frame(m) => Some(m),
+            InMemory::Address(_) => None,
+        }
+    }
 }
 
 /// A place in memory that an asm block names: a whole object of the frame, and
@@ -73,6 +91,7 @@ struct InFrame {
     object_size: u32,
     at: u32,
     size: u32,
+    written: bool,
 }
 
 /// The one LLVM instruction that an asm block is (`asm.exact`).
@@ -85,7 +104,7 @@ struct AsmCall<'a> {
 
 impl<'a> AsmCall<'a> {
     /// `arguments` are the values of the registers that have an input.
-    fn new(asm: &'a Asm, arguments: &[String], memory: &[InFrame]) -> Self {
+    fn new(asm: &'a Asm, arguments: &[String], memory: &[InMemory]) -> Self {
         let changed = || asm.registers.iter().filter(|r| r.changed);
         // A changed register with neither value is only overwritten. One
         // that goes in and is changed has to be an output as well, for LLVM
@@ -97,7 +116,8 @@ impl<'a> AsmCall<'a> {
             outputs.iter().map(|r| format!("={{{}}}", r.name)).collect();
         // A place in memory that is written is read as well: an instruction
         // may write it in part, or not at all.
-        let written = || asm.memory.iter().zip(memory).filter(|(m, _)| m.written);
+        let places = || memory.iter().filter_map(InMemory::frame);
+        let written = || places().filter(|m| m.written);
         constraints.extend(written().map(|_| "=*m".to_owned()));
         for r in asm.registers.iter().filter(|r| r.input.is_some()) {
             constraints.push(match outputs.iter().position(|o| o.name == r.name) {
@@ -106,12 +126,16 @@ impl<'a> AsmCall<'a> {
             });
         }
         let first_in_memory = constraints.len();
-        constraints.extend(memory.iter().map(|_| "*m".to_owned()));
+        constraints.extend(places().map(|_| "*m".to_owned()));
         constraints.extend(
             changed()
                 .filter(|r| r.input.is_none() && r.output.is_none())
                 .map(|r| format!("~{{{}}}", r.name)),
         );
+        // The instructions may use any memory whose address the program took.
+        if places().count() < memory.len() {
+            constraints.push("~{memory}".to_owned());
+        }
         constraints.extend(["dirflag", "fpsr", "flags"].map(|f| format!("~{{{f}}}")));
         let ty = match outputs.len() {
             0 => "void".to_owned(),
@@ -120,9 +144,9 @@ impl<'a> AsmCall<'a> {
         };
         let place = |m: &InFrame| format!("ptr elementtype([{} x i8]) {}", m.object_size, m.object);
         let arguments: Vec<_> = written()
-            .map(|(_, m)| place(m))
+            .map(place)
             .chain(arguments.iter().map(|v| format!("i64 {v}")))
-            .chain(memory.iter().map(place))
+            .chain(places().map(place))
             .collect();
         let text = format!(
             "call {ty} asm sideeffect inteldialect \"{}\", \"{}\"({}) nounwind",
@@ -160,25 +184,37 @@ pub(crate) fn asm_function(symbol: &str, frame: &AsmFrame<'_>) -> String {
         format!("  call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {size}, i1 false)\n")
     };
     let mut memory = vec![];
-    for (i, slot) in frame.memory.iter().enumerate() {
-        let AsmSlot { at, size, align } = slot;
+    for (i, m) in frame.memory.iter().enumerate() {
+        let (slot, written) = match m {
+            AsmOperand::Copied { slot, written } => (slot, *written),
+            AsmOperand::Address(text) => {
+                memory.push(InMemory::Address(text.clone()));
+                continue;
+            }
+        };
+        let AsmSlot { at, size, align } = *slot;
         out.push_str(&format!("  %m{i} = alloca [{size} x i8], align {align}\n"));
         out.push_str(&format!(
             "  %c{i} = getelementptr i8, ptr %frame, i64 {at}\n"
         ));
-        out.push_str(&copy(&format!("%m{i}"), &format!("%c{i}"), *size));
-        memory.push(InFrame {
+        out.push_str(&copy(&format!("%m{i}"), &format!("%c{i}"), size));
+        memory.push(InMemory::Frame(InFrame {
             object: format!("%m{i}"),
-            object_size: *size,
+            object_size: size,
             at: 0,
-            size: *size,
-        });
+            size,
+            written,
+        }));
     }
     let call = AsmCall::new(asm, &arguments, &memory);
     let result = if call.outputs.is_empty() { "" } else { "%r = " };
     out.push_str(&format!("  {result}{}\n", call.text));
-    for (i, (m, slot)) in asm.memory.iter().zip(&frame.memory).enumerate() {
-        if m.written {
+    for (i, m) in frame.memory.iter().enumerate() {
+        if let AsmOperand::Copied {
+            slot,
+            written: true,
+        } = m
+        {
             out.push_str(&copy(&format!("%c{i}"), &format!("%m{i}"), slot.size));
         }
     }
@@ -210,7 +246,15 @@ impl Lower<'_> {
             .map(|p| self.operand(&Operand::Read(p.clone())).v)
             .collect();
         let memory: Vec<_> = (asm.memory.iter())
-            .map(|m| self.in_frame(&m.place))
+            .map(|m| match m {
+                AsmMemory::Place { place, written } => {
+                    InMemory::Frame(self.in_frame(place, *written))
+                }
+                AsmMemory::Address { text, ty } => {
+                    let bytes = self.layouts[ty.0].size;
+                    InMemory::Address(address_operand(&asm.arch, text, bytes))
+                }
+            })
             .collect();
         let call = AsmCall::new(asm, &arguments, &memory);
         if call.outputs.is_empty() {
@@ -230,7 +274,7 @@ impl Lower<'_> {
     /// Where a place that instructions name is in the frame. Core has checked
     /// that it is part of a variable, at offsets that are known
     /// (`core.asm.mem`).
-    fn in_frame(&self, p: &Place) -> InFrame {
+    fn in_frame(&self, p: &Place, written: bool) -> InFrame {
         let Root::Local(l) = p.root else {
             unreachable!("a static in an asm block")
         };
@@ -252,6 +296,7 @@ impl Lower<'_> {
             object_size,
             at,
             size: self.layouts[ty.0].size,
+            written,
         }
     }
     fn id(&mut self) -> String {
@@ -764,6 +809,13 @@ impl Lower<'_> {
                 Val {
                     ty: expected,
                     v: self.expr(format!("zext i1 {null} to i8")),
+                }
+            }
+            Value::PointerAddress(o) => {
+                let p = self.operand(o).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("ptrtoint ptr {p} to i64")),
                 }
             }
             Value::TryAlloc(size, align) => {

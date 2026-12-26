@@ -56,20 +56,31 @@ impl Emit<'_> {
             false => native_layout::layouts(self.p).expect("the program has been laid out"),
         };
         for (n, m) in asm.memory.iter().enumerate() {
+            let (p, written) = match m {
+                AsmMemory::Place { place, written } => (place, *written),
+                AsmMemory::Address { text, ty } => {
+                    operands.push(address_operand(&asm.arch, text, layouts[ty.0].size));
+                    // the instructions may use any memory that has an address
+                    if !clobbers.iter().any(|c| c == "\"memory\"") {
+                        clobbers.push("\"memory\"".into());
+                    }
+                    continue;
+                }
+            };
             let Some(register) = free.next() else {
                 self.line("#error \"asm code that leaves no register for a place in memory\"");
                 break;
             };
-            let place = self.place(&m.place);
+            let place = self.place(p);
             self.line(format!(
                 "register void *pv_m{n} __asm__(\"{register}\") = (void *)&{place};"
             ));
             inputs.push(format!("\"r\"(pv_m{n})"));
-            match m.written {
+            match written {
                 true => outputs.push(format!("\"+m\"({place})")),
                 false => inputs.push(format!("\"m\"({place})")),
             }
-            let size = layouts[self.p.place_ty(self.f, &m.place).0].size;
+            let size = layouts[self.p.place_ty(self.f, p).0].size;
             operands.push(format!("{} [{register}]", operand_size(size)));
         }
         let x86 = asm.arch == "x86_64";
@@ -402,6 +413,7 @@ impl Emit<'_> {
                 format!("pv_slot({}, {})", self.operand(size), self.operand(align))
             }
             Value::IsNull(o) => format!("(({}) == NULL)", self.operand(o)),
+            Value::PointerAddress(o) => format!("((uint64_t)(uintptr_t)({}))", self.operand(o)),
             Value::TryAlloc(size, align) => {
                 let size = self.operand(size);
                 let align = self.operand(align);

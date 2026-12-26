@@ -5,6 +5,12 @@
 
 use super::*;
 
+const U8: Ty = Ty::Int {
+    width: 8,
+    signed: false,
+    size: false,
+};
+
 /// How a piece of a block's text ends.
 #[derive(Clone, Copy)]
 pub(super) enum Exit<'s> {
@@ -99,6 +105,7 @@ fn route(mut s: &c::Stmt) -> Option<Vec<usize>> {
             }
             c::Stmt::LetE { rest, .. }
             | c::Stmt::Bind { rest, .. }
+            | c::Stmt::Address { rest, .. }
             | c::Stmt::Unpack { rest, .. }
             | c::Stmt::Destruct { rest, .. }
             | c::Stmt::Pack { rest, .. }
@@ -122,6 +129,7 @@ fn way_into(mut s: &c::Stmt) -> Option<&str> {
             c::Stmt::Jump { j, .. } => return Some(j),
             c::Stmt::LetE { rest, .. }
             | c::Stmt::Bind { rest, .. }
+            | c::Stmt::Address { rest, .. }
             | c::Stmt::Unpack { rest, .. }
             | c::Stmt::Destruct { rest, .. }
             | c::Stmt::Pack { rest, .. }
@@ -141,6 +149,15 @@ fn way_into(mut s: &c::Stmt) -> Option<&str> {
     }
 }
 
+/// Whether the code takes the address of `q` at run time (`core.rval.addr`).
+pub(super) fn uses_address(q: &str, s: &c::Stmt) -> bool {
+    let mut found = false;
+    c::erase::statements(s, |s, _| {
+        found |= matches!(s, c::Stmt::Assign { r: c::RVal::Addr { q: r }, .. } if r == q);
+    });
+    found
+}
+
 impl<'s> Block<'s> {
     /// The storage of a local ends in the block. Each path to the end of the
     /// block may say so.
@@ -148,6 +165,12 @@ impl<'s> Block<'s> {
         if !self.ended.contains(&l) {
             self.ended.push(l);
         }
+    }
+
+    /// The operand of a line for a new operand of the block in memory.
+    fn operand(&mut self, m: AsmMemory) -> String {
+        self.memory.push(m);
+        format!("{{{}}}", self.memory.len() - 1)
     }
 
     /// The piece the chain is in is done.
@@ -275,6 +298,91 @@ impl<'p> Fx<'_, 'p> {
         Err(unsupported("a register that holds nothing"))
     }
 
+    /// The type of a place, whatever its indices are.
+    fn type_at(&mut self, p: &c::Place) -> Result<Ty> {
+        Ok(match p {
+            c::Place::ElemAt { p, .. } => match self.type_at(p)? {
+                Ty::Array { elem, .. } | Ty::Slice { elem } => *elem,
+                Ty::Str => U8,
+                _ => return Err(unsupported("an element of a place that has none")),
+            },
+            c::Place::Field { p, f } => {
+                let found = match self.type_at(p)? {
+                    Ty::Tuple { elems, .. } => elems.get(tuple_index(f)?).cloned(),
+                    t => {
+                        let mut fields = self.cx.struct_fields(&t)?.into_iter();
+                        fields.find(|(name, _)| name == f).map(|(_, t)| t)
+                    }
+                };
+                found.ok_or_else(|| unsupported("a field of a place that has none"))?
+            }
+            p => match self.place(p)? {
+                PlaceL::Whole(_, t) => t,
+                _ => return Err(unsupported("an operand in memory that is not whole")),
+            },
+        })
+    }
+
+    /// An address as the assembler of `arch` writes it (`core.asm.mem.at`).
+    fn address_text(&mut self, arch: &str, a: &c::MemAddr) -> Result<String> {
+        let mut name = |o: &c::Operand| {
+            let c::Operand::Copy { p } = o else {
+                return Err(unsupported("a part of an address that is no register"));
+            };
+            let Some(x) = p.register_root() else {
+                return Err(unsupported("a part of an address that is no register"));
+            };
+            Ok(self.register(x)?.name.clone())
+        };
+        let base = name(&a.base)?;
+        let index = match &a.index {
+            Some((o, k)) => Some((name(o)?, *k)),
+            None => None,
+        };
+        let n = a.disp;
+        Ok(match (arch, index) {
+            ("x86_64", Some((_, 16))) => return Err(unsupported("a scale of 16 on x86-64")),
+            ("x86_64", index) => {
+                let index = index.map_or(String::new(), |(x, k)| format!(" + {x}*{k}"));
+                let disp = match n {
+                    0 => String::new(),
+                    n if n < 0 => format!(" - {}", n.unsigned_abs()),
+                    n => format!(" + {n}"),
+                };
+                format!("[{base}{index}{disp}]")
+            }
+            ("aarch64", None) if n == 0 => format!("[{base}]"),
+            ("aarch64", None) => format!("[{base}, #{n}]"),
+            ("aarch64", Some(_)) if n != 0 => {
+                return Err(unsupported(
+                    "an index and a constant in one address on aarch64",
+                ));
+            }
+            ("aarch64", Some((x, 1))) => format!("[{base}, {x}]"),
+            ("aarch64", Some((x, k))) => format!("[{base}, {x}, lsl #{}]", k.ilog2()),
+            _ => return Err(unsupported("an address of this architecture")),
+        })
+    }
+
+    /// Name the address of the place `p`, which the program uses at run time,
+    /// for the pointer `q`. A slice's is that of its elements.
+    pub(super) fn name_pointer(&mut self, q: &str, p: &c::Place) -> Result<()> {
+        let PlaceL::Whole(path, t) = self.place(p)? else {
+            return Err(unsupported("the address of a place that is not whole"));
+        };
+        let first = |p: Place| p.element(Index::Literal(0));
+        let (path, t) = match t {
+            Ty::Slice { elem } | Ty::Array { elem, .. } => (first(path), *elem),
+            Ty::Str => (first(path), U8),
+            t => (path, t),
+        };
+        let t = self.rty(&t)?;
+        let l = self.temp(RTy::Ptr(Box::new(t)));
+        self.emit(Stmt::Assign(Place::local(l), Value::Address(path)));
+        self.pointers.insert(q.to_owned(), l);
+        Ok(())
+    }
+
     /// An operand as the assembler writes it: a register's name, or a
     /// constant in decimal (`asm.operand`), or a place in memory by its
     /// number ([`AsmMemory`]).
@@ -288,24 +396,33 @@ impl<'p> Fx<'_, 'p> {
                 // One place is the operand of all lines that name it, so what
                 // one of them writes is there for the next. A part of a place
                 // would be an operand of its own.
-                let overlaps = |e: &AsmMemory| {
-                    let (a, b) = (&e.place, &place);
-                    a != b && a.root == b.root && a.path.iter().zip(&b.path).all(|(x, y)| x == y)
-                };
-                if b.memory.iter().any(overlaps) {
-                    return Err(unsupported(
-                        "a place in memory and a part of it in one block",
-                    ));
-                }
-                let n = match b.memory.iter().position(|e| e.place == place) {
-                    Some(n) => n,
-                    None => {
-                        b.memory.push(AsmMemory { place, written });
-                        b.memory.len() - 1
+                for (n, e) in b.memory.iter_mut().enumerate() {
+                    let AsmMemory::Place {
+                        place: listed,
+                        written: w,
+                    } = e
+                    else {
+                        continue;
+                    };
+                    if *listed == place {
+                        *w |= written;
+                        return Ok(format!("{{{n}}}"));
                     }
-                };
-                b.memory[n].written |= written;
-                return Ok(format!("{{{n}}}"));
+                    let mut steps = listed.path.iter().zip(&place.path);
+                    if listed.root == place.root && steps.all(|(x, y)| x == y) {
+                        return Err(unsupported(
+                            "a place in memory and a part of it in one block",
+                        ));
+                    }
+                }
+                return Ok(b.operand(AsmMemory::Place { place, written }));
+            }
+            CArg::MemAt { p, at, .. } => {
+                let t = self.type_at(p)?;
+                let text = self.address_text(b.arch, at)?;
+                let t = self.rty(&t)?;
+                let ty = self.type_id(t);
+                return Ok(b.operand(AsmMemory::Address { text, ty }));
             }
             CArg::Mut { p } | CArg::Shr { p } => p,
             CArg::Val {

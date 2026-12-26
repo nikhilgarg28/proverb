@@ -3,7 +3,7 @@ use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
-use proverb_codegen::{ASM_SLOT_BYTES, AsmFrame, Binding, Result};
+use proverb_codegen::{ASM_SLOT_BYTES, AsmFrame, AsmOperand, Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
@@ -153,16 +153,25 @@ impl Lower<'_, '_> {
             let flags = MemFlagsData::new();
             self.b.ins().store(flags, value, frame, at(i));
         }
-        for (m, slot) in asm.memory.iter().zip(&shape.memory) {
-            let (address, _) = self.place(&m.place);
+        // the memory at an address is used where it is
+        let copies = || {
+            (asm.memory.iter().zip(&shape.memory)).filter_map(|m| match m {
+                (AsmMemory::Place { place, written }, AsmOperand::Copied { slot, .. }) => {
+                    Some((place, *written, slot))
+                }
+                _ => None,
+            })
+        };
+        for (place, _, slot) in copies() {
+            let (address, _) = self.place(place);
             let copy = self.b.ins().iadd_imm_u(frame, i64::from(slot.at));
             self.copy(copy, address, slot.size);
         }
         let decl = self.shared.asm[&shape.symbol()].clone();
         self.raw_call(&decl, &[frame]);
-        for (m, slot) in asm.memory.iter().zip(&shape.memory) {
-            if m.written {
-                let (address, _) = self.place(&m.place);
+        for (place, written, slot) in copies() {
+            if written {
+                let (address, _) = self.place(place);
                 let copy = self.b.ins().iadd_imm_u(frame, i64::from(slot.at));
                 self.copy(address, copy, slot.size);
             }
@@ -1289,6 +1298,11 @@ impl Lower<'_, '_> {
                     value: self.b.ins().icmp_imm_s(IntCC::Equal, p, 0),
                 }
             }
+            // a pointer is its address
+            proverb_erase::Value::PointerAddress(o) => Value {
+                ty: expected,
+                value: self.operand(o).value,
+            },
             proverb_erase::Value::TryAlloc(size, align) => {
                 let imports = self
                     .shared
