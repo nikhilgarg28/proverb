@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may a load read a pointer that may be absent, with 0 for `None`?",
+  "spec": [
+    "asm.mem.right",
+    "core.asm.mem.ptr",
+    "mem.addr"
+  ],
+  "rfc": "0158",
+  "issue": "issues/asm-pointers-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov;\nstruct Node { value: u64, next: Option<Ptr<Node>> }\nfn next_address(n: &Node) -> (r: u64)\n    gives(@(r === n.next.addr()))\n{\n    asm x86_64 [rdi = n.next.ptr()] {\n        mov(&mut rax, rdi.mem(&n.next));\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

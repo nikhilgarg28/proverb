@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-26
 
+### Pointers in memory in asm code (RFC 0158, accepted, not built)
+
+- The core gets a form for loading a pointer from memory, where the register gets its `addr()`, and for
+  `rax.ptr(p)`, which takes a pointer out of a register ([chapter 158](spec/158-proposed-asm-pointers.md)).
+
 ### Threads and shared memory (RFC 0134, accepted, not built)
 
 - `spawn` starts a thread with what its closure lists, and every thread is joined (`thread.start`, `thread.join`).
