@@ -1,0 +1,14 @@
+{
+  "question": "Can a static be an array of locks, or a struct with locks and numbers of different sizes?",
+  "spec": [
+    "static.shared",
+    "static.shared.globals"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Mutex, Relaxed};\n\nstruct Log { lines: u64, last: u8 }\nstruct Shard { log: Mutex<Log>, hits: Atomic<u8>, bytes: Atomic<u64> }\n\nstatic SHARDS: [Shard; 2] = [\n    Shard { log: Log { lines: 0, last: 1 }, hits: 0, bytes: 0 },\n    Shard { log: Log { lines: 0, last: 2 }, hits: 0, bytes: 0 },\n];\n\nfn add(i: usize, n: u8) needs(&Globals, &mut Suspend, @(i < 2)) {\n    SHARDS[i].hits.fetch_add(1, Relaxed);\n    using SHARDS[i].log.lock() as mut l { l.lines = l.lines.wrapping_add(1); l.last = n; }\n}\n"
+  }
+}

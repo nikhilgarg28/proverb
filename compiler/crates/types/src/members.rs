@@ -5,23 +5,23 @@
 
 use crate::codes;
 use crate::items::{FnSig, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitSig};
+use crate::revise::Row;
 use crate::ty::{Kind, Store, Ty, Types};
 use proverb_resolve::{Def, FileId};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for (i, imp) in sigs.impls.iter().enumerate() {
-        if sigs.done(imp.file) {
-            continue;
-        }
+    for i in sigs.pending_impls() {
+        let _row = sigs.report_reads.note(Row::Impl(i));
+        let imp = &sigs.impls[i];
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
         let Some(tr) = sigs.traits.get(interface) else {
             continue;
         };
-        let trait_name = &reader.resolved().world.item(*interface).name;
+        let trait_name = &reader.item(*interface).name;
         if let Some(d) = required(reader, sigs, imp, tr, trait_name) {
             out.push((imp.file, d));
         }

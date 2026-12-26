@@ -1,15 +1,19 @@
 //! Built-in derive templates. The resolver supplies the selected trait
 //! and bound paths. No lookup or string parsing happens in these templates.
-use proverb_syntax::{Kind as K, Node, expansion::Tokens, quote};
+use proverb_syntax::{
+    Kind as K, Node,
+    expansion::{Input, Tokens},
+    quote,
+};
 
 pub(super) struct Declaration<'a> {
     decl: Node<'a>,
-    text: &'a str,
+    text: &'a Input<'a>,
     params: Vec<Node<'a>>,
 }
 
 impl<'a> Declaration<'a> {
-    pub(super) fn new(decl: Node<'a>, text: &'a str) -> Self {
+    pub(super) fn new(decl: Node<'a>, text: &'a Input<'a>) -> Self {
         let params = decl
             .child(K::Generics)
             .into_iter()
@@ -44,7 +48,7 @@ impl<'a> Declaration<'a> {
         }
         let is_compared = |p: Node<'_>| {
             p.child(K::Ident)
-                .is_some_and(|n| compared.contains(&n.text(text)))
+                .is_some_and(|n| compared.contains(&n.text(*text)))
         };
         // `T: DecidableEq` for a logical type, which makes `T` logical, and
         // `ModelOf<T>: DecidableEq` for a model
@@ -61,7 +65,7 @@ impl<'a> Declaration<'a> {
                 let comma = written
                     .children()
                     .last()
-                    .is_some_and(|c| c.text(text) == ",");
+                    .is_some_and(|c| c.text(*text) == ",");
                 let sep = if comma {
                     Tokens::default()
                 } else {
@@ -287,7 +291,7 @@ fn fields<'a>(decl: Node<'a>) -> impl Iterator<Item = Node<'a>> {
 }
 
 /// Every name in `n`.
-fn idents<'a>(n: Node<'a>, text: &'a str, out: &mut Vec<&'a str>) {
+fn idents<'a>(n: Node<'a>, text: &'a Input<'a>, out: &mut Vec<&'a str>) {
     if n.kind() == K::Ident {
         out.push(n.text(text));
     }
@@ -406,7 +410,7 @@ fn part_type(laws: &Laws<'_>, ty: Tokens) -> Tokens {
 /// enum, a `match` on each value in turn, the same of the payload in each arm
 /// with the same variant on every side, and in an arm with another variant,
 /// the assumed relation, which is `false` there.
-fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> Tokens {
+fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law) -> Tokens {
     // `PartialEquiv`'s own laws are read through its path; `Equiv`'s
     // `refl` through `Equiv`'s
     let (assumed, proved) = l.relations();
@@ -566,7 +570,7 @@ fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> To
 /// for `None` the names alone.
 fn generic_list<'a, 'b>(
     params: &[Node<'a>],
-    text: &str,
+    text: &Input<'_>,
     bound: Option<&dyn Fn(Node<'a>) -> Option<&'b Tokens>>,
 ) -> Tokens {
     if params.is_empty() {
@@ -601,7 +605,7 @@ fn generic_list<'a, 'b>(
 /// arm of a variant without fields, by its place among those.
 fn compare(
     decl: Node<'_>,
-    text: &str,
+    text: &Input<'_>,
     runtime_trait: Option<&Tokens>,
     unit: &dyn Fn(usize) -> Option<Tokens>,
 ) -> Tokens {
@@ -619,7 +623,7 @@ fn compare(
 }
 
 /// Two values of one variant with the same fields, decided.
-fn decided(decl: Node<'_>, text: &str) -> Tokens {
+fn decided(decl: Node<'_>, text: &Input<'_>) -> Tokens {
     let values = (quote!("a"), quote!("b"), Tokens::default());
     let comparison = |left: Tokens, right: Tokens| quote!([left] "===" [right]);
     fieldwise(
@@ -637,7 +641,7 @@ fn decided(decl: Node<'_>, text: &str) -> Tokens {
 /// and `unit` is as [`compare`] has it.
 fn fieldwise(
     decl: Node<'_>,
-    text: &str,
+    text: &Input<'_>,
     (a, b, borrow): (Tokens, Tokens, Tokens),
     comparison: &dyn Fn(Tokens, Tokens) -> Tokens,
     whole: &dyn Fn(Tokens) -> Tokens,
