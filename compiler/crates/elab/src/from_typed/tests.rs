@@ -4162,6 +4162,7 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
             wheres: vec![],
             supers: vec![],
             families: BTreeMap::new(),
+            projections: Default::default(),
             assocs: vec![],
             defaults: BTreeMap::new(),
             laws: BTreeSet::new(),
