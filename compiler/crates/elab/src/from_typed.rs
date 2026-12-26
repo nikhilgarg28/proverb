@@ -5453,9 +5453,9 @@ fn fill_definitions(
         uses.extend(d.def.value.constants());
         items.push(order::Item::new([d.name.as_str()], uses));
     }
-    let impls: Vec<&c::Impl> = p.impls.iter().collect();
-    let groups = laws::law_groups(st, &impls);
-    laws::order_after_laws(&mut items, &groups);
+    // the search program has the library's definitions, not these
+    let relations = k.view().relations(|p| laws::relations(st, p, &ready));
+    laws::order_after_laws(&mut items, &relations);
     // a decider brings its proof and its lemmas, all admitted at its turn
     let read: Vec<_> = deciders.iter().map(|d| d.uses(env)).collect();
     for (d, uses) in deciders.iter().zip(&read) {
@@ -11317,10 +11317,6 @@ impl<'a> Body<'a> {
         Some(before)
     }
 
-    /// The value of the place `place`, reached through accessor calls,
-    /// copied into a temporary while they are held, then each released,
-    /// innermost first (`elab.accessor-extent`): the read is the smallest
-    /// statement that uses the place.
     /// `p = v` where `p` is reached through an accessor call
     /// (`fn.accessor`): the value is written to the place the accessor
     /// yields, which is released after. Only a type with nothing to drop
@@ -11345,12 +11341,13 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        if matches!(p, c::Place::Field { .. }) {
-            // Clearing a field would leave the accessor's aggregate partial.
-            self.replace_operand(e, place, p, o, Dest::Discard)?;
-        } else {
+        if matches!(p, c::Place::Loc { .. }) {
             self.push(Frame::Clear { p: p.clone() });
             self.write_at(e.node, p, c::RVal::Use { o });
+        } else {
+            // A part, such as a field or an element: clearing it would
+            // leave the place the accessor yields partial.
+            self.replace_operand(e, place, p, o, Dest::Discard)?;
         }
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
@@ -11360,6 +11357,10 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The value of the place `place`, reached through accessor calls,
+    /// copied into a temporary while they are held, then each released,
+    /// innermost first (`elab.accessor-extent`): the read is the smallest
+    /// statement that uses the place.
     fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
         if mode == t::UseMode::Move {
             return unsupported(e.node, "a move out of the place an accessor yields");
@@ -20479,19 +20480,30 @@ impl<'a> Body<'a> {
         self.next_id += 1;
         let proof = self.id(&c::TmTree::Hole { id });
         let at = mem::replace(&mut self.at, col.pat.node);
-        let sub = if col.by_value {
+        // A `Copy` union is copied out where no pattern names a part of its
+        // place: `select` by value tells what the value is, `select` of a
+        // place only that its payload can be used.
+        let copied = self.copy(&ty);
+        let named =
+            |row: &Row<'_>| (row.cols.iter()).any(|c| c.place == col.place && binds_alias(c.pat));
+        let sub = if col.by_value || copied && !rows.iter().any(named) {
             let binds: Vec<String> = (0..n).map(|_| self.fresh("p")).collect();
             let h = self.fresh("h");
+            let p = col.place.clone();
             self.push(Frame::SelectVal {
-                o: c::Operand::Move {
-                    p: col.place.clone(),
+                o: if copied {
+                    c::Operand::Copy { p }
+                } else {
+                    c::Operand::Move { p }
                 },
                 v: v.clone(),
                 proof,
                 h,
                 binds: binds.clone(),
             });
-            if let c::Place::Loc { x } = &col.place {
+            if let c::Place::Loc { x } = &col.place
+                && !copied
+            {
                 self.seg.flow.whole.remove(x);
             }
             // What the arm leaves of the payload is dropped as it ends

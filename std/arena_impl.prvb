@@ -4147,7 +4147,7 @@ logic fn is_page_some(
 }
 
 // `says` comes first, as it does in the body.
-struct Arena<k: ArenaKey, B: ?Discard + Allocator = Global> {
+struct Arena<k: ArenaKey, B: ?Discard + Allocator> {
     says: Says,
     body: Body,
     // the page a caller gave it, if one did, and the receipt that gives it
