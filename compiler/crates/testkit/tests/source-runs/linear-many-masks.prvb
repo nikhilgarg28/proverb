@@ -1,0 +1,138 @@
+//~ exit 42
+// `linear` counts the facts that can help towards its limit of 64. What `&`
+// says of a mask that nothing else uses is that it is small, which can't.
+fn next(i: u32, n: u32) -> (r: u32) needs(@(i < n)) gives(@(r <= n)) {
+    let _m0 = i & 1;
+    let _m1 = i & 2;
+    let _m2 = i & 3;
+    let _m3 = i & 4;
+    let _m4 = i & 5;
+    let _m5 = i & 6;
+    let _m6 = i & 7;
+    let _m7 = i & 8;
+    let _m8 = i & 9;
+    let _m9 = i & 10;
+    let _m10 = i & 11;
+    let _m11 = i & 12;
+    let _m12 = i & 13;
+    let _m13 = i & 14;
+    let _m14 = i & 15;
+    let _m15 = i & 16;
+    let _m16 = i & 17;
+    let _m17 = i & 18;
+    let _m18 = i & 19;
+    let _m19 = i & 20;
+    let _m20 = i & 21;
+    let _m21 = i & 22;
+    let _m22 = i & 23;
+    let _m23 = i & 24;
+    let _m24 = i & 25;
+    let _m25 = i & 26;
+    let _m26 = i & 27;
+    let _m27 = i & 28;
+    let _m28 = i & 29;
+    let _m29 = i & 30;
+    let _m30 = i & 31;
+    let _m31 = i & 32;
+    let _m32 = i & 33;
+    let _m33 = i & 34;
+    let _m34 = i & 35;
+    let _m35 = i & 36;
+    let _m36 = i & 37;
+    let _m37 = i & 38;
+    let _m38 = i & 39;
+    let _m39 = i & 40;
+    i + 1
+}
+// A mask that is used is bounded by the others.
+fn read(i: u32, xs: &[u32; 64]) -> u32 {
+    let _m0 = i & 1;
+    let _m1 = i & 2;
+    let _m2 = i & 3;
+    let _m3 = i & 4;
+    let _m4 = i & 5;
+    let _m5 = i & 6;
+    let _m6 = i & 7;
+    let _m7 = i & 8;
+    let _m8 = i & 9;
+    let _m9 = i & 10;
+    let _m10 = i & 11;
+    let _m11 = i & 12;
+    let _m12 = i & 13;
+    let _m13 = i & 14;
+    let _m14 = i & 15;
+    let _m15 = i & 16;
+    let _m16 = i & 17;
+    let _m17 = i & 18;
+    let _m18 = i & 19;
+    let _m19 = i & 20;
+    let _m20 = i & 21;
+    let _m21 = i & 22;
+    let _m22 = i & 23;
+    let _m23 = i & 24;
+    let _m24 = i & 25;
+    let _m25 = i & 26;
+    let _m26 = i & 27;
+    let _m27 = i & 28;
+    let _m28 = i & 29;
+    let _m29 = i & 30;
+    let _m30 = i & 31;
+    let _m31 = i & 32;
+    let _m32 = i & 33;
+    let _m33 = i & 34;
+    let _m34 = i & 35;
+    let _m35 = i & 36;
+    let _m36 = i & 37;
+    let _m37 = i & 38;
+    let _m38 = i & 39;
+    let _m39 = i & 40;
+    xs[_m39 as usize]
+}
+// The cases of a subtraction and of a `!==` bound what they name.
+fn rest(i: u32, n: u32, k: u32) -> (r: u32) needs(@(i <= n), @(i !== n), @(n - i <= k), @(k <= 1)) gives(@(r === i)) {
+    let _m0 = i & 1;
+    let _m1 = i & 2;
+    let _m2 = i & 3;
+    let _m3 = i & 4;
+    let _m4 = i & 5;
+    let _m5 = i & 6;
+    let _m6 = i & 7;
+    let _m7 = i & 8;
+    let _m8 = i & 9;
+    let _m9 = i & 10;
+    let _m10 = i & 11;
+    let _m11 = i & 12;
+    let _m12 = i & 13;
+    let _m13 = i & 14;
+    let _m14 = i & 15;
+    let _m15 = i & 16;
+    let _m16 = i & 17;
+    let _m17 = i & 18;
+    let _m18 = i & 19;
+    let _m19 = i & 20;
+    let _m20 = i & 21;
+    let _m21 = i & 22;
+    let _m22 = i & 23;
+    let _m23 = i & 24;
+    let _m24 = i & 25;
+    let _m25 = i & 26;
+    let _m26 = i & 27;
+    let _m27 = i & 28;
+    let _m28 = i & 29;
+    let _m29 = i & 30;
+    let _m30 = i & 31;
+    let _m31 = i & 32;
+    let _m32 = i & 33;
+    let _m33 = i & 34;
+    let _m34 = i & 35;
+    let _m35 = i & 36;
+    let _m36 = i & 37;
+    let _m37 = i & 38;
+    let _m38 = i & 39;
+    let _m39 = i & 40;
+    n - 1
+}
+fn main() -> u32 {
+    let xs = [39u32; 64];
+    next(1, 2).wrapping_add(read(0, &xs)).wrapping_add(rest(1, 2, 1))
+}
