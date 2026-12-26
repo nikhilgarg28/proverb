@@ -59,12 +59,22 @@ private def boxedObject (w : World) (key : String) : List Ty → Bool
     | _ => false)
   | [] => false
 
-/-- What may cross in a mode, in either direction: by value a plain value,
-an `Own` or a `Box`, which is one pointer (`foreign.own.cross`); with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
+/-- What crosses by value as one pointer: an `Own`, a `Box`, and an `Option` of
+either or of an address, null for `None` (`foreign.value`,
+`foreign.own.cross`). -/
+private def pointer (w : World) : Ty → Bool
+  | .adt key args => ownsForeign w key || boxedObject w key args ||
+      isLang w (.item key) "option" && match args with
+      | [.ptr _] => true
+      | [.adt key args] => ownsForeign w key || boxedObject w key args
+      | _ => false
+  | _ => false
+
+/-- What may cross in a mode, in either direction: by value a plain value or
+what is one pointer; with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
 object. -/
 private def crosses (w : World) : Mode → Ty → Bool
-  | .val, .adt key args => ownsForeign w key || boxedObject w key args || value w (.adt key args)
-  | .val, t => value w t
+  | .val, t => pointer w t || value w t
   | .shr, .str => true
   | _, .slice t => value w t
   | _, .adt key args => value w (.adt key args) || (args.isEmpty && (object w key).isSome)

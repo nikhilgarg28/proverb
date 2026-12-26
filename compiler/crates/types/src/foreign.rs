@@ -18,7 +18,7 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("C passes plain values, `extern` structs, `Own`, `Box`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, `Own`, `Box`, an `Option` of either or of a `Ptr`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
@@ -115,6 +115,14 @@ impl<'a> Values<'a> {
             ));
         }
         match (mode, kind) {
+            // one pointer, null for `None`
+            (Mode::Val, Kind::Adt(id, args))
+                if self.reader.resolved().world.is_lang(id, "option")
+                    && let [held] = interner.global_list(args)
+                    && self.pointer(*held) =>
+            {
+                self.crosses(mode, *held)
+            }
             // the pointer that it holds (`foreign.own.cross`)
             (Mode::Val, Kind::Adt(id, args)) if Some(id) == self.sigs.box_adt => {
                 self.boxed(interner.global_list(args)[0])
@@ -145,6 +153,14 @@ impl<'a> Values<'a> {
                 _ => self.cached_adt(id),
             },
             _ => self.cached_value(t),
+        }
+    }
+    /// A type of which one pointer that is not null is all that runs.
+    fn pointer(&self, t: Ty) -> bool {
+        match self.sigs.interner.global_kind(t) {
+            Kind::Std(Std::Ptr, _) => true,
+            Kind::Adt(id, _) => [self.sigs.own_adt, self.sigs.box_adt].contains(&Some(id)),
+            _ => false,
         }
     }
     /// What a `Box` that crosses may hold: an object, whose name C knows, or a
@@ -509,6 +525,12 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
                     .map(|p| (p.mode, p.ty, p.span))
                     .chain([result])
                 {
+                    let ty = match sigs.interner.global_kind(ty) {
+                        Kind::Adt(id, args) if world.is_lang(id, "option") => {
+                            sigs.interner.global_list(args)[0]
+                        }
+                        _ => ty,
+                    };
                     // the object that a box holds is named as a borrowed one
                     let (seen, ty) = match sigs.interner.global_kind(ty) {
                         Kind::Adt(id, args) if Some(id) == sigs.box_adt => {

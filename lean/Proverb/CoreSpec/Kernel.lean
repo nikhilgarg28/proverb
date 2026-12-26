@@ -4673,6 +4673,18 @@ where
         (foreignValue P P.structs.length T || foreignObject P T && !isForeignObject P T)
     | _ => false
 
+/-- What crosses by value as one pointer, which may be null for an enum such as
+`Option`: one variant holds nothing, and the other an address or an owner
+(`foreign.value`, `foreign.own.cross`). -/
+private def foreignPointer (P : Program) (T : Ty) : Bool := foreignOwner P T || match T with
+  | .named n ts [] es =>
+    match (P.enums.find? fun e => e.name == n && !e.union).bind fun e =>
+        e.variantsAt P (image P) (modelImage P) (modelFn P) ts es with
+    | some [(_, []), (_, [held])] | some [(_, [held]), (_, [])] =>
+        foreignOwner P held || held matches .ptr _
+    | _ => false
+  | _ => false
+
 /-- Destruction needs an aggregate whose fields are visible from the
 lexical module of the body, including when the body is generic. -/
 def canDestruct (P : Program) (T : Ty) (m : Option String) : Bool :=
@@ -4777,7 +4789,7 @@ def decls (P : Program) : Decls KTm KTy where
   complete T := foreignValue P P.structs.length T = true
   lendable T := foreignRight P T = true
   object T := foreignObject P T = true
-  owner T := foreignOwner P T = true
+  owner T := foreignPointer P T = true
   erasable T := isPhantom P T = true
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
@@ -4806,7 +4818,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   complete := foreignValue P P.structs.length
   lendable := foreignRight P
   object := foreignObject P
-  owner := foreignOwner P
+  owner := foreignPointer P
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
   phantom := isPhantom P
