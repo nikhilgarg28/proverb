@@ -2647,8 +2647,8 @@ fn side_by_side<'a, T: Send>(
     threads: usize,
     work: impl Fn(&'a t::TypedDecl, &'a t::FnDecl) -> Option<T> + Sync,
 ) -> Vec<Option<T>> {
-    // Lowering one takes some 0.3 ms, starting a worker about 0.05 ms.
-    let threads = if round.len() < 8 { 1 } else { threads };
+    // Starting a worker takes about 0.05 ms, and lowering one of the few in
+    // a small round, which build on many others, often a millisecond or more.
     proverb_work::map_items(round.len(), threads, |i| work(round[i].0, round[i].1))
 }
 
