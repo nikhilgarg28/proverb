@@ -2421,7 +2421,24 @@ impl<'a> Emit<'a> {
         }
         // Use the same path as parameters. A compact permission type
         // contains its carrier but omits the asset and stake terms.
-        Ok((mode(e.mode), self.written_ty(at, e.ty)?))
+        let ty = self.combined(at, e.ty)?;
+        Ok((mode(e.mode), self.written_ty(at, ty)?))
+    }
+
+    /// The tuple that the associated type `ty` is by the implementation
+    /// here, as `Needs = (A::Needs, B::Needs)` is: lookup finds its parts
+    /// (`perm.tuple.parts`). Any other type is itself.
+    fn combined(&mut self, at: Node<'_>, ty: Ty) -> R<Ty> {
+        if self.extra.is_none() || !matches!(self.view.kind(ty), Kind::Associated(..)) {
+            return Ok(ty);
+        }
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let found = crate::founded::own_projection(self.sigs, &mut store, self.owner, ty);
+        if !matches!(store.kind(found), Kind::Tuple(_)) {
+            return Ok(ty);
+        }
+        self.read_more(at, store.into_local())?;
+        Ok(found)
     }
 
     /// The opaque logical parameters (`k: Lifetime`) among `generics`, each
@@ -3125,9 +3142,7 @@ impl<'a> Emit<'a> {
                 };
                 let explicit = written.and_then(|arg| self.permission_local(arg));
                 out.push(match (written, explicit) {
-                    (Some(arg), None) => {
-                        t::Entry::Passed(Box::new(self.argument(arg, e.mode)?))
-                    }
+                    (Some(arg), None) => t::Entry::Passed(Box::new(self.argument(arg, e.mode)?)),
                     _ => t::Entry::Perm {
                         ty,
                         explicit,

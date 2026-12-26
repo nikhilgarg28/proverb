@@ -1,4 +1,4 @@
-//! Comparison derives are ordinary implementations. Append only to the
+//! The derives of comparisons and of `Fungible` are ordinary implementations. Append only to the
 //! selected module tree, so disabled items stay disabled and the indices
 //! of handwritten declarations and their source spans are unchanged.
 use crate::{Def, FileId, World};
@@ -12,6 +12,9 @@ pub(super) const PREFIX: &str = "ProverbComparison";
 
 /// The language item `foundation::logical::DecidableEq`.
 const DECIDABLE_EQ: &str = "logic.decidable_eq";
+
+/// The language item `foundation::perm::Fungible`.
+const FUNGIBLE: &str = "fungible";
 
 fn model_relation(w: &World, name: &str) -> Option<&'static str> {
     [
@@ -132,7 +135,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                     .model_relation(id)
                     .filter(|k| *k != "logic.total_order")
                     .or_else(|| {
-                        ["cmp.partial_eq", "cmp.eq"]
+                        ["cmp.partial_eq", "cmp.eq", FUNGIBLE]
                             .into_iter()
                             .find(|key| world.is_lang(id, key))
                     })
@@ -206,6 +209,11 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             );
             if relation == DECIDABLE_EQ {
                 let item = input.decidable_eq(&path, &receiver, None);
+                generate(&mut suffix, item, at, what);
+                continue;
+            }
+            if relation == FUNGIBLE {
+                let item = input.fungible(&path, &receiver, &std_name("equal"));
                 generate(&mut suffix, item, at, what);
                 continue;
             }

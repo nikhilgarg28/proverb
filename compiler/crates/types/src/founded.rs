@@ -1480,6 +1480,17 @@ pub(crate) fn closed_projection(
     (!names_associated(store, found)).then_some(found)
 }
 
+/// The type the projection `t` is by the implementations whose heads it
+/// matches, which may name associated types of a parameter.
+pub(crate) fn own_projection(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    own: Option<crate::items::ImplId>,
+    t: Ty,
+) -> Ty {
+    Solver::new(sigs, own).resolve(store, t, 0)
+}
+
 /// What meets the trait of the projection `<parts[0] as item<parts[1..]>>`
 /// whose receiver is not a type parameter, under the bounds `assumed`:
 /// the evidence Core normalizes the projection by
