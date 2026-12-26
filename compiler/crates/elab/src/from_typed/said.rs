@@ -72,6 +72,7 @@ said! {
         supers_met: Vec<String>,
         impl_indices: Vec<ImplIndex>,
         runtime_params: Vec<String>,
+        used_params: used_params::UsedParams,
         param_indices: Vec<Option<ParamIndices>>,
         dependent_results: DependentResult,
         result_tuples: results::ResultTuple,

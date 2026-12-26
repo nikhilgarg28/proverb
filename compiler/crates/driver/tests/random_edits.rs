@@ -895,6 +895,16 @@ pub fn sum() -> u32 {
 }
 #[test] fn values() -> Result<(), u32> { Err(sum()) }
 ";
+    // How much `outer` uses of its type parameter is said in `inner`.
+    const SIZES: &str = "
+use foundation::mem::layout_size;
+pub logic fn inner<T>(n: Nat) -> Prop { n === n }
+pub logic fn outer<T>(n: Nat) -> Prop { inner<T>(n) }
+pub fn told<T>(n: u32) -> u32 needs(@(outer<T>(0))) { n }
+pub fn passed<T>(n: u32) -> u32 needs(@(outer<T>(0))) { told<T>(n) }
+";
+    const SIZED: &str = "n === layout_size<T>() }";
+    const WHOLE: &str = "forall |x: Snap<T>| x === x }";
     const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
     let lead = [("OWN", OWN), ("LENT", LENT), ("BACK", BACK)]
         .iter()
@@ -946,18 +956,22 @@ pub fn sum() -> u32 {
         ("uses", FACT.1, FACT.0, false),
         ("lead", CLOSED, &back, true),
         ("lead", "p.value === v", "v === p.value", true),
+        ("sizes", "n === n }", SIZED, true),
+        ("sizes", SIZED, WHOLE, true),
+        ("sizes", WHOLE, "n === n }", true),
     ];
     let warm = directory("constants-live");
     let cold = directory("constants-alone");
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\n".to_owned(),
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\n".to_owned(),
         ),
         ("values", VALUES.to_owned()),
         ("counts", COUNTS.to_owned()),
         ("lead", lead),
         ("uses", USES.to_owned()),
+        ("sizes", SIZES.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {
         fs::create_dir_all(root.join("src")).unwrap();

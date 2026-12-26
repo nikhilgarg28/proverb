@@ -10,6 +10,7 @@ mod jit;
 #[cfg(feature = "kv")]
 mod kv;
 mod manifest;
+mod native;
 mod package_graph;
 mod pipeline;
 mod restart;
