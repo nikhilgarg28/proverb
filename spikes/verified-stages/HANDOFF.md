@@ -15,16 +15,16 @@ and with something outside Proverb confirming those proofs.
 
 ## Where it stands
 
-There is a proven resolver for a small language. There is no proven stage of the
-real compiler, and the real compiler uses nothing from this folder.
+There is a proven resolver for a small language and a conditional proof of
+local lookup for the real language. The compiler uses nothing from this folder.
 
 | Part | State |
 |---|---|
-| [stage/short.prvb](stage/short.prvb) | The best version. Fills a table with the declaration of every use, for nested blocks and shadowing over two `u32` slices. Proven, 514 lines, one pass over the program. **Start here.** |
+| [stage/short.prvb](stage/short.prvb) | The best version. Fills a table with the declaration of every use, for nested blocks and shadowing over two `u32` slices. Proven, 514 lines, one pass over the program. See the proof style here. |
 | [stage/byname.prvb](stage/byname.prvb) | The same algorithm with longer proofs (829 lines). This is the one whose speed was compared with Rust: equal |
 | [stage/onepass.prvb](stage/onepass.prvb) | One pass without the table by name. Proven, after one small repair in this change |
 | [stage/scopes.prvb](stage/scopes.prvb), [scopes_short.prvb](stage/scopes_short.prvb), [table.prvb](stage/table.prvb) | Older versions. **Refused on today's main** because of a compiler bug (below). They pass with the compiler of 2026-12-25 11:30Z |
-| [names/](names) | The visibility rules for local names of the **real** language: [rules.prvb](names/rules.prvb) as one proposition with 23 arms, [src/scopes.rs](names/src/scopes.rs) as Rust that can run. Compared with the compiler, not proven |
+| [names/](names) | **Start here.** [rules.prvb](names/rules.prvb) defines 24 visibility rules and proves lookup given collected intervals. The [Rust collector](names/src/scopes.rs) is compared with the compiler. Its correctness remains open. |
 | [lean/](lean) | Exports Core to Lean, where Lean checks code and theorem |
 | [rust/](rust), [c/](c) | Two ways for the Rust compiler to call a stage written in Proverb |
 | [loop-writes/](loop-writes) | Three `std` slice loops written with `modified_at`, as examples of the style |
@@ -35,7 +35,7 @@ resolver (`compiler/crates/resolve`) is about 11,000 lines of Rust. The proof of
 `short.prvb` has not been checked by Lean either, because the exporter has no
 `&mut` and no declared propositions.
 
-### What was run for this handoff
+### Original checks for PR 857
 
 - `short`, `byname`, `onepass`, `small` and `names/rules` are accepted. All
   deliberately broken versions of the first three are rejected
@@ -44,8 +44,7 @@ resolver (`compiler/crates/resolve`) is about 11,000 lines of Rust. The proof of
   this repository. It agrees with the compiler on every local name except one, in
   `std/mem_block.prvb`: `#[repr(align(ALIGN))]` now reads a const parameter of the
   struct it stands on, and the rules let a parameter start at the item. The
-  language grew and the rules did not follow. Adding this to `rules.prvb` and
-  `scopes.rs` is a good first task.
+  language grew and the rules did not follow. The follow-up below covers this case.
 - The Lean export was repaired for `Option`'s new home in `foundation` and for the
   kernel's new certificates of linear arithmetic (`Lin.holds`, RFC 0147). Lean
   accepts the export of `small.prvb` from today's compiler, without axioms, and
@@ -61,11 +60,37 @@ resolver (`compiler/crates/resolve`) is about 11,000 lines of Rust. The proof of
 - Not run again: the speed comparison (`speed/`) and the brute-force comparisons
   (`stage/brute*.c`). Their numbers in the README are from 2026-12-25.
 
+## Local lookup after PR 857
+
+The new `Alignment` arm lets a struct const parameter appear in its alignment
+attribute. It keeps the scope of other parameters and attributes unchanged.
+The original `candidate` and `means` definitions are unchanged.
+
+In [names/rules.prvb](names/rules.prvb), `resolve_all` fills one slot for each
+supplied use. Zero means no local candidate. Otherwise the slot holds the
+declaration's token index plus one. Its contract relates every slot to
+`means` through `answer`. Proverb checks the proof, including writes to the
+output slice. Lean has not checked it. Termination is outside the claim.
+
+The proof requires `Collected` for each use. Every row must come from
+`Visible`, key matches must imply equal spelling and `fits`, every applicable
+interval must be present with a matching key, and starts must be sorted.
+The slices must realize the logical index and the token numbers must leave
+room to add one. These are caller obligations. No caller has proved them.
+
+`lookup` scans backwards. `Remaining` says that each candidate's start still
+occurs on a matching row in the unexamined prefix. A miss preserves this.
+At a hit, sorted starts bound every candidate's start by the current one.
+Emptying the prefix rules out every candidate. Ends can cross freely. With
+U uses and R rows, this baseline can read U × R rows.
+
 ## The next step
 
-Prove a resolver against the real rules for local names: a function that fills
-the table for a body, with a proof that each answer is the one `Visible` in
-[names/rules.prvb](names/rules.prvb) allows. Nobody has started on it.
+Prove the collector from the flat syntax tree to `Collected`. Start with a
+single rule, proving both that every emitted row is justified and that every
+required row is emitted. Then combine rules, prove sorting preserves coverage,
+and account for which use positions enter the table. Keep the backwards scan
+as a reference for testing a faster implementation.
 
 What to expect:
 
@@ -230,8 +255,8 @@ files.
 ```
 proverb check stage/short.prvb
 python3 stage/broken.py <proverb> short.prvb
-cd names && cargo run --release -- <programs..>
-cd names && cargo run --release -- --rename 200 every_rule.prvb
+(cd names && cargo run --release -- <programs..>)
+(cd names && ./check.sh)
 ```
 
 After any change to the kernel's prelude, run `lean/check.sh` again: the exporter

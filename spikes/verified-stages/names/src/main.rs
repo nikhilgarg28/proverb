@@ -4,6 +4,7 @@
 //!
 //!     local-names program.prvb..
 
+mod replay;
 mod scopes;
 
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
@@ -80,9 +81,12 @@ fn check(r: &Resolved, only: Option<usize>, mixed: Option<&HashMap<u32, Space>>,
                 b.space = known.get(&b.decl).copied().unwrap_or(Space::Type);
             }
         }
+        let mut replay = replay::Replay::default();
         let mut by_name: HashMap<&str, Vec<&Binding>> = HashMap::new();
         for b in &scopes.out {
-            by_name.entry(tree.node(b.decl).text(&file.text)).or_default().push(b);
+            let text = tree.node(b.decl).text(&file.text);
+            by_name.entry(text).or_default().push(b);
+            replay.bind(text, b);
         }
         *seen.entry("names bound").or_default() += scopes.out.len();
         for u in &names.uses {
@@ -177,6 +181,10 @@ fn check(r: &Resolved, only: Option<usize>, mixed: Option<&HashMap<u32, Space>>,
                     continue;
                 }
             }
+            // The local proof has no rule for a block import hiding a local.
+            if !found.is_some_and(|b| b.import) {
+                replay.query(text, want, u.at, said.map(|l| l.decl));
+            }
             *seen.entry(match said {
                 Some(_) => "uses of local names",
                 None => "uses of other names",
@@ -196,6 +204,7 @@ fn check(r: &Resolved, only: Option<usize>, mixed: Option<&HashMap<u32, Space>>,
                 ));
             }
         }
+        *seen.entry("uses checked by generated lookup").or_default() += replay.check(&file.path, wrong);
     }
 }
 
@@ -313,5 +322,8 @@ fn main() {
     println!("{:>8} differences", wrong.len());
     for w in wrong.iter().take(60) {
         println!("{w}");
+    }
+    if !wrong.is_empty() {
+        std::process::exit(1);
     }
 }

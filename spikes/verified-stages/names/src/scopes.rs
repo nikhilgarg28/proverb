@@ -118,7 +118,7 @@ impl Scopes<'_> {
         }
     }
 
-    fn generics(&mut self, g: Node, to: u32) {
+    fn generics(&mut self, owner: Node, g: Node) {
         for p in g.children() {
             if let Some(x) = p.child(Kind::Ident) {
                 let space = match p.kind() {
@@ -127,7 +127,16 @@ impl Scopes<'_> {
                     _ => continue,
                 };
                 // a bound may mention a later parameter
-                self.bind(x, space, &[(start(g), to)]);
+                let mut at = vec![(start(g), end(owner))];
+                // A struct's alignment can read its const parameters before the list.
+                if owner.kind() == Kind::StructItem && p.kind() == Kind::ConstParam {
+                    for attr in owner.children().filter(|c| c.kind() == Kind::Attr) {
+                        if let Some(a) = attr.child(Kind::ReprAlign) {
+                            at.push((start(a), end(a)));
+                        }
+                    }
+                }
+                self.bind(x, space, &at);
             }
         }
     }
@@ -343,7 +352,7 @@ impl Scopes<'_> {
     fn heads(&mut self, n: Node, also: &[(u32, u32)]) {
         for c in n.children() {
             match c.kind() {
-                Kind::Generics => self.generics(c, end(n)),
+                Kind::Generics => self.generics(n, c),
                 Kind::Params => self.params(c, end(n), also),
                 _ => {}
             }

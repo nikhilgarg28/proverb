@@ -1,5 +1,8 @@
 // Each kind of local declaration at least once, for the comparison with
 // mixed-up names (`--rename`). It is only parsed and resolved, not checked.
+#[repr(align(ALIGN))]
+struct Aligned<const ALIGN: usize> { bytes: [u8; ALIGN] }
+
 enum Shape { Dot(u32), Line(u32, u32), Empty }
 
 fn before(n: u32) -> u32 {

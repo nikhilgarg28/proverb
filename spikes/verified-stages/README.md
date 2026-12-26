@@ -327,15 +327,26 @@ What is still long, and why:
 compiler's own syntax tree, and compares that with the compiler.
 
 The tree is an array in source order, so a name is visible from one index up to
-another, and a use means the candidate whose stretch starts last. That gives 23
+another, and a use means the candidate whose stretch starts last. That gives 24
 rules, one for each way to declare a name (a `let`, a pattern of a `match` arm, a
 `let` link in a condition, a parameter, a generic, a named result, ..):
 
 - [names/rules.prvb](names/rules.prvb): the rules in Proverb, as one declared
-  proposition `Visible(t, d, a, b)` with one arm for each rule. About 250 lines.
+  proposition `Visible(t, d, a, b)` with one arm for each rule, followed by a
+  proof of lookup over collected intervals.
 - [names/src/scopes.rs](names/src/scopes.rs): the same rules in Rust, so that they
   can be run ([names/src/main.rs](names/src/main.rs)). That the two say the same is
   only read, not proven.
+
+[names/check.sh](names/check.sh) checks the proof, requires ten broken
+versions to fail, regenerates the Rust implementation and compares it with
+[names/src/lookup.rs](names/src/lookup.rs). The comparison program also feeds
+the Rust collector's intervals to this generated implementation. It groups
+uses by file, interns names with their requested namespace and compares the
+output with the compiler's declaration tokens. The existing exclusions apply.
+The generated pass also leaves out uses won by block imports, which have no
+local visibility rule. The compiler supplies some namespace and pattern
+information. See [HANDOFF.md](HANDOFF.md) for the precise proof boundary.
 
 Results against the compiler's resolver on main at `81e16072e`:
 
