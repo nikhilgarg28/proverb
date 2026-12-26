@@ -111,9 +111,12 @@ def Arg.isAsmOperand (regs : List String) : Arg Tm LT → Bool
   | .val (.copy p) => p.registerRoot.any regs.contains
   | .val (.const _) => true
   | .mem _ p => p.frameRoot.any (!regs.contains ·)
-  | .memAt _ _ a => reads a.base && a.index.all fun i => reads i.1
+  | .memAt _ _ a => sum a.toAddrSum
+  | .part _ p _ => p.registerRoot.any regs.contains
+  | .addr a => sum a
   | _ => false
 where
+  sum (a : AddrSum Tm LT) : Bool := reads a.base && a.index.all fun i => reads i.1
   reads : Operand Tm LT → Bool
     | .copy p => p.registerRoot.any regs.contains
     | _ => false

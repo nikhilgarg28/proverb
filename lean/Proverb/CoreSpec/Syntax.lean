@@ -230,13 +230,16 @@ def groupPlaces {Tm α : Type} (shape : List Nat) (proofs : List (List Tm)) (lea
   guard (pending.isEmpty && terms.isEmpty && shape.getLast? != some 0)
   return a
 
-/-- `b + i * c + n # h` (`core.asm.mem.at`): `base` and the index are what
-registers hold, `u64`s; `proof` shows that the sum modulo `2^64` is the
-address of the place. -/
-structure MemAddr (Tm LT : Type) where
+/-- `b + i * c + n` (`core.asm.mem.at`): `base` and the index are what
+registers hold, `u64`s. -/
+structure AddrSum (Tm LT : Type) where
   base : Operand Tm LT
   index : Option (Operand Tm LT × Nat) := none
   disp : Int := 0
+
+/-- `t # h` (`core.asm.mem.at`): `proof` shows that the sum modulo `2^64` is
+the address of the place. -/
+structure MemAddr (Tm LT : Type) extends AddrSum Tm LT where
   proof : Tm
 
 /-- `arg ::= o | &p | &mut p`. -/
@@ -258,6 +261,12 @@ inductive Arg (Tm LT : Type) where
   /-- `mem p at t # h` and with `&` and `&mut`: the place `p` at an address
   that registers hold (`core.asm.mem.at`). -/
   | memAt (m : Mode) (p : Place Tm LT) (at_ : MemAddr Tm LT)
+  /-- `part U p` and `part U p # h`: the lowest bits of what a register
+  holds, as a `U`, for an instruction (`core.asm.part`). -/
+  | part (ty : CTy Tm LT) (p : Place Tm LT) (proof : Option Tm := none)
+  /-- `addr t`: an address as a number, for an instruction
+  (`core.asm.addr`). -/
+  | addr (sum : AddrSum Tm LT)
 
 /-- `a ::= t` (`core.syntax.places`): a logical argument is a term. A
 permission is an ordinary struct value passed as an argument (RFC 0080). -/

@@ -561,6 +561,7 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let l ← alloc cs
     pure (.at l T none)
   | .memAt .. => stuck "an operand with an address, which only an instruction takes"
+  | .part .. | .addr .. => stuck "an argument that only an instruction takes"
   | .shr p | .mut p | .mem _ p => place P fr p
   | .group ps shape proofs => do
     let some g := groupPlaces shape proofs (← ps.mapM (place P fr))

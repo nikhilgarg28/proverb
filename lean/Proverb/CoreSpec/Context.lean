@@ -503,6 +503,14 @@ structure Logic (Tm LT : Type) where
   /-- `@((b + i * c + n) mod 2^64 === q.addr())`, with `n` as `2^64 + n`
   where it is negative (`core.asm.mem.at`). -/
   addressIs : Tm → Option (Tm × Nat) → Int → Tm → Option LT := fun _ _ _ _ => none
+  /-- `b + i * c + n` modulo `2^64`, a `u64` (`core.asm.addr`). -/
+  addressSum : Tm → Option (Tm × Nat) → Int → Option Tm := fun _ _ _ => none
+  /-- `@(t < 2^b)`, for a `u64` `t` (`core.asm.part`). -/
+  fitsPart : Nat → Tm → Option LT := fun _ _ => none
+  /-- The unsigned integer of `b` bits that is the `u64` given, where the
+  proof shows that it fits, or its lowest bits without one
+  (`core.asm.part`). -/
+  partOf : Nat → Tm → Option Tm → Option Tm := fun _ _ _ => none
   /-- `w`, a value of `motive a`, cast along `h : @(a === b)` to a value
   of `motive b`, under `L` (`logic.transport`): `Eq.rec` with the motive
   `fun z _ => motive z`. None when the logic does not represent the
@@ -637,6 +645,9 @@ structure Decls (Tm LT : Type) where
   /-- For the type of an instruction's operand in memory (`core.asm.mem`): the
   type of what it holds, and the variant that says so. -/
   memory : CTy Tm LT → Option (CTy Tm LT × String) := fun _ => none
+  /-- `Address`, which stands for an address as a number (`core.asm.addr`):
+  the name of its one field, a `u64`. -/
+  address : CTy Tm LT → Option String := fun _ => none
   /-- A runtime type with its associated types replaced where they are
   known (`core.check.trait`): what `logic.transport` reads indices from. -/
   norm : CTy Tm LT → CTy Tm LT := id

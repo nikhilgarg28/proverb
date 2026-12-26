@@ -811,18 +811,15 @@ where
     | .range a b, .range c d => O.same S.logic a c && O.same S.logic b d
     | i, j => decide (i = j)
 
-/-- `AddressOk`. -/
-def addressOk (S : State Tm LT) (rp : RPlace Tm) (a : MemAddr Tm LT) : M Tm LT Unit := do
-  let ptrs := S.ptrs.filter fun e => around O S e.1 (S.home rp) == some []
-  need (!ptrs.isEmpty) (err "core.asm.mem.at" "no pointer is named for the place")
+/-- `SumOk`: the numbers that the registers of a sum hold. -/
+def addrSum (S : State Tm LT) (a : AddrSum Tm LT) : M Tm LT (Tm × Option (Tm × Nat)) := do
   let b ← number a.base
   let i ← a.index.mapM fun (o, k) => do
     need ([1, 2, 4, 8, 16].contains k) (err "core.asm.mem.at" s!"no scale {k}")
     pure (← number o, k)
   need (decide (-2147483648 ≤ a.disp ∧ a.disp ≤ 2147483647))
     (err "core.asm.mem.at" "the constant does not fit in 32 bits")
-  need (ptrs.any fun e => (K.addressIs b i a.disp (K.var e.2)).any (O.hasType S.logic a.proof))
-    (err "core.asm.mem.at" "the address is not shown to be that of the place")
+  pure (b, i)
 where
   /-- `NumberOk`. -/
   number (o : Operand Tm LT) : M Tm LT Tm := do
@@ -830,6 +827,14 @@ where
     let (T, t, _) ← operand K D O S o
     need (T == .int 64 false false) (err "core.asm.mem.at" "a part of an address that is no u64")
     pure (K.indexModel 64 t)
+
+/-- `AddressOk`. -/
+def addressOk (S : State Tm LT) (rp : RPlace Tm) (a : MemAddr Tm LT) : M Tm LT Unit := do
+  let ptrs := S.ptrs.filter fun e => around O S e.1 (S.home rp) == some []
+  need (!ptrs.isEmpty) (err "core.asm.mem.at" "no pointer is named for the place")
+  let (b, i) ← addrSum K D O S a.toAddrSum
+  need (ptrs.any fun e => (K.addressIs b i a.disp (K.var e.2)).any (O.hasType S.logic a.proof))
+    (err "core.asm.mem.at" "the address is not shown to be that of the place")
 
 /-- `LentOk`: how the place `p`, resolved to `rp` of type `T`, is written
 after a call that takes it by `&mut`. -/
@@ -890,6 +895,12 @@ def groupComps (S : State Tm LT) (x : String) (σ : Inst Tm LT) :
     | _, [], _ => throw (err "core.check.place-tuple" s!"the part {f} is missing")
 termination_by fs parts => (sizeOf parts, fs.length + 1)
 end
+
+/-- No argument is one that only an instruction takes. -/
+def ordinaryArgs (as : List (Arg Tm LT)) : M Tm LT Unit :=
+  match as.find? (·.instructionOnly) with
+  | some a => throw (err a.instructionRule "an argument that only an instruction takes")
+  | none => pure ()
 
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
@@ -962,6 +973,24 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
       args (S1.addLogic [(v, K.snap T)]) as ps
         ((σ.bind x d).bind (finalName x) (K.variant M V [K.var v]))
     pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
+  | .part U p h :: as, (x, .val, P) :: ps, σ => do
+    let .int b false _ := U | throw (err "core.asm.part" "a part that is no unsigned integer")
+    need ([8, 16, 32, 64].contains b) (err "core.asm.part" s!"a part of {b} bits")
+    let (T, t, _) ← operand K D O S (.copy p)
+    need (T == .int 64 false false) (err "core.asm.part" "a part of a register that holds no u64")
+    if let some e := h then
+      need (b != 64) (err "core.asm.part" "a proof for a whole register")
+      let some A := K.fitsPart b t | throw (err "core.asm.part" "no part")
+      need (O.hasType S.logic e A) (err "core.asm.part" s!"the number is not shown to fit in {b} bits")
+    let some v := K.partOf b t h | throw (err "core.asm.part" "no part")
+    need (O.convTy S.logic [] U (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
+    args S as ps (σ.bind x v)
+  | .addr a :: as, (x, .val, P) :: ps, σ => do
+    let (b, i) ← addrSum K D O S a
+    let M := K.substTy σ P
+    let some f := D.address M | throw (err "core.asm.addr" s!"the parameter {x} takes no address")
+    let some t := K.addressSum b i a.disp | throw (err "core.asm.addr" "no address")
+    args S as ps (σ.bind x (K.struct M [(f, t)]))
   | .group qs shape proofs :: as, (x, .shr, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -1084,8 +1113,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     (err "core.any.witness" "the term for a Closed parameter is not closed")
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
-  need (fs.instruction.isSome || !as.any (·.inMemory))
-    (err "core.asm.mem" "a place in memory for a function that is no instruction")
+  if fs.instruction.isNone then ordinaryArgs as
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let σ2 ← largs K O S1 ls fs.needs σ1
   apartAll K O S (if fs.instruction.isSome then held else used) us
@@ -1325,8 +1353,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (T, _, S1) ← operand K D O S o
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
     need (ms.length == Ts.length) (err "core.check.call-pointer" "malformed function pointer type")
-    need (!as.any (·.inMemory))
-      (err "core.asm.mem" "a place in memory for a function that is no instruction")
+    ordinaryArgs as
     let (S2, _, ws, used, _) ← args K D O S1 as (pointerParams ms Ts) {}
     apartAll K O S1 used []
     let S3 ← writesAll K D O S2 ws

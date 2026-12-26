@@ -2243,7 +2243,8 @@ partial def sharedPlaces : PlaceL → LM (List IArg)
   | _ => throwE (unsupported "a non-concrete shared tuple leaf")
 
 def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
-  | .mem .. | .memAt .. => throwE (unsupported "an operand in memory of a function")
+  | .mem .. | .memAt .. | .part .. | .addr .. =>
+    throwE (unsupported "an operand of an instruction for a function")
   | .val o => do
     if mode != .val then throwE (unsupported "an argument of another mode than its parameter")
     match ← operand P o with
@@ -3368,13 +3369,52 @@ def retShared (o : Operand KTm KTy) : LM Unit := do
   emit (.slotRelease (.read ⟨s.mark, []⟩))
   emit (.ret result)
 
+/-- The name of the lowest `b` bits of a general register of `arch`
+(`asm.instr.text`). -/
+def partName (arch name : String) (b : Nat) : Option String :=
+  match arch with
+  | "x86_64" =>
+    -- `r8` to `r15`, then the eight with names of their own
+    if (name.drop 1).all Char.isDigit then
+      match b with
+      | 64 => some name
+      | 32 => some (name ++ "d")
+      | 16 => some (name ++ "w")
+      | 8 => some (name ++ "b")
+      | _ => none
+    else
+      let x := (name.drop 1).toString
+      match b with
+      | 64 => some name
+      | 32 => some ("e" ++ x)
+      | 16 => some x
+      | 8 => some (if x.endsWith "x" then (x.dropEnd 1).toString ++ "l" else x ++ "l")
+      | _ => none
+  | "aarch64" =>
+    match b with
+    | 64 => some name
+    | 32 => some ("w" ++ (name.drop 1).toString)
+    | _ => none
+  | _ => none
+
+/-- An operand as the text of an instruction may name it: `{x}`, and, for a
+register that is not an input, `{x:32}` and the like (`asm.instr.text`). -/
+structure Written where
+  text : String
+  part : Nat → Option String := fun _ => none
+
 /-- The text of an instruction with `{x}` replaced by the operand of its
 parameter `x` (`asm.instr`). -/
-def instructionLine (text : String) (operands : List (String × String)) : Except String String := do
+def instructionLine (text : String) (operands : List (String × Written)) : Except String String := do
   let first :: rest := text.splitOn "{" | pure text
   let parts ← rest.mapM fun part => do
     let [x, after] := part.splitOn "}" | .error (unsupported "a brace in an instruction's text")
-    let some o := operands.lookup x | .error (unsupported "an instruction's text that names no operand")
+    let written ← match x.splitOn ":" with
+      | [x] => pure ((operands.lookup x).map Written.text)
+      | [x, bits] => pure ((operands.lookup x).bind fun o => bits.toNat?.bind fun b =>
+          if b < 64 then o.part b else none)
+      | _ => .error (unsupported "an instruction's text that names no operand")
+    let some o := written | .error (unsupported "an instruction's text that names no operand")
     pure (o ++ after)
   pure (first ++ String.join parts)
 
@@ -3414,7 +3454,7 @@ def typeAt (p : Place KTm KTy) : LM Kernel.Ty := do
   go p
 
 /-- An address as the assembler of `arch` writes it (`core.asm.mem.at`). -/
-def addressText (arch : String) (a : MemAddr KTm KTy) : LM String := do
+def addressText (arch : String) (a : AddrSum KTm KTy) : LM String := do
   let name : Operand KTm KTy → LM String
     | .copy p => do
       let some x := p.registerRoot | throwE (unsupported "a part of an address that is no register")
@@ -3450,17 +3490,30 @@ def namePointer (q : String) (p : Place KTm KTy) : LM Unit := do
 /-- An operand as the assembler writes it: a register's name, or a constant
 in decimal (`asm.operand`), or a place in memory by its number
 (`IMemory`). -/
-def asmOperand : Arg KTm KTy → LM String
-  | .mut (.loc x) | .shr (.loc x) => do pure (← registerOf P x).name
+def asmOperand : Arg KTm KTy → LM Written
+  | .mut (.loc x) | .shr (.loc x) => do
+    let r ← registerOf P x
+    pure { text := r.name, part := if r.flag then fun _ => none else partName r.arch r.name }
+  | .part U p _ => do
+    let some x := p.registerRoot | throwE (unsupported "an operand of an instruction")
+    let r ← registerOf P x
+    let .int b _ _ := U | throwE (unsupported "a part of a register")
+    -- on aarch64 the parts of 8 and 16 bits are named as those of 32
+    let some text := partName r.arch r.name (if r.arch == "aarch64" then max b 32 else b)
+      | throwE (unsupported "a part of a register")
+    pure { text }
+  | .addr a => do
+    let some b := (← getThe Fx).asm | throwE (unsupported "an address outside asm code")
+    pure { text := ← addressText P b.arch a }
   | .val (.const c) => do
     match ← liftE (constant c) with
-    | .u32 n | .char n => pure (toString n)
-    | .integer _ _ n => pure (toString n)
-    | .bool b => pure (if b then "1" else "0")
+    | .u32 n | .char n => pure { text := toString n }
+    | .integer _ _ n => pure { text := toString n }
+    | .bool b => pure { text := if b then "1" else "0" }
     | _ => throwE (unsupported "an operand of an instruction")
   | .val (.copy p) => do
     let some x := p.registerRoot | throwE (unsupported "an operand of an instruction")
-    pure (← registerOf P x).name
+    pure { text := (← registerOf P x).name }
   | .mem m p => do
     let .whole path _ ← place P p | throwE (unsupported "an operand in memory that is not whole")
     let some b := (← getThe Fx).asm | throwE (unsupported "an operand in memory outside asm code")
@@ -3472,7 +3525,7 @@ def asmOperand : Arg KTm KTy → LM String
         | .place p w => .place p (w || written)
         | m => m
       modifyThe Fx fun fx => { fx with asm := some { b with memory } }
-      pure s!"\{{n}}"
+      pure { text := s!"\{{n}}" }
     | none =>
       -- a part of a listed place would be an operand of its own
       let overlaps := fun
@@ -3482,14 +3535,14 @@ def asmOperand : Arg KTm KTy → LM String
         throwE (unsupported "a place in memory and a part of it in one block")
       let memory := b.memory ++ [.place path.ir written]
       modifyThe Fx fun fx => { fx with asm := some { b with memory } }
-      pure s!"\{{b.memory.length}}"
+      pure { text := s!"\{{b.memory.length}}" }
   | .memAt _ p a => do
     let some b := (← getThe Fx).asm | throwE (unsupported "an operand in memory outside asm code")
     let t ← typeAt P p
-    let text ← addressText P b.arch a
+    let text ← addressText P b.arch a.toAddrSum
     let memory := b.memory ++ [.address text (← liftM (typeOf P (← liftE (rty P t))))]
     modifyThe Fx fun fx => { fx with asm := some { b with memory } }
-    pure s!"\{{b.memory.length}}"
+    pure { text := s!"\{{b.memory.length}}" }
   | _ => throwE (unsupported "an operand of an instruction")
 
 /-- The number of the label at place `n`, which the assembler reads as a
@@ -3507,7 +3560,7 @@ def asmLine (b : AsmBlock) (sig : FnSig KTm KTy) (i : Instruction) (as : List (A
   let target ← match i.jump, to with
     | some x, some l => do
       let some n := b.labels.lookup l | throwE (unsupported "a jump to a label of no block")
-      pure [(x, labelNumber n ++ (if b.piece.order < n then "f" else "b"))]
+      pure [(x, { text := labelNumber n ++ (if b.piece.order < n then "f" else "b") })]
     | none, none => pure []
     | _, _ => throwE (unsupported "a jump that goes nowhere")
   let line ← liftE (instructionLine i.text ((sig.params.map (·.1)).zip operands ++ target))

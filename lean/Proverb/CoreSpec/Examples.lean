@@ -186,7 +186,7 @@ example : FnChecks toy decls mainSig useOnce := by
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
-      · simp [Arg.inMemory]
+      · simp [Arg.instructionOnly]
       · apply ArgsOk.val
         · apply OperandOk.move
           · exact PlaceOk.loc rfl
@@ -475,7 +475,7 @@ example : FnChecks toy decls pairSig takeApart := by
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
-      · simp [Arg.inMemory]
+      · simp [Arg.instructionOnly]
       · apply ArgsOk.val
         · apply OperandOk.move
           · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
@@ -599,7 +599,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
-      · simp [Arg.inMemory]
+      · simp [Arg.instructionOnly]
       · apply ArgsOk.mutElem (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
           · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl

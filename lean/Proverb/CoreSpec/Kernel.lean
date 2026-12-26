@@ -743,6 +743,33 @@ def layoutName (a : String) : String := a ++ "::layout"
 number, fits `usize` (`core.check.const`). -/
 def fitsVar (n : String) : String := n ++ "::fits"
 
+/-- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
+`e` bound once by a `let` (its fit mentions it twice more): `pf` has no
+loose bound variables. -/
+def fitting (w : Nat) (e pf : KTm) : KTm :=
+  let (domain, range) := intParts w false
+  let lim := 2 ^ w
+  let fits := apps (c "Nat.ble.sound") [.bound 0, .nat (lim - 1),
+    apps (c "Nat.ble.complete") [.app (c "Nat.succ") (.bound 0), .nat lim, pf]]
+  .letE (c "Nat") e (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .bound 0, fits])
+
+/-- `fitting`, as a function applied to `e` and `pf`: its body is checked
+with neither known, so a large constant in `e` is never counted down. -/
+def fittingAny (w : Nat) (e pf : KTm) : KTm :=
+  let (domain, range) := intParts w false
+  let lim := 2 ^ w
+  let fits := apps (c "Nat.ble.sound") [.bound 1, .nat (lim - 1),
+    apps (c "Nat.ble.complete") [.app (c "Nat.succ") (.bound 1), .nat lim, .bound 0]]
+  apps (.lam (c "Nat") (.lam (natLt (.bound 0) (.nat lim))
+    (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .bound 1, fits]))) [e, pf]
+
+/-- `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided. -/
+def lowBits (w : Nat) (s : KTm) (fits : Nat → KTm → KTm → KTm := fitting) : KTm :=
+  let lim : KTm := .nat (2 ^ w)
+  let positive := apps (c "Nat.ble.sound")
+    [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+  fits w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
+
 /-- A comparison's decider over its operands' models (`core.check.prim`):
 `Nat.beq` and `Nat.ble` on unsigned operands, `Int.beq`, `Int.ble` and
 `Int.blt` on signed ones, with `<` on `Nat` as `a + 1 <= b`, `>` and `>=`
@@ -763,22 +790,7 @@ A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy KTm KTy))
     (ret : CTy KTm KTy) (proofs : List String) : Option KTm :=
   let two (n : KTm) : KTm := .app (c "pow2") n
-  -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
-  -- `e` bound once by a `let` (its fit mentions it twice more): `pf` has
-  -- no loose bound variables.
-  let fitting (w : Nat) (e : KTm) (pf : KTm) : KTm :=
-    let (domain, range) := intParts w false
-    let lim := 2 ^ w
-    let fits := apps (c "Nat.ble.sound") [.bound 0, .nat (lim - 1),
-      apps (c "Nat.ble.complete") [.app (c "Nat.succ") (.bound 0), .nat lim, pf]]
-    .letE (c "Nat") e (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .bound 0, fits])
   let exactly (w : Nat) (e : KTm) (pf : String) : KTm := fitting w e (.var pf)
-  -- `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
-  let wrapped (w : Nat) (s : KTm) : KTm :=
-    let lim : KTm := .nat (2 ^ w)
-    let positive := apps (c "Nat.ble.sound")
-      [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
-    fitting w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
   -- `f x y` for a bit operation `f`, below `2^W` by `lemma` as `x` and `y` are.
   let bitwise (w : Nat) (f lemma a b : String) : KTm :=
     let lim := 2 ^ w
@@ -886,7 +898,7 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
     -- the source fits the target, that is the value itself, stated as such.
     let wrapping : KTm :=
       if st then signedWrapped wt (if sa then x else .app (c "Int.ofNat") x)
-      else wrapped wt (if sa then apps (c "Int.toBits") [.nat (2 ^ (max ws wt)), x] else x)
+      else lowBits wt (if sa then apps (c "Int.toBits") [.nat (2 ^ (max ws wt)), x] else x)
     match sa, st, mode, proofs with
     | false, false, .wrapping, _ =>
       if wt < ws then some wrapping else
@@ -1010,7 +1022,7 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
       | .shl => some <| let s := apps (c "Nat.mul") [x, two y]; (s, past s)
       | _ => none
     parts.map fun (s, over) =>
-      let value := wrapped w s
+      let value := lowBits w s
       if mode == .wrapping then value else
       .record (.record "()" (.ofList [("0", .scalar (intTy w false)), ("1", .scalar boolTy)]))
         (.ofList [value, over])
@@ -1291,6 +1303,8 @@ structure StructDecl where
   cAbi : Bool := false
   /-- The register the struct names (`asm.reg`). -/
   register : Option Register := none
+  /-- `Address`, which stands for an address as a number (`core.asm.addr`). -/
+  address : Bool := false
   name : String
   typeParams : List TyParam := []
   /-- Its logical parameters, each with its type over the type parameters
@@ -4053,6 +4067,26 @@ def memoryOf (P : Program) (T : Ty) : Option (Ty × String) := do
 def virtualOf (q : KTm) : KTm :=
   apps (c "PSigma.fst" [1, 0]) [embed (intParts 64 false).1, embed (intParts 64 false).2, .app (c "Ptr.virtual") q]
 
+/-- `b + i * k + n`, where a negative `n` counts as `2^64 + n`
+(`core.asm.mem.at`). -/
+def sumOf (b : KTm) (i : Option (KTm × Nat)) (disp : Int) : KTm :=
+  let t := match i with
+    | some (i, k) => apps (c "Nat.add") [b, apps (c "Nat.mul") [i, .nat k]]
+    | none => b
+  if disp == 0 then t else apps (c "Nat.add") [t, .nat (disp % 2 ^ 64).toNat]
+
+/-- The number that a `u64` is. -/
+def numberOf (t : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [embed (intParts 64 false).1, embed (intParts 64 false).2, t]
+
+/-- The field of `Address` (`core.asm.addr`). -/
+def addressOf (P : Program) (T : Ty) : Option String := do
+  let .named n [] [] _ := normTy P T | none
+  let d ← P.structs.find? (·.name == n)
+  guard d.address
+  let [(f, .int 64 false false)] := d.fields | none
+  pure f
+
 /-- `size_of<T>()` and `align_of<T>()`. -/
 def sizeOf (P : Program) (T : Ty) : KTm := apps (c "Layout.size") [.nat P.maxSize, layoutTerm P T]
 def alignOf (P : Program) (T : Ty) : KTm := apps (c "Layout.align") [.nat P.maxSize, layoutTerm P T]
@@ -4300,12 +4334,12 @@ def logic (P : Program) : Logic KTm KTy where
   stepWay := stepWay P
   addressFacts := addressFacts P
   addressIs b i disp q :=
-    let t := match i with
-      | some (i, k) => apps (c "Nat.add") [b, apps (c "Nat.mul") [i, .nat k]]
-      | none => b
-    -- a negative constant counts as `2^64 + n`
-    let t := if disp == 0 then t else apps (c "Nat.add") [t, .nat (disp % 2 ^ 64).toNat]
-    some (.ty (eq (c "Nat") (apps (c "Nat.mod") [t, (.nat (2 ^ 64))]) (virtualOf q)))
+    some (.ty (eq (c "Nat") (apps (c "Nat.mod") [sumOf b i disp, (.nat (2 ^ 64))]) (virtualOf q)))
+  addressSum b i disp := some (lowBits 64 (sumOf b i disp) fittingAny)
+  fitsPart b t := some (.ty (natLt (numberOf t) (.nat (2 ^ b))))
+  partOf b t h := match h with
+    | some h => some (fittingAny b (numberOf t) h)
+    | none => some (if b == 64 then t else lowBits b (numberOf t) fittingAny)
   nextIndex i := some (.app (c "Nat.succ") i)
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   eqAt L a b := (typeOfIn P L a).toOption.map fun (A, w) => .ty (apps (c "Eq" [w]) [A, a, b])
@@ -4804,6 +4838,7 @@ def decls (P : Program) : Decls KTm KTy where
   phantom T := isPhantom P T = true
   register := registerOf P
   memory := memoryOf P
+  address := addressOf P
   norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where

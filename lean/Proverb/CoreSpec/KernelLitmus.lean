@@ -4965,6 +4965,11 @@ def regDecl : EnumDecl :=
   { name := "Reg", typeParams := [{ name := "R" }, { name := "T" }]
     variants := [("Empty", []), ("Full", [.param "T"])]
     plain := true, copy := true, union := true, inRegister := true }
+/-- `struct Address { sum: u64 }`, an address as a number, and a struct like
+it that is none. -/
+def addressDecls : List StructDecl :=
+  [("Address", true), ("Lookalike", false)].map fun (name, address) =>
+    { name, address, fields := [("sum", .int 64 false false)], plain := true, copy := true }
 /-- `union Mem<T> { Empty, Full(T) }`, an operand in memory. -/
 def memDecl : EnumDecl :=
   { name := "Mem", typeParams := [{ name := "T", copy := true }]
@@ -4982,6 +4987,10 @@ def memFull (x : String) : KTy := slotIs (intTy 64 false) (v x) "Full" "Mem"
 def memIs (x : String) (t : KTm) : KTm :=
   let shape := slotShape (intTy 64 false) "Mem"
   eq (.shapeTy shape) (v x) (.variant shape "Full" (.ofList [t]))
+
+/-- The number an unsigned integer of `b` bits is. -/
+def numOf (b : Nat) (x : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName b false), x]
 
 /-- Instructions: `set d, s` puts `s` in any register, `flip d` needs what
 `d` holds, `nop` takes nothing, and `nopa` is one of another architecture.
@@ -5011,6 +5020,36 @@ def asmFns : List (String × Sig) :=
    ("store2", on "x86_64" "store2 {d}, {e}"
       { params := [("d", .mut, memTy word), ("e", .mut, memTy word)] }),
    ("storex", on "x86_64" "storex {d}" { params := [("d", .mut, memTy (reg "X0"))] }),
+   -- a part of a register, which is its low bits, its number, or any
+   ("low32", on "x86_64" "low32 {s}, {t}"
+      { params := [("s", .val, .int 32 false false), ("t", .val, word)]
+        needs := [{ name := "h", ty := .ty (eq (c "Nat") (numOf 32 (v "s"))
+          (apps (c "Nat.mod") [numOf 64 (v "t"), .nat (2 ^ 32)])) }] }),
+   ("num32", on "x86_64" "num32 {s}, {t}"
+      { params := [("s", .val, .int 32 false false), ("t", .val, word)]
+        needs := [{ name := "h", ty := .ty (eq (c "Nat") (numOf 32 (v "s")) (numOf 64 (v "t"))) }] }),
+   ("low8", on "x86_64" "low8 {s}" { params := [("s", .val, .int 8 false false)] }),
+   ("signed", on "x86_64" "signed {s}" { params := [("s", .val, .int 32 true false)] }),
+   ("size", on "x86_64" "size {s}" { params := [("s", .val, .int 64 false true)] }),
+   ("set32", on "x86_64" "set32 {d:32}, {s}"
+      { typeParams := [{ name := "R" }], params := [("d", .mut, anyReg), ("s", .val, .int 32 false false)]
+        gives := [("h", full (finalName "d"))] }),
+   ("jlow", { params := [("s", .val, .int 32 false false)], ret := .owned .never
+              instruction := some { arch := "x86_64", text := "jlow {s}, {to}", jump := some "to" } }),
+   ("plain32", { params := [("s", .val, .int 32 false false)] }),
+   -- an address, which is `t + u * 8 + 8`, or, as a value, `t - 8`
+   ("sum", on "x86_64" "sum {a}, {t}, {u}"
+      { params := [("a", .val, .named "Address" [] [] []), ("t", .val, word), ("u", .val, word)]
+        needs := [{ name := "h", ty := .ty (eq (c "Nat") (numOf 64 (.field (v "a") "sum"))
+          (apps (c "Nat.mod") [apps (c "Nat.add") [apps (c "Nat.add") [numOf 64 (v "t"),
+            apps (c "Nat.mul") [numOf 64 (v "u"), .nat 8]], .nat 8], .nat (2 ^ 64)])) }] }),
+   ("below", on "x86_64" "below {a}, {t}"
+      { params := [("a", .val, .named "Address" [] [] []), ("t", .val, word)]
+        needs := [{ name := "h", ty := .ty (eq (intTy 64 false) (.field (v "a") "sum")
+          (lowBits 64 (apps (c "Nat.add") [numOf 64 (v "t"), .nat (2 ^ 64 - 8)]) fittingAny)) }] }),
+   ("addr", on "x86_64" "addr {a}" { params := [("a", .val, .named "Address" [] [] [])] }),
+   ("like", on "x86_64" "like {a}" { params := [("a", .val, .named "Lookalike" [] [] [])] }),
+   ("plainaddr", { params := [("a", .val, .named "Address" [] [] [])] }),
    ("jmpmem", { params := [("s", .shr, memTy word)], ret := .owned .never
                 instruction := some { arch := "x86_64", text := "jmp {s}", jump := some "to" } }),
    ("plainread", { params := [("s", .val, word)] }),
@@ -5058,7 +5097,7 @@ def asmCases : List TraitCase :=
   let jfull (p h : String) (taken rest : S) : S := .branch (jfullCall p) h taken rest
   let jmp : RVal KTm KTy := .call { callee := .fn "jmp" } [] [] [] []
   let case_ (name : String) (body : S) (expect : String) : TraitCase :=
-    { name, enums := [regDecl, memDecl], structs := registerDecls, sig := { ret := .owned word }, body, expect
+    { name, enums := [regDecl, memDecl], structs := registerDecls ++ addressDecls, sig := { ret := .owned word }, body, expect
       fns := [("pair_get", pairGetSig)] ++ asmFns }
   -- a variable `n`, which may have a value, around a block; `main` gives its
   -- value back, and says that an operand in memory with it is `Full(1)`
@@ -5120,7 +5159,75 @@ def asmCases : List TraitCase :=
   let element (i : Nat) (_q : String) : S := setAddr "q" (inBlock fun s =>
     let at_ : MemAddr KTm KTy := { base := .copy (payload "rax"), disp := 8, proof := next }
     call "read" [] [.memAt .shr (el i) at_] [] [] s)
-  [ isOne (n false (open_ (store (mem .mut "n") one "h" (close (retN (v "h"))))))
+  -- parts of registers and addresses (`core.asm.part`, `core.asm.addr`):
+  -- `rax` holds `is.0` and `rcx` holds `js.0`
+  let u32 : Ty := .int 32 false false
+  let held (use : S → S) : S := block fun s => set "rax" "Rax" "h" (set "rcx" "Rcx" "g"
+    (.select (loc "rax") "Full" (v "h") "is" (.select (loc "rcx") "Full" (v "g") "js" (use s))))
+  let whole (x : String) : Arg KTm KTy := .val (.copy (payload x))
+  let part (T : Ty) (x : String) (h : Option KTm := none) : Arg KTm KTy := .part T (payload x) h
+  let numRefl (t : KTm) : LArg KTm KTy := .term (refl nat t)
+  let low : KTm := apps (c "Nat.mod") [num (v "is.0"), .nat (2 ^ 32)]
+  -- every `u64` is less than `2^b`, which the function takes as given
+  let fitsSig (b : Nat) : Sig :=
+    { ret := .owned word, needs := [{ name := "small", ty := .ty (.pi u64 (natLt (num (.bound 0)) (.nat (2 ^ b)))) }] }
+  let sumAt (b i : String) (k : Nat) (d : Int) : Arg KTm KTy :=
+    .addr { base := .copy (payload b), index := some (.copy (payload i), k), disp := d }
+  let sumIs : KTm := apps (c "Nat.mod") [apps (c "Nat.add") [apps (c "Nat.add") [num (v "is.0"),
+    apps (c "Nat.mul") [num (v "js.0"), .nat 8]], .nat 8], .nat (2 ^ 64)]
+  let sum_ (a : Arg KTm KTy) : S := held (call "sum" [] [a, whole "rax", whole "rcx"] [numRefl sumIs] [])
+  [ case_ "the low half of a register" (held (call "low32" [] [part u32 "rax", whole "rax"] [numRefl low] [])) "ok",
+    case_ "the low half of a register as its number"
+      (held (call "num32" [] [part u32 "rax", whole "rax"] [numRefl (num (v "is.0"))] [])) "core.check.call",
+    { case_ "a register whose number fits in half of it"
+        (held (call "num32" [] [part u32 "rax" (some (.app (v "small") (v "is.0"))), whole "rax"]
+          [numRefl (num (v "is.0"))] [])) "ok" with sig := fitsSig 32 },
+    { case_ "a register shown to fit in more bits than are read"
+        (held (call "num32" [] [part u32 "rax" (some (.app (v "small") (v "is.0"))), whole "rax"]
+          [numRefl (num (v "is.0"))] [])) "core.asm.part" with sig := fitsSig 33 },
+    { case_ "another register shown to fit"
+        (held (call "num32" [] [part u32 "rax" (some (.app (v "small") (v "js.0"))), whole "rax"]
+          [numRefl (num (v "is.0"))] [])) "core.asm.part" with sig := fitsSig 32 },
+    case_ "the low byte of a register" (held (call "low8" [] [part (.int 8 false false) "rax"] [] [])) "ok",
+    case_ "the low byte of a register for four bytes"
+      (held (call "low32" [] [part (.int 8 false false) "rax", whole "rax"] [numRefl low] [])) "core.check.call",
+    case_ "a part of a register that is signed"
+      (held (call "signed" [] [part (.int 32 true false) "rax"] [] [])) "core.asm.part",
+    case_ "a part of a register larger than it"
+      (held (call "signed" [] [part (.int 128 false false) "rax"] [] [])) "core.asm.part",
+    case_ "a register as a `usize`" (held (call "size" [] [part (.int 64 false true) "rax"] [] [])) "ok",
+    { case_ "a whole register with a proof"
+        (held (call "size" [] [part (.int 64 false true) "rax" (some (.app (v "small") (v "is.0")))] [] [])) "core.asm.part" with
+      sig := fitsSig 64 },
+    case_ "a part of a register into the register itself"
+      (held (call "set32" [nTy "Rax"] [.mut (loc "rax"), part u32 "rax"] [] ["f"])) "ok",
+    case_ "a part of a register that holds nothing"
+      (block fun s => call "low8" [] [part (.int 8 false false) "rax"] [] [] s) "core.check.select",
+    case_ "a part of a variable" (n true (open_ (call "low8" [] [.part (.int 8 false false) (loc "n") none] [] [] (close done))))
+      "asm.operand",
+    case_ "a jump that reads a part of a register"
+      (held fun s => .labels [lab "end" 1 [] [] s]
+        (.goto (.call { callee := .fn "jlow" } [part u32 "rax"] [] [] []) (.jump "end" []))) "ok",
+    case_ "a part of a register for an ordinary function"
+      (n true (call "plain32" [] [.part u32 (loc "n") none] [] [] done)) "core.asm.part",
+    case_ "an address with an index and a constant" (sum_ (sumAt "rax" "rcx" 8 8)) "ok",
+    case_ "an address with another scale" (sum_ (sumAt "rax" "rcx" 4 8)) "core.check.call",
+    case_ "an address with another constant" (sum_ (sumAt "rax" "rcx" 8 16)) "core.check.call",
+    case_ "an address with its registers swapped" (sum_ (sumAt "rcx" "rax" 8 8)) "core.check.call",
+    case_ "an address with a negative constant"
+      (held (call "below" [] [.addr { base := .copy (payload "rax"), disp := -8 }, whole "rax"]
+        [.term (refl u64 (lowBits 64 (apps (c "Nat.add") [num (v "is.0"), .nat (2 ^ 64 - 8)]) fittingAny))] [])) "ok",
+    case_ "an address with a scale of 3" (sum_ (sumAt "rax" "rcx" 3 8)) "core.asm.mem.at",
+    case_ "an address with a constant of 33 bits" (sum_ (sumAt "rax" "rcx" 8 (2 ^ 31))) "core.asm.mem.at",
+    case_ "an address of a register that holds nothing"
+      (block fun s => call "addr" [] [.addr { base := .copy (payload "rax") }] [] [] s) "core.check.select",
+    case_ "an address of a variable"
+      (n true (open_ (call "addr" [] [.addr { base := .copy (loc "n") }] [] [] (close done)))) "asm.operand",
+    case_ "an address for a struct like `Address`"
+      (held (call "like" [] [.addr { base := .copy (payload "rax") }] [] [])) "core.asm.addr",
+    case_ "an address for an ordinary function"
+      (n true (call "plainaddr" [] [.addr { base := .copy (loc "n") }] [] [] done)) "core.asm.addr",
+    isOne (n false (open_ (store (mem .mut "n") one "h" (close (retN (v "h"))))))
       "a variable that an instruction gives its first value" "ok",
     isOne (n true (open_ (nop (close (retN same))))) "a variable that no instruction writes" "ok",
     isOne (n true (open_ (call "bump" [] [mem .mut "n"] [.term isFull] [] (close (retN same)))))

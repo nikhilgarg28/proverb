@@ -136,10 +136,18 @@ inductive GroupComps (S : State Tm LT) : Inst Tm LT → List (String × CTy Tm L
       GroupComps S σ ((f, U) :: fs) (g :: parts) es (v :: vs)
 end
 
-/-- The argument is a place in memory for an instruction (`core.asm.mem`). -/
-def Arg.inMemory : Arg Tm LT → Bool
-  | .mem .. | .memAt .. => true
+/-- The argument is one that only an instruction takes: a place in memory
+(`core.asm.mem`), a part of a register (`core.asm.part`) or an address
+(`core.asm.addr`). -/
+def Arg.instructionOnly : Arg Tm LT → Bool
+  | .mem .. | .memAt .. | .part .. | .addr .. => true
   | _ => false
+
+/-- The rule that keeps the argument for instructions. -/
+def Arg.instructionRule : Arg Tm LT → String
+  | .part .. => "core.asm.part"
+  | .addr .. => "core.asm.addr"
+  | _ => "core.asm.mem"
 
 /-- `p` names a place whose address may be spoken of (`core.place.ptr`): any
 place, with a value or without, and, past an index that is a term, any of
@@ -209,14 +217,19 @@ inductive WaysOk (S : State Tm LT) (rp : RPlace Tm) (R : CTy Tm LT) :
 def NumberOk (S : State Tm LT) (o : Operand Tm LT) (n : Tm) : Prop :=
   ∃ p t, o = .copy p ∧ OperandOk K D S o (.int 64 false false) t S ∧ n = K.indexModel 64 t
 
-/-- `core.asm.mem.at`: the address is that of the place `rp`. -/
-def AddressOk (S : State Tm LT) (rp : RPlace Tm) (a : MemAddr Tm LT) : Prop :=
-  ∃ e b i A, NamedAround K S e (S.home rp) [] ∧ NumberOk K D S a.base b ∧
+/-- The numbers `b` and `i` that the registers of a sum hold, in range
+(`core.asm.mem.at`). -/
+def SumOk (S : State Tm LT) (a : AddrSum Tm LT) (b : Tm) (i : Option (Tm × Nat)) : Prop :=
+  NumberOk K D S a.base b ∧
     (match a.index, i with
       | none, none => True
       | some (o, k), some (n, k') => NumberOk K D S o n ∧ k' = k ∧ k ∈ [1, 2, 4, 8, 16]
       | _, _ => False) ∧
-    -2147483648 ≤ a.disp ∧ a.disp ≤ 2147483647 ∧
+    -2147483648 ≤ a.disp ∧ a.disp ≤ 2147483647
+
+/-- `core.asm.mem.at`: the address is that of the place `rp`. -/
+def AddressOk (S : State Tm LT) (rp : RPlace Tm) (a : MemAddr Tm LT) : Prop :=
+  ∃ e b i A, NamedAround K S e (S.home rp) [] ∧ SumOk K D S a.toAddrSum b i ∧
     K.addressIs b i a.disp (K.var e.2) = some A ∧ K.hasType S.logic a.proof A
 
 /-- The place is one of the function's own, or a part of one, so the compiler
@@ -342,6 +355,21 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         ((σ.bind x d).bind (finalName x) (K.variant (K.substTy σ P) V [K.var v])) S2 σ2 ws used held →
       ArgsOk S (.memAt .mut p a :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
         ((rp, .mut) :: used) ((rp, .mut) :: held)
+  /-- `core.asm.part`. The register is read before anything is written, so it
+  is not among the places used. -/
+  | part {S S2 U b size p h t A v x P as ps σ σ2 ws used held} :
+      U = .int b false size → b ∈ [8, 16, 32, 64] →
+      OperandOk K D S (.copy p) (.int 64 false false) t S →
+      (b = 64 → h = none) →
+      (∀ e, h = some e → K.fitsPart b t = some A ∧ K.hasType S.logic e A) →
+      K.partOf b t h = some v → K.convTy S.logic [] U (K.substTy σ P) →
+      ArgsOk S as ps (σ.bind x v) S2 σ2 ws used held →
+      ArgsOk S (.part U p h :: as) ((x, .val, P) :: ps) σ S2 σ2 ws used held
+  /-- `core.asm.addr`. -/
+  | addr {S S2 a b i f t x P as ps σ σ2 ws used held} :
+      SumOk K D S a b i → D.address (K.substTy σ P) = some f → K.addressSum b i a.disp = some t →
+      ArgsOk S as ps (σ.bind x (K.struct (K.substTy σ P) [(f, t)])) S2 σ2 ws used held →
+      ArgsOk S (.addr a :: as) ((x, .val, P) :: ps) σ S2 σ2 ws used held
 
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
@@ -384,7 +412,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
-      (fs.instruction = none → ∀ a ∈ args, a.inMemory = false) →
+      (fs.instruction = none → ∀ a ∈ args, a.instructionOnly = false) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
       LArgsOk K S1 σ1 largs fs.needs σ2 →
       ApartAll K S.logic (if fs.instruction.isSome then held else used) us →
@@ -641,7 +669,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   nothing is given; no two arguments overlap unless both are `&`. -/
   | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used held r} :
       OperandOk K D S o (.fnPtr ms Ts R) c S1 → ms.length = Ts.length →
-      (∀ a ∈ args, a.inMemory = false) →
+      (∀ a ∈ args, a.instructionOnly = false) →
       ArgsOk K D S1 args (pointerParams ms Ts) {} S2 σ ws used held →
       ApartAll K S1.logic used [] → WritesAll K D S2 ws S3 → S3.fresh r →
       RValOk S (.callPtr o args) R (K.var r) (S3.addLogic [(r, K.snap R)])
@@ -807,7 +835,8 @@ end
 
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
-  | .shr p | .mut p | .mem _ p | .memAt _ p _ => p.noStatic
+  | .shr p | .mut p | .mem _ p | .memAt _ p _ | .part _ p _ => p.noStatic
+  | .addr a => a.base.noStatic && a.index.all (·.1.noStatic)
   | .group ps .. | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool

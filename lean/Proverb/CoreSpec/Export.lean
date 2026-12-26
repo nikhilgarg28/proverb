@@ -115,6 +115,7 @@ instance {Tm : Type} [FromJson Tm] : FromJson (Listed Tm) where
     | _ => throw "a listed place is not a pair or a triple"
 
 deriving instance ToJson, FromJson for Place, Operand
+deriving instance ToJson, FromJson for AddrSum
 deriving instance ToJson, FromJson for MemAddr
 deriving instance ToJson, FromJson for Arg, LArg, Callee,
   Target, RVal
@@ -328,6 +329,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
       let kvs := if s.register.isSome then kvs else kvs.erase "register"
+      let kvs := if s.address then kvs else kvs.erase "address"
       let kvs := if s.align.isSome then kvs else kvs.erase "align"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
@@ -339,6 +341,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       let kvs := if kvs.contains "register" then kvs else kvs.insert "register" .null
+      let kvs := if kvs.contains "address" then kvs else kvs.insert "address" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))

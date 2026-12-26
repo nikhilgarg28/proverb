@@ -197,6 +197,14 @@ partial def grouped : Grouped KTm String → String
   | .node parts es =>
     "(" ++ commas (parts.map grouped) ++ (if es.isEmpty then "" else "; " ++ commas (es.map term)) ++ ")"
 
+def addrSum (a : AddrSum KTm KTy) : String :=
+  let index := match a.index with
+    | some (i, k) => " + " ++ operand i ++ " * " ++ toString k
+    | none => ""
+  let disp := if a.disp == 0 then "" else if a.disp < 0 then " - " ++ toString a.disp.natAbs
+    else " + " ++ toString a.disp
+  operand a.base ++ index ++ disp
+
 def arg : Arg KTm KTy → String
   | .val o => operand o
   | .shr p => "&" ++ place p
@@ -204,14 +212,11 @@ def arg : Arg KTm KTy → String
   | .group ps shape proofs => "&" ++ ((groupPlaces shape proofs (ps.map place)).map grouped).getD "?"
   | .shrs ps => "&" ++ places ps
   | .muts ps => "&mut " ++ places ps
+  | .part U p h => "part " ++ ty U ++ " " ++ place p ++ (h.map (" # " ++ term ·)).getD ""
+  | .addr a => "addr " ++ addrSum a
   | .memAt m p a =>
-    let index := match a.index with
-      | some (i, k) => " + " ++ operand i ++ " * " ++ toString k
-      | none => ""
-    let disp := if a.disp == 0 then "" else if a.disp < 0 then " - " ++ toString a.disp.natAbs
-      else " + " ++ toString a.disp
     "mem " ++ (match m with | .val => "" | .shr => "&" | .mut => "&mut ") ++ place p ++ " at " ++
-      operand a.base ++ index ++ disp ++ " # " ++ term a.proof
+      addrSum a.toAddrSum ++ " # " ++ term a.proof
   | .mem .val p => "mem " ++ place p
   | .mem .shr p => "mem &" ++ place p
   | .mem .mut p => "mem &mut " ++ place p
