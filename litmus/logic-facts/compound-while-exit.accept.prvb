@@ -1,6 +1,6 @@
 //~ question: Does the code after `while a && b` know `!(a && b)`, and can it use a part of it?
 //~ rfc: 0155
-//~ spec: logic.facts.loop-exit
+//~ spec: logic.facts.loop-exit, elab.table
 
 fn find(xs: &[u32], k: u32) -> (r: usize) gives(@(r < xs.len() ==> xs[r] === k)) {
     let mut i = 0;
