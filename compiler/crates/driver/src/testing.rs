@@ -1329,7 +1329,11 @@ fn build(
     scratch: &Scratch,
     timings: &mut Timings,
 ) -> Result<Runner> {
-    let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
+    let artifacts = artifacts::TestArtifacts::new(
+        loaded.cache.as_ref(),
+        options.release,
+        &loaded.link_arguments,
+    );
     let native = proverb_backend_cranelift::NativeOptions {
         optimize: options.release,
         retain_ir: false,
