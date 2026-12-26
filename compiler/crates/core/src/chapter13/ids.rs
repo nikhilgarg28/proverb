@@ -109,7 +109,10 @@ impl Ty {
             | Ty::Never
             | Ty::Param { .. }
             | Ty::Const { .. } => {}
-            Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => t.ids(m),
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Array { elem: t, .. }
+            | Ty::Slice { elem: t } => t.ids(m),
             Ty::Tuple { elems, .. } => types(elems, m),
             Ty::Named {
                 name: _,

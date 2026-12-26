@@ -1817,6 +1817,27 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 Ok((t, k.fn_addr(self.st, g), s))
             }
+            Operand::StaticAddr { p } => {
+                let (rp, t, c) = self.place(&s, p)?;
+                let Root::Stat(x) = &rp.root else {
+                    fail!(Rule::CheckStaticAddr, "the place is not in a static")
+                };
+                need!(
+                    !k.is_static_mut(x),
+                    Rule::CheckStaticAddr,
+                    "the place is in a `static mut`"
+                );
+                let Content::Whole(v) = c else {
+                    fail!(Rule::CheckStaticAddr, "the place is not whole")
+                };
+                need!(
+                    !t.is_logical(),
+                    Rule::CheckStaticAddr,
+                    "the place has no address"
+                );
+                let target = Box::new(t);
+                Ok((Ty::Static { target }, v, s))
+            }
         }
     }
 
@@ -6198,6 +6219,9 @@ fn mem_op_ok(
         (M::ViaMut, [t, ..], [(Mode::Val, q), (Mode::Mut, claim)]) => {
             ptr(q, t) && phantom(claim) && place(true, t)
         }
+        (M::StaticGet, [t], [(Mode::Val, Ty::Static { target })]) => {
+            is_param(target, t) && place(false, t)
+        }
         (M::SizeOf | M::AlignOf, [_], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if usize(ty))
         }
@@ -8268,6 +8292,8 @@ impl Snapshot {
             }
         }
         let mut initializers = Vec::new();
+        let addressed: std::collections::BTreeSet<&str> =
+            p.statics.iter().flat_map(|d| d.init.addresses()).collect();
         for (index, (old, new)) in self
             .environment
             .statics
@@ -8279,11 +8305,13 @@ impl Snapshot {
                 continue;
             }
             // A string's byte length enters lowering. Keep non-scalar
-            // storage and any change in identity or type on the cold path.
+            // storage, any change in identity or type, and a value that
+            // another static leads to on the cold path.
             let scalar = |d: &super::StaticDecl| {
                 !d.mutable
                     && matches!(d.init, super::Datum::Const { .. })
                     && d.init.text().is_none()
+                    && !addressed.contains(d.name.as_str())
             };
             if old.name != new.name || old.ty != new.ty || !scalar(old) || !scalar(new) {
                 return None;
@@ -8541,7 +8569,17 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
             );
         }
     }
-    for d in &p.statics {
+    for (i, d) in p.statics.iter().enumerate() {
+        // an address leads to data that is already there, never to itself
+        if let Some(x) = d
+            .init
+            .addresses()
+            .iter()
+            .find(|x| k.static_position(x).is_none_or(|j| j >= i))
+        {
+            let why = format!("no static {x} before it");
+            return Err(CoreError::new(Rule::CheckStatic, why).in_decl(&d.name));
+        }
         let mut ty = k.norm_ty(st, &d.ty);
         let place = ty.clone();
         if d.mutable {
@@ -9015,9 +9053,10 @@ fn indices_of(t: &Ty) -> Vec<Tm> {
 
 fn collect_indices(t: &Ty, out: &mut Vec<Tm>) {
     match t {
-        Ty::Ptr { target: e } | Ty::Array { elem: e, .. } | Ty::Slice { elem: e } => {
-            collect_indices(e, out)
-        }
+        Ty::Ptr { target: e }
+        | Ty::Static { target: e }
+        | Ty::Array { elem: e, .. }
+        | Ty::Slice { elem: e } => collect_indices(e, out),
         Ty::Tuple { elems, .. } => elems.iter().for_each(|e| collect_indices(e, out)),
         Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
             args.iter().for_each(|e| collect_indices(e, out));
@@ -9044,6 +9083,9 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
     };
     match t {
         Ty::Ptr { target } => Ty::Ptr {
+            target: Box::new(put_indices(target, vs)),
+        },
+        Ty::Static { target } => Ty::Static {
             target: Box::new(put_indices(target, vs)),
         },
         Ty::Array { elem, len } => Ty::Array {

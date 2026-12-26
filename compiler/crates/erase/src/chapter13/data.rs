@@ -12,6 +12,8 @@ pub(super) struct Recipe {
     pub item: Static,
     pub types: Vec<RTy>,
     pub imports: Vec<Instance>,
+    /// The statics whose addresses it holds, by their place in `Cx::statics`.
+    pub statics: Vec<usize>,
 }
 
 impl Recipe {
@@ -25,6 +27,7 @@ impl Recipe {
             },
             types: vec![storage],
             imports: vec![],
+            statics: vec![],
         }
     }
 
@@ -56,8 +59,8 @@ impl Recipe {
 /// The scalars of the data `d` of type `t` that have a runtime value, in
 /// order, and the variants it is of, as in a value a function builds
 /// (`Erase.datumInit`).
-fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
-    let each = |us: &[Ty], xs: &[c::Datum], out: &mut Static| {
+fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Recipe) -> Result<()> {
+    let each = |us: &[Ty], xs: &[c::Datum], out: &mut Recipe| {
         for (u, x) in us.iter().zip(xs) {
             if cx.rty(u)?.is_runtime() {
                 datum(cx, u, x, out)?;
@@ -67,7 +70,7 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
     };
     match (d, t) {
         (c::Datum::Within { x, .. }, _) => datum(cx, t, x, out)?,
-        (c::Datum::Const { c }, _) => out.init.push(body::constant(c)?),
+        (c::Datum::Const { c }, _) => out.item.init.push(body::constant(c)?),
         (c::Datum::Fields { xs }, Ty::Tuple { elems, .. }) => each(elems, xs, out)?,
         (c::Datum::Fields { xs }, _) => {
             let fields = cx.struct_fields(t)?;
@@ -80,7 +83,7 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
                 .iter()
                 .position(|(w, _)| w == v)
                 .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
-            out.variants.push(i);
+            out.item.variants.push(i);
             each(&variants[i].1, xs, out)?;
         }
         (c::Datum::Array { xs }, Ty::Array { elem, .. }) => {
@@ -95,8 +98,9 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
                 len: c::Len::Lit { n },
             },
         ) => {
-            let (at, tags) = (out.init.len(), out.variants.len());
+            let (at, tags) = (out.item.init.len(), out.item.variants.len());
             datum(cx, elem, x, out)?;
+            let out = &mut out.item;
             let (one, tag) = (out.init[at..].to_vec(), out.variants[tags..].to_vec());
             let n = *n as usize;
             out.init.truncate(at);
@@ -104,6 +108,28 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
             out.init
                 .extend(one.iter().cycle().take(one.len() * n).cloned());
             out.variants.extend(tag.iter().cycle().take(tag.len() * n));
+        }
+        (c::Datum::Address { x }, Ty::Static { target }) => {
+            let i = *cx
+                .static_ids
+                .get(x.as_str())
+                .ok_or_else(|| unsupported("the address of a static with no runtime value"))?;
+            out.item.init.push(Operand::Static(out.statics.len()));
+            out.statics.push(i);
+            let decl = cx.statics[i].decl;
+            let len = match (&**target, decl.init.text(), cx.close(&decl.ty, &vec![])) {
+                (Ty::Str, Some(text), _) => Some(text.len() as u64),
+                (
+                    Ty::Slice { .. },
+                    _,
+                    Ty::Array {
+                        len: c::Len::Lit { n },
+                        ..
+                    },
+                ) => Some(n),
+                _ => None,
+            };
+            out.item.init.extend(len.map(|n| cx.usize_const(n)));
         }
         _ => return Err(unsupported("an array of a type that is not one")),
     }
@@ -124,7 +150,7 @@ pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
         return Ok(out);
     }
     if !s.decl.mutable {
-        datum(cx, &s.decl.ty, &s.decl.init, &mut out.item)?;
+        datum(cx, &s.decl.ty, &s.decl.init, &mut out)?;
         return Ok(out);
     }
     let stored = cx
@@ -134,7 +160,7 @@ pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
     // union that holds a value. A type with no bytes has no storage.
     if cx.rty(&stored)?.is_runtime() {
         out.item.variants.push(1);
-        datum(cx, &stored, &s.decl.init, &mut out.item)?;
+        datum(cx, &stored, &s.decl.init, &mut out)?;
     }
     out.item.variants.push(1);
     out.item.init.push(Operand::Bool(false));

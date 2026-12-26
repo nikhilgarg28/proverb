@@ -61,6 +61,9 @@ inductive RTy where
   | char
   | float (w : Nat)
   | ptr (t : RTy)
+  /-- The address of a value in the program's data, with the length where the
+  value is a slice or text. -/
+  | static (t : RTy)
   | array (t : RTy) (n : Nat)
   | slice (t : RTy)
   | str
@@ -94,6 +97,7 @@ partial def RTy.show : RTy → String
   | .char => "char"
   | .float w => s!"f{w}"
   | .ptr t => s!"Ptr<{t.show}>"
+  | .static t => s!"Static<{t.show}>"
   | .array t n => s!"[{t.show}; {n}]"
   | .slice t => s!"[{t.show}]"
   | .str => "str"
@@ -146,6 +150,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .char => pure .char
   | .float w => pure (.float w)
   | .ptr t => return .ptr (← rty P t)
+  | .static t => return .static (← rty P t)
   | .array t (.lit n) => return .array (← rty P t) n
   | .const (.lit n) => pure (.const n)
   | .array _ (.param _) | .const (.param _) => throw (unsupported "an unsubstituted const parameter")
@@ -176,6 +181,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .char => .char
   | .float w => .float w
   | .ptr t => .ptr t.toTy
+  | .static t => .static t.toTy
   | .array t n => .array t.toTy (.lit n)
   | .slice t => .slice t.toTy
   | .str => .str
@@ -236,6 +242,8 @@ structure IPlace where
 inductive IOperand where
   | read (p : IPlace)
   | function (name : String)
+  /-- The address of a static. -/
+  | static (name : String)
   | u32 (n : Nat)
   | integer (bits : Nat) (signed : Bool) (value : Int)
   | bool (b : Bool)
@@ -255,7 +263,8 @@ inductive IOperand where
 unwritten. -/
 inductive IInit where
   | value (o : IOperand)
-  /-- A struct's fields or an array's elements, in order. -/
+  /-- A struct's fields, an array's elements, or a slice's address and
+  length, in order. -/
   | parts (xs : List IInit)
   /-- A variant of an enum or a union with its payload. -/
   | variant (v : Nat) (xs : List IInit)
@@ -860,7 +869,7 @@ variable (P : Kernel.Program)
 /-- Search the components of a runtime type, ignoring logical indices. -/
 partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
   test t || match t with
-  | .ptr u | .array u _ | .slice u => anyComponent test u
+  | .ptr u | .static u | .array u _ | .slice u => anyComponent test u
   | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.any (anyComponent test)
   | .fnPtr _ ps r | .externFn ps r => ps.any (anyComponent test) || anyComponent test r
   | _ => false
@@ -876,6 +885,7 @@ partial def tyKey : Kernel.Ty → String
   | .char => "char"
   | .float w => s!"float {w}"
   | .ptr t => s!"ptr ({tyKey t})"
+  | .static t => s!"static ({tyKey t})"
   | .array t n => s!"array ({tyKey t}) {tyKey (.const n)}"
   | .const (.lit n) => s!"{n}"
   | .const (.param n) => n
@@ -990,7 +1000,7 @@ def takeType : (depth size : Nat) → Kernel.Ty → Option Nat
   | 0, _, _ | _, 0, _ => none
   | d + 1, n + 1, t =>
     let parts := match t with
-      | .ptr t | .array t _ | .slice t | .any _ _ t => [t]
+      | .ptr t | .static t | .array t _ | .slice t | .any _ _ t => [t]
       | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts
       | .fnPtr _ ps r | .externFn ps r => r :: ps
       | _ => []
@@ -1010,7 +1020,7 @@ partial def misaligned (t : Kernel.Ty) (seen : List Kernel.Ty := []) : Bool :=
   let t := normTy P t
   let made := fun ts => ts.any (misaligned · (t :: seen))
   match t with
-  | .ptr t | .array t _ | .slice t | .any _ _ t => made [t]
+  | .ptr t | .static t | .array t _ | .slice t | .any _ _ t => made [t]
   | .tuple ts .. => made ts
   | .fnPtr _ ps r | .externFn ps r => made (r :: ps)
   | .named _ args _ _ =>
@@ -1057,7 +1067,7 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
   | some (g, ts, params, s, evs) =>
     let dynamic := ts.any mentionsParam
     let throughTable := g.isNone
-    (dynamic && g.any forced.contains) ||
+    (dynamic && (g.any forced.contains || ts.any (·.unsized))) ||
     ((dynamic || throughTable) && (params.zip ts).any fun (p, u) =>
       !(u matches .param _) &&
         (boundRefs P p).any fun b => mentionsParam u || (boundAt P b params s evs).args.any mentionsParam)
@@ -1158,6 +1168,10 @@ partial def itype : RTy → RM (Option IType)
   | .char => pure (some .char)
   | .float w => pure (some (.float w))
   | .never | .tuple [] .. => pure (some .unit)
+  | .static e => match e with
+    | .slice _ | .str => itype e
+    -- a value with no run-time part has the address of no bytes
+    | _ => return some (.ptr ((← itype e).getD .unit))
   | .ptr e => return some (.ptr (← needed (← itype e)))
   | .array e n => return some (.array (← needed (← itype e)) n)
   | .slice e => return some (.slice (← needed (← itype e)))
@@ -1374,7 +1388,8 @@ partial def pointer (t : Kernel.Ty) : FxM (Option IOperand) := do
       let (table, off) ← assocEntry P p I name args
       some <$> entryRead ⟨table, [.deref, .field (off + 3)]⟩ .bool
     | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
-    | .ptr _ => pure (some (.bool true))
+    | .static (.slice _) => pure none
+    | .ptr _ | .static _ => pure (some (.bool true))
     | .tuple elems .. => solePointer elems (Prod.fst <$> witness t)
     | .named n _ _ _ =>
       if P.structs.any (·.name == n) && (P.declaredAlign t).all (· ≤ (← get).word / 8) then do
@@ -1465,7 +1480,10 @@ partial def tupleLayout (ts : List Kernel.Ty) : FxM DynLayout := do
 partial def layout (t : Kernel.Ty) : FxM DynLayout := do
   if let some l ← layoutOf t then return l
   let l ← match t with
-    | .ptr _ => do
+    | .static (.slice _) => do
+      let word ← typeOf P bytePtr
+      pure { size := ← addE (.sizeOf word) (.sizeOf word), align := .alignOf word }
+    | .ptr _ | .static _ => do
       let it ← typeOf P bytePtr
       pure { size := .sizeOf it, align := .alignOf it }
     | .tuple elems .. => tupleLayout elems
@@ -1768,6 +1786,16 @@ partial def datumInit (T : Kernel.Ty) (d : Datum) : Except String IInit := do
   | .array xs, .array U _ => .parts <$> each (xs.map fun _ => U) xs
   | .repeated x, .array U (.lit n) => return .parts (List.replicate n (← datumInit U x))
   | .within _ x, _ => datumInit T x
+  | .address x, .static U => do
+    let some d := P.statics.find? (·.name == x)
+      | throw (unsupported "the address of a static the program does not declare")
+    if !(← staticStorage P d).isRuntime then
+      throw (unsupported "the address of a static with no runtime value")
+    let slice (n : Nat) : IInit := .parts [.value (.static x), .value (usizeC P.usize n)]
+    return match U, d.init, normTy P d.ty with
+      | .str, .const (.str text), _ => slice text.utf8ByteSize
+      | .slice _, _, .array _ (.lit n) => slice n
+      | _, _, _ => .value (.static x)
   | _, _ => throw (unsupported "an array of a type that is not one")
 
 /-- A pointer `off` bytes past the address in local `l`, of type `*rt`. -/
@@ -2024,6 +2052,13 @@ partial def operand : Operand KTm KTy → LM (Option IOperand)
     let types ← types.mapM fun t => liftM (closeTy P t)
     let es ← es.mapM fun e => liftM (closeEv P e)
     pure (some (.function (← liftM (callee P g types es))))
+  | .staticAddr p => do
+    let .whole path t ← place p | throwE (unsupported "the address of a place that is not whole")
+    -- the place of a slice or text is its address and length
+    if ← liftE (descriptor P t) then return some (.read path.ir)
+    let tmp ← liftM (temp (.static (← liftE (rty P t))))
+    emit (.assign ⟨tmp, []⟩ (.address path.ir))
+    pure (some (.read ⟨tmp, []⟩))
 
 partial def operands (os : List (Operand KTm KTy)) : LM (List IOperand) := do
   let mut out := []
@@ -2514,14 +2549,14 @@ def typedPointer (l : Nat) (rt : RTy) : LM Nat := do
 /-- A `Ptr<T>` argument at a type parameter `T`, as a byte pointer. In a
 shared body a `Ptr<T>` is a value of a generic type like any other, so it
 lives behind the address of its bytes: this reads the pointer out. -/
-def ptrArg (T : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
+def ptrArg (T : Kernel.Ty) (a : Arg KTm KTy) (whole : Kernel.Ty := .ptr T) : LM IOperand := do
   let src ← match a with
     | .val (.copy p) | .val (.move p) => do
       match ← place P p with
       | .dyn l _ => pure (some l)
       | _ => pure none
     | _ => pure none
-  let some l := src | oneArg P (.ptr T) a
+  let some l := src | oneArg P whole a
   let at_ ← typedPointer P l bytePtr
   let v ← liftM (temp bytePtr)
   emit (.assign ⟨v, []⟩ (.use (.read ⟨at_, [.deref]⟩)))
@@ -3222,6 +3257,13 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
     emit (.assign ⟨r, []⟩ (.use (← ptrArg P T p)))
     setName x (.dyn r T)
     return true
+  if sig.intrinsic matches some (.mem .staticGet) then
+    let ([T], [h]) := (types, as) | throwE (unsupported "a static's place without its address")
+    if T matches .slice _ then throwE (unsupported "a slice of a generic type, shared")
+    let r ← liftM (temp bytePtr)
+    emit (.assign ⟨r, []⟩ (.use (← ptrArg P T h (.static T))))
+    setName x (.dyn r T)
+    return true
   let .places decl := sig.ret | throwE (unsupported "a hold of a call that yields no place")
   let (ret, callArgs) ← sharedFnArgs P sig types as
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
@@ -3251,7 +3293,8 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
   let rt ← liftE (resultRty P ret)
   let tmp ← liftM (temp rt)
   -- `via`, `via_mut` (RFC 0082 `place.via`): the place is at the pointer.
-  let v ← if i matches some (.mem .via) | some (.mem .viaMut) then
+  -- `static_get`: it is at the address, or the address and length of a slice.
+  let v ← if i matches some (.mem .via) | some (.mem .viaMut) | some (.mem .staticGet) then
       match as with
       | .value p :: _ => pure (IValue.use p)
       | _ => throwE (unsupported "via without its pointer")
@@ -4098,7 +4141,8 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
-    if !inst.types.isEmpty && policy.shares P forced inst.name then lowerAdapter P word inst
+    -- a shared body is given no length for a value of an unsized type
+    if !inst.types.isEmpty && !inst.types.any (·.unsized) && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
 
 end
@@ -4262,6 +4306,7 @@ def IPlace.json (p : IPlace) : Json :=
 def IOperand.json : IOperand → Json
   | .read p => tagged "read" p.json
   | .function n => tagged "function" (toJson n)
+  | .static n => tagged "static" (toJson n)
   | .u32 n => tagged "u32" (toJson n)
   | .integer b s v => tagged "integer" (arr [toJson b, toJson s, toJson (toString v)])
   | .bool b => tagged "bool" (toJson b)

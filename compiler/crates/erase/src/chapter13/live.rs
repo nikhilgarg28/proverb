@@ -47,6 +47,7 @@ fn store_independent(ty: &c::Ty) -> bool {
         | Ty::Char
         | Ty::Float { .. }
         | Ty::Ptr { .. }
+        | Ty::Static { .. }
         | Ty::Slice { .. }
         | Ty::Str
         | Ty::Tuple { .. }

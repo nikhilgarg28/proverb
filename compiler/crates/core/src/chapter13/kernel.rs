@@ -1051,6 +1051,7 @@ fn carries_evidence(t: &Ty) -> bool {
     match t {
         Ty::Assoc { .. } => true,
         Ty::Ptr { target: t }
+        | Ty::Static { target: t }
         | Ty::Slice { elem: t }
         | Ty::Array { elem: t, .. }
         | Ty::Any { body: t, .. } => carries_evidence(t),
@@ -1135,6 +1136,9 @@ impl Ty {
         };
         match self {
             Ty::Ptr { target } => Ty::Ptr {
+                target: one(st, target, f),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: one(st, target, f),
             },
             Ty::Array { elem, len } => Ty::Array {
@@ -1269,6 +1273,9 @@ impl Ty {
             Ty::Ptr { target } => Ty::Ptr {
                 target: Box::new(target.map_ev(st, f)),
             },
+            Ty::Static { target } => Ty::Static {
+                target: Box::new(target.map_ev(st, f)),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(elem.map_ev(st, f)),
                 len: len.clone(),
@@ -1345,6 +1352,9 @@ impl Ty {
         let all = |ts: &[Ty]| ts.iter().map(|t| t.subst_types(types)).collect::<Vec<_>>();
         match self {
             Ty::Ptr { target } => Ty::Ptr {
+                target: one(target),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: one(target),
             },
             Ty::Array { elem, len } => Ty::Array {
@@ -1429,6 +1439,9 @@ impl Ty {
             |st: &mut Store, ts: &[Tm]| ts.iter().map(|t| t.subst(st, s)).collect::<Vec<_>>();
         match self {
             Ty::Ptr { target } => Ty::Ptr {
+                target: one(st, target),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: one(st, target),
             },
             Ty::Array { elem, len } => Ty::Array {
@@ -2489,6 +2502,7 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::Char
         | Ty::Float { .. }
         | Ty::Ptr { .. }
+        | Ty::Static { .. }
         | Ty::FnPtr { .. }
         | Ty::ExternFn { .. } => true,
         Ty::Tuple { elems, .. } => elems.iter().all(copy),
@@ -2556,6 +2570,7 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::Char
         | Ty::Float { .. }
         | Ty::Ptr { .. }
+        | Ty::Static { .. }
         | Ty::FnPtr { .. }
         | Ty::ExternFn { .. }
         | Ty::Never => true,
@@ -2605,7 +2620,8 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
                 Some(())
             }
         },
-        (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => match_ty(vars, s, p, t),
+        (Ty::Ptr { target: p }, Ty::Ptr { target: t })
+        | (Ty::Static { target: p }, Ty::Static { target: t }) => match_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => match_ty(vars, s, p, t),
         (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
             match_ty(vars, s, &const_arg(n), &const_arg(m))?;
@@ -2669,7 +2685,9 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<String>) {
             out.extend(len.param().map(str::to_string));
             const_params_of(elem, out)
         }
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } => const_params_of(t, out),
+        Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+            const_params_of(t, out)
+        }
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| const_params_of(t, out))
         }
@@ -2685,9 +2703,10 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<String>) {
 pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
     match t {
         Ty::Param { name } => out.push(name.clone()),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            ty_params_of(t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => ty_params_of(t, out),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| ty_params_of(t, out))
         }
@@ -2718,9 +2737,10 @@ pub fn logical_names_in(st: &Store, vars: &[String], t: &Ty, out: &mut Vec<Strin
             out.push(name.clone());
             0
         }
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            logical_names_in(st, vars, t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => logical_names_in(st, vars, t, out),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             each(ts, out)
         }
@@ -2792,7 +2812,8 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
             s.push((x.clone(), t));
             Some(())
         }
-        (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => unify_ty(vars, s, p, t),
+        (Ty::Ptr { target: p }, Ty::Ptr { target: t })
+        | (Ty::Static { target: p }, Ty::Static { target: t }) => unify_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => unify_ty(vars, s, p, t),
         (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
             unify_ty(vars, s, &const_arg(n), &const_arg(m))?;
@@ -2896,6 +2917,7 @@ pub fn index_names(indices: &[(String, LogicalTy)], terms: &[Tm]) -> Vec<(String
 pub fn index_pairs(p: &Ty, t: &Ty, out: &mut Vec<(Tm, Tm)>) {
     match (p, t) {
         (Ty::Ptr { target: p }, Ty::Ptr { target: t })
+        | (Ty::Static { target: p }, Ty::Static { target: t })
         | (Ty::Slice { elem: p }, Ty::Slice { elem: t })
         | (Ty::Array { elem: p, .. }, Ty::Array { elem: t, .. }) => index_pairs(p, t, out),
         (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => {
@@ -3967,6 +3989,9 @@ impl<'p> Impls<'p, '_> {
             Ty::Ptr { target } => Ty::Ptr {
                 target: Box::new(self.annotate_ev(cx, read, params, evs, target)),
             },
+            Ty::Static { target } => Ty::Static {
+                target: Box::new(self.annotate_ev(cx, read, params, evs, target)),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(self.annotate_ev(cx, read, params, evs, elem)),
                 len: len.clone(),
@@ -4209,6 +4234,9 @@ impl<'p> Impls<'p, '_> {
         };
         match t {
             Ty::Ptr { target } => Ty::Ptr {
+                target: Box::new(self.norm_in(st, target, seen)),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: Box::new(self.norm_in(st, target, seen)),
             },
             Ty::Array { elem, len } => Ty::Array {
@@ -4579,6 +4607,12 @@ impl<'p> Kernel<'p> {
             phantom: false,
         }])
         .scope_context(st)
+    }
+
+    /// Whether the static `name` is a `static mut`, whose storage the program
+    /// writes.
+    pub(super) fn is_static_mut(&self, name: &str) -> bool {
+        (self.static_position(name)).is_some_and(|i| self.program.statics[i].mutable)
     }
 
     pub(super) fn static_position(&self, name: &str) -> Option<usize> {
@@ -5748,6 +5782,8 @@ impl<'p> Kernel<'p> {
                 let text = slice_ty(st, self.usize(), byte);
                 scalar(st, text)
             }
+            // the address is no part of it (`types.static`)
+            Ty::Static { target } if at.fuel > 0 => self.shape_within(st, next, target),
             Ty::Slice { elem } if at.fuel > 0 => {
                 let e = self.shape_within(st, next, elem)?;
                 let e = Shape::as_type(st, Some(e));
@@ -5942,6 +5978,7 @@ impl<'p> Kernel<'p> {
                 let byte = c(st, "Nat", &[]);
                 Some(list_ty(st, byte))
             }
+            Ty::Static { target } if at.fuel > 0 => self.model_within(st, next, target),
             Ty::Array { elem, .. } | Ty::Slice { elem } if at.fuel > 0 => {
                 let m = match self.model_within(st, next, elem) {
                     Some(m) => m,
@@ -6006,7 +6043,9 @@ impl<'p> Kernel<'p> {
                 self.declares_own(name) || args.iter().any(|u| self.holds_own(u))
             }
             Ty::Tuple { elems, .. } => elems.iter().any(|u| self.holds_own(u)),
-            Ty::Array { elem, .. } | Ty::Slice { elem } => self.holds_own(elem),
+            Ty::Array { elem, .. } | Ty::Slice { elem } | Ty::Static { target: elem } => {
+                self.holds_own(elem)
+            }
             Ty::Assoc { .. } => self.program.structs.iter().any(|d| d.own.is_some()),
             _ => false,
         }
@@ -6178,6 +6217,7 @@ impl<'p> Kernel<'p> {
             mk::lam(st, domain, body)
         };
         match self.norm_ty(st, t) {
+            Ty::Static { target } => return self.model_fn_within(st, walk, at, &target),
             Ty::Char => {
                 use super::tree as tr;
                 return tr::id(
@@ -6975,6 +7015,7 @@ impl<'p> Kernel<'p> {
     ) -> bool {
         match (t, u) {
             (Ty::Ptr { target: t }, Ty::Ptr { target: u })
+            | (Ty::Static { target: t }, Ty::Static { target: u })
             | (Ty::Slice { elem: t }, Ty::Slice { elem: u }) => {
                 self.same_skeleton(st, l, t, u, logical)
             }
@@ -7984,6 +8025,33 @@ impl<'p> Kernel<'p> {
                 Ok(self.repeated(st, elem, &x, len))
             }
             Datum::Within { m, x } => self.datum(st, &t, x, Some(m)),
+            Datum::Address { x } => {
+                let Ty::Static { target } = &t else {
+                    return Err(OTHER);
+                };
+                let d = self
+                    .static_position(x)
+                    .map(|i| &self.program.statics[i])
+                    .filter(|d| !d.mutable)
+                    .ok_or("the initializer names no static")?;
+                let of = self.norm_ty(st, &d.ty);
+                match (&**target, &of) {
+                    (
+                        Ty::Slice { elem },
+                        Ty::Array {
+                            elem: e,
+                            len: Len::Lit { n },
+                        },
+                    ) if elem == e => {
+                        let whole = self.static_value(st, d);
+                        let (lo, hi) = (mk::nat(st, 0), mk::nat(st, *n));
+                        let fits = embed(st, &numeral_le(u128::from(*n), self.usize_max()));
+                        Ok(self.range(st, &of, &whole, &lo, &hi, fits))
+                    }
+                    (target, of) if target == of => Ok(self.static_value(st, d)),
+                    _ => Err(OTHER),
+                }
+            }
         }
     }
 

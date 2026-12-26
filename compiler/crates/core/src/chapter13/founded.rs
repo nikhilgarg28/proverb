@@ -34,9 +34,10 @@ impl Sizes<'_> {
     /// nothing.
     fn size(&self, t: &Ty) -> usize {
         match t {
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                1 + self.size(t)
-            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => 1 + self.size(t),
             Ty::Tuple { elems: ts, .. }
             | Ty::Named { args: ts, .. }
             | Ty::Assoc { args: ts, .. } => 1 + ts.iter().map(|t| self.size(t)).sum::<usize>(),
@@ -83,7 +84,10 @@ impl Sizes<'_> {
 pub(super) fn names_assoc(t: &Ty) -> bool {
     match t {
         Ty::Assoc { .. } => true,
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => names_assoc(t),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
             names_assoc(ret) || params.iter().any(names_assoc)
@@ -96,9 +100,10 @@ pub(super) fn names_assoc(t: &Ty) -> bool {
 fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
     match t {
         Ty::Assoc { args, .. } => out.push(args),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            assoc_goals(t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => assoc_goals(t, out),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
             ts.iter().for_each(|t| assoc_goals(t, out))
         }
@@ -376,7 +381,10 @@ fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
         Ty::Tuple { elems: args, .. } | Ty::Assoc { args, .. } => {
             args.iter().for_each(|t| mentioned(t, out));
         }
-        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Ptr { target: t } => {
+        Ty::Array { elem: t, .. }
+        | Ty::Slice { elem: t }
+        | Ty::Ptr { target: t }
+        | Ty::Static { target: t } => {
             mentioned(t, out);
         }
         Ty::Any { body, .. } => mentioned(body, out),
