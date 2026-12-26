@@ -798,7 +798,7 @@ impl<'p> Fx<'_, 'p> {
         let Some(f) = self.resolve(f)? else {
             return Ok(None);
         };
-        if self.cx.shares(&f.g, &f.sig, &f.types) {
+        if self.cx.shares(&f.g, &f.sig, &f.types, &f.evs) {
             let sig = shared_sig(self.cx, Some(f.sig))?;
             return self
                 .call_shared_fn(&f.g, &sig, &f.types, &f.evs, args, None)
@@ -2065,7 +2065,7 @@ impl<'p> Fx<'_, 'p> {
         let Some(f) = self.resolve(f)? else {
             return Err(unsupported("an erased accessor"));
         };
-        if self.cx.shares(&f.g, &f.sig, &f.types) {
+        if self.cx.shares(&f.g, &f.sig, &f.types, &f.evs) {
             let sig = shared_sig(self.cx, Some(f.sig))?;
             return self.hold_shared_fn(x, (&f.g, &sig), &f.types, &f.evs, args, out);
         }
@@ -2735,7 +2735,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let sig = cx
         .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    if cx.shares(&inst.name, &sig, &inst.types) {
+    if cx.shares(&inst.name, &sig, &inst.types, &inst.evidence) {
         return shared::lower_adapter(cx, inst, &sig);
     }
     let s = bind(&sig.type_params, &inst.types)?;

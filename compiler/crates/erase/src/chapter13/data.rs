@@ -100,27 +100,7 @@ fn common(cx: &Cx<'_>, r#trait: &str, member: &str, e: &c::Ev) -> Option<Common>
 /// of the types, then the member tables of their bounds, which is how the
 /// shared bodies take them.
 pub(super) fn block(cx: &Cx<'_>, members: &Members, given: Given) -> Result<Vec<TableAt>> {
-    let (params, types, evidence) = match (given, members.evidence.first()) {
-        (Given::Receiver, _) => {
-            let decl = trait_decl(cx, &members.family)?;
-            let params = c::kernel::lead_at(decl, vec![]);
-            (params, members.types.to_vec(), &*members.evidence)
-        }
-        (
-            Given::Implementation,
-            Some(c::Ev::Impl {
-                name, types, reqs, ..
-            }),
-        ) => {
-            let i = cx
-                .impl_named(name)
-                .ok_or_else(|| unsupported("a table of an implementation that is not declared"))?;
-            let types = types[..i.type_params.len()].iter();
-            let types = types.map(|t| cx.norm(t, &[], &[])).collect();
-            (i.type_params.clone(), types, &**reqs)
-        }
-        _ => return Err(unsupported("a table without its implementation")),
-    };
+    let (params, types, evidence) = members.given(cx, given)?;
     let s = bind(&params, &types)?;
     let es = c::kernel::evidence_for(&params, evidence);
     let mut words: Vec<_> = (types.iter())
@@ -179,10 +159,34 @@ impl Members {
     /// Whether a shared body can have the type arguments that it reads
     /// through the table.
     pub fn fits(&self, cx: &Cx<'_>, given: Given) -> bool {
-        match (given, self.evidence.first()) {
-            (Given::Implementation, Some(c::Ev::Impl { types, .. })) => cx.fits_shared(types),
-            _ => cx.fits_shared(&self.types),
-        }
+        self.given(cx, given)
+            .is_ok_and(|(params, types, evidence)| cx.fits_shared(&params, &types, evidence))
+    }
+
+    /// The type arguments that a shared body reads through the table: for
+    /// which parameters, and with the evidence for their bounds.
+    fn given(&self, cx: &Cx<'_>, given: Given) -> Result<(Vec<c::TyParam>, Vec<Ty>, &[c::Ev])> {
+        Ok(match (given, self.evidence.first()) {
+            (Given::Receiver, _) => {
+                let decl = trait_decl(cx, &self.family)?;
+                let params = c::kernel::lead_at(decl, vec![]);
+                (params, self.types.to_vec(), &self.evidence)
+            }
+            (
+                Given::Implementation,
+                Some(c::Ev::Impl {
+                    name, types, reqs, ..
+                }),
+            ) => {
+                let i = cx.impl_named(name).ok_or_else(|| {
+                    unsupported("a table of an implementation that is not declared")
+                })?;
+                let types = types[..i.type_params.len()].iter();
+                let types = types.map(|t| cx.norm(t, &[], &[])).collect();
+                (i.type_params.clone(), types, reqs)
+            }
+            _ => return Err(unsupported("a table without its implementation")),
+        })
     }
 
     /// The name of its implementation.
@@ -415,7 +419,7 @@ fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
 
 /// The associated type `a` of the trait of `b`, at its arguments, at the
 /// concrete type `t`.
-fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> Ty {
+pub(super) fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> Ty {
     cx.close(
         &Ty::Assoc {
             r#trait: b.r#trait,

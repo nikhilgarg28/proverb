@@ -656,7 +656,8 @@ fn assert_same_but_for_uncalled(name: &str, all: &Program, called: &Program, roo
                             pending.push((Named::Static(*a), Named::Static(*b)));
                         }
                         (Operand::SizeOf(a), Operand::SizeOf(b))
-                        | (Operand::AlignOf(a), Operand::AlignOf(b)) => {
+                        | (Operand::AlignOf(a), Operand::AlignOf(b))
+                        | (Operand::IsPointer(a), Operand::IsPointer(b)) => {
                             assert_eq!(type_name(all, *a), type_name(called, *b), "{name}");
                         }
                         (a, b) => assert_eq!(a, b, "{name}"),

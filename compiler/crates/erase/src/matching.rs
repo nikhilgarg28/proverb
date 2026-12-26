@@ -160,7 +160,8 @@ impl Pairs<'_> {
                     paired
                 }
                 (Operand::SizeOf(t), Operand::SizeOf(u))
-                | (Operand::AlignOf(t), Operand::AlignOf(u)) => self.ty(t, *u),
+                | (Operand::AlignOf(t), Operand::AlignOf(u))
+                | (Operand::IsPointer(t), Operand::IsPointer(u)) => self.ty(t, *u),
                 _ => true,
             };
         }

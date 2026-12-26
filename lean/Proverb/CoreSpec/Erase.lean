@@ -629,7 +629,7 @@ structure Fx where
   sizes, offsets and indexes. -/
   word : Nat := 64
   /-- The functions whose calls run their shared body (`sharesBody`). -/
-  shares : String → List Kernel.Ty → Bool := fun _ _ => false
+  shares : String → List Kernel.Ty → List Kernel.Ev → Bool := fun _ _ _ => false
 
 /-- Why a function cannot be lowered, and the statement of its body it is
 at, located as the checker's `CoreError.path` locates one: `[n]` is the
@@ -748,22 +748,6 @@ partial def descriptor (t : Kernel.Ty) : Except String Bool :=
       pure around
     | none => pure false
   | _ => pure false
-
-/-- Whether calls of the function `name` at `types` run its one shared body
-(the compiler's `Cx::shares`). A call passes that body what it needs to know
-of the type arguments, so it is another call than one of a specialized
-instance. A function without type parameters has no shared body, and a
-primitive operation no body. A shared body holds a place of its parameter's
-type as one address, so a type whose places have a descriptor is not given to
-one. -/
-def sharesBody (policy : Specialization) (forced : List String)
-    (name : String) (types : List Kernel.Ty) : Bool :=
-  match runtimeSig P name with
-  | some sig => !sig.typeParams.isEmpty && sig.intrinsic.isNone && policy.shares P forced name &&
-      !types.any fun t => match descriptor P t with
-        | .ok has => has
-        | .error _ => true
-  | none => false
 
 /-- The variants of an enum type, each with its payload as closed types. -/
 def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty)) :=
@@ -945,6 +929,48 @@ def boundAt (b : Kernel.Bound) (params : List Kernel.TyParam) (s : List (String 
 first path of supertraits to it (`core.check.evidence`). -/
 def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (b : Kernel.Bound) : Option Kernel.Ev :=
   P.broughtEv p es fun c => c.trait == b.trait && c.args.map (normTy P) == b.args
+
+/-- Whether a place of this type, or of a part of this tuple of places, is held
+as a descriptor. -/
+partial def hasDescriptor (t : Kernel.Ty) : Bool :=
+  match t with
+  | .tuple ts .. => ts.any hasDescriptor
+  | t => match descriptor P t with
+    | .ok has => has
+    | .error _ => true
+
+/-- Whether a shared body can have `types` for `params`, whose bounds they meet
+by `evidence` (the compiler's `Cx::fits_shared`). It holds a place of its
+parameter's type, or of an associated type of one, as one address, so a type
+whose places have a descriptor is not given to one. -/
+def fitsShared (params : List Kernel.TyParam) (types : List Kernel.Ty)
+    (evidence : List Kernel.Ev) : Bool :=
+  if types.any (hasDescriptor P) then false
+  else match bindTypes' params types with
+    | .error _ => false
+    | .ok s =>
+      let evs := evidenceFor params evidence
+      (params.zip types).all fun (p, t) => (boundRefs P p).all fun b =>
+        match traitDecl P b.trait with
+        | .error _ => false
+        | .ok d =>
+          let e := broughtEv P p ((evs.lookup p.name).getD []) b
+          let b := boundAt P b params s evs
+          d.maybeLinearAssocs.all fun a =>
+            !hasDescriptor P (normTy P (.assoc b.trait a (t :: b.args) [] e.toList))
+
+/-- Whether calls of the function `name` at `types` run its one shared body
+(the compiler's `Cx::shares`). A call passes that body what it needs to know
+of the type arguments, so it is another call than one of a specialized
+instance. A function without type parameters has no shared body, and a
+primitive operation no body. An implementation's function also has the type
+parameters of its member, which a member table does not fix. -/
+def sharesBody (policy : Specialization) (forced : List String)
+    (name : String) (types : List Kernel.Ty) (evidence : List Kernel.Ev) : Bool :=
+  match runtimeSig P name with
+  | some sig => !sig.typeParams.isEmpty && sig.intrinsic.isNone && policy.shares P forced name &&
+      fitsShared P (sig.typeParams.take types.length) types evidence
+  | none => false
 
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
@@ -2953,7 +2979,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
 def call (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM (Option IValue) := do
   if let some v ← callShared P f as none then return some v
   let some (g, types, evs, params, ret, i) ← targetEv P f | pure none
-  if (← getThe Fx).shares g types then
+  if (← getThe Fx).shares g types evs then
     let some sig := sharedSig P g
       | throwE (unsupported "a call of a function the program does not declare")
     return some (← callSharedFn P g sig types evs as none)
@@ -3326,7 +3352,7 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
   if ← holdShared P x f as then return
   let some (g, types, evs, params, ret, i) ← targetEv P f
     | throwE (unsupported "an erased accessor")
-  if (← getThe Fx).shares g types then
+  if (← getThe Fx).shares g types evs then
     let some sig := sharedSig P g
       | throwE (unsupported "a call of a function the program does not declare")
     return ← holdSharedFn P x g sig types evs as
@@ -3773,7 +3799,7 @@ def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)
     tables := fx.tables.toList, used := fx.used.toList }
 
 /-- Lower one specialized instance. -/
-def lowerSpecialized (shares : String → List Kernel.Ty → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+def lowerSpecialized (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
@@ -3799,7 +3825,7 @@ def lowerSpecialized (shares : String → List Kernel.Ty → Bool) (word : Nat) 
 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
-def lowerShared (shares : String → List Kernel.Ty → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := sharedSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let go : FxM (List (Nat × IMode) × RTy × IStmt) := do
@@ -3889,7 +3915,7 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
 /-- A generic function at concrete type arguments, of the instance's own
 signature: a call of its shared body. It stands where the function is not
 called directly, as for its address. -/
-def lowerAdapter (shares : String → List Kernel.Ty → Bool) (word : Nat) (inst : Instance) :
+def lowerAdapter (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) :
     Except EraseError Lowered := do
   let some sig := sharedSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
@@ -4021,7 +4047,7 @@ def passOn (p : Passed) (call : List (Arg KTm KTy) → Option IOperand → LM IV
 parameters stay parameters, given by records and tables as in a shared
 body, and the implementation's function is called through its shared body
 at the implementation's arguments and those parameters. -/
-def lowerGenericThunk (shares : String → List Kernel.Ty → Bool) (word : Nat) (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : Except EraseError Lowered := do
+def lowerGenericThunk (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : Except EraseError Lowered := do
   let s ← traitSubst P I inst.types
   let lead := (← traitDecl P I).lead
   let evs := evidenceFor lead inst.evidence
@@ -4083,18 +4109,18 @@ def Given.field (I : String) (need : Given) : Except String Nat := do
 evidence `e` and the trait's arguments `args`, if one entry can call it at
 every type of that implementation, and what it needs: a default can ask more of its receiver than the trait
 does, and whether a type meets that is known only there. -/
-def commonEntry (shares : String → List Kernel.Ty → Bool) (I m : String)
+def commonEntry (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (I m : String)
     (args : List Kernel.Ty) (e : Kernel.Ev) : Option (String × Option Given) := do
-  let .impl name types .. := e | none
+  let .impl name types _ reqs := e | none
   let d ← (traitDecl P I).toOption
   let (_, msig) ← d.members.find? (·.1 == m)
   let i ← P.implNamed name
-  let (g, lead, given) ← match i.members.lookup m with
-    | some g => pure (g, i.typeParams, types)
-    | none => do pure (← d.defaults.lookup m, d.lead, args)
+  let (g, lead, given, evs) ← match i.members.lookup m with
+    | some g => pure (g, i.typeParams, (types.take i.typeParams.length).map (normTy P), reqs)
+    | none => do pure (← d.defaults.lookup m, d.lead, args, [e])
   let sig ← runtimeSig P g
   let own := msig.typeParams
-  if sig.typeParams.length != lead.length + own.length || !shares g given then none
+  if sig.typeParams.length != lead.length + own.length || !shares g given evs then none
   let tables := fun p => (boundRefs P p).map fun b => (b.trait, b.args)
   let same := fun (a, b) => TyParam.name a == TyParam.name b && tables a == tables b
   -- Each table is passed on in the place of the same trait's.
@@ -4131,7 +4157,7 @@ def blockOf (b : Kernel.Bound) (t : Kernel.Ty) (evs : List Kernel.Ev) (need : Gi
 /-- The entry of member tables that runs the shared body of `inst`'s
 function, at any type: it finds the type arguments of the implementation in
 the table (`Given`). -/
-def lowerEntry (shares : String → List Kernel.Ty → Bool) (word : Nat) (inst : Instance) (I m : String) :
+def lowerEntry (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) (I m : String) :
     Except EraseError Lowered := do
   let g := inst.name
   let some (_, sig) := (← runtimeMembers P I).find? (·.1 == m)
@@ -4161,7 +4187,7 @@ def lowerEntry (shares : String → List Kernel.Ty → Bool) (word : Nat) (inst 
 /-- The entry of a member table: member `member` of trait `I` at the
 concrete type `inst.types[0]`, taking and giving values of type `Self` by
 address. -/
-def lowerThunk (shares : String → List Kernel.Ty → Bool) (word : Nat) (inst : Instance) (I : String) (member : Nat) : Except EraseError Lowered := do
+def lowerThunk (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) (I : String) (member : Nat) : Except EraseError Lowered := do
   let members ← runtimeMembers P I
   let some (m, sig) := members[member]? | throw (EraseError.of (unsupported "a member its trait does not declare"))
   if !sig.typeParams.isEmpty then return ← lowerGenericThunk P shares word inst I m sig
@@ -4217,7 +4243,7 @@ def dropOwn (p : IPlace) (t : Kernel.Ty) (f : String × List Kernel.Ty × List K
 
 /-- The drop glue of a concrete type: `fn(x: &mut T)`, its body
 `dropOwn` or `glueBody` followed by a return. -/
-def lowerGlue (shares : String → List Kernel.Ty → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+def lowerGlue (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "drop glue of other than one type"))
   let go : FxM (List (Nat × IMode) × IStmt) := do
     let x ← newLocal "x" (← rtyM P t)
@@ -4259,7 +4285,7 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
-    if shares inst.name inst.types then lowerAdapter P shares word inst
+    if shares inst.name inst.types inst.evidence then lowerAdapter P shares word inst
     else lowerSpecialized P shares word inst
 
 end

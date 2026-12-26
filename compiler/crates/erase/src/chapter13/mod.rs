@@ -871,13 +871,69 @@ impl Cx<'_> {
     /// slice, text, or a struct around one: a shared body holds a place of
     /// its parameter's type as one address, and such a place is an address
     /// and a length. A primitive operation has no body.
-    pub(crate) fn shares(&self, name: &str, sig: &c::FnSig, types: &[c::Ty]) -> bool {
-        self.shares_any(name, sig) && self.fits_shared(types)
+    pub(crate) fn shares(
+        &self,
+        name: &str,
+        sig: &c::FnSig,
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        self.shares_any(name, sig) && self.fits_shared(&sig.type_params, types, evidence)
     }
 
-    /// Whether a shared body can have these type arguments.
-    pub(crate) fn fits_shared(&self, types: &[c::Ty]) -> bool {
-        !types.iter().any(|t| self.descriptor(t).unwrap_or(true))
+    /// Whether a shared body can have `types` for `params`, whose bounds they
+    /// meet by `evidence`. The body also holds places of their associated
+    /// types: a closure that borrows a slice has one that is the slice.
+    pub(crate) fn fits_shared(
+        &self,
+        params: &[c::TyParam],
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        if types.iter().any(|t| self.has_descriptor(t)) {
+            return false;
+        }
+        if !params.iter().any(|p| self.brings_slices(&p.bounds)) {
+            return true;
+        }
+        let Ok(s) = ty::bind(params, types) else {
+            return false;
+        };
+        let evs = c::kernel::evidence_for(params, evidence);
+        params.iter().zip(types).all(|(p, t)| {
+            let own = c::kernel::lookup(&evs, p.name.as_str()).map_or(&[][..], |own| own);
+            bound_refs(self, p).iter().all(|b| {
+                let Ok(decl) = trait_decl(self, &b.r#trait) else {
+                    return false;
+                };
+                if decl.maybe_linear_assocs.is_empty() {
+                    return true;
+                }
+                let e: Vec<_> = self.brought_ev(p, own, b).into_iter().collect();
+                let b = bound_at(self, b, params, &s, &evs, &[]);
+                (decl.maybe_linear_assocs.iter())
+                    .all(|a| !self.has_descriptor(&data::assoc_at(self, &b, t, &e, a)))
+            })
+        })
+    }
+
+    /// Whether one of these traits, or of their supertraits, has an associated
+    /// type that can be a slice: one declared `?Discard`.
+    fn brings_slices(&self, bounds: &[c::Bound]) -> bool {
+        bounds.iter().any(|b| {
+            trait_decl(self, &b.r#trait).is_ok_and(|decl| {
+                !decl.maybe_linear_assocs.is_empty() || self.brings_slices(&decl.supers)
+            })
+        })
+    }
+
+    /// Whether a place of this type, or of a part of this tuple of places, is
+    /// held as a descriptor.
+    fn has_descriptor(&self, t: &c::Ty) -> bool {
+        match t {
+            c::Ty::Tuple { elems, .. } => elems.iter().any(|t| self.has_descriptor(t)),
+            _ => self.descriptor(t).unwrap_or(true),
+        }
     }
 
     /// [`Cx::shares`] at any type arguments that [`Cx::fits_shared`] holds
