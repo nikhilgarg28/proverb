@@ -281,8 +281,11 @@ impl Stmt {
                     p.map(m);
                     rest
                 }
-                Stmt::Enter { f, rest, .. } => {
+                Stmt::Enter {
+                    f, args: a, rest, ..
+                } => {
                     f.map(m);
+                    args(a, m);
                     rest
                 }
                 Stmt::OpenAny { p, ty, body, .. } => {

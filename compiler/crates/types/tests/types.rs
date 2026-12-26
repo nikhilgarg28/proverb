@@ -2640,9 +2640,7 @@ fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
     let mut declaration = String::new();
     for (path, text) in files {
         if path.ends_with("lifetime/api.prvb") {
-            let start = text
-                .find("trusted \"End consumes the capability before the place")
-                .unwrap();
+            let start = text.find("trusted \"End consumes the capability").unwrap();
             let end = start + text[start..].find(';').unwrap();
             declaration = text[start..=end].to_string();
         } else if path.ends_with("lifetime/body.prvb") {
@@ -2652,7 +2650,7 @@ fn a_trusted_declaration_in_a_spec_of_std_is_written_once() {
     }
     let rendered = resolve(packages).render();
     assert!(
-        rendered.contains("`end_shared` is complete in the spec"),
+        rendered.contains("`end` is complete in the spec"),
         "{rendered}"
     );
 }

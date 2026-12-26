@@ -9,7 +9,7 @@
 use crate::codes;
 use crate::count::NoCount;
 use crate::exposure::Use;
-use crate::queries::ScopeEntry;
+use crate::queries::{ScopeEntry, ScopeKind};
 
 mod by;
 pub(crate) mod chain;
@@ -5822,27 +5822,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let mut keys = Vec::with_capacity(components.len());
         let mut insides = Vec::with_capacity(components.len());
         let mut names = Vec::with_capacity(components.len());
+        // the scopes that share a `Period` have one key, in the place of
+        // the first (`ops.using.period.key`)
+        let mut periods = Vec::new();
         for &c in &components {
-            let (key, inside) = self.scope_component(statement, c, components.len() > 1);
+            let id = if components.len() == 1 { statement } else { c }.index();
+            let before = periods.len();
+            let (key, inside, shares) = self.scope_component(id, c, &mut periods);
+            insides.push(inside);
+            if shares && periods.len() == before {
+                continue;
+            }
             // as an index, a key of a type that is not opaque is the
             // block's; `key` is then its type
             names.push(match self.kind(key) {
                 Kind::ScopedIndex(..) => key,
-                _ => {
-                    let id = if components.len() == 1 { statement } else { c };
-                    self.mk(Kind::ScopeKey(id.index()))
-                }
+                _ => self.mk(Kind::ScopeKey(id)),
             });
             keys.push(key);
-            insides.push(inside);
         }
-        let (key, inside) = if components.len() == 1 {
-            (keys[0], insides[0])
-        } else {
-            let keys = self.tys.mk_list(&keys);
-            let insides = self.tys.mk_list(&insides);
-            (self.mk(Kind::Tuple(keys)), self.mk(Kind::Tuple(insides)))
+        let shared = keys.len() < components.len();
+        let named = keys.len();
+        let mut one = |parts: Vec<Ty>| match *parts {
+            [part] => part,
+            _ => {
+                let parts = self.tys.mk_list(&parts);
+                self.tys.mk(Kind::Tuple(parts))
+            }
         };
+        let (key, inside) = (one(keys), one(insides));
         if let Some(block) = statement.child(K::Block).map(|b| b.span()) {
             for &c in &components {
                 let id = if components.len() == 1 { statement } else { c };
@@ -5854,27 +5862,50 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .child(K::UsingKey)
             .and_then(|k| k.children().find(|c| is_pattern(c.kind())))
         {
-            self.scope_key_names(pattern, &names);
-            let ty = self.key_type(key);
-            self.pattern(pattern, ty, Mode::Val);
+            let written = match pattern.kind() {
+                K::TuplePat => pattern.children().filter(|c| is_pattern(c.kind())).count(),
+                _ => named,
+            };
+            if shared && written > named {
+                self.report(
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        "the places that this `using` lends share one lifetime",
+                        pattern.span(),
+                        "a name for each place",
+                    )
+                    .help("write one name for all of them, as in `using<k>`"),
+                );
+                let ty = self.unknown();
+                self.pattern(pattern, ty, Mode::Val);
+            } else {
+                self.scope_key_names(pattern, &names);
+                let ty = self.key_type(key);
+                self.pattern(pattern, ty, Mode::Val);
+            }
         }
         if let Some(pattern) = statement.children().find(|c| is_pattern(c.kind())) {
             self.pattern(pattern, inside, Mode::Val);
         }
     }
 
-    /// One place of a `using` head: the scope's key type and what it binds
-    /// inside. The key of a block with one scope is named by the block's
-    /// statement, of a tuple of them by each component.
-    fn scope_component(&mut self, statement: Node<'r>, c: Node<'r>, tuple: bool) -> (Ty, Ty) {
-        // `&p` and `&mut p` enter the place `p` (`ops.using`); the scope
-        // is named by the component as written
-        let id = if tuple { c.index() } else { statement.index() };
+    /// One place of a `using` head: the scope's key type, what it binds
+    /// inside, and whether it is entered for a key that `periods` lists: the
+    /// `Period` types of the head, each with the node that names its key.
+    /// The scope itself is named by the node `id`, the block's statement
+    /// where it is the only one and otherwise the component.
+    fn scope_component(
+        &mut self,
+        id: u32,
+        c: Node<'r>,
+        periods: &mut Vec<(Ty, u32)>,
+    ) -> (Ty, Ty, bool) {
+        // `&p` and `&mut p` enter the place `p` (`ops.using`)
         let written = (c.kind() == K::RefExpr).then(|| c.child(K::Mut).is_some());
         let c = match c.kind() {
             K::RefExpr => {
                 let Some(place) = first_expr(c) else {
-                    return (self.error_ty(), self.error_ty());
+                    return (self.error_ty(), self.error_ty(), false);
                 };
                 if c.child(K::Mut).is_some() {
                     self.require_mutable(place, "entered by `using &mut`");
@@ -5905,32 +5936,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         value.span(),
                         "this expression does not name a place",
                     ));
-                    return (self.error_ty(), self.error_ty());
+                    return (self.error_ty(), self.error_ty(), false);
                 }
                 ty
             }
         };
         if matches!(self.kind(receiver), Kind::Unknown | Kind::Error) {
-            return (self.unknown(), self.unknown());
+            return (self.unknown(), self.unknown(), false);
         }
-        // `Scope` is entered by `&` and `ScopeMut` by `&mut`; of a type that
-        // is both, a written `&mut` picks the second (`ops.using.exclusive`)
+        // `Scope` and `During` are entered by `&`, `ScopeMut` and `DuringMut`
+        // by `&mut`; of a type that is both, a written `&mut` picks the
+        // second (`ops.using.exclusive`)
         let modes = if written == Some(true) {
             [true, false]
         } else {
             [false, true]
         };
         let mut found = Ok(None);
-        for exclusive in modes {
-            found = crate::queries::scope_entry(
-                &self.cx.reader,
-                self.cx.sigs,
-                &mut self.tys,
-                &self.f,
-                receiver,
-                id,
-                exclusive,
-            );
+        let kinds = modes
+            .into_iter()
+            .flat_map(|exclusive| [false, true].map(|during| ScopeKind { during, exclusive }));
+        for kind in kinds {
+            found = self.scope_entry(receiver, id, kind, periods);
             if !matches!(found, Ok(None)) {
                 break;
             }
@@ -5950,9 +5977,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "implement `std::lifetime::Scope` for it, or `ScopeMut` if entering it needs the place exclusively",
                     ),
                 );
-                return (self.error_ty(), self.error_ty());
+                return (self.error_ty(), self.error_ty(), false);
             }
-            Err(_) => return (self.unknown(), self.unknown()),
+            Err(_) => return (self.unknown(), self.unknown(), false),
         };
         if entry.exclusive {
             if shared || written == Some(false) {
@@ -5976,19 +6003,93 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if self.tys.list(l).is_empty()
                     && crate::items::opaque_type(&self.cx.reader, item) =>
             {
-                self.mk(Kind::ScopedIndex(id, item))
+                self.mk(Kind::ScopedIndex(entry.at, item))
             }
             _ => entry.key,
         };
-        let bound = (entry.key, entry.inside);
-        entry.evidence = self.scope_evidence(receiver, entry.exclusive);
+        let bound = (entry.key, entry.inside, entry.during);
         self.scopes.push((id, entry));
         bound
     }
 
-    /// What makes `receiver` a scope, or an exclusive one.
-    fn scope_evidence(&mut self, receiver: Ty, exclusive: bool) -> Option<CallImpl> {
-        let item = if exclusive { "scope_mut" } else { "scope" };
+    /// The entry of `receiver` as a scope of `kind`, with what makes it one. A tuple of scopes entered
+    /// during one `Period` is entered part by part (`ops.using.period.one`).
+    fn scope_entry(
+        &mut self,
+        receiver: Ty,
+        id: u32,
+        kind: ScopeKind,
+        periods: &mut Vec<(Ty, u32)>,
+    ) -> Result<Option<ScopeEntry>, String> {
+        let parts = match self.kind(receiver) {
+            Kind::Tuple(l) if kind.during && self.tys.list(l).len() > 1 => {
+                self.tys.list(l).to_vec()
+            }
+            _ => {
+                let entry = crate::queries::scope_entry(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &mut self.tys,
+                    &self.f,
+                    receiver,
+                    kind,
+                    |key| match periods.iter().find(|(period, _)| *period == key) {
+                        Some(&(_, first)) if kind.during => first,
+                        _ => {
+                            if kind.during {
+                                periods.push((key, id));
+                            }
+                            id
+                        }
+                    },
+                )?;
+                return Ok(entry.map(|entry| ScopeEntry {
+                    evidence: self.scope_evidence(kind.item(), receiver),
+                    period: (kind.during)
+                        .then(|| self.scope_evidence("period", entry.key))
+                        .flatten(),
+                    ..entry
+                }));
+            }
+        };
+        let known = periods.len();
+        let mut entries = Vec::with_capacity(parts.len());
+        for part in parts {
+            let entry = self.scope_entry(part, id, kind, periods)?;
+            let same = |entry: &ScopeEntry| {
+                (entries.first()).is_none_or(|first: &ScopeEntry| first.key == entry.key)
+            };
+            match entry.filter(same) {
+                Some(entry) => entries.push(entry),
+                None => {
+                    periods.truncate(known);
+                    return Ok(None);
+                }
+            }
+        }
+        let insides: Vec<Ty> = entries.iter().map(|e| e.inside).collect();
+        let nested: Option<Vec<CallImpl>> = entries.iter_mut().map(|e| e.evidence.take()).collect();
+        let insides = self.tys.mk_list(&insides);
+        let interface = (self.cx.reader.resolved().world).lang_item(kind.item());
+        let evidence = interface
+            .zip(nested)
+            .map(|(interface, nested)| CallImpl::Builtin {
+                goal: TraitApplication {
+                    interface,
+                    receiver,
+                    arguments: Vec::new(),
+                },
+                nested,
+            });
+        Ok(entries.into_iter().next().map(|first| ScopeEntry {
+            inside: self.tys.mk(Kind::Tuple(insides)),
+            evidence,
+            ..first
+        }))
+    }
+
+    /// What makes `receiver` implement the language item `item`.
+    fn scope_evidence(&mut self, item: &str, receiver: Ty) -> Option<CallImpl> {
         let goal = TraitApplication {
             interface: self.cx.reader.resolved().world.lang_item(item)?,
             receiver,
@@ -9400,26 +9501,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
-    /// Whether a call names `enter` or `exit` of a scope trait, reported:
-    /// only `using` calls them (`ops.using.only`). The trait is resolved,
+    /// Whether a call names a function of a scope trait or of `Period`,
+    /// reported: only `using` calls them (`ops.using.only`,
+    /// `ops.using.period.only`). The trait is resolved,
     /// aliases included, before its member is looked up.
     fn direct_scope_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
         let member = name.text(self.text);
-        if !matches!(member, "enter" | "exit")
-            || !["scope", "scope_mut"]
-                .iter()
-                .any(|item| self.cx.reader.is_lang(interface, item))
-        {
+        let items: &[&str] = match member {
+            "enter" | "exit" => &["scope", "scope_mut", "during", "during_mut"],
+            "begin" | "end" => &["period"],
+            _ => return false,
+        };
+        if !(items.iter()).any(|item| self.cx.reader.is_lang(interface, item)) {
             return false;
         }
-        self.report(
-            Diagnostic::new(
-                codes::SCOPE_CALLED,
+        let (message, label) = match member {
+            "enter" | "exit" => (
                 format!("{member} is called only by using"),
-                name.span(),
                 "a scope cannot be entered or exited directly",
-            )
-            .help(
+            ),
+            _ => (
+                format!("`{member}` is called only by `using`"),
+                "a lifetime lasts as long as its `using` block",
+            ),
+        };
+        self.report(
+            Diagnostic::new(codes::SCOPE_CALLED, message, name.span(), label).help(
                 "write `using place.lend() as r { ... }` to pair entry with cleanup on every exit",
             ),
         );

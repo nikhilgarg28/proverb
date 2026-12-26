@@ -899,18 +899,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 v,
                 f,
                 x,
-                key,
-                facts,
+                args,
+                binds: bs,
                 rest,
             } => (
                 format!(
-                    "enter {v} := {}(&{x}) -> ({});",
+                    "enter {v} := {}({}) -> ({});",
                     target(st, f),
-                    std::iter::once(key)
-                        .chain(facts)
-                        .cloned()
+                    std::iter::once(format!("&{x}"))
+                        .chain(args.iter().map(|a| arg(st, a)))
                         .collect::<Vec<_>>()
                         .join(", "),
+                    bs.join(", "),
                 ),
                 rest,
             ),

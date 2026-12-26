@@ -1122,7 +1122,11 @@ pub(crate) fn encode_body(
         .collect::<Option<_>>()?;
     let scopes: Vec<(u32, ScopeEntry)> = sorted(&body.scopes)
         .into_iter()
-        .map(|(&index, entry)| Some((node(index)?, entry.map_types(&mut |t| Some(ty(t)))?)))
+        .map(|(&index, entry)| {
+            let mut entry = entry.map_types(&mut |t| Some(ty(t)))?;
+            entry.at = node(entry.at)?;
+            Some((node(index)?, entry))
+        })
         .collect::<Option<_>>()?;
     let props = body
         .props
@@ -1287,9 +1291,10 @@ pub(crate) fn encode_body(
     let scopes: Vec<(u32, ScopeEntry)> = scopes
         .into_iter()
         .map(|(node, mut entry)| {
-            if let Some(found) = entry.evidence {
-                entry.evidence =
-                    Some(found.map_names(&mut |id| item(id), &mut |id| impl_name(id))?);
+            for found in [&mut entry.evidence, &mut entry.period] {
+                if let Some(e) = found.take() {
+                    *found = Some(e.map_names(&mut |id| item(id), &mut |id| impl_name(id))?);
+                }
             }
             Some((node, entry))
         })
@@ -1442,9 +1447,12 @@ pub(crate) fn decode_body(
         .into_iter()
         .map(|(index, entry)| {
             let mut entry: ScopeEntry = entry;
-            if let Some(found) = entry.evidence {
-                entry.evidence = Some(found.map_names(&mut |id| item(id), &mut |id| impl_of(id))?);
+            for found in [&mut entry.evidence, &mut entry.period] {
+                if let Some(e) = found.take() {
+                    *found = Some(e.map_names(&mut |id| item(id), &mut |id| impl_of(id))?);
+                }
             }
+            entry.at = node(entry.at)?;
             Some((node(index)?, entry.map_types(&mut ty)?))
         })
         .collect::<Option<_>>()?;

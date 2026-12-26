@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1366;
+const CORPUS_SIZE: usize = 1385;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -1433,7 +1433,7 @@ fn scope_program(
     let body = serde_json::json!({"hold": {"x": "held", "exclusive": exclusive, "p": {"loc": {"x": "x"}},
         "apart": [], "rest": {"enter": {
             "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
-            "x": "held", "key": "key", "facts": [],
+            "x": "held", "args": [], "binds": ["key"],
             "rest": {"unpack": {"p": {"loc": {"x": "v"}}, "rest": between(after)}}}}}});
     let sig = |params: serde_json::Value, ret: serde_json::Value| {
         serde_json::json!({

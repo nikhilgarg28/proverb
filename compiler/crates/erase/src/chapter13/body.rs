@@ -1880,7 +1880,7 @@ impl Fx<'_, '_> {
                     self.hold_call(x, f, args, out)?;
                     rest
                 }
-                c::Stmt::Enter { v, f, x, rest, .. } => {
+                c::Stmt::Enter { v, f, x, args, rest, .. } => {
                     let Some(sig) = self.enter_sig(f)? else {
                         return Err(unsupported("an erased entry"));
                     };
@@ -1889,10 +1889,10 @@ impl Fx<'_, '_> {
                     };
                     self.bind_local(v, ty)?;
                     let p = c::Place::Loc { x: x.clone() };
-                    let arg = if matches!(sig.params.as_slice(), [(_, (CMode::Mut, _))]) { CArg::Mut {p} } else { CArg::Shr {p} };
+                    let arg = if matches!(sig.params.first(), Some((_, (CMode::Mut, _)))) { CArg::Mut {p} } else { CArg::Shr {p} };
                     let r = c::RVal::Call {
                         f: f.clone(),
-                        args: vec![arg],
+                        args: std::iter::once(arg).chain(args.iter().cloned()).collect(),
                         largs: vec![],
                         binds: vec![],
                         apart: vec![],
@@ -2702,12 +2702,12 @@ impl Fx<'_, '_> {
         params: &[Param],
         result: TypeId,
     ) -> Result<Option<StmtId>> {
-        const BEGIN: &str = "std::lifetime::begin_shared";
-        const END: &str = "std::lifetime::end_shared";
+        const NEW: &str = "std::lifetime::new";
+        const END: &str = "std::lifetime::end";
+        const LEND: &str = "std::lifetime::lend_shared";
         const READ: &str = "std::lifetime::read";
         const DEREF: &str = "$ref.deref";
-        const BEGIN_MUT: &str = "std::lifetime::begin_mutable";
-        const END_MUT: &str = "std::lifetime::end_mutable";
+        const LEND_MUT: &str = "std::lifetime::lend_exclusive";
         const DEREF_MUT: &str = "$ref_mut.deref_mut";
         const FREEZE: &str = "$ref_mut.freeze";
         if self.lend_view(name)? {
@@ -2738,9 +2738,48 @@ impl Fx<'_, '_> {
                 (start..self.stmts.len()).map(StmtId).collect(),
             ))));
         }
-        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
+        // The `Alive` a lifetime operation takes or gives is Phantom: only
+        // the place or the reference is a runtime parameter.
+        let alive = |ty: &Ty| {
+            matches!(ty, Ty::Named { name, indices, .. }
+                if name == "std::lifetime::Alive" && indices.len() == 1)
+        };
+        // `New` and `End` give and take that capability alone
+        if matches!(name, NEW | END) {
+            let FnResult::Owned { ty } = &sig.ret else {
+                return Err(unsupported("invalid lifetime binding"));
+            };
+            let expected = match (name, sig.params.as_slice(), ty) {
+                (NEW, [], Ty::Tuple { elems, .. }) => {
+                    sig.results == 1
+                        && matches!(elems.as_slice(), [unit, a] if *unit == Ty::unit() && alive(a))
+                }
+                (END, [(_, (CMode::Val, a))], ty) => alive(a) && *ty == Ty::unit(),
+                _ => false,
+            };
+            let plain = sig.type_params.is_empty()
+                && !sig.c_abi
+                && !sig.erased
+                && sig.intrinsic.is_none()
+                && sig.needs.is_empty();
+            if !expected || !plain || !params.is_empty() {
+                return Err(unsupported("invalid lifetime binding"));
+            }
+            // what they return has no runtime part but `()`
+            let ty = ty.clone();
+            let start = self.stmts.len();
+            let Some(value) = self.zero(&ty)? else {
+                return Err(unsupported("invalid lifetime binding"));
+            };
+            let out = Place::local(self.temp(self.rty(&ty)?));
+            self.emit(Stmt::Assign(out.clone(), value));
+            self.emit(Stmt::Return(Operand::Read(out)));
+            let body = (start..self.stmts.len()).map(StmtId).collect();
+            return Ok(Some(self.emit(Stmt::Block(body))));
+        }
+        let exclusive = matches!(name, LEND_MUT | DEREF_MUT | FREEZE);
         let deref = matches!(name, DEREF | DEREF_MUT);
-        if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
+        if !exclusive && !matches!(name, LEND | READ | DEREF) {
             return Ok(None);
         }
         let invalid = || unsupported("invalid lifetime binding");
@@ -2763,33 +2802,13 @@ impl Fx<'_, '_> {
         if sig.c_abi || sig.erased || sig.intrinsic.is_some() || !sig.needs.is_empty() {
             return Err(invalid());
         }
-        // The `Alive` a lifetime operation takes or gives is Phantom: only
-        // the place or the reference is a runtime parameter.
-        let alive = |ty: &Ty| {
-            matches!(ty, Ty::Named { name, indices, .. }
-                if name == "std::lifetime::Alive" && indices.len() == 1)
-        };
         let ps: Vec<(CMode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
-            (END, [(CMode::Shr, _), (CMode::Val, a)])
-            | (END_MUT, [(CMode::Mut, _), (CMode::Val, a)])
-                if alive(a) && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
+            (LEND, [(CMode::Shr, input), (CMode::Shr, a)])
+            | (LEND_MUT, [(CMode::Mut, input), (CMode::Shr, a)])
+                if alive(a) =>
             {
-                return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
-            }
-            (BEGIN, [(CMode::Shr, input)]) | (BEGIN_MUT, [(CMode::Mut, input)])
-                if sig.results == 1 =>
-            {
-                let Ty::Tuple { elems, .. } = output else {
-                    return Err(invalid());
-                };
-                let [reference, a] = elems.as_slice() else {
-                    return Err(invalid());
-                };
-                if !alive(a) {
-                    return Err(invalid());
-                }
-                (reference, *input, true)
+                (output, *input, true)
             }
             (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
                 (*input, output, false)
@@ -2854,26 +2873,18 @@ impl Fx<'_, '_> {
             // copy a possibly linear value and break place identity.
             Operand::Read(arg.field(0))
         } else if entered {
-            // `(Ref { pointer }, Alive)`: the pair keeps the reference alone.
             let address = if descriptor {
                 Value::Use(Operand::Read(arg))
             } else {
                 Value::Address(arg)
             };
             self.emit(Stmt::Assign(ptr.clone(), address));
-            let ref_rt = self.rty(reference)?;
-            let ref_id = self.type_id(ref_rt.clone());
-            let r = Place::local(self.temp(ref_rt));
+            let r = Place::local(self.temp(self.rty(reference)?));
             self.emit(Stmt::Assign(
                 r.clone(),
-                Value::Struct(ref_id.0, vec![Operand::Read(ptr)]),
+                Value::Struct(result.0, vec![Operand::Read(ptr)]),
             ));
-            let pair = Place::local(self.temp(self.rty(output)?));
-            self.emit(Stmt::Assign(
-                pair.clone(),
-                Value::Struct(result.0, vec![Operand::Read(r)]),
-            ));
-            Operand::Read(pair)
+            Operand::Read(r)
         } else {
             self.emit(Stmt::Assign(
                 ptr.clone(),

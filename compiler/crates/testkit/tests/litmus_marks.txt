@@ -881,8 +881,8 @@ perm-charter/charter-steps-proof-requirements-variant-3.reject.prvb:60 P0200: re
 perm-charter/charter-steps-proof-results-variant-2.reject.prvb:44 P0312: wrong: reported on line 47
 perm-charter/charter-steps-proof-results-variant-4.reject.prvb:73 P0312: reported
 perm-charter/charter-steps-proof-results-variant-8.reject.prvb:62 P0200: reported
-perm-charter/charter-steps-shared-state-variant-2.reject.prvb:59 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
-perm-charter/charter-steps-shared-state-variant-4.reject.prvb:71 P0312: not yet: returning a standalone logical value from a runtime function is not supported yet
+perm-charter/charter-steps-shared-state-variant-2.reject.prvb:59 P0312: not yet: a logical expression
+perm-charter/charter-steps-shared-state-variant-4.reject.prvb:71 P0312: not yet: a call's dependent result bound as one value
 perm-charter/charter-steps-transfer-records-variant-2.reject.prvb:72 P0310: reported
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb:50 P0200: reported
 perm-charter/charter-update-validation-variant-2.reject.prvb:87 P0200: reported
@@ -1005,7 +1005,7 @@ perm-record/constructed-nominal-permission.reject.prvb:57 P0312: not yet: a logi
 perm-record/contract-output-rebinds-record-variant-2.reject.prvb:105 P0224: reported
 perm-record/contract-projects-indexed-field-variant-2.reject.prvb:21 P0312: reported
 perm-record/contract-projects-indexed-field-variant-3.reject.prvb:17 P0312: reported
-perm-record/contract-record-output-key-variant-3.reject.prvb:82 P0224: not yet: using a logical binding as a runtime place
+perm-record/contract-record-output-key-variant-3.reject.prvb:82 P0224: reported
 perm-record/declared.reject.prvb:10 P0017: reported
 perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:57 P0312: reported
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb:57 P0312: stopped: P0200 on line 55

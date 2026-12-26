@@ -2056,10 +2056,17 @@ struct ReadLog {
     bodies: RefCell<std::collections::BTreeSet<String>>,
 }
 
-/// The trait `i` is a scope trait: the language item `scope` or `scope_mut`
-/// (`Kernel.isScopeTrait`).
+/// The trait `i` is a scope trait: the language item `scope`, `scope_mut`,
+/// `during` or `during_mut` (`Kernel.isScopeTrait`).
 fn is_scope_trait(p: &Program, i: &str) -> bool {
-    p.scope_trait.as_deref() == Some(i) || p.scope_trait_mut.as_deref() == Some(i)
+    [
+        &p.scope_trait,
+        &p.scope_trait_mut,
+        &p.during_trait,
+        &p.during_trait_mut,
+    ]
+    .into_iter()
+    .any(|t| t.as_deref() == Some(i))
 }
 
 /// A program with its admitted kernel environment and the type parameters
@@ -8121,22 +8128,24 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// The callee is `Scope::enter` (`core.check.enter`).
+    /// The callee is a scope trait's `enter` (`core.check.enter`).
     pub fn scope_enter(&self, _st: &mut Store, f: &Callee) -> bool {
         self.scope_member("enter", f)
     }
 
-    /// The callee is `Scope::exit` (`core.check.enter.pinned`).
+    /// The callee is a scope trait's `exit` (`core.check.enter.pinned`).
     pub fn scope_exit(&self, _st: &mut Store, f: &Callee) -> bool {
         self.scope_member("exit", f)
     }
 
-    /// For a target of `enter` of a scope trait and the key it gave, the `exit` of the
-    /// same implementation at that key: the member at the same receiver, or
-    /// the function the implementation names, at the same arguments and
-    /// evidence, the key its last logical argument (`Kernel.scopeExitOf`,
-    /// `core.check.enter.pinned`).
-    pub fn exit_of(&self, f: &super::Target, key: Tm) -> Option<super::Target> {
+    /// For a target of `enter` of a scope trait and the logical results it
+    /// gave, the `exit` of the same implementation: the member at the same
+    /// receiver, or the function the implementation names, at the same
+    /// arguments and evidence. The key is its last logical argument: one
+    /// that `enter` gave (`Scope`), or was called at (`During`)
+    /// (`Kernel.scopeExitOf`, `core.check.enter.pinned`,
+    /// `core.check.enter.key`).
+    pub fn exit_of(&self, f: &super::Target, keys: &[Tm]) -> Option<super::Target> {
         let callee = match &f.callee {
             Callee::Member {
                 r#trait,
@@ -8159,7 +8168,7 @@ impl<'p> Kernel<'p> {
             Callee::Member { .. } => return None,
         };
         let mut indices = f.indices.clone();
-        indices.push(key);
+        indices.extend_from_slice(keys);
         Some(super::Target {
             callee,
             types: f.types.clone(),

@@ -1716,37 +1716,73 @@ pub(crate) fn iteration_item(
 pub struct ScopeEntry {
     /// the key's type, `<S as Scope>::Key`
     pub key: Ty,
+    /// the node the key is named by: the scope's own, or, of scopes of one
+    /// head that share a `Period`, the first one's (`ops.using.period.one`)
+    pub at: u32,
     /// what the pattern is bound to, `<S as Scope>::Inside<k>`
     pub inside: Ty,
-    /// what is held while inside, `<S as Scope>::Held<k>`
+    /// what is held while inside, `<S as Scope>::Held<k>`, or the
+    /// `Held<k>` of the key's `Period`
     pub held: Ty,
     /// entered by `&mut`: the scope trait is `ScopeMut`, not `Scope`
     /// (`ops.using.exclusive`)
     pub exclusive: bool,
+    /// entered for a key that exists already: the scope trait is `During`
+    /// or `DuringMut` (`ops.using.period`)
+    pub during: bool,
     /// what makes the receiver a scope; `None` when its arguments were not
     /// found by matching
     pub evidence: Option<crate::check::CallImpl>,
+    /// what makes the key's type a `Period`, of a scope entered during one
+    pub period: Option<crate::check::CallImpl>,
+}
+
+/// Which of std's four scope traits a place is entered by.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopeKind {
+    /// Entered during a `Period`, for a key that already exists.
+    pub during: bool,
+    /// Entered by `&mut`.
+    pub exclusive: bool,
+}
+
+impl ScopeKind {
+    /// The language item of the trait.
+    pub(crate) fn item(self) -> &'static str {
+        match (self.during, self.exclusive) {
+            (false, false) => "scope",
+            (false, true) => "scope_mut",
+            (true, false) => "during",
+            (true, true) => "during_mut",
+        }
+    }
 }
 
 impl ScopeEntry {
     /// The same entry, `f` applied to its types; `None` if one does not
     /// map.
     pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
+        let mut found = |e: &Option<crate::check::CallImpl>| match e {
+            Some(e) => e.map_types(f).map(Some),
+            None => Some(None),
+        };
+        let (evidence, period) = (found(&self.evidence)?, found(&self.period)?);
         Some(Self {
             key: f(self.key)?,
+            at: self.at,
             inside: f(self.inside)?,
             held: f(self.held)?,
             exclusive: self.exclusive,
-            evidence: match &self.evidence {
-                Some(e) => Some(e.map_types(f)?),
-                None => None,
-            },
+            during: self.during,
+            evidence,
+            period,
         })
     }
 }
 
 /// The entry of `receiver` as a scope (`ops.using`, `gen.scope.tuple`),
-/// or `None` when it is not one. The key of the block `using` is the
+/// or `None` when it is not one. `named` says which node names a key of
+/// the type it is given. The key of the block `using` is the
 /// opaque logical index `scope_term(using, K)` when the key's type is the
 /// opaque logical type `K`; otherwise the projection's index terms, which
 /// are outside its identity, stay open.
@@ -1756,24 +1792,30 @@ pub(crate) fn scope_entry(
     store: &mut impl Store,
     scope: &FnSig,
     receiver: Ty,
-    using: u32,
-    exclusive: bool,
+    kind: ScopeKind,
+    named: impl FnOnce(Ty) -> u32,
 ) -> Result<Option<ScopeEntry>> {
     let world = &reader.resolved().world;
-    let id = world
-        .lang_item(if exclusive { "scope_mut" } else { "scope" })
-        .ok_or("missing standard scope protocol")?;
-    if !sigs.traits.contains_key(&id) {
-        return Err("missing standard scope protocol".into());
-    }
-    if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
-        return Err("invalid scope protocol".into());
-    }
+    let protocol = |item: &str| {
+        let id = world
+            .lang_item(item)
+            .filter(|id| sigs.traits.contains_key(id))
+            .ok_or("missing standard scope protocol")?;
+        if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
+            return Err("invalid scope protocol");
+        }
+        Ok(id)
+    };
+    let id = protocol(kind.item())?;
+    let period = kind.during.then(|| protocol("period")).transpose()?;
     let trait_scope = scope.trait_owner.is_some();
     let mut builder = Builder::new(reader, sigs, &*store);
     let receiver = builder.encode(receiver, trait_scope)?;
     let context = builder.function_scope(scope, &scope.bounds)?;
     builder.require(Dependency::Trait(id));
+    if let Some(period) = period {
+        builder.require(Dependency::Trait(period));
+    }
     builder.finish()?;
     let mut env = Environment::new(&builder.program);
     let goal = model::TraitApplication {
@@ -1785,17 +1827,19 @@ pub(crate) fn scope_entry(
     if env.evidence(&context, &goal).is_err() {
         return Ok(None);
     }
-    let member = |name: &str, own: Vec<model::Term>| {
+    let member_of = |interface: ItemId, receiver: &model::Ty, name: &str, own| {
         model::Ty::Assoc(
-            goal.name.clone(),
-            Box::new(goal.receiver.clone()),
+            trait_name(interface),
+            Box::new(receiver.clone()),
             vec![],
             vec![],
             name.into(),
             own,
         )
     };
-    let key = env.normalize(&context, &member("Key", vec![]))?;
+    let key = env.normalize(&context, &member_of(id, &goal.receiver, "Key", vec![]))?;
+    let key_ty = decode(store, sigs, &key, trait_scope)?;
+    let using = named(key_ty);
     let term = match &key {
         model::Ty::Apply(name, types, indices) if types.is_empty() && indices.is_empty() => name
             .strip_prefix("source data ")
@@ -1806,14 +1850,24 @@ pub(crate) fn scope_entry(
         _ => None,
     };
     let own = vec![term.unwrap_or_else(|| model::Term::Var(scope_key_name(using)))];
-    let inside = env.normalize(&context, &member("Inside", own.clone()))?;
-    let held = env.normalize(&context, &member("Held", own))?;
+    let inside = env.normalize(
+        &context,
+        &member_of(id, &goal.receiver, "Inside", own.clone()),
+    )?;
+    let held = match period {
+        Some(period) => member_of(period, &key, "Held", own),
+        None => member_of(id, &goal.receiver, "Held", own),
+    };
+    let held = env.normalize(&context, &held)?;
     Ok(Some(ScopeEntry {
-        key: decode(store, sigs, &key, trait_scope)?,
+        key: key_ty,
+        at: using,
         inside: decode(store, sigs, &inside, trait_scope)?,
         held: decode(store, sigs, &held, trait_scope)?,
-        exclusive,
+        exclusive: kind.exclusive,
+        during: kind.during,
         evidence: None,
+        period: None,
     }))
 }
 

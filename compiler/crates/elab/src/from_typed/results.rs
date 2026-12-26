@@ -108,6 +108,17 @@ impl Types<'_> {
         }
     }
 
+    /// Whether the logical results of the function `e` calls are its whole
+    /// result.
+    pub(super) fn only_results(&self, e: &t::Expr) -> bool {
+        match &e.kind {
+            t::ExprKind::Call { callee, .. } => {
+                self.gives_count(&self.path(callee.item)).only_results
+            }
+            _ => false,
+        }
+    }
+
     /// The terms a call of a generic function gives its type parameters'
     /// logical variables (`Kernel.typeTerms` with models): each one's
     /// snapshot type, model type, model function and layout, and for each
@@ -859,8 +870,11 @@ impl Body<'_> {
             };
             return self.ret(o, Some(ty), None);
         }
-        let t::ExprKind::Tuple(parts) = &e.kind else {
-            return self.return_whole(e);
+        let parts = match &e.kind {
+            // a logical result and nothing else
+            _ if self.only_logical => std::slice::from_ref(e),
+            t::ExprKind::Tuple(parts) => parts,
+            _ => return self.return_whole(e),
         };
         let rest = &parts[k.min(parts.len())..];
         // as the body's types name them: a logical local the body defines
@@ -880,6 +894,10 @@ impl Body<'_> {
         // the run-time part's type names the logical results, which are
         // the terms given for them here
         self.result_terms = terms;
+        if self.only_logical {
+            let unit = c::Operand::Const { c: c::Const::Unit };
+            return self.ret(unit, Some(c::Ty::unit()), None);
+        }
         let mut elems = Vec::with_capacity(rest.len());
         let mut tys = Vec::with_capacity(rest.len());
         for (i, part) in rest.iter().enumerate() {

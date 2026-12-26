@@ -109,7 +109,7 @@ perm-record/charter-runtime-record-needs.accept.prvb P0312
 perm-record/contract-output-rebinds-record-variant-3.accept.prvb P0312
 perm-record/contract-output-rebinds-record-variant-4.accept.prvb P0312
 perm-record/contract-output-rebinds-record.accept.prvb P0312
-perm-record/contract-record-output-key-variant-2.accept.prvb P0300
+perm-record/contract-record-output-key-variant-2.accept.prvb P0224
 perm-record/contract-record-output-key.accept.prvb P0312
 perm-record/exclusive-record-reborrow.accept.prvb P0312
 perm-record/local-records-pack-indices.accept.prvb P0312
