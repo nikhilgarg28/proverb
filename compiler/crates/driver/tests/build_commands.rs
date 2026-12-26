@@ -5293,7 +5293,7 @@ int32_t drive(void) {
     );
     let declarations = r#"
 use std::boxed::Box;
-use std::ffi::Own;
+use std::ffi::Foreign;
 use std::perm::{Abort, Heap};
 
 pub struct Parser { depth: i32 }
@@ -5303,8 +5303,8 @@ import c "keep.h" {
     trusted "keeps it until it is asked for" fn keep(p: Box<Parser, Malloc>);
     trusted "gives what it kept, once" fn give_back() -> Option<Box<Parser, Malloc>>;
     trusted "gives back what it takes" fn any(p: Option<Box<Parser, Malloc>>) -> Option<Box<Parser, Malloc>>;
-    trusted "a new list, or none" fn list_try(ok: bool) -> Option<Own<list>>;
-    trusted "ends the list, if there is one" fn list_end(v: Option<Own<list>>) -> i32;
+    trusted "a new list, or none" fn list_try(ok: bool) -> Option<Foreign<list>>;
+    trusted "ends the list, if there is one" fn list_end(v: Option<Foreign<list>>) -> i32;
     trusted "gives back what it takes" fn address(p: Option<Ptr<i32>>) -> Option<Ptr<i32>>;
     trusted "calls the exports" fn drive() -> i32;
 }
@@ -5317,7 +5317,7 @@ pub extern fn parser_new(depth: i32) -> Box<Parser, Malloc> needs(&Heap, &Abort)
     Box::new(Parser {{ depth }})
 }}
 pub extern fn parser_free(p: Option<Box<Parser, Malloc>>) -> i32 {{ depth(p) }}
-pub extern fn passed(v: Option<Own<list>>) -> Option<Own<list>> {{ v }}
+pub extern fn passed(v: Option<Foreign<list>>) -> Option<Foreign<list>> {{ v }}
 
 fn depth(p: Option<Box<Parser, Malloc>>) -> i32 {{
     match p {{ Some(b) => {{ b.into_inner().depth }} None => {{ 0 }} }}
