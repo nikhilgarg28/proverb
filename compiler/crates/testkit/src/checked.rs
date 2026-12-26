@@ -231,7 +231,7 @@ fn elaborate(
         resolved,
         typed,
         &lib.env,
-        &lib.program,
+        lib.base(),
         workers.into(),
         None,
     )?;

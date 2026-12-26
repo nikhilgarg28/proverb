@@ -3130,27 +3130,24 @@ impl CheckedLogicEnv {
     }
     /// Declare `more` inductive types after those declared, as if all had
     /// been declared together before the definitions admitted so far: those
-    /// that follow no definition are admitted now, the others after theirs
-    /// ([`Self::admit_following`]). One that rests on a definition admitted
-    /// so far comes where it is declared only after the last of them; before
-    /// it is refused. An error leaves the environment not to be used again.
+    /// that follow one of these, or none, are admitted now, the others after
+    /// theirs ([`Self::admit_following`]). One that names a declaration that
+    /// comes after its own place in that order is refused. An error leaves
+    /// the environment not to be used again.
     pub(crate) fn declare(&mut self, more: impl IntoIterator<Item = Inductive>) -> Result<()> {
         self.own();
         let declared = self.inductives.len();
         let inductives = Arc::make_mut(&mut self.inductives);
         inductives.extend(more);
-        let last = self.definitions.last().map(|d| d.name.as_str());
-        let here = |i: &Inductive| last.is_some() && i.after.as_deref() == last;
-        for i in inductives.iter().skip(declared) {
-            if !here(i) && self.kernel.rests_on_definition(i) {
-                return Err(format!("{} rests on a definition before it", i.name));
+        let places = inductive::Places::new(&self.definitions, inductives.iter().take(declared));
+        let mut now: Vec<_> = (inductives.iter().skip(declared))
+            .filter_map(|i| Some((places.after(i)?, i)))
+            .collect();
+        now.sort_by_key(|(place, _)| *place);
+        for (place, i) in now {
+            if let Some(n) = self.kernel.named_past(&places, place, i) {
+                return Err(format!("{} names {n}, which comes after it", i.name));
             }
-        }
-        let first = |i: &&Inductive| i.after.is_none();
-        for i in inductives.iter().skip(declared).filter(first) {
-            self.kernel.admit_inductive(i)?;
-        }
-        for i in inductives.iter().skip(declared).filter(|i| here(i)) {
             self.kernel.admit_inductive(i)?;
         }
         self.following = following(inductives);

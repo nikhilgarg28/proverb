@@ -8,6 +8,11 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_type_with_no_runtime_value_chooses_an_implementation() {
+    assert_source_returns_42(include_str!("source-runs/erased-type-arguments.prvb"));
+}
+
+#[test]
 fn a_generic_conversion_restores_a_proof_and_returns_the_original_word() {
     assert_source_returns_42(concat!(
         include_str!("../../elab/tests/representation.prvb"),

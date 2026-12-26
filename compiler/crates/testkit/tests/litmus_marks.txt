@@ -779,6 +779,9 @@ name-binding/widened-helper.reject.prvb:7 P0101: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
 ops-for/for-lend-holds.reject.prvb:7 P0307: stopped: P0203 on line 6
 ops-index/index-mut-frame.reject.prvb:18 P0312: reported
+ops-int/and-gives-no-more.reject.prvb:8 P0312: reported
+ops-int/and-in-a-contract.reject.prvb:9 P0312: reported
+ops-int/and-signed-gives-nothing.reject.prvb:7 P0312: reported
 ops-int/arithmetic-diagnostics-member-variant-2.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member-variant-3.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member.reject.prvb:4 P0224: reported

@@ -1414,18 +1414,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// The logical type of the fresh variable that is the content of the
-    /// result, of type `r`, of a call of `fs`, its parameters bound by
-    /// `inst` (`Logic.resultTy`): defined as the value a primitive
-    /// operation computes, where the logic states one (`core.ctx`).
-    fn result_ty(&mut self, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
-        let types: Vec<&str> = fs.type_params.iter().map(|q| q.name.as_str()).collect();
-        let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
-        let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
+    /// result, of type `r`, of a call of `f`, declared as `fs`, its
+    /// parameters bound by `inst` (`Logic.resultTy`): defined as the value a
+    /// primitive operation computes, where the logic states one
+    /// (`core.ctx`).
+    fn result_ty(&mut self, f: &super::Callee, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
         let snap = self.k.snap(self.st, r);
-        match fs
-            .intrinsic
-            .and_then(|i| prim_value(self.st, i, &types, &ins, r, &proofs))
-        {
+        let value = match f {
+            super::Callee::Fn { g } => self.k.result_value(self.st, g, fs, r),
+            super::Callee::Member { .. } => result_value(self.st, fs, r),
+        };
+        match value {
             Some(v) => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(snap),
                 value: self.k.subst_tm(self.st, inst, &v),
@@ -3114,7 +3113,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let (s3, inst) = self.gives(s3, inst, &binds[..bn], &fs.gives[..n])?;
                 let res = self.fresh(&s3)?;
                 let r = k.subst_ty(self.st, &inst, r);
-                let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
+                let s3 = s3.add_logic([(res.clone(), self.result_ty(&f.callee, &fs, &inst, &r))]);
                 let v = var(self.st, &res);
                 let (s4, _) =
                     self.gives(s3, inst.bind(&fs.result, v), &binds[bn..], &fs.gives[n..])?;
@@ -6404,6 +6403,15 @@ pub fn prim_value(
     prim_value_tree(i, types, ins, ret, proofs).map(|t| super::tree::id(st, &t))
 }
 
+/// The value that the logic states, if any, for the result of type `r` of a
+/// function declared as `sig`, over that function's own parameters.
+pub(super) fn result_value(st: &mut Store, sig: &FnSig, r: &Ty) -> Option<Tm> {
+    let types: Vec<&str> = sig.type_params.iter().map(|q| q.name.as_str()).collect();
+    let ins: Vec<(&str, &Ty)> = sig.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
+    let proofs: Vec<&str> = sig.needs.iter().map(|q| q.name.as_str()).collect();
+    prim_value(st, sig.intrinsic?, &types, &ins, r, &proofs)
+}
+
 /// The obligation of a proved primitive operation (`Kernel.primBound`), in
 /// the store.
 pub fn prim_bound(
@@ -7786,7 +7794,7 @@ pub fn judgements_over(
     p: &Program,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<(CheckedLogicEnv, crate::proof_kernel::Judgements)> {
-    let logic = library.extended(st, p).map_err(unadmitted)?;
+    let logic = (library.extended(st, p, &Default::default())).map_err(unadmitted)?;
     recorded(st, p, Some(library), logic)
 }
 

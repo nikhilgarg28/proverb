@@ -28,6 +28,7 @@ when it is out of date.
 | [An abort on any thread ends the process, and nothing unwinds](an-abort-ends-the-process.md) | 2026-12-25 08:18Z | `thread.start` (proposed) | — |
 | [An arena owns the allocator its pages come from and gives it back at the end; `finish` ends one that was given no page and `finish_in` one that was, so that page is never lost; `reset` keeps the newest page and the caller's](an-arena-owns-its-page-allocator.md) | 2026-12-26 04:15Z | `mem.alloc.arena` | — |
 | [An allocator's identity is an `Issuer`: `Direct` for a C allocator, `Ledger` for one written in Proverb, `Nobody` for one that never has memory; bytes no longer name their source, only their receipt does](an-issuer-says-who-takes-memory-back.md) | 2026-12-26 04:15Z | `mem.alloc.id`, `mem.alloc.trait`, `heap.bytes` | — |
+| [A run-time `x & y` gives the one fact `r <= x && r <= y`](and-gives-one-fact-bounding-its-result.md) | 2026-12-26 07:09Z, 07:10Z | `ops.result-facts` | — |
 | [An arena takes its pages from any allocator its caller gives it, `Arena<k, B>`; it can start in a page of the caller's, and has a fixed size when `B` never has a page](arenas-take-pages-from-any-allocator.md) | 2026-12-24 01:07Z | `mem.alloc.arena` | — |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
