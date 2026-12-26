@@ -2609,7 +2609,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | none => pure false
     if let some e := exp then
       if ← asksForEvidence e then return ← evidenceClosure n e
+    -- no call supplies what a `needs` lists here (`fn.closure.needs`)
     if isProof then
+      if let some needs := f.child n "Needs" then report "P0200" needs
       let outer := (← get).hypotheses
       logical do
         if let some ps := f.child n "Params" then
@@ -2624,7 +2626,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
                 pure ty
             if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
               pattern pat ty .val
-        if let some body := parts.find? (fun c => f.kind c != "Params" && !isType (f.kind c)) then
+        if let some body := parts.find? (fun c =>
+            f.kind c != "Params" && f.kind c != "Needs" && !isType (f.kind c)) then
           let _ ← expr body (some .proof)
       modify fun st => { st with hypotheses := outer }
       return .proof
@@ -2637,6 +2640,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         if ps.any (· matches .entry ..) then report "P0226" n
         return e
       let .arrow .. ← shallow e | return .unknown
+    if let some needs := f.child n "Needs" then report "P0200" needs
     logical do
       let mut expected := exp
       let mut params : Array Ty := #[]
@@ -2663,7 +2667,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
             pattern pat ty .val
           params := params.push ty
-      let ret ← match parts.find? (fun c => f.kind c != "Params" && !isType (f.kind c)) with
+      let ret ← match parts.find? (fun c =>
+            f.kind c != "Params" && f.kind c != "Needs" && !isType (f.kind c)) with
         | some body => match expected with
           | some r => let _ ← expr body (some r); pure r
           | none => expr body none
