@@ -8343,6 +8343,35 @@ fn foreign_owner(p: &Program, t: &Ty, known: &mut std::collections::HashMap<Stri
         && (declared(target).is_some_and(|s| s.foreign) || foreign_value(p, object, known))
 }
 
+/// What crosses by value as one pointer, which may be null for an enum such as
+/// `Option`: one variant holds nothing, and the other an address or an owner
+/// (`foreign.value`, `foreign.own.cross`).
+fn foreign_pointer(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    if foreign_owner(k.program, t, known) {
+        return true;
+    }
+    let Ty::Named { name, indices, .. } = t else {
+        return false;
+    };
+    if !indices.is_empty() || !k.program.enums.iter().any(|e| &e.name == name) {
+        return false;
+    }
+    match k.variants(st, t).as_deref() {
+        Some([(_, a), (_, b)]) => match (&a[..], &b[..]) {
+            ([], [held]) | ([held], []) => {
+                matches!(held, Ty::Ptr { .. }) || foreign_owner(k.program, held, known)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// What a borrow that crosses may cover, in either direction
 /// (`foreign.borrow`, `foreign.borrow.result`).
 fn foreign_loan(
@@ -8387,8 +8416,7 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         need!(
             match m {
                 Mode::Val => {
-                    foreign_value(k.program, t, &mut known)
-                        || foreign_owner(k.program, t, &mut known)
+                    foreign_value(k.program, t, &mut known) || foreign_pointer(k, st, t, &mut known)
                 }
                 Mode::Shr => foreign_loan(k.program, false, t, &mut known),
                 Mode::Mut => foreign_loan(k.program, true, t, &mut known),
@@ -8402,7 +8430,7 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
             need!(
                 matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
                     || foreign_value(k.program, ty, &mut known)
-                    || foreign_owner(k.program, ty, &mut known),
+                    || foreign_pointer(k, st, ty, &mut known),
                 Rule::CheckForeign,
                 "an extern result is not a plain value"
             );

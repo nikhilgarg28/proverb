@@ -115,12 +115,13 @@ fn returns(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
         _ => admitted(p, ty, seen) || owner(p, ty),
     }
 }
-/// A struct of Proverb of which one pointer is all that runs, and which
-/// crosses as that pointer (`foreign.own.cross`). Core checked which may.
+/// A type of Proverb of which one pointer is all that runs, and which crosses
+/// as that pointer (`foreign.own.cross`): a struct, or an enum stored as a
+/// pointer that may be null. Core checked which may.
 fn owner(p: &Program, ty: TypeId) -> bool {
     let (path, seen) = p.c_value(ty);
     !path.is_empty()
-        && matches!(p.types[ty.0], Type::Struct(_))
+        && matches!(p.types[ty.0], Type::Struct(_) | Type::Enum(_))
         && matches!(p.types[seen.0], Type::Pointer(_))
 }
 pub(crate) fn validate_interface(p: &Program) -> Result<()> {

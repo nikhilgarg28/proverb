@@ -9,7 +9,7 @@ fn blocks() -> u32 {
     within
 }
 
-fn loops(v: Vec<u32>) -> u32 {
+fn loops(v: Vec<u32, Malloc>) -> u32 {
     for each in v { each; }
     each
 }

@@ -1,3 +1,4 @@
+use std::proof::Goal;
 use std::logical::{
     Model,
     ModelOf,
@@ -47,65 +48,28 @@ impl Char {
 logic fn lowers(b: Nat, r: Nat, lo: @(65 <= b), hi: @(b <= 90), e: @(r === b + 32)) -> @(
     r === lowercase(b)
 ) {
-    rewrite lowercase(b) => unfold!(lowercase(b));
-    if decide!(65 <= b) {
-        if decide!(b <= 90) {
-            _
-        } else {
-            unreachable(_)
-        }
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(lowercase))
 }
 
 logic fn stays_lower(b: Nat, out: @(b < 65 || 90 < b)) -> @(b === lowercase(b)) {
-    rewrite lowercase(b) => unfold!(lowercase(b));
-    if decide!(65 <= b) {
-        if decide!(b <= 90) {
-            unreachable(_)
-        } else {
-            _
-        }
-    } else {
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(lowercase))
 }
 
 logic fn raises(b: Nat, r: Nat, lo: @(97 <= b), hi: @(b <= 122), e: @(r + 32 === b)) -> @(
     r === uppercase(b)
 ) {
     let _m: @(r === b % 97 + 65) = _;
-    rewrite uppercase(b) => unfold!(uppercase(b));
-    if decide!(97 <= b) {
-        if decide!(b <= 122) {
-            _
-        } else {
-            unreachable(_)
-        }
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(uppercase))
 }
 
 logic fn stays_upper(b: Nat, out: @(b < 97 || 122 < b)) -> @(b === uppercase(b)) {
-    rewrite uppercase(b) => unfold!(uppercase(b));
-    if decide!(97 <= b) {
-        if decide!(b <= 122) {
-            unreachable(_)
-        } else {
-            _
-        }
-    } else {
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(uppercase))
 }
 
 logic fn is_white(b: Nat, h: @((9 <= b && b <= 10) || (12 <= b && b <= 13) || b === 32)) -> @(
     whitespace(b) === true
 ) {
-    rewrite whitespace(b) => unfold!(whitespace(b));
-    if decide!(b <= 13) {
+    let read: @(unfold!(whitespace(b)) === true) = if decide!(b <= 13) {
         if decide!(9 <= b) {
             if decide!(b === 11) {
                 unreachable(_)
@@ -121,14 +85,14 @@ logic fn is_white(b: Nat, h: @((9 <= b && b <= 10) || (12 <= b && b <= 13) || b 
         } else {
             unreachable(_)
         }
-    }
+    };
+    prove!(_) by |g: Goal| g.open(names!(whitespace)).check()
 }
 
 logic fn not_white(b: Nat, h: @(b < 9 || b === 11 || (13 < b && !(b === 32)))) -> @(
     whitespace(b) === false
 ) {
-    rewrite whitespace(b) => unfold!(whitespace(b));
-    if decide!(b <= 13) {
+    let read: @(unfold!(whitespace(b)) === false) = if decide!(b <= 13) {
         if decide!(9 <= b) {
             if decide!(b === 11) {
                 _
@@ -144,14 +108,14 @@ logic fn not_white(b: Nat, h: @(b < 9 || b === 11 || (13 < b && !(b === 32)))) -
         } else {
             _
         }
-    }
+    };
+    prove!(_) by |g: Goal| g.open(names!(whitespace)).check()
 }
 
 // A scan that covers the indices below `i` covers `i` as well once it
 // holds there.
 logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(p(i))) -> @(p(j)) {
-    rewrite j => i by eq;
-    next
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn not_all<T: Logical + Copy>(
@@ -418,23 +382,13 @@ logic fn end_opens(b: Nat, rest: List<Nat>) -> @(
 }
 
 logic fn first(c: bool, a: List<Nat>, b: List<Nat>, h: @(c === true)) -> @(either(c, a, b) === a) {
-    rewrite either(c, a, b) => unfold!(either(c, a, b));
-    if c {
-        _
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(either))
 }
 
 logic fn second(c: bool, a: List<Nat>, b: List<Nat>, h: @(c === false)) -> @(
     either(c, a, b) === b
 ) {
-    rewrite either(c, a, b) => unfold!(either(c, a, b));
-    if c {
-        unreachable(_)
-    } else {
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(either))
 }
 
 logic fn start_white(b: Nat, rest: List<Nat>, w: @(whitespace(b) === true)) -> @(
@@ -517,8 +471,8 @@ logic fn drops_white(
     n: @(none === List::Nil),
     w: @(whitespace(b) === true),
 ) -> @(trimmed_end(List::Cons(b, none)) === trimmed_end(none)) {
-    rewrite none => List::Nil by n;
-    trans(end_none(b, w), sym(end_empty()))
+    let e = trans(end_none(b, w), sym(end_empty()));
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn keeps_one(
@@ -527,8 +481,8 @@ logic fn keeps_one(
     n: @(none === List::Nil),
     w: @(whitespace(b) === false),
 ) -> @(trimmed_end(List::Cons(b, none)) === List::Cons(b, none)) {
-    rewrite none => List::Nil by n;
-    end_one(b, w)
+    let e = end_one(b, w);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn cut_white(xs: List<Nat>, n: Nat) -> @(
@@ -657,8 +611,8 @@ logic fn start_whole<text: List<Nat>, i: Nat>(
     z: @(i === 0),
     _of: @(length(text) === length(text)),
 ) -> @(trimmed_start(drop_list(i, text)) === trimmed_start(text)) {
-    rewrite i => 0 by z;
-    congr(drop_zero(text), |l: List<Nat>| trimmed_start(l))
+    let e = congr(drop_zero(text), |l: List<Nat>| trimmed_start(l));
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn start_over<text: List<Nat>>(n: @(length(text) === 0)) -> @(trimmed_start(text) === text) {
@@ -669,9 +623,9 @@ logic fn rest_of<text: List<Nat>, i: Nat, out: List<Nat>, n: Nat>(
     h: @(drop_list(i, text) === out),
     size: @(length(text) === n),
 ) -> @(out === drop_list(i, take_list(n, text))) {
-    rewrite n => length(text) by sym(size);
-    rewrite take_list(length(text), text) => text by take_whole(text);
-    sym(h)
+    let whole = subst(size, |k: Nat| take_list(k, text) === text, take_whole(text));
+    let e = sym(h);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn sized<T: ?Discard + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
@@ -738,8 +692,9 @@ fn end_black(s: &[u8], i: usize)
 logic fn end_whole<text: List<Nat>, n: Nat>(size: @(length(text) === n)) -> @(
     trimmed_end(take_list(n, text)) === trimmed_end(text)
 ) {
-    rewrite n => length(text) by sym(size);
-    congr(take_whole(text), |l: List<Nat>| trimmed_end(l))
+    let whole: @(take_list(n, text) === text) =
+        subst(size, |k: Nat| take_list(k, text) === text, take_whole(text));
+    congr(whole, |l: List<Nat>| trimmed_end(l))
 }
 
 logic fn from_first<text: List<Nat>, out: List<Nat>, hi: Nat>(
@@ -783,8 +738,8 @@ logic fn end_none_left<text: List<Nat>, out: List<Nat>, hi: Nat>(
         subst(z, |i: Nat| trimmed_end(take_list(i, text)) === out, h);
     let nil: @(take_list(0, text) === List::Nil) = take_none(text);
     let m: @(trimmed_end(List::Nil) === out) = subst(nil, |l: List<Nat>| trimmed_end(l) === out, k);
-    rewrite hi => 0 by z;
-    trans(nil, trans(sym(end_empty()), m))
+    let e = trans(nil, trans(sym(end_empty()), m));
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 impl [u8] {

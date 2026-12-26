@@ -1,0 +1,11 @@
+//~ question: Does a hole use symmetry, transitivity and reflexivity on the model of Option?
+//~ spec: logic.hole.laws
+
+use std::logical::ModelOf;
+
+logic fn turned(a: ModelOf<Option<u32>>, b: ModelOf<Option<u32>>, h: @(a == b)) -> @(b == a) { _ }
+logic fn step(
+    a: ModelOf<Option<u32>>, b: ModelOf<Option<u32>>, c: ModelOf<Option<u32>>,
+    h: @(a == b), k: @(b == c),
+) -> @(a == c) { _ }
+logic fn same(a: ModelOf<Option<u32>>, b: ModelOf<Option<u32>>, h: @(a === b)) -> @(a == b) { _ }
