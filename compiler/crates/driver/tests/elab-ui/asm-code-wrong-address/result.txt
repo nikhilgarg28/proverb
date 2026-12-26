@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: cannot prove that `rdi.at(8)` is the address of `xs[0]`
+ --> app/main.prvb:5:49
+  |
+5 |     asm x86_64 [rdi = xs.ptr()] { mov(&mut rax, rdi.at(8).mem(&xs[0])); rax.get() }
+  |                                                 ^^^^^^^^^^^^^^^^^^^^^ not known to be at that address
+  |
+  = `linear` read 2 products, quotients or remainders of non-numeral terms as unknowns; state the step with `by` or as a named fact
+help: Name the pointer in the block's inputs, as in `[rdi = xs.ptr()]`, and add the place's distance from it with `.at(n)` or `.index(r, size)`.
+

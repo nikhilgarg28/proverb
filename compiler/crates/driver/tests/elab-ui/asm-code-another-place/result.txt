@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: cannot prove that `rdi` is the address of `b`
+ --> app/main.prvb:5:42
+  |
+5 |     asm x86_64 [rdi = a.ptr()] { mov_mem(rdi.mem(&mut b), 5); }
+  |                                          ^^^^^^^^^^^^^^^ not known to be at that address
+  |
+  = `linear` read 2 products, quotients or remainders of non-numeral terms as unknowns; state the step with `by` or as a named fact
+help: Name the pointer in the block's inputs, as in `[rdi = xs.ptr()]`, and add the place's distance from it with `.at(n)` or `.index(r, size)`.
+
