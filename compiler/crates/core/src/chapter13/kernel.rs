@@ -2238,6 +2238,9 @@ struct Constants {
     ids: crate::intern::FxMap<Scalar, Tm>,
     /// The type of a `char`'s snapshot.
     char_ty: Option<Tm>,
+    /// The value that the logic states for the result of a primitive
+    /// operation, by the operation's name and the result's type.
+    results: crate::intern::FxMap<String, Vec<(Ty, Option<Tm>)>>,
 }
 
 impl Constants {
@@ -7052,6 +7055,30 @@ impl<'p> Kernel<'p> {
     pub fn char_ty(&self, st: &mut Store) -> Tm {
         let mut known = self.constants.borrow_mut();
         *(known.of(st).char_ty).get_or_insert_with(|| super::tree::id(st, &super::tree::char_ty()))
+    }
+
+    /// [`super::check::result_value`] of the function `op`, declared as
+    /// `sig`, built the first time `st` asks for it.
+    pub(super) fn result_value(
+        &self,
+        st: &mut Store,
+        op: &str,
+        sig: &super::FnSig,
+        r: &Ty,
+    ) -> Option<Tm> {
+        sig.intrinsic?;
+        let mut known = self.constants.borrow_mut();
+        let results = &mut known.of(st).results;
+        let known = results
+            .get(op)
+            .and_then(|of| of.iter().find(|(ty, _)| ty == r));
+        if let Some((_, value)) = known {
+            return *value;
+        }
+        let value = super::check::result_value(st, sig, r);
+        let of_op = results.entry(op.to_string()).or_default();
+        of_op.push((r.clone(), value));
+        value
     }
 
     pub fn const_(&self, st: &mut Store, k: &Const) -> Tm {
