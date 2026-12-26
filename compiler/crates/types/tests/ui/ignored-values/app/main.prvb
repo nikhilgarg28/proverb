@@ -23,3 +23,11 @@ fn generic<T>(x: T, y: T) {
     x;
     let _ = y;
 }
+
+fn first(x: u32) -> Option<u32> {
+    if x < 10 { Some(x) } else { None }
+}
+
+fn maybe() {
+    first(3);
+}

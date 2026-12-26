@@ -10396,7 +10396,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let on_purpose = "`let _ =` in front ignores it on purpose";
             // a type that `?` takes apart may hold a failure
             let help = if matches!(self.try_parts(ty), Ok(Some(_))) {
-                format!("`?` or `.or_abort()` handles a failure, and {on_purpose}.")
+                let or_abort = match self.has_own_method(ty, "or_abort") {
+                    true => " or `.or_abort()`",
+                    false => "",
+                };
+                format!("`?`{or_abort} handles a failure, and {on_purpose}.")
             } else {
                 format!("Use the value; {on_purpose}.")
             };
