@@ -1,0 +1,12 @@
+//~ question: Does forwarding select the second bound when both arguments model as Nat?
+//~ spec: lowering.dispatch
+//~ rfc: 0090
+
+trait Read<A> { fn read(&self) -> u32; }
+impl Read<u32> for bool { fn read(&self) -> u32 { 11 } }
+impl Read<u64> for bool { fn read(&self) -> u32 { 29 } }
+fn second<T: Read<u64>>(t: &T) -> u32 { t.read() }
+fn forward<T: Read<u32> + Read<u64>>(t: &T) -> u32 { second(&t) }
+fn main() -> u32 { let b = true; forward(&b) }
+
+//~ run: main() => 29
