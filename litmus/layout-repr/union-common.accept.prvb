@@ -2,8 +2,6 @@
 //~ spec: layout.repr.common, ops.union
 //~ rfc: 0111
 
-use foundation::mem::common_part;
-
 #[repr(C)]
 #[derive(Copy)]
 struct Far {
@@ -19,7 +17,7 @@ union Text {
 }
 
 fn last(t: &Text) -> u8 {
-    common_part<Text, u8>(t, 16)
+    t.common(16)
 }
 
 fn main() {}

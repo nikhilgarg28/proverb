@@ -1,0 +1,15 @@
+//~ question: Does regrouping an array let a proof of its elements be broken?
+//~ spec: coerce.match, coerce.value
+//~ rfc: 0111
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn open(g: &mut [[NonZero; 3]; 2]) -> &mut [u32; 6] {
+    g.coerce_mut() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

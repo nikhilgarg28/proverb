@@ -4,7 +4,7 @@
 
 use foundation::mem::Tagged;
 
-fn mark(p: Ptr<u64>) -> (t: Tagged<u64, 8>)
+fn mark(p: Ptr<u64>) -> (t: Tagged<u64, 7>)
     needs(@(p.addr() % 8 === 0))
     gives(@(t.ptr() === Some(p)))
 {

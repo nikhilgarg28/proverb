@@ -1,0 +1,9 @@
+//~ question: Is an array of empty arrays an empty array?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+fn none(s: &[[[u8; 0]; 2]]) -> &[[u8; 0]] {
+    s.coerce_ref() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

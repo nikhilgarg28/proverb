@@ -7,7 +7,7 @@ use foundation::mem::{layout_fits, reads_bytes, reads_one, IntoBytes, TryFromByt
 
 logic fn back<T: IntoBytes + TryFromBytes>(x: Snap<T>, y: Snap<T>,
         r: @(T::reads(T::bytes(x), y)), f: @(layout_fits<T>())) -> @(y === x) {
-    reads_one<T>(T::bytes(x), y, x, r, reads_bytes<T>(x), f)
+    reads_one<T>(T::bytes(x), y, x, r, reads_bytes<T>(x, _), f)
 }
 
 fn main() {}

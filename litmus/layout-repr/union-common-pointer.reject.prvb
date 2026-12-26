@@ -2,8 +2,6 @@
 //~ spec: layout.repr.common
 //~ rfc: 0111
 
-use foundation::mem::common_part;
-
 #[repr(C)]
 #[derive(Copy)]
 struct Far {
@@ -19,7 +17,7 @@ union Text {
 }
 
 fn first(t: &Text) -> u8 {
-    common_part<Text, u8>(t, 0) //~ error[P0312]: cannot prove
+    t.common(0) //~ error[P0312]: cannot prove
 }
 
 fn main() {}

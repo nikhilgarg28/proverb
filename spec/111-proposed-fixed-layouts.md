@@ -69,71 +69,12 @@ field may have, so `layout_size<W<T>>()` is `layout_size<T>()` for a type
 parameter `T` too. With no such field it has no bytes. A struct with two fields
 whose types mention a parameter is refused, since both may have bytes.
 
+Its last field may have the type `str` or `[U]`. The struct is then itself unsized, and is
+used behind a borrow only.
+
 ```
 #[repr(transparent)]
 struct Even { n: u32, h: @(n % 2 === 0) }      // stored and passed as a u32
-```
-
-r[layout.wrap]
-A borrow of a value is a borrow of a struct around it, when the struct is
-`#[repr(transparent)]`. For such a struct `W` with a field `f` of type `T` that has
-bytes, or whose type mentions a parameter, the compiler gives three associated
-functions. They can be named where every field of `W` is visible, so wherever
-`W { f: t, .. }` may be written:
-
-```
-fn wrap(t: &T) -> (w: &W)            needs(..) gives(@(snap!(w).f === snap!(t)))
-fn wrap_mut(t: &mut T) -> (w: &mut W)
-    needs(..) gives(@(snap!(w).f === snap!(t)), @(snap!(final!(t)) === snap!(final!(w)).f))
-logic fn wraps() -> Wraps<W, T>
-```
-
-`T` is any type, also `[U]` or `str` where the field has that type. A struct may have
-a last field of such a type only if it is `#[repr(transparent)]`; it is then itself
-unsized, and is used behind a borrow only. The other fields of `W` have no bytes. For
-each that is a proof, `needs` has its proposition, with `t` for `f`. A field of type `()` is
-made. A `W` with any other field has none of the three: no permission, token or other
-logical value is ever made here, though its type has no bytes. Nor has a `W` that is
-`!Discard` by its declaration or implements `Drop`: its values end in a way that those of `T` do not.
-
-Both are accessors (`fn.accessor`). A `W` can be written through `wrap_mut`, and what
-is left has the field that `final!(t)` is. Its own proofs held of every value on the way.
-
-`Wraps<W, T>` of `foundation::mem` is `Logical` and `Copy`, and only `wraps` makes one.
-It says that the two types have the same bytes in memory, so that library code can
-convert what holds many of them:
-
-```
-impl<W: ?Discard, T: ?Discard> Wraps<W, T> {
-    logic fn holds(self, t: Snap<T>) -> Prop;            // the propositions of `W`'s proof fields
-    logic fn inner(self, w: Snap<W>) -> Snap<T>;         // the field
-    logic fn exact(self) -> Prop;                        // `W` has no proof field, so `holds` is always so
-}
-
-fn wrap_each<W: ?Discard, T: ?Discard>(ts: &[T], h: Wraps<W, T>) -> (ws: &[W])
-    needs(@(forall |i: Nat| i < ts.len() ==> h.holds(snap!(ts)[i])));
-fn peel_each<W: ?Discard, T: ?Discard>(ws: &[W], h: Wraps<W, T>) -> (ts: &[T]);
-fn wrap_each_mut<W: ?Discard, T: ?Discard>(ts: &mut [T], h: Wraps<W, T>) -> (ws: &mut [W])
-    needs(@(forall |i: Nat| i < ts.len() ==> h.holds(snap!(ts)[i])));
-fn peel_each_mut<W: ?Discard, T: ?Discard>(ws: &mut [W], h: Wraps<W, T>) -> (ts: &mut [T])
-    needs(@(h.exact()));
-```
-
-Each gives that the lengths are equal and that `h.inner` of each `W` is the `T` at the
-same index, and the last two the same of the final values. One borrow is peeled by
-naming the field, `&w.f`. A function that hands out a `Wraps` hands out the right to
-make a `W` wherever its proofs hold, so a type whose field is private keeps it so.
-
-```
-#[repr(transparent)]
-struct Meters<T> { value: T }
-let m = &Meters::wrap(&d);                              // d: f64, m: &Meters<f64>
-let ms = &wrap_each(&ds, Meters::wraps());              // &[f64] to &[Meters<f64>]
-
-#[repr(transparent)]
-struct NonZero { n: u32, h: @(n !== 0) }
-fn some(n: &u32) -> &NonZero needs(@(n !== 0)) { NonZero::wrap(n) }     // accept
-fn any(n: &u32) -> &NonZero { NonZero::wrap(n) }                        // reject: P0312
 ```
 
 r[layout.repr.tag]
@@ -206,19 +147,20 @@ proof, and a program that asks for it is not built. So it is always a value of
 
 r[layout.repr.common]
 What every variant of a `#[repr(C)]` union has at one place can be read without
-knowing the variant. `foundation::mem` declares:
+knowing the variant. The compiler gives each such union `U` a method `common`, which copies it
+out. An inherent method of the same name comes first (`mod.method.clash`):
 
 ```
-logic fn common<U, B>(o: Nat) -> Prop;
+fn common<B: TryFromBytes>(&self, o: usize) -> (b: B)
+    needs(@(common_at<U, B>(o)), @(B::valid(common_bytes<U>(snap!(self), o, layout_size<B>()))))
+    gives(@(B::reads(common_bytes<U>(snap!(self), o, layout_size<B>()), snap!(b))));
+logic fn common_at<U, B>(o: Nat) -> Prop;                                    // of `foundation::mem`
 logic fn common_bytes<U>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>>;
-fn common_part<U, B: TryFromBytes>(u: &U, o: usize) -> (b: &B)
-    needs(@(common<U, B>(o)),
-          @(o % layout_align<B>() === 0 && layout_align<B>() <= layout_align<U>()),
-          @(B::valid(common_bytes<U>(snap!(u), o, layout_size<B>()))))
-    gives(@(B::reads(common_bytes<U>(snap!(u), o, layout_size<B>()), snap!(b))));
+logic fn common_len<U, B>(u: Snap<U>, o: Nat, h: @(common_at<U, B>(o)))
+    -> @(len(common_bytes<U>(u, o, layout_size<B>())) === layout_size<B>());
 ```
 
-`common<U, B>(o)` holds where `U` is a union with `#[repr(C)]` and, in each of its
+`common_at<U, B>(o)` holds where, in each of its
 variants, each of the `layout_size<B>()` bytes from `o` on lies in a field whose type
 is `IntoBytes`. The field may be the payload, a field of it, or lie further inwards in
 structs with a fixed layout and in arrays. Of an enum inside, only the stored tag counts,
@@ -228,34 +170,23 @@ types known, and in no other case is anything known of it. A variant with no byt
 one of them makes it false. `common_bytes(u, o, n)` is those bytes of the variant that
 `u` is. `unfold!` opens it to a `match` on `u` with `part` of the bytes of each field.
 
-So a type can store its own tag inside its largest variant, and state in a proof field
-what the tag says:
+Where `B` is `usize`, a variant may also have at `o` one field of type `Ptr<T>` or
+`Option<Ptr<T>>`. Its bytes are then those of the `usize` that is its address, 0 for `None`.
+The word is read as a pointer and its address taken (`ptr.tag`), whatever the variant is. No
+other `B` reads a pointer's bytes. The pointer itself is had by a `match` on the union, with a
+proof of the variant.
+
+So a type can store its own tag inside its largest variant, or be a number or a pointer in one
+word, and state in a proof field what these bytes say:
 
 ```
 #[repr(C)] #[derive(Copy)] struct Far { p: Ptr<u8>, len: usize, rest: [u8; 8] }
-#[repr(C)] union Text { Near([u8; 24]), Far(Far) }      // 64-bit target
-fn last(t: &Text) -> u8 { common_part<Text, u8>(t, 23) }         // accept
-fn first(t: &Text) -> u8 { common_part<Text, u8>(t, 0) }         // reject: in `Far` it is of a pointer
-```
+#[repr(C)] union Text { Near([u8; 24]), Far(Far) }                   // 64-bit target
+fn last(t: &Text) -> u8 { t.common(23) }                             // accept
+fn first(t: &Text) -> u8 { t.common(0) }                             // reject: in `Far` it is of a pointer
 
-A place that holds a pointer in some variants and a number in others is read as a number:
-
-```
-fn common_word<U>(u: &U, o: usize) -> (n: usize)
-    needs(@(word_at<U>(o))) gives(@(n === word_of<U>(snap!(u), o)));
-```
-
-`word_at<U>(o)` is computed as `common` is. It holds where `o` is a multiple of a pointer's
-alignment, that alignment is at most `U`'s, and in each variant the bytes of a `usize` at `o`
-either are data as above, or are one field of type `Ptr<T>` or `Option<Ptr<T>>`. `word_of` is
-the `usize` with these bytes, or the pointer's `addr()`, and 0 for `None`. The pointer itself is
-had by a `match` on the union, with a proof of the variant. So a value can be a float or a
-pointer in one word, and the word says which:
-
-```
-#[repr(C)] union Word { Num(u64), Obj(Ptr<Object>) }                 // 64-bit target
-struct Value { w: Word, h: @(match w { Word::Obj(_) => word_of<Word>(w, 0) < pow2(48),
-                                       Word::Num(n) => pow2(48) <= n }) }
+#[repr(C)] union Word { Num(usize), Obj(Ptr<Object>) }
+fn bits(w: &Word) -> usize { w.common(0) }                           // accept: the number, or the address
 ```
 
 ## Values and bytes
@@ -276,9 +207,10 @@ and `TryFromBytes`. `[T; N]` and `[T]` have those that `T` has, and `str` has
 A type of vectors that a later rule adds, such as four `f32` in one register, has all
 three.
 
-`Self` of the three classes may be `[T]`, `str` or an unsized struct (`layout.wrap`). So may a
+`Self` of the three classes may be `[T]`, `str` or an unsized struct (`layout.repr.transparent`). So may a
 type argument for a parameter that has one of the three as a bound, for the parameter of
-`fits`, `value_size`, `layout_align` and `layout_fits`, and for both parameters of `Wraps`. This is one more exception to `types.static`, beside `Merged` (`perm.merged`). A
+`fits`, `value_size`, `layout_align` and `layout_fits`, and for both types of the four functions of
+`coerce.match`, of `coerce_ref` and of `coerce_mut`, whose trait `Coerce` unsized types have too. This is one more exception to `types.static`, beside `Merged` (`perm.merged`). A
 function that takes or gives such a parameter by value is called with sized types only (P0263).
 
 r[bytes.class.derive]
@@ -324,7 +256,7 @@ struct Wrong { lo: u32, hi: u32, #[check(lo < hi)] h: @(lo <= hi) }     // rejec
 
 A union has none of the classes, since its tag is logical. Nor has a pointer or a
 function pointer, or a type that holds one: an integer never becomes a pointer
-(`types.ptr`), nor a pointer an integer.
+(`types.ptr`), and a pointer's address is no part of its bytes in a proof.
 
 A derive is part of the type's interface. It lets code that cannot see the
 type's fields make a value of it. That is why a field with no bytes counts: if
@@ -366,21 +298,23 @@ trait TryFromBytes {
 trait FromBytes: TryFromBytes {
     logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
 }
-logic fn fits<T>(n: Nat) -> Prop;                 // some value of `T` has `n` bytes
+logic fn fits<T>(n: Nat) -> Prop;                 // `n` bytes say which value of `T` they are, if any
 logic fn value_size<T>(x: Snap<T>) -> Nat;        // the number of bytes of `x`
 ```
 
 | Type `T` | `fits<T>(n)` | `value_size<T>(x)` |
 |---|---|---|
 | a sized type | `n === layout_size<T>()` | `layout_size<T>()` |
-| `[U]`, for a `U` with bytes | `n % layout_size<U>() === 0` | `len(x) * layout_size<U>()` |
-| `[U]`, for a `U` with none | `n === 0` | 0 |
+| `[U]` | `0 < layout_size<U>() && n % layout_size<U>() === 0` | `len(x) * layout_size<U>()` |
 | `str` | always | the length of `x` |
-| an unsized struct (`layout.wrap`) | as for its unsized field | as for that field |
+| an unsized struct (`layout.repr.transparent`) | as for its unsized field | as for that field |
 
 The two are functions of `foundation::mem`. They are evaluated to what the table says
 as soon as it is known which row holds, as `layout_size` is evaluated for a known type
 (`mach.value.size`). `layout_align<[U]>()` is that of `U`, and `layout_align<str>()` is 1.
+
+For a slice whose elements have no bytes, no bytes say how many there are, so none are a value of
+it: `fits` is false. `fits<[U]>(value_size<[U]>(x))` is evaluated to `0 < layout_size<U>()`.
 
 `valid(b)` and `reads(b, x)` hold only if `fits<T>(len(b))` does, and then:
 
@@ -403,7 +337,7 @@ struct of its fields.
 for a float, that of its bits; for a `bool`, the byte 0 or 1; for a `char`, that
 of its number as a `u32`; for an enum, that of its tag as the integer type of
 its `repr`; for text, its bytes; and for an array, a slice or a struct, those of its
-elements or fields, one after another. With `TryFromBytes` it is the one list from which `x` is read.
+elements or fields, one after another. With `TryFromBytes`, and where `fits` holds of its length, it is the one list from which `x` is read.
 
 A type whose own size is over the limit of `mach.value.size` has a layout with
 no bytes in a proof. For it `bytes(x)` is the empty list, and `valid(b)` and
@@ -422,7 +356,7 @@ laws are functions of `foundation::mem`:
 
 ```
 logic fn bytes_len<T: IntoBytes>(x: Snap<T>) -> @(len(T::bytes(x)) === value_size<T>(x));
-logic fn reads_bytes<T: IntoBytes + TryFromBytes>(x: Snap<T>) -> @(T::reads(T::bytes(x), x));
+logic fn reads_bytes<T: IntoBytes + TryFromBytes>(x: Snap<T>, f: @(fits<T>(value_size<T>(x)))) -> @(T::reads(T::bytes(x), x));
 logic fn bytes_read<T: IntoBytes + TryFromBytes>(b: List<Snap<u8>>, x: Snap<T>, r: @(T::reads(b, x)))
     -> @(T::bytes(x) === b);
 logic fn reads_valid<T: TryFromBytes>(b: List<Snap<u8>>, x: Snap<T>, r: @(T::reads(b, x))) -> @(T::valid(b));
@@ -452,8 +386,7 @@ the proofs that each is read from its bytes to a proof of `P`.
 
 `layout_fits<T>()` is the proposition that the size of `T`, of every type that
 is a part of it, and of every variant's payload in it, taken as a struct, is
-within the limit of `mach.value.size`. For `[U]` it says so of `U`, and that `U` has
-bytes: else the bytes do not say how many elements there are. It is computed as the size is, so it is
+within the limit of `mach.value.size`. It is computed as the size is, so it is
 known for a type without parameters, and generic code that needs it asks for it.
 Without it two values of a type over the limit, which both have no bytes, would
 be equal.
@@ -537,13 +470,13 @@ fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
 
 r[transmute.proof]
 `logic.hole.laws` gains two steps, which apply only to a goal of the form
-`B::valid(A::bytes(x))`, or of `valid` with a part of these bytes:
+`B::valid(A::bytes(x))`, or of `valid` with a part of these bytes or with those of `common`:
 
 1. Where there is evidence that `A` is `IntoBytes` and `B` is `FromBytes`, it
    holds when `fits<B>(value_size<A>(x))` does, by `A`'s `bytes_len` and `B::any`. For
    sized types that is `layout_size<A>() === layout_size<B>()`. The same step proves
    `B::valid(part(A::bytes(x), i, n))` where `i + n <= value_size<A>(x) && fits<B>(n)`
-   holds.
+   holds, and that of `common_bytes<U>(u, o, layout_size<B>())` where `common_at<U, B>(o)` does.
 2. Where `B` is `bool`, `char` or an enum whose `repr` is an integer type alone,
    and `A` is `u8` for `bool`, `u32` for `char` and that integer type for an
    enum, it holds when the condition on the number `n` of `x` does. `n` is the
@@ -605,6 +538,16 @@ let on = &raw.view<[bool]>();                 // needs a proof that each byte is
 let t = &raw.view<str>();                     // needs a proof that the bytes are UTF-8
 ```
 
+A part is viewed after it is cut out, with `split_at` or an index. Where the address may be
+any, the bytes are copied out as an array (`types.slice.array-loan`), which is then transmuted:
+
+```
+let (front, rest) = &s.split_at(8);
+let h = &front.view<Header>();                                       // needs `8 <= s.len()`
+let id: u32 = p[4..8].as_array<4>().transmute();                     // at any address
+out[at..at + 8].copy_from_slice(&h.view<[u8]>());                    // out: &mut [u8]
+```
+
 The viewed elements are in memory, which has no more bytes than a `usize` can count,
 so the length of `b` is a `usize` too.
 
@@ -616,28 +559,13 @@ bytes there at the start must be a `B`, as for `view`:
 ```
 fn view_mut<B: IntoBytes + TryFromBytes>(&mut self) -> (b: &mut B)
     where Self: FromBytes
-    needs(@(fits<B>(value_size<Self>(snap!(self)))),
+    needs(@(fits<B>(value_size<Self>(snap!(self)))), @(fits<Self>(value_size<Self>(snap!(self)))),
           @(layout_align<B>() <= layout_align<Self>()),
           @(B::valid(Self::bytes(snap!(self)))))
     gives(@(value_size<B>(snap!(b)) === value_size<Self>(snap!(self))),
           @(B::reads(Self::bytes(snap!(self)), snap!(b))),
           @(Self::reads(B::bytes(snap!(final!(b))), snap!(final!(self)))));
 ```
-
-r[transmute.view.part]
-The front or the back of a run of bytes is viewed, and the rest is a slice again. These
-are methods of `[u8]`:
-
-```
-fn view_prefix<B: TryFromBytes>(&self) -> (b: &B, rest: &[u8])
-    needs(@(layout_size<B>() <= self.len()), @(layout_align<B>() === 1),
-          @(B::valid(part(<[u8]>::bytes(snap!(self)), 0, layout_size<B>()))));
-fn view_suffix<B: TryFromBytes>(&self) -> (rest: &[u8], b: &B)  needs(..);
-```
-
-with `view_prefix_mut` and `view_suffix_mut`, which ask of `B` what `view_mut` does. Each
-is `split_at` and then `view`, and gives what these two give. `B` is sized. A type with a larger alignment is viewed by `transmute.view.try`, or read
-by `transmute.read`.
 
 r[transmute.view.try]
 A run of bytes from a file or a device has the type `[u8]`, whose alignment is 1
@@ -657,16 +585,15 @@ They take and give a `Ref`, since an `Option` holds no borrow
 (`values.second-class`). A `Ref` keeps the model of its place and not the
 snapshot. So `reads_model<A, B>(a, b)` is the proposition that some `x: Snap<A>` with the
 model `a` and some `y: Snap<B>` with the model `b` have `B::reads(A::bytes(x), y)`, and which
-bits a NaN has is not known. A `None` proves nothing, since a proof does not
+bits a NaN has is not known. A slice of elements without bytes is viewed
+neither way. A `None` proves nothing, since a proof does not
 know the address.
 
-`try_view_prefix` and `try_view_suffix`, for an `A` that is `[u8]` and a sized `B`, test
-the bytes at that end alone and give the rest too, in an `Option` of a pair, or for a `RefMut`
-in a `Result` that gives the argument back. They are `try_view` of a part of the reference
-(`life.rules`). For a run of elements that starts somewhere, the part is taken first:
+A header with what follows it, or a run of elements that starts somewhere, is a part of the
+reference first (`life.rules`):
 
 ```
-let (h, rest) = bytes.try_view_prefix<Header>()?;                     // a header and what follows
+let h = project_range(bytes, 0, 8)?.try_view<Header>()?;
 let table = project_range(bytes, at, at + n)?.try_view<[u32]>()?;     // an aligned run of numbers
 ```
 
@@ -675,36 +602,13 @@ middle may be empty:
 
 ```
 fn align_to<B: FromBytes>(self) -> (front: Ref<k, [A]>, mid: Ref<k, [B]>, back: Ref<k, [A]>)     // of `Ref<k, [A]>`
-    needs(&Alive<k>)
+    needs(&Alive<k>, @(0 < layout_size<B>()))
     gives(@(cut_model<A, B>(self, front, mid, back)));
 ```
 
 `cut_model` says that `front`, some `[A]` that `mid` is read from as in `reads_model`, and
 `back` are, one after another, `self`. `RefMut` has the same, for an `A` and a `B` with all three
-classes. For a type of size 0 the middle is empty.
-
-r[transmute.read]
-A value is read out of bytes that may lie at any address, by a copy:
-
-```
-fn read_as<B: TryFromBytes>(&self) -> (b: B)
-    needs(@(fits<B>(value_size<Self>(snap!(self)))), @(B::valid(Self::bytes(snap!(self)))))
-    gives(@(B::reads(Self::bytes(snap!(self)), snap!(b))));
-fn try_read_as<B: TryFromBytes>(&self) -> (r: Option<B>)
-    gives(@(match snap!(r) {
-        Some(b) => B::reads(Self::bytes(snap!(self)), b),
-        None => !B::valid(Self::bytes(snap!(self))),
-    }));
-```
-
-Both are methods of `IntoBytes`. Nothing is asked of the alignment. `Self` is not consumed,
-and need not be `Copy`: whoever can name `B` can make one from the same bytes. Bytes are
-written with `view<[u8]>` and the copy of a slice, which has no alignment to ask for either.
-
-```
-let id: u32 = p[4..8].read_as();                                     // 4 bytes at any address
-out[at..at + 8].copy_from_slice(&h.view<[u8]>());                    // out: &mut [u8]
-```
+classes.
 
 r[transmute.zeroed]
 `zeroed` gives the value whose bytes are all 0, for a type that says it has one:
@@ -742,113 +646,241 @@ let m: Message = zeroed();                                           // m.name i
 `unfold!` opens `zero` where the fields are visible. A union is written with its variant, as in
 `U::A(zeroed())`.
 
-## Conversions of any type
+## Coerce
 
-These convert types that need not have a class of `bytes.class`, because no value is made
-from its bytes: each value stays what it is, at its own type.
+These conversions make no value from bytes, so no type needs a class of `bytes.class`. Each value
+stays what it is, and its type gets another name. They hold for every type, also for one that is
+linear, holds a pointer or has a `Drop`.
 
-r[array.regroup]
-Arrays have no bytes between their elements, so the elements of an array of arrays are
-those of one array. `T` is any type, also one that is linear or holds a pointer:
-
-```
-impl<T: ?Discard, const N: usize, const M: usize> [[T; N]; M] {
-    fn flatten<const K: usize>(self) -> (a: [T; K])
-        needs(@(M * N === K))
-        gives(@(forall |i: Nat, j: Nat| i < M && j < N ==> snap!(a)[i * N + j] === snap!(self)[i][j]));
-}
-impl<T: ?Discard, const K: usize> [T; K] {
-    fn group<const N: usize, const M: usize>(self) -> (a: [[T; N]; M])
-        needs(@(M * N === K))
-        gives(@(forall |i: Nat, j: Nat| i < M && j < N ==> snap!(a)[i][j] === snap!(self)[i * N + j]));
-}
-impl<T: ?Discard, const N: usize> [[T; N]] {
-    fn as_flattened(&self) -> (s: &[T])
-        needs(@(0 < layout_size<T>() || self.len() * N <= usize::MAX))
-        gives(@(s.len() === self.len() * N), ..);
-}
-impl<T: ?Discard> [T] {
-    fn as_chunks<const N: usize>(&self) -> (c: &[[T; N]], rest: &[T])
-        needs(@(0 < N))
-        gives(@(c.len() === self.len() / N), @(rest.len() === self.len() % N), ..);
-}
-```
-
-`..` stands for the equation of the elements, as `flatten` has it, and in `as_chunks` for
-that of the rest too. The `needs` of `as_flattened` is known of a `T` with bytes: only
-elements without any can be more than a `usize` counts. `as_rchunks` leaves the rest at the front. The last three have `_mut` forms, which also
-say the same of the final values. A borrowed array is regrouped as the slice of its elements,
-with `as_array` (`types.slice.array-loan`) for a length that is known. In the core each is a
-projection of a place, as that loan is, so an element keeps its place and its loans.
+r[coerce.match]
+Two types can be one in memory: a value of one is a value of the other, with the same parts. Four
+logic functions of `foundation::mem` speak of it:
 
 ```
-let flat: [Name; 6] = grid.flatten();                 // from [[Name; 3]; 2]
-let (c, rest) = &s.as_chunks<16>();                   // c: &[[T; 16]]
-let bad: [Name; 5] = grid.flatten();                  // reject: 2 * 3 is not 5
+logic fn coerces<A, B>() -> Prop;                              // the types are one in memory
+logic fn same_parts<A, B>(a: Snap<A>, b: Snap<B>) -> Prop;     // `a` and `b` are the same, as an `A` and as a `B`
+logic fn takes<A, B>(a: Snap<A>) -> Prop;                      // some `B` has the parts of `a`
+logic fn returns<A, B>() -> Prop;                              // every `B` has the parts of some `A`
 ```
+
+What they mean depends on the two types alone, and not on who asks. The *parts* of a type are found
+from the outside in:
+
+- `[A; N]` with `0 < N` has the parts of each of its `N` elements, one after another.
+- `[A; 0]` has one part, which holds nothing and is marked with the types of the parts of `A`.
+- A `#[repr(transparent)]` struct whose other fields are only proofs or of type `()` has the parts of
+  its field, unless it is `!Discard` by its declaration or implements `Drop`.
+- Any other type is one part.
+
+`coerces<A, B>()` says that
+the parts of both have the same types in the same order, or for slices, that the elements of both are
+made of one type of part. `same_parts(a, b)` says that the parts have the same values, and that both
+have as many. `returns` speaks, for a slice, only of a `B` with as many parts as some `A` has.
+
+No one can open the four (`logic.fn.opaque`). They are proved by the compiler, for an entry of a
+`needs` that is `coerces`, `takes` or `returns` of two types, or that ends in one of them after
+`forall` and `==>`. It compares the types with the steps below, and leaves as
+goals what the table asks for. Proof search has no part in this and gains no step. The first step
+that fits is taken:
+
+1. A type with itself.
+2. Two types for which `coerces<A, B>()` or `typeid<A>() === typeid<B>()` is a fact in scope as
+   written, or with the sides exchanged.
+3. `[A; N]` with `[B; N]`, and `[A]` with `[B]`, by `A` with `B`.
+4. A `#[repr(transparent)]` struct, by its field with bytes, where the struct could be written at
+   that place in the program: all its fields are visible, and each other field is a proof or of type
+   `()`. One that is `!Discard` by its declaration or implements `Drop` is a part of its own, since
+   its values end in a way that those of the field do not. A field whose type mentions a parameter
+   counts as one with bytes. The struct is taken off the target first where its field then matches
+   the source by step 1 or 2, and otherwise off the source first.
+5. An array of arrays with an array, and `[[T; N]]` with `[T]`, by all the elements.
+
+Where a step leaves two parts that do not match, the later steps are tried in its place, so
+`[[Meters; 3]; 2]` matches `[f64; 6]`. The steps look into no other type: a `Vec<f64, A>` and a
+`Vec<Meters, A>` do not match (`coerce.inner`). Where no step fits, the error (P0312) names the two
+parts that differ. Of the fields without bytes only proofs and `()` are ever made, so a struct with a
+permission, a token or another logical field is taken off by no step.
+
+| Step | `coerces` asks | `takes(a)` asks | `same_parts(a, b)` says | `returns` asks |
+|---|---|---|---|---|
+| 1 | nothing | nothing | `a === b` | nothing |
+| 2 | nothing | nothing, by `typeid`; else `takes(a)` as a fact | itself; and `a === b` once the types are known | nothing, by `typeid`; else `returns` as a fact |
+| 3 | of the elements | of each element | equal lengths, and of the elements at each index | of the elements |
+| 4, off the source | of the field | of the field | of the field of `a` | that the struct has no proof; of the field |
+| 4, off the target | of the field | its propositions, of the field; of the field | of the field of `b` | of the field |
+| 5 | of the elements; `0 < N` for each inner array; and for two arrays, equal numbers of elements in all | of each element, and see below | of `a[i][j]` and `b[i * N + j]`, and the lengths that go with it | of the elements |
+
+In step 5, `takes` asks from `[T]` to `[[T; N]]` that `N` divides the length, and from `[[T; N]]` to
+`[T]` that the new length is at most `usize::MAX`. At a call of `coerce_ref` or `coerce_mut` the
+compiler proves the second from `0 < layout_size<T>()` too: the receiver is then a slice in memory,
+whose bytes are at most `isize::MAX` (`trust.layout`). It holds of no other `Snap` of a slice. Where
+a call gives `same_parts(a, b)`, it is a fact in the form that the table shows. Generic code that
+knows only `coerces<T, U>()` keeps it as written. Each row is a law about the four, proved in Lean
+from their meaning, and so are these, which code may name:
+
+```
+logic fn coerces_layout<A, B>(h: @(coerces<A, B>()))           // sized types
+    -> @(layout_size<A>() === layout_size<B>() && layout_align<A>() === layout_align<B>());
+logic fn coerces_back<A, B>(h: @(coerces<A, B>())) -> @(coerces<B, A>());
+logic fn parts_back<A, B>(a: Snap<A>, b: Snap<B>, h: @(same_parts<A, B>(a, b))) -> @(same_parts<B, A>(b, a));
+logic fn parts_one<A, B>(a: Snap<A>, b: Snap<B>, c: Snap<B>,
+    p: @(same_parts<A, B>(a, b)), q: @(same_parts<A, B>(a, c))) -> @(b === c);
+```
+
+For slices whose elements match, two more laws go from the slice to its elements and back:
+
+```
+logic fn takes_each<T, U>(a: Snap<[T]>, h: @(coerces<T, U>()))
+    -> @(takes<[T], [U]>(a) <==> forall |i: Nat| i < len(a) ==> takes<T, U>(a[i]));
+logic fn parts_each<T, U>(a: Snap<[T]>, b: Snap<[U]>, h: @(coerces<T, U>()))
+    -> @(same_parts<[T], [U]>(a, b)
+        <==> len(a) === len(b) && forall |i: Nat| i < len(a) ==> same_parts<T, U>(a[i], b[i]));
+```
+
+A function that gives `coerces<A, B>()` as a fact hands out the right to coerce, in both directions
+(`coerces_back`), so a module that publishes it lets others make values of a type whose field is
+private. One that wants only reading publishes a function that calls `coerce_ref` instead. A `B`
+with a proof of its own still needs `takes`.
+
+r[coerce.value]
+`foundation::mem` declares the trait `Coerce`, which every type has, unsized ones too, and no program
+implements:
+
+```
+trait Coerce {
+    fn coerce<B: ?Discard>(self) -> (b: B)
+        needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))))
+        gives(@(same_parts<Self, B>(snap!(self), snap!(b))));
+    fn coerce_ref<B: ?Discard>(&self) -> (b: &B)
+        needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))))
+        gives(@(same_parts<Self, B>(snap!(self), snap!(b))));
+    fn coerce_mut<B: ?Discard>(&mut self) -> (b: &mut B)
+        needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))), @(returns<Self, B>()))
+        gives(@(same_parts<Self, B>(snap!(self), snap!(b))),
+              @(same_parts<Self, B>(snap!(final!(self)), snap!(final!(b)))));
+}
+```
+
+`coerce` consumes its receiver, runs no destructor, and copies bytes at most. The other two are
+accessors (`fn.accessor`), and a view of the place like that of `transmute.view`: an access
+touches the bytes of the accessed part only. `coerce_mut` asks for `returns`, since what is written
+through `b` must be a `Self` at the end.
+
+```
+#[repr(transparent)] struct Meters<T> { value: T }
+let m = &d.coerce_ref<Meters<f64>>();                                // accept: `value` is visible
+let ms = &mut ds.coerce_mut<[Meters<f64>]>();                        // accept: a slice of them
+let flat: [Name; 6] = grid.coerce();                                 // accept: from [[Name; 3]; 2]
+let bad: [Name; 5] = grid.coerce();                                  // reject: 6 elements are not 5
+
+#[repr(transparent)] struct NonZero { n: u32, h: @(n !== 0) }
+fn some(n: &u32) -> &NonZero needs(@(n !== 0)) { n.coerce_ref() }    // accept
+fn any(n: &u32) -> &NonZero { n.coerce_ref() }                       // reject: P0312
+fn open(x: &mut NonZero) -> &mut u32 { x.coerce_mut() }              // reject: a 0 could be written
+```
+
+r[coerce.inner]
+Memory that a program owns changes the type of what is in it the same way. `coerce_inner` is an
+ordinary method of std's owners, and any other container may have one:
+
+```
+impl<T: ?Discard, A> Vec<T, A> {
+    fn coerce_inner<U: ?Discard>(self) -> (v: Vec<U, A>)
+        needs(@(coerces<T, U>()),
+              @(forall |i: Nat| i < len(Self::elems(snap!(self))) ==> takes<T, U>(Self::elems(snap!(self))[i])))
+        gives(@(len(Vec::elems(snap!(v))) === len(Self::elems(snap!(self)))),
+              @(forall |i: Nat| i < len(Self::elems(snap!(self)))
+                  ==> same_parts<T, U>(Self::elems(snap!(self))[i], Vec::elems(snap!(v))[i])));
+}
+impl<T: ?Discard, A> Box<T, A> {
+    fn coerce_inner<U: ?Discard>(self) -> (b: Box<U, A>)
+        needs(@(coerces<T, U>()), @(takes<T, U>(Self::value(snap!(self)))))
+        gives(@(same_parts<T, U>(Self::value(snap!(self)), Box::value(snap!(b)))));
+}
+```
+
+`elems` is the list of the elements and `value` the content, as std's contracts name them. It cannot
+fail. The compiler knows nothing of these types: they are built on one function of `std::heap`, on
+the permission to `n` cells, and on `coerces_layout`:
+
+```
+fn coerce_cells<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T, a, n, FULL>)
+    -> (q: Ptr<U>, g2: Grants<U, a, n, FULL>)
+    needs(@(coerces<T, U>()), @(p.loc() === a),
+          @(forall |i: Nat| i < len(g.slots()) ==> slot_takes<T, U>(g.slots()[i])))
+    gives(@(q.loc() === a), @(len(g2.slots()) === len(g.slots())),
+          @(forall |i: Nat| i < len(g.slots()) ==> slot_same<T, U>(g.slots()[i], g2.slots()[i])));
+```
+
+`slot_takes` is `takes` of the value of a full cell, and holds of an empty one. `slot_same` says that
+both cells are empty, or that both are full and `same_parts` holds of their values. Both are ordinary
+logic functions that match on the cell, so a proof may unfold them. The size, the
+alignment and the number of the cells stay, so the block is given back as it was, and the function may
+be used on a part of a run. The whole permission is asked for, since a cell has one type for all who
+may read it: what is shared is seen through `coerce_ref`.
 
 r[types.same]
-Generic code can ask whether two types are one, and use a value at the other name:
+Generic code asks at run time whether two types are one, with a function of `foundation::marker`:
 
 ```
 fn same_type<T: ?Discard + Typed, U: ?Discard + Typed>() -> (b: bool)
     gives(@(b <==> typeid<T>() === typeid<U>()));
-fn cast<T: ?Discard + Typed, U: ?Discard + Typed>(x: T) -> (y: U)
-    needs(h: @(typeid<T>() === typeid<U>()))
-    gives(@(snap!(y) === cast_snap<T, U>(snap!(x), h)));
-logic fn cast_snap<T: ?Discard + Typed, U: ?Discard + Typed>(x: Snap<T>, h: @(typeid<T>() === typeid<U>())) -> Snap<U>;
-logic fn cast_snap_same<T: ?Discard + Typed>(x: Snap<T>, h: @(typeid<T>() === typeid<T>())) -> @(cast_snap<T, T>(x, h) === x);
 ```
 
-They are functions of `foundation::marker`. `cast_ref` and `cast_mut` are accessors that do
-the same with a borrow. Two types have one `typeid` only if they are one type, const arguments
-and the lengths of arrays included: `[u8; 4]` and `[u8; 8]` have different ones. `same_type` is a constant once the types are known, so the branch not
-taken is not in the program. A type with a logical index is not `Typed`, so a lifetime is
+It is a constant once the types are known, so the branch not taken is not in the program. In the
+branch where it is so, step 2 of `coerce.match` has its fact. Two types have one `typeid`
+only if they are one type, const arguments and the lengths of arrays included: `[u8; 4]` and
+`[u8; 8]` have different ones. A type with a logical index is not `Typed`, so a lifetime is
 never changed this way.
 
 ```
 fn sum<T: Typed + Copy>(xs: &[T]) -> f32 {
-    if same_type<T, f32>() { fast(&cast_each<T, f32>(&xs)) } else { slow(&xs) }
+    if same_type<T, f32>() { fast(&xs.coerce_ref<[f32]>()) } else { slow(&xs) }
 }
 ```
 
-`cast_each` is `cast_ref` for a slice, and `cast_each_mut` its exclusive form.
+## Pointers and owned memory
 
 r[ptr.tag]
-A pointer to aligned memory has low bits that are 0. `Tagged<T, ALIGN>` of `foundation::mem`
-keeps a number in them. It has the size and the alignment of a pointer, is `Copy`, and grants
-nothing, as `Ptr<T>` does:
+A pointer to aligned memory has low bits that are 0, and on many targets high ones too.
+`Tagged<T, MASK>` of `foundation::mem` keeps a number in the bits that `MASK` has. It has the size
+and the alignment of a pointer, is `Copy`, and grants nothing, as `Ptr<T>` does:
 
 ```
-impl<T: ?Discard, const ALIGN: usize> Tagged<T, ALIGN> {
+impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
     fn new(p: Option<Ptr<T>>, tag: usize) -> (t: Self)
-        needs(@(is_pow2(ALIGN)), @(p.addr() % ALIGN === 0), @(tag < ALIGN))
+        needs(@(clear<MASK>(p.addr())), @(inside<MASK>(tag)))
         gives(@(t.ptr() === p), @(t.tag() === tag));
+    fn get(self) -> (p: Option<Ptr<T>>, tag: usize)
+        gives(@(p === self.ptr()), @(tag === self.tag()), @(inside<MASK>(tag)));
     logic fn ptr(self) -> Option<Ptr<T>>;
     logic fn tag(self) -> usize;
-    fn get(self) -> (p: Option<Ptr<T>>, n: usize)
-        gives(@(p === self.ptr()), @(n === self.tag()), @(n < ALIGN));
 }
 ```
 
-`addr` is that of `mem.addr`, which is 0 for `None`. A `Grants<T, a, n, f>` gives
-`p.addr() % layout_align<T>() === 0` for its pointer (`Grants::aligned`). `ptr` gives back the
-pointer that went in, with its provenance, so what the pointer may be used for does not
-change. An atomic step (`mach.atomic`) may be on a `Tagged`, as on a `Ptr<T>`.
+`clear<MASK>(n)` says that the number `n` has no bit of `MASK`, and `inside<MASK>(n)` that it has no
+other. For the two usual kinds of mask they are evaluated to arithmetic, with `W` the number of bits
+of a `usize`:
 
-It is `Send` where `Ptr<T>` is.
+| `MASK` | `clear<MASK>(n)` | `inside<MASK>(n)` |
+|---|---|---|
+| the low `k` bits, `pow2(k) - 1` | `n % pow2(k) === 0` | `n < pow2(k)` |
+| the bits from `k` up, `pow2(W) - pow2(k)` | `n % pow2(W) < pow2(k)` | `n % pow2(k) === 0 && n < pow2(W)` |
 
-`TaggedHigh<T, BITS>` keeps the number in the high bits instead. It has the same functions,
-where `new` needs `BITS <= usize::BITS`, `p.addr() < pow2(BITS)` and `tag < pow2(usize::BITS - BITS)`.
-No rule says how many bits an address has, so a program tests that with `Ptr::address`, and has
-another way for a target where the test fails.
+`addr` is that of `mem.addr`, which is 0 for `None`. A `Grants<T, a, n, f>` with `0 < n` gives
+`p.addr() % layout_align<T>() === 0` for its pointer (`Grants::aligned`). No rule says how many bits
+an address has, so a program tests high ones with `Ptr::address`, and has another way for a target
+where the test fails.
+`get` gives back the pointer that went in, with its provenance, so what the pointer may be used for
+does not change. It is `Send` where `Ptr<T>` is. An atomic step (`mach.atomic`) may be on a
+`Tagged`, as on a `Ptr<T>`.
 
 `Ptr::address(self) -> (n: usize)` gives `n === self.addr()` at run time, for a hash or a
 comparison. No function makes a pointer from a number (`types.ptr`).
 
 r[mem.recast]
-Memory that a program owns changes its type together with what is in it, in place. These
-are functions of `std::heap`. `recast` takes all the cells that a run of bytes was cut into
+Memory that a program owns changes its type together with what is in it, in place. `recast`
+is a function of `std::heap`. It takes all the cells that a run of bytes was cut into
 (`Bytes::into_grants`), with the `Spent` that remembers how, so that the run can be given
 back afterwards. The first `k` cells are full, as in a `Vec`:
 
@@ -865,27 +897,20 @@ fn recast<A: IntoBytes, B: TryFromBytes, a: Loc, z: Nat, n: Nat>(
           @(<[B]>::reads(<[A]>::bytes(values(g.slots(), k)), values(h.slots(), j))),
           @(next.size() === layout_size<B>() && next.count() === m),
           @(next.align() === rest.align() && next.block_align() === rest.block_align()));
-fn wrap_cells<W: ?Discard, T: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T, a, n, FULL>, h: Wraps<W, T>)
-    -> (q: Ptr<W>, g2: Grants<W, a, n, FULL>)
-    needs(@(p.loc() === a), @(forall |i: Nat| i < n ==> slot_holds(h, g.slots()[i])))
-    gives(@(q.loc() === a), @(forall |i: Nat| i < n ==> slot_inner(h, g2.slots()[i]) === g.slots()[i]));
-fn peel_cells(..);                                                    // the other way, with no proof to give
 ```
 
-`filled(s, k)` says that `k` is at most the number of cells and that exactly the first `k` are
-full, and `values(s, k)` is what they hold, as a `Snap` of a slice. `slot_holds` is `h.holds` of the value of
-a full cell, and holds of an empty one. `slot_inner` has `h.inner` of that value, and leaves an
-empty cell empty. The size, the alignment and the number of cells stay for `wrap_cells`, so it
-needs no `Spent`, and may be used on a part of a run. The whole permission is asked for, since a
+`filled(s, k)` says that `k` is at most the number of cells and at most `usize::MAX`, and that exactly
+the first `k` are full. `values(s, k)` is what they hold, as a `Snap` of a slice, and takes the proof of
+`filled` as an argument that is left out above. The whole permission is asked for, since a
 cell has one type for all who may read it: what is shared is viewed (`transmute.view`), not
-recast. Each is a step of the machine that no instruction stands for: it has the effect of a
-`take` of every full cell, `transmute` of the values and an `init` of the new cells. Std's owners are built on them, as any other container can be:
+recast. It is a step of the machine that no instruction stands for: it has the effect of a
+`take` of every full cell, `transmute` of the values and an `init` of the new cells. The methods
+of std's owners are built on it, as those of any other container can be:
 
 | Function | Asks for |
 |---|---|
-| `Box<A, L>::recast<B>(self) -> Box<B, L>` | one size, one alignment, valid bytes |
-| `Vec<A, L>::recast<B>(self) -> Result<Vec<B, L>, Self>` | one alignment, `fits<[B]>` of the bytes of the elements, valid bytes. `Err` gives the argument back, where the size of `B` does not divide that of the whole buffer |
-| `Box::wrap_all(self, h)`, `Vec::wrap_all(self, h)`, and `peel_all` | what `h.holds` says of the elements |
+| `Box<A, L>::recast<B>(self) -> Box<B, L>` | one size above 0, one alignment, valid bytes |
+| `Vec<A, L>::recast<B>(self) -> Result<Vec<B, L>, Self>` | elements with bytes on both sides, one alignment, `fits<[B]>` of the bytes of the elements, valid bytes. `Err` gives the argument back, where the size of `B` does not divide that of the whole buffer |
 
 The alignments are equal there, and not only enough, because the allocator is told on release
 what it was told before.
@@ -938,15 +963,15 @@ one, before a proof field of a struct, with the rule `bytes.class.derive`.
 
 `types.static`: "nowhere else is a stored value of an unsized type formed" gains "but
 behind a borrow, by a `#[repr(transparent)]` struct whose last field is declared with the
-type `str` or `[U]` (`layout.wrap`)", and "a type parameter of any other declaration
+type `str` or `[U]` (`layout.repr.transparent`)", and "a type parameter of any other declaration
 stands only for a sized type" gains "except those that `bytes.class` names". `types.slice`
 and `text.str`: a struct of that kind is used where the slice or the text it holds may be.
 
 `types.ptr`: "There are no casts between pointers and integers" gains "`Ptr::address` gives
-a pointer's address as a number, and `Tagged` and `TaggedHigh` keep a number beside a pointer (`ptr.tag`).
+a pointer's address as a number, and `Tagged` keeps a number beside a pointer (`ptr.tag`).
 Nothing makes a pointer from a number". `mach.atomic`: "A step is on an integer, a `bool`
-or a `Ptr<T>`" becomes "A step is on an integer, a `bool`, a `Ptr<T>`, a `Tagged<T, N>` or a
-`TaggedHigh<T, N>`". `types.class.send`: these two reach `T`, as `Ptr<T>` does.
+or a `Ptr<T>`" becomes "A step is on an integer, a `bool`, a `Ptr<T>`, or a
+`Tagged<T, MASK>`". `types.class.send`: it reaches `T`, as `Ptr<T>` does.
 
 `ops.union`: gains "What all variants have in common may be read without knowing the variant
 (`layout.repr.common`)".
@@ -963,19 +988,20 @@ element, and nothing else about its layout is promised".
 "`size_of` and `align_of`" becomes "`size_of`, `align_of` and `offset_of!`".
 
 `ops.no-reinterpret` gains "except through the functions of the rules `transmute.*` and
-`mem.recast`, for types that derive it (`bytes.class`), and through `layout.wrap`,
-`array.regroup` and `types.same`, which leave every value what it is", and
-`mem.retype`'s "initialized memory cannot be retyped" gains "but by `mem.recast`, though it
+`mem.recast` and the method `common` of a union, for types that derive it (`bytes.class`), and through `coerce`, which leaves
+every value what it is (`coerce.value`)", and
+`mem.retype`'s "initialized memory cannot be retyped" gains "but by `mem.recast` and `coerce.inner`, though it
 may be viewed at another type (`transmute.view`)".
 
 `trust.base` and `mod.std.trusted`: the lists of what is trusted gain "`transmute`,
-`try_transmute`, `view`, `view_mut`, `try_view`, `align_to`, `read_as`, `try_read_as` and
-`zeroed`; the bytes of the scalars and of `str` (`bytes.value`), and that zeros are the value `zero()`
-(`transmute.zeroed`); `wrap`, `wrap_mut` and the four
-functions on a `Wraps`; `common_part` and `common_word`; `cast`, `cast_ref`, `cast_mut`, `cast_each`,
-`cast_each_mut` and `same_type`; `Tagged`, `TaggedHigh` and `Ptr::address`; and `recast`, `wrap_cells` and
-`peel_cells`". `array.regroup` is checked by the core, and the other functions of this chapter
-are ordinary code over these.
+`try_transmute`, `view`, `view_mut`, `try_view`, `align_to` and `zeroed`; the bytes of the scalars
+and of `str` (`bytes.value`), and that zeros are the value `zero()` (`transmute.zeroed`); the laws
+of `coerce.match`, with `coerce`, `coerce_ref`, `coerce_mut`, `coerce_cells` and `same_type`; the
+method `common` of a union; `Tagged` and `Ptr::address`; and `recast`". The other functions of
+this chapter are ordinary code over these.
+
+`fn.contract.find`: gains "An entry that ends in `coerces`, `takes` or `returns` of two types is proved
+by comparing them (`coerce.match`)".
 
 `trust.layout`: "Ordinary user-defined types have implementation-defined layout
 and no promised C ABI" gains "except as their `repr` says (`layout.repr`). A `repr`

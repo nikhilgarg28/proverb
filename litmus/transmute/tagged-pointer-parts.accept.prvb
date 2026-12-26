@@ -4,7 +4,7 @@
 
 use foundation::mem::Tagged;
 
-fn low(t: Tagged<u64, 8>) -> (n: usize)
+fn low(t: Tagged<u64, 7>) -> (n: usize)
     gives(@(n < 8))
 {
     let (_, n) = t.get();

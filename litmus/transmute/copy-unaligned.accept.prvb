@@ -1,5 +1,5 @@
-//~ question: Is a number read at any place of a run of bytes?
-//~ spec: transmute.read
+//~ question: Is a number read from bytes at any address?
+//~ spec: transmute.view, transmute.value
 //~ rfc: 0111
 
 use foundation::mem::IntoBytes;
@@ -8,7 +8,7 @@ fn id(p: &[u8], at: usize) -> Option<u32> {
     if p.len() < 4 || p.len() - 4 < at {
         return None;
     }
-    Some(p[at..at + 4].read_as())
+    Some(p[at..at + 4].as_array<4>().transmute())
 }
 
 fn main() {}

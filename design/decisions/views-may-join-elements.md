@@ -2,7 +2,7 @@
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-26 08:58Z
-- **Rules or area:** `transmute.view`, `transmute.view.part`, `transmute.view.try`
+- **Rules or area:** `transmute.view`, `transmute.view.try`
 - **Source:** project thread "Design repr and transmute" (2026-12-26 08:58Z): chosen over slices only, and over a later RFC
 - **Serves:** —
 - **Recorded in:** RFC 0111, spec ch111

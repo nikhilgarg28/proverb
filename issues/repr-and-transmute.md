@@ -29,20 +29,20 @@ these choices.
 | T13 | Whether `&T` can become `&W<T>` for a `repr(transparent)` `W` | Yes, wherever `W { f: t }` may be written | the owner agreed, 2026-12-26 08:59Z |
 | T14 | Whether arrays and slices of any `T` can be regrouped without a copy | Yes, by value and borrowed, and a slice into chunks and a rest | the owner asked for every case of the audit, 2026-12-26 09:01Z |
 | T15 | Whether a struct with a proof can come from bytes | Yes: `#[check(c)]` on the proof field is the run-time test, and the derive proves `c <==> P` | in the draft, open |
-| T16 | One view function, or one for each of value, slice and part | One `view` for sized types, slices and `str`, by the number of bytes, and `view_prefix` and `view_suffix` | in the draft, open |
-| T17 | How a slice, `Box` or `Vec` of values becomes one of wrappers | Library functions that take `W::wraps()`, a logical value that only code seeing the fields can write | in the draft, open |
-| T18 | Values at any address, and values of zeros | `read_as` with the proof of `transmute`, and `zeroed` for types that derive `Zeroable`, which may hold absent pointers | in the draft, open |
-| T19 | How generic code uses a `T` it knows to be `f32` | `same_type<T, f32>()` at run time, then `cast` with that proof | in the draft, open |
-| T20 | How a union that stores its own tag is read | `common_part` reads bytes that are data in every variant of a `repr(C)` union, and `common_word` a word that is a number or a pointer | in the draft, open |
-| T21 | Tagged pointers | `Tagged<T, ALIGN>` keeps a number in the low bits, `TaggedHigh` in the high ones; no pointer comes from a number | in the draft, open |
-| T22 | How an owned buffer changes its type | `recast` on the permission to the cells, and `Box::recast` and `Vec::recast` over it | in the draft, open |
+| T16 | One view function, or one for each of value, slice and part | One `view` for sized types, slices and `str`, by the number of bytes; a part is cut out first | the owner asked for fewer names, 2026-12-26 22:01Z, and agreed to the list, 22:08Z |
+| T17 | How a slice, `Box` or `Vec` of values becomes one of wrappers | `coerce`, `coerce_ref` and `coerce_mut` for newtypes, arrays and slices; `coerce_inner`, a library method, for `Box` and `Vec` | the owner suggested `coerce` apart from `transmute`, 2026-12-26 22:05Z, and agreed, 22:08Z |
+| T18 | Values at any address, and values of zeros | Copied out with `as_array` and transmuted; `zeroed` for types that derive `Zeroable`, which may hold absent pointers | the owner agreed to the list, 2026-12-26 22:08Z |
+| T19 | How generic code uses a `T` it knows to be `f32` | `same_type<T, f32>()` at run time, then `coerce` | the owner agreed, 2026-12-26 22:08Z |
+| T20 | How a union that stores its own tag is read | A method `common` of a `repr(C)` union reads bytes that are data in every variant, and a pointer as its address | the owner agreed to the list, 2026-12-26 22:08Z |
+| T21 | Tagged pointers | `Tagged<T, MASK>` keeps a number in the bits of `MASK`; no pointer comes from a number | the owner agreed to the list, 2026-12-26 22:08Z |
+| T22 | How an owned buffer changes its type | `recast` on the permission to the cells, and `Box::recast` and `Vec::recast` over it | the owner agreed to the list, 2026-12-26 22:08Z |
 
 ## What earlier decisions settle
 
 - Field order and offsets of a type with no `repr` are not promised
   (`default-layout-opaque`). Its size and alignment are known to proofs
   (owner, 2026-12-23).
-- A pointer never becomes an integer, nor an integer a pointer
+- An integer never becomes a pointer, and a pointer's bytes are not known to proofs
   (`mem.model`, `types.ptr`).
 - Proofs hold for the selected target (`types.target.proofs`).
 
@@ -285,3 +285,18 @@ Six were about soundness: slices of elements without bytes, `align_to` for such 
 payload of an enum inside a union, a wrapper with a permission, races between two halves of a
 view, and `recast` of part of a run. `view_mut` now takes a type of which only some bytes are a
 value, with a proof, and `Zeroable` became a class of its own.
+
+### 2026-12-26 22:01Z, fewer names
+
+The owner: "Can we keep a smaller set of names while still supporting the entire menu of options?" The
+answer was one set of verbs for both kinds of conversion, about 11 functions. The owner then
+asked "Would it make sense to have coerce as separate method? Or would it add lots of methods
+again?" (22:05Z), and said yes to the list with `coerce`, `coerce_ref` and `coerce_mut` (22:08Z). In
+writing the rules `Vec` got a method of its own, `coerce_inner`, so that the language knows no library
+type.
+
+A second fresh review found 15 points, three of them holes in the first rules for `coerce`: its evidence
+was a value whose conditions could differ for the same two types, and an empty `Vec` could change the
+size of its elements. `coerce` now rests on four propositions that depend on the two types alone.
+A third review of those four found 10 more points, all about their edges: arrays with no elements,
+regrouped arrays of a type with a proof, and the contracts of `coerce_inner`. All are fixed.

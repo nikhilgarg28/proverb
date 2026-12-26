@@ -2,8 +2,6 @@
 //~ spec: layout.repr.common
 //~ rfc: 0111
 
-use foundation::mem::common_word;
-
 #[repr(C)]
 union Word {
     Num(usize),
@@ -11,7 +9,7 @@ union Word {
 }
 
 fn bits(w: &Word) -> usize {
-    common_word<Word>(w, 0)
+    w.common(0)
 }
 
 fn main() {}

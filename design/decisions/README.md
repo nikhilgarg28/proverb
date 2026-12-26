@@ -9,8 +9,8 @@ when it is out of date.
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
 | [`&A` can be viewed as `&B` and `&mut A` as `&mut B` without a copy, when the alignment of the types allows it](a-borrow-can-be-viewed-at-another-type.md) | 2026-12-23 16:42Z | `transmute.view`, `transmute.view.mut`, `transmute.view.try` | — |
-| [A borrow becomes a borrow of a `repr(transparent)` struct around it wherever the struct could be written, with no derive](a-borrow-is-wrapped-where-the-field-is-visible.md) | 2026-12-26 08:59Z | `layout.wrap` | — |
 | [A program may write its own Corp, and the Corp says which claim owns each stored value, so that no program loses a value that may not be lost](a-corp-says-who-owns-each-value.md) | 2026-12-24 05:31Z | `corp.trait`, `corp.owns` | — |
+| [A value or a borrow becomes one of a `repr(transparent)` struct around it wherever the struct could be written, with no derive](a-newtype-is-coerced-where-its-field-is-visible.md) | 2026-12-26 08:59Z | `coerce.match` | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
@@ -65,6 +65,7 @@ when it is out of date.
 | [A proof or definition splits on a proposition with no decider by a word of its own, `classical!(P)`, which rests on one axiom and never computes](classical-is-a-word-of-its-own.md) | 2026-12-23 11:21Z | `logic.classical`, `logic.decide.computes` (RFC 0113, D2) | — |
 | [Closure-typed parameters guarantee immediate use and generic values may escape](closure-parameter-escape.md) | 2026-12-21 | fn.closure.second-class, fn.capture.storage | — |
 | [A closure lists everything it uses; an entry is a mode and a local or a fungible type](closures-list-everything.md) | 2026-12-25 | fn.closure, fn.capture, syntax.expr | — |
+| [`coerce`, `coerce_ref` and `coerce_mut` give a value another type and leave it what it is; `transmute` and `view` read its bytes as another type](coerce-apart-from-transmute.md) | 2026-12-26 22:08Z | `coerce.value`, `transmute.value` | — |
 | [The compiler allocates with mimalloc](compiler-allocates-with-mimalloc.md) | 2026-12-23 05:56Z | compiler speed | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
 | [Constants follow one set of rules in modules, functions, impls and traits, and call no function](constants-follow-one-set-of-rules.md) | 2026-12-25 09:09Z | `const.item`, `const.expr`, `const.local`, `const.impl`, `const.trait`, `const.proof`, `types.arg.const`, `gen.compile.const` (proposed) | — |
@@ -378,6 +379,6 @@ when it is out of date.
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
 | [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
 | [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |
-| [Bytes can be viewed as a slice of larger elements, and as a header and the rest, with a proof or a run-time test of length and address](views-may-join-elements.md) | 2026-12-26 08:58Z | `transmute.view`, `transmute.view.part`, `transmute.view.try` | — |
+| [Bytes can be viewed as a slice of larger elements, and as a header and the rest, with a proof or a run-time test of length and address](views-may-join-elements.md) | 2026-12-26 08:58Z | `transmute.view`, `transmute.view.try` | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
 | [A written proof has exactly the proposition stated for it: one that differs only in a `Nat` conversion is refused](written-proof-has-exactly-its-stated-proposition.md) | 2026-12-23 15:44Z | `logic.prop`, `logic.fn.lemma` | — |
