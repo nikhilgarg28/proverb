@@ -1,0 +1,17 @@
+{
+  "question": "Can a record be made of a value of any logical type?",
+  "spec": [
+    "logic.level",
+    "logic.level.arg"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::marker::{Copy, Logical};\nuse foundation::typed::{Rec, rec_of};\n\nlogic fn wrap<T: Logical + Copy>(v: T) -> Rec { rec_of<T>(v, true) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`T` may be a type that holds typed records"
+  }
+}

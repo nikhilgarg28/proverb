@@ -1,0 +1,17 @@
+{
+  "question": "May a trait that doesn't build on `Logical` be implemented for a record?",
+  "spec": [
+    "logic.level.param",
+    "logic.level.arg"
+  ],
+  "rfc": "0159",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::typed::Rec;\n\ntrait Need {}\n\nimpl Need for Rec {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Rec` is a typed record"
+  }
+}

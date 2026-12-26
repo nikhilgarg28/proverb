@@ -40,7 +40,7 @@ impl Flag for Pair {
 }
 
 impl Pick<Wrap<u8>> for Pair {
-    witness := WrapM.mk (PSigma.{1, 0} Nat u8.fits) Nat 0;
+    witness := WrapM.mk Nat 0;
     pick = pair_get;
 }
 

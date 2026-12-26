@@ -2918,26 +2918,11 @@ impl CheckedLogicEnv {
         k.names.share();
         k.numerals.share();
         k.needs.share();
-        k.read_back.share();
-        k.read_names.share();
-        k.read_open.share();
-        k.stands.share();
         k.definitions.share();
         k.inductives.share();
         k.inductive_types.share();
         k.ctor_of.share();
         k.primitive_types.share();
-        k.contexts.share();
-        k.inferred.share();
-        k.known_types.share();
-        k.normalized.share();
-        k.compared.share();
-        k.comparison_normalized.share();
-        k.shifted.share();
-        k.closed_over.share();
-        k.left.share();
-        k.instantiated.share();
-        k.values.index.share();
     }
 
     fn copy_admitted(&self, kernel: &mut Kernel, d: &Definition) {

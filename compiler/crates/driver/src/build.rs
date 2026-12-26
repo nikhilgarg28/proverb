@@ -169,7 +169,8 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
 }
 
 /// The reference checks the identical unfilled program in the same term
-/// store serially, with no retained judgments.
+/// store serially, with no retained judgments, and in two passes also in a
+/// dev build.
 pub(crate) fn proof_reference(
     source: &Chapter13Source,
     options: &Options,
@@ -222,9 +223,9 @@ pub(crate) fn check_chapter13<'p>(
     joined: &'p mut proverb_core::chapter13::Program,
 ) -> Result<proverb_erase::chapter13::Checked13<'p>> {
     use proverb_erase::chapter13::Checked13;
-    // One pass checks the program's own bodies and fills the holes
-    // elaboration left, by elaboration's search, each proof checked where
-    // it stands (`elab.hole`); the library's are checked already
+    // This checks the program's own bodies and fills the holes elaboration
+    // left, by elaboration's search, each proof checked where it stands
+    // (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
     let reference = proof_reference(source, options, timings, st, joined);
     let checked = timings.measure("chapter13-check", || {
@@ -240,6 +241,7 @@ pub(crate) fn check_chapter13<'p>(
             st,
             joined,
             &proverb_elab::from_typed::FactSearch,
+            options.passes(),
             source.library_kernel.as_deref(),
             options.threads,
         )
