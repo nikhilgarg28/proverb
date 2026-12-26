@@ -8,7 +8,7 @@
 
 RFC 0163 says that no step sees a write that comes later. A fresh reader checked it after it was accepted. The rule
 stays, but its text left out two orders, and what it asked of a backend was not enough to get it. This RFC corrects
-both. Atomics are not built yet, so no program changes. Nothing here has been run on a CPU.
+both, and adds `Send` to the names that need no import, which RFC 0134 forgot. Atomics are not built yet, so no program changes. Nothing here has been run on a CPU.
 
 ## Motivation
 
@@ -65,6 +65,9 @@ other, and that no declared instruction orders memory between threads. Atomic in
 since RFC 0134. An atomic instruction with its branch is declared as a fixed pair, and counts as one instruction in
 chapter 121. Its declaration names the flags that the pair changes, if any.
 
+**`Send` without an import.** The accepted examples of RFC 0134 write `Send` and `?Send` without an import, as code
+does with `Copy` and `Discard`. Its text forgot to add the name to the table in `mod.prelude`, and this RFC does so.
+
 **Cost.** The figures that RFC 0163 cites, nothing on average and 6.3% at most, were measured on one ARMv8.0 board.
 They say nothing about RISC-V, POWER or the newer `ldadd` instructions.
 
@@ -73,9 +76,10 @@ They say nothing about RISC-V, POWER or the newer `ldadd` instructions.
 | Rule | Examples |
 |---|---|
 | `mach.thread` | `litmus-packages/threads/shared-counter.accept.json`, `litmus-packages/threads/spawn-and-join.accept.json` |
+| `mod.prelude` | `litmus-packages/threads/generic-code-takes-a-local-handle.accept.json`, `litmus-packages/threads/generic-code-without-the-mark.reject.json` |
 | `asm.instr.atomic` | `litmus-packages/threads/asm-exchange.accept.json`, `litmus-packages/threads/asm-half-of-an-atomic.reject.json` |
 
-As with RFC 0163, no example can show the new sentences: they say which results a run may have, not which programs
+As with RFC 0163, no example can show the new sentences on order: they say which results a run may have, not which programs
 are accepted.
 
 ## Interactions
@@ -86,7 +90,7 @@ are accepted.
 | Contracts, logic and proofs | The rule is now the one that the Lean proof assumes. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | A branch after each atomic read that is no acquire on ARM, RISC-V and POWER, also where the program tests the value itself. |
-| Modules, compilation and caching | None. |
+| Modules, compilation and caching | `Send` needs no import. A declaration of that name hides it. |
 | C interoperability | None beyond RFC 0163. |
 | Diagnostics | None. |
 | Trust model and Lean model | `trusted.atomics` names what a backend is trusted with. The Lean model stays as it is. |

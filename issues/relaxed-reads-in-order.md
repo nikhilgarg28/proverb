@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** atomics whose steps are proved (step 3 of RFC 0134's build)
-- **Rules:** `mach.thread`, `asm.instr.atomic`
+- **Rules:** `mach.thread`, `asm.instr.atomic`, `mod.prelude`
 
 ## Question
 

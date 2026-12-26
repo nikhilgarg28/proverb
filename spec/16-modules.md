@@ -296,6 +296,7 @@ when its build lands:
 | Names | Declared in | RFC |
 |---|---|---|
 | `Or`, `Exists` | `std::logical` | 0070 |
+| `Send` | `std::marker` | 0134 |
 
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms
