@@ -216,7 +216,7 @@ structure Fits (X : Exec A) (P : Rights R A) : Prop where
     ∀ p, p < e → F.plain p → F.place p = F.place e → p ≤ b
 
 /-- What the proofs of the steps show: each is an exchange that the Corps allow. -/
-structure Justified (X : Exec A) (P : Rights R A) : Prop where
+structure Exchanges (X : Exec A) (P : Rights R A) : Prop where
   start : P.ok (F.over fun m => F.src m = none)
   accesses : ∀ e a, e < X.N → X.acc e a → P.allows (F.over (F.usable e)) a
   local_ : ∀ e, e < X.N → ¬ F.step e → P.Exch (F.own e) (F.out e)
@@ -237,6 +237,8 @@ structure Justified (X : Exec A) (P : Rights R A) : Prop where
   rmw : ∀ e w, e < X.N → F.step e → ¬ F.plain e → F.sees e = some w → F.takes e →
     F.leaves e ∧ ∃ k, F.out e = join (F.own e) k ∧
       P.Exch (join (F.sends e) (F.dep w)) (join (join k (F.waits e)) (F.dep e))
+
+structure Justified (X : Exec A) (P : Rights R A) : Prop extends F.Exchanges X P where
   /-- What a step takes without an acquire: whatever deposit lay there, it could have been taken, and some deposit
   could lie there afterwards. At a place that is also written with a `store`, the same one. -/
   free : ∀ e w, e < X.N → F.step e → ¬ F.plain e → F.sees e = some w → ∀ d f, F.brings (F.place e) d →
