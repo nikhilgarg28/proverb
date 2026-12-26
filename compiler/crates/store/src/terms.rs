@@ -222,7 +222,8 @@ impl Args {
 }
 
 /// A short list, kept in place while it is short.
-pub type Few<T> = SmallVec<[T; 8]>;
+pub type Few<T> = SmallVec<[T; FEW]>;
+const FEW: usize = 8;
 
 /// A few ids, such as a call's arguments read from the store.
 pub type Ids = Few<Id>;
@@ -493,6 +494,9 @@ pub struct Store {
     nodes: Nodes,
     names: Interned<str>,
     lists: Interned<[u32]>,
+    /// The empty list, the one most often asked for, where the store or one
+    /// under it has it.
+    empty: Option<List>,
 }
 
 impl Default for Store {
@@ -504,6 +508,7 @@ impl Default for Store {
             nodes: Nodes::default(),
             names: Interned::default(),
             lists: Interned::default(),
+            empty: None,
         }
     }
 }
@@ -522,14 +527,16 @@ impl Store {
 
     /// The layers of this store, bottom first, this store's own last.
     pub fn lineage(&self) -> Vec<Layer> {
+        self.layers().collect()
+    }
+    /// [`Self::lineage`], read one by one.
+    pub fn layers(&self) -> impl Iterator<Item = Layer> + '_ {
         let sealed = self.below.sealed.iter().map(|s| &**s);
         let own = |s: &Store| Layer {
             serial: s.serial,
             counts: s.counts(),
         };
-        (sealed.chain([self]))
-            .flat_map(|s| s.merged.iter().copied().chain([own(s)]))
-            .collect()
+        (sealed.chain([self])).flat_map(move |s| s.merged.iter().copied().chain([own(s)]))
     }
 
     /// An empty store over `base`, sealed: what `base` holds keeps its
@@ -537,9 +544,11 @@ impl Store {
     pub fn over_sealed(base: Arc<Store>) -> Store {
         let mut below = base.below.clone();
         below.counts = base.counts();
+        let empty = base.empty;
         below.sealed.push(base);
         Store {
             below,
+            empty,
             ..Store::default()
         }
     }
@@ -581,6 +590,7 @@ impl Store {
             nodes: self.nodes.clone(),
             names: self.names.clone(),
             lists: self.lists.clone(),
+            empty: self.empty,
         }
     }
 
@@ -621,6 +631,7 @@ impl Store {
             let hash = Interned::hash(&*list);
             self.lists.add(base.lists, hash, list);
         }
+        self.empty = self.empty.or(over.empty);
     }
 
     /// How much it holds, with what is below it.
@@ -676,6 +687,12 @@ impl Store {
 
     /// The interned list `items`.
     pub fn list(&mut self, items: &[u32]) -> List {
+        match self.empty {
+            Some(empty) if items.is_empty() => empty,
+            _ => self.any_list(items),
+        }
+    }
+    fn any_list(&mut self, items: &[u32]) -> List {
         let hash = Interned::hash(items);
         let base = self.below.counts.lists;
         if let Some(i) = self.lists.find(base, hash, items) {
@@ -686,7 +703,11 @@ impl Store {
                 return List(i);
             }
         }
-        List(self.lists.add(base, hash, items.into()))
+        let list = List(self.lists.add(base, hash, items.into()));
+        if items.is_empty() {
+            self.empty = Some(list);
+        }
+        list
     }
 
     pub fn items(&self, l: List) -> &[u32] {
@@ -815,7 +836,21 @@ impl Store {
     /// The arguments `args`, the first one first.
     #[inline]
     pub fn args(&self, args: Args) -> Ids {
-        self.args_in_place(args).collect()
+        self.args_as(args, |id| id)
+    }
+    /// [`Self::args`], each made into a `T`.
+    #[inline]
+    pub fn args_as<T: Copy>(&self, args: Args, make: impl Fn(Id) -> T) -> Few<T> {
+        let mut args = self.args_in_place(args);
+        let len = args.len();
+        let mut few = [make(Id(0)); FEW];
+        if len > FEW {
+            return args.map(make).collect();
+        }
+        for (place, id) in few.iter_mut().zip(&mut args) {
+            *place = make(id);
+        }
+        Few::from_buf_and_len(few, len)
     }
     /// [`Self::args`], read one by one.
     #[inline]

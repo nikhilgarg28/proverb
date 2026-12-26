@@ -185,7 +185,7 @@ pub struct Request {
 type Result<T> = std::result::Result<T, String>;
 
 use proverb_store::terms::{
-    Args, Counts, Id, Ids, Layer, List, Numeral, PAYLOADS, Store, Sym, View, is_numeral,
+    Args, Counts, Id, Ids, Layer, List, Numeral, PAYLOADS, Store, Sym, View, is_numeral, tag,
 };
 
 /// A constant's name: its interned symbol, compared by number, and its
@@ -1395,6 +1395,9 @@ impl Kernel {
     /// [`Self::whnf`], but for a term on the way that `stop` holds of, which
     /// is returned as it is.
     fn whnf_until(&mut self, e: Id, stop: fn(&Self, Id) -> bool) -> Result<Id> {
+        if matches!(e.kind(), tag::SORT | tag::NAT | tag::LAM | tag::PI) {
+            return Ok(e);
+        }
         let cache = if self.preserve_definitions {
             &self.comparison_normalized
         } else {
@@ -1978,6 +1981,9 @@ impl Kernel {
         Ok(ty)
     }
     fn infer(&mut self, e: Id) -> Result<Id> {
+        if let Some(ty) = self.type_of_variable(e) {
+            return Ok(ty);
+        }
         let key = (e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
@@ -1986,12 +1992,25 @@ impl Kernel {
         self.inferred.insert(key, ty);
         Ok(ty)
     }
+    /// The type that `e` was given, if it is a variable in scope.
+    fn type_of_variable(&self, e: Id) -> Option<Id> {
+        if e.kind() == tag::LOCAL
+            && let Node::Local(_, ty, _) = self.node(e)
+        {
+            Some(ty)
+        } else {
+            None
+        }
+    }
     /// The type of `e`, which is known to have one: `infer`
     /// without its checks. No argument, annotation or `let` value is
     /// compared with the type it is to have, so a large proof given to a
     /// function is not read. Of a term that has no type, the answer means
     /// nothing.
     fn known_type(&mut self, e: Id) -> Result<Id> {
+        if let Some(ty) = self.type_of_variable(e) {
+            return Ok(ty);
+        }
         let key = (e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
@@ -2762,12 +2781,16 @@ impl CheckedLogicEnv {
     /// with the store they were filled under is forgotten
     /// ([`Self::with_store`]).
     fn own(&mut self) {
+        let here = self.kernel.store.layers();
+        if here.eq(self.kernel.lineage.iter().copied()) {
+            return;
+        }
         let here = self.kernel.store.lineage();
         if self.kernel.lineage.is_empty() {
             // first called with its own store in place (`with_store` makes
             // sure): what was made so far was made in it
             self.kernel.lineage = here;
-        } else if self.kernel.lineage != here {
+        } else {
             let kept = proverb_store::terms::kept(&self.kernel.lineage, &here);
             self.kernel.forget_past(kept);
             self.forget_telescope_past(kept);

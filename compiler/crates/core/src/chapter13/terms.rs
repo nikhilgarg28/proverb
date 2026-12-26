@@ -320,7 +320,7 @@ impl Terms for Store {
     }
 
     fn args_items(&self, args: Args) -> TmIds {
-        self.args_in_place(args).map(TmId).collect()
+        self.args_as(args, TmId)
     }
 
     fn tms(&mut self, items: &[TmId]) -> Tms {
@@ -524,8 +524,10 @@ pub mod mk {
     }
     /// The function that `t` calls and all its arguments, or `t` and none.
     pub fn spine(st: &Store, t: TmId) -> (TmId, TmIds) {
-        let (f, args) = st.spine(t.0);
-        (TmId(f), args.into_iter().map(TmId).collect())
+        match st.called(t.0) {
+            Some((f, args)) => (TmId(f), st.args_as(args, TmId)),
+            None => (t, TmIds::new()),
+        }
     }
     /// The arguments of `t` where it is the constant `name`, at any universe
     /// levels, given `N` of them.
