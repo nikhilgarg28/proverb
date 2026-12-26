@@ -54,13 +54,15 @@ pub fn key(st: &Store, t: Tm) -> String {
             let ls: String = st.items(levels).iter().map(|l| format!(" {l}")).collect();
             format!("(const {}{ls})", n(name))
         }
-        View::App { f, a } => format!("(app {} {})", k(f), k(a)),
+        View::App { f, args } => {
+            (st.args_items(args).into_iter()).fold(k(f), |f, a| format!("(app {f} {})", k(a)))
+        }
         View::Lam { domain, body } => format!("(lam {} {})", k(domain), k(body)),
         View::Pi { domain, body } => format!("(pi {} {})", k(domain), k(body)),
         View::LetE { ty, value, body } => {
             format!("(let {} {} {})", k(ty), k(value), k(body))
         }
-        View::Nat { n } => format!("(nat {})", st.name(n)),
+        View::Nat { n } => format!("(nat {})", st.digits(n)),
         View::Field { t, f } => format!("(field {} {})", k(t), n(f)),
         View::SetField { t, f, v } => format!("(set {} {} {})", k(t), n(f), k(v)),
         View::Record { s, values } => {

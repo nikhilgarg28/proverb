@@ -23,7 +23,7 @@ fn whole_while_moved(w: Wrap) -> u32 {
 fn one_path(w: Wrap, c: bool) -> u32 {
     if c {
         let t = w.t;
-        redeem(t);
+        let _ = redeem(t);
     }
     0
 }
@@ -42,6 +42,6 @@ fn refilled(w: &mut Wrap, t: Ticket) -> Ticket {
 fn each_time(w: Wrap) -> u32 {
     loop {
         let t = w.t;
-        redeem(t);
+        let _ = redeem(t);
     }
 }

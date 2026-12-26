@@ -8,12 +8,13 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::snaps::{SnapDecl, field_names};
-use proverb_core::chapter13::terms::{Terms, View, mk};
+use proverb_core::chapter13::terms::{Terms, TmIds, View, mk};
 use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store, Sym};
+use proverb_store::terms::{Few, Id, Info, Store, Sym};
 
 pub(super) use c::Tm;
+pub(super) use mk::args_of;
 
 /// A term made in the store `$st`, written with its head first:
 ///
@@ -37,14 +38,14 @@ macro_rules! tm {
     }};
     ($st:expr, [$f:literal @ $u:tt $($a:tt)*]) => {{
         let f = ::proverb_core::chapter13::terms::mk::c($st, $f, &$u);
-        $(let f = { let a = tm!($st, $a); ::proverb_core::chapter13::terms::mk::app($st, f, a) };)*
-        f
+        let args: &[::proverb_core::chapter13::Tm] = &[$(tm!($st, $a)),*];
+        ::proverb_core::chapter13::terms::mk::apps($st, f, args.iter().copied())
     }};
     ($st:expr, [$f:literal $($a:tt)*]) => { tm!($st, [$f @ [] $($a)*]) };
     ($st:expr, [$f:tt $($a:tt)*]) => {{
         let f = tm!($st, $f);
-        $(let f = { let a = tm!($st, $a); ::proverb_core::chapter13::terms::mk::app($st, f, a) };)*
-        f
+        let args: &[::proverb_core::chapter13::Tm] = &[$(tm!($st, $a)),*];
+        ::proverb_core::chapter13::terms::mk::apps($st, f, args.iter().copied())
     }};
 }
 pub(super) use tm;
@@ -52,10 +53,10 @@ pub(super) use tm;
 // -- Reading ----------------------------------------------------------------
 
 /// The head constant of `t`, its universe levels, and its arguments.
-pub(super) fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<u32>, Vec<Tm>)> {
+pub(super) fn spine(st: &Store, t: Tm) -> Option<(&str, Vec<u32>, TmIds)> {
     let (head, args) = mk::spine(st, t);
     match st.tm_view(head) {
-        View::Const { name, levels } => Some((st.name(name), st.items(levels), args)),
+        View::Const { name, levels } => Some((st.name(name), st.items(levels).to_vec(), args)),
         _ => None,
     }
 }
@@ -66,26 +67,25 @@ pub(super) fn head_const(st: &Store, t: Tm) -> Option<&str> {
 }
 
 /// `t` without its arguments.
-pub(super) fn head(st: &Store, mut t: Tm) -> Tm {
-    while let View::App { f, .. } = st.tm_view(t) {
-        t = f;
+pub(super) fn head(st: &Store, t: Tm) -> Tm {
+    match st.tm_view(t) {
+        View::App { f, .. } => f,
+        _ => t,
     }
-    t
 }
 
-/// The arguments of `t` where it is the constant `name`, at any universe
-/// levels, applied to `N` terms.
-pub(super) fn args_of<const N: usize>(st: &Store, t: Tm, name: &str) -> Option<[Tm; N]> {
-    if head_const(st, t) != Some(name) {
-        return None;
+/// How many arguments `t` is applied to.
+pub(super) fn arity(st: &Store, t: Tm) -> usize {
+    match st.tm_view(t) {
+        View::App { args, .. } => args.len(),
+        _ => 0,
     }
-    mk::spine(st, t).1.try_into().ok()
 }
 
 /// `u`, `A`, `a` and `b` of `Eq.{u} A a b`.
 pub(super) fn eq_at(st: &Store, t: Tm) -> Option<(u32, [Tm; 3])> {
     match spine(st, t) {
-        Some(("Eq", levels, args)) => Some((*levels.first()?, args.try_into().ok()?)),
+        Some(("Eq", levels, args)) => Some((*levels.first()?, args[..].try_into().ok()?)),
         _ => None,
     }
 }
@@ -142,12 +142,50 @@ pub(super) fn pi(st: &Store, t: Tm) -> Option<(Tm, Tm)> {
     }
 }
 
-/// `f` and `a` of `f a`.
-pub(super) fn app(st: &Store, t: Tm) -> Option<(Tm, Tm)> {
-    match st.tm_view(t) {
-        View::App { f, a } => Some((f, a)),
-        _ => None,
+/// Whether `t` is a call.
+pub(super) fn is_app(st: &Store, t: Tm) -> bool {
+    matches!(st.tm_view(t), View::App { .. })
+}
+
+/// `f(a)` and `b` of `f(a, b)`, for a reader that takes one argument at a
+/// time. It makes the term `f(a)`.
+pub(super) fn split_last(st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
+    let (f, args) = mk::spine(st, t);
+    let (&last, rest) = args.split_last()?;
+    Some((mk::apps(st, f, rest.iter().copied()), last))
+}
+
+/// A part of one call and the part that stands in its place in another.
+type Pair = (Tm, Tm);
+
+/// The calls `p` and `t` side by side from their last arguments: `F` with
+/// `g(x)`, and `a` with `y`, for `F(a)` and `g(x, y)`. None where either is
+/// no call or `p` has more arguments.
+pub(super) fn aligned(st: &mut Store, p: Tm, t: Tm) -> Option<(Pair, Few<Pair>)> {
+    let ((f, xs), (g, ys)) = (mk::spine(st, p), mk::spine(st, t));
+    let more = ys.len().checked_sub(xs.len()).filter(|_| !xs.is_empty())?;
+    let g = mk::apps(st, g, ys[..more].iter().copied());
+    Some((
+        (f, g),
+        xs.into_iter().zip(ys[more..].iter().copied()).collect(),
+    ))
+}
+
+/// The arguments that the call `t` has after those of the call `start`: `b`
+/// for `f(a, b)` and `f(a)`, which gives a function.
+pub(super) fn after(st: &Store, t: Tm, start: Tm) -> Option<TmIds> {
+    let View::App { f: g, args: first } = st.tm_view(start) else {
+        return None;
+    };
+    let View::App { f, args } = st.tm_view(t) else {
+        return None;
+    };
+    if f != g || args.len() <= first.len() {
+        return None;
     }
+    let args = st.args_items(args);
+    let rest = args.strip_prefix(&st.args_items(first)[..])?;
+    Some(rest.iter().copied().collect())
 }
 
 /// Whether `t` is the constant `name` at no universe level.
@@ -160,7 +198,7 @@ pub(super) fn is_const(st: &Store, t: Tm, name: &str) -> bool {
 
 /// Whether `t` is the numeral `n`.
 pub(super) fn is_nat(st: &Store, t: Tm, n: &str) -> bool {
-    matches!(st.tm_view(t), View::Nat { n: m } if st.name(m) == n)
+    matches!(st.tm_view(t), View::Nat { n: m } if st.digits(m) == n)
 }
 
 /// The value `t` is where it is `Bool.true` or `Bool.false`.
@@ -296,15 +334,15 @@ pub(super) fn replace(
     Tm::from(go(st, t.0, 0, keep, f, &mut FxMap::default()))
 }
 
-/// `t` with each part that `index` finds replaced by the bound variable
-/// that many binders outside `t`. Its other bound variables are already in
+/// `t` with parts replaced by variables that are bound outside it, as
+/// [`replace`] does with `f`. The other bound variables of `t` are already in
 /// their scopes. `None` where a `now` is left, which cannot be abstracted.
-/// A part `keep` accepts holds none that `index` finds.
+/// A part `keep` accepts holds none that `f` replaces.
 fn bind(
     st: &mut Store,
     t: Tm,
     keep: &dyn Fn(&Store, Id) -> bool,
-    index: &dyn Fn(&Store, Tm) -> Option<u32>,
+    f: &mut dyn FnMut(&mut Store, Tm, u32) -> Option<Tm>,
 ) -> Option<Tm> {
     let mut left = false;
     let out = replace(
@@ -312,11 +350,9 @@ fn bind(
         t,
         &|st, id| !st.info(id).has_now() && keep(st, id),
         &mut |st, u, depth| {
-            if let Some(i) = index(st, u) {
-                return Some(mk::bound(st, depth + i));
-            }
-            left |= matches!(st.tm_view(u), View::Now { .. });
-            None
+            let new = f(st, u, depth);
+            left |= new.is_none() && matches!(st.tm_view(u), View::Now { .. });
+            new
         },
     );
     (!left).then_some(out)
@@ -334,18 +370,64 @@ pub(super) fn abstract_var(st: &mut Store, t: Tm, x: &str, depth: u32) -> Option
     abstract_term(st, t, x, depth)
 }
 
-/// Whether `target` is seen to occur nowhere in `id` without a look
-/// inside: a term's parts are made before it, and what they hold it holds.
-pub(super) fn lacks(st: &Store, id: Id, target: Tm) -> bool {
-    id.0 < target.0.0 || !st.info(id).may_hold(st.info(target.0))
+/// A term to find in others, with what says that one can't have it.
+#[derive(Clone, Copy)]
+pub(super) struct Sought {
+    term: Tm,
+    info: Info,
+    /// No node before this place has the term in it.
+    from: u32,
+}
+
+impl Sought {
+    pub fn new(st: &Store, term: Tm) -> Sought {
+        // the parts of a node are made before it; a call can start one that
+        // was made earlier, which has the same function and arguments
+        let from = match st.called(term.0) {
+            None => term.0.place().unwrap_or(0),
+            Some((f, args)) => {
+                let parts = st.args_in_place(args).chain([f]);
+                parts.map(|p| p.reach().places).max().unwrap_or(0)
+            }
+        };
+        Sought {
+            term,
+            info: st.info(term.0),
+            from,
+        }
+    }
+
+    /// Whether the term is seen to occur nowhere in `id` without a look
+    /// inside: what a term's parts hold it holds.
+    pub fn is_not_in(self, st: &Store, id: Id) -> bool {
+        match id.place() {
+            None => id != self.term.0,
+            Some(place) => place < self.from || !st.info(id).may_hold(self.info),
+        }
+    }
 }
 
 /// `t` with each occurrence of `target`, a term with no loose binder,
-/// replaced by the bound variable `depth` binders outside `t`.
+/// replaced by the bound variable `depth` binders outside `t`. A call that
+/// gives a function occurs in a longer one too: `f(a)` in `f(a, b)`.
 pub(super) fn abstract_term(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Option<Tm> {
-    bind(st, t, &|st, id| lacks(st, id, target), &|_, u| {
-        (u == target).then_some(depth)
+    let sought = Sought::new(st, target);
+    let keep = |st: &Store, id| sought.is_not_in(st, id);
+    bind(st, t, &keep, &mut |st, u, under| {
+        if u == target {
+            return Some(mk::bound(st, depth + under));
+        }
+        applied_after(st, u, target, depth + under)
     })
+}
+
+/// The call `u` with the call `target` that it starts with replaced by the
+/// bound variable `depth` binders outside it, and so in its other arguments.
+pub(super) fn applied_after(st: &mut Store, u: Tm, target: Tm, depth: u32) -> Option<Tm> {
+    let rest = after(st, u, target)?.into_iter();
+    let rest: Option<TmIds> = rest.map(|a| abstract_term(st, a, target, depth)).collect();
+    let f = mk::bound(st, depth);
+    Some(mk::apps(st, f, rest?))
 }
 
 /// `t` under the binders of `names`, outermost first: each name bound.
@@ -354,8 +436,10 @@ pub(super) fn under(st: &mut Store, t: Tm, names: &[String]) -> Option<Tm> {
     if ids.is_empty() {
         return Some(t);
     }
-    bind(st, t, &|st, id| !st.info(id).has_var(), &|_, u| {
-        ids.iter().rev().position(|x| *x == u).map(|i| i as u32)
+    let keep = |st: &Store, id| !st.info(id).has_var();
+    bind(st, t, &keep, &mut |st, u, depth| {
+        let i = ids.iter().rev().position(|x| *x == u)?;
+        Some(mk::bound(st, depth + i as u32))
     })
 }
 
@@ -442,7 +526,7 @@ pub(super) fn by_place(st: &mut Store, t: Tm) -> Tm {
 pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     let (mut found, mut left) = (false, false);
     fn go(st: &Store, id: Id, depth: u32, w: &mut Walk<'_>) {
-        if *w.left || lacks(st, id, w.target) && !st.info(id).has_now() {
+        if *w.left || w.sought.is_not_in(st, id) && !st.info(id).has_now() {
             return;
         }
         if w.seen.insert((id, depth), ()).is_some() {
@@ -453,9 +537,12 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
             *w.found |= st.tm_view(Tm::from(id)) != (View::Bound { i: depth });
             return;
         }
-        if c::terms::is_tm(st, id) && matches!(st.tm_view(Tm::from(id)), View::Now { .. }) {
-            *w.left = true;
-            return;
+        if c::terms::is_tm(st, id) {
+            if matches!(st.tm_view(Tm::from(id)), View::Now { .. }) {
+                *w.left = true;
+                return;
+            }
+            *w.found |= after(st, Tm::from(id), w.target).is_some();
         }
         let deeper = w.binders;
         st.children_under(id, &mut |c, under| {
@@ -464,6 +551,7 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     }
     struct Walk<'a> {
         target: Tm,
+        sought: Sought,
         /// Whether the target is a bound variable, so that depth matters.
         binders: bool,
         found: &'a mut bool,
@@ -472,6 +560,7 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     }
     let mut w = Walk {
         target: t,
+        sought: Sought::new(st, t),
         binders: matches!(st.tm_view(t), View::Bound { .. }),
         found: &mut found,
         left: &mut left,
@@ -589,7 +678,7 @@ impl Along {
 pub(super) fn each(
     st: &Store,
     t: Tm,
-    parts: fn(&Store, Tm) -> Vec<Tm>,
+    parts: fn(&Store, Tm) -> TmIds,
     f: &mut dyn FnMut(Tm) -> bool,
 ) {
     each_of(st, &[t], parts, f);
@@ -599,13 +688,13 @@ pub(super) fn each(
 pub(super) fn each_of(
     st: &Store,
     ts: &[Tm],
-    parts: fn(&Store, Tm) -> Vec<Tm>,
+    parts: fn(&Store, Tm) -> TmIds,
     f: &mut dyn FnMut(Tm) -> bool,
 ) {
     fn go(
         st: &Store,
         t: Tm,
-        parts: fn(&Store, Tm) -> Vec<Tm>,
+        parts: fn(&Store, Tm) -> TmIds,
         seen: &mut FxMap<Tm, ()>,
         f: &mut dyn FnMut(Tm) -> bool,
     ) {
@@ -622,14 +711,18 @@ pub(super) fn each_of(
     }
 }
 
-/// The parts of an application, a function and a function type, for
-/// [`each`]: the propositions and terms a goal is made of, not what a
-/// value holds.
-pub(super) fn plain_parts(st: &Store, t: Tm) -> Vec<Tm> {
+/// The parts of a call, a function and a function type, for [`each`]: the
+/// propositions and terms a goal is made of, not what a value holds.
+pub(super) fn plain_parts(st: &Store, t: Tm) -> TmIds {
     match st.tm_view(t) {
-        View::App { f, a } => vec![f, a],
-        View::Lam { domain, body } | View::Pi { domain, body } => vec![domain, body],
-        _ => vec![],
+        View::App { .. } => {
+            let (f, args) = mk::spine(st, t);
+            [f].into_iter().chain(args).collect()
+        }
+        View::Lam { domain, body } | View::Pi { domain, body } => {
+            TmIds::from_slice(&[domain, body])
+        }
+        _ => TmIds::new(),
     }
 }
 
@@ -656,11 +749,11 @@ pub(super) fn field(snaps: &LayeredVec<SnapDecl>, st: &mut Store, t: Tm, f: Sym)
 }
 
 /// [`plain_parts`], and those of a `let`, a field and a written value.
-pub(super) fn value_parts(st: &Store, t: Tm) -> Vec<Tm> {
+pub(super) fn value_parts(st: &Store, t: Tm) -> TmIds {
     match st.tm_view(t) {
-        View::LetE { ty, value, body } => vec![ty, value, body],
-        View::Field { t, .. } => vec![t],
-        View::Record { values, .. } | View::Variant { values, .. } => st.tms_items(values),
+        View::LetE { ty, value, body } => TmIds::from_slice(&[ty, value, body]),
+        View::Field { t, .. } => TmIds::from_slice(&[t]),
+        View::Record { values, .. } | View::Variant { values, .. } => st.tms_items(values).into(),
         _ => plain_parts(st, t),
     }
 }
@@ -668,6 +761,7 @@ pub(super) fn value_parts(st: &Store, t: Tm) -> Vec<Tm> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn later_definitions_see_only_their_predecessors() {
@@ -717,8 +811,8 @@ mod tests {
         };
         let t = c::TmTree::Cases {
             s: shape,
-            t: Box::new(var("scrutinee")),
-            r: Box::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
+            t: Arc::new(var("scrutinee")),
+            r: Arc::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
             u: 1,
             arms: vec![var("arm")],
         };
@@ -748,6 +842,31 @@ mod tests {
         assert_eq!((found, asked), ([false, true], visited.len()));
     }
 
+    /// `f(a)`, which gives a function, is the start of `f(a, b)`.
+    #[test]
+    fn a_call_occurs_in_a_longer_one() {
+        let st = &mut c::new_store();
+        let [a, b, f] = ["a", "b", "f"].map(|x| mk::var(st, x));
+        let start = tm!(st, [f a]);
+        let t = tm!(st, [f a [f b] [f a b]]);
+        assert!(occurs(st, start, t));
+        assert_eq!(
+            abstract_term(st, t, start, 1),
+            Some(tm!(st, [{1} [f b] [{1} b]]))
+        );
+        let other = tm!(st, [f b a]);
+        assert!(!occurs(st, start, other));
+        assert_eq!(abstract_term(st, other, start, 0), Some(other));
+        assert_eq!(
+            split_last(st, t),
+            Some((tm!(st, [f a [f b]]), tm!(st, [f a b])))
+        );
+        let pairs = aligned(st, start, t).unwrap();
+        assert_eq!(pairs.0, (f, tm!(st, [f a [f b]])));
+        assert_eq!(pairs.1[..], [(a, tm!(st, [f a b]))]);
+        assert!(aligned(st, t, start).is_none());
+    }
+
     #[test]
     fn opening_the_binders_undoes_closing_them() {
         let st = &mut c::new_store();
@@ -767,7 +886,7 @@ mod tests {
         use c::{ShapeTree as S, TmTree as T};
         let target = c::tree::var("P");
         let proof = |prop: T| S::Proof {
-            prop: Box::new(prop),
+            prop: Arc::new(prop),
         };
         let shape = |before: T, after: T| {
             let choice = S::Named {
@@ -805,9 +924,10 @@ mod tests {
         let target = tm!(st, [f x]);
         let one = mk::nat(st, 1);
         let plain = tm!(st, ["Nat.add" one one]);
-        assert!(plain.0.0 > target.0.0 && lacks(st, plain.0, target));
+        assert!(plain.0.place() > target.0.place());
+        assert!(Sought::new(st, target).is_not_in(st, plain.0));
         let t = tm!(st, [fun plain ["g" plain [f x] {0}]]);
-        assert!(!lacks(st, t.0, target));
+        assert!(!Sought::new(st, target).is_not_in(st, t.0));
         assert_eq!(
             abstract_term(st, t, target, 0),
             Some(tm!(st, [fun plain ["g" plain {1} {0}]]))

@@ -119,7 +119,7 @@ fn std_coverage_is_as_recorded() {
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let mut trees = 0usize;
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
-    for (file, name, tree) in typed_out::emit_std_named(&resolved, &checked) {
+    for (file, name, tree) in typed_out::emit_std_named(&resolved, &checked, 1) {
         match tree {
             Ok(_) => trees += 1,
             Err(why) => {
