@@ -39,6 +39,21 @@ pub fn marker(st: &mut Store, origin: &ModelOrigin) -> (Tm, Tm) {
     (ty, value)
 }
 
+/// The marker at the end of a telescope is in Type 0.
+fn telescope_pair(
+    st: &mut Store,
+    head: &str,
+    u: u32,
+    rest: &[(Tm, u32)],
+    args: impl IntoIterator<Item = Tm>,
+) -> Tm {
+    let v = rest.iter().fold(1, |v, &(_, w)| {
+        st.level_max(v, w).expect("interned field levels")
+    });
+    let f = mk::c(st, head, &[u, v]);
+    mk::apps(st, f, args)
+}
+
 /// `head` at universe levels `[u, 1]`, applied: `PSigma`, its constructor
 /// or a projection.
 fn pair(st: &mut Store, head: &str, u: u32, args: impl IntoIterator<Item = Tm>) -> Tm {
@@ -140,7 +155,7 @@ pub(crate) fn instantiate_at(st: &mut Store, j: u32, value: Tm, term: Tm) -> Tm 
 
 // A record's snapshot type is a dependent product: each field's type is
 // written under the binders of the fields before it, and is in `Sort u`,
-// `u` being 0 for a proof field and 1 otherwise. A product whose types
+// `u` being the level of the field, zero for proofs. A product whose types
 // mention no earlier field and are all in `Type` is the one
 // `product_type` builds.
 
@@ -149,7 +164,7 @@ pub fn telescope_type(st: &mut Store, fields: &[(Tm, u32)], tail: Tm) -> Tm {
         return tail;
     };
     let family = telescope_family(st, first, rest, tail);
-    pair(st, "PSigma", u, [first, family])
+    telescope_pair(st, "PSigma", u, rest, [first, family])
 }
 
 /// `fun x: first => product of rest`.
@@ -178,7 +193,13 @@ pub fn telescope_value(
                 .map(|(j, &(t, u))| (instantiate_at(st, j as u32, value, t), u))
                 .collect();
             let more = telescope_value(st, &rest, tail_type, values, tail)?;
-            Ok(pair(st, "PSigma.mk", u, [first, family, value, more]))
+            Ok(telescope_pair(
+                st,
+                "PSigma.mk",
+                u,
+                &rest,
+                [first, family, value, more],
+            ))
         }
         _ => Err("runtime model: wrong constructor field arity".into()),
     }
@@ -216,13 +237,13 @@ pub fn telescope_project(
         return Err("runtime model: unknown field".into());
     };
     let family = telescope_family(st, first, rest, tail);
-    let fst = pair(st, "PSigma.fst", u, [first, family, value]);
+    let fst = telescope_pair(st, "PSigma.fst", u, rest, [first, family, value]);
     if index == 0 {
         return Ok(fst);
     }
     // The first projection, which the later fields' types name, bound
     // once: the later fields' types are under its binder already.
-    let snd = pair(st, "PSigma.snd", u, [first, family, value]);
+    let snd = telescope_pair(st, "PSigma.snd", u, rest, [first, family, value]);
     let (tail, snd) = (shift(st, tail, 1), shift(st, snd, 1));
     let body = telescope_project(st, rest, tail, snd, index - 1)?;
     Ok(mk::let_e(st, first, fst, body))
@@ -459,6 +480,31 @@ pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
 mod tests {
     use super::*;
     use crate::proof_kernel::CheckedLogicEnv;
+    #[test]
+    fn a_later_field_can_raise_the_level_of_a_snapshot() {
+        let st = &mut Store::new();
+        let nat = mk::c(st, "Nat", &[]);
+        let universe = mk::sort(st, 1);
+        let zero = mk::nat(st, 0u32);
+        let tail = mk::c(st, "PUnit", &[1]);
+        let unit = mk::c(st, "PUnit.unit", &[1]);
+        let fields = [(nat, 1), (universe, 2)];
+        let ty = telescope_type(st, &fields, tail);
+        let value = telescope_value(st, &fields, tail, &[zero, nat], unit).unwrap();
+        let first = telescope_project(st, &fields, tail, value, 0).unwrap();
+        let second = telescope_project(st, &fields, tail, value, 1).unwrap();
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        env.with_store(st, |env| {
+            for (x, t) in [(value, ty), (first, nat), (second, universe)] {
+                let x = env.take_here(|_| Ok(x.0))?;
+                let t = env.take_here(|_| Ok(t.0))?;
+                env.check_ids_here(x, t)?;
+            }
+            Ok::<(), String>(())
+        })
+        .unwrap();
+    }
+
     #[test]
     fn declaration_names_and_phantom_models_are_not_definitional_equalities() {
         let st = &mut Store::new();

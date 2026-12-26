@@ -3420,6 +3420,14 @@ private def varIndex (names : List String) (depth : Nat) (x : String) : Except S
   | some i => pure (i + depth)
   | none => throw s!"no logical variable {x} in scope"
 
+private def TypeDecls.fieldLevel (D : TypeDecls) : KTerm → ProofKernel.Univ
+  | .app f _ => D.fieldLevel f
+  | .constant "PSigma" [u, v] => .max u v
+  | .constant n us =>
+    if let some i := D.inductives.find? (·.name == n) then putLevel us (resultSort i.type)
+    else 1
+  | _ => 1
+
 mutual
 partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     KTm → Except String KTerm
@@ -3593,13 +3601,13 @@ partial def lowerShape (D : TypeDecls) (L : List (String × KTy)) (names : List 
 before it, which it mentions as bound variables, and in `Sort 0` for a
 proof, else in `Type` (`types.logical.snapshot`). -/
 partial def fieldTypes (D : TypeDecls) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape))
-    (fs : List (String × Shape)) : Except String (List (KTerm × Nat)) := do
+    (fs : List (String × Shape)) : Except String (List (KTerm × ProofKernel.Univ)) := do
   let mut out := []
   let mut before : List (String × Shape) := []
   for (f, s) in fs do
     -- the nearest field before is the innermost binder
     let T ← lowerShape D L names (bound ++ before.map (some ·.2)) s
-    out := out ++ [(T, match s with | .proof _ => 0 | _ => 1)]
+    out := out ++ [(T, match s with | .proof _ => 0 | _ => D.fieldLevel T)]
     before := before ++ [(f, s)]
   return out
 end
@@ -3727,7 +3735,7 @@ private def raise (n cutoff : Nat) (t : KTerm) : KTerm :=
 under the binders of the parameters and of the fields before it, with the
 universe each is in. -/
 def SnapDecl.inductiveOf (D : TypeDecls) (d : SnapDecl) :
-    Except String (ProofKernel.Inductive × List Entry × List (List (KTerm × Nat))) := do
+    Except String (ProofKernel.Inductive × List Entry × List (List (KTerm × ProofKernel.Univ))) := do
   let (names, es) := telescope D d.params
   unless names.length == d.params.length do
     throw s!"a parameter of the snapshot type of {d.name} has no type in the logic"
@@ -3736,7 +3744,7 @@ def SnapDecl.inductiveOf (D : TypeDecls) (d : SnapDecl) :
   let self (k : Nat) : KTerm := kapps (kc d.type) ((List.range n).reverse.map (.bound <| · + k))
   let ctors := variants.map fun (v, ts) =>
     { name := d.ctor v, type := closePi es (ts.foldr (fun (t, _) b => .pi t b) (self ts.length)) : ProofKernel.Ctor }
-  return ({ name := d.type, params := n, type := closePi es (.sort 1), ctors }, es, variants.map (·.2))
+  return ({ name := d.type, params := n, type := closePi es (.sort (RuntimeModel.productLevel (variants.flatMap Prod.snd))), ctors }, es, variants.map (·.2))
 
 /-- Case analysis of a type that mentions itself, into `Sort u`, from the
 type `rec` of its recursor at that universe. The recursor has a motive for
@@ -3744,7 +3752,7 @@ the type and one for each type its fields nest it in, then a case for each
 constructor of those, which also takes what the motives give for the parts.
 Here the other motives are trivial and what is known of a part is not
 used. -/
-def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTerm × Nat))) (u : Nat)
+def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTerm × ProofKernel.Univ))) (u : Nat)
     (recTy : KTerm) : Except String ProofKernel.Definition := do
   let n := es.length
   let arms := fields.length
@@ -3802,7 +3810,7 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
 
 /-- The definitions that read a struct's fields. The type of a field that
 names those before it is read at those fields of the value. -/
-def SnapDecl.getDefs (d : SnapDecl) (es : List Entry) (fields : List (List (KTerm × Nat))) :
+def SnapDecl.getDefs (d : SnapDecl) (es : List Entry) (fields : List (List (KTerm × ProofKernel.Univ))) :
     List ProofKernel.Definition :=
   if !d.isStruct then [] else
   let n := es.length
@@ -3821,7 +3829,9 @@ def SnapDecl.getDefs (d : SnapDecl) (es : List Entry) (fields : List (List (KTer
     let arm := (ts.mapIdx fun j (t, _) => raise 1 j t).foldr .lam (.bound (m - 1 - i))
     { name := d.get ((fs.map (·.1)).getD i "")
       type := closePi es (.pi (self 0) (at_ 0))
-      value := closeLam es (.lam (self 0) (kapps (d.casesFn u)
+      value := closeLam es (.lam (self 0) (kapps (match u with
+        | .num l => d.casesFn l
+        | _ => .constant (d.type ++ ".rec") [u])
         (ps 1 ++ [.lam (self 1) (RuntimeModel.mapBound 0 (fun j depth =>
             -- the parameters are one further out than in `at_ 0`
             .bound (if j == 0 then depth else j + 1 + depth)) (at_ 0)), arm, .bound 0]))) }
@@ -5811,7 +5821,14 @@ def checkTupleSignature (P : Program) (name : String) (sig : FnSig KTm KTy) : Ch
       if let .snap s := K.snap t then
         let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
                    else L ++ sig.gives.take sig.results
-        unless accepted (Kernel.check P ctx (.shapeTy s) (.ty (.sort 1))) do
+        let L := scopeContext P ++ ctx
+        let (names, _) := telescope P.types L
+        let valid : Except String Unit := do
+          let t ← lowerShape P.types L names [] s
+          let u := P.types.fieldLevel t
+          if u == .num 0 then throw "a snapshot cannot be a proposition"
+          Kernel.check P ctx (.shapeTy s) (.ty (.sort u))
+        unless accepted valid do
           throw { decl := name, rule := "types.tuple.dependent"
                   detail := "the dependent tuple's snapshot is ill-typed at its listed proof positions" }
 

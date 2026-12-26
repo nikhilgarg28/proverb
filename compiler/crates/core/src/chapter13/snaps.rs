@@ -223,7 +223,11 @@ impl SnapDecl {
             });
             fields.push(ts);
         }
-        let sort = mk::sort(st, 1);
+        let level = fields
+            .iter()
+            .flatten()
+            .try_fold(1, |u, &(_, v)| st.level_max(u, v))?;
+        let sort = mk::sort(st, level);
         let r#type = close(st, mk::pi, &params, sort);
         Ok(Declared {
             inductive: Inductive {

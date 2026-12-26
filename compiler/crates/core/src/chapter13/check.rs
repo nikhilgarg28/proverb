@@ -8592,9 +8592,6 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
     let k = k.scoped(sig.type_params.clone());
     let mut logic = entry_logic(&k, st, sig);
     logic.extend(sig.gives.iter().take(sig.results).cloned());
-    let sort = LogicalTy::Ty {
-        r#type: mk::sort(st, 1),
-    };
     for (i, t) in sig.signature_types().enumerate() {
         if !dependent(t) {
             continue;
@@ -8608,7 +8605,7 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
         if let LogicalTy::Snap { s } = snap {
             let image = mk::shape_ty(st, s);
             need!(
-                k.has_type(st, ctx, &image, &sort),
+                k.sort_of(st, ctx, &image).is_some_and(|u| u != 0),
                 Rule::TypesTupleDependent,
                 "the dependent tuple's snapshot is ill-typed at its listed proof positions"
             );

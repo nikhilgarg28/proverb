@@ -670,15 +670,54 @@ impl<'a> Lo<'a> {
         self.here(k, t, 0)
     }
 
+    /// The result sort of a field headed by a declared inductive, at
+    /// this occurrence's levels. Products carry both levels on their head.
+    fn field_level(&mut self, t: Tm) -> Result<u32, String> {
+        use crate::proof_kernel::Term;
+        let head = match self.st.tm_view(t) {
+            View::App { f, .. } => f,
+            _ => t,
+        };
+        let View::Const { name, levels } = self.st.tm_view(head) else {
+            return Ok(1);
+        };
+        let name = self.st.name(name);
+        if name == "PSigma" {
+            let [u, v] = self.st.items(levels) else {
+                return Err("a product needs two levels".into());
+            };
+            return self.st.level_max(*u, *v);
+        }
+        let Some(i) = declared(self.scope.types.inductives, name) else {
+            return Ok(1);
+        };
+        let mut ty = &*i.r#type;
+        while let Term::Pi { body, .. } = ty {
+            ty = body;
+        }
+        if let Term::Sort { level } = ty {
+            let u = level.intern(self.st)?;
+            self.st.level_at(u, levels)
+        } else {
+            Ok(1)
+        }
+    }
+
     /// The types of a record's fields: each under the binders of the fields
     /// before it, which it mentions as bound variables, the nearest
-    /// innermost, and in `Sort 0` for a proof, else in `Type`
+    /// innermost, paired with its sort
     /// (`types.logical.snapshot`).
     fn field_types(&mut self, ctx: Ctx, fields: &[(Sym, Shape)]) -> Result<Vec<(Tm, u32)>, String> {
         let mut inner = ctx;
         let mut out = Vec::with_capacity(fields.len());
         for &(_, s) in fields {
-            out.push((self.shape(inner, s)?, u32::from(!self.is_proof(s))));
+            let t = self.shape(inner, s)?;
+            let u = if self.is_proof(s) {
+                0
+            } else {
+                self.field_level(t)?
+            };
+            out.push((t, u));
             inner = self.under(inner, Some(s));
         }
         Ok(out)
@@ -704,8 +743,23 @@ impl<'a> Lo<'a> {
                 .enumerate()
                 .map(|(j, e)| self.field_type(ctx, k, j as u32, e.1))
                 .collect::<Result<Vec<_>, _>>()?;
-            let families = runtime_model::families(self.st, &types, tail);
-            ProductKind::Plain { types, families }
+            let mut ordinary = true;
+            for &ty in &types {
+                if self.field_level(ty)? != 1 {
+                    ordinary = false;
+                    break;
+                }
+            }
+            if ordinary {
+                let families = runtime_model::families(self.st, &types, tail);
+                ProductKind::Plain { types, families }
+            } else {
+                let mut telescope = Vec::with_capacity(types.len());
+                for (i, t) in types.into_iter().enumerate() {
+                    telescope.push((shift(self.st, t, i as u32), self.field_level(t)?));
+                }
+                ProductKind::Telescope(telescope)
+            }
         } else {
             let written = self.context(ctx, k)?;
             let mut types = self.field_types(written, fields)?;
