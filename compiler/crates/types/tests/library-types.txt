@@ -9002,10 +9002,12 @@ std/iter/api.prvb:
   79:41 self: Self
   79:47 predicate: F
   85:13 it: Iter<Self, <Self as Iterator>::Item>
-  89:92 self: Self
-  89:98 initial: B
-  89:114 f: $Closure1
-  89:180 it: Iter<Self, <Self as Iterator>::Item>
+  89:29 self: Self
+  89:35 initial: B
+  89:47 f: $Closure1
+  89:47 $Shared1: <$Closure1 as InvokeVV<B, <Self as Iterator>::Item, B>>::Shared, held by `&`
+  89:47 $Excl1: <$Closure1 as InvokeVV<B, <Self as Iterator>::Item, B>>::Excl, held by `&mut`
+  93:13 it: Iter<Self, <Self as Iterator>::Item>
   97:42 self: Self
   97:48 f: F
   103:13 it: Iter<Self, <Self as Iterator>::Item>
@@ -9023,12 +9025,16 @@ std/iter/api.prvb:
   141:13 it: Iter<Self, <Self as Iterator>::Item>
   145:13 self: Self
   146:13 it: Iter<Self, <Self as Iterator>::Item>
-  150:95 self: Self
-  150:105 f: $Closure0
-  150:188 it: Iter<Self, <Self as Iterator>::Item>
-  158:75 self: Self
-  158:85 f: $Closure0
-  158:146 it: Iter<Self, <Self as Iterator>::Item>
+  150:15 self: Self
+  150:21 f: $Closure0
+  150:21 $Shared0: <$Closure0 as InvokeVV<<Self as Iterator>::Item, <Self as Iterator>::Item, <Self as Iterator>::Item>>::Shared, held by `&`
+  150:21 $Excl0: <$Closure0 as InvokeVV<<Self as Iterator>::Item, <Self as Iterator>::Item, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  154:13 it: Iter<Self, <Self as Iterator>::Item>
+  158:17 self: Self
+  158:23 f: $Closure0
+  158:23 $Shared0: <$Closure0 as InvokeV<<Self as Iterator>::Item, ()>>::Shared, held by `&`
+  158:23 $Excl0: <$Closure0 as InvokeV<<Self as Iterator>::Item, ()>>::Excl, held by `&mut`
+  159:13 it: Iter<Self, <Self as Iterator>::Item>
   163:46 self: Self
   163:52 second: J
   169:13 it: Iter<Self, <Self as Iterator>::Item>
@@ -9039,9 +9045,11 @@ std/iter/api.prvb:
   189:13 it: Iter<Self, <Self as Iterator>::Item>
   193:39 self: Self
   194:13 it: Iter<Self, <Self as Iterator>::Item>
-  198:102 self: Self
-  198:112 f: $Closure0
-  198:183 it: Iter<Self, <Self as Iterator>::Item>
+  198:41 self: Self
+  198:47 f: $Closure0
+  198:47 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  198:47 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  202:13 it: Iter<Self, <Self as Iterator>::Item>
   206:43 self: Self
   206:49 initial: S
   206:61 f: F
@@ -9053,34 +9061,48 @@ std/iter/api.prvb:
   230:17 self: Self, held by `&mut`
   230:23 index: usize
   231:17 n: usize
-  244:105 self: Self, held by `&mut`
-  244:111 initial: B
-  244:127 f: $Closure1
-  244:232 acc: B
-  244:345 x: <Self as Iterator>::Item
-  244:392 stop: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Output
-  244:417 y: B
-  264:77 self: Self, held by `&mut`
-  264:87 f: $Closure0
-  264:185 x: <Self as Iterator>::Item
-  277:77 self: Self, held by `&mut`
-  277:87 f: $Closure0
-  277:186 x: <Self as Iterator>::Item
-  290:78 self: Self, held by `&mut`
-  290:88 f: $Closure0
-  290:200 x: <Self as Iterator>::Item
-  303:91 self: Self, held by `&mut`
-  303:101 f: $Closure0
-  303:204 x: <Self as Iterator>::Item
-  303:250 y: B
-  317:82 self: Self, held by `&mut`
-  317:92 f: $Closure0
-  317:162 n: usize
-  317:227 x: <Self as Iterator>::Item
-  335:87 self: Self, held by `&mut`
-  335:97 f: $Closure0
-  335:293 x: <Self as Iterator>::Item
-  335:333 stop: <$Closure0 as InvokeVOutput<<Self as Iterator>::Item>>::Output
+  244:41 self: Self, held by `&mut`
+  244:47 initial: B
+  244:59 f: $Closure1
+  244:59 $Shared1: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Shared, held by `&`
+  244:59 $Excl1: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  248:17 acc: B
+  252:22 x: <Self as Iterator>::Item
+  254:29 stop: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Output
+  255:28 y: B
+  264:17 self: Self, held by `&mut`
+  264:23 f: $Closure0
+  264:23 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  264:23 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  268:22 x: <Self as Iterator>::Item
+  277:17 self: Self, held by `&mut`
+  277:23 f: $Closure0
+  277:23 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  277:23 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  281:22 x: <Self as Iterator>::Item
+  290:18 self: Self, held by `&mut`
+  290:24 f: $Closure0
+  290:24 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  290:24 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  294:22 x: <Self as Iterator>::Item
+  303:25 self: Self, held by `&mut`
+  303:31 f: $Closure0
+  303:31 $Shared0: <$Closure0 as InvokeV<<Self as Iterator>::Item, Option<B>>>::Shared, held by `&`
+  303:31 $Excl0: <$Closure0 as InvokeV<<Self as Iterator>::Item, Option<B>>>::Excl, held by `&mut`
+  307:22 x: <Self as Iterator>::Item
+  310:30 y: B
+  317:22 self: Self, held by `&mut`
+  317:28 f: $Closure0
+  317:28 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  317:28 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  318:17 n: usize
+  322:22 x: <Self as Iterator>::Item
+  335:29 self: Self, held by `&mut`
+  335:35 f: $Closure0
+  335:35 $Shared0: <$Closure0 as InvokeVOutput<<Self as Iterator>::Item>>::Shared, held by `&`
+  335:35 $Excl0: <$Closure0 as InvokeVOutput<<Self as Iterator>::Item>>::Excl, held by `&mut`
+  342:22 x: <Self as Iterator>::Item
+  343:25 stop: <$Closure0 as InvokeVOutput<<Self as Iterator>::Item>>::Output
   350:36 self: Self
   352:18 x: S
   357:44 self: Self
@@ -9122,33 +9144,47 @@ std/iter/api.prvb:
   465:38 self: Self
   465:44 f: F
   468:13 it: Iter<Self, <Self as Iterator>::Item>
-  472:90 self: Self
-  472:100 f: $Closure0
-  472:215 it: Iter<Self, <Self as Iterator>::Item>
-  480:90 self: Self
-  480:100 f: $Closure0
-  480:215 it: Iter<Self, <Self as Iterator>::Item>
-  488:96 self: Self
-  488:106 f: $Closure0
-  488:207 it: Iter<Self, <Self as Iterator>::Item>
-  496:80 self: Self
-  496:90 f: $Closure0
-  496:205 it: Iter<Self, <Self as Iterator>::Item>
-  504:80 self: Self
-  504:90 f: $Closure0
-  504:205 it: Iter<Self, <Self as Iterator>::Item>
-  512:86 self: Self
-  512:96 f: $Closure0
-  512:197 it: Iter<Self, <Self as Iterator>::Item>
+  472:18 self: Self
+  472:24 f: $Closure0
+  472:24 $Shared0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Shared, held by `&`
+  472:24 $Excl0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  476:13 it: Iter<Self, <Self as Iterator>::Item>
+  480:18 self: Self
+  480:24 f: $Closure0
+  480:24 $Shared0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Shared, held by `&`
+  480:24 $Excl0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  484:13 it: Iter<Self, <Self as Iterator>::Item>
+  488:24 self: Self
+  488:30 f: $Closure0
+  488:30 $Shared0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Shared, held by `&`
+  488:30 $Excl0: <$Closure0 as InvokeSSOutput<<Self as Iterator>::Item, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  492:13 it: Iter<Self, <Self as Iterator>::Item>
+  496:22 self: Self
+  496:28 f: $Closure0
+  496:28 $Shared0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Shared, held by `&`
+  496:28 $Excl0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Excl, held by `&mut`
+  500:13 it: Iter<Self, <Self as Iterator>::Item>
+  504:22 self: Self
+  504:28 f: $Closure0
+  504:28 $Shared0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Shared, held by `&`
+  504:28 $Excl0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Excl, held by `&mut`
+  508:13 it: Iter<Self, <Self as Iterator>::Item>
+  512:28 self: Self
+  512:34 f: $Closure0
+  512:34 $Shared0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Shared, held by `&`
+  512:34 $Excl0: <$Closure0 as InvokeSOutput<<Self as Iterator>::Item>>::Excl, held by `&mut`
+  516:13 it: Iter<Self, <Self as Iterator>::Item>
   520:14 self: Self
   521:13 it: Iter<Self, <Self as Iterator>::Item>
   525:12 self: Self
   526:13 it: Iter<Self, <Self as Iterator>::Item>
   530:16 self: Self
   536:13 it: Iter<Self, <Self as Iterator>::Item>
-  540:83 self: Self, held by `&mut`
-  540:93 f: $Closure0
-  540:234 x: <Self as Iterator>::Item
+  540:23 self: Self, held by `&mut`
+  540:29 f: $Closure0
+  540:29 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  540:29 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  547:22 x: <Self as Iterator>::Item
   556:48 self: Self
   560:13 it: Iter<Self, (A, B)>
   564:37 self: Self
@@ -9301,19 +9337,25 @@ std/iter/api.prvb:
   1359:22 self: Self, held by `&mut`
   1359:28 index: usize
   1362:17 n: usize
-  1375:135 self: Self, held by `&mut`
-  1375:141 initial: B
-  1375:157 f: $Closure1
-  1375:278 acc: B
-  1375:396 x: <Self as Iterator>::Item
-  1375:443 stop: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Output
-  1375:468 y: B
-  1399:122 self: Self
-  1399:128 initial: B
-  1399:144 f: $Closure1
-  1410:93 self: Self, held by `&mut`
-  1410:103 f: $Closure0
-  1410:248 x: <Self as Iterator>::Item
+  1376:14 self: Self, held by `&mut`
+  1377:9 initial: B
+  1378:9 f: $Closure1
+  1378:9 $Shared1: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Shared, held by `&`
+  1378:9 $Excl1: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Excl, held by `&mut`
+  1383:17 acc: B
+  1387:22 x: <Self as Iterator>::Item
+  1389:29 stop: <$Closure1 as InvokeVVOutput<B, <Self as Iterator>::Item>>::Output
+  1390:28 y: B
+  1400:9 self: Self
+  1401:9 initial: B
+  1402:9 f: $Closure1
+  1402:9 $Shared1: <$Closure1 as InvokeVV<B, <Self as Iterator>::Item, B>>::Shared, held by `&`
+  1402:9 $Excl1: <$Closure1 as InvokeVV<B, <Self as Iterator>::Item, B>>::Excl, held by `&mut`
+  1410:19 self: Self, held by `&mut`
+  1410:25 f: $Closure0
+  1410:25 $Shared0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Shared, held by `&`
+  1410:25 $Excl0: <$Closure0 as InvokeS<<Self as Iterator>::Item, bool>>::Excl, held by `&mut`
+  1416:22 x: <Self as Iterator>::Item
   1439:19 b: <Chain<I, A, J> as Model>::M
   1439:37 item: <Option<A> as Model>::M
   1439:63 a: <Chain<I, A, J> as Model>::M
@@ -20167,12 +20209,14 @@ std/iter/body.prvb:
   56:13 self: Iter<I, A>
   60:32 self: Iter<I, A>
   60:38 predicate: F
-  64:74 self: Iter<I, A>
-  64:80 initial: B
-  64:96 f: $Closure1
-  64:143 it: I
-  64:169 acc: B
-  64:234 x: A
+  64:20 self: Iter<I, A>
+  64:26 initial: B
+  64:38 f: $Closure1
+  64:38 $Shared1: <$Closure1 as InvokeVV<B, A, B>>::Shared, held by `&`
+  64:38 $Excl1: <$Closure1 as InvokeVV<B, A, B>>::Excl, held by `&mut`
+  65:17 it: I
+  66:17 acc: B
+  70:22 x: A
   77:27 self: Iter<I, A>
   79:18 x: S
   84:20 self: Iter<I, A>
@@ -20196,58 +20240,80 @@ std/iter/body.prvb:
   134:17 it: I
   135:17 last: Option<A>
   139:22 x: A
-  146:68 self: Iter<I, A>
-  146:78 f: $Closure0
-  146:133 it: I
-  146:159 acc: A
-  146:209 first: A
-  146:285 x: A
-  162:87 self: Iter<I, A>, held by `&mut`
-  162:93 initial: B
-  162:109 f: $Closure1
-  162:211 acc: B
-  162:331 x: A
-  162:378 stop: <$Closure1 as InvokeVVOutput<B, A>>::Output
-  162:403 y: B
-  182:66 self: Iter<I, A>
-  182:76 f: $Closure0
-  182:118 it: I
-  182:182 x: A
-  194:68 self: Iter<I, A>, held by `&mut`
-  194:78 f: $Closure0
-  194:180 x: A
-  207:68 self: Iter<I, A>, held by `&mut`
-  207:78 f: $Closure0
-  207:181 x: A
-  220:69 self: Iter<I, A>, held by `&mut`
-  220:79 f: $Closure0
-  220:186 x: A
-  233:82 self: Iter<I, A>, held by `&mut`
-  233:92 f: $Closure0
-  233:199 x: A
-  233:245 y: B
-  247:73 self: Iter<I, A>, held by `&mut`
-  247:83 f: $Closure0
-  247:150 n: usize
-  247:222 x: A
-  265:72 self: Iter<I, A>
-  265:82 f: $Closure0
-  265:174 it: I
-  265:200 best: A
-  265:251 x: A
-  265:320 x: A
-  283:72 self: Iter<I, A>
-  283:82 f: $Closure0
-  283:174 it: I
-  283:200 best: A
-  283:251 x: A
-  283:320 x: A
-  301:78 self: Iter<I, A>
-  301:88 f: $Closure0
-  301:175 it: I
-  301:201 prev: A
-  301:252 x: A
-  301:315 x: A
+  146:15 self: Iter<I, A>
+  146:21 f: $Closure0
+  146:21 $Shared0: <$Closure0 as InvokeVV<A, A, A>>::Shared, held by `&`
+  146:21 $Excl0: <$Closure0 as InvokeVV<A, A, A>>::Excl, held by `&mut`
+  147:17 it: I
+  148:17 acc: A
+  150:18 first: A
+  155:22 x: A
+  162:32 self: Iter<I, A>, held by `&mut`
+  162:38 initial: B
+  162:50 f: $Closure1
+  162:50 $Shared1: <$Closure1 as InvokeVVOutput<B, A>>::Shared, held by `&`
+  162:50 $Excl1: <$Closure1 as InvokeVVOutput<B, A>>::Excl, held by `&mut`
+  166:17 acc: B
+  170:22 x: A
+  172:29 stop: <$Closure1 as InvokeVVOutput<B, A>>::Output
+  173:28 y: B
+  182:17 self: Iter<I, A>
+  182:23 f: $Closure0
+  182:23 $Shared0: <$Closure0 as InvokeV<A, ()>>::Shared, held by `&`
+  182:23 $Excl0: <$Closure0 as InvokeV<A, ()>>::Excl, held by `&mut`
+  183:17 it: I
+  187:22 x: A
+  194:17 self: Iter<I, A>, held by `&mut`
+  194:23 f: $Closure0
+  194:23 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  194:23 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  198:22 x: A
+  207:17 self: Iter<I, A>, held by `&mut`
+  207:23 f: $Closure0
+  207:23 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  207:23 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  211:22 x: A
+  220:18 self: Iter<I, A>, held by `&mut`
+  220:24 f: $Closure0
+  220:24 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  220:24 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  224:22 x: A
+  233:25 self: Iter<I, A>, held by `&mut`
+  233:31 f: $Closure0
+  233:31 $Shared0: <$Closure0 as InvokeV<A, Option<B>>>::Shared, held by `&`
+  233:31 $Excl0: <$Closure0 as InvokeV<A, Option<B>>>::Excl, held by `&mut`
+  237:22 x: A
+  240:30 y: B
+  247:22 self: Iter<I, A>, held by `&mut`
+  247:28 f: $Closure0
+  247:28 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  247:28 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  248:17 n: usize
+  252:22 x: A
+  265:18 self: Iter<I, A>
+  265:24 f: $Closure0
+  265:24 $Shared0: <$Closure0 as InvokeSSOutput<A, A>>::Shared, held by `&`
+  265:24 $Excl0: <$Closure0 as InvokeSSOutput<A, A>>::Excl, held by `&mut`
+  266:17 it: I
+  267:17 best: A
+  269:18 x: A
+  274:22 x: A
+  283:18 self: Iter<I, A>
+  283:24 f: $Closure0
+  283:24 $Shared0: <$Closure0 as InvokeSSOutput<A, A>>::Shared, held by `&`
+  283:24 $Excl0: <$Closure0 as InvokeSSOutput<A, A>>::Excl, held by `&mut`
+  284:17 it: I
+  285:17 best: A
+  287:18 x: A
+  292:22 x: A
+  301:24 self: Iter<I, A>
+  301:30 f: $Closure0
+  301:30 $Shared0: <$Closure0 as InvokeSSOutput<A, A>>::Shared, held by `&`
+  301:30 $Excl0: <$Closure0 as InvokeSSOutput<A, A>>::Excl, held by `&mut`
+  302:17 it: I
+  303:17 prev: A
+  305:18 x: A
+  310:22 x: A
   320:35 self: Iter<I, A>
   322:18 x: S
   327:24 self: Iter<I, A>
@@ -20260,24 +20326,30 @@ std/iter/body.prvb:
   350:22 self: Iter<I, A>, held by `&mut`
   350:28 index: usize
   351:17 n: usize
-  364:88 self: Iter<I, A>, held by `&mut`
-  364:94 initial: B
-  364:110 f: $Closure1
-  364:221 acc: B
-  364:346 x: A
-  364:393 stop: <$Closure1 as InvokeVVOutput<B, A>>::Output
-  364:418 y: B
+  364:33 self: Iter<I, A>, held by `&mut`
+  364:39 initial: B
+  364:51 f: $Closure1
+  364:51 $Shared1: <$Closure1 as InvokeVVOutput<B, A>>::Shared, held by `&`
+  364:51 $Excl1: <$Closure1 as InvokeVVOutput<B, A>>::Excl, held by `&mut`
+  368:17 acc: B
+  372:22 x: A
+  374:29 stop: <$Closure1 as InvokeVVOutput<B, A>>::Output
+  375:28 y: B
   384:13 self: Iter<I, A>, held by `&`
   388:18 self: Iter<I, A>, held by `&`
-  392:75 self: Iter<I, A>
-  392:81 initial: B
-  392:97 f: $Closure1
-  392:158 it: I
-  392:184 n: B
-  392:250 x: A
-  405:70 self: Iter<I, A>, held by `&mut`
-  405:80 f: $Closure0
-  405:206 x: A
+  392:21 self: Iter<I, A>
+  392:27 initial: B
+  392:39 f: $Closure1
+  392:39 $Shared1: <$Closure1 as InvokeVV<B, A, B>>::Shared, held by `&`
+  392:39 $Excl1: <$Closure1 as InvokeVV<B, A, B>>::Excl, held by `&mut`
+  393:17 it: I
+  394:17 n: B
+  398:22 x: A
+  405:19 self: Iter<I, A>, held by `&mut`
+  405:25 f: $Closure0
+  405:25 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  405:25 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  409:22 x: A
   418:12 self: Iter<I, A>
   419:17 it: I
   420:17 best: A
@@ -20325,43 +20397,53 @@ std/iter/body.prvb:
   588:40 other: J
   599:34 self: Iter<I, A>
   599:40 other: J
-  610:71 self: Iter<I, A>
-  610:81 f: $Closure0
-  610:173 it: I
-  610:199 best: A
-  610:250 x: A
-  610:270 best_key: <$Closure0 as InvokeSOutput<A>>::Output
-  610:356 x: A
-  610:368 key: <$Closure0 as InvokeSOutput<A>>::Output
-  631:71 self: Iter<I, A>
-  631:81 f: $Closure0
-  631:173 it: I
-  631:199 best: A
-  631:250 x: A
-  631:270 best_key: <$Closure0 as InvokeSOutput<A>>::Output
-  631:356 x: A
-  631:368 key: <$Closure0 as InvokeSOutput<A>>::Output
-  652:77 self: Iter<I, A>
-  652:87 f: $Closure0
-  652:174 it: I
-  652:200 prev: <$Closure0 as InvokeSOutput<A>>::Output
-  652:251 x: A
-  652:326 x: A
-  652:338 key: <$Closure0 as InvokeSOutput<A>>::Output
+  610:22 self: Iter<I, A>
+  610:28 f: $Closure0
+  610:28 $Shared0: <$Closure0 as InvokeSOutput<A>>::Shared, held by `&`
+  610:28 $Excl0: <$Closure0 as InvokeSOutput<A>>::Excl, held by `&mut`
+  611:17 it: I
+  612:17 best: A
+  614:18 x: A
+  616:17 best_key: <$Closure0 as InvokeSOutput<A>>::Output
+  620:22 x: A
+  621:25 key: <$Closure0 as InvokeSOutput<A>>::Output
+  631:22 self: Iter<I, A>
+  631:28 f: $Closure0
+  631:28 $Shared0: <$Closure0 as InvokeSOutput<A>>::Shared, held by `&`
+  631:28 $Excl0: <$Closure0 as InvokeSOutput<A>>::Excl, held by `&mut`
+  632:17 it: I
+  633:17 best: A
+  635:18 x: A
+  637:17 best_key: <$Closure0 as InvokeSOutput<A>>::Output
+  641:22 x: A
+  642:25 key: <$Closure0 as InvokeSOutput<A>>::Output
+  652:28 self: Iter<I, A>
+  652:34 f: $Closure0
+  652:34 $Shared0: <$Closure0 as InvokeSOutput<A>>::Shared, held by `&`
+  652:34 $Excl0: <$Closure0 as InvokeSOutput<A>>::Excl, held by `&mut`
+  653:17 it: I
+  654:17 prev: <$Closure0 as InvokeSOutput<A>>::Output
+  656:18 x: A
+  661:22 x: A
+  662:25 key: <$Closure0 as InvokeSOutput<A>>::Output
   672:30 self: Iter<I, A>
   673:17 out: C
   674:17 it: I
   678:22 x: A
-  685:84 self: Iter<I, A>
-  685:94 f: $Closure0
-  685:146 yes: C
-  685:187 no: C
-  685:227 it: I
-  685:301 x: A
-  703:78 self: Iter<I, A>, held by `&mut`
-  703:88 f: $Closure0
-  703:288 x: A
-  703:328 stop: <$Closure0 as InvokeVOutput<A>>::Output
+  685:32 self: Iter<I, A>
+  685:38 f: $Closure0
+  685:38 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  685:38 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  686:17 yes: C
+  687:17 no: C
+  688:17 it: I
+  692:22 x: A
+  703:29 self: Iter<I, A>, held by `&mut`
+  703:35 f: $Closure0
+  703:35 $Shared0: <$Closure0 as InvokeVOutput<A>>::Shared, held by `&`
+  703:35 $Excl0: <$Closure0 as InvokeVOutput<A>>::Excl, held by `&mut`
+  707:22 x: A
+  708:25 stop: <$Closure0 as InvokeVOutput<A>>::Output
   715:34 self: Iter<I, A>
   715:40 initial: S
   715:52 f: F
@@ -20369,9 +20451,11 @@ std/iter/body.prvb:
   723:13 original: I
   727:16 self: Iter<I, A>
   733:20 self: Iter<I, A>, held by `&mut`
-  737:74 self: Iter<I, A>, held by `&mut`
-  737:84 f: $Closure0
-  737:226 x: A
+  737:23 self: Iter<I, A>, held by `&mut`
+  737:29 f: $Closure0
+  737:29 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  737:29 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  744:22 x: A
   753:31 self: Iter<I, A>
   753:37 f: F
   763:19 self: Map<I, F, A, B>, held by `&`
@@ -20466,10 +20550,12 @@ std/iter/body.prvb:
   1132:19 self: Peekable<I, A>, held by `&`
   1142:18 self: Peekable<I, A>, held by `&mut`
   1142:28 item: Option<A>
-  1155:72 self: Iter<Peekable<I, A>, A>, held by `&mut`
-  1155:82 f: $Closure0
-  1155:152 accept: bool
-  1155:193 x: A, held by `&`
+  1155:21 self: Iter<Peekable<I, A>, A>, held by `&mut`
+  1155:27 f: $Closure0
+  1155:27 $Shared0: <$Closure0 as InvokeS<A, bool>>::Shared, held by `&`
+  1155:27 $Excl0: <$Closure0 as InvokeS<A, bool>>::Excl, held by `&mut`
+  1157:13 accept: bool
+  1158:18 x: A, held by `&`
   1169:24 self: Iter<Peekable<I, A>, A>, held by `&mut`
   1169:30 expected: A, held by `&`
   1171:13 accept: bool
@@ -20676,12 +20762,14 @@ std/iter/body.prvb:
   2096:13 self: FiniteRepeat<I, A>, held by `&`
   2102:17 self: FiniteRepeat<I, A>, held by `&`
   2108:23 self: FiniteRepeat<I, A>, held by `&mut`
-  2117:101 input: I
-  2117:111 initial: B
-  2117:127 f: $Closure2
-  2117:188 it: I
-  2117:208 n: B
-  2117:274 x: <I as Iterator>::Item
+  2117:26 input: I
+  2117:36 initial: B
+  2117:48 f: $Closure2
+  2117:48 $Shared2: <$Closure2 as InvokeVV<B, <I as Iterator>::Item, B>>::Shared, held by `&`
+  2117:48 $Excl2: <$Closure2 as InvokeVV<B, <I as Iterator>::Item, B>>::Excl, held by `&mut`
+  2120:13 it: I
+  2121:13 n: B
+  2125:18 x: <I as Iterator>::Item
   2132:16 n: usize
   2132:26 step: usize
 std/lifetime/body.prvb:

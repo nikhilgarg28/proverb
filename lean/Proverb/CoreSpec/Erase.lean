@@ -920,6 +920,35 @@ first path of supertraits to it (`core.check.evidence`). -/
 def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (b : Kernel.Bound) : Option Kernel.Ev :=
   P.broughtEv p es fun c => c.trait == b.trait && c.args.map (normTy P) == b.args
 
+/-- Whether a place of this type, or of a part of this tuple of places, is held
+as a descriptor. -/
+partial def hasDescriptor (t : Kernel.Ty) : Bool :=
+  match t with
+  | .tuple ts .. => ts.any hasDescriptor
+  | t => match descriptor P t with
+    | .ok has => has
+    | .error _ => true
+
+/-- Whether a shared body can have `types` for `params`, whose bounds they meet
+by `evidence` (the compiler's `Cx::fits_shared`). It holds a place of its
+parameter's type, or of an associated type of one, as one address, so a type
+whose places have a descriptor is not given to one. -/
+def fitsShared (params : List Kernel.TyParam) (types : List Kernel.Ty)
+    (evidence : List Kernel.Ev) : Bool :=
+  if types.any (hasDescriptor P) then false
+  else match bindTypes' params types with
+    | .error _ => false
+    | .ok s =>
+      let evs := evidenceFor params evidence
+      (params.zip types).all fun (p, t) => (boundRefs P p).all fun b =>
+        match traitDecl P b.trait with
+        | .error _ => false
+        | .ok d =>
+          let e := broughtEv P p ((evs.lookup p.name).getD []) b
+          let b := boundAt P b params s evs
+          d.maybeLinearAssocs.all fun a =>
+            !hasDescriptor P (normTy P (.assoc b.trait a (t :: b.args) [] e.toList))
+
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
 def traitSubst (I : String) (ts : List Kernel.Ty) : Except String (List (String × Kernel.Ty)) := do
@@ -4106,7 +4135,9 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
-    if !inst.types.isEmpty && policy.shares P forced inst.name then lowerAdapter P word inst
+    let fits := (runtimeSig P inst.name).any fun sig =>
+      fitsShared P (sig.typeParams.take inst.types.length) inst.types inst.evidence
+    if !inst.types.isEmpty && fits && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
 
 end

@@ -1,0 +1,17 @@
+{
+  "question": "Can a type choose any storage for its statics, so that nobody knows where the starting value goes?",
+  "spec": [
+    "static.shared"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::marker::Global;\nuse std::mem::Ptr;\n\npub struct Slot { at: Ptr<[u32; 2]> }\nimpl Global for Slot {\n    type Start = u32;\n    type Storage = [u32; 2];\n    fn at(place: Ptr<[u32; 2]>) -> Slot { Slot { at: place } }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Stored"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Can code print for debugging while it holds a lock, and without a permission?",
+  "spec": [
+    "text.debug.late"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\n\nfn clear(users: &Mutex<Vec<u32, Malloc>>) needs(&mut Suspend) {\n    using users.lock() as mut u {\n        let n = u.len();\n        debug!(f\"{n} users\");\n        u.clear();\n    }\n}\n"
+  }
+}

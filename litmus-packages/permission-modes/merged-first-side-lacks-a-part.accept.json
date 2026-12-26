@@ -1,0 +1,13 @@
+{
+  "question": "Does a call that needs two parts take them from the side that has both, although an earlier side has one of them?",
+  "spec": [
+    "perm.merged"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\nfn both() needs(&mut Journal, &mut Cache) {}\npub fn each() needs(&mut Merged<Journal, (Journal, Cache)>) { both(); }\n"
+  }
+}

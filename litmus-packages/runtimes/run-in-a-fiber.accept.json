@@ -1,0 +1,16 @@
+{
+  "question": "Can a library use fibers of its own when its caller is a fiber?",
+  "spec": [
+    "rt.nested"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\n\nfn library(n: u32) -> u32 needs(&mut Suspend, &Spawn, &Abort) {\n    fiber::run([n] || needs(&mut Suspend, &Schedule, &Abort) {\n        let f = fiber::spawn([n] || n.wrapping_mul(2)).or_abort();\n        f.join()\n    })\n}\n\nfn app() -> u32 needs(&mut Suspend, &Spawn, &Abort) {\n    fiber::run(|| needs(&mut Suspend, &Spawn, &Abort) { library(3) })\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}
