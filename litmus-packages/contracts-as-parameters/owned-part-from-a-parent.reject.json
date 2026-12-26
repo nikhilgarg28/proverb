@@ -1,0 +1,23 @@
+{
+ "question": "Can the owned part be moved out of the parent that the place is borrowed from?",
+ "spec": [
+  "fn.accessor.one",
+  "core.check.return",
+  "fn.accessor.mixed",
+  "core.syntax.functions",
+  "core.syntax.statements",
+  "fn.accessor.origin",
+  "core.check.accessor.pass",
+  "core.check.accessor-def"
+ ],
+ "rfc": "0135",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }\n#[derive(!Discard)]\nstruct Slot { x: u32, t: Ticket }\nfn first(s: &mut Slot) -> (x: &mut u32, t: Ticket) { (s.x, s.t) }\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "missing a value"
+ }
+}

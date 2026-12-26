@@ -9,13 +9,13 @@
 
 use foundation::logical::{List, Nat, Snap, append, get, len, set};
 use foundation::mem::{layout_align, layout_size};
-use std::alloc::{Allocator, Global, Issuer};
+use std::alloc::{Allocator, Issuer, Malloc};
 use std::perm::{Abort, Heap};
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
 // elements and gives the block back to `A`.
 #[derive(!Discard)]
-pub struct Vec<T: ?Discard, A: ?Discard + Allocator = Global> {
+pub struct Vec<T: ?Discard, A: ?Discard + Allocator> {
     ..,
 }
 
@@ -112,11 +112,11 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
 }
 
-impl<T: ?Discard> Vec<T, Global> {
+impl<T: ?Discard> Vec<T, Malloc> {
     // Appends `x`; ends the run if the system has no room
     // (`mem.alloc.failure`).
     pub fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(&Heap, &Abort, alloc: &mut Malloc)
         gives(
             @(
                 Self::elems(snap!(final!(self)))
