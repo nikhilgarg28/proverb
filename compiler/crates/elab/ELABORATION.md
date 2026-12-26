@@ -202,6 +202,19 @@ and they are reported as P0301 with its message and the function it names.
 
 ## Generic declarations
 
+The declaration analysis in `from_typed/type_levels.rs` asks two separate
+questions. Which arguments can raise the level of a value? Which arguments
+may have a higher level in the first place? For example, a phantom parameter
+can accept a record without making its container large. Conversely, a
+parameter used only in a contract can still have an ordinary type requirement.
+
+The field analysis starts with the record type and propagates contributions
+from stored fields until they stop changing. The parameter analysis starts
+with every mark allowed by the declaration and removes marks forced ordinary
+by signatures, bounds and contracts. A body is checked against the resulting
+signature. Editing that body cannot narrow the choices available to callers.
+The table is part of the declaration information compared during replay.
+
 Ordinary generic functions, structs/enums and trait implementations retain
 source declaration identities, bounds, contracts and explicit or inferred type
 arguments. Qualified trait calls and ordinary associated types reach core

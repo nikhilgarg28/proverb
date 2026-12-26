@@ -570,6 +570,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   fresh content. -/
   | anyMk {S S1 T binders ls body Cs ts evs o U u x} :
       T = .any binders ls body → D.anyType T → Cs.length = binders.length → ts.length = ls.length →
+      D.levelsOk S.logic (Cs.map fun _ => { name := "" }) Cs →
       OperandOk K D S o U u S1 → K.convTy S.logic [] U (anyAt K Cs ts body) →
       -- one piece of evidence for each bound of each binder, proving it
       evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →

@@ -54,8 +54,8 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(p: [Flip; 2]) -> (result: val bool; p0: Eq.{1} (List Pair) model p : (List Pair) model p : (List Pair)) {
-    return (true; Eq.refl.{1} (List Pair) model p : (List Pair))
+fn main(p: [Flip; 2]) -> (result: val bool; p0: Eq.{1} (List.{1} Pair) model p : (List.{1} Pair) model p : (List.{1} Pair)) {
+    return (true; Eq.refl.{1} (List.{1} Pair) model p : (List.{1} Pair))
 }
 
 @e968d7d8 := fun _: Flip.snap => Pair.mk (Flip.snap.get#b #0) (Flip.snap.get#a #0)

@@ -50,8 +50,8 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 fn main() -> (result: val bool; pf: @ce7e91e8) {
-    return (true; @3840434c)
+    return (true; @85cec90e)
 }
 
 @ce7e91e8 := Eq.{1} ((_: Nat) -> Nat) (fun _: Nat => #0) (fun _: Nat => #0)
-@3840434c := funext Nat Nat (fun _: Nat => #0) (fun _: Nat => #0) (fun _: Nat => Eq.refl.{1} Nat #0)
+@85cec90e := funext.{1, 1} Nat Nat (fun _: Nat => #0) (fun _: Nat => #0) (fun _: Nat => Eq.refl.{1} Nat #0)

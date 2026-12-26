@@ -1,17 +1,4 @@
-// Semantic stakes can contain typed records, so these equations live
-// above the ordinary generic equality lemmas' payload universe.
-
 use std::proof::Goal;
-
-logic fn stake_trans<x: HeapStake, y: HeapStake, z: HeapStake>(e: @(x === y), f: @(y === z)) -> @(
-    x === z
-) {
-    prove!(_) by |g: Goal| g.substitute().check()
-}
-
-logic fn stake_sym<x: HeapStake, y: HeapStake>(e: @(x === y)) -> @(y === x) {
-    _
-}
 
 logic fn cell_sym<x: CellSides, y: CellSides>(e: @(x === y)) -> @(y === x) {
     _
@@ -1176,7 +1163,7 @@ fn end_empty<a: Loc, n: Nat, al: Nat, from: AllocId>(
     none: @(n === 0),
 ) {
     let made = born_clean(a.addr().blk, n, al);
-    let f = release(born, whole) # (stake_sym(Heap::born_at(a.addr().blk, n, al)), made);
+    let f = release(born, whole) # (logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)), made);
     corp::forget_empty(f)
 }
 
@@ -1208,7 +1195,7 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
             hborn(root.addr().blk, 0, al),
             fresh,
         )
-            # (stake_sym(Heap::born_at(root.addr().blk, 0, al)));
+            # (logical::sym<HeapStake>(Heap::born_at(root.addr().blk, 0, al)));
         let w: Terms = loan_terms(root, al, k, i);
         let is = loan_is(w, root, al, k, i, _);
         let lent: @(w.issuer === Issuer::Ledger(k)) = _;
@@ -1219,7 +1206,7 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
                 exchanges_equal<Heap>(
                     hborn(root.addr().blk, 0, al),
                     record(w),
-                    stake_sym(loan_record(w, root, al, k, lent, _, _, _)),
+                    logical::sym<HeapStake>(loan_record(w, root, al, k, lent, _, _, _)),
                 ),
             );
         let birth = born_as(born, w.root, w.width, w.al, w.from, _, _);
@@ -1505,8 +1492,8 @@ logic fn bytes_cut(
         let whole: @(bytes_of(r) === bytes_of(x)) = bytes_same(r, x, same, _, _);
         let known2: @(bytes_of(x) === <HeapStake as Charter>::join(bytes_of(l), bytes_of(x))) = {
             let found =
-                stake_sym(
-                    stake_trans(
+                logical::sym<HeapStake>(
+                    logical::trans<HeapStake>(
                         <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), bytes_of(x)),
                         <HeapStake as Charter>::unit(bytes_of(x)),
                     ),
@@ -1530,7 +1517,7 @@ logic fn bytes_cut(
                             (<HeapStake as Charter>::empty()),
                         )
                 ) =
-                    stake_sym(<HeapStake as Charter>::unit(bytes_of(x)));
+                    logical::sym<HeapStake>(<HeapStake as Charter>::unit(bytes_of(x)));
                 prove!(_) by search
             };
             prove!(_) by |g: Goal| g.search(names!(bytes_none))
@@ -1895,7 +1882,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             exchanges_equal<Heap>(
                 fill(a.addr(), n, al, Carve::Raw),
                 bytes_of(x),
-                stake_sym(bytes_at(x, a, n, al, at, len, same, some)),
+                logical::sym<HeapStake>(bytes_at(x, a, n, al, at, len, same, some)),
             ),
         )
     }
@@ -2156,7 +2143,7 @@ logic fn fill_cut(
         )
 ) {
     let count: @(n === k + m) = _;
-    let found = stake_sym(fill_split(a.addr(), b.addr(), k, m, al, Carve::Raw, at, left, right));
+    let found = logical::sym<HeapStake>(fill_split(a.addr(), b.addr(), k, m, al, Carve::Raw, at, left, right));
     prove!(_) by |g: Goal| g.search(names!(HeapStake::join_is, fill))
 }
 
@@ -2210,7 +2197,7 @@ logic fn join_exchange(
 ) -> @(exchanges<Heap>(j, fill(a.addr(), n + m, al, Carve::Raw))) {
     let x = fill(a.addr(), n, al, Carve::Raw);
     let y = fill(b.addr(), m, other, Carve::Raw);
-    let is: @(j === hjoin(x, y)) = stake_trans(joined, HeapStake::join_is(x, y));
+    let is: @(j === hjoin(x, y)) = logical::trans<HeapStake>(joined, HeapStake::join_is(x, y));
     let here: @(b.addr().blk === a.addr().blk) = {
         _
     };
@@ -2238,8 +2225,8 @@ logic fn join_exchange(
                         === hjoin(x, fill(b.addr(), m, other, Carve::Raw))
                 ) = prove!(_) by |g: Goal| g.substitute().check();
                 let split: @(fill(a.addr(), n + m, al, Carve::Raw) === hjoin(x, y)) =
-                    stake_trans(
-                        stake_sym(
+                    logical::trans<HeapStake>(
+                        logical::sym<HeapStake>(
                             fill_split(a.addr(), b.addr(), n, m, al, Carve::Raw, at, left, right),
                         ),
                         one,
@@ -2703,7 +2690,7 @@ logic fn run_inside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, k: Nat, y: 
                         sym(Loc::elem_zero<T>(a)),
                     );
                 let at_a: @((run_of<T>(a, List::Cons(x, xs)).cell)(a) === p) =
-                    logical::subst(stake_sym(opened), |q: HeapStake| (q.cell)(a) === p, found);
+                    logical::subst(logical::sym<HeapStake>(opened), |q: HeapStake| (q.cell)(a) === p, found);
                 logical::subst(here, |q: Loc| (run_of<T>(a, List::Cons(x, xs)).cell)(q) === p, at_a)
             } else {
                 let pos: @(1 <= k) = _;
@@ -2724,7 +2711,7 @@ logic fn run_inside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, k: Nat, y: 
                 ) =
                     CellSides::oc_off(a, p, tail, a.elem<T>(k), off);
                 logical::subst(
-                    stake_sym(opened),
+                    logical::sym<HeapStake>(opened),
                     |q: HeapStake| (q.cell)(a.elem<T>(k)) === p,
                     logical::trans(there, inner),
                 )
@@ -2859,7 +2846,7 @@ logic fn run_eq<T: ?Discard>(
 
 // The empty stake is a unit on the left too.
 logic fn hunit_left(x: HeapStake) -> @(hjoin(hempty(), x) === x) {
-    stake_trans(hcomm(hempty(), x), hunit(x))
+    logical::trans<HeapStake>(hcomm(hempty(), x), hunit(x))
 }
 
 // The stake of two runs one after the other is the join of their stakes.
@@ -2868,7 +2855,7 @@ logic fn run_append<T: ?Discard>(a: Loc, l: List<Snap<Slot<T>>>, r: List<Snap<Sl
 ) {
     match l {
         List::Nil => {
-            let found = stake_sym(hunit_left(run_of<T>(a, r)));
+            let found = logical::sym<HeapStake>(hunit_left(run_of<T>(a, r)));
             prove!(_)
                 by |g: Goal| g.open(names!(append_nil, len_nil, Loc::elem_zero, run_of)).check()
         }
@@ -2911,7 +2898,7 @@ logic fn focus_frame<T: ?Discard>(
 logic fn focus_join(l: HeapStake, x: HeapStake, r: HeapStake) -> @(
     hjoin(l, hjoin(x, r)) === <HeapStake as Charter>::join(x, hjoin(l, r))
 ) {
-    let known4 = stake_sym(hassoc(l, x, r));
+    let known4 = logical::sym<HeapStake>(hassoc(l, x, r));
     let known5 = hcomm(l, x);
     let known6 = HeapStake::join_is(x, hjoin(l, r));
     let found = hassoc(x, l, r);
@@ -3181,7 +3168,7 @@ logic fn adjacent_parts<T: ?Discard>(
     hjoin(run_part<T>(a, ls, lm, f), run_part<T>(b, rs, rm, f))
         === run_part<T>(a, append(ls, rs), append(lm, rm), f)
 ) {
-    let found = stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, count));
+    let found = logical::sym<HeapStake>(marked_append<T>(a, ls, lm, rs, rm, f, count));
     prove!(_) by search
 }
 
@@ -3213,8 +3200,8 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
     let step: @(a.elem<T>(len(ls)) === a.elem<T>(n)) = elem_eq<T>(a, len(ls), n, lc);
     let at: @(b === a.elem<T>(len(ls))) = logical::trans(bn, sym(step));
     let adjacent = adjacent_parts<T>(a, b, ls, lm, rs, rm, f, at, _);
-    let combined: @(j === hjoin(x, y)) = stake_trans(jt, HeapStake::join_is(x, y));
-    let whole: @(j === z) = stake_trans(combined, adjacent);
+    let combined: @(j === hjoin(x, y)) = logical::trans<HeapStake>(jt, HeapStake::join_is(x, y));
+    let whole: @(j === z) = logical::trans<HeapStake>(combined, adjacent);
     let g = Holding::exchange(both, z, exchanges_equal<Heap>(j, z, whole));
     let k: Nat = n + m;
     let la: @(len(append(ls, rs)) === len(ls) + len(rs)) = len_append(ls, rs);
@@ -3253,7 +3240,7 @@ fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a
             marks,
         );
     let whole: @(run_part<T>(a, slots, sides, f) === xpart) =
-        stake_trans(same, marked_one<T>(a, x, side, f));
+        logical::trans<HeapStake>(same, marked_one<T>(a, x, side, f));
     let cell =
         Holding::exchange(
             claim,
@@ -3280,7 +3267,7 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
     let count: @(len(List::Cons(slot, List::Nil)) === 1) = len_one(slot);
     let side_count = len_one(side);
     let z = run_part<T>(a, List::Cons(slot, List::Nil), List::Cons(side, List::Nil), f);
-    let whole: @(portion<T>(a, slot, f, side) === z) = stake_sym(marked_one<T>(a, slot, side, f));
+    let whole: @(portion<T>(a, slot, f, side) === z) = logical::sym<HeapStake>(marked_one<T>(a, slot, side, f));
     let run =
         Holding::exchange(claim, z, exchanges_equal<Heap>(portion<T>(a, slot, f, side), z, whole));
     let g: Grants<T, a, 1, f> = Grants::of_run(
@@ -3434,7 +3421,7 @@ fn direct_receipt<a: Loc, n: Nat, al: Nat, from: AllocId>(
             exchanges_equal<Heap>(
                 token(a.addr().blk, n, al),
                 record(w),
-                stake_sym(record_direct(w, a, n, al, from, own, _, _, _)),
+                logical::sym<HeapStake>(record_direct(w, a, n, al, from, own, _, _, _)),
             ),
         );
     let birth = born_as(born, w.root, w.width, w.al, w.from, _, _);
@@ -3463,13 +3450,13 @@ fn take_in<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>) -> 
     )
 {
     let (born, whole, start) = adopt<HeapStake, Heap>(a, n, al, from, hborn(a.addr().blk, n, al), f)
-        # (stake_sym(Heap::born_at(a.addr().blk, n, al)));
+        # (logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)));
     let (mine, claim) = Holding::split(
         token(a.addr().blk, n, al),
         fill(a.addr(), n, al, Carve::Raw),
         whole,
     )
-        # (stake_sym(born_is(a, n, al, start)));
+        # (logical::sym<HeapStake>(born_is(a, n, al, start)));
     let b: Bytes<a, n> = Bytes {
         al: al,
         power,
@@ -3547,9 +3534,9 @@ fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>)
         );
     let (j, jt, whole) = Holding::join(mine, bytes);
     let begins: @(a.addr().off === 0) = begins_as(w.root, a, root_is, start);
-    let is: @(j === hborn(a.addr().blk, n, al)) = stake_trans(jt, born_is(a, n, al, begins));
+    let is: @(j === hborn(a.addr().blk, n, al)) = logical::trans<HeapStake>(jt, born_is(a, n, al, begins));
     let born_as: @(j === <Heap as Corp>::born(Addr { blk: a.addr().blk, off: 0 }, n, al)) =
-        stake_trans(is, stake_sym(Heap::born_at(a.addr().blk, n, al)));
+        logical::trans<HeapStake>(is, logical::sym<HeapStake>(Heap::born_at(a.addr().blk, n, al)));
     let made = born_clean(a.addr().blk, n, al);
     let clean: @(corp::clean_on_return<Heap>(a.addr().blk, j)) = prove!(_)
         by |g: Goal| g.substitute().check();
@@ -3678,7 +3665,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             >(cover);
         let x: HeapStake = fill(a.addr(), n, al, Carve::Raw);
         let (own, none) = Holding::split(x, <HeapStake as Charter>::empty(), claim)
-            # (stake_sym(<HeapStake as Charter>::unit(x)));
+            # (logical::sym<HeapStake>(<HeapStake as Charter>::unit(x)));
         let b: Bytes<a, n> = Bytes {
             al: al,
             power: power,
@@ -3726,7 +3713,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             >(cover);
         let x: HeapStake = fill(a.addr(), n, al, Carve::Raw);
         let (j, joined, whole) = Holding::join(claim, none);
-        let same: @(j === x) = stake_trans(joined, <HeapStake as Charter>::unit(x));
+        let same: @(j === x) = logical::trans<HeapStake>(joined, <HeapStake as Charter>::unit(x));
         let own = Holding::exchange(whole, x, exchanges_equal<Heap>(j, x, same));
         let b: Bytes<a, n> = Bytes {
             al: al,
@@ -9783,7 +9770,7 @@ logic fn carved_rest(
     let whole: @(carved(a, n, al, sz, cnt, r, rest) === hjoin(r, hjoin(under, rest))) =
         carved_is(a, n, al, sz, cnt, r, rest);
     let turned: @(carved(a, n, al, sz, cnt, r, rest) === hjoin(hjoin(under, rest), r)) =
-        stake_trans(whole, hcomm(r, hjoin(under, rest)));
+        logical::trans<HeapStake>(whole, hcomm(r, hjoin(under, rest)));
     let books: @(agrees(v, hjoin(hjoin(under, rest), r))) =
         logical::subst(turned, |q: HeapStake| agrees(v, q), h);
     agrees_drop(v, hjoin(under, rest), r, books)
@@ -12827,9 +12814,9 @@ logic fn carve_exchange<T: ?Discard>(
                     carved(a, n, al, layout_size<T>(), len(slots), r, rest)
                         === hjoin(hjoin(r, under), rest)
                 ) =
-                    stake_trans(
+                    logical::trans<HeapStake>(
                         carved_is(a, n, al, layout_size<T>(), len(slots), r, rest),
-                        stake_sym(hassoc(r, under, rest)),
+                        logical::sym<HeapStake>(hassoc(r, under, rest)),
                     );
                 logical::subst(same, |q: HeapStake| hbooks(v, q), cut)
             },
@@ -12889,9 +12876,9 @@ logic fn restore_exchange<T: ?Discard>(
                     hjoin(hjoin(r, under), rest)
                         === carved(a, n, al, layout_size<T>(), len(slots), r, rest)
                 ) =
-                    stake_trans(
+                    logical::trans<HeapStake>(
                         hassoc(r, under, rest),
-                        stake_sym(carved_is(a, n, al, layout_size<T>(), len(slots), r, rest)),
+                        logical::sym<HeapStake>(carved_is(a, n, al, layout_size<T>(), len(slots), r, rest)),
                     );
                 let cut = logical::subst(same, |q: HeapStake| hbooks(v, q), h);
                 hrestore(
@@ -12923,7 +12910,7 @@ logic fn restore_exchange<T: ?Discard>(
             first,
         );
     logical::subst(
-        stake_sym(whole),
+        logical::sym<HeapStake>(whole),
         |q: HeapStake| exchanges<Heap>(q, fill(a.addr(), n, al, Carve::Raw)),
         done,
     )
@@ -13851,7 +13838,7 @@ logic fn marked_split<T: ?Discard>(
         run_part<T>(a, append(left, right), append(marks, tail), f)
             === hjoin(run_part<T>(a, left, marks, f), run_part<T>(a.elem<T>(k), right, tail, f))
     ) = prove!(_) by |g: Goal| g.substitute().check();
-    stake_trans(
+    logical::trans<HeapStake>(
         marked_eq<T>(
             a,
             f,
@@ -13972,7 +13959,7 @@ logic fn marked_focus<T: ?Discard>(
         );
     let split: @(run_part<T>(a, xs, sides, f) === hjoin(start, hjoin(hit, end))) =
         logical::subst(rest, |q: HeapStake| run_part<T>(a, xs, sides, f) === hjoin(start, q), cut2);
-    let found = stake_trans(split, focus_join(start, hit, end));
+    let found = logical::trans<HeapStake>(split, focus_join(start, hit, end));
     prove!(_) by |g: Goal| g.open(names!(marked_frame)).check()
 }
 

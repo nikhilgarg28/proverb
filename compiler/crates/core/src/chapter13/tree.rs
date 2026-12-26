@@ -35,10 +35,18 @@ pub fn lam(domain: Tm, body: Tm) -> Tm {
     }
 }
 
+/// A constant at the caller's level expressions.
+pub fn at_levels(name: &str, levels: impl Into<Vec<crate::proof_kernel::Level>>) -> Tm {
+    Tm::Const {
+        name: name.to_owned(),
+        levels: levels.into(),
+    }
+}
+
 pub fn c(name: &str, levels: &[u32]) -> Tm {
     Tm::Const {
         name: name.to_string(),
-        levels: levels.to_vec(),
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 
@@ -64,9 +72,12 @@ pub fn bool_ty() -> Tm {
 /// A closed kernel term as a term of the logic.
 pub fn embed(t: &Term) -> Tm {
     match t {
-        Term::Sort { level } => Tm::Sort { u: *level },
+        Term::Sort { level } => Tm::Sort { u: level.clone() },
         Term::Bound { index } => Tm::Bound { i: *index },
-        Term::Constant { name, levels } => c(name, levels),
+        Term::Constant { name, levels } => Tm::Const {
+            name: name.clone(),
+            levels: levels.clone(),
+        },
         Term::App { r#fn, arg } => app(embed(r#fn), embed(arg)),
         Term::Lam { domain, body } => Tm::Lam {
             domain: Arc::new(embed(domain)),
@@ -352,7 +363,7 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {
-    app(c("List", &[]), e)
+    app(c("List", &[1]), e)
 }
 
 /// `len E xs`.
@@ -380,9 +391,9 @@ pub fn array_ty(e: Tm, n: Tm) -> Tm {
 /// (`Kernel.array`).
 pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
     let n = nat(xs.len() as u128);
-    let nil = app(c("List.Nil", &[]), e.clone());
+    let nil = app(c("List.Nil", &[1]), e.clone());
     let list = xs.into_iter().rev().fold(nil, |rest, x| {
-        apps(c("List.Cons", &[]), [e.clone(), x, rest])
+        apps(c("List.Cons", &[1]), [e.clone(), x, rest])
     });
     let length = apps(c("Eq.refl", &[1]), [c("Nat", &[]), n.clone()]);
     array_mk(e, n, list, length)
@@ -482,10 +493,10 @@ pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
 pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
     let (le, lm) = (list_ty(e.clone()), list_ty(m.clone()));
     let motive = lam(le.clone(), lm.clone());
-    let nil = app(c("List.Nil", &[]), m.clone());
-    let step = apps(c("List.Cons", &[]), [m, app(f, bound(2)), bound(0)]);
+    let nil = app(c("List.Nil", &[1]), m.clone());
+    let step = apps(c("List.Cons", &[1]), [m, app(f, bound(2)), bound(0)]);
     let step = lam(e.clone(), lam(le, lam(lm, step)));
-    apps(c("List.rec", &[1]), [e, motive, nil, step, xs])
+    apps(c("List.rec", &[1, 1]), [e, motive, nil, step, xs])
 }
 
 // The walks of a tree, as the store's walks are of an id ([`super::terms`]).

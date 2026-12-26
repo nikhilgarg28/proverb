@@ -1414,7 +1414,7 @@ def nestedProofModelCases : List TraitCase :=
     { name := "Indexed", plain := true
       fields := [("n", .logical (.ty (c "Nat"))), ("one", .named "Maybe" [cell] [] []), ("all", .array cell (.lit 2))] }
   let indexedModel := modelInductive "IndexedM"
-    [.constant "Nat" [], .constant "MaybeCellM" [], .app (.constant "List" []) (.constant "Cell2M" [])]
+    [.constant "Nat" [], .constant "MaybeCellM" [], .app (.constant "List" [1]) (.constant "Cell2M" [])]
   let case (T : Ty) (M rhs : KTm) (expect name : String) : TraitCase :=
     { proofFieldModel T M rhs expect name with
       structs := [agreeDecl, cell2Decl, indexed], enums := [maybe]
@@ -4356,14 +4356,14 @@ def extCases : List TraitCase :=
      (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
        (.pi (.pi (.bound 3) (eq (.bound 3) (apps (.bound 2) [.bound 0]) (apps (.bound 1) [.bound 0])))
          (eq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1)))))))
-     (c "funext") "ok",
+     (c "funext" [1,1]) "ok",
    -- `fun x => x` and itself, pointwise by `Eq.refl`
    case "funext applies to a pointwise proof" (eq (.pi nat nat) (.lam nat (.bound 0)) (.lam nat (.bound 0)))
-     (apps (c "funext") [nat, nat, .lam nat (.bound 0), .lam nat (.bound 0),
+     (apps (c "funext" [1,1]) [nat, nat, .lam nat (.bound 0), .lam nat (.bound 0),
        .lam nat (apps (c "Eq.refl" [1]) [nat, .bound 0])]) "ok",
    case "funext is for functions between types, not between universes"
      (eq (.pi (.sort 1) (.sort 1)) (.lam (.sort 1) (.bound 0)) (.lam (.sort 1) (.bound 0)))
-     (apps (c "funext") [.sort 1, .sort 1, .lam (.sort 1) (.bound 0), .lam (.sort 1) (.bound 0),
+     (apps (c "funext" [1,1]) [.sort 1, .sort 1, .lam (.sort 1) (.bound 0), .lam (.sort 1) (.bound 0),
        .lam (.sort 1) (apps (c "Eq.refl" [2]) [.sort 1, .bound 0])]) "core.check.join"]
 
 /-! ## Declared propositions (RFC 0070, `core.decl.prop`) -/

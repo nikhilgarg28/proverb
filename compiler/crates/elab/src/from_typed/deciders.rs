@@ -182,7 +182,7 @@ mod tests {
         let fun = |body: TmTree| lam(named("Nat"), lam(positive(0), body));
         let ble = apps(named("Nat.ble"), [bound(1), nine.clone()]);
         let by = |lemma: &str| apps(named(lemma), [bound(2), nine.clone(), bound(0)]);
-        let sort = TmTree::Sort { u: 0 };
+        let sort = TmTree::Sort { u: 0.into() };
         let not = |p: TmTree| arrow(p, named("False"));
         let definitions = [
             (
@@ -218,6 +218,7 @@ mod tests {
             program
                 .definitions
                 .push(proverb_core::proof_kernel::Definition {
+                    level_params: 0,
                     name: name.into(),
                     r#type: lower(&ty),
                     value: lower(&value),

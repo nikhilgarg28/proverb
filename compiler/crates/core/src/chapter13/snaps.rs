@@ -223,10 +223,15 @@ impl SnapDecl {
             });
             fields.push(ts);
         }
-        let sort = mk::sort(st, 1);
+        let level = fields
+            .iter()
+            .flatten()
+            .try_fold(1, |u, &(_, v)| st.level_max(u, v))?;
+        let sort = mk::sort(st, level);
         let r#type = close(st, mk::pi, &params, sort);
         Ok(Declared {
             inductive: Inductive {
+                level_params: 0,
                 name: self.type_name(),
                 params: params.len() as u32,
                 r#type: shared(st, r#type),
@@ -430,7 +435,7 @@ pub fn recursor_type(
 ) -> Result<Tm, String> {
     let rec = Term::Constant {
         name: rec.to_string(),
-        levels: vec![u],
+        levels: vec![u.into()],
     };
     let checked = env.with_store(st, |env| env.infer(rec))?;
     stored::intern(st, checked.type_()).map(super::terms::TmId)
@@ -523,6 +528,7 @@ fn shared(st: &Store, t: Tm) -> SharedTerm {
 
 fn definition(st: &Store, name: String, r#type: Tm, value: Tm) -> Definition {
     Definition {
+        level_params: 0,
         name,
         r#type: shared(st, r#type),
         value: shared(st, value),

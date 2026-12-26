@@ -290,12 +290,12 @@ pub struct Rec {
 // The footprint of an old record is needed even when the next write has
 // a different type. Only this module may supply the width to the constructor.
 #[attr(Lang { item: "typed.record.mk" })]
-logic fn pack_record<T: Logical + Copy>(v: T, copyable: bool, width: Nat) -> Rec {
+logic fn pack_record<T: ?Discard>(v: Snap<T>, copyable: bool, width: Nat) -> Rec {
     ..
 }
 
 pub logic fn rec_of<T: ?Discard>(v: Snap<T>, copyable: bool) -> Rec {
-    pack_record<Snap<T>>(v, copyable, layout_size<T>())
+    pack_record<T>(v, copyable, layout_size<T>())
 }
 
 pub logic fn record_width<T: ?Discard>(v: Snap<T>, cp: bool) -> @(

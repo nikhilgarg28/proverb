@@ -7,7 +7,7 @@ Every assembled term remains subject to the independent kernel check. -/
 namespace Proverb.LogicalEnumElimination
 abbrev Term := ProofKernel.Term
 private def c (name : String) : Term := .constant name []
-private def cu (name : String) (levels : List Nat) : Term := .constant name levels
+private def cu (name : String) (levels : List ProofKernel.Univ) : Term := .constant name levels
 private def apps (f : Term) (xs : List Term) : Term := xs.foldl .app f
 private def shift := RuntimeModel.shift
 private def unit : Term := cu "PUnit" [1]

@@ -449,8 +449,8 @@ pub(super) fn written(
     Ok(Some(Opening {
         call,
         body,
-        ty: Some(Term::Sort { u: 0 }),
-        level: 1,
+        ty: Some(Term::Sort { u: 0.into() }),
+        level: 1.into(),
         proof,
     }))
 }
@@ -478,7 +478,7 @@ pub(super) fn logical(
                 call: up(&step.call),
                 body: up(&step.body),
                 ty: step.ty.as_ref().map(up),
-                level: step.level,
+                level: step.level.clone(),
                 proof: up(&step.proof),
             };
             step.open(&arg)

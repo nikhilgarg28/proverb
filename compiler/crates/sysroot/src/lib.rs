@@ -820,9 +820,10 @@ mod tests {
             };
             for (name, after) in [("First", None), ("Second", Some("first"))] {
                 p.inductives.push(Inductive {
+                    level_params: 0,
                     name: name.into(),
                     params: 0,
-                    r#type: Term::Sort { level: 1 }.into(),
+                    r#type: Term::Sort { level: 1.into() }.into(),
                     ctors: vec![],
                     after: after.map(str::to_owned),
                 });

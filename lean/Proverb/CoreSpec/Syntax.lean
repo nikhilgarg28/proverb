@@ -431,6 +431,7 @@ instance {Tm LT : Type} : Coe String (Bound Tm LT) := âŸ¨fun trait => { trait }â
 /-- A type parameter with the traits that bound it, or a const parameter
 (`core.syntax.const`). -/
 structure TyParam (Tm LT : Type) where
+  anyLevel : Bool := false
   name : String
   /-- `const name: usize`, whose argument is a number. It has no bounds and
   none of the marks below. -/

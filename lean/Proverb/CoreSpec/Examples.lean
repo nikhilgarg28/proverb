@@ -109,6 +109,7 @@ def decls : Decls String LTy where
     | .fn "sink", _ => some sinkSig
     | .fn "both", _ => some bothSig
     | _, _ => none
+  levelsOk _ _ _ := True
   memberBounds _ := True
   erasable _ := False
   implements _ _ := False
@@ -182,7 +183,7 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨True.intro, rfl, rfl, True.intro, rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -470,7 +471,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨True.intro, rfl, rfl, True.intro, rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -593,7 +594,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨True.intro, rfl, rfl, True.intro, rfl, IndicesOk.nil, by simp [bothSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all

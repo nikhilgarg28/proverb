@@ -225,9 +225,71 @@ def leaf (tag : UInt32) (n : Nat) : M UInt32 := do
 def constantIn (name levels : UInt32) : Bool :=
   name.toNat < nearSyms && levels.toNat < nearLists
 
-def constant (name : String) (levels : List Nat) : M UInt32 := do
+/-- The high payload bit distinguishes a list of (parameter, offset)
+pairs preceded by a constant lower bound from an immediate number. -/
+def symbolic : Nat := 2 ^ 27
+
+/-- Bound expansion into nested maxima and successors, including on
+damaged input. This is the depth limit in the Rust reader. -/
+private def maxLevelDepth : Nat := 1024
+
+def readLevel (s : Store) (u : Nat) : Option Univ := do
+  if u < symbolic then return .num u
+  guard (u < 2 * symbolic)
+  let w ← s.lists[u - symbolic]?
+  guard (w.size ≥ 3 && w.size % 2 == 1)
+  let least := w[0]!.toNat
+  guard (least < symbolic)
+  let mut result : Option Univ := if least == 0 then none else some (.num least)
+  let mut next := 0
+  for i in [1:w.size:2] do
+    let p := w[i]!.toNat
+    let k := w[i+1]!.toNat
+    guard (next ≤ p && p < 4294967295 && k + w.size / 2 ≤ maxLevelDepth && (least == 0 || least > k+1))
+    next := p+1
+    let x := Nat.repeat Univ.succ k (.param p)
+    result := some (result.elim x (fun a => .max a x))
+  result
+
+private def parts (u : Nat) : M (Nat × List (Nat × Nat)) := do
+  if u < symbolic then return (u, [])
+  let w := (← get).lists[u - symbolic]!
+  let mut xs := []
+  for i in [1:w.size:2] do
+    xs := (w[i]!.toNat, w[i+1]!.toNat) :: xs
+  return (w[0]!.toNat, xs)
+
+private def normal (least : Nat) (xs : List (Nat × Nat)) : M Nat := do
+  if least ≥ symbolic then throw "universe level overflow"
+  if xs.isEmpty then return least
+  let mut w := #[(0 : UInt32)]
+  let mut lower := least
+  for (p,k) in xs.mergeSort (fun a b => decide (a.1 < b.1 ∨ (a.1 = b.1 ∧ a.2 ≤ b.2))) do
+    if p ≥ 4294967295 || k ≥ symbolic then throw "universe level overflow"
+    if k+1 ≥ lower then lower := 0
+    if w.size > 1 && w[w.size-2]! == p.toUInt32 then
+      w := w.set! (w.size-1) k.toUInt32
+    else w := (w.push p.toUInt32).push k.toUInt32
+  for i in [2:w.size:2] do
+    if w[i]!.toNat + w.size / 2 > maxLevelDepth then throw "universe level overflow"
+  let l ← list (w.set! 0 lower.toUInt32)
+  if l.toNat ≥ symbolic then throw "too many level lists"
+  return symbolic + l.toNat
+
+def levelWord : Univ → M Nat
+  | .num n => normal n []
+  | .param p => normal 0 [(p,0)]
+  | .succ u => do
+    let (n,xs) ← parts (← levelWord u)
+    normal (n+1) (xs.map fun (p,k) => (p,k+1))
+  | .max a b => do
+    let (n,xs) ← parts (← levelWord a)
+    let (m,ys) ← parts (← levelWord b)
+    normal (max n m) (xs ++ ys)
+
+def constant (name : String) (levels : List Univ) : M UInt32 := do
   let n ← sym name
-  let l ← list (← levels.toArray.mapM word)
+  let l ← list (← levels.toArray.mapM (fun u => do word (← levelWord u)))
   if constantIn n l then leaf tagConstant (n.toNat * nearLists + l.toNat)
   else mk tagFarConstant #[n, l]
 
@@ -250,7 +312,7 @@ def spine : Term → M (UInt32 × Array UInt32)
   | .app f x => do
     let (function, args) ← spine f
     pure (function, args.push (← call (← spine x)))
-  | .sort l => do pure (← leaf tagSort l, #[])
+  | .sort l => do pure (← leaf tagSort (← levelWord l), #[])
   | .bound i => do pure (← leaf tagBound i, #[])
   | .constant name levels => do pure (← constant name levels, #[])
   | .lam d b => do
@@ -268,10 +330,12 @@ def spine : Term → M (UInt32 × Array UInt32)
 def intern (t : Term) : M UInt32 := do call (← spine t)
 
 /-- The constant that a leaf or a node is. -/
-def constantOf (s : Store) (name levels : UInt32) : Option (String × List Nat) := do
-  pure (← s.names[name.toNat]?, (← s.lists[levels.toNat]?).toList.map UInt32.toNat)
+def constantOf (s : Store) (name levels : UInt32) : Option (String × List Univ) := do
+  let ls ← s.lists[levels.toNat]?
+  guard (ls.all fun u => u.toNat < symbolic + levels.toNat)
+  pure (← s.names[name.toNat]?, ← ls.toList.mapM (fun u => readLevel s u.toNat))
 
-def nearConstant (s : Store) (id : UInt32) : Option (String × List Nat) :=
+def nearConstant (s : Store) (id : UInt32) : Option (String × List Univ) :=
   constantOf s (payload id / nearLists.toUInt32) (payload id % nearLists.toUInt32)
 
 def digitsOf (s : Store) (id : UInt32) : Option String :=
@@ -285,7 +349,7 @@ def unfoldF (s : Store) : Nat → UInt32 → Option Term
   | fuel + 1, id =>
     if isLeaf id then
       let kind := kindOf id
-      if kind == tagSort then some (.sort (payload id).toNat)
+      if kind == tagSort then (readLevel s (payload id).toNat).map Term.sort
       else if kind == tagBound then some (.bound (payload id).toNat)
       else if kind == tagConstant then (nearConstant s id).map fun (n, ls) => .constant n ls
       else if kind == tagNat then (digitsOf s id).map .nat
@@ -317,7 +381,8 @@ def Store.has (s : Store) (sort : NodeSort) (id : UInt32) : Bool :=
     let name (i : UInt32) := i.toNat < s.names.size
     let kind := kindOf id
     sort == .term &&
-      if kind == tagSort || kind == tagBound || kind == tagHole then true
+      if kind == tagSort then (readLevel s n.toNat).isSome
+      else if kind == tagBound || kind == tagHole then true
       else if kind == tagConstant then (nearConstant s id).isSome
       else if kind == tagNat then
         n % 2 == 0 || match s.names[(n / 2).toNat]? with
@@ -356,7 +421,7 @@ def write (s : Store) : ByteArray :=
   let nameBytes := names.foldl (· ++ ·) ByteArray.empty
   let items := s.lists.foldl (· ++ ·) #[]
   let words := s.nodes.foldl (fun out n => out ++ n.words) #[]
-  let sizes := #[names.size, nameBytes.size, s.lists.size, items.size, words.size]
+  let sizes := #[names.size, nameBytes.size, s.lists.size, items.size, words.size, 2]
   let out := putWords .empty (sizes.map Nat.toUInt32)
   let out := putWords out (endsOf (names.map ByteArray.size))
   let out := pad16 (out ++ nameBytes)
@@ -427,7 +492,7 @@ def check (s : Store) (n : Node) : Except String Unit := do
       | .ids sort => ((ids o).map (·.all (s.has sort))).getD false
     if !ok then throw "a node's operand is out of range"
   let oneForm :=
-    if n.tag == tagFarConstant then !constantIn n.operands[0]! n.operands[1]!
+    if n.tag == tagFarConstant then (constantOf s n.operands[0]! n.operands[1]!).isSome && !constantIn n.operands[0]! n.operands[1]!
     else if n.tag == tagCases then !((ids n.operands[2]!).getD #[]).isEmpty
     else if kindOf n.tag == tagApp then
       n.operands.size > 1 && kindOf n.operands[0]! != tagApp
@@ -439,10 +504,11 @@ def check (s : Store) (n : Node) : Except String Unit := do
 `Store::read` accepts. -/
 def read (file : ByteArray) : Except String Store := do
   let reading : Reader Store := do
-    let sizes ← nextWords file 5
+    let sizes ← nextWords file 6
     let size (i : Nat) := sizes[i]!.toNat
     if size 0 > smallNumerals || size 4 % 2 != 0 || size 4 / 2 > payloads then
       throw "the store's sizes are out of range"
+    unless size 5 == 2 do throw "unsupported term store version"
     let ends ← nextWords file (size 0)
     let bytes ← nextBytes file (size 1)
     let mut st : Store := {}

@@ -32,6 +32,7 @@ structure Ctor where
 
 /-- As `ProofKernel.Inductive`. -/
 structure Inductive where
+  levelParams? : Option Nat := none
   name : String
   params : Nat
   type : Id
@@ -42,6 +43,7 @@ structure Inductive where
 /-- What the compiler's kernel accepted while it checked `at`: a closed term
 at a closed type. An equality is its proof by reflexivity. -/
 structure Judgement where
+  levelParams? : Option Nat := none
   «at» : String
   term : Id
   type : Id
@@ -49,6 +51,7 @@ structure Judgement where
 
 /-- As `ProofKernel.Definition`. -/
 structure Definition where
+  levelParams? : Option Nat := none
   name : String
   type : Id
   value : Id
@@ -98,12 +101,15 @@ partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr :=
   if let some e := (← get).terms.find? id then return e
   unless s.has .term id do throw s!"the store has no term {id}"
   let other {α} : Translate α := throw s!"the term {id} is not a kernel term"
-  let constant (c : Option (String × List Nat)) : Translate Expr := do
+  let constant (c : Option (String × List Univ)) : Translate Expr := do
     let some (name, levels) := c | other
-    if let some e := (← get).same.find? name then return e
+    if levels.isEmpty then
+      if let some e := (← get).same.find? name then return e
     names.constant name levels
   let e ←
-    if kindOf id == tagSort then pure (.sort (level (payload id).toNat))
+    if kindOf id == tagSort then do
+      let some u := readLevel s (payload id).toNat | other
+      pure (.sort (← u.toLevel names.scope))
     else if kindOf id == tagBound then pure (.bvar (payload id).toNat)
     else if kindOf id == tagConstant then constant (nearConstant s id)
     else if kindOf id == tagNat then
@@ -176,25 +182,27 @@ def limit : USize := 2000000
 /-- `A.define`, limited, as a task. The heartbeats of a thread add up, so
 each check has its own thread. `inline` checks the terms with their `let`s
 inlined. -/
-def limited (A : Admitted) (name : String) (opaqueBody inline : Bool) (type value : Expr) :
+def limited (A : Admitted) (name : String) (opaqueBody inline : Bool) (type value : Expr) (arity : Nat := 0) :
     Task (Except String Admitted) :=
   Task.spawn (prio := .dedicated) fun _ =>
     let (type, value) := if inline then (inlineLets type, inlineLets value) else (type, value)
-    A.define name type value opaqueBody (.regular (height A.env value)) limit
+    A.define name type value opaqueBody (.regular (height A.env value)) limit arity
 
 /-- Adds a definition. Lean's kernel compares two numerals at once only where
 no variable stands for one, and counts down from them otherwise. So a proof
 that names `2 ^ 128` by a `let` can run out of time, and is then checked with
 its `let`s inlined, which is the same proof. -/
 def define (s : Store) (A : Admitted) (d : Definition) : Translate Admitted := do
-  let type ← expression s A.names d.type
-  let value ← expression s A.names d.value
-  let B ← match (limited A d.name d.opaqueBody false type value).get with
+  let arity := d.levelParams?.getD 0
+  let names := { A.names with scope := arity }
+  let type ← expression s names d.type
+  let value ← expression s names d.value
+  let B ← match (limited A d.name d.opaqueBody false type value arity).get with
     | .error e =>
       if e != outOfTime then throw e
-      (limited A d.name d.opaqueBody true type value).get
+      (limited A d.name d.opaqueBody true type value arity).get
     | .ok B => pure B
-  unless d.opaqueBody do
+  unless d.opaqueBody || arity != 0 do
     let e ← B.names.constant d.name []
     modify fun s => match s.bodies.find? (type, value) with
       | some first => { s with same := s.same.insert d.name first }
@@ -211,9 +219,9 @@ def judge (s : Store) (A : Admitted) (js : Array Judgement) : Translate (List St
   for start in [0 : js.size : together] do
     let here := js.extract start (start + together)
     let tasks ← here.mapM fun j => do
-      let type ← expression s A.names j.type
-      let term ← expression s A.names j.term
-      return (j.at, limited A "judgement" true true type term)
+      let type ← expression s { A.names with scope := j.levelParams?.getD 0 } j.type
+      let term ← expression s { A.names with scope := j.levelParams?.getD 0 } j.term
+      return (j.at, limited A "judgement" true true type term (j.levelParams?.getD 0))
     for (at_, task) in tasks do
       if let .error e := task.get then
         if e != outOfTime then throw s!"a judgement of `{at_}`: {e}"
@@ -222,9 +230,10 @@ def judge (s : Store) (A : Admitted) (js : Array Judgement) : Translate (List St
 
 def induct (s : Store) (reserved : List String) (A : Admitted) (i : Inductive) :
     Translate Admitted := do
-  let type ← expression s A.names i.type
-  let ctors ← i.ctors.mapM fun c => return (c.name, ← expression s (A.inside i.name) c.type)
-  A.induct reserved i.name i.params type ctors
+  let arity := i.levelParams?.getD 0
+  let type ← expression s { A.names with scope := arity } i.type
+  let ctors ← i.ctors.mapM fun c => return (c.name, ← expression s (A.inside i.name arity) c.type)
+  A.induct reserved i.name i.params type ctors arity
 
 /-- Every declaration in order, as `ProofKernel.admitted` orders them: an
 inductive declaration comes after the definition it names, or before all of

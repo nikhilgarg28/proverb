@@ -458,6 +458,9 @@ pub struct PermDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
+    /// Whether Self is Logical directly or through a supertrait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
     pub type_params: Vec<TyParam>,
     /// Its opaque index parameters (`trait Tagged<by: AllocId>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

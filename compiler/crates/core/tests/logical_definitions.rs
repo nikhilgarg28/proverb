@@ -14,6 +14,7 @@ fn extending_an_environment_preserves_the_original_certificate_snapshot() {
     assert!(original.belongs_to(&env));
     let mut extended = env
         .with_definition(Definition {
+            level_params: 0,
             name: "law".into(),
             r#type: c("True").into(),
             value: c("True.intro").into(),
@@ -28,6 +29,7 @@ fn extending_an_environment_preserves_the_original_certificate_snapshot() {
     assert!(
         extended
             .with_definition(Definition {
+                level_params: 0,
                 name: "bad".into(),
                 r#type: c("False").into(),
                 value: c("law").into(),
@@ -43,6 +45,7 @@ fn extending_an_environment_preserves_the_original_certificate_snapshot() {
 #[test]
 fn extending_cannot_replace_a_definition_or_assume_the_new_one() {
     let definition = Definition {
+        level_params: 0,
         name: "law".into(),
         r#type: c("True").into(),
         value: c("True.intro").into(),
@@ -53,6 +56,7 @@ fn extending_cannot_replace_a_definition_or_assume_the_new_one() {
     let env = CheckedLogicEnv::new(vec![]).unwrap();
     assert!(
         env.with_definition(Definition {
+            level_params: 0,
             name: "law".into(),
             r#type: c("False").into(),
             value: c("law").into(),
@@ -76,6 +80,7 @@ fn source_comparison_preserves_names_without_changing_kernel_conversion() {
         }
     }
     let definition = Definition {
+        level_params: 0,
         name: "identity".into(),
         r#type: Term::Pi {
             domain: Box::new(c("Nat")),
@@ -96,7 +101,7 @@ fn source_comparison_preserves_names_without_changing_kernel_conversion() {
                 app(
                     Term::Constant {
                         name: "Eq".into(),
-                        levels: vec![1],
+                        levels: vec![1.into()],
                     },
                     c("Nat"),
                 ),
@@ -109,7 +114,7 @@ fn source_comparison_preserves_names_without_changing_kernel_conversion() {
         app(
             Term::Constant {
                 name: "Eq.refl".into(),
-                levels: vec![1],
+                levels: vec![1.into()],
             },
             c("Nat"),
         ),
@@ -194,8 +199,9 @@ fn explicit_unfolding_reads_a_checked_body_on_first_use_and_respects_opacity() {
     for opaque_body in [false, true] {
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
         let definition = Definition {
+            level_params: 0,
             name: "predicate".into(),
-            r#type: Term::Sort { level: 0 }.into(),
+            r#type: Term::Sort { level: 0.into() }.into(),
             value: c("True").into(),
             opaque_body,
         };
@@ -228,12 +234,14 @@ fn explicit_unfolding_preserves_argument_order_and_stops_at_the_next_definition(
     };
     let mut env = CheckedLogicEnv::new(vec![
         Definition {
+            level_params: 0,
             name: "zero".into(),
             r#type: c("Nat").into(),
             value: Term::Nat { value: "0".into() }.into(),
             opaque_body: false,
         },
         Definition {
+            level_params: 0,
             name: "first".into(),
             r#type: pi(pi(c("Nat"))).into(),
             value: lam(lam(Term::Bound { index: 1 })).into(),

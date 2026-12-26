@@ -180,9 +180,10 @@ fn library_definitions_are_rebound_after_client_inductives() {
     let mut st = Store::over_sealed(std::sync::Arc::new(st));
     let mut client = c::Program::default();
     client.inductives.push(Inductive {
+        level_params: 0,
         name: "ClientOnly".into(),
         params: 0,
-        r#type: Term::Sort { level: 1 }.into(),
+        r#type: Term::Sort { level: 1.into() }.into(),
         ctors: vec![],
         after: None,
     });
@@ -269,6 +270,7 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
     let mut local = read(&mut st, two_bool_functions());
     let term = |name| lower_closed(&constant(name, &[])).unwrap();
     local.definitions.push(Definition {
+        level_params: 0,
         name: "hidden".into(),
         r#type: term("Bool"),
         value: term("Bool.true"),
@@ -322,6 +324,7 @@ fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
     let first = p.definitions.len();
     for name in ["hidden", "tail"] {
         p.definitions.push(Definition {
+            level_params: 0,
             name: name.into(),
             r#type: term("Bool"),
             value: term("Bool.true"),
@@ -800,6 +803,7 @@ fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
         let mut current = read(&mut st, p.clone());
         for (name, value) in [("strategy", finds), ("other", other)] {
             current.definitions.push(Definition {
+                level_params: 0,
                 name: name.into(),
                 r#type: term("Bool"),
                 value: truth(value),
@@ -857,6 +861,7 @@ fn opaque_edits_preserve_later_judgments_only_under_the_same_visible_prefix() {
             ("last", "third", false),
         ] {
             p.definitions.push(Definition {
+                level_params: 0,
                 name: name.into(),
                 r#type: term("Bool"),
                 value: term(value),
@@ -897,6 +902,7 @@ fn a_visible_logic_edit_invalidates_the_remaining_suffix() {
     let mut session = c::check::Session::default();
     let term = |name| lower_closed(&constant(name, &[])).unwrap();
     let def = |name: &str, ty, value| Definition {
+        level_params: 0,
         name: name.into(),
         r#type: term(ty),
         value: term(value),
@@ -1040,6 +1046,7 @@ fn logic_left_by_elaboration_never_changes_the_verdict() {
     let local = read(&mut st, two_bool_functions());
     let term = |name| lower_closed(&constant(name, &[])).unwrap();
     let define = |name: &str, ty, value| Definition {
+        level_params: 0,
         name: name.into(),
         r#type: term(ty),
         value: term(value),
@@ -1192,8 +1199,9 @@ fn client_types_precede_checked_definitions_and_recheck_generated_names() {
     let mut base = c::Program::default();
     for name in ["Alias", "Color.rec", "Color.red"] {
         base.definitions.push(Definition {
+            level_params: 0,
             name: name.into(),
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             value: constant("Bool").into(),
             opaque_body: false,
         });
@@ -1207,9 +1215,10 @@ fn client_types_precede_checked_definitions_and_recheck_generated_names() {
         let mut st = Store::over_sealed(sealed.clone());
         let mut p = base.clone();
         p.inductives.push(Inductive {
+            level_params: 0,
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.red"),
                 r#type: Term::Pi {
@@ -1246,9 +1255,10 @@ fn a_checked_library_does_not_cover_the_primitives_of_its_client_obligations_or_
     let parent = std::sync::Arc::new(st);
     let mut client = c::Program::default();
     client.inductives.push(Inductive {
+        level_params: 0,
         name: "ClientOnly".into(),
         params: 0,
-        r#type: Term::Sort { level: 1 }.into(),
+        r#type: Term::Sort { level: 1.into() }.into(),
         ctors: vec![],
         after: None,
     });
@@ -1448,12 +1458,13 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
     let local = read(&mut st, two_bool_functions());
     let term = |name| lower_closed(&constant(name, &[])).unwrap();
     let define = |name: &str, r#type, value| Definition {
+        level_params: 0,
         name: name.into(),
         r#type,
         value: term(value),
         opaque_body: false,
     };
-    let sort = Term::Sort { level: 1 };
+    let sort = Term::Sort { level: 1.into() };
     let carrier = define("carrier", sort.clone().into(), "Bool");
     let no_type = define("carrier", term("Bool"), "Bool.true");
     let last = define("last", term("Bool"), "Bool.true");
@@ -1468,6 +1479,7 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
             levels: vec![],
         };
         p.inductives.push(Inductive {
+            level_params: 0,
             after: Some("carrier".into()),
             name: "Holder".into(),
             params: 0,

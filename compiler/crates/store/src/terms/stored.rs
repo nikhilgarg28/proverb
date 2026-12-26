@@ -23,7 +23,8 @@ use super::{Counts, Id, Info, Interned, List, Numeral, Sort, Store, Sym, near, t
 /// Where each line starts.
 const ALIGN: usize = 16;
 /// How many numbers are in the first.
-const SIZES: usize = 5;
+const SIZES: usize = 6;
+const VERSION: usize = 2;
 
 /// The lines of a file, read one after the other.
 struct Lines<'a> {
@@ -89,9 +90,12 @@ impl Store {
     pub fn read(file: &[u8]) -> Result<Store, String> {
         let mut lines = Lines { file, at: 0 };
         let sizes = lines.words(SIZES)?;
-        let [names, name_bytes, lists, items, words] = sizes[..] else {
+        let [names, name_bytes, lists, items, words, version] = sizes[..] else {
             unreachable!("as many as were read");
         };
+        if version as usize != VERSION {
+            return Err("unsupported term store version".into());
+        }
         if names > Numeral::SMALL || words % 2 != 0 || words / 2 > node::PAYLOADS {
             return Err("the store's sizes are out of range".into());
         }
@@ -177,7 +181,7 @@ impl Store {
                 Op::Bool => o <= 1,
                 Op::Id(sort) => is(o, sort),
                 Op::Sym => o < names,
-                Op::List => o < lists,
+                Op::List => o < lists && self.valid_levels(List(o)),
                 Op::Ids(sort) => o < lists && self.items(List(o)).iter().all(|&id| is(id, sort)),
             };
         });
@@ -244,6 +248,7 @@ impl Store {
             lists.len(),
             items.len(),
             words.len(),
+            VERSION,
         ];
         line(&bytes(&sizes.map(size)));
         line(&bytes(&ends(names.iter().map(|n| n.len()).collect())));

@@ -59,6 +59,7 @@ pub const NOT_BUILT: Code = Code(901);
 
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
+    TYPE_LEVEL,
     NOT_BUILT,
     PERMISSION_NOT_IN_SCOPE,
     NO_PERMISSION_AT_EXIT,
@@ -86,3 +87,6 @@ pub const ALL: &[Code] = &[
     NOT_AN_EQUALITY,
     NO_SNAPSHOT,
 ];
+
+/// A type argument above the level accepted by its declaration.
+pub const TYPE_LEVEL: Code = Code(336);

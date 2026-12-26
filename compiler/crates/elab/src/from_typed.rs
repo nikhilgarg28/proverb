@@ -83,6 +83,7 @@ mod strategy;
 mod telescope;
 mod term;
 mod trees;
+mod type_levels;
 mod unused;
 mod used_params;
 mod visit;
@@ -203,6 +204,8 @@ pub struct Env {
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: LayeredSet<String>,
+    /// Which parameters can vary in level, and which affect the result.
+    pub type_levels: LayeredMap<String, type_levels::Signature>,
     /// Proof-only aggregates containing a typed snapshot record, transitively.
     pub large_types: BTreeSet<String>,
     #[serde(default)]
@@ -707,6 +710,7 @@ impl Env {
         self.impl_members.freeze();
         self.impl_indices.freeze();
         self.runtime_params.freeze();
+        self.type_levels.freeze();
         self.used_params.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
@@ -939,7 +943,7 @@ impl Interface {
                 Some(s) => (x.clone(), self.supers[s].1.clone()),
                 None => {
                     let family = self.families.get(x).cloned();
-                    (x.clone(), family.unwrap_or(c::TmTree::Sort { u: 1 }))
+                    (x.clone(), family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
                 }
             })
             .collect()
@@ -1005,6 +1009,7 @@ pub const DROP: &str = "$drop";
 pub fn drop_sig() -> c::FnSig {
     c::FnSig {
         type_params: vec![c::TyParam {
+            any_level: false,
             name: "T".into(),
             r#const: false,
             bounds: vec![],
@@ -1355,6 +1360,7 @@ impl Env {
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
+            type_levels: LayeredMap::new(),
             large_types: BTreeSet::new(),
             semantic_access: BTreeSet::new(),
             semantic_traits: BTreeSet::new(),
@@ -1737,6 +1743,7 @@ impl Env {
                 }
             }
         }
+        type_levels::classify(&mut env.type_levels, decls);
         env.classify_records(&aggregates);
         // Only bodyless, erased rules on the primitive's record
         // can reuse their authority at a concrete semantic carrier.
@@ -2630,9 +2637,9 @@ impl LogicDef {
         d: &proverb_core::proof_kernel::Definition,
     ) -> Result<Vec<proverb_core::proof_kernel::Definition>, String> {
         let (result, arity) = if self.recursive {
-            (self.level, 0)
+            (self.level.into(), 0)
         } else if self.level == 0 {
-            (0, self.parameters.len())
+            (0.into(), self.parameters.len())
         } else {
             let mut result: &c::TmTree = &self.ty;
             for _ in 0..self.parameters.len() {
@@ -3176,6 +3183,7 @@ fn elaborate_with_reads(
         ..Types::new(env, d)
     };
     env.sees_declared(d)?;
+    type_levels::check(&env.type_levels, d)?;
     let name = d.path_of(d.path).to_string();
     // logic takes the witness of a bound on a parameter's model as a proof
     // parameter; nothing that runs does yet
@@ -3313,6 +3321,7 @@ fn elaborate_with_reads(
             };
             let value = lower(st, &def.value)?;
             let definition = proverb_core::proof_kernel::Definition {
+                level_params: env.function_slots(&name).len() as u32,
                 r#type: lower(st, &def.ty)?,
                 name,
                 value,
@@ -3327,6 +3336,7 @@ fn elaborate_with_reads(
                 let mut out = vec![];
                 for (name, ty, value) in &derived.parts {
                     out.push(proverb_core::proof_kernel::Definition {
+                        level_params: 0,
                         name: name.clone(),
                         r#type: lower(ty)?,
                         value: lower(value)?,
@@ -3552,6 +3562,8 @@ fn elaborate_with_reads(
                 })
                 .unwrap_or_default();
             let trait_decl = c::TraitDecl {
+                marked_params: vec![],
+                marked_assocs: vec![],
                 assoc_bounds,
                 supers,
                 super_dicts,
@@ -3636,6 +3648,7 @@ fn elaborate_with_reads(
                 };
                 for (name, ty, value) in made {
                     deciders.push(proverb_core::proof_kernel::Definition {
+                        level_params: 0,
                         name,
                         r#type: lower(&ty)?,
                         value: lower(&value)?,
@@ -3698,6 +3711,7 @@ fn elaborate_with_reads(
                     })
                 };
                 let witness = proverb_core::proof_kernel::Definition {
+                    level_params: 0,
                     name: format!("{name}.witness"),
                     r#type: lower(st, &ty)?,
                     value: lower(st, &value)?,
@@ -3904,7 +3918,9 @@ fn elaborate_with_reads(
             let ty = domains
                 .iter()
                 .rev()
-                .fold(c::TmTree::Sort { u: 0 }, |r, a| c::tree::pi(a.clone(), r));
+                .fold(c::TmTree::Sort { u: 0.into() }, |r, a| {
+                    c::tree::pi(a.clone(), r)
+                });
             let value = domains
                 .iter()
                 .rev()
@@ -3915,6 +3931,7 @@ fn elaborate_with_reads(
                 })
             };
             let definition = proverb_core::proof_kernel::Definition {
+                level_params: 0,
                 name,
                 r#type: lower(st, &ty)?,
                 value: lower(st, &value)?,
@@ -4633,7 +4650,7 @@ fn trivial_interface(tys: &Types<'_>, d: &t::TypedDecl, tr: &t::TraitDecl) -> R<
         .chain(tr.assocs.iter().map(|n| assoc_model(path, n)))
         .map(|x| {
             let family = families.get(&x).cloned();
-            (x, family.unwrap_or(c::TmTree::Sort { u: 1 }))
+            (x, family.unwrap_or(c::TmTree::Sort { u: 1.into() }))
         })
         .collect();
     Ok(over_domains(domains, c::tree::c("PUnit", &[1])))
@@ -4679,7 +4696,9 @@ fn assoc_families(
             .collect::<R<Vec<_>>>()?
             .into_iter()
             .rev()
-            .fold(c::TmTree::Sort { u: 1 }, |body, dom| c::tree::pi(dom, body));
+            .fold(c::TmTree::Sort { u: 1.into() }, |body, dom| {
+                c::tree::pi(dom, body)
+            });
         families.insert(assoc_model(path, n), family);
     }
     Ok(families)
@@ -4989,7 +5008,7 @@ fn semantic_interface(
     let Some((carrier, domain)) = domains.get_mut(pos) else {
         return unsupported(d.node, "a semantic interface without a carrier");
     };
-    if *domain != (T::Sort { u: 1 })
+    if *domain != (T::Sort { u: 1.into() })
         || (owner && !tr.params.is_empty())
         || !tr.indices.is_empty()
         || (owner && tr.assocs.first() != env.memory_bound.as_ref().map(|(_, assoc, _)| assoc))
@@ -4999,7 +5018,7 @@ fn semantic_interface(
             "a semantic interface with an unexpected parameter telescope",
         );
     }
-    *domain = T::Sort { u: 2 };
+    *domain = T::Sort { u: 2.into() };
     fn lift(t: &mut T, carrier: &str) {
         match t {
             T::App { f, a } => {
@@ -5007,7 +5026,7 @@ fn semantic_interface(
                     && name == "Eq"
                     && matches!(a.as_ref(), T::Var { x } if x == carrier)
                 {
-                    *levels = vec![2];
+                    *levels = vec![2.into()];
                 }
                 lift(Arc::make_mut(f), carrier);
                 lift(Arc::make_mut(a), carrier);
@@ -5023,8 +5042,8 @@ fn semantic_interface(
             }
             T::Const { name, levels } if name.starts_with("Charter.interface") => {
                 *name = format!("$semantic.{name}");
-                if levels.as_slice() == [1] {
-                    *levels = vec![2];
+                if levels.as_slice() == [1.into()] {
+                    *levels = vec![2.into()];
                 }
             }
             _ => {}
@@ -5494,6 +5513,7 @@ fn late_inductives(
 /// What `p` declares, without its definitions and executable code.
 fn declarations_of(p: &c::Program) -> c::Program {
     c::Program {
+        has_marks: p.has_marks,
         pointer_width: p.pointer_width,
         scalar_align: p.scalar_align,
         inductives: p.inductives.clone(),
@@ -5835,14 +5855,17 @@ fn fill_value(
     // the marks go with the proofs found, for the fn's decider
     let decided = env.decidable.contains(name).then_some(());
     let marked = decided.and(def.marked.as_deref());
+    let levels = env.function_slots(name).len() as u32;
+    let scoped = (levels != 0).then(|| k.view().under_definition(levels));
+    let view = scoped.as_ref().unwrap_or(k.view());
     let filled = match marked {
         Some(marked) => {
             let value = c::tree::id(st, marked);
-            holes::fill_marked(k.view(), st, value, &def.parameters)
+            holes::fill_marked(view, st, value, &def.parameters)
         }
         None => {
             let value = (def.value.intern(st)).expect("a built term fits the store");
-            holes::fill(k.view(), st, c::terms::TmId(value), &def.parameters)
+            holes::fill(view, st, c::terms::TmId(value), &def.parameters)
         }
     };
     let value = filled.map_err(|e| {
@@ -5905,6 +5928,7 @@ fn admit_filled(
                     ds.into_iter()
                         .map(|(n, ty, v)| {
                             let d = proverb_core::proof_kernel::Definition {
+                                level_params: 0,
                                 name: n,
                                 r#type: c::tree::lower_closed(&ty).ok()?,
                                 value: c::tree::lower_closed(&v).ok()?,
@@ -5934,6 +5958,7 @@ fn admit_filled(
         return Ok(made);
     }
     let d = proverb_core::proof_kernel::Definition {
+        level_params: env.function_slots(&name).len() as u32,
         r#type: def.ty.lowered(st, env.type_decls()).or_else(refused)?,
         value,
         name: name.clone(),
@@ -5976,6 +6001,7 @@ fn admit_measured(
             .or_else(|_| unsupported(at.1, "a logic fn the proof checker does not represent"))
     };
     let mut defs = vec![proverb_core::proof_kernel::Definition {
+        level_params: 0,
         name: fuel::body_name(name),
         r#type: lower(st, &fuel::body_type(shape))?,
         value: functional.clone(),
@@ -5983,6 +6009,7 @@ fn admit_measured(
     }];
     for f in fuel::definitions(name, shape) {
         defs.push(proverb_core::proof_kernel::Definition {
+            level_params: 0,
             name: f.name,
             r#type: lower(st, &f.ty)?,
             value: lower(st, &f.value)?,
@@ -6004,6 +6031,7 @@ fn admit_measured(
     };
     for t in theorems {
         let d = proverb_core::proof_kernel::Definition {
+            level_params: 0,
             name: t.name,
             r#type: lower(st, &t.ty)?,
             value: lower(st, &t.value)?,
@@ -6038,6 +6066,7 @@ fn admit_decider(
     };
     let definition = |st: &mut Store, (name, ty, value): &declared::Definition, opaque_body| {
         Ok(proverb_core::proof_kernel::Definition {
+            level_params: 0,
             name: name.clone(),
             r#type: lower(st, ty)?,
             value: lower(st, value)?,
@@ -8296,6 +8325,7 @@ impl Types<'_> {
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
+                    any_level: false,
                     name: p.name.clone(),
                     r#const: p.r#const,
                     bounds,
@@ -13886,7 +13916,7 @@ impl<'a> Body<'a> {
             ty,
             field,
             of,
-            scope: c::tree::apps(c::tree::c(&name, &levels), args),
+            scope: c::tree::apps(c::TmTree::Const { name, levels }, args),
         })
     }
 
@@ -13998,8 +14028,8 @@ impl<'a> Body<'a> {
                 let site = opening::Opening {
                     call: c::tree::apps(name.clone(), spine.iter().cloned()),
                     body: body.clone(),
-                    ty: Some(c::TmTree::Sort { u: 0 }),
-                    level: 1,
+                    ty: Some(c::TmTree::Sort { u: 0.into() }),
+                    level: 1.into(),
                     proof: c::tree::apps(c::tree::c(&equation, &[]), spine.clone()),
                 };
                 site.open(&given)

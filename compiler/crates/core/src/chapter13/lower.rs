@@ -670,15 +670,55 @@ impl<'a> Lo<'a> {
         self.here(k, t, 0)
     }
 
+    /// The result sort of a field headed by a declared inductive, at
+    /// this occurrence's levels. Products carry both levels on their head.
+    fn field_level(&mut self, t: Tm) -> Result<u32, String> {
+        use crate::proof_kernel::Term;
+        let head = match self.st.tm_view(t) {
+            View::App { f, .. } => f,
+            _ => t,
+        };
+        let View::Const { name, levels } = self.st.tm_view(head) else {
+            return Ok(1);
+        };
+        let name = self.st.name(name);
+        if name == "PSigma" {
+            let [u, v] = self.st.items(levels) else {
+                return Err("a product needs two levels".into());
+            };
+            let u = self.st.level_max(*u, *v)?;
+            return self.st.level_max(1, u);
+        }
+        let Some(i) = declared(self.scope.types.inductives, name) else {
+            return Ok(1);
+        };
+        let mut ty = &*i.r#type;
+        while let Term::Pi { body, .. } = ty {
+            ty = body;
+        }
+        if let Term::Sort { level } = ty {
+            let u = level.intern(self.st)?;
+            self.st.level_at(u, levels)
+        } else {
+            Ok(1)
+        }
+    }
+
     /// The types of a record's fields: each under the binders of the fields
     /// before it, which it mentions as bound variables, the nearest
-    /// innermost, and in `Sort 0` for a proof, else in `Type`
+    /// innermost, paired with its sort
     /// (`types.logical.snapshot`).
     fn field_types(&mut self, ctx: Ctx, fields: &[(Sym, Shape)]) -> Result<Vec<(Tm, u32)>, String> {
         let mut inner = ctx;
         let mut out = Vec::with_capacity(fields.len());
         for &(_, s) in fields {
-            out.push((self.shape(inner, s)?, u32::from(!self.is_proof(s))));
+            let t = self.shape(inner, s)?;
+            let u = if self.is_proof(s) {
+                0
+            } else {
+                self.field_level(t)?
+            };
+            out.push((t, u));
             inner = self.under(inner, Some(s));
         }
         Ok(out)
@@ -704,8 +744,23 @@ impl<'a> Lo<'a> {
                 .enumerate()
                 .map(|(j, e)| self.field_type(ctx, k, j as u32, e.1))
                 .collect::<Result<Vec<_>, _>>()?;
-            let families = runtime_model::families(self.st, &types, tail);
-            ProductKind::Plain { types, families }
+            let mut ordinary = true;
+            for &ty in &types {
+                if self.field_level(ty)? != 1 {
+                    ordinary = false;
+                    break;
+                }
+            }
+            if ordinary {
+                let families = runtime_model::families(self.st, &types, tail);
+                ProductKind::Plain { types, families }
+            } else {
+                let mut telescope = Vec::with_capacity(types.len());
+                for (i, t) in types.into_iter().enumerate() {
+                    telescope.push((shift(self.st, t, i as u32), self.field_level(t)?));
+                }
+                ProductKind::Telescope(telescope)
+            }
         } else {
             let written = self.context(ctx, k)?;
             let mut types = self.field_types(written, fields)?;
@@ -1169,7 +1224,7 @@ impl Lo<'_> {
     /// shape.
     fn seq_elem(&mut self, t: Tm) -> Option<Shape> {
         let [list, _] = self.args_of(t, "PSigma", &[1, 0])?;
-        let [e] = self.args_of(list, "List", &[])?;
+        let [e] = self.args_of(list, "List", &[1])?;
         Some(match self.st.tm_view(e) {
             View::ShapeTy { s } => s,
             _ => mk::scalar(self.st, e),
@@ -1417,8 +1472,8 @@ impl Lo<'_> {
         // model by the list's recursor
         let (Some(elem), Some([e]), Some([m])) = (
             self.seq_elem(written),
-            self.args_of(carrier, "List", &[]),
-            self.args_of(r, "List", &[]),
+            self.args_of(carrier, "List", &[1]),
+            self.args_of(r, "List", &[1]),
         ) else {
             return Ok(value);
         };
@@ -1431,7 +1486,7 @@ impl Lo<'_> {
         let mapped = self.model(inner, k.under_more(3), elem, item, m3)?;
         let st = &mut *self.st;
         let list_of = |st: &mut Store, t: Tm, by: u32| {
-            let (list, t) = (mk::c(st, "List", &[]), shift(st, t, by));
+            let (list, t) = (mk::c(st, "List", &[1]), shift(st, t, by));
             mk::app(st, list, t)
         };
         let from = list_of(st, e, 0);
@@ -1439,15 +1494,15 @@ impl Lo<'_> {
             let to = list_of(st, m, 1);
             mk::lam(st, from, to)
         };
-        let nil = mk::c(st, "List.Nil", &[]);
+        let nil = mk::c(st, "List.Nil", &[1]);
         let nil = mk::app(st, nil, m);
-        let cons = mk::c(st, "List.Cons", &[]);
+        let cons = mk::c(st, "List.Cons", &[1]);
         let mut step = mk::apps(st, cons, [m3, mapped, near]);
         let (rest, done) = (list_of(st, e, 1), list_of(st, m, 2));
         for domain in [done, rest, e] {
             step = mk::lam(st, domain, step);
         }
-        let rec = mk::c(st, "List.rec", &[1]);
+        let rec = mk::c(st, "List.rec", &[1, 1]);
         Ok(mk::apps(st, rec, [e, motive, nil, step, list]))
     }
 }

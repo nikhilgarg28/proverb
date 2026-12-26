@@ -245,6 +245,7 @@ pub fn tuple_scope_impl(
         name: name.to_string(),
         type_params: (0..n)
             .map(|j| TyParam {
+                any_level: false,
                 name: format!("A{j}"),
                 r#const: false,
                 bounds: vec![Bound::new(i)],
@@ -305,6 +306,7 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
 /// where they do not matter, as in erasure, where indices are erased.
 pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
     std::iter::once(TyParam {
+        any_level: t.marked_params.iter().any(|p| p == "Self"),
         name: "Self".to_string(),
         r#const: false,
         bounds: vec![Bound {
@@ -324,6 +326,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         phantom: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
+        any_level: t.marked_params.contains(p),
         name: p.clone(),
         r#const: false,
         bounds: vec![],
@@ -474,7 +477,7 @@ fn embed_named_id(st: &mut Store, t: Id, names: &[String]) -> Tm {
 pub(crate) fn kc(name: &str, levels: &[u32]) -> Term {
     Term::Constant {
         name: name.to_string(),
-        levels: levels.to_vec(),
+        levels: levels.iter().copied().map(Into::into).collect(),
     }
 }
 
@@ -588,7 +591,7 @@ pub fn int_model_of(st: &mut Store, width: u32, signed: bool, t: Tm) -> Tm {
 
 /// `List E`.
 pub fn list_ty(st: &mut Store, e: Tm) -> Tm {
-    let l = c(st, "List", &[]);
+    let l = c(st, "List", &[1]);
     app(st, l, e)
 }
 
@@ -713,16 +716,16 @@ pub fn slice_ty(st: &mut Store, width: u32, e: Tm) -> Tm {
 pub fn list_map(st: &mut Store, e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
     let (le, lm) = (list_ty(st, e), list_ty(st, m));
     let motive = mk::lam(st, le, lm);
-    let nil = c(st, "List.Nil", &[]);
+    let nil = c(st, "List.Nil", &[1]);
     let nil = app(st, nil, m);
-    let cons = c(st, "List.Cons", &[]);
+    let cons = c(st, "List.Cons", &[1]);
     let (b2, b0) = (mk::bound(st, 2), mk::bound(st, 0));
     let fx = app(st, f, b2);
     let step = apps(st, cons, [m, fx, b0]);
     let step = mk::lam(st, lm, step);
     let step = mk::lam(st, le, step);
     let step = mk::lam(st, e, step);
-    let rec = c(st, "List.rec", &[1]);
+    let rec = c(st, "List.rec", &[1, 1]);
     apps(st, rec, [e, motive, nil, step, xs])
 }
 
@@ -1681,14 +1684,15 @@ pub fn is_model_fn_name(x: &str) -> bool {
 
 /// A type variable's snapshot type, model type, model function and layout
 /// at the pointer width `w` (`Kernel.typeVarContext`).
-fn type_var_context(st: &mut Store, w: u32, v: &str) -> [(String, LogicalTy); 4] {
-    let sort = mk::sort(st, 1);
+fn type_var_context(st: &mut Store, w: u32, v: &str, [u, m]: [u32; 2]) -> [(String, LogicalTy); 4] {
+    let sort = mk::sort(st, u);
+    let model_sort = mk::sort(st, m);
     let layout = super::tree::id(st, &super::layout::layout_type(w));
     let (dom, body) = (mk::var(st, v), mk::var(st, &model_name(v)));
     let f = mk::pi(st, dom, body);
     [
         (v.to_string(), LogicalTy::Ty { r#type: sort }),
-        (model_name(v), LogicalTy::Ty { r#type: sort }),
+        (model_name(v), LogicalTy::Ty { r#type: model_sort }),
         (model_fn_name(v), LogicalTy::Ty { r#type: f }),
         (layout_name(v), LogicalTy::Ty { r#type: layout }),
     ]
@@ -1698,15 +1702,22 @@ fn type_var_context(st: &mut Store, w: u32, v: &str) -> [(String, LogicalTy); 4]
 /// logical parameters of types `As` (`gen.assoc`): each a function of the
 /// indices, the model function taking them before the snapshot
 /// (`Kernel.indexedVarContext`).
-fn indexed_var_context(st: &mut Store, w: u32, v: &str, as_: &[Tm]) -> [(String, LogicalTy); 4] {
+fn indexed_var_context(
+    st: &mut Store,
+    w: u32,
+    v: &str,
+    as_: &[Tm],
+    [u, m]: [u32; 2],
+) -> [(String, LogicalTy); 4] {
     let n = as_.len() as u32;
     let pis = |st: &mut Store, body: Tm| as_.iter().rev().fold(body, |b, a| mk::pi(st, *a, b));
     let args = |st: &mut Store, lift: u32| -> Vec<Tm> {
         (0..n).rev().map(|j| mk::bound(st, j + lift)).collect()
     };
-    let sort = mk::sort(st, 1);
+    let sort = mk::sort(st, u);
     let ty = pis(st, sort);
-    let model_ty = pis(st, sort);
+    let model_sort = mk::sort(st, m);
+    let model_ty = pis(st, model_sort);
     let layout = super::tree::id(st, &super::layout::layout_type(w));
     let layout = pis(st, layout);
     let (fv, fm) = (mk::var(st, v), mk::var(st, &model_name(v)));
@@ -1925,6 +1936,7 @@ fn static_key(x: &str) -> String {
 /// (`Kernel.staticKeyDefinition`).
 pub(super) fn static_key_definition(x: &str, i: usize) -> Definition {
     Definition {
+        level_params: 0,
         name: static_key(x),
         r#type: Term::Constant {
             name: "Nat".into(),
@@ -2154,6 +2166,8 @@ pub struct Kernel<'p> {
     kept: RefCell<Kept>,
     /// What the types met so far are in the logic.
     types: Known,
+    /// Universe parameters of the pending definition during proof search.
+    definition_levels: u32,
     /// The type and const parameters this kernel is under.
     scope: Vec<TyParam>,
     /// [`Self::scope_context`] of `scope`, once asked for.
@@ -2372,6 +2386,7 @@ impl<'p> Shared<'_, 'p> {
             kept: RefCell::default(),
             types: Known::default(),
             context: RefCell::default(),
+            definition_levels: 0,
             scope: vec![],
         }
     }
@@ -4687,6 +4702,7 @@ impl<'p> Kernel<'p> {
             kept: RefCell::default(),
             types: Known::default(),
             context: RefCell::default(),
+            definition_levels: 0,
             scope: vec![],
         }
     }
@@ -4717,6 +4733,7 @@ impl<'p> Kernel<'p> {
         bounds: Vec<Bound>,
     ) -> Vec<(String, LogicalTy)> {
         self.scoped(vec![TyParam {
+            any_level: false,
             name: v.to_string(),
             r#const: false,
             bounds,
@@ -4758,6 +4775,14 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Search under the universe telescope of a pending logical definition.
+    /// Its term parameters are supplied separately by the elaborator.
+    pub fn under_definition(&self, levels: u32) -> Kernel<'p> {
+        let mut view = self.scoped(vec![]);
+        view.definition_levels = levels;
+        view
+    }
+
     /// This kernel under the type parameters `scope`: the same admitted
     /// environment, not admitted again.
     pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
@@ -4776,12 +4801,14 @@ impl<'p> Kernel<'p> {
             kept: RefCell::default(),
             types: self.types.rescoped(),
             context: RefCell::default(),
+            definition_levels: 0,
             scope,
         }
     }
 
     /// Go on under the type parameters `scope`.
     pub fn rescope(&mut self, scope: Vec<TyParam>) {
+        self.definition_levels = 0;
         self.scope = scope;
         self.types.scoped = RefCell::default();
         self.context.take();
@@ -5271,7 +5298,19 @@ impl<'p> Kernel<'p> {
                 let mut terms =
                     self.type_terms(st, walk, &sigma, &m.type_params, Wanted::All, &evs);
                 terms.extend(iota);
-                Some(m.witness.subst(st, &terms))
+                let mut witness = m.witness;
+                if self.program.has_marks {
+                    let names = self.scoped(m.type_params.clone()).level_vars(st);
+                    let mut us = vec![];
+                    for name in names {
+                        for x in [name.clone(), model_name(&name)] {
+                            let ty = lookup(&terms, x.as_str())?;
+                            us.push(self.sort_of(st, &[], ty)?);
+                        }
+                    }
+                    witness = super::levels::instantiate(st, witness, &us)?;
+                }
+                Some(witness.subst(st, &terms))
             }
         }
     }
@@ -6602,14 +6641,109 @@ impl<'p> Kernel<'p> {
         variables
     }
 
+    /// Each free marked type introduces independent snapshot and model
+    /// universes. Fixed associations are supplied by their bindings.
+    fn level_vars(&self, st: &mut Store) -> Vec<String> {
+        if !self.program.has_marks {
+            return vec![];
+        }
+        let mut vars: Vec<_> = self
+            .scope
+            .iter()
+            .filter(|p| p.any_level)
+            .map(|p| p.name.clone())
+            .collect();
+        for a in &self.scope {
+            let slots = self.impls().bound_slots(st, a);
+            for (key, b) in self.slot_order(&slots) {
+                if let Some(t) = declared(&self.program.traits, &b.r#trait) {
+                    for n in &t.assocs {
+                        if t.marked_assocs.contains(n) && !b.bindings.iter().any(|(x, _)| x == n) {
+                            vars.push(assoc_name(&a.name, &key, n));
+                        }
+                    }
+                }
+            }
+        }
+        vars
+    }
+
+    pub(super) fn levels_ok(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        params: &[TyParam],
+        args: &[Ty],
+    ) -> bool {
+        !self.program.has_marks
+            || params
+                .iter()
+                .zip(args)
+                .all(|(q, t)| q.r#const || self.type_level_ok(st, l, t, q.any_level))
+    }
+
+    pub(super) fn type_level_ok(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: &Ty,
+        marked: bool,
+    ) -> bool {
+        if !self.program.has_marks {
+            return true;
+        }
+        let snap = self.image(st, t);
+        let model = self.model_image(st, t);
+        [snap, model]
+            .iter()
+            .all(|a| self.sort_of(st, l, a).is_some_and(|u| marked || u <= 1))
+    }
+
+    // An interface abstracts the model variables, in receiver, argument
+    // and associated-type order. A witness instead abstracts the full
+    // snapshot/model pairs of the implementation's declaration.
+    pub(super) fn interface_at(
+        &self,
+        st: &mut Store,
+        t: &super::TraitDecl,
+        models: &[Tm],
+        l: &[(String, LogicalTy)],
+    ) -> Option<Tm> {
+        if !self.program.has_marks {
+            return Some(t.interface);
+        }
+        let marked = std::iter::once("Self")
+            .chain(t.params.iter().map(String::as_str))
+            .map(|x| t.marked_params.iter().any(|n| n == x))
+            .chain(t.assocs.iter().map(|n| t.marked_assocs.contains(n)));
+        let mut us = vec![];
+        for (model, marked) in models.iter().zip(marked) {
+            if marked {
+                us.push(self.sort_of(st, l, model)?);
+            }
+        }
+        super::levels::instantiate(st, t.interface, &us)
+    }
+
     fn find_scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
+        let vars = self.level_vars(st);
+        let levels = |st: &mut Store, x: &str| {
+            let Some(i) = vars.iter().position(|v| v == x) else {
+                return [1, 1];
+            };
+            [0, 1].map(|n| {
+                st.level_param(2 * i as u32 + n)
+                    .expect("level variable in scope")
+            })
+        };
         let mut out = vec![];
         for a in self.scope.iter().filter(|a| a.r#const) {
             out.extend(const_var_context(st, self.usize(), &a.name));
         }
         let mut dicts = vec![];
         for a in self.scope.iter().filter(|a| !a.r#const) {
-            out.extend(type_var_context(st, self.usize(), &a.name));
+            let us = levels(st, &a.name);
+            out.extend(type_var_context(st, self.usize(), &a.name, us));
             let me = Ty::Param {
                 name: a.name.clone(),
             };
@@ -6639,16 +6773,17 @@ impl<'p> Kernel<'p> {
                         .map(|n| assoc_name(&a.name, &key, n))
                         .collect();
                     for (as_, v) in index_tys.iter().zip(&assocs) {
+                        let us = levels(st, v);
                         if as_.is_empty() {
-                            out.extend(type_var_context(st, self.usize(), v));
+                            out.extend(type_var_context(st, self.usize(), v, us));
                         } else {
-                            out.extend(indexed_var_context(st, self.usize(), v, as_));
+                            out.extend(indexed_var_context(st, self.usize(), v, as_, us));
                         }
                     }
-                    let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
+                    let args: Vec<_> = b.args.iter().map(|u| self.model_image(st, u)).collect();
                     // at each associated type: its variables, or the
                     // model type of the type the bound binds it to
-                    let assocs = t
+                    let assocs: Vec<_> = t
                         .assocs
                         .iter()
                         .zip(assocs.iter().zip(&index_tys))
@@ -6664,7 +6799,7 @@ impl<'p> Kernel<'p> {
                         .collect();
                     // a supertrait's dictionary is the slot of that
                     // application among the parameter's bounds
-                    let supers = super_dicts_at(t, &me, &b.args)
+                    let supers: Vec<_> = super_dicts_at(t, &me, &b.args)
                         .iter()
                         .map(|s| {
                             let slot = slots
@@ -6675,16 +6810,31 @@ impl<'p> Kernel<'p> {
                         })
                         .collect();
                     let model = mk::var(st, &model_name(&a.name));
-                    dicts.push((
-                        dict_name(&a.name, &key),
-                        LogicalTy::Ty {
-                            r#type: dict_ty(st, t, model, args, assocs, supers),
-                        },
-                    ));
+                    let models: Vec<_> = std::iter::once(model).chain(args).chain(assocs).collect();
+                    dicts.push((dict_name(&a.name, &key), t, models, supers));
                 }
             }
         }
-        out.extend(dicts);
+        for (name, t, models, supers) in dicts {
+            let interface = if self.program.has_marks
+                && (!t.marked_params.is_empty() || !t.marked_assocs.is_empty())
+            {
+                // All type variables precede dictionaries. Infer the levels
+                // under that prefix rather than asking for this same scope.
+                let prefix = self.scoped(self.scope.clone());
+                *prefix.context.borrow_mut() = Some(ScopeContext {
+                    lineage: st.lineage(),
+                    variables: out.clone().into(),
+                });
+                prefix
+                    .interface_at(st, t, &models, &[])
+                    .unwrap_or_else(|| mk::unrepresented(st, "invalid interface levels"))
+            } else {
+                t.interface
+            };
+            let ty = apps(st, interface, models.into_iter().chain(supers));
+            out.push((name, LogicalTy::Ty { r#type: ty }));
+        }
         out
     }
 
@@ -6732,6 +6882,7 @@ impl<'p> Kernel<'p> {
         f: impl FnOnce(&Scope, &mut Ids, &mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
         let program = self.program;
+        let arity = self.definition_levels + 2 * self.level_vars(st).len() as u32;
         let scope = self.scope_context(st);
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
@@ -6762,6 +6913,7 @@ impl<'p> Kernel<'p> {
         let types = program.types();
         let mut bad = false;
         let result = self.with_env(st, |env| {
+            env.set_level_params(arity);
             env.set_telescope(keep, &[])?;
             for (x, a) in wanted.skip(p) {
                 // an entry is lowered under those before it, as `telescope`
@@ -7346,9 +7498,9 @@ impl<'p> Kernel<'p> {
                 // how many Unicode scalar values the spelling contains.
                 let e = int_ty(st, 8, false);
                 let range = slice_range(st, self.usize(), e);
-                let nil = c(st, "List.Nil", &[]);
+                let nil = c(st, "List.Nil", &[1]);
                 let mut xs = app(st, nil, e);
-                let cons = c(st, "List.Cons", &[]);
+                let cons = c(st, "List.Cons", &[1]);
                 for b in value.bytes().rev() {
                     let byte = Scalar::Int {
                         value: Integer::new(false, b.into()).expect("a byte fits"),
@@ -7800,10 +7952,10 @@ impl<'p> Kernel<'p> {
         let e = self.image(st, u);
         let n = mk::nat(st, ts.len());
         let r = array_range(st, e, n);
-        let nil = c(st, "List.Nil", &[]);
+        let nil = c(st, "List.Nil", &[1]);
         let mut xs = app(st, nil, e);
         for x in ts.iter().rev() {
-            let cons = c(st, "List.Cons", &[]);
+            let cons = c(st, "List.Cons", &[1]);
             xs = apps(st, cons, [e, *x, xs]);
         }
         let nat = c(st, "Nat", &[]);
@@ -8698,7 +8850,7 @@ mod graph_tests {
         use crate::proof_kernel::{Ctor, Inductive};
         let c = |name: &str, level: &[u32]| Term::Constant {
             name: name.into(),
-            levels: level.to_vec(),
+            levels: level.iter().copied().map(Into::into).collect(),
         };
         let over = |domain, body| Term::Pi {
             domain: Box::new(domain),
@@ -8706,9 +8858,10 @@ mod graph_tests {
         };
         // `name`, made from one value of `field`
         let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
+            level_params: 0,
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![Ctor {
                 name: format!("{name}.mk"),
                 r#type: over(field, c(name, &[])).into(),
@@ -8716,12 +8869,13 @@ mod graph_tests {
             after: after.map(str::to_string),
         };
         let define = |name: &str, r#type: Term, value: Term| Definition {
+            level_params: 0,
             name: name.into(),
             r#type: r#type.into(),
             value: value.into(),
             opaque_body: false,
         };
-        let is_type = |name: &str, value| define(name, Term::Sort { level: 1 }, value);
+        let is_type = |name: &str, value| define(name, Term::Sort { level: 1.into() }, value);
         let nat = || c("Nat", &[]);
         let mut library = crate::chapter13::prelude().clone();
         library.inductives.push(holder("Lib", nat(), None));

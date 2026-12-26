@@ -558,9 +558,14 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
             s.tm(View::Var { x })
         }
         Tm::Bound { i } => s.tm(View::Bound { i: fits(*i)? }),
-        Tm::Sort { u } => s.tm(View::Sort { u: fits(*u)? }),
+        Tm::Sort { u } => {
+            let u = u.intern(s)?;
+            s.tm(View::Sort { u })
+        }
         Tm::Const { name, levels } => {
-            let (name, levels) = (s.sym(name), s.list(levels));
+            let name = s.sym(name);
+            let us = crate::proof_kernel::Level::intern_list(s, levels)?;
+            let levels = s.list(&us);
             s.tm(View::Const { name, levels })
         }
         Tm::App { .. } => {
@@ -718,10 +723,12 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
         View::Var { x } => Tm::Var { x: name(x) },
         View::Bound { i } => Tm::Bound { i },
         View::Local { .. } => unreachable!("a program's terms name their variables"),
-        View::Sort { u } => Tm::Sort { u },
+        View::Sort { u } => Tm::Sort {
+            u: crate::proof_kernel::Level::read(s, u),
+        },
         View::Const { name: n, levels } => Tm::Const {
             name: name(n),
-            levels: s.items(levels).to_vec(),
+            levels: crate::proof_kernel::Level::read_list(s, levels),
         },
         View::App { f, args } => {
             (s.args_items(args).into_iter()).fold(unfold(s, f), |f, a| Tm::App {

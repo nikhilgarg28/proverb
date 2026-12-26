@@ -315,7 +315,7 @@ def KeptInvariant.shift (kept : KeptInvariant) (amount : Nat) : KeptInvariant :=
 
 private def stateDomains : Term → Except String (List Term)
   | .pi domain body => return domain :: (← stateDomains body)
-  | .sort 0 => pure []
+  | .sort (.num 0) => pure []
   | _ => throw "proof loop: a kept proof template must end in Prop"
 
 def KeptInvariant.headDomains (kept : KeptInvariant) : Except String (List Term) :=

@@ -204,7 +204,9 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
 }
 
 /// The head constant of `t` and its arguments.
-pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(
+    t: &c::TmTree,
+) -> Option<(&str, &[proverb_core::proof_kernel::Level], Vec<&c::TmTree>)> {
     let mut args = Vec::new();
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {

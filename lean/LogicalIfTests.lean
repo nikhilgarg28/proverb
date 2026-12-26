@@ -2,7 +2,7 @@ import Proverb.ProofKernel
 open Proverb.ProofKernel
 
 private def c (name : String) : Term := .constant name []
-private def cu (name : String) (levels : List Nat) : Term := .constant name levels
+private def cu (name : String) (levels : List Univ) : Term := .constant name levels
 private def apps (f : Term) (xs : List Term) : Term := xs.foldl Term.app f
 private def eq (t x y : Term) : Term := apps (cu "Eq" [1]) [t,x,y]
 private def refl (t x : Term) : Term := apps (cu "Eq.refl" [1]) [t,x]

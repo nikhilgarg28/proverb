@@ -422,7 +422,9 @@ mod tests {
             r#fn: Box::new(f),
             arg: Box::new(arg),
         };
-        uses.iter().map(name).fold(Term::Sort { level: 1 }, apply)
+        uses.iter()
+            .map(name)
+            .fold(Term::Sort { level: 1.into() }, apply)
     }
 
     fn logic<'a>(rows: impl Iterator<Item = (&'a String, &'a (bool, Vec<String>))>) -> Logic {
@@ -430,6 +432,7 @@ mod tests {
         for (name, (inductive, uses)) in rows {
             match inductive {
                 true => logic.inductives.push(Inductive {
+                    level_params: 0,
                     name: name.clone(),
                     params: 0,
                     r#type: term(uses).into(),
@@ -437,8 +440,9 @@ mod tests {
                     after: None,
                 }),
                 false => logic.definitions.push(Definition {
+                    level_params: 0,
                     name: name.clone(),
-                    r#type: Term::Sort { level: 1 }.into(),
+                    r#type: Term::Sort { level: 1.into() }.into(),
                     value: term(uses).into(),
                     opaque_body: false,
                 }),
