@@ -4,13 +4,20 @@
 
 #include "side.h"
 
+#include <algorithm>
 #include <memory>
 
 #include "db/dbformat.h"
+#include "db/filename.h"
+#include "db/log_reader.h"
+#include "db/log_writer.h"
+#include "db/write_batch_internal.h"
 #include "leveldb/comparator.h"
+#include "leveldb/env.h"
 #include "leveldb/filter_policy.h"
 #include "leveldb/iterator.h"
 #include "leveldb/options.h"
+#include "leveldb/write_batch.h"
 #include "table/block.h"
 #include "table/block_builder.h"
 #include "table/filter_block.h"
@@ -135,6 +142,93 @@ std::string MakeFilters(const std::vector<std::string>& keys,
   return builder.Finish().ToString();
 }
 
+namespace {
+// Files in memory. Writing fails once the file has "room" bytes.
+struct Sink : public WritableFile {
+  std::string* bytes;
+  size_t room;
+  Status Append(const Slice& s) override {
+    if (bytes->size() + s.size() > room) return Status::IOError("full");
+    bytes->append(s.data(), s.size());
+    return Status::OK();
+  }
+  Status Close() override { return Status::OK(); }
+  Status Flush() override { return Status::OK(); }
+  Status Sync() override { return Status::OK(); }
+};
+struct Source : public SequentialFile {
+  Slice rest;
+  Status Read(size_t n, Slice* result, char* scratch) override {
+    *result = Slice(rest.data(), std::min(n, rest.size()));
+    rest.remove_prefix(result->size());
+    return Status::OK();
+  }
+  Status Skip(uint64_t n) override {
+    rest.remove_prefix(std::min<uint64_t>(n, rest.size()));
+    return Status::OK();
+  }
+};
+struct Drops : public log::Reader::Reporter {
+  std::string* out;
+  void Corruption(size_t bytes, const Status& s) override {
+    Note(out, bytes);
+    Note(out, s.ToString());
+  }
+};
+struct Changes : public WriteBatch::Handler {
+  std::string* out;
+  void Put(const Slice& key, const Slice& value) override {
+    Note(out, key);
+    Note(out, value);
+  }
+  void Delete(const Slice& key) override { Note(out, key); }
+};
+}  // namespace
+
+std::string MakeLog(const std::vector<std::string>& records, uint64_t before,
+                    uint64_t room) {
+  std::string log(before, 0);
+  Sink sink;
+  sink.bytes = &log;
+  sink.room = room;
+  log::Writer writer(&sink, before);
+  std::string results;
+  for (const std::string& r : records) {
+    Note(&results, writer.AddRecord(r).ToString());
+  }
+  return log + results;
+}
+
+void ReadLog(const std::string& log, uint64_t from, std::string* out) {
+  Source source;
+  source.rest = log;
+  Drops drops;
+  drops.out = out;
+  log::Reader reader(&source, &drops, true, from);
+  Slice record;
+  std::string scratch;
+  while (reader.ReadRecord(&record, &scratch)) {
+    Note(out, record);
+    Note(out, reader.LastRecordOffset());
+  }
+}
+
+void Batch(const std::string& in, std::string* out) {
+  WriteBatch batch;
+  WriteBatchInternal::SetContents(&batch, in);
+  Changes changes;
+  changes.out = out;
+  Note(out, batch.Iterate(&changes).ToString());
+}
+
+void FileNames(const std::string& in, std::string* out) {
+  uint64_t number = 0;
+  FileType type = kLogFile;
+  Note(out, ParseFileName(in, &number, &type));
+  Note(out, number);
+  Note(out, type);
+}
+
 static void Walk(Iterator* it, std::string* out, bool forward) {
   for (int i = 0; i < 100 && it->Valid(); i++) {
     Note(out, it->key());
@@ -176,6 +270,28 @@ uint32_t TimeBuild(const std::vector<std::string>& keys,
   builder.Reset();
   for (const std::string& k : keys) builder.Add(k, value);
   return builder.Finish().size();
+}
+
+uint32_t TimeLog(const std::string& record) {
+  static std::string log;
+  static Sink sink;
+  sink.bytes = &log;
+  sink.room = 1 << 20;
+  static log::Writer writer(&sink);
+  if (log.size() + 2 * record.size() + 100 > sink.room) log.clear();
+  return writer.AddRecord(record).ok();
+}
+
+uint32_t TimeBatch(const std::string& batch) {
+  struct Count : public WriteBatch::Handler {
+    uint32_t n = 0;
+    void Put(const Slice& k, const Slice& v) override { n += k.size(); }
+    void Delete(const Slice& k) override { n++; }
+  } count;
+  static WriteBatch b;
+  WriteBatchInternal::SetContents(&b, batch);
+  b.Iterate(&count);
+  return count.n;
 }
 
 uint32_t TimeFilters(const std::vector<std::string>& keys) {

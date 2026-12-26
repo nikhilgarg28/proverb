@@ -15,7 +15,8 @@ side() { # side <name> <source tree> <flags>
   local inc="-I$2 -I$2/include -I$work/build/include -I$here"
   local files="util/hash util/crc32c util/coding util/logging util/comparator
     util/bloom util/filter_policy util/status util/options util/env
-    util/env_posix db/dbformat table/block table/block_builder
+    util/env_posix util/arena db/dbformat db/filename db/log_reader
+    db/log_writer db/memtable db/write_batch table/block table/block_builder
     table/filter_block table/format table/iterator"
   for f in $files; do
     echo "g++ $flags $3 $inc -c $2/$f.cc -o $out/$1/$(basename $f).o"

@@ -2,6 +2,14 @@
 //! file it took over, and that file keeps the C++ side of its interface.
 pub mod db {
     pub mod dbformat;
+
+    pub mod filename;
+
+    pub mod log_reader;
+
+    pub mod log_writer;
+
+    pub mod write_batch;
 }
 
 pub mod table {

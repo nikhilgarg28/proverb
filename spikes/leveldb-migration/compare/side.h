@@ -17,6 +17,13 @@
   uint32_t TimeVarints(const std::string& s);                                \
   std::string MakeFilters(const std::vector<std::string>& keys,              \
                           const std::vector<uint64_t>& blocks);              \
+  std::string MakeLog(const std::vector<std::string>& records,               \
+                      uint64_t before, uint64_t room);                       \
+  void ReadLog(const std::string& log, uint64_t from, std::string* out);     \
+  void Batch(const std::string& in, std::string* out);                       \
+  void FileNames(const std::string& in, std::string* out);                   \
+  uint32_t TimeLog(const std::string& record);                               \
+  uint32_t TimeBatch(const std::string& batch);                              \
   uint32_t TimeBuild(const std::vector<std::string>& keys,                   \
                      const std::string& value);                              \
   uint32_t TimeFilters(const std::vector<std::string>& keys);                \

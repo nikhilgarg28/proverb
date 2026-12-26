@@ -75,6 +75,43 @@ static void Compare(uint64_t rounds) {
     for (uint64_t k = Below(5); k > 0; k--) starts.push_back(at += Below(9000));
     Same("MakeFilters", before::MakeFilters(keys, starts),
          after::MakeFilters(keys, starts));
+    std::vector<std::string> records = keys;
+    if (Below(4) == 0) records.push_back(Bytes(Below(90000)));
+    // A log that is not empty at first and may run out of room.
+    const uint64_t before = Below(2) * (32768 - Below(20));
+    const uint64_t room = Below(4) ? 1 << 20 : before + Below(2000);
+    std::string log = before::MakeLog(records, before, room);
+    Same("MakeLog", log, after::MakeLog(records, before, room));
+    BOTH(ReadLog, log, before);
+    if (!log.empty()) log[Below(log.size())] = Bytes(1)[0];
+    const uint64_t from = Below(3) ? before : Below(log.size() + 1);
+    BOTH(ReadLog, log, from);
+
+    std::string batch = std::string(12, 0);
+    for (const std::string& k : keys) {
+      const bool put = Below(3);
+      batch.push_back(put);
+      batch.push_back(k.size());
+      batch += k;
+      if (put) batch += std::string(1, a.size()) + a;
+      batch[8]++;
+    }
+    BOTH(Batch, batch);
+    if (Below(2)) batch[Below(batch.size())] = Bytes(1)[0];
+    if (Below(2)) batch.resize(12 + Below(batch.size() - 11));
+    BOTH(Batch, batch);
+
+    static const char* const names[] = {
+        "CURRENT", "LOCK",   "LOG",   "LOG.old",     "MANIFEST-", "MANIFEST-7",
+        "12.log",  "0.sst",  "9.ldb", "100.dbtmp",   "12.lo",     ".log",
+        "CURREN",  "LOGS",   "",      "MANIFEST-3x", "18446744073709551616.log"};
+    std::string name = names[Below(sizeof(names) / sizeof(names[0]))];
+    BOTH(FileNames, name);
+    const std::string numbered = std::to_string(rng() >> Below(64)) + name;
+    BOTH(FileNames, numbered);
+    if (!name.empty()) name[Below(name.size())] = 32 + Below(95);
+    BOTH(FileNames, name);
+
     BOTH(Blocks, block, b);
     for (uint64_t damage = 1 + Below(4); damage > 0; damage--) {
       block[Below(block.size())] = Bytes(1)[0];
@@ -138,6 +175,14 @@ static void Time() {
   TIME("build one, 20-byte values", TimeBuild, keys, std::string(20, 'v'));
   TIME("build one, 1000-byte values", TimeBuild, keys, std::string(1000, 'v'));
   TIME("build a filter for 100 keys", TimeFilters, keys);
+  TIME("log a 100-byte record", TimeLog, std::string(100, 'v'));
+  TIME("log a 100 KB record", TimeLog, std::string(100000, 'v'));
+  std::string batch(12, 0);
+  for (const std::string& k : keys) {
+    batch += std::string("\x01") + static_cast<char>(k.size()) + k;
+    batch += std::string("\x14") + std::string(20, 'v');
+  }
+  TIME("read a batch of 100 changes", TimeBatch, batch);
 }
 
 int main(int argc, char** argv) {
