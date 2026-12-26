@@ -71,7 +71,8 @@ the upper half first, with `slli` and `srli` or with `add_uw`, and a proof that 
 
 **Constants.** An instruction has room for a signed number of 12 bits, and its sign fills the bits above. So as a `u64`
 a constant is below 2048, or one of the 2048 highest numbers, which a mask such as `andi(&mut a0, a0, !7)` needs.
-For `addiw`, whose input is a `u32`, it is one of the 2048 highest of those. `subi(&mut a2, a2, 1)` is the `addi` of
+For `addiw`, whose input is a `u32`, it is one of the 2048 highest of those. The compiler writes
+each as the negative number that it stands for, since the assembler takes no other form. `subi(&mut a2, a2, 1)` is the `addi` of
 the negative constant, for constants from 1 to 2048, a function of its own as `mv` is. `lui` writes the
 bits above. `li` is one instruction, for a constant of 12 bits. The assembler's `li` for a larger constant is several
 instructions, and is not declared.

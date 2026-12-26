@@ -69,7 +69,8 @@ This is how the text of an instruction names general registers and addresses.
 - `{a}`, for an `Address`, is the address in brackets as the architecture writes it, without a size. On riscv64
   it is the register and the constant of the address with a comma between, as `addi` takes them: `sp, 8`.
 
-A place in memory is written as `core.asm.mem.exact` says, and constants and labels as before. The text
+A place in memory is written as `core.asm.mem.exact` says, and constants and labels as before. On riscv64
+a constant is written as a signed number of the width of its type: 4294967295 of a `u32` is `-1`. The text
 for vector and mask registers is not given here, and an instruction on them can't be declared yet.
 
 The text and the contract are trusted together: a text with `{d:32}` belongs to a contract that says what
