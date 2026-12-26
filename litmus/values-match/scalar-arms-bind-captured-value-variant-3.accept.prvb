@@ -20,7 +20,7 @@ fn through_return(mut n: u32) -> u32 {
 
 fn main() -> u32 {
     let mut n = 7u32;
-    replace(&mut n);
+    let _ = replace(&mut n);
     if through_break(0) == 42u32 && through_return(0) == 42u32 { read(&n) } else { 0u32 }
 }
 

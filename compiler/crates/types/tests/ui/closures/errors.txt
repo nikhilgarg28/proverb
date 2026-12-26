@@ -1,0 +1,119 @@
+error[P0201]: this closure takes 2 arguments, and 1 is given
+ --> app/main.prvb:8:22
+  |
+3 | fn through(f: fn(u32) -> u32) -> u32 { f(1u32) }
+  |               -------------- the parameter `f` is `fn(u32) -> u32`
+...
+8 |     let _c = through(|x, y| x);
+  |                      ^^^^^^ it is called with 1
+
+error[P0201]: this closure takes 0 arguments, and 1 is given
+ --> app/main.prvb:9:30
+  |
+9 |     let _d: fn(u32) -> u32 = || 1u32;
+  |             -------------- annotated as `fn(u32) -> u32`
+  |                              ^^ it is called with 1
+
+error[P0201]: this closure takes 2 arguments, and 1 is given
+  --> app/main.prvb:14:28
+   |
+14 |     let _b: |u32| -> u32 = |x, y| x;
+   |             ------------ annotated as a closure type
+   |                            ^^^^^^ it is called with 1
+
+error[P0201]: this closure takes 1 argument, and 0 are given
+  --> app/main.prvb:15:25
+   |
+15 |     let _c: || -> u32 = |x| x;
+   |             --------- annotated as a closure type
+   |                         ^^^ it is called with 0
+
+error[P0200]: expected a closure, found `u32`
+  --> app/main.prvb:16:28
+   |
+16 |     let _d: |u32| -> u32 = 3u32;
+   |             ------------ annotated as a closure type
+   |                            ^^^^ this is `u32`
+
+error[P0200]: expected a closure, found `(u32, bool)`
+  --> app/main.prvb:17:28
+   |
+17 |     let _e: |u32| -> u32 = (1u32, true);
+   |             ------------ annotated as a closure type
+   |                            ^^^^^^^^^^^^ this is `(u32, bool)`
+
+error[P0200]: expected `u32`, found a closure
+  --> app/main.prvb:28:20
+   |
+24 | fn wants(n: u32) -> u32 { n }
+   |             --- the parameter `n` is `u32`
+...
+28 |     let _a = wants(|x| x);
+   |                    ^^^^^ this is a closure
+
+error[P0200]: expected `u32`, found a closure
+  --> app/main.prvb:29:42
+   |
+20 | struct Pair<T> { first: T, second: u32 }
+   |                            ------ the field `second` is `u32`
+...
+29 |     let _b = Pair { first: 1u32, second: |x: u32| x };
+   |                                          ^^^^^^^^^^ this is a closure
+
+error[P0200]: expected `Pair<u32>`, found a closure
+  --> app/main.prvb:30:25
+   |
+30 |     let _c: Pair<u32> = |x| x;
+   |             --------- annotated as `Pair<u32>`
+   |                         ^^^^^ this is a closure
+
+error[P0200]: expected `bool`, found a closure
+  --> app/main.prvb:31:34
+   |
+31 |     let _d: (u32, bool) = (1u32, || true);
+   |             ----------- annotated as `bool`
+   |                                  ^^^^^^^ this is a closure
+
+error[P0200]: expected `u32`, found a closure
+  --> app/main.prvb:32:31
+   |
+32 |     let _e: [u32; 2] = [1u32, || 2u32];
+   |             -------- annotated as `u32`
+   |                               ^^^^^^^ this is a closure
+
+error[P0200]: expected `bool`, found a closure
+  --> app/main.prvb:33:25
+   |
+22 | fn same<T>(t: T) -> T { t }
+   |               - the parameter `t` is `bool`
+...
+33 |     let _f = same<bool>(|| true);
+   |                         ^^^^^^^ this is a closure
+
+error[P0200]: expected `u32`, found a closure
+  --> app/main.prvb:34:5
+   |
+27 | fn data() -> u32 {
+   |              --- the function returns `u32`
+...
+34 |     |x| x
+   |     ^^^^^ this is a closure
+
+error[P0201]: this closure takes 2 arguments, and 1 is given
+  --> app/main.prvb:43:19
+   |
+39 | fn walk<S: Step>(s: S) -> u32 { s.step(1u32) }
+   |                  - `s` is called here
+...
+43 |     let _b = walk(|x, y| x);
+   |                   ^^^^^^ it is called with 1
+
+error[P0201]: this closure takes 0 arguments, and 1 is given
+  --> app/main.prvb:44:19
+   |
+39 | fn walk<S: Step>(s: S) -> u32 { s.step(1u32) }
+   |                  - `s` is called here
+...
+44 |     let _c = walk(|| 1u32);
+   |                   ^^ it is called with 1
+

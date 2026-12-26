@@ -23,6 +23,13 @@ def namedTy : Ty := .named "Named" [] [] []
 def namedDecl : StructDecl :=
   { name := "Named", fields := [("name", .static .str), ("limits", .static limits)], copy := true, plain := true }
 
+/-- `struct Points { at: static u8, n: u8 }`, whose model holds the models of
+the byte that `at` leads to and of `n`. -/
+def points : Ty := .named "Points" [] [] []
+def pointsDecl : StructDecl :=
+  { name := "Points", fields := [("at", .static u8), ("n", u8)], copy := true, plain := true, model := some (c "PointsM") }
+def pointsModel (at_ n : Nat) : KTm := apps (c "PointsM.mk") [.nat at_, .nat n]
+
 /-- `struct With<T> { first: u8, at: static T, last: u8 }` -/
 def with_ (t : Ty) : Ty := .named "With" [t] [] []
 def withDecl : StructDecl :=
@@ -57,6 +64,13 @@ def byteK (n : Nat) : KTm := intConst n 8 false
 /-- `fn name(h: static t, is: P h) -> u8` -/
 def readSig (t : Ty) (P : KTm → KTm) : KernelLitmus.Sig :=
   { params := [("h", .val, .static t)], needs := [{ name := "is", ty := .ty (P (v "h")) }], ret := .owned u8 }
+
+/-- `fn model_is<T: Copy>(k: T::Model, x: T, is: T::model_of(x) === k) -> u8` -/
+def modelIsSig : KernelLitmus.Sig :=
+  let M := KTm.var (modelName "T")
+  { typeParams := [{ name := "T", copy := true }], generic := [("k", .ty M)], params := [("x", .val, T)]
+    needs := [{ name := "is", ty := .ty (eq M (.app (.var (modelFnName "T")) (v "x")) (v "k")) }]
+    ret := .owned u8 }
 
 def is20 (x : KTm) : KTm := eq u8K x (byteK 20)
 def high20 (x : KTm) : KTm := is20 (.field x "high")
@@ -106,6 +120,9 @@ def countBody : S :=
 
 /-- `fn low() -> static u8 { &static LIMITS.low }` -/
 def lowSig : KernelLitmus.Sig := { params := [], ret := .owned (.static u8) }
+def modelIs (t : Ty) (k : KTm) (x : Operand KTm KTy) (M : KTm := c "Nat") : S :=
+  let_ "r" u8 (.call { callee := .fn "model_is", types := [t], indices := [k] } [.val x]
+    [.term (refl M k)] [] []) <| give "r"
 def lowBody : S := .ret (.staticAddr (.field (.stat "LIMITS") "low")) []
 
 def table : StaticDecl := shared_ "TABLE" (.array u8 (.lit 3)) (.array [byte 10, byte 20, byte 30])
@@ -130,8 +147,9 @@ def case_ (name : String) (body : S) (expect : String := "ok") (retTy : Ty := u8
     (statics : List StaticDecl := []) (get := getSig) : TraitCase :=
   let fns : List (String × KernelLitmus.Sig × Option S) :=
     [("read_at", readAtSig, some readAtBody), ("read_in", readInSig, some readInBody), ("count", countSig, some countBody),
-     ("low", lowSig, some lowBody), ("known", knownSig known, some (give "x"))] ++ readers
-  { name, structs := [StaticMutLitmus.staticMutDecl, limitsDecl, namedDecl, withDecl], enums := [slotDecl true]
+     ("low", lowSig, some lowBody), ("model_is", modelIsSig, some (ret 20)), ("known", knownSig known, some (give "x"))] ++ readers
+  { name, structs := [StaticMutLitmus.staticMutDecl, limitsDecl, namedDecl, withDecl, pointsDecl]
+    inductives := [modelInductive "PointsM" [.constant "Nat" [], .constant "Nat" []]], enums := [slotDecl true]
     statics := [byteStatic, table, limitsStatic, north] ++ statics
     body, expect, sig := { params := [], ret := .owned retTy }
     bodies := ("pair_get", pairGetBody) :: fns.filterMap fun (f, _, b) => (f, ·) <$> b
@@ -169,6 +187,8 @@ def cases : List (TraitCase × Option Int) := [
   -- a handle in a static (`const.expr`)
   (case_ "a static that is a handle" (byteAt (.copy (.stat "AT")))
     (statics := [shared_ "AT" (.static u8) (.address "BYTE")]), some 20),
+  (case_ "a handle in a static to one declared later" (byteAt (.copy (.stat "AT")))
+    (statics := [shared_ "AT" (.static u8) (.address "LATER"), shared_ "LATER" u8 (byte 20)]), some 20),
   (case_ "a static that is a handle to another value" (byteAt (.copy (.stat "AT"))) "core.check.call"
     (statics := [shared_ "OTHER" u8 (byte 9), shared_ "AT" (.static u8) (.address "OTHER")]), none),
   (case_ "a static that is a handle to a slice" (secondOf (.copy (.stat "AT")))
@@ -178,6 +198,17 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "an array of handles in a static" (byteAt (.copy (.elem (.stat "ALL") (ixc 1) (embed (numeralLe 2 2)))))
     (statics := [shared_ "OTHER" u8 (byte 9), shared_ "ALL" (.array (.static u8) (.lit 2)) (.array [.address "OTHER", .address "BYTE"])]),
     some 20),
+  -- the model of a handle is the model of the value it leads to
+  (case_ "a handle's model is the value's" (handle (.stat "BYTE") <| modelIs (.static u8) (.nat 20) h), some 20),
+  (case_ "a handle's model is not another value's" (handle (.stat "BYTE") <| modelIs (.static u8) (.nat 9) h) "core.check.call", none),
+  (case_ "the model of a handle to a handle" (statics := [shared_ "AT" (.static u8) (.address "BYTE")])
+    (handle (.stat "AT") (t := .static u8) <| modelIs (.static (.static u8)) (.nat 20) h), some 20),
+  (case_ "the model of a struct that holds a handle"
+    (handle (.stat "BYTE") <| let_ "s" points (.struct points [("at", h), ("n", int 5 8 false)] []) <|
+      modelIs points (pointsModel 20 5) (.copy (loc "s")) (c "PointsM")), some 20),
+  (case_ "the model of a struct that holds a handle to another value" (statics := [shared_ "OTHER" u8 (byte 9)])
+    (handle (.stat "OTHER") <| let_ "s" points (.struct points [("at", h), ("n", int 5 8 false)] []) <|
+      modelIs points (pointsModel 20 5) (.copy (loc "s")) (c "PointsM")) "core.check.call", none),
   -- what is refused
   (case_ "the address of a local" (let_ "b" u8 (.use (int 20 8 false)) <| handle (loc "b") <| ret 0)
     "core.check.static-addr", none),
@@ -189,8 +220,10 @@ def cases : List (TraitCase × Option Int) := [
     "core.check.call", none),
   (case_ "a static written through its handle"
     (handle (.stat "BYTE") <| using_ h u8 <| .assign (loc "p") (.use (int 1 8 false)) <| .release "p" [] <| ret 0) "core.check.assign", none),
-  (case_ "a handle in a static to one declared later" (ret 0) "core.check.static"
-    (statics := [shared_ "AT" (.static u8) (.address "LATER"), shared_ "LATER" u8 (byte 1)]), none),
+  (case_ "a handle in a static to one that leads back" (ret 0) "core.check.static"
+    (statics := [shared_ "HERE" (.static u8) (.address "THERE"), shared_ "THERE" (.static u8) (.address "HERE")]), none),
+  (case_ "a handle in a static to no static" (ret 0) "core.check.static"
+    (statics := [shared_ "AT" (.static u8) (.address "NOWHERE")]), none),
   (case_ "a handle in a static to itself" (ret 0) "core.check.static"
     (statics := [shared_ "AT" (.static u8) (.address "AT")]), none),
   (case_ "a handle in a static to a static mut" (ret 0) "core.check.static"

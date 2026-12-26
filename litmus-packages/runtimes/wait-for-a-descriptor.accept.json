@@ -1,0 +1,16 @@
+{
+  "question": "Can a library that does its own system calls wait for its descriptor under every runtime?",
+  "spec": [
+    "std.io.ready"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::os::unix::Fd;\nuse std::io::IoError;\n\nimport c \"own.h\" {\n    trusted \"reads what is there and never waits\"\n    fn own_read(fd: i32) -> i32 needs(&Host);\n}\n\nfn next(fd: &Fd) -> Result<i32, IoError> needs(&mut Suspend, &Host) {\n    fd.readable()?;\n    Ok(own_read(fd.number()))\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

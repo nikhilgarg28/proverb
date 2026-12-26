@@ -1,0 +1,17 @@
+{
+  "question": "Can a handle be dropped if only the last one would give something back?",
+  "spec": [
+    "std.sync.own"
+  ],
+  "rfc": "0134",
+  "issue": "issues/threads-and-shared-memory.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Arc;\nuse std::perm::Fungible;\n\n#[derive(Phantom, Fungible, !Discard)]\npub struct Seat { _seal: () }\nfn free() needs(Seat) { let Seat { _seal } = Seat; }\n\npub struct Booking { id: u32 }\nimpl Drop for Booking {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = Seat;\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let seat = Seat { _seal: () }; }\n}\n\nfn lose(shared: Arc<Booking>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`shared`"
+  }
+}

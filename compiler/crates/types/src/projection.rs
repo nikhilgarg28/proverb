@@ -35,7 +35,10 @@ fn exact<'a>(
     arguments: &[Ty],
 ) -> Option<&'a ImplSig> {
     let impls = sigs.impls.unrecorded();
-    let mut matches = sigs.impls_of_trait.get(&id)?.iter().filter_map(|&i| {
+    let candidates = sigs.impls_of_trait.get(&id)?;
+    // a type of one body alone is no implementation's receiver
+    let kind = sigs.interner.shared_kind(receiver)?;
+    let mut matches = candidates.for_receiver(kind).filter_map(|i| {
         let imp = &impls[i.0 as usize];
         let same_head = || {
             let Some(owner) = own.map(|id| &impls[id.0 as usize]) else {
@@ -333,8 +336,8 @@ fn declared_model(
     let mut candidates = sigs
         .impls_of_trait
         .get(&model)?
-        .iter()
-        .filter_map(|&i| sigs.impls.get(i.0 as usize))
+        .for_receiver(Kind::Adt(id, args))
+        .filter_map(|i| sigs.impls.get(i.0 as usize))
         .filter(|imp| matches!(store.kind(imp.self_ty), Kind::Adt(head, _) if head == id));
     let imp = candidates.next()?;
     if candidates.next().is_some()
@@ -484,11 +487,10 @@ pub(crate) fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
         return false;
     };
     // among `Model`'s implementations alone (RFC 0056)
-    sigs.impls_of_trait
-        .get(&model)
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .filter_map(|&i| sigs.impls.get(i.0 as usize))
+    let candidates = sigs.impls_of_trait.get(&model).into_iter();
+    candidates
+        .flat_map(|all| all.for_receiver(store.kind(t)))
+        .filter_map(|i| sigs.impls.get(i.0 as usize))
         .any(|imp| {
             imp.application().is_some_and(|a| {
                 a.interface == model && model_head(store.kind(a.receiver)) == Some(mine)

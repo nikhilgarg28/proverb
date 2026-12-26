@@ -21,7 +21,7 @@ pub enum Predicate {
     Not(Box<Predicate>),
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Configuration {
     pub declared: BTreeSet<Atom>,
     pub enabled: BTreeSet<Atom>,
@@ -347,7 +347,7 @@ impl Selector<'_> {
                         .ok_or("expected a derive attribute")?;
                     let base = self.elems.len() as u32;
                     for e in
-                        &parsed.tree.elems[derive.index() as usize..derive.end_index() as usize]
+                        &parsed.tree.flat()[derive.index() as usize..derive.end_index() as usize]
                     {
                         self.elems.push(Elem {
                             kind: e.kind,
@@ -769,9 +769,11 @@ impl Selector<'_> {
 /// local to their enclosing declaration. Scan a flat slice before
 /// descending through a file or one of its top-level items.
 fn needs_selection(node: Node<'_>) -> bool {
-    node.elements()
-        .iter()
-        .any(|e| matches!(e.kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr))
+    node.elements().iter().any(|e| selection_kind(e.kind))
+}
+
+pub(crate) fn selection_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr)
 }
 
 /// Produce a selected CST with source spans referring to the original text.
@@ -779,7 +781,7 @@ fn needs_selection(node: Node<'_>) -> bool {
 pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
     let ordinals = parsed
         .ordinals
-        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text));
+        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text).into());
     if !needs_selection(parsed.tree.root()) {
         let mut diags = parsed.diags;
         diags.sort_by_key(|d| d.primary.span.start);
@@ -801,9 +803,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
     selector.node(parsed.tree.root(), true, None, None);
     selector.diags.sort_by_key(|d| d.primary.span.start);
     Parsed {
-        tree: Tree {
-            elems: selector.elems,
-        },
+        tree: Tree::new(selector.elems),
         diags: selector.diags,
         comments: parsed.comments,
         ordinals: Some(ordinals),

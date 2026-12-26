@@ -41,8 +41,9 @@ inductive Len where
 mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
 to types and const arguments, in the order of its parameters, and to
-logical indices, which are terms. `logical` is a logical type in a field or
-parameter position. -/
+logical indices, which are terms. `logical` is a type of the logic, `ty`, in a
+field or parameter position or among the arguments of a type, with its form
+as the source has it. -/
 inductive CTy (Tm LT : Type) where
   /-- `size` marks `usize`/`isize`: the target's width, a type of its own
   (source identities are retained, `core.syntax.types`). -/
@@ -81,7 +82,7 @@ inductive CTy (Tm LT : Type) where
   (`core.syntax.const`). It is the type of nothing: it stands only where the
   declaration has a const parameter. -/
   | const (arg : Len)
-  | logical (ty : LT)
+  | logical (ty : LT) (form : Form Tm LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
   its arguments after the receiver, in trait declaration order, and whether
@@ -91,6 +92,20 @@ inductive CTy (Tm LT : Type) where
   variable `anyLogical d j` (`d = 0` for the innermost). -/
   | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
       (body : CTy Tm LT)
+
+/-- Which type of the logic an argument of a type is (`core.type.logical`),
+as far as `ty`, what it is to proofs, doesn't say: the models of two runtime
+types can be one type to proofs. Proofs see nothing of it. `plain` says that
+`ty` tells all; `snap T` and `model T` are `Snap<T>` and `ModelOf<T>`;
+`parts` are the forms of its arguments that are types, in order, as
+`List<ModelOf<T>>` is `parts [model T]`; `self T` is a type `T` that stands
+there itself, as `List<T>` is `parts [self T]`. -/
+inductive Form (Tm LT : Type) where
+  | plain
+  | snap (ty : CTy Tm LT)
+  | model (ty : CTy Tm LT)
+  | self (ty : CTy Tm LT)
+  | parts (forms : List (Form Tm LT))
 
 /-- Evidence that a requirement `X: I<B..; t..>` holds
 (`core.check.evidence`): an implementation by name, at its type parameters'
@@ -106,6 +121,7 @@ inductive Ev (Tm LT : Type) where
 end
 
 instance {Tm LT : Type} : Inhabited (CTy Tm LT) := ⟨.never⟩
+instance {Tm LT : Type} : Inhabited (Form Tm LT) := ⟨.plain⟩
 instance {Tm LT : Type} : Inhabited (Ev Tm LT) := ⟨.bound .never 0 []⟩
 
 

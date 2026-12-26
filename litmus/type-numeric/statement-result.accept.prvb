@@ -1,6 +1,6 @@
-//~ question: Does an explicit semicolon allow discarding an ordinary result?
-//~ spec: ops.statement.result
+//~ question: Does `let _ =` discard an ordinary result?
+//~ spec: ops.statement.value
 //~ rfc: 0005
 
-fn f(b: bool) { if b { 1u32 } else { 2u32 }; let x = 0u32; }
+fn f(b: bool) { let _ = if b { 1u32 } else { 2u32 }; let x = 0u32; }
 //~ run: f(true) => ()

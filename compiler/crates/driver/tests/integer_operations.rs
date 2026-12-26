@@ -122,6 +122,21 @@ fn a_quotient_by_a_variable_gives_only_what_holds() {
     }
 }
 
+/// `x & y` is at most each operand and nothing smaller, and a signed one is
+/// not bounded so.
+#[test]
+fn a_mask_gives_only_what_holds() {
+    for source in [
+        "fn f(x: u32) -> (r: u32) gives(@(r < 15)) { x & 15 }",
+        "fn f(x: u32, m: u32) -> (r: u32) needs(@(m > 0)) gives(@(r < m)) { x & m }",
+        "fn f(x: i32, y: i32) -> (r: i32) gives(@(r <= x)) { x & y }",
+    ] {
+        let actual = diagnose(source).expect(source);
+        let message = "cannot prove the function's guarantee at this return";
+        assert!(actual.contains(message), "{source}\n{actual}");
+    }
+}
+
 #[test]
 fn full_width_shift_and_signed_remainder_proofs() {
     for (ty, bits) in [

@@ -8,6 +8,11 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_type_with_no_runtime_value_chooses_an_implementation() {
+    assert_source_returns_42(include_str!("source-runs/erased-type-arguments.prvb"));
+}
+
+#[test]
 fn a_generic_conversion_restores_a_proof_and_returns_the_original_word() {
     assert_source_returns_42(concat!(
         include_str!("../../elab/tests/representation.prvb"),
@@ -293,6 +298,11 @@ fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
 }
 
 #[test]
+fn a_vector_is_read_written_and_extended_through_slices() {
+    assert_source_returns_42(include_str!("source-runs/vec-slices.prvb"));
+}
+
+#[test]
 fn a_whole_empty_run_can_change_stride_and_count() {
     proverb_testkit::checked::with_program(
         include_str!("recarve-run.prvb"),
@@ -385,7 +395,8 @@ fn a_wider_value_cannot_refill_a_smaller_box() {
 use std::perm::{Heap, Abort};
 
 fn main() -> u32 needs(Heap, Abort) {
-    let (old, storage) = Box::new(42u32).into_parts();
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    let (old, storage) = b.into_parts();
     let wider = storage.fill(42u64);
     let _new = wider.into_inner();
     old
@@ -449,6 +460,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 #[test]
 fn several_places_are_passed_as_one_argument() {
     assert_source_returns_42(include_str!("source-runs/places-as-one-argument.prvb"));
+}
+
+#[test]
+fn places_are_passed_in_nested_tuples() {
+    assert_source_returns_42(include_str!("source-runs/places-in-nested-tuples.prvb"));
 }
 
 /// What a fact fixes a run-time number to is read into products and
@@ -530,6 +546,23 @@ fn conditions_state_what_they_read_of_elements() {
         }";
     let error = check(open).unwrap_err();
     assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+/// Proofs read `v[i][j]` as the code does, and need `j` in bounds.
+#[test]
+fn proofs_read_elements_of_elements() {
+    assert_source_returns_42(include_str!("source-runs/elements-of-elements.prvb"));
+    let f = |j: u32| {
+        format!(
+            "fn f(v: &[[u32; 3]], i: usize) needs(@(i < v.len()), @(v[i][{j}] < 5)) {{ }}
+            fn main() -> u32 {{ 42 }}"
+        )
+    };
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(&f(2)).unwrap();
+    assert!(check(&f(3)).is_err());
 }
 
 /// A contract that fixes a slice's length to a number leaves the bounds of
@@ -818,6 +851,23 @@ fn a_measured_logic_fn_opens_at_run_time_values() {
 #[test]
 fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
+}
+
+/// The model of a type depends on its arguments' models alone where its
+/// fields do, so a fact about an `Option<Nat>` is one about an
+/// `Option<usize>` (`types.logical.model.structural`).
+#[test]
+fn contracts_speak_of_options_of_numbers() {
+    assert_source_returns_42(include_str!(
+        "source-runs/contracts-on-options-of-numbers.prvb"
+    ));
+}
+
+/// A type with a `Snap<T>` field, or that holds such a type, has a model
+/// that takes its argument's snapshot type too.
+#[test]
+fn models_that_keep_snapshots() {
+    assert_source_returns_42(include_str!("source-runs/models-that-keep-snapshots.prvb"));
 }
 
 /// A logic fn with a measure may match on the value it measures, and its
@@ -1192,6 +1242,11 @@ fn linear_solves_the_equations_of_many_steps() {
     assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
 }
 
+#[test]
+fn linear_counts_the_facts_that_can_help() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-masks.prvb"));
+}
+
 /// A loop unrolled by hand names every step, and each is one more unknown for
 /// `linear`, up to its limit of 64.
 #[test]
@@ -1564,8 +1619,8 @@ fn f(cpu: &mut Cpu, len: u64) needs(@(0 < len)) {
         if n == 0 { break; }
         e = _;
     }
-    get(&cpu.rax);
-    get(&cpu.rcx);
+    let _ = get(&cpu.rax);
+    let _ = get(&cpu.rcx);
 }
 fn main() {}
 ";

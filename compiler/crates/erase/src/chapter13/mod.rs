@@ -35,14 +35,17 @@ mod functions;
 mod limits;
 mod link;
 mod live;
-pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
+mod mentions;
+pub use live::{Extent, LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
-pub use ty::RTy as RuntimeType;
+pub use ty::{Chosen, ClosedType, RTy as RuntimeType, RTyKind as RuntimeTypeKind};
 mod ty;
 
 use proverb_core::chapter13 as c;
-use proverb_core::intern::FxMap;
+use proverb_core::chapter13::lookup::declared;
+use proverb_core::intern::{FxMap, Interned, Interner, Name};
+use std::sync::Arc;
 
 use crate::{Error, ErrorKind, Program, Result};
 
@@ -80,6 +83,7 @@ fn rejected(e: c::error::CoreError) -> Error {
 /// A chapter 13 program the chapter 13 checker accepted. The constructor is
 /// the checking boundary: erasure reads only checked programs.
 pub struct Checked13<'p> {
+    functions: c::check::FunctionPositions,
     st: &'p proverb_store::terms::Store,
     program: &'p c::Program,
 }
@@ -93,13 +97,24 @@ impl<'p> Checked13<'p> {
         session: &mut c::check::Session,
         threads: usize,
     ) -> std::result::Result<(Self, usize), c::error::CoreError> {
-        let reused = session.check(st, program, threads)?;
-        Ok((Self { st, program }, reused))
+        let (reused, functions) = session.check_indexed(st, program, threads)?;
+        Ok((
+            Self {
+                st,
+                program,
+                functions,
+            },
+            reused,
+        ))
     }
 
     pub fn new(st: &'p mut proverb_store::terms::Store, program: &'p c::Program) -> Result<Self> {
-        c::check::check_program(st, program).map_err(rejected)?;
-        Ok(Checked13 { st, program })
+        let functions = c::check::check_indexed(st, program, None, 1).map_err(rejected)?;
+        Ok(Checked13 {
+            st,
+            program,
+            functions,
+        })
     }
 
     /// Recheck a serialized program. Supplied proofs must stand on
@@ -110,8 +125,12 @@ impl<'p> Checked13<'p> {
         library: Option<&c::kernel::LibraryKernel>,
         threads: usize,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        c::check::check_parallel(st, program, None, library, threads)?;
-        Ok(Self { st, program })
+        let functions = c::check::check_indexed(st, program, library, threads)?;
+        Ok(Self {
+            st,
+            program,
+            functions,
+        })
     }
 
     /// Check a program whose holes elaboration's `search` fills, in one
@@ -146,12 +165,21 @@ impl<'p> Checked13<'p> {
         library: Option<&c::kernel::LibraryKernel>,
         threads: usize,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        c::check::check_and_fill(st, program, search, library, threads)?;
-        Ok(Checked13 { st, program })
+        let functions = c::check::check_and_fill_indexed(st, program, search, library, threads)?;
+        Ok(Checked13 {
+            st,
+            program,
+            functions,
+        })
     }
 
     pub fn program(&self) -> &'p c::Program {
         self.program
+    }
+
+    /// Where each of the program's functions is.
+    pub fn functions(&self) -> &c::check::FunctionPositions {
+        &self.functions
     }
 
     /// The target the program was checked for, little-endian and with the
@@ -181,10 +209,8 @@ pub(crate) struct Cx<'p> {
     /// The store of the program's terms, read only: erasure makes no term
     /// (indices are erased), and only prints types that mention one.
     pub(crate) st: &'p proverb_store::terms::Store,
-    pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
-    pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
     // Positions are meaningful only within a Core-validated ordered namespace.
-    functions: functions::Functions,
+    functions: c::check::FunctionPositions,
     track_reads: bool,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
@@ -192,6 +218,9 @@ pub(crate) struct Cx<'p> {
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
     constraints: Sharing,
+    /// How many functions the program begins with that were translated when
+    /// its library was made. A program has them only where it reaches them.
+    prebuilt: usize,
     /// [`Cx::may_misalign`], once it is asked for.
     may_misalign: std::sync::OnceLock<std::collections::HashSet<&'p str>>,
     /// The target the program is erased for: its pointer width sizes
@@ -248,7 +277,7 @@ impl<'p> Cx<'p> {
     /// tuples of scopes (`Kernel.Program.implNamed`).
     pub(crate) fn impl_named(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Impl>> {
         use std::borrow::Cow;
-        match self.p.impls.iter().find(|i| i.name == name) {
+        match declared(&self.p.impls, name) {
             Some(i) => Some(Cow::Borrowed(i)),
             None => c::kernel::tuple_scope_impl(self.p, name, None).map(Cow::Owned),
         }
@@ -272,10 +301,7 @@ impl<'p> Cx<'p> {
 
     /// `usize` of the target: the type of sizes, offsets and indexes.
     pub(crate) fn usize_rty(&self) -> ty::RTy {
-        ty::RTy::Size {
-            bits: self.target.pointer_width.bits(),
-            signed: false,
-        }
+        ty::RTy::size(self.target.pointer_width.bits(), false)
     }
 
     /// The `usize` constant `n` (a `u32` one on a 32-bit target, as every
@@ -297,7 +323,7 @@ impl<'p> Cx<'p> {
         let c::Ty::Named { name, args, .. } = t else {
             return None;
         };
-        let d = self.structs.get(name.as_str())?;
+        let d = declared(&self.p.structs, name)?;
         d.align.as_ref()?;
         d.align_number(&ty::bind(&d.type_params, args).ok()?)
     }
@@ -312,30 +338,23 @@ impl<'p> Cx<'p> {
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
         target: proverb_target::Target,
-        prior: Option<functions::Rows>,
+        functions: c::check::FunctionPositions,
     ) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
             st,
             target,
-            structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
-            enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
             track_reads: false,
-            functions: functions::Functions::new(p, prior),
+            functions,
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
+            prebuilt: 0,
             may_misalign: Default::default(),
         };
         for decl in &p.statics {
             let storage = match decl.init.text() {
-                Some(value) => ty::RTy::Array(
-                    Box::new(ty::RTy::Int {
-                        bits: 8,
-                        signed: false,
-                    }),
-                    value.len() as u64,
-                ),
+                Some(value) => ty::RTy::array(ty::RTy::int(8, false), value.len() as u64),
                 None => cx.rty(&decl.ty)?,
             };
             if storage.is_runtime() {
@@ -361,7 +380,7 @@ impl Cx<'_> {
         let (of, m) = g.rsplit_once('.')?;
         let i = c::kernel::tuple_scope_impl(self.p, of, None)?;
         c::kernel::lookup(&i.members, m)?;
-        let t = self.p.traits.iter().find(|t| t.name == i.r#trait)?;
+        let t = declared(&self.p.traits, &i.r#trait)?;
         let msig = c::kernel::lookup(&t.members, m)?;
         let parts: Vec<Ty> = i
             .type_params
@@ -485,42 +504,107 @@ impl Cx<'_> {
 }
 
 /// A runtime function at closed type arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub(crate) struct Instance {
-    pub(crate) name: String,
-    pub(crate) types: Vec<c::Ty>,
-    pub(crate) key: InstanceKey,
+    pub(crate) name: Name,
+    pub(crate) types: Arc<[c::Ty]>,
+    pub(crate) key: Key,
     /// The evidence for each bound of its type parameters at `types`
     /// (`core.check.evidence`): by it a member call picks its function and
-    /// a projection its type. Not part of the key: evidence is canonical.
-    pub(crate) evidence: Vec<c::Ev>,
+    /// a projection its type. The key names it where the types do not decide
+    /// it ([`Chosen`]).
+    pub(crate) evidence: Arc<[c::Ev]>,
+}
+
+/// Lowering the same instance gives the same function, so the evidence in its
+/// types counts too.
+impl PartialEq for Instance {
+    fn eq(&self, other: &Self) -> bool {
+        let all = |i: &Self| (i.name, i.key);
+        all(self) == all(other)
+            && c::exactly(|| self.types == other.types && self.evidence == other.evidence)
+    }
+}
+
+impl Instance {
+    fn new(
+        name: &str,
+        types: impl Into<Arc<[c::Ty]>>,
+        evidence: impl Into<Arc<[c::Ev]>>,
+        key: impl Into<Key>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            types: types.into(),
+            key: key.into(),
+            evidence: evidence.into(),
+        }
+    }
+
+    /// The names of the declarations that it is an instance at, or of, and
+    /// of the implementations that it picks functions by.
+    fn names(&self, each: mentions::Visit<'_>) {
+        self.types.iter().for_each(|t| ty::names(t, each));
+        self.evidence
+            .iter()
+            .for_each(|e| ty::evidence_names(e, each));
+        match &*self.key {
+            InstanceKey::Thunk { r#trait: name, .. }
+            | InstanceKey::Uncalled { r#trait: name, .. }
+            | InstanceKey::SharedNamedGlue(name, _) => each(name),
+            // Their types are among those of the instance.
+            InstanceKey::Function { .. }
+            | InstanceKey::Shared(_)
+            | InstanceKey::Glue(_)
+            | InstanceKey::RecordDrop(_)
+            | InstanceKey::SharedTupleGlue(_) => {}
+        }
+    }
 }
 
 /// A runtime symbol, independent of display syntax, discovery order,
 /// store IDs and the position of a method in its table. An adapter and
 /// a specialized definition implement the same externally callable symbol.
 /// Artifact validity also depends on policy, layout and the checked inputs.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum InstanceKey {
     Function {
-        name: String,
+        name: Name,
         arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
     },
-    Shared(String),
+    Shared(Name),
     /// A closed receiver and the exact type arguments used in dispatch.
     /// The bound's logical indices do not select a runtime implementation.
     Thunk {
-        r#trait: String,
-        member: String,
-        receiver: Box<RuntimeType>,
-        arguments: Vec<u8>,
+        r#trait: Name,
+        member: Name,
+        receiver: ClosedType,
+        arguments: Arc<[u8]>,
     },
-    Glue(RuntimeType),
+    /// The entry of a member that nothing in the program calls through a
+    /// table. One per member stands in every table of the trait.
+    Uncalled {
+        r#trait: Name,
+        member: Name,
+    },
+    Glue(ClosedType),
     /// None is the common entry of records with no cleanup.
-    RecordDrop(Option<RuntimeType>),
+    RecordDrop(Option<ClosedType>),
     /// A struct or enum and its const arguments.
-    SharedNamedGlue(String, Vec<u64>),
+    SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
+}
+
+/// The one copy of a key, by which instances are compared.
+pub type Key = Interned<InstanceKey>;
+
+impl From<InstanceKey> for Key {
+    fn from(key: InstanceKey) -> Self {
+        static KEYS: Interner<InstanceKey> = Interner::new();
+        KEYS.intern(key)
+    }
 }
 
 impl InstanceKey {
@@ -528,6 +612,7 @@ impl InstanceKey {
         Self::Function {
             name: name.into(),
             arguments: vec![],
+            chosen: vec![],
         }
     }
     /// Source bodies and their adapters follow declaration priorities.
@@ -541,7 +626,9 @@ impl InstanceKey {
 
     /// The same identity before discovery, after linking and in packed IR.
     pub fn symbol(&self) -> [u8; 32] {
-        if let Self::Function { name, arguments } = self
+        if let Self::Function {
+            name, arguments, ..
+        } = self
             && arguments.is_empty()
         {
             return crate::ir::source_symbol(name);
@@ -553,13 +640,16 @@ impl InstanceKey {
         *hash.finalize().as_bytes()
     }
 
-    fn displayed_arguments(&self) -> &[RuntimeType] {
+    /// The runtime types shown in its name, and the implementations.
+    fn displayed_arguments(&self) -> (&[RuntimeType], &[Chosen]) {
         match self {
-            Self::Function { arguments, .. } => arguments,
+            Self::Function {
+                arguments, chosen, ..
+            } => (arguments, chosen),
             // Trait arguments already appear in the display label.
-            Self::Thunk { receiver, .. } => std::slice::from_ref(receiver),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) => std::slice::from_ref(t),
-            _ => &[],
+            Self::Thunk { receiver: t, .. } => t.parts(),
+            Self::Glue(t) | Self::RecordDrop(Some(t)) => t.parts(),
+            _ => (&[], &[]),
         }
     }
 }
@@ -572,8 +662,21 @@ impl InstanceKey {
 /// arguments (`core.check.trait`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Table {
-    Members(c::Bound),
+    Members(Arc<c::Bound>),
     Record,
+}
+
+impl Table {
+    /// The names of the declarations that the one for `receiver` is made
+    /// from, by this evidence for the trait.
+    fn names(&self, receiver: &ClosedType, evidence: &[c::Ev], each: mentions::Visit<'_>) {
+        receiver.names(each);
+        evidence.iter().for_each(|e| ty::evidence_names(e, each));
+        if let Table::Members(bound) = self {
+            each(&bound.r#trait);
+            bound.args.iter().for_each(|t| ty::names(t, each));
+        }
+    }
 }
 
 /// The name of the drop entry of the records of types with no cleanup.
@@ -590,9 +693,7 @@ pub(crate) const RECORD_DROP: &str = "$drop.record";
 pub(crate) const GLUE: &str = "$drop";
 
 pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitDecl> {
-    cx.p.traits
-        .iter()
-        .find(|d| d.name == r#trait)
+    declared(&cx.p.traits, r#trait)
         .ok_or_else(|| unsupported("a trait the program does not declare"))
 }
 
@@ -609,10 +710,7 @@ pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
 /// same runtime application share one slot. Logical indices and associated
 /// equalities constrain the implementation but do not select it.
 pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
-    let impls = c::kernel::Impls {
-        program: cx.p,
-        scope: &[],
-    };
+    let impls = c::kernel::Impls::new(cx.p, &[]);
     let me = c::Ty::Param {
         name: p.name.clone(),
     };
@@ -700,15 +798,106 @@ pub enum Specialization {
     Threshold(usize),
 }
 
+/// Which entries of a trait's member tables are compiled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entries {
+    /// Every member of the trait at every type with a table. The Lean
+    /// model of erasure builds these tables.
+    All,
+    /// The members that some body of the program calls through a table.
+    /// Any other entry aborts, and nothing reads it.
+    Called,
+}
+
+/// What erasure may choose without changing what the program does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Policy {
+    pub specialization: Specialization,
+    pub entries: Entries,
+}
+
+/// The program as the Lean model erases it.
+impl From<Specialization> for Policy {
+    fn from(specialization: Specialization) -> Self {
+        Self {
+            specialization,
+            entries: Entries::All,
+        }
+    }
+}
+
+impl Cx<'_> {
+    /// Whether a shared body can have `types` for `params`, whose bounds they
+    /// meet by `evidence`. The body also holds places of their associated
+    /// types: a closure that borrows a slice has one that is the slice.
+    pub(crate) fn fits_shared(
+        &self,
+        params: &[c::TyParam],
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        if types.iter().any(|t| self.has_descriptor(t)) {
+            return false;
+        }
+        if !params.iter().any(|p| self.brings_slices(&p.bounds)) {
+            return true;
+        }
+        let Ok(s) = ty::bind(params, types) else {
+            return false;
+        };
+        let evs = c::kernel::evidence_for(params, evidence);
+        params.iter().zip(types).all(|(p, t)| {
+            let own = c::kernel::lookup(&evs, p.name.as_str()).map_or(&[][..], |own| own);
+            bound_refs(self, p).iter().all(|b| {
+                let Ok(decl) = trait_decl(self, &b.r#trait) else {
+                    return false;
+                };
+                if decl.maybe_linear_assocs.is_empty() {
+                    return true;
+                }
+                let e: Vec<_> = self.brought_ev(p, own, b).into_iter().collect();
+                let b = bound_at(self, b, params, &s, &evs, &[]);
+                (decl.maybe_linear_assocs.iter())
+                    .all(|a| !self.has_descriptor(&data::assoc_at(self, &b, t, &e, a)))
+            })
+        })
+    }
+
+    /// Whether one of these traits, or of their supertraits, has an associated
+    /// type that can be a slice: one declared `?Discard`.
+    fn brings_slices(&self, bounds: &[c::Bound]) -> bool {
+        bounds.iter().any(|b| {
+            trait_decl(self, &b.r#trait).is_ok_and(|decl| {
+                !decl.maybe_linear_assocs.is_empty() || self.brings_slices(&decl.supers)
+            })
+        })
+    }
+
+    /// Whether a place of this type, or of a part of this tuple of places, is
+    /// held as a descriptor.
+    fn has_descriptor(&self, t: &c::Ty) -> bool {
+        match t {
+            c::Ty::Tuple { elems, .. } => elems.iter().any(|t| self.has_descriptor(t)),
+            _ => self.descriptor(t).unwrap_or(true),
+        }
+    }
+}
+
 impl Specialization {
     /// How an instance of a generic function is compiled.
-    /// A function forced by [`Cx::constraints`] is compiled once per argument whatever
-    /// the policy. So is an instance at a slice, text, or a struct around
-    /// one: a shared body holds a place of its parameter's type as one
-    /// address, and such a place is an address and a length.
+    /// A function forced by [`Cx::constraints`] is compiled once per argument
+    /// whatever the policy, and so is one without type parameters, whose
+    /// instances differ only in the lengths of arrays. So is an instance at a
+    /// slice, text, or a struct around one ([`Cx::fits_shared`]): a shared
+    /// body holds a place of its parameter's type as one address, and such a
+    /// place is an address and a length.
     pub(crate) fn compile(self, cx: &Cx<'_>, inst: &Instance) -> Compile {
-        let name = inst.name.as_str();
-        if cx.forced(name) || inst.types.iter().any(|t| cx.descriptor(t).unwrap_or(true)) {
+        let name = &inst.name;
+        let fits = |sig: std::borrow::Cow<'_, c::FnSig>| {
+            !sig.type_params.is_empty()
+                && cx.fits_shared(&sig.type_params, &inst.types, &inst.evidence)
+        };
+        if cx.forced(name) || !cx.signature(name).is_some_and(fits) {
             return Compile::Specialized;
         }
         match self {
@@ -748,7 +937,7 @@ pub fn erase(
 pub fn erase_with(
     checked: &Checked13<'_>,
     target: proverb_target::Target,
-    policy: Specialization,
+    policy: impl Into<Policy>,
     threads: usize,
 ) -> Result<Program> {
     Erasure::new(checked, target, policy)?.collect(threads)
@@ -756,7 +945,7 @@ pub fn erase_with(
 
 /// Source publication is a link decision. Neither the kernel nor an
 /// independently lowered body needs the public name of a declaration.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Foreign {
     /// Canonical names of C functions and their external spellings.

@@ -1,0 +1,17 @@
+{
+  "question": "Does a module's own `Send` hide the one of the prelude?",
+  "spec": [
+    "mod.prelude"
+  ],
+  "rfc": "0168",
+  "issue": "issues/relaxed-reads-in-order.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Send {}\n\nfn first<T: ?Send>(a: T, b: T) -> T { a }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Send"
+  }
+}

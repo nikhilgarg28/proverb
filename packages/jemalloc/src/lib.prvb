@@ -1,0 +1,156 @@
+use foundation::corp::{AllocId, Fresh};
+use foundation::logical;
+use foundation::logical::{Nat, pow2, pow2_next, pow_zero};
+use foundation::mem::{Loc, is_pow2, pow2_is_pow2};
+use foundation::marker::Ambient;
+use foundation::perm::Fungible;
+use std::alloc::{Allocator, Issuer, Raw};
+use std::heap::{Bytes};
+use std::ffi::c_void;
+use std::perm::Heap;
+
+const JE: AllocId = AllocId::of<Jemalloc>();
+
+use "jemalloc/jemalloc.h" {
+    trusted "size fresh bytes at the alignment that the flags name, or null"
+    fn mallocx<lg: Nat>(size: usize, flags: i32) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            al: Nat,
+            p: Ptr<c_void>,
+            f: Fresh<a, n, al, JE>,
+            at: @(p.loc() === a && n === size && al === pow2(lg)),
+        ),
+    >
+        needs(@(size > 0 && flags === lg && lg < 64));
+
+    trusted "takes back a block that jemalloc gave"
+    fn dallocx<a: Loc, n: Nat, al: Nat>(p: Ptr<c_void>, flags: i32, f: Fresh<a, n, al, JE>)
+        needs(@(p.loc() === a && flags === 0));
+}
+
+#[derive(Ambient)]
+pub struct Jemalloc {}
+
+impl Fungible for Jemalloc {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl Jemalloc {
+    logic fn id_is() -> @(<Jemalloc as Allocator>::id() === Issuer::Direct(JE)) {
+        prove!(<Jemalloc as Allocator>::id() === unfold!(<Jemalloc as Allocator>::id()))
+    }
+}
+
+// An exponent `r` with `align <= 2^r`, counted up from `lg`: for a power of
+// two at or above `2^lg` it is the exact one.
+fn exponent(align: usize, at: usize, lg: u32) -> (r: u32)
+    needs(@(at === pow2(lg)))
+    gives(@(align <= pow2(r)))
+{
+    if align <= at {
+        return lg;
+    }
+    if at > 4611686018427387904 || lg >= 64 {
+        let _top: @(align < pow2(64)) = _;
+        return 64;
+    }
+    let next: @(pow2(lg + 1) === 2 * pow2(lg)) = pow2_next(lg + 1, lg, _);
+    let double = at + at;
+    let more = lg + 1;
+    let same: @(lg + 1 === more) = _;
+    let _step: @(double === pow2(more)) = logical::subst(same, |x: Nat| double === pow2(x), _);
+    exponent(align, double, more)
+}
+
+fn reserve(size: usize, align: usize) -> Option<
+    (
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && raw.ticket.issuer() === Jemalloc::id() && raw.bytes.align() >= align),
+    ),
+>
+    needs(&Heap, @(size > 0 && is_pow2(align)))
+{
+    let _one: @(pow2(0) === 1) = pow_zero(2);
+    let lg = exponent(align, 1, 0);
+    if lg >= 64 {
+        None
+    } else {
+        match mallocx<
+            {
+                lg
+            },
+        >(size, lg as i32) {
+            None => None,
+            Some((a, n, al, p, f, at)) => {
+                let asked: @(al === pow2(lg)) = _;
+                let power: @(is_pow2(al)) =
+                    logical::subst(logical::sym(asked), |x: Nat| is_pow2(x), pow2_is_pow2(lg));
+                let raw =
+                    Raw<a, n>::adopt<
+                        al,
+                        {
+                            JE
+                        },
+                    >(p.cast<u8>());
+                let direct: @(raw.ticket.issuer() === Issuer::Direct(JE)) = _;
+                let source: @(Jemalloc::id() === Issuer::Direct(JE)) = Jemalloc::id_is();
+                let _whose: @(raw.ticket.issuer() === Jemalloc::id()) =
+                    logical::trans(direct, logical::sym(source));
+                let _sized: @(n === size) = _;
+                let of: @(raw.bytes.align() === al) = _;
+                let _wide: @(raw.bytes.align() >= align) = _;
+                Some((a, n, raw, _))
+            },
+        }
+    }
+}
+
+fn give_back<a: Loc, n: Nat>(raw: Raw<a, n>)
+    needs(@(n > 0 && raw.ticket.issuer() === Jemalloc::id()))
+{
+    let al: Nat = Bytes::block_align(snap!(raw.bytes));
+    let source: @(Jemalloc::id() === Issuer::Direct(JE)) = Jemalloc::id_is();
+    let whose: @(raw.ticket.issuer() === Issuer::Direct(JE)) = logical::trans(_, source);
+    let (p, f) =
+        raw
+            .release<
+                {
+                    al
+                },
+                {
+                    JE
+                },
+            >();
+    dallocx(p.cast<c_void>(), 0, f)
+}
+
+impl Allocator for Jemalloc {
+    logic fn id() -> Issuer {
+        Issuer::Direct(JE)
+    }
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+    {
+        reserve(size, align)
+    }
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        give_back(raw)
+    }
+}

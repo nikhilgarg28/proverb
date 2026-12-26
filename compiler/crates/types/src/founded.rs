@@ -7,6 +7,7 @@
 
 use crate::codes;
 use crate::items::{Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
+use crate::revise::Row;
 use crate::ty::{Kind, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K, Span};
@@ -286,13 +287,8 @@ fn show_goal_in(
     b: &TraitApplication,
 ) -> String {
     let show = |t| crate::show_in(reader, store, generics, t);
-    let name = &reader.resolved().world.item(b.interface).name;
     let args: Vec<String> = b.arguments.iter().map(|t| show(*t)).collect();
-    let bound = if args.is_empty() {
-        name.clone()
-    } else {
-        format!("{name}<{}>", args.join(", "))
-    };
+    let bound = crate::show_bound(reader, b.interface, &args);
     format!("{}: {bound}", show(b.receiver))
 }
 
@@ -316,7 +312,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     let mut out = Vec::new();
     let mut rejected = HashSet::new();
     let store = &sigs.interner;
-    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
+    for i in sigs.pending_impls() {
+        let imp = &sigs.impls[i];
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -388,7 +385,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
                 let implemented = if head.len() > 1 {
                     format!(
                         "the implementation of `{}` for `{shown_head}`",
-                        reader.resolved().world.item(*interface).name
+                        reader.item(*interface).name
                     )
                 } else {
                     format!("`{shown_head}`")
@@ -450,8 +447,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
     }
     let (cycles, self_requiring) = acyclic(reader, sigs);
-    // a cycle through a done file's trait is only of done files' traits
-    out.extend(cycles.into_iter().filter(|(file, _)| !sigs.done(*file)));
+    out.extend(cycles);
     Founded {
         diags: out,
         rejected,
@@ -590,10 +586,10 @@ fn definition(
 }
 
 /// `core.check.trait.acyclic`: the traits a trait requires, through its
-/// supertraits and `where` clause, never lead back to it.
+/// supertraits and `where` clause, never lead back to it. The traits on a
+/// cycle name each other, so all of them are still to go through if one is.
 fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, HashSet<ItemId>) {
-    let mut ids: Vec<ItemId> = sigs.traits.keys().copied().collect();
-    ids.sort_by_key(|id| id.0);
+    let ids = sigs.pending_traits();
     let index: std::collections::HashMap<ItemId, usize> =
         ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let edges: Vec<Vec<usize>> = ids
@@ -619,7 +615,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         };
         cyclic.insert(*id);
         let tr = &sigs.traits[id];
-        let name = |k: usize| reader.resolved().world.item(ids[k]).name.clone();
+        let name = |k: usize| reader.item(ids[k]).name.clone();
         let decl = reader.node(tr.file, tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         let chain = path
@@ -707,10 +703,9 @@ fn bound_at(
 /// what they require, or by other implementations.
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for (i, imp) in sigs.impls.iter().enumerate() {
-        if sigs.done(imp.file) {
-            continue;
-        }
+    for i in sigs.pending_impls() {
+        let _row = sigs.report_reads.note(Row::Impl(i));
+        let imp = &sigs.impls[i];
         let Some(app) = imp.application() else {
             continue;
         };
@@ -754,7 +749,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
                 continue;
             }
-            let trait_name = &reader.resolved().world.item(app.interface).name;
+            let trait_name = &reader.item(app.interface).name;
             let gave_up = solver.endless;
             let goal = solver.normal(&mut store, &goal);
             let shown = show_goal_in(reader, &store, &imp.generics, &goal);
@@ -793,7 +788,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if is == wanted {
                 continue;
             }
-            let trait_name = &reader.resolved().world.item(app.interface).name;
+            let trait_name = &reader.item(app.interface).name;
             let show = |t| crate::show_in(reader, &store, &imp.generics, t);
             let binding = reader.node(e.file, e.node);
             let written = binding.text(reader.text(e.file));
@@ -954,7 +949,8 @@ impl<'s> Solver<'s> {
             .iter()
             .find(|a| a.token == token)?
             .name;
-        for &id in self.sigs.impls_of_trait.get(&owner)? {
+        let receiver = store.kind(*parts.first()?);
+        for id in self.sigs.impls_of_trait.get(&owner)?.for_receiver(receiver) {
             let imp = &self.sigs.impls[id.0 as usize];
             if let Some(subst) = self.instance(store, imp, parts, depth) {
                 return imp
@@ -1046,9 +1042,7 @@ impl<'s> Solver<'s> {
             return validate(store, evidence);
         }
         // Compiler-provided permissions have no source impl to select.
-        if !goal.arguments.is_empty()
-            || !reader.resolved().world.is_lang(goal.interface, "fungible")
-        {
+        if !goal.arguments.is_empty() || !reader.is_lang(goal.interface, "fungible") {
             return false;
         }
         let goal = self.normal(store, goal);
@@ -1188,11 +1182,12 @@ impl<'s> Solver<'s> {
             .chain(goal.arguments.iter().copied())
             .collect();
         let sigs = self.sigs;
-        for &id in sigs
+        let receiver = store.kind(goal.receiver);
+        for id in sigs
             .impls_of_trait
             .get(&goal.interface)
             .into_iter()
-            .flatten()
+            .flat_map(|all| all.for_receiver(receiver))
         {
             let imp = &sigs.impls[id.0 as usize];
             let Some(args) = self.instance(store, imp, &actual, 0) else {
