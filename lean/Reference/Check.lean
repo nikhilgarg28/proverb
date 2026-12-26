@@ -4808,6 +4808,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           | .builtin "logical" "Nat" => some Ty.nat
           | .builtin "logical" "Int" => some Ty.logicInt
           | .builtin "prim" "bool" => some Ty.bool
+          | .builtin "prim" "f32" => some (Ty.float 32)
+          | .builtin "prim" "f64" => some (Ty.float 64)
           | _ => none
         if let some receiver := concreteReceiver then
           if let some segment := ((f.nodes callee).filter (fun c => f.kind c == "PathSeg"))[0]? then
