@@ -5019,7 +5019,7 @@ int32_t db_close(struct db *d) { int32_t open = d->open; free(d); return open; }
     );
     w.write(
         "main.prvb",
-        r#"use std::ffi::Own;
+        r#"use std::ffi::Foreign;
 use std::perm::Fungible;
 
 #[derive(Phantom, !Discard)]
@@ -5036,15 +5036,15 @@ import c "db.h" {
     struct stmt<id: Nat>;
 
     trusted "opens a database"
-    fn db_open(rows: i32) -> (id: Nat, right: Connected<id>, d: Own<db<id>>);
+    fn db_open(rows: i32) -> (id: Nat, right: Connected<id>, d: Foreign<db<id>>);
     trusted "the statement keeps a pointer to the database"
-    fn db_prepare<id: Nat>(d: &mut db<id>) -> Own<stmt<id>> needs(&mut Connected<id>);
+    fn db_prepare<id: Nat>(d: &mut db<id>) -> Foreign<stmt<id>> needs(&mut Connected<id>);
     trusted "changes the database that the statement was made for"
     fn stmt_step<id: Nat>(s: &mut stmt<id>) -> i32 needs(&mut Connected<id>);
     trusted "ends the statement"
-    fn stmt_end<id: Nat>(s: Own<stmt<id>>) needs(&mut Connected<id>);
+    fn stmt_end<id: Nat>(s: Foreign<stmt<id>>) needs(&mut Connected<id>);
     trusted "ends the database"
-    fn db_close<id: Nat>(d: Own<db<id>>) -> i32 needs(right: Connected<id>);
+    fn db_close<id: Nat>(d: Foreign<db<id>>) -> i32 needs(right: Connected<id>);
 }
 
 fn main() -> u32 {
@@ -5112,7 +5112,7 @@ int32_t drive(void) {
 "#,
     );
     let declarations = r#"
-use std::ffi::Own;
+use std::ffi::Foreign;
 
 import c "list.h" {
     pub struct list { pub len: Nat }
@@ -5120,24 +5120,24 @@ import c "list.h" {
     pub trusted "a key is one block of memory, and the C heap has its own lock"
     struct key { pub bits: i32 }
 
-    trusted "an empty list" fn list_new() -> (v: Own<list>) gives(@(v.value().len === 0));
+    trusted "an empty list" fn list_new() -> (v: Foreign<list>) gives(@(v.value().len === 0));
     trusted "adds x" fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
     trusted "the count" fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));
     trusted "the last item" fn list_last(v: &list) -> i32 needs(@(0 < v.len));
-    trusted "ends the list" fn list_free(v: Own<list>);
-    trusted "a new key" fn key_new() -> Own<key>;
-    trusted "ends the key" fn key_free(k: Own<key>);
+    trusted "ends the list" fn list_free(v: Foreign<list>);
+    trusted "a new key" fn key_new() -> Foreign<key>;
+    trusted "ends the key" fn key_free(k: Foreign<key>);
     trusted "how many live" fn left() -> i32;
     trusted "calls the two exports" fn drive() -> i32;
 }
 "#;
     let exports = r#"
-pub extern fn pushed(v: Own<list>, x: i32) -> Own<list> {
+pub extern fn pushed(v: Foreign<list>, x: i32) -> Foreign<list> {
     let mut v = v;
     list_push(&mut v.get_mut(), x);
     v
 }
-pub extern fn finish(v: Own<list>) -> usize {
+pub extern fn finish(v: Foreign<list>) -> usize {
     let n = list_len(&v.get());
     list_free(v);
     n
@@ -5147,7 +5147,7 @@ pub extern fn finish(v: Own<list>) -> usize {
         "main.prvb",
         format!(
             r#"{declarations}{exports}
-fn push_two(v: &mut Own<list>) gives(@(final!(v).value().len === v.value().len + 2)) {{
+fn push_two(v: &mut Foreign<list>) gives(@(final!(v).value().len === v.value().len + 2)) {{
     list_push(&mut v.get_mut(), 40);
     list_push(&mut v.get_mut(), 2);
 }}
@@ -5196,38 +5196,38 @@ fn main() -> u32 {{
             "P0311]: a linear value would be discarded here",
         ),
         (
-            "fn f(v: Own<list>) { list_free(v); list_free(v); }",
+            "fn f(v: Foreign<list>) { list_free(v); list_free(v); }",
             "P0310]: this value is no longer available",
         ),
         // only foreign code makes one
         (
-            "fn f(v: &Own<list>) -> Ptr<list> { v.pointer }",
-            "P0204]: the field `pointer` of `Own` is visible only in its module",
+            "fn f(v: &Foreign<list>) -> Ptr<list> { v.pointer }",
+            "P0204]: the field `pointer` of `Foreign` is visible only in its module",
         ),
         (
-            "fn f(p: Ptr<list>) -> Own<list> { Own { pointer: p } }",
-            "P0204]: the field `pointer` of `Own` is visible only in its module",
+            "fn f(p: Ptr<list>) -> Foreign<list> { Foreign { pointer: p } }",
+            "P0204]: the field `pointer` of `Foreign` is visible only in its module",
         ),
         (
-            "struct mine { x: u32 } fn f(v: Own<mine>) -> Own<mine> { v }",
-            "P0335]: `Own` holds what foreign code made, and `mine` is a Proverb type",
+            "struct mine { x: u32 } fn f(v: Foreign<mine>) -> Foreign<mine> { v }",
+            "P0335]: `Foreign` holds what foreign code made, and `mine` is a Proverb type",
         ),
         (
-            "fn f(v: &Own<u32>) {}",
-            "P0335]: `Own` takes a type that an `import` declares",
+            "fn f(v: &Foreign<u32>) {}",
+            "P0335]: `Foreign` takes a type that an `import` declares",
         ),
         (
-            "fn f<T>(v: &Own<T>) {}",
-            "P0335]: `Own` takes a type that an `import` declares",
+            "fn f<T>(v: &Foreign<T>) {}",
+            "P0335]: `Foreign` takes a type that an `import` declares",
         ),
-        // C has no name for where an `Own` is kept
+        // C has no name for where a `Foreign` is kept
         (
-            "pub extern fn f(v: &Own<list>) {}",
-            "parameter `v`: `Own<list>` has no name in C",
+            "pub extern fn f(v: &Foreign<list>) {}",
+            "parameter `v`: `Foreign<list>` has no name in C",
         ),
         (
-            "import c \"list.h\" { trusted \"t\" fn list_end(v: Own<key>); }",
-            "`Own<key>` does not match `struct list *`",
+            "import c \"list.h\" { trusted \"t\" fn list_end(v: Foreign<key>); }",
+            "`Foreign<key>` does not match `struct list *`",
         ),
     ] {
         w.write(
@@ -5293,7 +5293,7 @@ int32_t drive(void) {
     );
     let declarations = r#"
 use std::boxed::Box;
-use std::ffi::Own;
+use std::ffi::Foreign;
 use std::perm::{Abort, Heap};
 
 pub struct Parser { depth: i32 }
@@ -5303,8 +5303,8 @@ import c "keep.h" {
     trusted "keeps it until it is asked for" fn keep(p: Box<Parser, Malloc>);
     trusted "gives what it kept, once" fn give_back() -> Option<Box<Parser, Malloc>>;
     trusted "gives back what it takes" fn any(p: Option<Box<Parser, Malloc>>) -> Option<Box<Parser, Malloc>>;
-    trusted "a new list, or none" fn list_try(ok: bool) -> Option<Own<list>>;
-    trusted "ends the list, if there is one" fn list_end(v: Option<Own<list>>) -> i32;
+    trusted "a new list, or none" fn list_try(ok: bool) -> Option<Foreign<list>>;
+    trusted "ends the list, if there is one" fn list_end(v: Option<Foreign<list>>) -> i32;
     trusted "gives back what it takes" fn address(p: Option<Ptr<i32>>) -> Option<Ptr<i32>>;
     trusted "calls the exports" fn drive() -> i32;
 }
@@ -5317,7 +5317,7 @@ pub extern fn parser_new(depth: i32) -> Box<Parser, Malloc> needs(&Heap, &Abort)
     Box::new(Parser {{ depth }})
 }}
 pub extern fn parser_free(p: Option<Box<Parser, Malloc>>) -> i32 {{ depth(p) }}
-pub extern fn passed(v: Option<Own<list>>) -> Option<Own<list>> {{ v }}
+pub extern fn passed(v: Option<Foreign<list>>) -> Option<Foreign<list>> {{ v }}
 
 fn depth(p: Option<Box<Parser, Malloc>>) -> i32 {{
     match p {{ Some(b) => {{ b.into_inner().depth }} None => {{ 0 }} }}

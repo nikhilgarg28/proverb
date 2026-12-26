@@ -18,7 +18,7 @@ struct LinTok { _seal: () }
 struct Wire { left: bool, right: bool }
 
 #[linear]
-struct Own<T: ?Foreign> { pointer: Ptr<T>, now: Nat }
+struct Foreign<T: ?Foreign> { pointer: Ptr<T>, now: Nat }
 
 #[linear]
 struct Box<T> { pointer: Ptr<T>, at: Nat, grant: Claim }

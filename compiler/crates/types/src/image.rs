@@ -17,7 +17,7 @@ struct Rest {
     foreign_aliases: record::ItemTable<Ty>,
     model_trait: Option<ItemId>,
     list_adt: Option<ItemId>,
-    own_adt: Option<ItemId>,
+    foreign_adt: Option<ItemId>,
     box_adt: Option<ItemId>,
     drop_trait: Option<ItemId>,
     unreachable: Option<ItemId>,
@@ -39,7 +39,7 @@ impl Rest {
             interner,
             model_trait,
             list_adt,
-            own_adt,
+            foreign_adt,
             box_adt,
             drop_trait,
             unreachable,
@@ -79,7 +79,7 @@ impl Rest {
             foreign_aliases: foreign_aliases.clone(),
             model_trait: *model_trait,
             list_adt: *list_adt,
-            own_adt: *own_adt,
+            foreign_adt: *foreign_adt,
             box_adt: *box_adt,
             drop_trait: *drop_trait,
             unreachable: *unreachable,
@@ -128,7 +128,7 @@ impl LibrarySignatures {
         sigs.foreign_aliases = rest.foreign_aliases;
         sigs.model_trait = rest.model_trait;
         sigs.list_adt = rest.list_adt;
-        sigs.own_adt = rest.own_adt;
+        sigs.foreign_adt = rest.foreign_adt;
         sigs.box_adt = rest.box_adt;
         sigs.drop_trait = rest.drop_trait;
         sigs.unreachable = rest.unreachable;

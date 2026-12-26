@@ -8436,8 +8436,8 @@ impl Types<'_> {
                     "ref.deref"
                         | "ref_mut.deref_mut"
                         | "ref_mut.freeze"
-                        | "own.get"
-                        | "own.get_mut"
+                        | "foreign.get"
+                        | "foreign.get_mut"
                 ) && f.attrs.trusted
                     && f.body.is_none() =>
             {
