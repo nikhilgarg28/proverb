@@ -6208,7 +6208,7 @@ fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
     for body in [
         "fn lose(t: Ticket) {}",
-        "struct Auto { t: Ticket } impl Drop for Auto { fn drop(&mut self) {} }",
+        "struct Auto { t: Ticket } impl Drop for Auto { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write("main.prvb", format!("{ticket}\n{body}"));
         let out = w.run(&args);
@@ -12659,7 +12659,7 @@ fn ambient_entries_are_checked_empty_constructors() {
         "#[derive(Ambient)] pub enum Key { K }",
         "fn bad<T: Ambient>(_x: T) {}",
         "#[derive(Ambient, !Discard)] pub struct Key {}",
-        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { fn drop(&mut self) {} }",
+        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write(
             "main.prvb",

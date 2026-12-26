@@ -4454,7 +4454,7 @@ impl<'p> Impls<'p, '_> {
         }) && match &sig.ret {
             super::FnResult::Owned { ty } => {
                 let t = self.part_ty(st, &sig.type_params, &types, &evs, ty);
-                matches!(self.norm_ty(st, &t), Ty::Tuple { elems, .. } if elems.is_empty())
+                self.partless(st, fuel, &t)
             }
             super::FnResult::Places { .. } => false,
         }

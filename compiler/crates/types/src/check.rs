@@ -1577,7 +1577,7 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     {
         fcx.check(init, Some(&Exp { ty, why: None }));
     }
-    if item.kind == ItemKind::Static && crate::linear(cx.sigs, ty) == Some(true) {
+    if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
             codes::STATIC_LINEAR,
             "a static must implement Discard",
@@ -5168,6 +5168,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         receiver: self.final_type(goal.receiver),
                         arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
                     };
+                    if Some(goal.interface) == sigs.drop_trait {
+                        out.push(CallImpl::Builtin {
+                            goal,
+                            nested: vec![],
+                        });
+                        continue;
+                    }
                     let Kind::Tuple(parts) = self.kind(goal.receiver) else {
                         return None;
                     };

@@ -12503,6 +12503,9 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        if let Some(drop) = self.drop_of(ty)? {
+            return self.drop_with(p, &drop, ty);
+        }
         let u = self.temp(c::Ty::unit());
         let call = c::RVal::Call {
             f: c::Target {
@@ -12524,6 +12527,99 @@ impl<'a> Body<'a> {
             r: call,
         });
         self.end(&u)
+    }
+
+    /// The drop of the whole value in `p` where its type is not `Discard`: a
+    /// call of its `drop`, which takes the value and finds what it borrows in
+    /// scope here (`values.drop.call`).
+    fn drop_with(&mut self, p: c::Place, drop: &t::DropOf, ty: &c::Ty) -> R<()> {
+        let node = self.at;
+        let by = self
+            .tys
+            .evidence(self.st, node, &drop.by, std::slice::from_ref(ty), &[])?;
+        let member = "drop".to_string();
+        let f = match by {
+            c::Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => {
+                let members = self.tys.env.impl_members.get(&name);
+                let Some(g) = members.and_then(|ms| ms.get(&member)).cloned() else {
+                    return bug(node, "an implementation of `Drop` without a `drop`");
+                };
+                c::Target {
+                    callee: c::Callee::Fn { g },
+                    types,
+                    indices,
+                    evidence: reqs,
+                }
+            }
+            by => {
+                let r#trait = match &drop.by {
+                    t::ImplRef::Bound(r, _) => self.tys.path(r.r#trait),
+                    _ => return bug(node, "a `drop` given by no bound"),
+                };
+                c::Target {
+                    callee: c::Callee::Member {
+                        r#trait,
+                        args: vec![ty.clone()],
+                        m: member,
+                        indices: vec![],
+                    },
+                    types: vec![],
+                    indices: vec![],
+                    evidence: vec![by],
+                }
+            }
+        };
+        let needs = [(drop.needs, t::Mode::Shr), (drop.needs_mut, t::Mode::Mut)].map(
+            |(ty, mode)| t::Entry::Perm {
+                ty,
+                mode,
+                explicit: None,
+            },
+        );
+        let lent = mem::take(&mut self.lent);
+        let found = self.value_args(node, &mut vec![], &needs);
+        self.lent = lent;
+        let mut args = vec![c::Arg::Val {
+            o: c::Operand::Move { p },
+        }];
+        args.extend(found?);
+        if !self.tys.unit_entry(drop.gives) {
+            return unsupported(node, "a `drop` that gives something");
+        }
+        let u = self.temp(c::Ty::tuple(vec![c::Ty::unit(), c::Ty::unit()]));
+        self.write(
+            c::Place::Loc { x: u.clone() },
+            c::RVal::Call {
+                f,
+                args,
+                largs: vec![],
+                binds: vec![],
+                apart: vec![],
+            },
+        );
+        self.end(&u)
+    }
+
+    /// The `drop` that a value of type `ty` ends by where it asks for
+    /// something or gives something (`TypedDecl.drops`).
+    fn drop_of(&mut self, ty: &c::Ty) -> R<Option<t::DropOf>> {
+        let drops = &self.tys.d.drops;
+        if drops.is_empty() {
+            return Ok(None);
+        }
+        let ty = self.normal_type(ty);
+        for drop in drops {
+            // one indexed by a name that is not in scope here is another type
+            if self.entry_type(self.at, drop.ty).is_ok_and(|t| t == ty) {
+                return Ok(Some(drop.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// The `Drop` implementation's function of a struct or enum type.

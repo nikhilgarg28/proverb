@@ -1078,7 +1078,15 @@ impl<'p> Cx<'p> {
         })
     }
 
-    /// The function of the `Drop` implementation of `t`'s struct or enum.
+    /// The type parameters of the struct or enum named `name`.
+    pub(crate) fn type_params_of(&self, name: &str) -> &'p [c::TyParam] {
+        let s = declared(&self.p.structs, name).map(|d| &d.type_params);
+        let e = || declared(&self.p.enums, name).map(|d| &d.type_params);
+        s.or_else(e).map_or(&[], |ps| ps)
+    }
+
+    /// The function of the `Drop` implementation of `t`'s struct or enum, but
+    /// for a derived one, which only ends the parts in order.
     pub(crate) fn drop_fn(&self, t: &Ty) -> Option<&'p str> {
         let Ty::Named { name, .. } = t else {
             return None;
@@ -1087,8 +1095,9 @@ impl<'p> Cx<'p> {
             declared(&self.p.structs, name),
             declared(&self.p.enums, name),
         );
-        let drop = s.map(|d| &d.drop).or_else(|| e.map(|d| &d.drop));
-        drop?.as_deref()
+        let drop = s.map(|d| (&d.drop, d.derived_drop));
+        let (drop, derived) = drop.or_else(|| e.map(|d| (&d.drop, d.derived_drop)))?;
+        drop.as_deref().filter(|_| !derived)
     }
 
     /// Whether a place of this type is held as a descriptor, the address of

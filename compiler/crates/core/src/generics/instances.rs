@@ -263,6 +263,7 @@ struct Kept {
     implementations: Vec<Option<Arc<Implementation>>>,
     by_head: FxMap<(Sym, Head), Vec<u32>>,
     scope_trait: Option<Sym>,
+    drop_trait: Option<Sym>,
 
     scopes: Vec<Arc<[Unknown]>>,
     scope_ids: FxMap<Arc<[Unknown]>, Scope>,
@@ -450,6 +451,7 @@ impl<'p> Follow<'p> {
     fn empty(p: &'p Program, library: Library, depth: u32, many: u32) -> Self {
         let mut types = Types::default();
         let scope_trait = p.scope_trait.as_deref().map(|t| types.sym(t));
+        let drop_trait = c::kernel::drop_trait(p).map(|t| types.sym(&t.name));
         let none: Arc<[Unknown]> = Arc::new([]);
         let mut kept = Kept {
             structs: p.structs.clone(),
@@ -472,6 +474,7 @@ impl<'p> Follow<'p> {
             implementations: vec![None; p.impls.len()],
             by_head: FxMap::default(),
             scope_trait,
+            drop_trait,
             scopes: vec![none.clone()],
             scope_ids: [(none, EMPTY)].into_iter().collect(),
             chosen: FxMap::default(),
@@ -869,6 +872,13 @@ impl<'p> Follow<'p> {
         })
     }
 
+    /// The signature of a function that the program declares.
+    fn signature_of(&mut self, name: &str) -> Option<&'p c::FnSig> {
+        let s = self.kept.types.sym(name);
+        let (sig, _) = self.kept.index.get(&s)?.at()?;
+        Some(&self.p.fns[sig as usize].1)
+    }
+
     fn add_function(
         &mut self,
         name: Sym,
@@ -1157,14 +1167,28 @@ impl<'p> Follow<'p> {
                 .len();
             if n >= 2 {
                 let imp = Arc::new(self.scope_of_tuples(i, n));
-                let c = self.kept.implementations.len() as u32;
-                self.kept.implementations.push(Some(imp));
-                self.kept.by_head.entry((i, head)).or_default().push(c);
+                let c = self.provide(i, head, imp);
                 found = self.applies(c, args, scope).map(|env| (c, env));
             }
         }
+        // a checked program asks for the `drop` of a type without one only
+        // where the type is `Discard`
+        if found.is_none() && Some(i) == self.kept.drop_trait {
+            let imp = Arc::new(self.drop_of_discard(i));
+            let c = self.provide(i, head, imp);
+            found = self.applies(c, args, scope).map(|env| (c, env));
+        }
         self.kept.chosen.insert(key, found);
         found
+    }
+
+    /// Adds the built-in implementation `imp` of a trait, for receivers with
+    /// this head.
+    fn provide(&mut self, r#trait: Sym, head: Head, imp: Arc<Implementation>) -> u32 {
+        let c = self.kept.implementations.len() as u32;
+        self.kept.implementations.push(Some(imp));
+        self.kept.by_head.entry((r#trait, head)).or_default().push(c);
+        c
     }
 
     /// The types of an implementation's type parameters at `args`, if it is
@@ -1513,7 +1537,10 @@ impl<'p> Follow<'p> {
                 let Some(d) = self.declared_type(name) else {
                     return;
                 };
-                if let Some(f) = d.drop {
+                if let Some(f) = d.drop
+                    && !d.derived_drop
+                    && self.drops_freely(&d, n.parts, scope)
+                {
                     self.ask(f, n.parts, scope);
                 }
                 for &field in &d.fields {
@@ -1716,6 +1743,17 @@ impl<'p> Follow<'p> {
         self.class(t, scope, fuel, Class::Discard)
     }
 
+    /// The type's own `drop` borrows no permission and gives none at `args`
+    /// (`values.drop.discard`), as the model's `isDiscardByDrop`; a bound that
+    /// only the `drop` has was checked with the type.
+    fn drops_freely(&mut self, d: &Declared, args: List, scope: Scope) -> bool {
+        let args = self.kept.types.parts(args).clone();
+        d.drop_asks.iter().all(|&t| {
+            let t = self.close(t, &args, scope);
+            self.kept.types.partless(t)
+        })
+    }
+
     /// `types.class.copy`, as the model's `isCopyF`.
     fn copy(&mut self, t: Id, scope: Scope, fuel: u32) -> bool {
         self.class(t, scope, fuel, Class::Copy)
@@ -1773,7 +1811,9 @@ impl<'p> Follow<'p> {
                 let (holds, fields) = match class {
                     Class::Discard if d.linear => return false,
                     Class::Discard if d.union => (d.plain, Class::Plain),
-                    Class::Discard if d.drop.is_some() => return true,
+                    Class::Discard if d.drop.is_some() => {
+                        return self.drops_freely(&d, n.parts, scope);
+                    }
                     Class::Discard => (true, Class::Discard),
                     Class::Copy => (d.copy, Class::Copy),
                     Class::Plain => (d.plain, Class::Plain),

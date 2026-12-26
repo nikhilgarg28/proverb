@@ -267,19 +267,46 @@ impl<'p> Cx<'p> {
     pub(crate) fn signature(&self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
         match self.fn_id(name) {
             Some(i) => self.runtime_signature(i).map(std::borrow::Cow::Borrowed),
-            None => self
-                .tuple_scope_fn(name)
-                .map(|(s, _)| std::borrow::Cow::Owned(s)),
+            None => self.built_in_signature(name).map(std::borrow::Cow::Owned),
         }
     }
 
-    /// The implementation evidence names: declared, or the built-in one for
-    /// tuples of scopes (`Kernel.Program.implNamed`).
+    /// The signature of a built-in implementation's function: a tuple scope's,
+    /// or that of the `drop` of a type that is `Discard`, which is the
+    /// primitive `drop` with permissions that have no parts.
+    pub(crate) fn built_in_signature(&self, name: &str) -> Option<c::FnSig> {
+        if name != c::kernel::DISCARD_DROP {
+            return self.tuple_scope_fn(name).map(|(s, _)| s);
+        }
+        let i = c::kernel::discard_impl(self.p, c::kernel::DISCARD_IMPL, None)?;
+        let t = declared(&self.p.traits, &i.r#trait)?;
+        let mut sig = (t.members.iter()).find(|m| m.1.drop_def)?.1.clone();
+        let unit = || c::Ty::tuple(vec![]);
+        for (at, q) in sig.params.iter_mut().enumerate() {
+            q.1.1 = if at == 0 { i.ty.clone() } else { unit() };
+        }
+        if let c::FnResult::Owned { ty } = &mut sig.ret {
+            *ty = match &*ty {
+                c::Ty::Tuple { elems, .. } => {
+                    c::Ty::tuple(elems.iter().map(|_| unit()).collect())
+                }
+                _ => unit(),
+            };
+        }
+        sig.type_params = i.type_params;
+        sig.intrinsic = Some(c::Intrinsic::Drop);
+        Some(sig)
+    }
+
+    /// The implementation evidence names: declared, or a built-in one
+    /// (`Kernel.Program.implNamed`).
     pub(crate) fn impl_named(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Impl>> {
         use std::borrow::Cow;
         match declared(&self.p.impls, name) {
             Some(i) => Some(Cow::Borrowed(i)),
-            None => c::kernel::tuple_scope_impl(self.p, name, None).map(Cow::Owned),
+            None => c::kernel::tuple_scope_impl(self.p, name, None)
+                .or_else(|| c::kernel::discard_impl(self.p, name, None))
+                .map(Cow::Owned),
         }
     }
 

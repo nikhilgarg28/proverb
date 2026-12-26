@@ -505,6 +505,17 @@ impl Sigs {
                 .gone
                 .iter()
                 .any(|d| d.item.is_some() && d.kind != K::FnItem);
+        // What a derived `drop` needs follows from the `drop` of every type
+        // in it, so all are worked out again.
+        let ends = |i: &usize| {
+            let interface = &self.impls.unrecorded()[*i].interface;
+            matches!(interface, Some((Def::Item(id), _)) if Some(*id) == self.drop_trait)
+        };
+        if (!pending.adts.is_empty() || pending.impls.iter().any(ends))
+            && self.adts.unrecorded().values().any(|adt| adt.derives_drop)
+        {
+            return None;
+        }
         self.pending = Some(pending.clone());
         inherit_values(self);
         inherit_bounds(self, resolved);

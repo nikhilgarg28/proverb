@@ -50,7 +50,7 @@ trait Say { fn say() -> u32; }
 impl Say for North { fn say() -> u32 { 1 } }
 impl Say for South { fn say() -> u32 { 2 } }
 struct Held<T: Say> { t: T, n: u32 }
-impl<T: Say> Drop for Held<T> { fn drop(&mut self) { let _ = T::say(); } }
+impl<T: Say> Drop for Held<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = T::say(); } }
 fn north(h: Held<North>) {}
 fn south(h: Held<South>) {}
 ",

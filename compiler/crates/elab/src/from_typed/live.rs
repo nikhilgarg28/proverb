@@ -315,7 +315,7 @@ fn same_runtime_header(
     }
     macro_rules! compare {
         ($($field:ident),+ ; $($param:ident),+ $(,)?) => {{
-            let t::TypedDecl { kind, paths, tys, terms, type_impls, strategies, $($field),+ } = a;
+            let t::TypedDecl { kind, paths, tys, terms, type_impls, strategies, drops: _, $($field),+ } = a;
             let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
                 return false;
             };
