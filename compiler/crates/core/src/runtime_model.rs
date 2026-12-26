@@ -195,7 +195,12 @@ pub fn telescope_project(
     // and each step's types name the earlier steps' first projections: a
     // value that is itself a projection would be copied into the term
     // that many times over, so a large one is bound once by a `let`.
-    if index > 0 && !matches!(st.tm_view(value), View::Bound { .. } | View::Const { .. }) {
+    if index > 0
+        && !matches!(
+            st.tm_view(value),
+            View::Bound { .. } | View::Local { .. } | View::Const { .. }
+        )
+    {
         let fields_in: Vec<_> = fields
             .iter()
             .enumerate()
