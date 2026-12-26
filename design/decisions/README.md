@@ -227,6 +227,7 @@ when it is out of date.
 | [A let binds only the outermost operation’s outputs, so `let x # known = f()?;` names the continuing proof from `Try::branch` and a separate let can name what `f` gives.](let-binds-outermost-operation-outputs.md) | 2026-12-18 09:08Z | `fn.contract.explicit`, `ops.try.fact`, `elab.table` | D134 |
 | [`let` may take a proof apart in any function, when it names only proofs](let-takes-a-proof-apart-in-running-code.md) | 2026-12-25 05:47Z | `logic.prop.match.let` | — |
 | [Library functions have kernel-checked bodies; no binding std fns to prelude definitions](library-fns-have-kernel-checked-bodies.md) | 2026-12-09 | std | D24 |
+| [Move Lifetime to foundation](lifetime-in-foundation.md) | 2026-12-26 | foundation and standard library layout, `life.rules`, `mod.prelude` | — |
 | [`linear` considers at most 64 facts and 64 atoms, twice as many as before](linear-considers-64-facts-and-atoms.md) | 2026-12-24 12:02Z | `logic.hole.linear.facts` | — |
 | [`linear` counts only the facts that can help towards its limit of 64](linear-counts-facts-that-can-help.md) | 2026-12-26 10:53Z | `logic.hole.linear.facts` | — |
 | [RFC 0090's example of a fact about a struct that holds itself through `Box` becomes an accepted one, since RFC 0108 gives the struct a snapshot type](list-value-example-is-accepted.md) | 2026-12-26 00:27Z | `mem.containers`, `types.snapshot.recursive` | — |
