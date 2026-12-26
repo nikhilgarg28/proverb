@@ -227,9 +227,27 @@ impl FactSearch {
         split_needed(k, st, l, prop_of(a)?)
     }
 
+    /// Whether the facts rule out the place where [`Self::check`] finds no
+    /// proof of `a`: they contradict each other ([`IMPOSSIBLE`]).
+    fn impossible(
+        &self,
+        id: u32,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> bool {
+        if super::holes::is_written(id) || prop_of(a).is_none_or(|a| is_const(st, a, "False")) {
+            return false;
+        }
+        let falsity = tm!(st, ["False"]);
+        solve_t(k, st, l, falsity).is_some()
+    }
+
     /// Why there is no [`Self::check`], where the program can do something
-    /// about it: a fact with two sides to write a case of, or a step for
-    /// arithmetic that is too large or not linear.
+    /// about it: a place that the facts rule out, a fact with two sides to
+    /// write a case of, or a step for arithmetic that is too large or not
+    /// linear.
     pub(super) fn why(
         &self,
         id: u32,
@@ -239,6 +257,9 @@ impl FactSearch {
         a: &c::LogicalTy,
         names: &[(String, String)],
     ) -> Option<Why> {
+        if self.impossible(id, k, st, l, a) {
+            return Some(Why::Note(IMPOSSIBLE.into()));
+        }
         if let Some(fact) = self.split_needed(id, k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
         }
@@ -564,6 +585,9 @@ impl c::check::Search for FactSearch {
         }
         if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) {
             return Err(Some(Why::Note(UNREPRESENTED.into())));
+        }
+        if self.impossible(id, kernel, st, &l, a) {
+            return Err(Some(Why::Note(IMPOSSIBLE.into())));
         }
         if let Some(fact) = self.split_needed(id, kernel, st, &l, a) {
             return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
@@ -1608,13 +1632,7 @@ fn unfold_predicate(
     // For instance, expanding Int.le into its recursor loses arithmetic
     // facts when proving range invariants.
     static PRELUDE: std::sync::LazyLock<std::collections::HashSet<&str>> =
-        std::sync::LazyLock::new(|| {
-            c::prelude()
-                .definitions
-                .iter()
-                .map(|d| d.name.as_str())
-                .collect()
-        });
+        std::sync::LazyLock::new(|| c::prelude().definitions.names().collect());
     // Under a binder of the goal the term may name the binder's variable
     // by its index, which the kernel would read as a local of `l`.
     if has_loose(st, term) {
@@ -4198,10 +4216,7 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
             return false;
         };
         let (rec, levels) = (st.name(name), st.items(levels));
-        let Some(ind) = rec
-            .strip_suffix(".rec")
-            .and_then(|name| k.inductives().find(|ind| ind.name == name))
-        else {
+        let Some(ind) = rec.strip_suffix(".rec").and_then(|name| k.inductive(name)) else {
             return false;
         };
         let params = ind.params as usize;
@@ -4263,9 +4278,7 @@ fn case_pattern(k: &c::kernel::Kernel<'_>, st: &Store, v: Tm) -> bool {
     match name {
         "Bool.true" | "Bool.false" | "Nat.zero" => args.is_empty(),
         "Nat.succ" | "Int.ofNat" | "Int.negSucc" => args.len() == 1,
-        _ => k
-            .inductives()
-            .any(|ind| ind.ctors.iter().any(|ctor| ctor.name == name)),
+        _ => k.constructor(name).is_some(),
     }
 }
 
@@ -4813,6 +4826,10 @@ fn split_needed(
     split.map(|(h, _)| *h)
 }
 
+/// What the program can write where the facts contradict each other
+/// (`logic.unreachable.logic`).
+const IMPOSSIBLE: &str = "the facts here contradict each other, so this case can't happen; write `unreachable(_)` for it";
+
 /// What the program can write where [`split_needed`] finds `fact`.
 /// `names` has the program's name of each local that goes by another here.
 fn split_advice(st: &Store, fact: Tm, names: &[(String, String)]) -> String {
@@ -5064,11 +5081,11 @@ impl<'p> CtorValue<'p> {
     ) -> Option<Self> {
         let t = reduce_head(k, st, l, as_written).unwrap_or(as_written);
         let (name, _, args) = spine(st, t)?;
-        let (ind, ctor, n) = k.inductives().find_map(|ind| {
-            let ctor = ind.ctors.iter().position(|c| c.name == name)?;
-            let n = ind.params as usize;
-            (args.len() >= n).then_some((ind, ctor, n))
-        })?;
+        let (ind, ctor) = k.constructor(name)?;
+        let n = ind.params as usize;
+        if args.len() < n {
+            return None;
+        }
         let written = spine(st, as_written)
             .filter(|(w, _, wargs)| *w == name && wargs.len() == args.len())
             .map(|(_, _, wargs)| wargs[n..].to_vec());
@@ -5864,7 +5881,7 @@ fn field_reads_of_equations(
         let Some(model) = head_const(st, ty).map(str::to_string) else {
             continue;
         };
-        let of = k.inductives().find(|i| i.name == model);
+        let of = k.inductive(&model);
         if x == y || of.is_none_or(|i| i.ctors.len() != 1) {
             continue;
         }
@@ -5995,7 +6012,7 @@ fn field_reader(
     n: usize,
 ) -> Option<Tm> {
     let (name, _, args) = spine(st, ty)?;
-    let ind = k.inductives().find(|ind| ind.name == name)?;
+    let ind = k.inductive(name)?;
     let value = CtorValue {
         ind,
         ctor: 0,

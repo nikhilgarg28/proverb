@@ -23,6 +23,7 @@ mod types;
 use crate::chapter13::error::{CoreError, Rule};
 use crate::chapter13::{self as c, Program};
 use crate::intern::{FxMap, FxSet};
+pub(crate) use declared::{Ask, asks};
 use declared::{
     Binders, Body, Bound, Callable, Declaration, Declared, FnId, Implementation, NEVER, Need,
     Params, STR, Trait,
@@ -139,8 +140,9 @@ pub struct Checked {
     pub rejected: Option<Rejected>,
     /// Whether results of an earlier check were used.
     pub kept: bool,
-    /// How many instances were followed.
+    /// How many instances were followed, and how many did not have to be.
     pub followed: usize,
+    pub reused: usize,
 }
 
 impl Instances {
@@ -162,11 +164,13 @@ impl Instances {
                 // What is kept may be more than the program needs. Only a
                 // check from the start may refuse it.
                 if rejected.is_none() && !follow.kept.stale() {
+                    let reused = follow.kept.instances.len() - followed;
                     self.0 = Some(Box::new(follow.kept));
                     return Checked {
                         rejected,
                         kept: true,
                         followed,
+                        reused,
                     };
                 }
             }
@@ -182,6 +186,7 @@ impl Instances {
             rejected,
             kept: false,
             followed,
+            reused: 0,
         }
     }
 }
@@ -237,8 +242,13 @@ struct Kept {
     traits: crate::layered::LayeredVec<c::TraitDecl>,
     impls: crate::layered::LayeredVec<c::Impl>,
     library: Library,
-    library_fns: Arc<Vec<(String, c::FnSig)>>,
-    library_bodies: Arc<Vec<(String, c::Stmt)>>,
+    library_fns: c::Signatures,
+    library_bodies: c::Bodies,
+    /// The program's functions, if its tables are shared: the next program's
+    /// differ in few rows then, which can be told.
+    last: Option<(c::Signatures, c::Bodies)>,
+    /// Where each function of the program stands, and its body.
+    index: FxMap<Sym, Place>,
 
     types: Types,
     /// The binders of a trait value type by its head's symbol.
@@ -268,16 +278,113 @@ struct Kept {
     fresh: usize,
 }
 
+/// Positions in `Program::fns` and `Program::bodies`.
+#[derive(Default, Clone, Copy)]
+struct Place {
+    sig: Option<u32>,
+    body: Option<u32>,
+}
+
+impl Place {
+    fn at(self) -> Option<(u32, Option<u32>)> {
+        Some((self.sig?, self.body))
+    }
+}
+
+/// The program's tables of functions, if a later check can compare its own
+/// with them.
+fn shared(p: &Program) -> Option<(c::Signatures, c::Bodies)> {
+    let shared = p.fns.shared_clients() && p.bodies.shared_clients();
+    shared.then(|| (p.fns.clone(), p.bodies.clone()))
+}
+
 impl Kept {
     fn serves(&self, p: &Program, library: Library) -> bool {
         self.library == library
-            && Arc::ptr_eq(&self.library_fns, p.fns.layers().0)
-            && Arc::ptr_eq(&self.library_bodies, p.bodies.layers().0)
+            && self.library_fns.same_library(&p.fns)
+            && self.library_bodies.same_library(&p.bodies)
             && self.structs == p.structs
             && self.enums == p.enums
             && self.traits == p.traits
             && self.impls == p.impls
             && self.scope_trait.map(|s| self.types.name(s)) == p.scope_trait.as_deref()
+    }
+
+    fn place_sig(&mut self, name: &str, at: usize) -> Sym {
+        let s = self.types.sym(name);
+        self.index
+            .entry(s)
+            .or_default()
+            .sig
+            .get_or_insert(at as u32);
+        s
+    }
+
+    fn place_body(&mut self, name: &str, at: usize) -> Sym {
+        let s = self.types.sym(name);
+        self.index
+            .entry(s)
+            .or_default()
+            .body
+            .get_or_insert(at as u32);
+        s
+    }
+
+    /// Bring `index` up to date with the program's tables. The functions that
+    /// may differ, in the order of the program.
+    fn place_changed(&mut self, p: &Program) -> Vec<Sym> {
+        let last = std::mem::replace(&mut self.last, shared(p));
+        let changes = last.as_ref().and_then(|(fns, bodies)| {
+            Some((
+                fns.client_changes(&p.fns)?,
+                bodies.client_changes(&p.bodies)?,
+            ))
+        });
+        let mut touched = vec![];
+        let (sigs, bodies) = match (&last, changes) {
+            (Some((fns, old)), Some((sigs, bodies))) => {
+                for &i in sigs.iter().filter(|&&i| i < fns.len()) {
+                    let s = self.types.sym(fns.name(i));
+                    let place = self.index.entry(s).or_default();
+                    place.sig = place.sig.filter(|&at| at as usize != i);
+                    touched.push(s);
+                }
+                for &i in bodies.iter().filter(|&&i| i < old.len()) {
+                    let s = self.types.sym(old.name(i));
+                    let place = self.index.entry(s).or_default();
+                    place.body = place.body.filter(|&at| at as usize != i);
+                    touched.push(s);
+                }
+                (sigs, bodies)
+            }
+            _ => {
+                let (fns, bodies) = (p.fns.library_len(), p.bodies.library_len());
+                let later = |at: Option<u32>, n: usize| at.is_some_and(|at| at as usize >= n);
+                for (&s, place) in &mut self.index {
+                    if later(place.sig, fns) || later(place.body, bodies) {
+                        place.sig = place.sig.filter(|&at| (at as usize) < fns);
+                        place.body = place.body.filter(|&at| (at as usize) < bodies);
+                        touched.push(s);
+                    }
+                }
+                let to = |from: usize, len: usize| (from..len).collect();
+                (to(fns, p.fns.len()), to(bodies, p.bodies.len()))
+            }
+        };
+        for i in sigs.into_iter().filter(|&i| i < p.fns.len()) {
+            touched.push(self.place_sig(p.fns.name(i), i));
+        }
+        for i in bodies.into_iter().filter(|&i| i < p.bodies.len()) {
+            touched.push(self.place_body(p.bodies.name(i), i));
+        }
+        touched.sort_unstable_by_key(|s| (self.index[s].sig, *s));
+        touched.dedup();
+        for s in &touched {
+            if self.index[s].sig.is_none() && self.index[s].body.is_none() {
+                self.index.remove(s);
+            }
+        }
+        touched
     }
 
     /// Most of what is kept may be for functions that have changed since.
@@ -289,8 +396,6 @@ impl Kept {
 /// One check of a program.
 struct Follow<'p> {
     p: &'p Program,
-    /// The program's functions: positions of the signature and the body.
-    index: FxMap<&'p str, (u32, Option<u32>)>,
     kept: Kept,
     depth: u32,
     many: u32,
@@ -320,19 +425,8 @@ struct Refused {
 
 impl<'p> Follow<'p> {
     fn new(p: &'p Program, kept: Kept, depth: u32, many: u32) -> Self {
-        let mut index: FxMap<&str, (u32, Option<u32>)> = FxMap::default();
-        index.reserve(p.fns.len());
-        for (i, (name, _)) in p.fns.iter().enumerate() {
-            index.entry(name).or_insert((i as u32, None));
-        }
-        for (i, (name, _)) in p.bodies.iter().enumerate() {
-            if let Some((_, body @ None)) = index.get_mut(name.as_str()) {
-                *body = Some(i as u32);
-            }
-        }
         Follow {
             p,
-            index,
             kept,
             depth,
             many,
@@ -363,8 +457,10 @@ impl<'p> Follow<'p> {
             traits: p.traits.clone(),
             impls: p.impls.clone(),
             library,
-            library_fns: p.fns.layers().0.clone(),
-            library_bodies: p.bodies.layers().0.clone(),
+            library_fns: p.fns.library(),
+            library_bodies: p.bodies.library(),
+            last: shared(p),
+            index: FxMap::default(),
             types,
             forms: FxMap::default(),
             functions: vec![],
@@ -387,6 +483,12 @@ impl<'p> Follow<'p> {
             seen: FxSet::default(),
             fresh: 0,
         };
+        for i in 0..p.fns.len() {
+            kept.place_sig(p.fns.name(i), i);
+        }
+        for i in 0..p.bodies.len() {
+            kept.place_body(p.bodies.name(i), i);
+        }
         for (i, t) in p.traits.iter().enumerate() {
             let s = kept.types.sym(&t.name);
             kept.trait_ids.entry(s).or_insert(i as u32);
@@ -417,9 +519,10 @@ impl<'p> Follow<'p> {
             Library::Follow => 0,
             Library::Checked => len,
         };
-        let fns = skip(self.p.fns.layers().0.len());
+        let fns = skip(self.p.fns.library_len());
         let impls = skip(self.p.impls.layers().0.len());
-        for (name, sig) in self.p.fns.iter().skip(fns) {
+        for i in fns..self.p.fns.len() {
+            let (name, sig) = &self.p.fns[i];
             if Callable::runs(sig) {
                 self.at_unknown(name);
             }
@@ -448,29 +551,23 @@ impl<'p> Follow<'p> {
     /// it can't be: a function has other type parameters, or none runs under
     /// its name any more.
     fn revise(&mut self) -> bool {
-        let library = self.kept.library_fns.len();
-        // what an earlier program had, this one may not
-        for f in &mut self.kept.functions {
-            if f.at.is_some_and(|(sig, _)| sig as usize >= library) {
-                f.at = None;
-            }
-        }
+        let touched = self.kept.place_changed(self.p);
         let mut changed: FxSet<FnId> = FxSet::default();
-        for (at, (name, sig)) in self.p.fns.iter().enumerate().skip(library) {
-            let known = self.kept.types.known(name);
-            let known = known.and_then(|s| self.kept.function_ids.get(&s).copied());
+        for s in touched {
+            let known = self.kept.function_ids.get(&s).copied();
+            let place = self.kept.index.get(&s).and_then(|place| place.at());
+            if let Some(f) = known {
+                self.kept.functions[f as usize].at = place;
+            }
+            let Some(place) = place else { continue };
+            let (name, sig) = &self.p.fns[place.0 as usize];
             let Some(f) = known else {
                 if Callable::runs(sig) {
                     self.at_unknown(name);
                 }
                 continue;
             };
-            let place = self.index[name.as_str()];
-            if place.0 as usize != at {
-                continue;
-            }
-            let old = &mut self.kept.functions[f as usize];
-            old.at = Some(place);
+            let old = &self.kept.functions[f as usize];
             if old.callable != kind(sig) {
                 return false;
             }
@@ -760,7 +857,7 @@ impl<'p> Follow<'p> {
         let f = match self.kept.function_ids.get(&s) {
             Some(&f) => f,
             None => {
-                let at = self.index.get(name).copied();
+                let at = self.kept.index.get(&s).and_then(|place| place.at());
                 let callable = at.and_then(|(sig, _)| kind(&self.p.fns[sig as usize].1));
                 self.add_function(s, at, callable)
             }
@@ -829,7 +926,7 @@ impl<'p> Follow<'p> {
             return Arc::default();
         };
         let (name, sig) = &p.fns[sig as usize];
-        Arc::new(self.body(name, &sig.type_params, &p.bodies[body as usize].1))
+        Arc::new(self.body(name, &sig.type_params, body as usize))
     }
 
     /// The statement of `f` that has its need number `n`.

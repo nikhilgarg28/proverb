@@ -7,12 +7,16 @@ use foundation::corp::AllocId;
 use foundation::logical::Nat;
 use foundation::perm::Fungible;
 
+struct Home {}
+
+struct Away {}
+
 logic fn home() -> AllocId {
-    AllocId::named(7)
+    AllocId::of<Home>()
 }
 
 logic fn away() -> AllocId {
-    AllocId::named(8)
+    AllocId::of<Away>()
 }
 
 // A claim to `n` bytes that go back to `from`.

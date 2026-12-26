@@ -1,0 +1,17 @@
+{
+  "question": "May one permission serve a shared entry and a part of a mutable tuple in one call?",
+  "spec": [
+    "perm.tuple.parts"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\nfn mixed() needs(&Journal, &mut (Journal, Cache)) {}\npub fn client() needs(&mut Journal, &mut Cache) { mixed(); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "needs two permissions of type `Journal`"
+  }
+}

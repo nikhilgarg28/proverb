@@ -1,0 +1,16 @@
+{
+  "question": "Is a file read the same call in a thread and in a fiber?",
+  "spec": [
+    "rt.io"
+  ],
+  "rfc": "0151",
+  "issue": "issues/runtimes-io-and-simulation.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::fiber;\nuse std::fs::File;\nuse std::io::IoError;\n\nfn count(f: &File) -> Result<usize, IoError> needs(&mut Suspend) {\n    let mut buf = [0u8; 16];\n    f.read_at(&mut buf[..], 0)\n}\n\nfn twice(f: File) -> Result<usize, IoError> needs(&mut Suspend, &Spawn) {\n    let here = count(&f)?;\n    let there = fiber::run([f] || needs(&mut Suspend) { count(&f) })?;\n    Ok(here.wrapping_add(there))\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0151: the example uses syntax that is not parsed yet; this is paper source."
+  }
+}

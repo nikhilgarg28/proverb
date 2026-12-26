@@ -1,0 +1,13 @@
+{
+  "question": "May a closure borrow a permission mutably through the trait it implements?",
+  "spec": [
+    "gen.trait.perm.modes"
+  ],
+  "rfc": "0049",
+  "issue": "issues/drop-needs-and-gives.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\npub trait Step {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn step(&self, x: u32) -> u32 needs(&Needs, &mut NeedsMut);\n}\nfn twice<F: Step>(f: F) -> u32 needs(&F::Needs, &mut F::NeedsMut) { f.step(1).wrapping_add(f.step(2)) }\nfn note() needs(&mut Journal) {}\npub fn client() -> u32 needs(&mut Journal) { twice(|x| needs(&mut Journal) { note(); x }) }\n"
+  }
+}

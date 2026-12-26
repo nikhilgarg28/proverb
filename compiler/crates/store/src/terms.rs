@@ -214,7 +214,7 @@ pub struct Node {
 /// node is hashed and compared where it stands, in the store's own array.
 /// Four bytes for each slot instead of a node's sixteen and its id keep four
 /// times as many slots in the processor's cache.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct NodeIndex(HashTable<u32>);
 
 impl NodeIndex {
@@ -1039,6 +1039,8 @@ pub struct Store {
     /// Which store this is ([`Layer`]).
     serial: u64,
     below: Below,
+    /// The layers that this one took in when it was sealed ([`Store::seal`]).
+    merged: Vec<Layer>,
     nodes: Vec<Node>,
     /// Each added node's [`Info`].
     infos: Vec<Info>,
@@ -1054,6 +1056,7 @@ impl Default for Store {
         Store {
             serial: next_serial(),
             below: Below::default(),
+            merged: Vec::new(),
             nodes: Vec::new(),
             infos: Vec::new(),
             index: NodeIndex::default(),
@@ -1084,11 +1087,13 @@ impl Store {
             counts: (f.len(), f.names(), f.lists()),
         });
         let sealed = self.below.sealed.iter().map(|s| &**s);
-        file.chain(sealed.chain([self]).map(|s| Layer {
+        let own = |s: &Store| Layer {
             serial: s.serial,
             counts: s.counts(),
-        }))
-        .collect()
+        };
+        let stores = sealed.chain([self]);
+        file.chain(stores.flat_map(|s| s.merged.iter().copied().chain([own(s)])))
+            .collect()
     }
 
     /// An empty store over the frozen store `base`.
@@ -1115,6 +1120,62 @@ impl Store {
         }
     }
 
+    /// This store as a base for others. Layers that are small beside it are
+    /// taken into it, so that a program edited all day long stands on a few
+    /// layers and not on one for each edit. Every id keeps its meaning, and
+    /// the lineage still names every layer.
+    pub fn seal(mut self) -> Arc<Store> {
+        loop {
+            let size = self.size();
+            let Some(below) = (self.below.sealed).pop_if(|top| top.size() < 4 * size) else {
+                return Arc::new(self);
+            };
+            let above = std::mem::take(&mut self);
+            self = Arc::try_unwrap(below).unwrap_or_else(|shared| shared.copied());
+            let layer = Layer {
+                serial: self.serial,
+                counts: self.counts(),
+            };
+            self.merged.push(layer);
+            self.merged.extend(&above.merged);
+            self.serial = above.serial;
+            self.append(above);
+        }
+    }
+
+    /// How much this layer holds itself.
+    fn size(&self) -> usize {
+        self.nodes.len() + self.names.len() + self.lists.len()
+    }
+
+    /// A copy of a sealed layer, over the same ones.
+    fn copied(&self) -> Store {
+        Store {
+            serial: self.serial,
+            below: self.below.clone(),
+            merged: self.merged.clone(),
+            nodes: self.nodes.clone(),
+            infos: self.infos.clone(),
+            index: self.index.clone(),
+            names: self.names.clone(),
+            name_index: self.name_index.clone(),
+            lists: self.lists.clone(),
+            list_index: self.list_index.clone(),
+        }
+    }
+
+    /// Add what the store over this one holds.
+    fn append(&mut self, mut above: Store) {
+        let from = self.nodes.len();
+        self.nodes.append(&mut above.nodes);
+        self.infos.append(&mut above.infos);
+        self.names.append(&mut above.names);
+        self.lists.append(&mut above.lists);
+        self.index.extend(&self.nodes, self.below.counts.0, from);
+        self.name_index.extend(above.name_index);
+        self.list_index.extend(above.list_index);
+    }
+
     /// Finish a parallel pass. The reducer interned its outputs immediately
     /// above the sealed input, so its indices already have their final
     /// offsets. Append them to the original store once all workers let go.
@@ -1130,14 +1191,7 @@ impl Store {
                 return false;
             }
         };
-        let before = original.nodes.len();
-        original.nodes.append(&mut self.nodes);
-        original.infos.append(&mut self.infos);
-        original.names.append(&mut self.names);
-        original.lists.append(&mut self.lists);
-        (original.index).extend(&original.nodes, original.below.counts.0, before);
-        original.name_index.extend(self.name_index.drain());
-        original.list_index.extend(self.list_index.drain());
+        original.append(std::mem::take(self));
         *self = original;
         true
     }
@@ -1544,6 +1598,29 @@ impl Store {
         }
     }
 
+    /// Calls `f` on what each node of `id` names: a constant, a type or one
+    /// of its members, but no variable and no numeral. Asks `enter` before
+    /// it looks into a node, which can say no to one that it saw before.
+    pub fn names_in(&self, id: Id, enter: &mut dyn FnMut(Id) -> bool, f: &mut dyn FnMut(&str)) {
+        if !enter(id) {
+            return;
+        }
+        let n = self.node(id);
+        let kinds = ops(n.tag).expect("a stored node");
+        for (k, o) in kinds.iter().zip(n.ops) {
+            match k {
+                Op::Id(_) => self.names_in(Id(o), enter, f),
+                Op::Ids(_) => {
+                    for c in self.items(List(o)) {
+                        self.names_in(Id(c), enter, f);
+                    }
+                }
+                Op::Sym if !matches!(n.tag, tag::VAR | tag::NAT) => f(self.name(Sym(o))),
+                _ => {}
+            }
+        }
+    }
+
     /// The stored form of the whole store, its base's terms included, at
     /// their ids. The same store gives the same bytes.
     pub fn write(&self) -> Vec<u8> {
@@ -1882,6 +1959,51 @@ mod tests {
         assert_eq!(output.app(fun, one), call);
         assert_eq!(output.info(call), info);
         assert_ne!(output.constant("other", &[2]), other);
+    }
+
+    /// However often a store is sealed, few layers are left, and they hold
+    /// and find what a layer for each would.
+    #[test]
+    fn sealing_keeps_ids_and_few_layers() {
+        let mut lib = Store::new();
+        lib.constant("Nat", &[]);
+        let bytes = lib.write();
+        let n = bytes.len();
+        let mut merged = Store::over(Arc::new(Frozen::open(Bytes::from(bytes), 0..n).unwrap()));
+        let mut flat = Store::new();
+        flat.constant("Nat", &[]);
+        let mut lineages = vec![merged.lineage()];
+        let mut held = vec![];
+        for round in 0..200u32 {
+            for i in 0..(round * 7 % 23) {
+                let made = [&mut merged, &mut flat].map(|st| {
+                    let f = st.constant(&format!("f{round}"), &[i]);
+                    let x = st.nat(&(i * round % 50).to_string());
+                    st.app(f, x)
+                });
+                assert_eq!(made[0], made[1]);
+            }
+            let sealed = merged.seal();
+            // what a snapshot holds is copied and not taken
+            if round % 3 == 0 {
+                held.push((sealed.clone(), sealed.write()));
+            }
+            merged = Store::over_sealed(sealed);
+            let now = merged.lineage();
+            for old in &lineages {
+                assert!(grown(old, &now));
+                assert_eq!(kept(old, &now), now[old.len() - 1].counts);
+            }
+            lineages.push(now);
+        }
+        assert_eq!(merged.lineage().len(), 202);
+        let layers = merged.below.sealed.len();
+        assert!(layers <= 6, "{layers} layers");
+        assert_eq!(merged.write(), flat.write());
+        assert!((0..flat.len()).all(|i| merged.info(Id(i)) == flat.info(Id(i))));
+        for (store, written) in held {
+            assert_eq!(store.write(), written);
+        }
     }
 
     #[test]
