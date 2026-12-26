@@ -324,6 +324,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
         })
         .chain(bs.iter().enumerate().map(|(i, (bounds, maybe_linear))| {
             TyParam {
+                any_level: false,
                 name: any_binder(0, i),
                 r#const: false,
                 bounds: bounds
@@ -505,14 +506,22 @@ pub fn any_const(skeleton: &str) -> String {
 /// (`core.any.kernel`): a definition whose body the kernel does not unfold,
 /// so nothing is known of its values but equality. It is a definition, not
 /// an axiom: its body is `PUnit`.
-fn any_definition(skeleton: &str, n: usize) -> Definition {
-    let sort = || Box::new(Term::Sort { level: 1.into() });
+fn any_definition(skeleton: &str, n: usize, marked: bool) -> Definition {
     let mut r#type = Term::Sort { level: 1.into() };
     let mut value = Term::Constant {
         name: "PUnit".into(),
         levels: vec![1.into()],
     };
-    for _ in 0..n {
+    for i in (0..n).rev() {
+        let sort = || {
+            Box::new(Term::Sort {
+                level: if marked {
+                    crate::proof_kernel::Level::param(i as u32)
+                } else {
+                    1.into()
+                },
+            })
+        };
         r#type = Term::Pi {
             domain: sort(),
             body: Box::new(r#type),
@@ -523,7 +532,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
         };
     }
     Definition {
-        level_params: 0,
+        level_params: if marked { n as u32 } else { 0 },
         name: any_const(skeleton),
         r#type: r#type.into(),
         value: value.into(),
@@ -548,7 +557,13 @@ impl Kernel<'_> {
         }
         let (skeleton, holes) = any_skeleton(&self.norm_ty(st, t))?;
         let args: Vec<Tm> = holes.iter().map(|h| image(st, h)).collect();
-        let f = c(st, &any_const(&skeleton), &[]);
+        let mut levels = vec![];
+        if self.program.has_marks {
+            for a in &args {
+                levels.push(self.sort_of(st, &[], a)?);
+            }
+        }
+        let f = c(st, &any_const(&skeleton), &levels);
         let ty = apps(st, f, args);
         Some(mk::scalar(st, ty))
     }
@@ -863,7 +878,7 @@ pub(super) fn prepare_types<'p>(
             if defs.iter().any(|d| d.name == name) {
                 continue;
             }
-            defs.push(any_definition(&skeleton, holes.len()));
+            defs.push(any_definition(&skeleton, holes.len(), p.has_marks));
         }
     }
     defs.extend(keys);
@@ -945,6 +960,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         .collect();
                     let ts: Vec<Tm> = logicals.iter().map(|x| mk::var(st, x)).collect();
                     out.extend(types.iter().zip(binders).map(|(x, b)| TyParam {
+                        any_level: false,
                         name: x.clone(),
                         r#const: false,
                         bounds: bounds_at(st, &cs, &ts, &b.0),

@@ -1005,6 +1005,7 @@ pub const DROP: &str = "$drop";
 pub fn drop_sig() -> c::FnSig {
     c::FnSig {
         type_params: vec![c::TyParam {
+            any_level: false,
             name: "T".into(),
             r#const: false,
             bounds: vec![],
@@ -3554,6 +3555,8 @@ fn elaborate_with_reads(
                 })
                 .unwrap_or_default();
             let trait_decl = c::TraitDecl {
+                marked_params: vec![],
+                marked_assocs: vec![],
                 assoc_bounds,
                 supers,
                 super_dicts,
@@ -5503,6 +5506,7 @@ fn late_inductives(
 /// What `p` declares, without its definitions and executable code.
 fn declarations_of(p: &c::Program) -> c::Program {
     c::Program {
+        has_marks: p.has_marks,
         pointer_width: p.pointer_width,
         scalar_align: p.scalar_align,
         inductives: p.inductives.clone(),
@@ -8311,6 +8315,7 @@ impl Types<'_> {
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
+                    any_level: false,
                     name: p.name.clone(),
                     r#const: p.r#const,
                     bounds,

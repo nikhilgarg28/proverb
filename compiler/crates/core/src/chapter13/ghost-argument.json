@@ -1,0 +1,165 @@
+{
+  "bodies": [
+    [
+      "caller",
+      {
+        "var": {
+          "rest": {
+            "assign": {
+              "p": {
+                "loc": {
+                  "x": "r"
+                }
+              },
+              "r": {
+                "call": {
+                  "apart": [],
+                  "args": [],
+                  "binds": [],
+                  "f": {
+                    "callee": {
+                      "fn": {
+                        "g": "ignore"
+                      }
+                    },
+                    "evidence": [],
+                    "indices": [],
+                    "types": [
+                      {
+                        "logical": {
+                          "ty": {
+                            "ty": {
+                              "type": {
+                                "const": {
+                                  "levels": [],
+                                  "name": "Rec"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "largs": []
+                }
+              },
+              "rest": {
+                "ret": {
+                  "gives": [],
+                  "o": {
+                    "copy": {
+                      "p": {
+                        "loc": {
+                          "x": "r"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "ty": "bool",
+          "x": "r"
+        }
+      }
+    ]
+  ],
+  "bound": [],
+  "definitions": [],
+  "enums": [],
+  "erasedFns": [],
+  "fns": [
+    [
+      "ignore",
+      {
+        "cAbi": false,
+        "dropDef": false,
+        "erased": false,
+        "generic": [],
+        "gives": [],
+        "intrinsic": null,
+        "needs": [],
+        "params": [],
+        "result": "result",
+        "results": 0,
+        "ret": {
+          "owned": {
+            "ty": "bool"
+          }
+        },
+        "typeParams": [
+          {
+            "anyLevel": true,
+            "bounds": [],
+            "copy": false,
+            "maybeLinear": false,
+            "name": "T"
+          }
+        ]
+      }
+    ],
+    [
+      "caller",
+      {
+        "cAbi": false,
+        "dropDef": false,
+        "erased": false,
+        "generic": [],
+        "gives": [],
+        "intrinsic": null,
+        "needs": [],
+        "params": [],
+        "result": "result",
+        "results": 0,
+        "ret": {
+          "owned": {
+            "ty": "bool"
+          }
+        },
+        "typeParams": []
+      }
+    ]
+  ],
+  "hasMarks": true,
+  "impls": [],
+  "inductives": [
+    {
+      "after": null,
+      "ctors": [
+        {
+          "name": "Rec.mk",
+          "type": {
+            "pi": {
+              "body": {
+                "constant": {
+                  "levels": [],
+                  "name": "Rec"
+                }
+              },
+              "domain": {
+                "sort": {
+                  "level": 1
+                }
+              }
+            }
+          }
+        }
+      ],
+      "name": "Rec",
+      "params": 0,
+      "type": {
+        "sort": {
+          "level": 2
+        }
+      }
+    }
+  ],
+  "reserved": [],
+  "scopeTrait": null,
+  "scopeTraitMut": null,
+  "statics": [],
+  "structs": [],
+  "traits": []
+}

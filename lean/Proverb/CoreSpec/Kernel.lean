@@ -1893,13 +1893,13 @@ def anyConst (skeleton : String) : String := "Any#" ++ skeleton
 (`core.any.kernel`): a definition whose body the kernel does not unfold,
 so nothing is known of its values but equality. It is a definition, not an
 axiom: its body is `PUnit`. -/
-def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
-  let rec tele (mk : KTerm → KTerm → KTerm) (body : KTerm) : Nat → KTerm
-    | 0 => body
-    | n + 1 => mk (.sort 1) (tele mk body n)
+def anyDefinition (skeleton : String) (n : Nat) (marked : Bool := false) : ProofKernel.Definition :=
+  let tele (mk : KTerm → KTerm → KTerm) (body : KTerm) :=
+    (List.range n).foldr (fun i b => mk (.sort (if marked then .param i else 1)) b) body
   { name := anyConst skeleton
-    type := tele .pi (.sort 1) n
-    value := tele .lam (.constant "PUnit" [1]) n
+    levelParams? := if marked then some n else none
+    type := tele .pi (.sort 1)
+    value := tele .lam (.constant "PUnit" [1])
     opaqueBody := true }
 
 /-- The kernel's constant for the key of the `static mut` named `x`. -/
@@ -2125,6 +2125,110 @@ def Program.tupleScopeImpl (P : Program) (name : String) : Option Impl := do
 program declares, or the built-in one for tuples of scopes. -/
 def Program.implNamed (P : Program) (m : String) : Option Impl :=
   P.tupleScopeImpl m <|> P.impls.find? (·.name == m)
+
+/-- The bound slots `slots` (`boundSlots`) with each after the slots of the
+applications its trait's interface takes the dictionaries of
+(`TraitDecl.superDicts`), otherwise in order, so that each dictionary's type
+names only dictionaries before it. -/
+partial def slotOrder (P : Program) (slots : List (String × Bound)) : List (String × Bound) :=
+  let needs (b : Bound) : List String :=
+    match P.traits.find? (·.name == b.trait) with
+    | some t => t.superDicts.map (·.trait)
+    | none => []
+  let rec visit (fuel : Nat) (s : String × Bound) (out : List (String × Bound)) :
+      List (String × Bound) :=
+    if out.any (·.1 == s.1) then out
+    else match fuel with
+      | 0 => out ++ [s]
+      | fuel + 1 =>
+        let out := (needs s.2).foldl (fun out n =>
+          match slots.find? (·.2.trait == n) with
+          | some c => visit fuel c out
+          | none => out) out
+        if out.any (·.1 == s.1) then out else out ++ [s]
+  slots.foldl (fun out s => visit slots.length s out) []
+
+/-- Two independent universe parameters per mark. Fixed associated
+types use their binding and introduce no parameters (core.level). -/
+def Program.levelVars (P : Program) : List String := Id.run do
+  unless P.hasMarks do return []
+  let mut vars := (P.scope.filter (·.anyLevel)).map (·.name)
+  for q in P.scope do
+    for (key, b) in slotOrder P (boundSlots P q) do
+      if let some t := P.traits.find? (·.name == b.trait) then
+        for n in t.assocs do
+          if t.markedAssocs.contains n && (b.bindings.lookup n).isNone then
+            vars := vars ++ [assocName q.name key n]
+  return vars.flatMap fun x => [x, modelName x]
+
+
+private def putLevel (σ : List ProofKernel.Univ) : ProofKernel.Univ → ProofKernel.Univ
+  | .num n => .num n
+  | .param i => σ[i]?.getD (.param i)
+  | .succ a => .succ (putLevel σ a)
+  | .max a b => .max (putLevel σ a) (putLevel σ b)
+
+mutual
+def KTm.atLevels (σ : List ProofKernel.Univ) : KTm → KTm
+  | .sort u => .sort (putLevel σ u)
+  | .const n us => .const n (us.map (putLevel σ))
+  | .app f a => .app (f.atLevels σ) (a.atLevels σ)
+  | .lam d b => .lam (d.atLevels σ) (b.atLevels σ)
+  | .pi d b => .pi (d.atLevels σ) (b.atLevels σ)
+  | .letE A v b => .letE (A.atLevels σ) (v.atLevels σ) (b.atLevels σ)
+  | .field t f => .field (t.atLevels σ) f
+  | .setField t f v => .setField (t.atLevels σ) f (v.atLevels σ)
+  | .record s vs => .record (s.atLevels σ) (vs.atLevels σ)
+  | .variant s v vs => .variant (s.atLevels σ) v (vs.atLevels σ)
+  | .isBool t b => .isBool (t.atLevels σ) b
+  | .shapeTy s => .shapeTy (s.atLevels σ)
+  | .cases s t R u arms => .cases (s.atLevels σ) (t.atLevels σ) (R.atLevels σ) u (arms.atLevels σ)
+  | .model t R => .model (t.atLevels σ) (R.atLevels σ)
+  | t => t
+def KTms.atLevels (σ : List ProofKernel.Univ) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.atLevels σ) (rest.atLevels σ)
+def Shape.atLevels (σ : List ProofKernel.Univ) : Shape → Shape
+  | .scalar A => .scalar (A.atLevels σ)
+  | .proof A => .proof (A.atLevels σ)
+  | .record n fs => .record n (fs.atLevels σ)
+  | .named n as => .named n (as.atLevels σ)
+def Fields.atLevels (σ : List ProofKernel.Univ) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.atLevels σ) (rest.atLevels σ)
+end
+
+private def resultSort : KTerm → ProofKernel.Univ
+  | .pi _ b => resultSort b
+  | .sort u => u
+  | _ => 1
+
+/-- Read the sort declared for a type head, substituting the levels of
+this use. The kernel subsequently checks the resulting application. -/
+def Program.typeLevel (P : Program) : KTm → ProofKernel.Univ
+  | .var n =>
+    let xs := P.levelVars
+    if xs.contains n then .param (xs.idxOf n) else 1
+  | .app f _ => P.typeLevel f
+  | .lam _ b => P.typeLevel b
+  | .pi a b =>
+    let u := P.typeLevel b
+    match u with
+    | .num 0 => 0
+    | _ => .max (P.typeLevel a) u
+  | .const n us =>
+    if let some i := P.inductives.find? (·.name == n) then putLevel us (resultSort i.type)
+    else if let some d := P.definitions.find? (·.name == n) then putLevel us (resultSort d.type)
+    else 1
+  | .sort u => .succ u
+  | _ => 1
+
+def Program.interfaceAt (P : Program) (t : TraitDecl) (self : KTm) (args assocs dicts : List KTm) : KTm :=
+  if !P.hasMarks then t.dictTy self args assocs dicts else
+  let params := (("Self" :: t.params).zip (self :: args)).filter (fun (n,_) => t.markedParams.contains n)
+  let associated := (t.assocs.zip assocs).filter (fun (n,_) => t.markedAssocs.contains n)
+  let levels := (params ++ associated).map (fun (_,x) => P.typeLevel x)
+  apps (t.interface.atLevels levels) (self :: args ++ assocs ++ dicts)
 
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
@@ -2541,7 +2645,11 @@ partial def evDict (P : Program) (vars : String → Ty → List (String × KTm))
       if types.isEmpty && idx.isEmpty then pure i.witness else
       let σ := (i.typeParams.map (·.name)).zip types
       let ι := (i.indices.map (·.1)).zip idx
-      pure (i.witness.subst (typeTermsWith P vars vars σ i.typeParams (evidenceFor i.typeParams reqs) ++ ι))
+      let terms := typeTermsWith P vars vars σ i.typeParams (evidenceFor i.typeParams reqs) ++ ι
+      let us ← { P with scope := i.typeParams }.levelVars.mapM fun n => do
+        return P.typeLevel (← terms.lookup n)
+      let witness := if us.isEmpty then i.witness else i.witness.atLevels us
+      pure (witness.subst terms)
 
 /-- Arguments as terms for the logical variables of the parameters
 `params`: a const parameter's (`constVarTerms`); for a type parameter, what
@@ -2970,7 +3078,9 @@ partial def shapeWithin (P : Program) : Nat → Ty → Option Shape
   -- snapshot types of the parts it abstracts.
   | fuel + 1, T@(.any ..) => do
     let (skeleton, holes) ← anySkeleton (normTy P T)
-    some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => Shape.asType (shapeWithin P fuel H))))
+    let args := holes.map fun H => Shape.asType (shapeWithin P fuel H)
+    let us := if P.hasMarks then args.map P.typeLevel else []
+    some (.scalar (apps (c (anyConst skeleton) us) args))
   | _, _ => none
 
 /-- The model type of a runtime type (`types.logical.model.structural`),
@@ -3139,41 +3249,6 @@ def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
     fs.any fun (_, U) => U.mentions f (·.anyVar (· == f)) (·.anyVar (· == f))
   | none => false
 
-/-- The bound slots `slots` (`boundSlots`) with each after the slots of the
-applications its trait's interface takes the dictionaries of
-(`TraitDecl.superDicts`), otherwise in order, so that each dictionary's type
-names only dictionaries before it. -/
-partial def slotOrder (P : Program) (slots : List (String × Bound)) : List (String × Bound) :=
-  let needs (b : Bound) : List String :=
-    match P.traits.find? (·.name == b.trait) with
-    | some t => t.superDicts.map (·.trait)
-    | none => []
-  let rec visit (fuel : Nat) (s : String × Bound) (out : List (String × Bound)) :
-      List (String × Bound) :=
-    if out.any (·.1 == s.1) then out
-    else match fuel with
-      | 0 => out ++ [s]
-      | fuel + 1 =>
-        let out := (needs s.2).foldl (fun out n =>
-          match slots.find? (·.2.trait == n) with
-          | some c => visit fuel c out
-          | none => out) out
-        if out.any (·.1 == s.1) then out else out ++ [s]
-  slots.foldl (fun out s => visit slots.length s out) []
-
-/-- Two independent universe parameters per mark. Fixed associated
-types use their binding and introduce no parameters (core.level). -/
-def Program.levelVars (P : Program) : List String := Id.run do
-  unless P.hasMarks do return []
-  let mut vars := (P.scope.filter (·.anyLevel)).map (·.name)
-  for q in P.scope do
-    for (key, b) in slotOrder P (boundSlots P q) do
-      if let some t := P.traits.find? (·.name == b.trait) then
-        for n in t.assocs do
-          if t.markedAssocs.contains n && (b.bindings.lookup n).isNone then
-            vars := vars ++ [assocName q.name key n]
-  return vars.flatMap fun x => [x, modelName x]
-
 /-- The logical variables of the type and const parameters in scope: the const
 ones first, since a bound may name one, in a type or an index; then those of
 every type parameter and its bounds' associated types; and then the bounds'
@@ -3220,7 +3295,7 @@ def scopeContext (P : Program) : List (String × KTy) :=
             | none => S.trait
           KTm.var (dictName a.name slot)
         [(dictName a.name key,
-          .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models supers))]
+          .ty (P.interfaceAt t (.var (modelName a.name)) (b.args.map (modelImage P)) models supers))]
       | none => []
   consts ++ types ++ dicts
 
@@ -5345,7 +5420,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let bs := (i.assocBinders.lookup N).getD []
         let σ := bs.zipIdx.map fun (b, j) => (b, KTm.bound (bs.length - 1 - j))
         As.foldr (fun A body => .lam A body) (modelImage under (T.subst [] (KTm.subst σ) (KTy.subst σ)))
-      let A := t.dictTy (modelImage under i.ty) (i.args.map (modelImage under))
+      let A := under.interfaceAt t (modelImage under i.ty) (i.args.map (modelImage under))
         (t.assocs.map assocModel) dicts
       unless accepted (check under (scopeContext under ++ i.indices) i.witness (.ty A)) do
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
@@ -5549,7 +5624,7 @@ def Program.prepareTypes (P : Program) : Chk Program := do
     match anySkeleton (normTy P T) with
     | some (skeleton, holes) =>
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
-      else acc ++ [anyDefinition skeleton holes.length]
+      else acc ++ [anyDefinition skeleton holes.length P.hasMarks]
     | none => acc
   let keys := (P.statics.filter (·.mutable)).zipIdx.map fun (d, i) => staticKeyDefinition d.name i
   let keys := keys.filter fun k => !P.definitions.any fun d =>

@@ -250,6 +250,8 @@ impl EnumDecl {
 impl TraitDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let TraitDecl {
+            marked_params: _,
+            marked_assocs: _,
             name: _,
             interface,
             params: _,

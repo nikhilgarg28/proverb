@@ -880,6 +880,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         evidence: Default::default(),
     };
     sig.type_params.push(TyParam {
+        any_level: false,
         name: "T".into(),
         r#const: false,
         bounds: vec![Bound {
@@ -1841,6 +1842,8 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
     let st = &mut super::new_store();
     let mut program = super::prelude().clone();
     let tr = TraitDecl {
+        marked_params: vec![],
+        marked_assocs: vec![],
         name: "Family".into(),
         interface: mk::var(st, "interface"),
         assocs: vec!["First".into(), "Second".into()],
@@ -1874,6 +1877,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         ),
     ] {
         let scoped = k.scoped(vec![TyParam {
+            any_level: false,
             phantom: false,
             name: "T".into(),
             maybe_linear: false,
@@ -1911,6 +1915,8 @@ fn a_dictionary_names_a_supertraits_associated_type() {
     let st = &mut super::new_store();
     let mut program = super::prelude().clone();
     let decl = |interface, assoc: &str, supers| TraitDecl {
+        marked_params: vec![],
+        marked_assocs: vec![],
         name: String::new(),
         interface,
         assocs: vec![assoc.into()],
@@ -1948,6 +1954,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         ..decl(interface, "key", vec![at("Base", vec![])])
     });
     let k = Kernel::new(st, &program).scoped(vec![TyParam {
+        any_level: false,
         phantom: false,
         name: "T".into(),
         r#const: false,
@@ -2124,4 +2131,85 @@ fn a_mapped_tree_counts_binders_and_shares_the_rest() {
     };
     assert!(Arc::ptr_eq(f, &kept));
     assert_eq!(*a, var("z"));
+}
+
+/// The program emitted by TypeLevelTests.lean. The argument disappears
+/// completely on substitution, so checking only the signature misses it.
+#[test]
+fn ghost_argument_needs_a_mark() {
+    let json: serde_json::Value =
+        serde_json::from_str(include_str!("ghost-argument.json")).unwrap();
+    for marked in [true, false] {
+        let mut json = json.clone();
+        json["fns"][0][1]["typeParams"][0]["anyLevel"] = marked.into();
+        let mut st = super::new_store();
+        let p: Program = from_json(&mut st, json);
+        let result = super::check::check_program(&mut st, &p);
+        if marked {
+            result.unwrap()
+        } else {
+            assert_eq!(result.unwrap_err().rule, super::error::Rule::LevelCheck)
+        }
+    }
+}
+
+#[test]
+fn marked_parameters_bind_independent_snapshot_and_model_levels() {
+    use super::kernel::{Kernel, model_name};
+    use super::terms::mk;
+    let mut json: serde_json::Value =
+        serde_json::from_str(include_str!("ghost-argument.json")).unwrap();
+    json["definitions"] = serde_json::json!([{
+        "name":"Layout",
+        "type":{"pi":{"domain":{"constant":{"name":"Nat","levels":[]}},"body":{"sort":{"level":1}}}},
+        "value":{"lam":{"domain":{"constant":{"name":"Nat","levels":[]}},"body":{"constant":{"name":"Nat","levels":[]}}}}
+    }]);
+    let mut st = super::new_store();
+    let p: Program = from_json(&mut st, json);
+    let q = p.fns[0].1.type_params[0].clone();
+    let mut small = q.clone();
+    small.any_level = false;
+    let k = Kernel::new(&mut st, &p);
+    let under = k.scoped(vec![q.clone()]);
+    let snap = mk::var(&mut st, "T");
+    let model = mk::var(&mut st, &model_name("T"));
+    let u = st.level_param(0).unwrap();
+    let v = st.level_param(1).unwrap();
+    assert_eq!(under.sort_of(&mut st, &[], &snap), Some(u));
+    assert_eq!(under.sort_of(&mut st, &[], &model), Some(v));
+    assert!(under.levels_ok(&mut st, &[], std::slice::from_ref(&q), &[q.arg()]));
+    assert!(!under.levels_ok(&mut st, &[], std::slice::from_ref(&small), &[q.arg()]));
+    let plain = k.scoped(vec![small]);
+    assert_eq!(plain.sort_of(&mut st, &[], &model), Some(1));
+    assert_eq!(under.sort_of(&mut st, &[], &model), Some(v));
+}
+
+#[test]
+fn an_interface_takes_the_marked_models_in_order() {
+    use super::kernel::Kernel;
+    use super::terms::mk;
+    let mut st = super::new_store();
+    let p: Program = from_json(
+        &mut st,
+        serde_json::from_str(include_str!("ghost-argument.json")).unwrap(),
+    );
+    let trait_decl: super::TraitDecl = from_json(
+        &mut st,
+        serde_json::json!({
+            "name":"Charter","assocs":["Stake"], "params":["Index"],
+            "markedParams":["Self"], "markedAssocs":["Stake"],
+            "interface":{"const":{"name":"Family","levels":[{"param":{"index":0}},{"param":{"index":1}}]}}
+        }),
+    );
+    let rec = mk::c(&mut st, "Rec", &[]);
+    let nat = mk::c(&mut st, "Nat", &[]);
+    let k = Kernel::new(&mut st, &p);
+    let at = k
+        .interface_at(&mut st, &trait_decl, &[rec, nat, nat], &[])
+        .unwrap();
+    assert_eq!(at, mk::c(&mut st, "Family", &[2, 1]));
+    let at = k
+        .interface_at(&mut st, &trait_decl, &[nat, nat, rec], &[])
+        .unwrap();
+    assert_eq!(at, mk::c(&mut st, "Family", &[1, 2]));
 }

@@ -3991,6 +3991,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         .bindings
         .push(("Stake".into(), c::Ty::Param { name: "S".into() }));
     let param = |name: &str, bound| c::TyParam {
+        any_level: false,
         name: name.into(),
         r#const: false,
         bounds: vec![bound],
