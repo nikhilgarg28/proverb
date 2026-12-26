@@ -1,5 +1,8 @@
 # Spike: a compiler stage in Proverb, exported to Lean and to Rust
 
+To continue this work, read [HANDOFF.md](HANDOFF.md) first: it says what still
+runs on today's main, what comes next, and what is decided.
+
 The plan this tests: write the compiler's stages in Proverb, one at a time,
 each with a proof that its output is valid. Until every stage is ported, the
 pipeline stays in Rust and calls the ported stages as generated Rust. Lean
@@ -87,6 +90,282 @@ proof.
    after an early return gives no fact; facts kept in a `let mut` are lost
    where the arms of a `match` meet; `Some(q) # (proof)` is refused; a proof
    argument of the wrong type is the internal error P0907.
+
+### A again, with proof strategies
+
+Written on December 24, on main at `5f21ca89e2`, which has proof strategies
+(RFC 0101). [stage/scopes_short.prvb](stage/scopes_short.prvb) is the same
+resolver: the code that runs, its contracts and what they mean are unchanged,
+and only the proof is written again.
+
+| | First version | With strategies | Lean, by hand |
+|---|---|---|---|
+| Lines of proof, with the invariant's definitions | 295 | 61 | 67 |
+| Lemmas | 43 | 7 | |
+| Uses of `rewrite` | 25 | 0 | |
+
+Nearly every proof is now one line of this form, which names the definitions
+and lemmas it may use:
+
+```rust
+logic fn floor_step(..) -> @(floor(ks, i, q, r)) {
+    prove!(_) by |g: Goal| g.search(names!(floor, below, count_next))
+}
+```
+
+- Checking either version takes under a second. The first took 21.3 s when
+  it was written, and nearly all the difference is the faster proof search
+  that is on main since.
+- The seven broken versions are rejected here too
+  (`stage/broken.py <proverb> scopes_short.prvb`).
+- Lean accepts the exported proof without axioms, in 5 s. So what a strategy
+  finds needs no trust in the strategy, and none in Proverb's kernel.
+  Exporting needed two small changes, to state a definition with an `if` in
+  the arm of a `match`, and to give Lean the classical `decide!` that Core has
+  had since.
+
+What a person still had to find: the invariant (`floor`), how the walk moves
+(`floor_step`, `none_step`), and the induction in `count_next`. What went is
+opening definitions, taking an `if` apart, and moving facts along equations.
+
+**What a stage needs that is missing**, checked again on the same day:
+
+- `exists` works, and so do the `Int` example of `linear` and a fact from a
+  negated `&&` after an early return.
+- A `Vec` and facts about a slice after it is written are being built, and are
+  not on main. Until then no stage can fill an output.
+- Reading a slice of enums (`match ts[q]`) still gives no fact about `ts[q]`.
+- `Some(q)` with a `usize` where a proposition wants an `Option<Nat>` is
+  refused (P0300), so `found` takes `q` as a `Nat` argument.
+- `Some(q) # (proof)` is still refused (P0300).
+
+### A third time: filling a whole table
+
+Written on December 25, on main at `81e16072e`, which can prove things about a
+slice after an element of it is written (RFC 0105).
+[stage/table.prvb](stage/table.prvb) adds `resolve_all`, the shape a real stage
+has: one call fills an output slice with the answer for every use in the
+program, and its `gives` says so for each entry.
+
+```rust
+fn resolve_all(kinds: &[u32], names: &[u32], out: &mut [usize], ks: List<Nat>, ns: List<Nat>)
+    needs(..)
+    gives(
+        @(final!(out).len() === out.len()),
+        @(forall |i: Nat| i < kinds.len() ==> i < final!(out).len()
+            ==> nth(ks, 0, i) === 4 ==> answer(ks, ns, i, final!(out)[i])),
+    )
+```
+
+- It checks in 0.8 s, and nothing is assumed.
+- 13 broken versions are rejected: the seven of before, and six that break the
+  table, such as leaving out the last entry (`stage/broken.py <proverb>
+  table.prvb`).
+- The compiled function agrees with a direct reading of the specification on
+  every program of up to 8 tokens: 2,015,539 tables with 5,240,402 uses
+  ([stage/brute_table.c](stage/brute_table.c)).
+- It calls `resolve` for each use, so it takes quadratic time. A real stage
+  walks the program once, which the next section does.
+- Lean has not checked this one: the exporter covers no `&mut` yet.
+- Entries of tokens that are not uses keep what they held. The contract does
+  not say so.
+
+About 110 lines are new. 32 of them are four lemmas that say nothing about
+names, above all that writing one more element keeps what holds of the earlier
+ones (`extend`). They belong in `std`, for every loop that fills a slice.
+
+It ran into five gaps of the compiler, all still there on `81e16072e`:
+
+1. `let p: @(forall ..) = |j, h| ..` in a run-time function can't use a local
+   (P0209 "has not captured"), while assigning the same closure to a variable
+   can. The lemmas `grow` and `all_below` only work around this.
+2. `Some(r - 1)` with `r: Nat` in a logic fn is the internal error P0907.
+   `let j: Nat = r - 1; Some(j)` works.
+3. A stored proof about a slice can't be used after the slice is written:
+   `let o = keep(0, _)` is typed as if it were about the new value (P0200).
+4. `v(Some(j))` in a proposition, with `j: usize` and `v` taking an
+   `Option<Nat>`, is not supported (P0300). `Some(model!(j))` works.
+5. `prove!(forall |j: Nat| j < s.len() ==> s[j] === 7) by |j, h| ..` finds no
+   bound for its own `s[j]` (P0312).
+
+### One pass over the program
+
+[stage/onepass.prvb](stage/onepass.prvb) keeps the same contract and gives up
+the quadratic time. It goes through the program once, and it needs no memory
+besides the output slice: the entry of a declaration or of a `{` holds the last
+token before it that still counts there, so these entries are the stack.
+
+- A use follows them back to the first declaration of its name (`find`).
+- A `}` follows them back to the `{` it closes and goes on from that one's entry
+  (`close`). No token is passed twice by a `}`, since what it passes no longer
+  counts.
+
+Results on main at `81e16072e`:
+
+- It checks in 2 s, and nothing is assumed. The specification is that of
+  `table.prvb`, word for word.
+- 14 broken versions are rejected (`stage/broken.py <proverb> onepass.prvb`).
+- It agrees with the direct reading of the specification on the same 2,015,539
+  programs ([stage/brute_onepass.c](stage/brute_onepass.c)).
+- The time per token stays between 36 and 42 ns from 10,000 to 1,000,000 tokens
+  with 16 names and blocks up to 50 deep (gcc `-O3`).
+- Size, without comments: 33 lines of specification, about 385 lines in lemmas,
+  and 168 lines for the three functions, of which about half are proof steps.
+- The same algorithm in Rust is as fast when both go through LLVM (clang and
+  rustc): within about 10% on most sizes, on a loaded machine. A Rust version
+  with a table by name takes about 7 ns per token where these take 40 to 360 ns
+  ([speed/](speed)).
+- A use can still be slow: it passes every declaration that is visible, as there
+  is no table by name. The next version has one.
+
+The proof turns on one definition, `last(ks, i, r)`: `r` is one more than the
+last token before `i` that still counts at `i`. The rest says how each kind of
+token changes it. `search` did not find the steps that extend a `forall` over
+positions by one more position, so those are written out.
+
+It ran into three more gaps:
+
+6. `let u = lemma(n); u(0, _)` in a logic fn, where the lemma proves a `forall`,
+   is refused ("a proof applied to more arguments than it takes", P0300).
+   Writing the type of `u` helps.
+7. `snap!(0usize)` is not supported (P0300). `let zero = 0usize; snap!(zero)`
+   works.
+8. In a proof `|j, h| all(j + 1, h)` the `+` is not resolved (P0300), since the
+   type of `j` comes only from the statement. `|j: Nat, h|` works.
+
+### With a table by name
+
+[stage/byname.prvb](stage/byname.prvb) is the version a compiler could use. The
+slice `now` holds, for each name, the declaration it means at this point, so a
+use is one read. The caller gives three slices: `out`, `link` for the undo list,
+and `now`, all 0 and longer than the largest name.
+
+- A declaration writes what its name meant before it into its own entry of
+  `out`, and enters itself in `now`.
+- `link` leads from each declaration and `{` to the one before that still
+  counts. A `}` follows it back to its `{` and puts each name back (`close`).
+
+Results on main at `81e16072e`:
+
+- It checks in 1.4 s, and nothing is assumed. What it says about the answers is
+  the statement of `table.prvb` and `onepass.prvb`, word for word. As there,
+  termination is not claimed.
+- 18 broken versions are rejected (`stage/broken.py <proverb> byname.prvb`),
+  such as one that forgets a name when its block closes instead of putting the
+  outer declaration back.
+- It agrees with the direct reading of the specification on the same 2,015,539
+  programs ([stage/brute_byname.c](stage/brute_byname.c)).
+- It takes 3 to 8 ns per token from 1,000 to 1,000,000 tokens (more when the
+  table is much larger than the program). Through LLVM it is as fast as Rust:
+  within 20% on 1,000 tokens and 5% on more
+  ([speed/compare_byname.c](speed/compare_byname.c)). That holds against the
+  same algorithm in Rust and against one with an undo list in a `Vec`.
+- Size, without comments: the same 35 lines of specification, 560 lines in
+  lemmas, and 231 lines for the two functions, of which about two thirds are
+  proof steps. The same algorithm in Rust is about 25 lines.
+
+The proof turns on `holds(ks, ns, name, i, r)`: `r` is the answer for `name` at
+position `i`. It moves forward over a token that changes nothing for this name,
+and back over a block that is being closed. The loop keeps it for every name of
+the table at once.
+
+### Once more, with a shorter proof
+
+[stage/short.prvb](stage/short.prvb) is the resolver with a table by name again:
+the same algorithm and the same meaning of a name. Only the way it is specified
+and proven differs. Lines without comments:
+
+| | `byname.prvb` | `short.prvb` |
+|---|---|---|
+| specification | 35 | 29 |
+| functions, with their proof steps | 231 | 163 |
+| lemmas and imports | 563 | 322 |
+| all | 829 | 514 |
+
+It checks in 1.45 s (`byname.prvb`: 1.65 s on the same machine). 19 broken
+versions are rejected (`stage/broken.py <proverb> short.prvb`), it agrees with the
+direct reading of the specification on the 2,015,539 programs, and its C is not
+slower than that of `byname.prvb`.
+
+Removing steps does not shorten such a proof: of the lines of `byname.prvb` only 10
+could go one at a time. What did shorten it, the largest first:
+
+1. **A definition is a declared proposition** (`prop`), not a `logic fn` that
+   returns a `Prop`. A pattern takes its proof apart and names the parts, and
+   writing the parts builds it:
+
+   ```
+   let Last::Is @ (_, starts, open, low, none) = h;
+   Last::Is @ (_, starts, |p| .., |k, h| .., none)
+   ```
+
+   In `byname.prvb` each part taken out was a `let` that repeats the statement and
+   opens the definition by search (34 times), each proof built ended with such a
+   search (32 times), and 13 lemmas did nothing else.
+2. **One number for the depth of blocks**, an `Int`, instead of two counts whose
+   differences are compared. That is a simpler specification, so this part of the
+   saving is not due to the language.
+3. **One general lemma for a write to a slice** (`put`): what is known of every
+   other element stays known. `byname.prvb` had a second one for a slice that is
+   filled from the front, which is a case of the first.
+4. **The writes that all branches share are one function** (`record`) with a
+   contract, so that their proof is there once.
+
+What is still long, and why:
+
+- A fact about `x` that is needed about `y`, where `x === y`, is moved by hand
+  (`at_equal`, with the property written out): 12 calls.
+- Each branch of a loop ends with one assignment for each fact the loop keeps,
+  `size = _; links = _; outs = _;`, because the slices were written to.
+- In running code a proof cannot be taken apart by a pattern when code follows
+  (P0232), and a proof of a declared proposition cannot be written there with its
+  constructor (P0300). Both need a lemma that does only that.
+
+### The rules for local names of the real language
+
+[names/](names) states where every local name of Proverb is visible, over the
+compiler's own syntax tree, and compares that with the compiler.
+
+The tree is an array in source order, so a name is visible from one index up to
+another, and a use means the candidate whose stretch starts last. That gives 23
+rules, one for each way to declare a name (a `let`, a pattern of a `match` arm, a
+`let` link in a condition, a parameter, a generic, a named result, ..):
+
+- [names/rules.prvb](names/rules.prvb): the rules in Proverb, as one declared
+  proposition `Visible(t, d, a, b)` with one arm for each rule. About 250 lines.
+- [names/src/scopes.rs](names/src/scopes.rs): the same rules in Rust, so that they
+  can be run ([names/src/main.rs](names/src/main.rs)). That the two say the same is
+  only read, not proven.
+
+Results against the compiler's resolver on main at `81e16072e`:
+
+- No difference on 3,006 programs and std: 76,563 uses of local names, and 52,077
+  uses of other names, which no rule claims. 7 uses are left out, all in programs
+  that are wrong (listed by the tool).
+- Mixed-up names: with 3 versions of each program whose names are exchanged at
+  random, 7,464 programs: no difference on 504,198 uses of local names (those of
+  the plain programs included). The tool leaves out 2,639 uses: of names declared
+  twice, of parameters whose bounds became wrong, and in wrong programs.
+- An earlier run showed 3 differences, all in `std/lifetime.prvb`. The tool was
+  wrong: it took a parameter that nothing uses for a type, and `k` in
+  `struct Ref<k: Lifetime, T>` is a value. Looking into it showed a bug in the
+  compiler: `Ptr<k>`, `Snap<k>` and `ModelOf<k>` with a lifetime `k` found the
+  value, and the program was refused with a message about a limit of the compiler.
+- Each of 14 rules broken on purpose shows a difference on
+  [names/every_rule.prvb](names/every_rule.prvb), a program that uses each kind of
+  declaration (`--rename 200`).
+- One bug found in the compiler: a pattern that names an imported variant bound a
+  new name (`use Color::Red; match c { Red => .. }` took every colour).
+
+What the rules leave to other specifications: what the name of an item, an import
+or a module means, visibility between modules, and the errors. Whether a use wants
+a type or a value, and whether a pattern's name is a constant, are inputs here
+(`fits`, `fixed`), because they can depend on declarations outside.
+
+One thing differs from the small resolvers above: stretches do not always nest. A
+`let` link in a condition is visible from the link to the end of the first block,
+but not in `else`, and the name of `h: c` in a chain of `&&` ends in the middle of
+such a stretch. An algorithm with one stack of blocks does not cover these.
 
 ### B. Lean checks the model and the code
 
@@ -238,3 +517,4 @@ python3 rust/corpus.py rust/target/release/to-rust
 
 `stage/brute.c` includes the C of the resolver:
 `proverb build --emit c -o scopes.c stage/scopes.prvb`.
+`stage/brute_table.c` does the same with `table.c` from `stage/table.prvb`.
