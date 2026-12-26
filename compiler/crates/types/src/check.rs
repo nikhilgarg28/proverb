@@ -6,6 +6,7 @@
 //! it. Nothing is inferred across a declaration: a signature is what it
 //! says (`mod.declaration.complete`).
 
+use crate::SizeMember;
 use crate::codes;
 use crate::count::NoCount;
 use crate::exposure::Use;
@@ -244,6 +245,8 @@ enum Method {
     Unknown,
     /// none; the error is reported
     Missing,
+    /// one the compiler declares, about the size of the type's values
+    Size(SizeMember),
     /// several, each a member of an implementation of one trait at its
     /// own arguments: the call names the trait's member, the trait's
     /// arguments found from the call's (`mod.method.clash`)
@@ -352,6 +355,9 @@ pub enum BuiltinOp {
     FloatFromBits,
     FloatToBits,
     SnapshotValue,
+    /// A size declaration of a type, whose operand is the callee's path: the
+    /// type is that path's, and as a value the call is the path itself.
+    Size(SizeMember),
 }
 
 /// The types found in one body, for the stages after this one: of each
@@ -8479,7 +8485,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((imp, k)) =
             crate::items::path_const(&self.cx.reader, sigs, self.file, path, self.f.owner)
         else {
-            return self.unknown();
+            return self.size_value(path, last);
         };
         let owner = &sigs.impls[imp.0 as usize];
         let constant = &owner.consts[k];
@@ -8518,6 +8524,43 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(fid) => self.call_selected_on(path, fid, None, last, &[], None, written),
             None => constant.ty,
         }
+    }
+
+    /// `T::size` where a value is needed: the function itself.
+    fn size_value(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
+        let names = segments(path);
+        let [.., qualifier, _] = names.as_slice() else {
+            return self.unknown();
+        };
+        let (id, written) = match self.cx.reader.def(self.file, qualifier.index()) {
+            Some(Def::SelfType) => match self.f.self_ty.map(|t| (t, self.kind(t))) {
+                Some((t, Kind::Adt(id, _))) => (id, Some(t)),
+                _ => return self.unknown(),
+            },
+            Some(Def::Item(id)) if self.cx.sigs.adts.contains_key(&id) => {
+                (id, self.qualifier_type(path, id))
+            }
+            _ => return self.unknown(),
+        };
+        // what the program declares by that name comes first
+        let name = last.text(self.text);
+        let declared = self.cx.sigs.adt_methods.get(&id);
+        if declared.is_some_and(|m| m.contains_key(name)) {
+            return self.unknown();
+        }
+        let adt = &self.cx.sigs.adts[&id];
+        let Some(member) = crate::size_member(adt, name) else {
+            return self.unknown();
+        };
+        let t = self.owner_or_fresh(id, written);
+        let Some((params, ret)) = self.size_signature(t, member) else {
+            return self.unknown();
+        };
+        self.size_visible(last, adt, member);
+        self.exprs.push((qualifier.index(), t));
+        let op = BuiltinOp::Size(member);
+        self.builtins.insert(path.index(), (op, qualifier.index()));
+        (params.into_iter().rev()).fold(ret, |to, p| self.mk(Kind::Arrow(p, to)))
     }
 
     /// Whether the implementation `imp` may be the one of a type `actual`:
@@ -9262,6 +9305,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Method::Member(fid) => {
                             self.call_member_of(n, last, fid, &args, receiver, None)
                         }
+                        Method::Size(member) => self.call_size(n, last, receiver, member, &args),
                         Method::Unknown => self.unchecked_args(&args),
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -9325,7 +9369,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             let receiver = self.mk(kind);
                             self.call_member_of(n, last, fid, &args, receiver, None)
                         }
-                        Method::Unknown => self.unchecked_args(&args),
+                        Method::Unknown | Method::Size(_) => self.unchecked_args(&args),
                         Method::Missing => {
                             self.unchecked_args(&args);
                             self.error_ty()
@@ -9344,16 +9388,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .call_selected_on(n, fid, owner, last, &args, None, owner_type);
                         }
                         Method::Member(fid) => {
-                            let receiver = match owner_type {
-                                Some(t) => t,
-                                None => {
-                                    let n_args = self.cx.sigs.adts[&id].generics.len();
-                                    let fresh = self.fresh_args(n_args);
-                                    let l = self.tys.mk_list(&fresh);
-                                    self.mk(Kind::Adt(id, l))
-                                }
-                            };
+                            let receiver = self.owner_or_fresh(id, owner_type);
                             return self.call_member_of(n, last, fid, &args, receiver, None);
+                        }
+                        Method::Size(member) => {
+                            let receiver = self.owner_or_fresh(id, owner_type);
+                            return self.call_size(n, last, receiver, member, &args);
                         }
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -9363,15 +9403,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             // a member of `Model`, which every type meets
                             // (`types.logical.model`)
                             if let Some(fid) = self.model_member(&name) {
-                                let receiver = match owner_type {
-                                    Some(t) => t,
-                                    None => {
-                                        let n_args = self.cx.sigs.adts[&id].generics.len();
-                                        let fresh = self.fresh_args(n_args);
-                                        let l = self.tys.mk_list(&fresh);
-                                        self.mk(Kind::Adt(id, l))
-                                    }
-                                };
+                                let receiver = self.owner_or_fresh(id, owner_type);
                                 return self.call_trait_member(n, last, fid, &args, &[receiver]);
                             }
                         }
@@ -9380,6 +9412,121 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unchecked_args(&args)
             }
             _ => self.call_value(callee, last, &args),
+        }
+    }
+
+    /// The type a path's qualifier names, at arguments still to be found where
+    /// it writes none.
+    fn owner_or_fresh(&mut self, id: ItemId, written: Option<Ty>) -> Ty {
+        written.unwrap_or_else(|| {
+            let args = self.fresh_args(self.cx.sigs.adts[&id].generics.len());
+            let l = self.tys.mk_list(&args);
+            self.mk(Kind::Adt(id, l))
+        })
+    }
+
+    /// The parameters and the result of a size declaration of the type `t`
+    /// (`types.logical.size`, `types.snapshot.size`). A run-time type's are
+    /// of the snapshots of its values.
+    fn size_signature(&mut self, t: Ty, member: SizeMember) -> Option<(Vec<Ty>, Ty)> {
+        let Kind::Adt(id, args) = self.kind(t) else {
+            return None;
+        };
+        let adt = &self.cx.sigs.adts[&id];
+        let value = |s: &mut Self, t: Ty| match adt.logical {
+            true => t,
+            false => s.snap(t),
+        };
+        let args = self.tys.list(args).to_vec();
+        let mut params = match member {
+            SizeMember::Equation(i) if adt.kind != AdtKind::Struct => {
+                let payload = &adt.variants[i as usize].payload;
+                let at = |s: &mut Self, t: &Ty| {
+                    let t = s.tys.subst(*t, &args);
+                    value(s, t)
+                };
+                payload.iter().map(|t| at(self, t)).collect()
+            }
+            SizeMember::Equation(_) if adt.logical => {
+                let fields = adt.fields.iter().map(|f| self.tys.subst(f.ty, &args));
+                fields.collect()
+            }
+            _ => vec![value(self, t)],
+        };
+        let nat = self.mk(Kind::Nat);
+        for (g, &a) in adt.generics.iter().zip(&args) {
+            if g.kind == GenericKind::Type {
+                let a = value(self, a);
+                params.push(self.mk(Kind::Arrow(a, nat)));
+            }
+        }
+        let ret = match member {
+            SizeMember::Equation(_) => self.mk(Kind::Proof),
+            _ => nat,
+        };
+        Some((params, ret))
+    }
+
+    /// A call of a size declaration of the type `t`. Which type and which
+    /// declaration is kept for the stages after this one.
+    fn call_size(
+        &mut self,
+        n: Node<'r>,
+        name: Node<'r>,
+        t: Ty,
+        member: SizeMember,
+        args: &[Node<'r>],
+    ) -> Ty {
+        let Some((params, ret)) = self.size_signature(t, member) else {
+            return self.unchecked_args(args);
+        };
+        let Kind::Adt(id, _) = self.kind(t) else {
+            unreachable!("a type with a size signature")
+        };
+        let adt = &self.cx.sigs.adts[&id];
+        self.size_visible(name, adt, member);
+        let (file, span) = (adt.file, self.cx.reader.item(id).name_span);
+        let name = name.text(self.text);
+        if args.len() != params.len() {
+            let (due, given) = (params.len(), args.len());
+            let d = Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "`{name}` takes {due} argument{}, and {given} {} given",
+                    if due == 1 { "" } else { "s" },
+                    if given == 1 { "is" } else { "are" }
+                ),
+                n.child(K::Args).map_or(n.span(), |a| a.span()),
+                format!("{given} given"),
+            )
+            .note(format!(
+                "the compiler declares `{name}` for `{}`, with a function to `Nat` for each of its type parameters",
+                adt.name
+            ));
+            let d = self.point(d, file, span, "the type is declared here".into());
+            self.report(d);
+        }
+        for (&a, &ty) in args.iter().zip(&params) {
+            self.check_parameter_argument(a, name, ("value", Mode::Val, ty, span, file));
+        }
+        self.unchecked_args(args.get(params.len()..).unwrap_or_default());
+        if let Some(path) = first_expr(n) {
+            self.exprs.push((path.index(), t));
+            let op = BuiltinOp::Size(member);
+            self.builtins.insert(n.index(), (op, path.index()));
+        }
+        ret
+    }
+
+    /// An equation is visible where the fields it names are.
+    fn size_visible(&mut self, at: Node<'r>, adt: &'r AdtSig, member: SizeMember) {
+        if matches!(member, SizeMember::Equation(_)) && adt.kind == AdtKind::Struct {
+            for i in 0..adt.fields.len() {
+                if !self.field_visible(adt, i) {
+                    self.field_not_visible(at, adt, i);
+                    return;
+                }
+            }
         }
     }
 
@@ -11186,15 +11333,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.prefer_inherent(&mut found, associated);
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
-            // a logical type's size and its equations (`types.logical.size`),
-            // which this stage does not declare yet
-            [] if associated
-                && sigs
-                    .adts
-                    .get(&adt)
-                    .is_some_and(|a| crate::size_member(a, name)) =>
-            {
-                Method::Unknown
+            // the size of the type's values and its equations
+            // (`types.logical.size`, `types.snapshot.size`)
+            [] if associated && let Some(member) = crate::size_member(a, name) => {
+                Method::Size(member)
             }
             [] => {
                 // Recover the missing-import diagnostic even for an incomplete
@@ -11857,7 +11999,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.call_member_of(n, name_tok, fid, &args, rty, Some(recv));
                     }
                     Method::Member(fid) => (fid, None),
-                    Method::Unknown => return self.unchecked_args(&args),
+                    Method::Unknown | Method::Size(_) => {
+                        return self.unchecked_args(&args);
+                    }
                     Method::Missing => {
                         self.unchecked_args(&args);
                         return self.error_ty();
@@ -11902,7 +12046,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Method::Member(fid) if self.cx.sigs.fns[fid.0 as usize].receiver.is_some() => {
                         self.call_member_of(n, name_tok, fid, &args, rty, Some(recv))
                     }
-                    Method::Unknown | Method::Member(_) => self.unchecked_args(&args),
+                    Method::Unknown | Method::Size(_) | Method::Member(_) => {
+                        self.unchecked_args(&args)
+                    }
                     Method::Missing => {
                         self.unchecked_args(&args);
                         self.error_ty()
@@ -11945,7 +12091,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.unchecked_args(&args);
                     self.error_ty()
                 }
-                Method::Unknown => self.unchecked_args(&args),
+                Method::Unknown | Method::Size(_) => self.unchecked_args(&args),
                 Method::Missing => {
                     self.unchecked_args(&args);
                     self.error_ty()

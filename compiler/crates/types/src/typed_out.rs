@@ -5053,6 +5053,17 @@ impl<'a> Emit<'a> {
                 self.logic = was;
                 return e;
             }
+            K::CallExpr
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((crate::BuiltinOp::Size(_), _))
+                ) =>
+            {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
             K::MethodCall

@@ -684,6 +684,19 @@ pub enum ImplRef {
     },
 }
 
+/// What the compiler declares on a type about the size of its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SizeMember {
+    /// `T::size(s)`, of a type with no type parameters.
+    Size,
+    /// `T::size_by(s, f1, ..)`, given the size of each type argument.
+    By,
+    /// The equation at a variant, by its position, or at the fields of a
+    /// struct.
+    Equation(u32),
+}
+
 /// A called function or trait member, with every argument the source left
 /// implicit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1232,6 +1245,14 @@ pub enum ExprKind {
     Builtin {
         name: String,
         args: Vec<Expr>,
+    },
+    /// A size declaration of the type `of` (`types.logical.size`,
+    /// `types.snapshot.size`), at arguments or, where none are written, as a
+    /// function.
+    Size {
+        member: SizeMember,
+        of: TyId,
+        args: Option<Vec<Expr>>,
     },
     /// `prove!(P) by e`. The outer type requires P and the supplied
     /// expression retains its own type, even for another proof request.

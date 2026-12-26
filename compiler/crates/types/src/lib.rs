@@ -2368,16 +2368,29 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
     out
 }
 
-/// The implicit declarations of a logical data type (types.logical.size).
-/// Reserve exactly the equations it has, so unrelated prefixes stay usable.
-fn size_member(adt: &AdtSig, name: &str) -> bool {
-    adt.logical
-        && (name == "size_by"
-            || (name == "size" && adt.generics.is_empty())
-            || name.strip_prefix("size_eq_").is_some_and(|variant| {
-                adt.variants.iter().any(|v| v.name == variant)
-                    || (adt.kind == AdtKind::Struct && variant == adt.name)
-            }))
+pub(crate) use proverb_typed::SizeMember;
+
+/// The declaration `name` that the compiler gives the type `adt`
+/// (`types.logical.size`, `types.snapshot.size`): exactly the equations it
+/// has, so unrelated prefixes stay usable. A run-time struct's equation is
+/// of a value, and is `size_eq`.
+fn size_member(adt: &AdtSig, name: &str) -> Option<SizeMember> {
+    let stores = |g: &items::Generic| g.kind == items::GenericKind::Type;
+    match name {
+        "size_by" => Some(SizeMember::By),
+        "size" => (!adt.generics.iter().any(stores)).then_some(SizeMember::Size),
+        "size_eq" => {
+            (adt.kind == AdtKind::Struct && !adt.logical).then_some(SizeMember::Equation(0))
+        }
+        _ => {
+            let variant = name.strip_prefix("size_eq_")?;
+            if adt.kind == AdtKind::Struct {
+                return (adt.logical && variant == adt.name).then_some(SizeMember::Equation(0));
+            }
+            let i = adt.variants.iter().position(|v| v.name == variant)?;
+            Some(SizeMember::Equation(i as u32))
+        }
+    }
 }
 
 /// Two own members of a type with one name: an error at the later
@@ -2411,7 +2424,10 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
-                if sigs.adts.get(adt).is_some_and(|a| size_member(a, name)) {
+                // a run-time type's own declaration takes the place of the
+                // compiler's
+                let given = |a: &AdtSig| a.logical && size_member(a, name).is_some();
+                if sigs.adts.get(adt).is_some_and(given) {
                     out.push((
                         file,
                         Diagnostic::new(

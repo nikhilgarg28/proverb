@@ -413,7 +413,7 @@ impl<'r> Fcx<'_, 'r> {
         match method {
             Method::Fn(fid, selected) => Named::Fn(fid, selected),
             Method::Member(_) => Named::Member,
-            Method::Unknown => Named::Other,
+            Method::Unknown | Method::Size(_) => Named::Other,
             Method::Missing => Named::Reported,
         }
     }
