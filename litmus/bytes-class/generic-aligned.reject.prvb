@@ -1,0 +1,13 @@
+//~ question: May a generic struct with a raised alignment have `IntoBytes`?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+#[repr(C, align(64))]
+#[derive(IntoBytes)] //~ error[P0297]: there may be bytes after `a`
+struct Line<T: IntoBytes> {
+    a: T,
+}
+
+fn main() {}

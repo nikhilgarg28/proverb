@@ -1,0 +1,18 @@
+//~ question: May a generic struct whose fields all have one type have `IntoBytes`?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+#[repr(C)]
+#[derive(IntoBytes)]
+struct Pair<T: IntoBytes> {
+    a: T,
+    b: T,
+}
+
+fn write(p: Pair<u16>) -> [u8; 4] {
+    p.transmute()
+}
+
+fn main() {}

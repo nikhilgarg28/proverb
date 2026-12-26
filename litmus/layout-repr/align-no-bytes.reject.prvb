@@ -1,0 +1,8 @@
+//~ question: May a struct with no bytes ask for an alignment?
+//~ spec: layout.repr.align, layout.repr
+//~ rfc: 0111
+
+#[repr(align(64))] //~ error[P0296]: `Marker` has no field with bytes
+struct Marker {}
+
+fn main() {}

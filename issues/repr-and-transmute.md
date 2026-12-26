@@ -1,0 +1,231 @@
+# Fixed layouts and transmute
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** reading a value from bytes and writing one as bytes; wire and file
+  formats; reusing memory at another type
+- **Rules:** `mach.value`, `mem.layout`, `trust.layout`
+
+## Question
+
+How does a type promise where its bytes are, and when may a value of one
+type be read as a value of another? RFC 0111 proposes an answer. It needs
+these choices.
+
+| # | Question | Recommendation | State |
+|---|---|---|---|
+| T1 | How `#[repr(C)]` relates to `extern struct` | `#[repr(C)]` fixes the layout only; `extern struct` keeps meaning that layout and permission to cross to C | the owner agreed, 2026-12-23 10:10Z |
+| T2 | Which types may be transmuted | A type opts in with a derive, which refuses padding, pointers, logical data, `Drop` and linear types | the owner agreed, 2026-12-23 10:11Z |
+| T3 | What `transmute` asks of its caller | Always equal sizes and a proof that the bytes are a value of the target, which the compiler usually finds | the owner's choice, 2026-12-23 16:34Z |
+| T4 | How an enum fixes its tag | `#[repr(u8)]` without payloads, `#[repr(C, u8)]` with them, and tag values written in the declaration | the owner agreed, 2026-12-23 16:35Z |
+| T5 | Whether `align(N)` and `packed` are in scope | `align(N)` yes, `packed` no | the owner agreed, 2026-12-23 16:42Z |
+| T6 | Whether a borrow can be viewed at another type | Yes, in this RFC, both `&` and `&mut`, when the alignment of the types allows it | the owner agreed, 2026-12-23 16:42Z |
+| T7 | Whether proofs know the target's byte order | Yes, as they know its pointer width | the owner agreed, 2026-12-23 16:43Z |
+| T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | the owner agreed, 2026-12-23 16:45Z |
+| T9 | How a call of `transmute` gets its types | A method whose target is written or comes from the context, `let x: f32 = n.transmute()`; RFC 0003 is corrected, since it was only to keep the caller's scope from choosing | the owner's choice, 2026-12-24 05:59Z and 06:12Z |
+| T10 | Whether `align(..)` takes a const parameter | Yes, on any struct, as well as a number | the owner agreed, 2026-12-24 03:43Z |
+| T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | the owner agreed, 2026-12-24 05:56Z |
+
+## What earlier decisions settle
+
+- Field order and offsets of a type with no `repr` are not promised
+  (`default-layout-opaque`). Its size and alignment are known to proofs
+  (owner, 2026-12-23).
+- A pointer never becomes an integer, nor an integer a pointer
+  (`mem.model`, `types.ptr`).
+- Proofs hold for the selected target (`types.target.proofs`).
+
+## Log
+
+### 2026-12-23, project thread "Design repr and transmute"
+Raised with the draft of RFC 0111. The owner asked for `repr(C)` and
+similar so that transmute can be proved.
+
+### 2026-12-23 10:10Z, the owner on T1
+Both stay. `#[repr(C)]` fixes the layout of any struct, and `extern struct`
+means that layout and that its values may cross to C.
+
+### 2026-12-23 10:11Z, the owner on T2
+A type can be transmuted only when its author derives it. The other two
+answers were any type with a `repr`, and any type whose fields the caller
+can see.
+
+### 2026-12-23 16:34Z, the owner on T3
+One `transmute`, whose `needs` always asks for the proof that the bytes are
+a value of the target. It is usually implicit, as from an integer to a
+float. The recommendation had been a second function without the proof for
+types that any bytes are a value of. How the implicit proof is found is T8:
+at PR 546's head, a hole does not prove `<u32 as Try>::valid(b)` for a trait of
+the program's own whose `valid` is `true` at `u32`, since it opens no
+definition.
+
+### 2026-12-23 16:35Z, the owner on T4
+Rust's forms: `#[repr(u8)]` without payloads, `#[repr(C, u8)]` with them, and tag
+values in the declaration. The other two answers were one form for every
+enum, and no `repr` on enums with payloads.
+
+### 2026-12-23 16:42Z, the owner on T5
+`align(N)` is in and `packed` is out. The other two answers were both, and
+neither for now.
+
+### 2026-12-23 16:42Z, the owner on T6
+Views of `&A` as `&B` and of `&mut A` as `&mut B` are in this RFC. The other two
+answers were `&` only, and a later RFC. The owner was shown `try_view`, which tests a
+slice's address at run time, with the choice.
+
+### 2026-12-23 16:43Z, the owner on T7
+Proofs know the target's byte order. The other answer was to keep it unknown,
+so that only round trips could be proved.
+
+### 2026-12-23 16:45Z, the owner on T8
+Both steps. The other answer was only the first, with a library lemma named at
+each call for `bool`, `char` and enums. The owner was told that they extend the
+closed list of steps in RFC 0104, accepted the same day.
+
+### 2026-12-23, found while the examples were written
+- RFC 0104's list needs no change: the two steps go into `logic.hole.laws`,
+  which that list already names. The thread that builds RFC 0104 agreed.
+- With T7 the owner was shown `prove!(n === 1)` directly after a `transmute` from
+  `[1, 0, 0, 0]`. A hole opens no definition, so it needs one line before it
+  that names the law `u32::sum_of_bytes`. The text of `bytes.order` has that line, and
+  the owner was told.
+- `view_slice` needs any bytes to be a value of the target, so that no proof
+  speaks of every element.
+- `view_all(&mut p)[0].kind = 7`, a write through an index of an accessor's result,
+  makes the compiler of PR 463 emit core that its checker refuses (P0907,
+  `core.check.clear`). With `let rows = &mut view_all(&mut p);` first, it checks.
+
+### 2026-12-23, a review in a fresh session
+25 findings, all answered in the text. The ones that changed a rule:
+- For a type over the size limit of RFC 0112, whose size in a proof is 0, the
+  laws of `bytes.value` proved `False`. `value`, a function from bytes to a
+  value, is now the relation `reads`, and equality of two values read from the
+  same bytes asks for `layout_fits<T>()`.
+- A generic struct with `align(N)`, or with fields of several types, could get
+  `IntoBytes` with padding for some argument. It is now refused.
+- `offset_of!` could exceed `usize` in a proof. It is 0 for a struct over the limit.
+- `fn.contract.determined` (RFC 0003) refuses a call that leaves out the target
+  type. This is T9.
+- `mach.model` faults on a load through a view, for want of a record of its type. A
+  view is therefore a part of the viewed place, read and written at that
+  place's type.
+- The condition of a hole's second step was `n === 0 || n === 1 || n === 2` for
+  three tags in a row, which `n < 3` does not prove. It is now stated by runs of
+  tags.
+
+### 2026-12-23, a second review, of the changed rules
+12 findings, all answered in the text. The ones that changed a rule:
+- `Option<Line>`, for a struct `Line` of one pointer with `align(64)`, had the size of
+  the pointer. An enum has no tag now only if the struct is no larger than the
+  pointer.
+- `()` could be viewed as an array over the size limit, since a borrow is not a
+  value of its type. A program with such a type behind a borrow is now not
+  built.
+- An enum's payload counts where a derive looks at the fields, so a proof in one
+  is refused.
+- `layout_fits` counts a variant's payload, since a payload over the limit has no
+  bytes while its enum still has a tag. RFC 0112 now says so too, and refuses a
+  program with a type over the limit behind a borrow or a pointer.
+- The conditions of a hole's second step leave out a bound that the integer type
+  gives.
+
+Today's compiler refuses a proof as an enum's payload (P0300), so
+`litmus/bytes-class/payload-proof.reject.prvb` stops there until that is built. A
+struct with a proof as the payload checks.
+
+### 2026-12-24 03:43Z, the owner on T10
+`align(..)` takes a const parameter on any struct, so that a stack block with a
+size and an alignment is an ordinary struct. The other two answers were a
+type of the library with no bytes that raises the alignment of a struct holding
+it, and a special case for the stack block. The thread "Add static and stack
+memory blocks" asked, and builds it.
+
+What followed in the text:
+- The largest alignment is 2^28 and not 2^29. GCC refuses 2^29 ("exceeds maximum
+  268435456").
+- `IntoBytes` is refused where only the `align` mentions a parameter. The rule had
+  spoken of parameters in the fields' types.
+- T11. The build (PR 600) gives such a type its layout without the `align` and says
+  nothing. The block type of that PR, its first user, asks for a proof of the
+  alignment.
+- P0296 is the one code for a `repr` that does not fit its declaration, for `align`
+  too. Tags have P0298, `offset_of!` has P0329, and the derives keep P0297.
+
+### 2026-12-24 05:56Z, the owner on T11
+A program with a struct such as `Block<4096, 100>` is not built. The other answer
+was to ignore the `align`, as PR 600 did first.
+
+### 2026-12-24 05:59Z, the owner on T9
+The recommendation had been both types at every call. The owner asked when that is
+better, and leaned to a method whose target type can be inferred from what
+receives the result, as with Rust's `into`. The draft now has that, and the owner
+was asked to confirm the change to RFC 0003 that it needs.
+
+What was tried on the compiler of PR 463:
+- A generic method without a contract infers its result type from a binding, an
+  argument, the function's result, a field or a later use. With a `needs` or a
+  `gives` that names the type, every such call is refused (P0201).
+- A type parameter of the trait itself, as in `Into<T>`, is inferred with a
+  contract too. One implementation for every pair of types is refused (P0236), and a
+  call cannot write that parameter.
+- Written targets, `n.transmute<f32>()`, check today with a contract.
+
+The examples were run on the compiler of PR 463 with stand-in declarations of these
+methods, which have no contract. The target is found from the function's result, a
+binding, an argument, a field and a later use. That compiler still refuses, with
+P0300 or P0200, three forms that the build needs:
+- a method of a trait called on an array, `packet.transmute()`;
+- a trait method that gives a borrow, called through a bound (`T: IntoBytes`);
+- a body in the trait itself for a method that gives a borrow.
+
+### 2026-12-24 06:12Z, the owner on T9 and RFC 0003
+The draft had proposed an exception in `fn.contract.determined` for types that a
+contract names only in proofs. The owner's understanding of RFC 0003 is that an
+entry's type is never inferred from the caller's scope, and that a type fixed by
+something the user has written somewhere, through inference, is fair game. The
+rule was about `needs`, and not about basic generic type parameters.
+
+So the rule's words "and not from an expected type" go, for every parameter and
+every entry, permissions included. What was checked:
+- Without a contract, today's compiler infers a logical parameter from the
+  expected type as well, a lifetime and a `Nat` index. With `needs(&Alive<k>)` the
+  same call is refused.
+- Of the reject examples of `fn.contract.determined`, one depends on those words,
+  `fn-determined/expected-result-does-not-fix`. The build replaces it, since
+  tests of the compiler read the file. In the others nothing but the scope
+  could fix the parameter, and they stay rejected.
+- The words were recorded with the rule on 2026-12-02 (issue
+  [fungible-contracts](fungible-contracts.md)). The decision
+  `call-never-infers-generics-from-needs` speaks of the scope alone.
+
+### 2026-12-24, a third review, of what changed after the second
+12 findings on the correction to RFC 0003, on the methods and on T10 and T11, all
+answered in the text. The ones that changed a rule:
+- An inferred lifetime could have been one that a `using` block opens after the
+  call. What is inferred now names only what is in scope at the call.
+- Sentences of `fn.contract.determined` and `fn.contract.find` that were left as they
+  stood still refused the new accept examples. The first rule is now given
+  whole.
+- A default is taken when it is for a function without a contract, so an expected
+  type comes before it. Today a parameter in a contract takes its default at
+  once.
+- `gen.derive.shape.no-mut` says that no trait with a `&mut self` method is
+  derived. The text now says that it is about shapes, which these derives don't
+  use.
+
+The build needs one more form that the compiler of PR 463 refuses (P0300): a required
+method of a trait with a bound on `Self`, as `view_mut` has.
+
+### 2026-12-24, main moved on
+RFC 0120 removes `rewrite`, so the three accept examples that had one are written
+without it (`transmute/two-bools-by-hand`, `transmute/view-slice` and the package
+`transmute/enum-value`). Nothing of RFC 0111 is built, so their new proofs were
+tried with stand-ins: the strategies on main's compiler at 72ff69a1c, and the steps
+that compute a size on the compiler of PR 463. No rule or choice changes.
+
+### 2026-12-26, `foundation` and `align(..)` are on main
+Every rule that RFC 0111 amends still has the text it quotes. One thing for the
+build: `array_part` and `transmute/two-bools-by-hand` index the snapshot of an array,
+`s[0]` with `s: Snap<[u8; 2]>`, for the snapshot of an element. Main's type checker
+gives that the type `<Snap<[u8; 2]> as Index<usize>>::Output` and refuses it as a
+`Snap<u8>` (P0200).

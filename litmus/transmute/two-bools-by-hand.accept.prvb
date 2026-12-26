@@ -1,0 +1,35 @@
+//~ question: Can a program prove itself that two bytes are a struct of two `bool`s?
+//~ spec: transmute.proof, bytes.value, types.array, logic.unfold.lookup
+//~ rfc: 0111
+
+use foundation::logical::{List, Snap};
+use foundation::mem::{array_part, bytes_len, layout_size, part, IntoBytes, TryFromBytes};
+use std::logical::len;
+use std::proof::Goal;
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Two {
+    a: bool,
+    b: bool,
+}
+
+logic fn two(b: List<Snap<u8>>, x: Snap<u8>, y: Snap<u8>, n: @(len(b) === 2),
+             p: @(part(b, 0, 1) === u8::bytes(x)), q: @(part(b, 1, 1) === u8::bytes(y)),
+             v: @(bool::valid(u8::bytes(x))), w: @(bool::valid(u8::bytes(y)))) -> @(Two::valid(b)) {
+    let one: @(layout_size<bool>() === 1) = _;
+    prove!(_) by |g: Goal| g.open(names!(Two::valid)).substitute().check()
+}
+
+fn both(p: [u8; 2]) -> Two
+    needs(@(p[0] < 2 && p[1] < 2))
+{
+    let s = snap!(p);
+    let n = bytes_len<[u8; 2]>(s);
+    let a = array_part<u8, 2>(s, 0, _, _);
+    let b = array_part<u8, 2>(s, 1, _, _);
+    let h = two(<[u8; 2] as IntoBytes>::bytes(s), s[0], s[1], _, _, _, _, _);
+    p.transmute()
+}
+
+fn main() {}

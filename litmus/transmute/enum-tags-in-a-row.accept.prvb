@@ -1,0 +1,21 @@
+//~ question: Does a bound on the number prove that it is a tag, where the tags have no gap?
+//~ spec: transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::{IntoBytes, TryFromBytes};
+
+#[repr(u8)]
+#[derive(Copy, TryFromBytes)]
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+fn color(n: u8) -> Color
+    needs(@(n < 3))
+{
+    n.transmute()
+}
+
+fn main() {}

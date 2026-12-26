@@ -1,0 +1,25 @@
+//~ question: Does `align(N)` raise an alignment and round the size up, and never lower an alignment?
+//~ spec: layout.repr.align, mach.value.size
+//~ rfc: 0111
+
+use foundation::mem::{layout_align, layout_size};
+
+#[repr(align(64))]
+struct Line {
+    head: u32,
+}
+
+#[repr(C, align(2))]
+struct Wide {
+    n: u32,
+}
+
+logic fn raised() -> @(layout_size<Line>() === 64 && layout_align<Line>() === 64) {
+    _
+}
+
+logic fn kept() -> @(layout_size<Wide>() === 4 && layout_align<Wide>() === 4) {
+    _
+}
+
+fn main() {}

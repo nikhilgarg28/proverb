@@ -1,0 +1,14 @@
+//~ question: May a struct with a `bool` have `FromBytes`?
+//~ spec: bytes.class, bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::FromBytes;
+
+#[repr(C)]
+#[derive(FromBytes)] //~ error[P0297]: `bool`
+struct Flags {
+    on: bool,
+    level: u8,
+}
+
+fn main() {}

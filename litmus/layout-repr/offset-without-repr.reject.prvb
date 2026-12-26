@@ -1,0 +1,12 @@
+//~ question: Is the offset of a field known in a struct without a `repr`?
+//~ spec: layout.offset, layout.repr, types.struct, builtin.syntax, trust.layout
+//~ rfc: 0111
+
+struct Row {
+    flag: u8,
+    count: u32,
+}
+
+fn main() -> usize {
+    offset_of!(Row, count) //~ error[P0329]: `Row` has no fixed layout
+}

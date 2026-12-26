@@ -1,0 +1,44 @@
+//~ question: Is a type parameter that the contract names only in a proof taken from the type its result must have?
+//~ spec: fn.contract.determined, fn.contract.determined.gives
+//~ rfc: 0111
+
+use foundation::mem::layout_size;
+
+trait Make {
+    fn make() -> Self;
+}
+
+impl Make for u32 {
+    fn make() -> u32 { 0 }
+}
+
+fn small<T: Make>() -> T
+    needs(@(layout_size<T>() <= 8))
+    gives(@(layout_size<T>() < 9))
+{
+    T::make()
+}
+
+fn take(n: u32) {
+    let _n = n;
+}
+
+fn from_result() -> u32 {
+    small()
+}
+
+fn from_binding() {
+    let n: u32 = small();
+    take(n);
+}
+
+fn from_argument() {
+    take(small());
+}
+
+fn from_later_use() {
+    let n = small();
+    take(n);
+}
+
+fn main() {}

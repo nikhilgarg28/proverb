@@ -1,0 +1,21 @@
+//~ question: Does an enum of nothing and one pointer store its tag when its `repr` names one?
+//~ spec: layout.repr.tag
+//~ rfc: 0111
+
+use foundation::mem::layout_size;
+
+#[repr(C, u8)]
+enum Slot {
+    Empty,
+    Full(Ptr<u32>),
+}
+
+logic fn tagged() -> @(layout_size<Slot>() === 2 * layout_size<usize>()) {
+    _
+}
+
+logic fn untagged() -> @(layout_size<Option<Ptr<u32>>>() === layout_size<usize>()) {
+    _
+}
+
+fn main() {}

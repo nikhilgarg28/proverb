@@ -1,0 +1,17 @@
+//~ question: Can a module make a value of a type from bytes when its author did not derive that?
+//~ spec: bytes.class, transmute.value, ops.no-reinterpret, trust.base, mod.std.trusted, mach.value
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+#[repr(C)]
+#[derive(Copy)]
+struct File {
+    fd: i32,
+}
+
+fn forge(n: i32) -> File {
+    n.transmute() //~ error[P0225]: `File`
+}
+
+fn main() {}

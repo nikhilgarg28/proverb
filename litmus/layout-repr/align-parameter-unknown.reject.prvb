@@ -1,0 +1,17 @@
+//~ question: Is a struct aligned to its const parameter, whatever the number is?
+//~ spec: layout.repr.align
+//~ rfc: 0111
+
+use foundation::mem::layout_align;
+
+#[repr(align(ALIGN))]
+struct Block<const ALIGN: usize> {
+    byte: u8,
+}
+
+// at 100 the struct is aligned to 1
+logic fn aligned<const ALIGN: usize>() -> @(layout_align<Block<ALIGN>>() === ALIGN) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

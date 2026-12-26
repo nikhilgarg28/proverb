@@ -1,0 +1,20 @@
+//~ question: Does a hole take the bytes of a struct of `bool`s apart?
+//~ spec: transmute.proof, logic.unfold.lookup, logic.hole.laws
+//~ rfc: 0111
+
+use foundation::mem::{IntoBytes, TryFromBytes};
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Two {
+    a: bool,
+    b: bool,
+}
+
+fn both(p: [u8; 2]) -> Two
+    needs(@(p[0] < 2 && p[1] < 2))
+{
+    p.transmute() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

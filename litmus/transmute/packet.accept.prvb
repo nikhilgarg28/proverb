@@ -1,0 +1,23 @@
+//~ question: Is a struct read from bytes and written as bytes with nothing written for the proof?
+//~ spec: transmute.value, transmute.proof, trust.base, mod.std.trusted, mach.value
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Header {
+    kind: [u8; 2],
+    len: [u8; 2],
+    id: u32,
+}
+
+fn read(packet: [u8; 8]) -> Header {
+    packet.transmute()
+}
+
+fn write(h: Header) -> [u8; 8] {
+    h.transmute()
+}
+
+fn main() {}

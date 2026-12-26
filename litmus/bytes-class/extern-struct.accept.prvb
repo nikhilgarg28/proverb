@@ -1,0 +1,17 @@
+//~ question: May an `extern struct`, which has the layout of C, have the classes with no `repr`?
+//~ spec: bytes.class.derive, layout.repr
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[derive(Copy, FromBytes, IntoBytes)]
+extern struct Point {
+    x: u32,
+    y: u32,
+}
+
+fn both(p: Point) -> u64 {
+    p.transmute()
+}
+
+fn main() {}

@@ -1,0 +1,13 @@
+//~ question: Is an `i8` accepted as a `bool` where it is 0 or 1, with nothing written?
+//~ spec: transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn flag(n: i8) -> bool
+    needs(@(0 <= n && n < 2))
+{
+    n.transmute() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

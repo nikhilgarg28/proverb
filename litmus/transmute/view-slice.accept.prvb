@@ -1,0 +1,16 @@
+//~ question: Is a slice of pairs viewed as a slice of twice as many numbers?
+//~ spec: transmute.view
+//~ rfc: 0111
+
+use foundation::mem::layout_size;
+
+fn flat(p: &[[u32; 2]]) -> (n: &[u32])
+    gives(@(n.len() === 2 * p.len()))
+{
+    let n = &p.view_slice<u32>();
+    let out: @(n.len() * layout_size<u32>() === n.len() * 4) = _;
+    let of: @(p.len() * layout_size<[u32; 2]>() === p.len() * 8) = _;
+    n
+}
+
+fn main() {}

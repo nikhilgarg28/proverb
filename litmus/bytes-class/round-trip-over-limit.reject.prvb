@@ -1,0 +1,14 @@
+//~ question: Are two values with the same bytes equal, for a type that may be over the size limit?
+//~ spec: bytes.value
+//~ rfc: 0111
+
+use foundation::logical::Snap;
+use foundation::mem::{reads_bytes, reads_one, IntoBytes, TryFromBytes};
+
+logic fn back<T: IntoBytes + TryFromBytes>(x: Snap<T>, y: Snap<T>,
+        r: @(T::reads(T::bytes(x), y))) -> @(y === x) {
+    // for `[u8; N]` with a large `N`, all values have the bytes of a type without any
+    reads_one<T>(T::bytes(x), y, x, r, reads_bytes<T>(x), _) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

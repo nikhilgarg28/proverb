@@ -1,0 +1,25 @@
+//~ question: May a call mean a lifetime that is opened only after it?
+//~ spec: fn.contract.determined
+//~ rfc: 0111
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn make<k: Lifetime>() -> Ref<k, u32>
+    gives(@(k === k))
+{
+    loop {}
+}
+
+fn touch<k: Lifetime>(_r: Ref<k, u32>)
+    needs(&Alive<k>)
+{
+}
+
+fn early(x: &u32) {
+    let r = make(); //~ error[P0201]: must supply an explicit argument for k
+    using<k> x.lend() as _x {
+        touch<k>(r);
+    }
+}
+
+fn main() {}

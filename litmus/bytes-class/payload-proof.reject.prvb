@@ -1,0 +1,14 @@
+//~ question: May an enum whose payload is a proof be made from its tag?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::TryFromBytes;
+
+#[repr(u8)]
+#[derive(TryFromBytes)] //~ error[P0297]: a proof
+enum Claim {
+    No,
+    Yes(@(1 === 2)),
+}
+
+fn main() {}

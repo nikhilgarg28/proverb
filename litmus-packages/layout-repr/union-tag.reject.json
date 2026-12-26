@@ -1,0 +1,18 @@
+{
+  "question": "May a variant of a union state a tag?",
+  "spec": [
+    "layout.repr.tag"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[repr(C)]\nunion Word {\n    Number(u32) = 1,\n    Bytes([u8; 4]),\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a union stores no tag"
+  },
+  "unparsed": {
+    "app/main.prvb": "a variant's `= value` awaits implementation"
+  }
+}
