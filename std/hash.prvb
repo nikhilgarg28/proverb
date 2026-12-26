@@ -319,9 +319,9 @@ pub logic fn finish_one<H: Hasher>(s: ModelOf<H>, xs: List<Nat>) -> Nat {
     H::digest(feed<H>(s, xs))
 }
 
-// The where clause makes the bound available in logical contracts.
-// The bound on Output also makes it available in executable code.
-pub trait BuildHasher: Model where Self::Output: Hasher {
+// A builder fixes the starting state of each fresh stream.
+// Hashing a single key observes the same stream through finish_one.
+pub trait BuildHasher: Model {
     type Output: Hasher;
 
     logic fn initial(builder: ModelOf<Self>) -> ModelOf<Self::Output>;

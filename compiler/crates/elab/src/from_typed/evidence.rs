@@ -194,14 +194,14 @@ impl Types<'_> {
                 let Some(r) = met.next() else {
                     return unsupported(node, "a call that meets fewer bounds than its callee has");
                 };
-                // the receiver's `Self: I` first; the trait's other
-                // parameters have no bounds Core sees; then the member's own
+                // A default is a function over the trait parameters too.
+                // Core checks their bounds between Self and the method's own.
                 if tr == MODEL {
                     continue;
                 }
                 if i == 0 {
                     out.push(self.evidence(st, node, r, &types[..arity], given)?);
-                } else if i >= arity {
+                } else if i >= arity || self.env.members.get(path).is_some_and(|m| m.has_default) {
                     out.push(self.evidence(st, node, r, at_param(types, i), &[])?);
                 }
             }
