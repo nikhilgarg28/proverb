@@ -1,0 +1,12 @@
+{
+  "question": "May one implementation cover arrays of every length?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Name { fn name(&self) -> u32; }\nimpl<const N: usize> Name for [u8; N] { fn name(&self) -> u32 { 1 } }\nimpl<const N: usize> Name for [u16; N] { fn name(&self) -> u32 { 2 } }\nfn main() -> u32 { let a = [0u8; 4]; a.name() }\n"
+  }
+}

@@ -77,9 +77,9 @@ pub extern fn block_read(file: &[u8], at: usize, out: &mut [u8])
 { .. }
 
 pub struct Parser { .. }                               // no layout is promised
-pub extern fn parser_new() -> Box<Parser> needs(&Heap, &Abort) { .. }
+pub extern fn parser_new() -> Box<Parser, Malloc> needs(&Heap, &Abort) { .. }
 pub extern fn parser_feed(p: &mut Parser, text: &[u8]) needs(&Abort) { .. }
-pub extern fn parser_free(p: Box<Parser>) { p.into_inner(); }
+pub extern fn parser_free(p: Box<Parser, Malloc>) { p.into_inner(); }
 ```
 
 ```c
@@ -329,7 +329,7 @@ function may take one the same way, and can only pass it on to Proverb.
 
 ### Owned objects (`foreign.own`)
 
-`Box<T>` and `Own<T>` cross as one pointer that is never null. `Option` of
+`Box<T, A>` and `Own<T>` cross as one pointer that is never null. `Option` of
 either is the same pointer, null for `None`.
 
 `Own<T>`, in `std::ffi`, is the right to one object that foreign code made, of a
@@ -341,8 +341,9 @@ lend the object, and `value` is what it holds, for proofs. Only foreign code mak
 an `Own`, and only foreign code consumes it: what ends the object is a foreign
 function, named in the program.
 
-`Box<T>` in an `extern fn` gives foreign code a Proverb value to keep. The
-package exports the function that takes it back, such as `parser_free` above.
+A `Box` in an `extern fn` gives foreign code a Proverb value to keep, whatever its
+allocator is. The package exports the function that takes it back, such as `parser_free`
+above. An imported function may return a `Box` too, one that it was given earlier.
 No such function is generated.
 
 Some languages may move an object when it changes. Lean's arrays do. Such a
@@ -402,8 +403,8 @@ fn order(items: &mut [u32], ranks: &mut Ranks) { sort_by(&mut items, &mut ranks,
   `extern fn(&mut C) needs(&Abort)`. It may also borrow a permission that the import
   itself borrows, as was decided for Rust on 2026-12-10. So a timer's callback can stop
   its own timer: `extern fn(&mut C, &timer<id, t>) needs(&mut Timers<id>, &Current<t>)`.
-- **Contexts that foreign code keeps** are owned: `ctx: Box<C>`, with
-  callbacks that take `&mut C` and a last one that takes the `Box<C>` back.
+- **Contexts that foreign code keeps** are owned: `ctx: Box<C, Malloc>`, with
+  callbacks that take `&mut C` and a last one that takes the `Box` back.
 
 What the foreign function does with a callback is part of its trusted
 declaration, since only its author knows. The frame below says what it may
@@ -434,7 +435,7 @@ A function that borrows a root has it for the length of the call. One that start
 which goes on after it returns needs its own, so it takes the root by value:
 
 ```proverb
-pub extern fn pool_start(threads: u32) -> Box<Pool> needs(Heap, Abort, Spawn) { .. }
+pub extern fn pool_start(threads: u32) -> Box<Pool, Malloc> needs(Heap, Abort, Spawn) { .. }
 ```
 
 Each call gets new ones. This RFC first refused it, because nothing stops foreign code
@@ -604,8 +605,8 @@ import c "loop.h" {
     trusted "runs what is posted, one after the other, until loop_quit"
     fn loop_run(l: &main_loop);                              // on the thread of the loop
     trusted "keeps ctx and done for loop_run; a lock guards the queue"
-    fn loop_post<t: ThreadId, C>(l: &main_loop<t>, ctx: Box<C>,
-                                 done: extern fn(Box<C>) needs(&Current<t>));   // on any
+    fn loop_post<t: ThreadId, C>(l: &main_loop<t>, ctx: Box<C, Malloc>,
+                                 done: extern fn(Box<C, Malloc>) needs(&Current<t>));   // on any
 }
 ```
 
@@ -653,6 +654,10 @@ RFC adds. An imported function:
 - may run on any thread unless it borrows a `Current`, and at the same time as other calls,
   unless one of them has something with `&mut` that the other has too;
 - lends Proverb code on another thread no `Current` but that of the thread;
+- waits for nothing, such as a lock, a time or input, unless it borrows `&mut Suspend`,
+  and holds a lock while it waits only if it borrows `&Deadlock` too. RFC 0134 defines
+  both, and this line applies once it does. A lock held briefly, and never while waiting,
+  is not waiting, so `malloc` may take its own;
 - returns, on the thread that called it, or ends the program and borrows `&Abort`. It
   does not unwind into Proverb code, and no `longjmp` skips a Proverb function. Nor does
   Proverb unwind into foreign code.

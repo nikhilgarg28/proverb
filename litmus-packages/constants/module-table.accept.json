@@ -1,0 +1,14 @@
+{
+  "question": "May a module constant be a table, and be computed from another constant?",
+  "spec": [
+    "const.item",
+    "const.expr",
+    "const.compile"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const BLOCK: usize = 4096;\nconst MASK: usize = BLOCK - 1;\nconst PRIMES: [u32; 4] = [2, 3, 5, 7];\n\nfn third() -> (r: u32) gives(@(r === 5)) { PRIMES[2] }\nfn main() -> u32 { if MASK == 4095 { third() } else { 0 } }\n"
+  }
+}

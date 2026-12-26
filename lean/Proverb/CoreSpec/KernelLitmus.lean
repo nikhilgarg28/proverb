@@ -3743,7 +3743,7 @@ def foreignCases : List TraitCase :=
   let rights : List StructDecl :=
     [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
      { right "Open" [("_open", .tuple [])] with sealed := none },
-     right "Claim" [("claim", .logical (.ty (c "False")))],
+     { right "Claim" [("claim", .logical (.ty (c "False")))] with proofs := ["claim"] },
      { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] }]
   let named (name : String) : Ty := .named name [] [] []
   let taking (ps : List (Mode × Ty)) : Sig :=
